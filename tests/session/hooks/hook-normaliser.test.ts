@@ -47,6 +47,15 @@ describe('normaliseHookEvent', () => {
     });
   });
 
+  it('keeps a Claude SubagentStart agent type and id', () => {
+    const event = normalise({
+      cli: 'claude',
+      event: 'SubagentStart',
+      payload: { session_id: 'c1', hook_event_name: 'SubagentStart', agent_id: 'agent-9', agent_type: 'Explore' },
+    });
+    expect(event).toMatchObject({ event: 'SubagentStart', agentId: 'agent-9', agentType: 'Explore' });
+  });
+
   it('maps a Codex PreToolUse payload to the common shape', () => {
     const event = normalise({
       cli: 'codex',

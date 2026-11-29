@@ -324,6 +324,26 @@ nothing) is the common case by design:
   result can add one skill or memory pointer beside the result. Claude Code,
   Codex, and Copilot support this response; the same per-session no-repeat
   ledger applies as prompt hints.
+- **SubagentStart** (Claude only) — memory recall for a subagent. The event
+  carries no task text, so the parent's `PreToolUse` for `Agent`/`Task`
+  queues its `prompt` (FIFO, capped at 8) and the next `SubagentStart` scores
+  the suggester against it. Only the pointer is injected: the parent writes
+  the subagent's task, so mission, todos and context alerts — all
+  parent-scoped — are withheld. **Not registered yet**: `SubagentStart` is
+  absent from `cli-types.yaml` until the injection is validated live.
+
+  ```mermaid
+  sequenceDiagram
+      participant P as Parent CLI
+      participant H as ContextInjector
+      participant S as Subagent
+      P->>H: PreToolUse(Agent, prompt)
+      H-->>H: queue prompt
+      P->>S: spawn
+      S->>H: SubagentStart
+      H->>H: suggest(prompt)
+      H-->>S: additionalContext: memory pointer
+  ```
 - **Stop** — the one-shot nudge: a claimed-but-open plan item blocks the
   turn ONCE with a reason naming the alternative (`plan_complete` /
   `session_plan_claim`). Stop is also Helm's "turn ended" signal: the

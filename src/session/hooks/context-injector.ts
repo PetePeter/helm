@@ -16,8 +16,13 @@
  * C. Stop — the one-shot nudge. A claimed plan still open blocks the turn
  *    ONCE; the second Stop always passes.
  *    The cap is 1 by decision and is NOT configurable.
+ * D. SubagentStart — memory recall for the subagent. The event carries no
+ *    task text, so the parent's PreToolUse(Agent) prompt is queued and the
+ *    next SubagentStart is scored against it. Parent-scoped context (mission,
+ *    todos, alerts) is withheld: the parent's prompt already sets the task.
  *
- * Context pressure alerts are amber on each prompt and red on each hook.
+ * Context pressure alerts are amber on each prompt and red on each hook
+ * except SubagentStart (the subagent has its own context window).
  * Red can accompany StopFailure, but never blocks or retries the failed turn.
  *
  * All deps are injected read functions; this class owns only the
@@ -138,6 +143,10 @@ const MANIFESTO_REMINDER_PROMPTS = 10;
  *  that keeps re-stopping is not listening, and blocking it further only wedges it. */
 const STOP_BLOCK_LIMIT = 10;
 const STOP_BLOCK_WINDOW_MS = 2 * 60_000;
+/** Claude's subagent-spawning tool; "Task" is its pre-rename spelling. */
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+/** Queued spawn prompts kept per session — a denied spawn never starts, so bound the leak. */
+const SUBAGENT_PROMPT_QUEUE_CAP = 8;
 
 function truncate(text: string, cap: number): string {
   return text.length <= cap ? text : text.slice(0, cap - 1) + '…';
@@ -154,6 +163,8 @@ export class ContextInjector {
   private readonly stopEtaNudged = new Set<string>();
   /** Recent Stop-block times per session, epoch ms — the breaker's window. */
   private readonly stopBlocks = new Map<string, number[]>();
+  /** Parent Agent prompts awaiting their SubagentStart, FIFO per session. */
+  private readonly subagentPrompts = new Map<string, string[]>();
   /** Last context reset (SessionStart compact/clear or PreCompact) per session, epoch ms. */
   private readonly contextResetAt = new Map<string, number>();
   /** Per session: the manifesto versions last seen, and prompts since they changed. */
@@ -176,6 +187,7 @@ export class ContextInjector {
     this.stopBlocks.delete(sessionId);
     this.contextResetAt.delete(sessionId);
     this.manifestoWatch.delete(sessionId);
+    this.subagentPrompts.delete(sessionId);
   }
 
   /** Route one normalised hook event, or null when there is nothing to say. */
@@ -194,6 +206,9 @@ export class ContextInjector {
       this.deps.resetSuggestions?.(session.id);
       this.contextResetAt.set(session.id, Date.now());
     }
+
+    if (event.event === 'PreToolUse') this.queueSubagentPrompt(event, session.id);
+    if (event.event === 'SubagentStart') return this.respondSubagentStart(event, session);
 
     let response: InjectorResponse;
     switch (event.event) {
@@ -293,6 +308,30 @@ export class ContextInjector {
         `${parts.length} source(s), ${context.length} chars`,
     );
     return { statusCode: 200, body: encodeAdditionalContext(event, context) };
+  }
+
+  // -- D. SubagentStart: memory recall from the parent's Agent prompt -------
+
+  private queueSubagentPrompt(event: HookEvent, sessionId: string): void {
+    if (event.cli !== 'claude' || !event.toolName || !SUBAGENT_TOOLS.has(event.toolName)) return;
+    const prompt = event.toolInput?.prompt;
+    if (typeof prompt !== 'string' || !prompt.trim()) return;
+    const queue = this.subagentPrompts.get(sessionId) ?? [];
+    queue.push(prompt);
+    if (queue.length > SUBAGENT_PROMPT_QUEUE_CAP) queue.shift();
+    this.subagentPrompts.set(sessionId, queue);
+  }
+
+  private async respondSubagentStart(event: HookEvent, session: SessionInfo): Promise<InjectorResponse> {
+    const queue = this.subagentPrompts.get(session.id);
+    const prompt = queue?.shift();
+    if (queue && queue.length === 0) this.subagentPrompts.delete(session.id);
+    if (!prompt) return null;
+    const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
+    const pointer = await this.deps.suggest(session.id, prompt, projectId);
+    if (!pointer) return null;
+    logger.debug(`[HookInject] SubagentStart session=${session.id} agent=${event.agentType ?? '?'}`);
+    return { statusCode: 200, body: encodeAdditionalContext(event, this.injection('suggestionPointer', { content: pointer })) };
   }
 
   // -- B/C/E. UserPromptSubmit: rules, suggester pointer, nudges ------------

@@ -69,6 +69,9 @@ export interface HookEvent {
    *  not, so it is derived from Copilot's session id. The PreCompact snapshot
    *  attaches this file rather than inlining it. */
   transcriptPath?: string;
+  /** SubagentStart/Stop: the subagent's type (e.g. "Explore") and per-run id. */
+  agentType?: string;
+  agentId?: string;
   receivedAt: number;
   /** The raw payload, kept for logging and future groups. */
   raw: Record<string, unknown>;
@@ -159,6 +162,8 @@ export function normaliseHookEvent(
     transcriptPath:
       str(input.payload, ['transcript_path', 'transcriptPath']) ??
       (input.cli === 'copilot' ? copilotTranscriptPath(cliSessionId) : undefined),
+    agentType: str(input.payload, ['agent_type', 'agentType']),
+    agentId: str(input.payload, ['agent_id', 'agentId']),
     receivedAt: now(),
     raw: input.payload,
   };

@@ -382,6 +382,73 @@ describe('UserPromptSubmit reminder delivery modes (G9)', () => {
 
 });
 
+describe('SubagentStart memory injection', () => {
+  const spawn = (prompt: string, toolName = 'Agent') =>
+    hookEvent({ event: 'PreToolUse', toolName, toolInput: { prompt, subagent_type: 'Explore' } });
+  const start = () => hookEvent({ event: 'SubagentStart', agentType: 'Explore', agentId: 'a1' });
+
+  it('recalls memories for the subagent from the parent Agent prompt', async () => {
+    const { injector, calls } = makeInjector({
+      suggest: async (sessionId, prompt, projectId) => {
+        calls.suggest.push([sessionId, prompt, projectId]);
+        return prompt === 'find the hook receiver' ? 'memory/m1 (Hook receiver notes)' : null;
+      },
+    });
+    await injector.respond(spawn('find the hook receiver'));
+    const result = await injector.respond(start());
+    expect(calls.suggest).toContainEqual(['s1', 'find the hook receiver', 'project-1']);
+    expect(result?.body).toMatchObject({ hookSpecificOutput: { hookEventName: 'SubagentStart' } });
+    expect(contextOf(result?.body)).toContain('memory/m1 (Hook receiver notes)');
+  });
+
+  it('accepts the legacy Task tool name', async () => {
+    const { injector } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
+    await injector.respond(spawn('scan', 'Task'));
+    expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/m1');
+  });
+
+  it('says nothing when no Agent prompt was seen', async () => {
+    const { injector, calls } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
+    expect(await injector.respond(start())).toBeNull();
+    expect(calls.suggest).toEqual([]);
+  });
+
+  it('says nothing when the suggester finds nothing', async () => {
+    const { injector } = makeInjector();
+    await injector.respond(spawn('anything'));
+    expect(await injector.respond(start())).toBeNull();
+  });
+
+  it('uses each stored prompt once, in spawn order', async () => {
+    const seen: string[] = [];
+    const { injector } = makeInjector({ suggest: async (_s, prompt) => { seen.push(prompt); return `memory/${prompt} (t)`; } });
+    await injector.respond(spawn('first'));
+    await injector.respond(spawn('second'));
+    expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/first');
+    expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/second');
+    expect(await injector.respond(start())).toBeNull();
+    expect(seen).toEqual(['first', 'second']);
+  });
+
+  it('gives the subagent no parent-scoped context: no red alert, no mission or todos', async () => {
+    const { injector } = makeInjector(
+      {
+        suggest: async () => 'memory/m1 (x)',
+        getContextLimits: () => ({ amber: 50, red: 90 } as never),
+        getMission: () => ({ text: 'PARENT MISSION', updatedAt: 1 } as never),
+        getTodos: () => [],
+      },
+      { contextUsage: { tokens: 95, window: 100 } },
+    );
+    await injector.respond(spawn('scan'));
+    const context = contextOf((await injector.respond(start()))?.body);
+    expect(context).toContain('memory/m1');
+    expect(context).not.toContain('RED');
+    expect(context).not.toContain('PARENT MISSION');
+    expect(context).not.toContain('HELM_TODOS');
+  });
+});
+
 describe('PostToolUse suggestion injection', () => {
   it.each(['claude', 'codex', 'copilot'] as const)('encodes one tool pointer for %s', async (cli) => {
     let receivedQuery = '';
@@ -720,7 +787,7 @@ describe('context pressure reminders', () => {
 
     const events = [
       'SessionStart', 'UserPromptSubmit', 'UserPromptTransformed', 'PreToolUse', 'PostToolUse',
-      'PreCompact', 'Stop', 'SubagentStart', 'SubagentStop', 'StopFailure',
+      'PreCompact', 'Stop', 'SubagentStop', 'StopFailure',
     ] as const;
     for (const event of events) {
       const result = await injector.respond(hookEvent({
