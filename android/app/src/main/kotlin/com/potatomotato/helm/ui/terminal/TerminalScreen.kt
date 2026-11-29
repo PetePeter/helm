@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
  * Input goes out as sequence syntax through [onInput].
  */
 @Composable
-internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit, onChat: () -> Unit) {
+internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit, onChat: () -> Unit, onCall: (() -> Unit)?) {
     // The actions are rebuilt on every recomposition — each poll is one — so
     // the keyboard must outlive them or an armed Ctrl would silently reset.
     val latestInput by rememberUpdatedState(onInput)
@@ -91,8 +91,8 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit, onCha
                 val typed = if (grewByOne) next.text.substring(next.selection.start - 1, next.selection.start) else ""
                 if (grewByOne && keyboard.typed(typed)) ctrl = keyboard.ctrl else draft = next
             },
-            swap = ComposerSwap("💬", R.string.session_tab_chat, onChat),
-            onCall = null,
+            swap = ComposerSwap("", R.string.session_tab_chat, onChat, iconRes = R.drawable.ic_chat),
+            onCall = onCall,
             onAttach = null,
             onSend = { text ->
                 keyboard.send(text)

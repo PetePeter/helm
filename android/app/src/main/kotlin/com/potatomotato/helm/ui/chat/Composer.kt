@@ -30,7 +30,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -205,7 +207,7 @@ private fun ComposerDraft(
  * the Terminal (to answer a menu or a y/n the chat cannot), and the Terminal
  * offers Chat back. Same spot on both, so the thumb finds the way home.
  */
-internal class ComposerSwap(val glyph: String, val labelRes: Int, val onClick: () -> Unit)
+internal class ComposerSwap(val glyph: String, val labelRes: Int, val onClick: () -> Unit, val iconRes: Int? = null)
 
 @Composable
 private fun ComposerSwapButton(swap: ComposerSwap) {
@@ -218,12 +220,18 @@ private fun ComposerSwapButton(swap: ComposerSwap) {
             .clickable(onClick = swap.onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = swap.glyph,
-            color = HelmColors.OnAccent,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.semantics { contentDescription = label },
-        )
+        // A colour emoji ignores the tint, so a glyph that must read dark on
+        // the accent is a drawable instead.
+        if (swap.iconRes != null) {
+            Icon(painterResource(swap.iconRes), contentDescription = label, tint = HelmColors.OnAccent, modifier = Modifier.size(20.dp))
+        } else {
+            Text(
+                text = swap.glyph,
+                color = HelmColors.OnAccent,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { contentDescription = label },
+            )
+        }
     }
 }
 
