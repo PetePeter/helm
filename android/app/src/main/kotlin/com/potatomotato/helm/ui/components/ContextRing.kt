@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.layout.Arrangement
 import com.potatomotato.helm.data.formatQuotaResetIn
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSpacing
@@ -209,7 +208,7 @@ private fun QuotaRow(label: String, lineColor: Color, window: SessionQuotaWindow
 }
 
 /**
- * % LEFT over the last few hours, oldest at the left, with a legend. Hue (not dash style) tells
+ * % LEFT over the last few hours, oldest at the left. Hue (not dash style) tells
  * the windows apart: dashes mean limits on the context graph. Same as the desktop card.
  */
 @Composable
@@ -236,19 +235,6 @@ private fun QuotaGraph(usage: SessionQuotaUsage) {
         val stroke = Stroke(2.dp.toPx(), join = StrokeJoin.Round)
         drawPath(line { it.third }, HelmColors.QuotaWeek, style = stroke)
         drawPath(line { it.second }, HelmColors.Quota5h, style = stroke)
-    }
-    Row(modifier = Modifier.padding(top = HelmSpacing.Xs), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Md)) {
-        QuotaLegendItem("5h", usage.fiveHour, HelmColors.Quota5h)
-        QuotaLegendItem("Week", usage.weekly, HelmColors.QuotaWeek)
-    }
-}
-
-@Composable
-private fun QuotaLegendItem(label: String, window: SessionQuotaWindow, color: Color) {
-    val left = (100f - window.usedPercent).coerceIn(0f, 100f).toInt()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.width(12.dp).height(3.dp).clip(RoundedCornerShape(50)).background(color))
-        Text(text = "$label $left%", color = HelmColors.Txt, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = HelmSpacing.Xs))
     }
 }
 

@@ -173,11 +173,6 @@ function showCard(event: MouseEvent): void {
           <polyline class="quota-graph__line quota-graph__line--week" :points="quotaGraph.weekly" />
           <polyline class="quota-graph__line" :points="quotaGraph.fiveHour" />
         </svg>
-        <div v-if="quotaGraph" class="quota-legend">
-          <span v-for="row in quotaRows" :key="row.label" class="quota-legend__item" :class="row.label === 'Week' && 'quota-legend__item--week'">
-            <i class="quota-legend__swatch" />{{ row.label }} {{ row.leftPercent }}%
-          </span>
-        </div>
       </div>
     </Teleport>
   </span>
@@ -279,7 +274,7 @@ function showCard(event: MouseEvent): void {
   font-size: var(--font-size-xs);
 }
 .quota-row__reset { color: var(--text-secondary); }
-/* Row labels share the graph's line colours so the legend reads the same in both places. */
+/* Row labels share their graph line's colour, so the rows act as the legend. */
 .quota-row__label { color: var(--quota-5h); font-weight: 600; }
 .quota-row--week .quota-row__label { color: var(--quota-week); }
 .quota-row__pct { text-align: right; font-variant-numeric: tabular-nums; }
@@ -292,8 +287,4 @@ function showCard(event: MouseEvent): void {
 /* Hue, not dash style, tells the windows apart: dashes read as limits elsewhere (context graph). */
 .quota-graph__line { fill: none; stroke: var(--quota-5h); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .quota-graph__line--week { stroke: var(--quota-week); }
-.quota-legend { display: flex; gap: var(--spacing-sm); margin-top: 4px; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
-.quota-legend__item { display: inline-flex; align-items: center; gap: 4px; --swatch: var(--quota-5h); }
-.quota-legend__item--week { --swatch: var(--quota-week); }
-.quota-legend__swatch { width: 12px; height: 3px; border-radius: 2px; background: var(--swatch); }
 </style>
