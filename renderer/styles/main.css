@@ -39,6 +39,9 @@
   --danger: #ff5f5f;
   --danger-border: #663333;
   --info: #6c8cff;
+  /* Quota windows: own hues so they never read as context (accent) or as warnings (amber/red). */
+  --quota-5h: #ff6ec7;
+  --quota-week: var(--info);
 
   /* Plan / session status palette. Mirrors renderer/state-colors.ts, which is
      the source of truth for the TypeScript side. */

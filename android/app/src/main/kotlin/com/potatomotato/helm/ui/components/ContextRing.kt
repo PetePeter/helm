@@ -174,7 +174,7 @@ fun ContextRingButton(
                     }
                     if (quotaUsage != null) {
                         val now = System.currentTimeMillis()
-                        QuotaRow("5h", HelmColors.Accent, quotaUsage.fiveHour, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now))
+                        QuotaRow("5h", HelmColors.Quota5h, quotaUsage.fiveHour, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now))
                         QuotaRow("Week", HelmColors.QuotaWeek, quotaUsage.weekly, QuotaBurns.burn(quotaUsage, QuotaWindowKey.Weekly, now))
                         QuotaGraph(quotaUsage)
                     }
@@ -194,7 +194,7 @@ private fun QuotaRow(label: String, lineColor: Color, window: SessionQuotaWindow
             Box(
                 modifier = Modifier.weight(1f).height(QUOTA_BAR_HEIGHT).clip(RoundedCornerShape(50)).background(HelmColors.Line),
             ) {
-                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(left / 100f).background(quotaLevelColor(window.usedPercent)))
+                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(left / 100f).background(quotaLevelColor(window.usedPercent, okColor = lineColor)))
             }
             Text(text = "${left.toInt()}%", color = HelmColors.Txt, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = HelmSpacing.Sm))
         }
@@ -235,10 +235,10 @@ private fun QuotaGraph(usage: SessionQuotaUsage) {
         drawLine(HelmColors.Line, Offset(0f, size.height), Offset(size.width, size.height), guide)
         val stroke = Stroke(2.dp.toPx(), join = StrokeJoin.Round)
         drawPath(line { it.third }, HelmColors.QuotaWeek, style = stroke)
-        drawPath(line { it.second }, HelmColors.Accent, style = stroke)
+        drawPath(line { it.second }, HelmColors.Quota5h, style = stroke)
     }
     Row(modifier = Modifier.padding(top = HelmSpacing.Xs), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Md)) {
-        QuotaLegendItem("5h", usage.fiveHour, HelmColors.Accent)
+        QuotaLegendItem("5h", usage.fiveHour, HelmColors.Quota5h)
         QuotaLegendItem("Week", usage.weekly, HelmColors.QuotaWeek)
     }
 }
@@ -252,10 +252,10 @@ private fun QuotaLegendItem(label: String, window: SessionQuotaWindow, color: Co
     }
 }
 
-private fun quotaLevelColor(usedPercent: Float) = when {
+private fun quotaLevelColor(usedPercent: Float, okColor: Color = HelmColors.Accent) = when {
     usedPercent >= QUOTA_RED_AT_PERCENT -> HelmColors.Danger
     usedPercent >= QUOTA_AMBER_AT_PERCENT -> HelmColors.CacheWarn
-    else -> HelmColors.Accent
+    else -> okColor
 }
 
 /** Two quick pulses then a rest, like a pulse — fast enough to catch the eye in a list. */

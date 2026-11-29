@@ -72,7 +72,8 @@ object HelmColors {
     /** Destructive actions — "Close session", "Reject". */
     val Danger = Color(0xFFF87171)
 
-    /** The weekly quota line and label; the desktop's --info, so both cards read alike. 5h uses [Accent]. */
+    /** Quota window hues (desktop --quota-5h / --quota-week): never [Accent] (context) nor amber/red (warnings). */
+    val Quota5h = Color(0xFFFF6EC7)
     val QuotaWeek = Color(0xFF6C8CFF)
 
     /** User Tasks post-its: project tints, AI-author edge, ink on a note, and checklist progress. */
