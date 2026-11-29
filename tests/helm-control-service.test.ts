@@ -1589,7 +1589,7 @@ describe('HelmControlService.restartHelm', () => {
   });
 
   it('creates a one-shot direct self-resume task before emitting restart-requested when a resumePrompt is given', () => {
-    const schedulerManager = { createTask: vi.fn((_params: unknown) => ({ id: 'task-1' })) };
+    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn((_params: unknown) => ({ id: 'task-1' })) };
     const { service, sessionManager } = makeService(schedulerManager);
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
     (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -1624,7 +1624,7 @@ describe('HelmControlService.restartHelm', () => {
   });
 
   it('rejects a resumePrompt when resume is false — the caller session is closed and cannot be re-prompted', () => {
-    const schedulerManager = { createTask: vi.fn() };
+    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn() };
     const { service } = makeService(schedulerManager);
     const listener = vi.fn();
     service.on('restart-requested', listener);
@@ -1636,7 +1636,7 @@ describe('HelmControlService.restartHelm', () => {
   });
 
   it('rejects a resumePrompt without a caller session identity', () => {
-    const schedulerManager = { createTask: vi.fn() };
+    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn() };
     const { service } = makeService(schedulerManager);
     const listener = vi.fn();
     service.on('restart-requested', listener);
@@ -1647,7 +1647,7 @@ describe('HelmControlService.restartHelm', () => {
   });
 
   it('rejects a resumePrompt when the caller session cannot be found, before restarting', () => {
-    const schedulerManager = { createTask: vi.fn() };
+    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn() };
     const { service, sessionManager } = makeService(schedulerManager);
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
     (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue(null);
@@ -1698,7 +1698,7 @@ describe('HelmControlService.restartHelmGated (helm_restart two-phase gate)', ()
   });
 
   it('phase 2 — a valid caller-owned artifact restarts and its content becomes the self-resume prompt', () => {
-    const schedulerManager = { createTask: vi.fn((_params: unknown) => ({ id: 'task-1' })) };
+    const schedulerManager = { on: vi.fn(), listTasks: () => [], createTask: vi.fn((_params: unknown) => ({ id: 'task-1' })) };
     const { service, sessionManager } = makeGatedService(schedulerManager);
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([]);
     (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({

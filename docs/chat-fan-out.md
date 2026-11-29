@@ -186,6 +186,11 @@ What still refreshes on its own schedule: a row's git branch and a keep-warm
 window expiring are not session events, so they update with the next change to
 that row, or the next whole fetch.
 
+A row's `scheduled` flag (the 🕒, same rule as the desktop row — see
+`src/session/scheduled-task-indicator.ts`) is not a session event either, so
+the feed follows the scheduler too: on each task event it diffs the set of
+scheduled sessions and moves only the rows whose flag flipped.
+
 `kind` names the feed so the same record can announce other lists later; only
 `sessions` exists. Protocol 5 marks the feature — see
 [mobile-secure-channel.md](mobile-secure-channel.md).

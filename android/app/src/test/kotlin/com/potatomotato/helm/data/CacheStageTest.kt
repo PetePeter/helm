@@ -63,9 +63,10 @@ class CacheStageTest {
         assertEquals("", parse().statusIcons(now))
         assertEquals("🔒", parse("locked" to true).statusIcons(now))
         assertEquals(
-            "🔒 ❄️ ⏰",
-            parse("locked" to true, "frozen" to true, "keepWarm" to true).statusIcons(now),
+            "🔒 ❄️ ⏰ 🕒",
+            parse("locked" to true, "frozen" to true, "keepWarm" to true, "scheduled" to true).statusIcons(now),
         )
+        assertEquals("🕒", parse("scheduled" to true).statusIcons(now))
     }
 
 }

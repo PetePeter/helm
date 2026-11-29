@@ -37,6 +37,7 @@ import { HelmPeerService } from './services/helm-peer-service.js';
 import { HelmMobileService, type MobileDeps } from './services/helm-mobile-service.js';
 import { logger } from '../utils/logger.js';
 import type { ScheduledTaskManager } from '../session/scheduled-task-manager.js';
+import { scheduledSessionIds } from '../session/scheduled-task-indicator.js';
 import type { RingRetry } from '../session/ring-retry.js';
 import type { CreateScheduledTaskParams, ScheduledTask, UpdateScheduledTaskParams } from '../types/scheduled-task.js';
 import type { ContextBindingTargetType, ContextNode, ContextPermission, PlanContextRef } from '../types/context.js';
@@ -180,6 +181,8 @@ export interface SessionSummary {
   locked?: boolean;
   /** Keep-warm is on (absent when off). */
   keepWarm?: boolean;
+  /** A pending direct scheduled task targets this session (absent when none). */
+  scheduled?: boolean;
   /** The session's mission TL;DR, who set it, and when (epoch ms). */
   mission?: { text: string; setBy: 'user' | 'ai'; setAt: number };
   /** The LLM's expected completion time, in epoch milliseconds. */
@@ -468,6 +471,11 @@ export class HelmControlService extends EventEmitter {
     this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
     this.planAttachmentService = new HelmPlanAttachmentService(planManager, attachmentManager);
     this.chatService = new HelmChatService(configLoader, sessionManager);
+    if (schedulerManager) {
+      this.sessionService.setScheduledSessionLookup(
+        sessionId => scheduledSessionIds(schedulerManager.listTasks()).has(sessionId));
+      this.sessionChangeFeed.attachScheduler(schedulerManager);
+    }
     this.schedulerService = schedulerManager
       ? new HelmSchedulerService(schedulerManager, configLoader, projectStore, (sessionId) => {
         const session = sessionManager.getSession(sessionId);

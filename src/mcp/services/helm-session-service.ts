@@ -80,6 +80,12 @@ export class HelmSessionService {
     this.apiContextSizeLookup = lookup;
   }
 
+  /** Late-bound: flags rows a pending direct scheduled task targets. */
+  setScheduledSessionLookup(lookup: (sessionId: string) => boolean): void {
+    this.scheduledSessionLookup = lookup;
+  }
+  private scheduledSessionLookup: ((sessionId: string) => boolean) | null = null;
+
   /** Late-bound: includes the caller profile's active todos on each session row. */
   setSessionTodosLookup(lookup: (sessionId: string) => SessionTodo[]): void {
     this.sessionTodosLookup = lookup;
@@ -521,6 +527,7 @@ export class HelmSessionService {
       ...(session.locked ? { locked: true } : {}),
       ...(session.frozen ? { frozen: true } : {}),
       ...(session.keepWarm ? { keepWarm: true } : {}),
+      ...(this.scheduledSessionLookup?.(session.id) ? { scheduled: true } : {}),
       ...(session.lastPromptAt != null ? { lastPromptAtEpochMs: session.lastPromptAt } : {}),
       cacheWarnMinutes: warnAfterMs(cliEntry) / 60_000,
       cacheExpireMinutes: expireAfterMs(cliEntry) / 60_000,

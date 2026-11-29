@@ -2,24 +2,11 @@ import { defineStore } from 'pinia';
 import { reactive } from 'vue';
 import { eventsClient, schedulerClient } from '../ipc/clients.js';
 import type { ScheduledTask } from '../../src/types/scheduled-task.js';
+import { nearestScheduledTaskBySession } from '../../src/session/scheduled-task-indicator.js';
 
 function buildTooltips(tasks: readonly ScheduledTask[]): Map<string, string> {
-  const nearestBySession = new Map<string, { task: ScheduledTask; nextRunAt: Date }>();
-  for (const task of tasks) {
-    const sessionId = task.targetSessionId;
-    if (task.status !== 'pending' || task.mode !== 'direct' || !sessionId
-      || task.scheduleKind === 'none' || task.enabled === false) continue;
-
-    const nextRunAt = new Date(task.nextRunAt ?? task.scheduledTime);
-    if (!Number.isFinite(nextRunAt.getTime())) continue;
-    const current = nearestBySession.get(sessionId);
-    if (!current || nextRunAt.getTime() < current.nextRunAt.getTime()) {
-      nearestBySession.set(sessionId, { task, nextRunAt });
-    }
-  }
-
   const tooltips = new Map<string, string>();
-  for (const [sessionId, { task, nextRunAt }] of nearestBySession) {
+  for (const [sessionId, { task, nextRunAt }] of nearestScheduledTaskBySession(tasks)) {
     tooltips.set(sessionId, `Scheduled task: ${task.title}  next ${nextRunAt.toLocaleString()}`);
   }
   return tooltips;

@@ -10,6 +10,8 @@ import { describe, it, expect } from 'vitest';
 import { SessionChangeFeed } from '../src/session/session-change-feed';
 import { SessionManager } from '../src/session/manager';
 import { TodoManager } from '../src/session/todo-manager';
+import { EventEmitter } from 'node:events';
+import type { ScheduledTask } from '../src/types/scheduled-task';
 
 function feedAt(epoch = 'e1', maxTombstones?: number): SessionChangeFeed {
   return new SessionChangeFeed({ epoch, maxTombstones });
@@ -184,5 +186,36 @@ describe('SessionChangeFeed following a TodoManager', () => {
     todos.add('s2', 'After disposal');
     expect(profileFeed.seq).toBe(0);
     otherProfileFeed.dispose();
+  });
+
+  it('moves only the rows whose scheduled clock flips on scheduler events', () => {
+    const scheduler = Object.assign(new EventEmitter(), { tasks: [] as ScheduledTask[], listTasks() { return this.tasks; } });
+    const task = (id: string, targetSessionId: string, status = 'pending') => ({
+      id, title: id, mode: 'direct', status, targetSessionId, scheduleKind: 'once',
+      scheduledTime: new Date(2030, 0, 1),
+    }) as unknown as ScheduledTask;
+    const feed = feedAt();
+    feed.attachScheduler(scheduler);
+
+    let cursor = { epoch: 'e1', seq: feed.seq };
+    scheduler.tasks = [task('t1', 's1')];
+    scheduler.emit('task:changed');
+    expect(feed.since(cursor)).toEqual({ full: false, changed: ['s1'], removed: [] });
+
+    cursor = { epoch: 'e1', seq: feed.seq };
+    scheduler.emit('task:changed');
+    expect(feed.seq).toBe(cursor.seq);
+
+    scheduler.tasks = [task('t1', 's2')];
+    scheduler.emit('task:changed');
+    expect(feed.since(cursor)).toEqual({ full: false, changed: expect.arrayContaining(['s1', 's2']), removed: [] });
+
+    cursor = { epoch: 'e1', seq: feed.seq };
+    scheduler.tasks = [task('t1', 's2', 'completed')];
+    scheduler.emit('task:deleted');
+    expect(feed.since(cursor)).toEqual({ full: false, changed: ['s2'], removed: [] });
+
+    feed.dispose();
+    expect(scheduler.listenerCount('task:changed')).toBe(0);
   });
 });

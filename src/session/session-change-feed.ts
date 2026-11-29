@@ -20,6 +20,8 @@
 
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import type { ScheduledTask } from '../types/scheduled-task.js';
+import { scheduledSessionIds } from './scheduled-task-indicator.js';
 
 /** Where a reader has got to. Meaningless outside the epoch that issued it. */
 export interface SessionFeedCursor {
@@ -44,6 +46,13 @@ export interface SessionFeedSource {
 export interface SessionTodoFeedSource {
   on(event: 'todos:changed', handler: (event: { sessionId: string }) => void): unknown;
   off?(event: 'todos:changed', handler: (event: { sessionId: string }) => void): unknown;
+}
+
+/** The scheduler slice whose task changes flip a row's scheduled clock. */
+export interface SessionSchedulerFeedSource {
+  on(event: 'task:changed' | 'task:deleted', handler: () => void): unknown;
+  off?(event: 'task:changed' | 'task:deleted', handler: () => void): unknown;
+  listTasks(): readonly ScheduledTask[];
 }
 
 export interface SessionChangeFeedOptions {
@@ -73,6 +82,7 @@ export class SessionChangeFeed extends EventEmitter {
     removed: (event: { sessionId: string }) => void;
   }>();
   private readonly todoSources = new Map<SessionTodoFeedSource, (event: { sessionId: string }) => void>();
+  private readonly schedulerSources = new Map<SessionSchedulerFeedSource, () => void>();
 
   constructor(options: SessionChangeFeedOptions = {}) {
     super();
@@ -120,10 +130,39 @@ export class SessionChangeFeed extends EventEmitter {
     this.todoSources.delete(source);
   }
 
+  /**
+   * Follow a scheduler. A task event can move a row onto or off the scheduled
+   * clock (including the session a retargeted or deleted task left), so the
+   * feed diffs the scheduled set and moves only the rows whose flag flipped.
+   */
+  attachScheduler(source: SessionSchedulerFeedSource): void {
+    this.detachScheduler(source);
+    let scheduled = scheduledSessionIds(source.listTasks());
+    const handler = () => {
+      const next = scheduledSessionIds(source.listTasks());
+      for (const id of scheduled) if (!next.has(id)) this.touch(id);
+      for (const id of next) if (!scheduled.has(id)) this.touch(id);
+      scheduled = next;
+    };
+    source.on('task:changed', handler);
+    source.on('task:deleted', handler);
+    this.schedulerSources.set(source, handler);
+  }
+
+  /** Stop following a scheduler and release its listeners. */
+  detachScheduler(source: SessionSchedulerFeedSource): void {
+    const handler = this.schedulerSources.get(source);
+    if (!handler) return;
+    source.off?.('task:changed', handler);
+    source.off?.('task:deleted', handler);
+    this.schedulerSources.delete(source);
+  }
+
   /** Release every source and listener when the owning runtime is disposed. */
   dispose(): void {
     for (const source of this.sources.keys()) this.detach(source);
     for (const source of this.todoSources.keys()) this.detachTodos(source);
+    for (const source of this.schedulerSources.keys()) this.detachScheduler(source);
     this.removeAllListeners();
     this.changedAt.clear();
     this.removedAt.clear();

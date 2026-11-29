@@ -83,6 +83,16 @@ describe('HelmSessionService.listSessions', () => {
     expect(stale.quotaUsage).toBeNull();
   });
 
+  it('flags scheduled rows only when the scheduler lookup says so', () => {
+    const sessionManager = makeSessionManager([{ id: 's1', name: 'A', cliType: 'claude-code' }, { id: 's2', name: 'B', cliType: 'claude-code' }]);
+    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
+    expect(service.listSessions()[0]).not.toHaveProperty('scheduled');
+    service.setScheduledSessionLookup(id => id === 's1');
+    const [a, b] = service.listSessions();
+    expect(a.scheduled).toBe(true);
+    expect(b).not.toHaveProperty('scheduled');
+  });
+
   it('serializes only bounded active todos and omits an empty list', () => {
     const sessionManager = makeSessionManager([{ id: 's1', name: 'A', cliType: 'claude-code' }]);
     const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);

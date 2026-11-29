@@ -70,6 +70,8 @@ data class HelmSession(
     val locked: Boolean = false,
     /** Keep-warm pings run until switched off. */
     val keepWarm: Boolean = false,
+    /** A pending direct scheduled task targets this session (desktop's 🕒). */
+    val scheduled: Boolean = false,
     /** Desktop-clock epoch ms of the last prompt — the clock the cache windows count from. */
     val lastPromptAtEpochMs: Long? = null,
     /** The CLI type's short / long prompt-cache windows, in minutes. */
@@ -84,11 +86,12 @@ data class HelmSession(
     /** Open and waiting todos carried by the desktop session row. */
     val todos: List<SessionTodo> = emptyList(),
 ) {
-    /** Lock / frozen / keep-warm, as the desktop row shows them — every one that applies. */
+    /** Lock / frozen / keep-warm / scheduled, as the desktop row shows them — every one that applies. */
     fun statusIcons(nowMs: Long): String = listOfNotNull(
         "🔒".takeIf { locked },
         "❄️".takeIf { frozen },
         "⏰".takeIf { keepWarm },
+        "🕒".takeIf { scheduled },
     ).joinToString(" ")
 
     /**
@@ -271,6 +274,7 @@ object SessionWire {
             frozen = summary.opt("frozen") == true,
             locked = summary.opt("locked") == true,
             keepWarm = summary.opt("keepWarm") == true,
+            scheduled = summary.opt("scheduled") == true,
             lastPromptAtEpochMs = (summary.opt("lastPromptAtEpochMs") as? Number)?.toLong(),
             cacheWarnMinutes = (summary.opt("cacheWarnMinutes") as? Number)?.toInt()?.takeIf { it > 0 } ?: 5,
             cacheExpireMinutes = (summary.opt("cacheExpireMinutes") as? Number)?.toInt()?.takeIf { it > 0 } ?: 60,
