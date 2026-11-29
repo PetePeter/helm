@@ -29,7 +29,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.R
+import com.potatomotato.helm.data.Draft
 import com.potatomotato.helm.data.Snapshot
+import com.potatomotato.helm.data.attachToDraft
+import androidx.compose.ui.text.TextRange
 import com.potatomotato.helm.ui.chat.Composer
 import com.potatomotato.helm.ui.chat.ComposerSwap
 import com.potatomotato.helm.ui.components.Hairline
@@ -51,7 +54,12 @@ import androidx.compose.ui.unit.dp
  * Input goes out as sequence syntax through [onInput].
  */
 @Composable
-internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit, onChat: () -> Unit, onCall: (() -> Unit)?) {
+internal fun TerminalScreen(
+    snapshot: Snapshot,
+    onInput: (String) -> Unit,
+    onChat: () -> Unit,
+    onAttach: ((insert: (path: String) -> Unit) -> Unit)?,
+) {
     // The actions are rebuilt on every recomposition — each poll is one — so
     // the keyboard must outlive them or an armed Ctrl would silently reset.
     val latestInput by rememberUpdatedState(onInput)
@@ -92,8 +100,17 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit, onCha
                 if (grewByOne && keyboard.typed(typed)) ctrl = keyboard.ctrl else draft = next
             },
             swap = ComposerSwap("", R.string.session_tab_chat, onChat, iconRes = R.drawable.ic_chat),
-            onCall = onCall,
-            onAttach = null,
+            onCall = null,
+            voice = false,
+            // The uploaded file's path lands at the caret, as it does in Chat.
+            onAttach = onAttach?.let { attach ->
+                {
+                    attach { path ->
+                        val next = attachToDraft(Draft(draft.text, draft.selection.min), path)
+                        draft = TextFieldValue(next.text, TextRange(next.caret))
+                    }
+                }
+            },
             onSend = { text ->
                 keyboard.send(text)
                 draft = TextFieldValue()

@@ -75,6 +75,11 @@ internal fun Composer(
     onSend: (String) -> Unit,
     allowEmpty: Boolean = false,
     placeholderRes: Int = R.string.chat_placeholder,
+    /**
+     * False drops the mic/call circle for a plain attach circle. A terminal
+     * takes keystrokes, not dictation or a call, but a file path it can use.
+     */
+    voice: Boolean = true,
 ) {
     Hairline()
     val dictation = rememberDictation(draft = draft, onDraft = onDraft, onSubmit = onSend)
@@ -109,6 +114,7 @@ internal fun Composer(
                 hasText = draft.text.isNotBlank(),
                 allowEmpty = allowEmpty,
                 swap = swap,
+                voice = voice,
                 onCall = onCall,
                 onSend = { onSend(draft.text) },
                 onAttach = onAttach,
@@ -124,14 +130,20 @@ private fun ComposerControls(
     hasText: Boolean,
     allowEmpty: Boolean,
     swap: ComposerSwap,
+    voice: Boolean,
     onCall: (() -> Unit)?,
     onSend: () -> Unit,
     onAttach: (() -> Unit)?,
 ) {
     val controls: @Composable () -> Unit = {
         ComposerSwapButton(swap)
-        ComposerVoice(dictation = dictation, onCall = onCall)
-        ComposerSend(hasText = hasText, allowEmpty = allowEmpty, onSend = onSend, onAttach = onAttach)
+        if (voice) {
+            ComposerVoice(dictation = dictation, onCall = onCall)
+            ComposerSend(hasText = hasText, allowEmpty = allowEmpty, onSend = onSend, onAttach = onAttach)
+        } else {
+            ComposerAttach(onAttach)
+            ComposerSend(hasText = hasText, allowEmpty = allowEmpty, onSend = onSend, onAttach = null)
+        }
     }
     if (horizontal) {
         Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm), verticalAlignment = Alignment.CenterVertically) {
@@ -208,6 +220,27 @@ private fun ComposerDraft(
  * offers Chat back. Same spot on both, so the thumb finds the way home.
  */
 internal class ComposerSwap(val glyph: String, val labelRes: Int, val onClick: () -> Unit, val iconRes: Int? = null)
+
+/** Tap to pick a file; its path lands in the draft. Dark when there is no attach path. */
+@Composable
+private fun ComposerAttach(onAttach: (() -> Unit)?) {
+    val label = stringResource(R.string.chat_attach)
+    Box(
+        modifier = Modifier
+            .size(HelmSize.MicButton)
+            .clip(CircleShape)
+            .background(if (onAttach != null) HelmColors.Accent else HelmColors.Surface2)
+            .clickable(enabled = onAttach != null) { onAttach?.invoke() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.chat_attach_glyph),
+            color = if (onAttach != null) HelmColors.OnAccent else HelmColors.Dim,
+            style = HelmType.SendGlyph,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+    }
+}
 
 @Composable
 private fun ComposerSwapButton(swap: ComposerSwap) {

@@ -35,7 +35,7 @@ internal fun SessionTabBody(
             snapshot = state.snapshot,
             onInput = actions.session.onTerminalInput,
             onChat = { actions.session.onSelectTab(SessionTab.Chat) },
-            onCall = if (state.liveCall == null) ({ actions.chat.onCall(session.id) }) else null,
+            onAttach = { insert -> actions.chat.onAttach(session.id, insert) },
         )
 
         SessionTab.Artifacts -> ArtifactsScreen(

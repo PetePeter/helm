@@ -128,7 +128,8 @@ removes.
   dropped. Below it, two rows of pill keys a phone keyboard lacks (Esc, Tab, ↑,
   ⌫, Ctrl, ⏎ / ⇧Tab, ←, ↓, →, ^C, Del) in accent outline (filled while
   held, acting on release), and the Chat composer — same stacked circles, with
-  💬 in the first slot swapping back to Chat. Everything goes out as
+  a chat circle in the first slot swapping back to Chat, and 📎 attach in place
+  of the mic/call circle (the uploaded file's path lands at the caret). Everything goes out as
   `session_send_input` sequence syntax. Send types the draft literally (braces
   doubled) and presses Enter; an empty send is a bare Enter. Input re-reads
   the screen at once. Long lines scroll sideways, never wrap.
