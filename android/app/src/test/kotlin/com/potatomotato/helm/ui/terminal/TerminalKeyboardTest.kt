@@ -48,16 +48,16 @@ class TerminalKeyboardTest {
     }
 
     @Test
-    fun `sent text is literal - braces escaped and no enter appended`() {
+    fun `sent text is literal with braces escaped, then submitted`() {
         keyboard.send("fix {Enter} it}")
 
-        assertEquals(listOf("fix {{Enter}} it}}"), sent)
+        assertEquals(listOf("fix {{Enter}} it}}{Enter}"), sent)
     }
 
     @Test
-    fun `blank text sends nothing`() {
+    fun `sending an empty draft presses enter`() {
         keyboard.send("")
 
-        assertTrue(sent.isEmpty())
+        assertEquals(listOf("{Enter}"), sent)
     }
 }

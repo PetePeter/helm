@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.potatomotato.helm.R
 import com.potatomotato.helm.ui.components.Hairline
@@ -79,6 +80,7 @@ internal fun Composer(
      */
     stackControls: Boolean = true,
     placeholderRes: Int = R.string.chat_placeholder,
+    draftMinHeight: Dp = 0.dp,
 ) {
     Hairline()
     val dictation = rememberDictation(draft = draft, onDraft = onDraft, onSubmit = onSend)
@@ -104,7 +106,7 @@ internal fun Composer(
                 onSend = { onSend(draft.text) },
                 placeholderRes = placeholderRes,
                 modifier = Modifier.weight(1f).heightIn(
-                    min = if (horizontalActions) HelmSize.MicButton else STACKED_CONTROLS_HEIGHT,
+                    min = maxOf(draftMinHeight, if (horizontalActions) HelmSize.MicButton else STACKED_CONTROLS_HEIGHT),
                 ),
             )
             ComposerControls(

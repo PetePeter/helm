@@ -24,8 +24,7 @@ enum class TerminalKey(val label: String, internal val token: String) {
  * Ctrl is a latch, not a held key — a phone has no second finger free for a
  * chord. Armed, it combines with exactly the next key or typed letter, then
  * releases. Typed text is literal: braces are doubled so a draft containing
- * `{Enter}` types those characters rather than pressing the key, and no Enter
- * is added — Enter is a key the user presses.
+ * `{Enter}` types those characters rather than pressing the key.
  */
 class TerminalKeyboard(private val emit: (String) -> Unit) {
     var ctrl: Boolean = false
@@ -52,8 +51,8 @@ class TerminalKeyboard(private val emit: (String) -> Unit) {
         return true
     }
 
+    /** Send submits, like a chat send: the literal text, then Enter. Empty is a bare Enter. */
     fun send(text: String) {
-        if (text.isEmpty()) return
-        emit(text.replace("{", "{{").replace("}", "}}"))
+        emit(text.replace("{", "{{").replace("}", "}}") + "{Enter}")
     }
 }

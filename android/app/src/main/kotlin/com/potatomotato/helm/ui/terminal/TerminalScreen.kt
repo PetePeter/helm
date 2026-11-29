@@ -36,6 +36,8 @@ import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
 import com.potatomotato.helm.ui.theme.HelmSize
 import com.potatomotato.helm.ui.theme.HelmSpacing
+import com.potatomotato.helm.ui.theme.HelmType
+import androidx.compose.ui.unit.dp
 
 /**
  * The session's terminal as a place: the live-read screen, a row of the keys
@@ -57,7 +59,7 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(HelmColors.Bg)) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (snapshot) {
-                is Snapshot.Lines -> Tail(snapshot.lines, follow = true)
+                is Snapshot.Lines -> Tail(snapshot.lines, follow = true, wrap = true)
                 is Snapshot.Failed -> Placeholder(snapshot.message, HelmColors.Danger)
                 is Snapshot.Loading -> Placeholder(stringResource(R.string.snapshot_loading, snapshot.lines))
                 Snapshot.Idle -> Unit
@@ -93,13 +95,21 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
                 keyboard.send(text)
                 draft = TextFieldValue()
             },
+            allowEmpty = true,
             stackControls = false,
+            draftMinHeight = DRAFT_MIN_HEIGHT,
             placeholderRes = R.string.terminal_placeholder,
         )
     }
 }
 
-/** Two rows of pills in the composer's colours. An armed Ctrl wears the accent. */
+/** Room for about three lines, so a typed command is readable before it goes. */
+private val DRAFT_MIN_HEIGHT = 96.dp
+
+/** Pills shorter than a touch target: the screen above is what the tab is for. */
+private val KEY_HEIGHT = 34.dp
+
+/** Two rows of pills in the composer's accent. An armed Ctrl fills. */
 @Composable
 private fun KeyRows(ctrl: Boolean, onCtrl: () -> Unit, onKey: (TerminalKey) -> Unit) {
     Column(
@@ -128,17 +138,17 @@ private fun KeyPill(label: String, on: Boolean, modifier: Modifier = Modifier, o
     val shape = RoundedCornerShape(HelmRadius.Pill)
     Box(
         modifier = modifier
-            .heightIn(min = HelmSize.TouchTarget)
+            .heightIn(min = KEY_HEIGHT)
             .clip(shape)
-            .background(if (on) HelmColors.AccentTint else HelmColors.Surface2)
-            .border(HelmSize.Hairline, if (on) HelmColors.Accent else HelmColors.Line, shape)
+            .background(if (on) HelmColors.Accent else HelmColors.Bg)
+            .border(HelmSize.Hairline, HelmColors.Accent, shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (on) HelmColors.Accent else HelmColors.Txt,
-            style = MaterialTheme.typography.labelLarge,
+            color = if (on) HelmColors.OnAccent else HelmColors.Accent,
+            style = HelmType.Terminal,
         )
     }
 }
