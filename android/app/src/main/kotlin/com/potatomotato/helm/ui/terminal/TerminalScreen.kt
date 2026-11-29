@@ -40,10 +40,10 @@ import com.potatomotato.helm.ui.control.Placeholder
 import com.potatomotato.helm.ui.control.Tail
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
-import com.potatomotato.helm.ui.theme.HelmSize
 import com.potatomotato.helm.ui.theme.HelmSpacing
-import com.potatomotato.helm.ui.theme.HelmType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 
 /**
  * The session's terminal as a place: the live-read screen, a row of the keys
@@ -123,6 +123,10 @@ internal fun TerminalScreen(
 
 /** Pills shorter than a touch target: the screen above is what the tab is for. */
 private val KEY_HEIGHT = 34.dp
+private val KEY_BORDER = 1.5.dp
+// Single glyphs (arrows, ⌫, ⏎) render thin at text size; they get a larger size to read at a glance.
+private val KEY_TEXT_SIZE = 15.sp
+private val KEY_GLYPH_SIZE = 20.sp
 
 /** Two rows of pills in the composer's accent. An armed Ctrl fills. */
 @Composable
@@ -160,14 +164,15 @@ private fun KeyPill(label: String, on: Boolean, modifier: Modifier = Modifier, o
             .heightIn(min = KEY_HEIGHT)
             .clip(shape)
             .background(if (filled) HelmColors.Accent else HelmColors.Bg)
-            .border(HelmSize.Hairline, HelmColors.Accent, shape)
+            .border(KEY_BORDER, HelmColors.Accent, shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (filled) HelmColors.OnAccent else HelmColors.Accent,
-            style = HelmType.Terminal,
+            fontSize = if (label.length == 1 && !label[0].isLetterOrDigit()) KEY_GLYPH_SIZE else KEY_TEXT_SIZE,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
