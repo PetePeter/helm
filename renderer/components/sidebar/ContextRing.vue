@@ -152,7 +152,7 @@ function showCard(event: MouseEvent): void {
           detailed
         />
         <div v-for="row in quotaRows" :key="row.label" class="quota-row" :class="`level-${row.level}`">
-          <span class="quota-row__label">{{ row.label }}</span>
+          <span class="quota-row__label" :class="row.label === 'Week' && 'quota-row__label--week'">{{ row.label }}</span>
           <span class="quota-row__bar"><span class="quota-row__fill" :style="{ width: `${row.leftPercent}%` }" /></span>
           <span class="quota-row__pct">{{ row.leftPercent }}%</span>
           <span v-if="row.resetIn || row.burn" class="quota-row__reset">
@@ -168,9 +168,16 @@ function showCard(event: MouseEvent): void {
           :height="QUOTA_GRAPH.height"
           aria-label="Quota left over the last 5 hours"
         >
+          <line class="quota-graph__guide" x1="0" :x2="QUOTA_GRAPH.width" y1="0" y2="0" />
+          <line class="quota-graph__guide" x1="0" :x2="QUOTA_GRAPH.width" :y1="QUOTA_GRAPH.height" :y2="QUOTA_GRAPH.height" />
           <polyline class="quota-graph__line quota-graph__line--week" :points="quotaGraph.weekly" />
           <polyline class="quota-graph__line" :points="quotaGraph.fiveHour" />
         </svg>
+        <div v-if="quotaGraph" class="quota-legend">
+          <span v-for="row in quotaRows" :key="row.label" class="quota-legend__item" :class="row.label === 'Week' && 'quota-legend__item--week'">
+            <i class="quota-legend__swatch" />{{ row.label }} {{ row.leftPercent }}%
+          </span>
+        </div>
       </div>
     </Teleport>
   </span>
@@ -268,13 +275,22 @@ function showCard(event: MouseEvent): void {
   margin-top: var(--spacing-xs);
   font-size: var(--font-size-xs);
 }
-.quota-row__label, .quota-row__reset { color: var(--text-secondary); }
+.quota-row__reset { color: var(--text-secondary); }
+/* Row labels share the graph's line colours so the legend reads the same in both places. */
+.quota-row__label { color: var(--accent); font-weight: 600; }
+.quota-row__label--week { color: var(--info); }
 .quota-row__pct { text-align: right; font-variant-numeric: tabular-nums; }
 .quota-row__bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .quota-row__fill { display: block; height: 100%; border-radius: 3px; background: var(--quota-color); }
 .quota-row__reset { grid-column: 2 / 4; }
 .quota-row__burn--hot { color: var(--danger); }
-.quota-graph { display: block; margin-top: var(--spacing-xs); background: var(--bg-secondary); border-radius: 4px; }
-.quota-graph__line { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.quota-graph__line--week { stroke: var(--text-secondary); stroke-dasharray: 3 2; }
+.quota-graph { display: block; overflow: visible; margin-top: var(--spacing-xs); background: var(--bg-secondary); border-radius: 4px; }
+.quota-graph__guide { stroke: var(--border); vector-effect: non-scaling-stroke; }
+/* Hue, not dash style, tells the windows apart: dashes read as limits elsewhere (context graph). */
+.quota-graph__line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.quota-graph__line--week { stroke: var(--info); }
+.quota-legend { display: flex; gap: var(--spacing-sm); margin-top: 4px; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+.quota-legend__item { display: inline-flex; align-items: center; gap: 4px; --swatch: var(--accent); }
+.quota-legend__item--week { --swatch: var(--info); }
+.quota-legend__swatch { width: 12px; height: 3px; border-radius: 2px; background: var(--swatch); }
 </style>

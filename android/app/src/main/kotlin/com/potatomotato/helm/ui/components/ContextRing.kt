@@ -47,7 +47,10 @@ import com.potatomotato.helm.data.QuotaBurn
 import com.potatomotato.helm.data.QuotaBurns
 import com.potatomotato.helm.data.QuotaWindowKey
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.Arrangement
 import com.potatomotato.helm.data.formatQuotaResetIn
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSpacing
@@ -171,8 +174,8 @@ fun ContextRingButton(
                     }
                     if (quotaUsage != null) {
                         val now = System.currentTimeMillis()
-                        QuotaRow("5h", quotaUsage.fiveHour, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now))
-                        QuotaRow("Week", quotaUsage.weekly, QuotaBurns.burn(quotaUsage, QuotaWindowKey.Weekly, now))
+                        QuotaRow("5h", HelmColors.Accent, quotaUsage.fiveHour, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now))
+                        QuotaRow("Week", HelmColors.QuotaWeek, quotaUsage.weekly, QuotaBurns.burn(quotaUsage, QuotaWindowKey.Weekly, now))
                         QuotaGraph(quotaUsage)
                     }
                 }
@@ -183,11 +186,11 @@ fun ContextRingButton(
 
 /** What is LEFT of one quota window: the bar drains right-to-left like the arcs. */
 @Composable
-private fun QuotaRow(label: String, window: SessionQuotaWindow, burn: QuotaBurn?) {
+private fun QuotaRow(label: String, lineColor: Color, window: SessionQuotaWindow, burn: QuotaBurn?) {
     val left = (100f - window.usedPercent).coerceIn(0f, 100f)
     Column(modifier = Modifier.fillMaxWidth().padding(top = HelmSpacing.Sm)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, color = HelmColors.Dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(QUOTA_LABEL_WIDTH))
+            Text(text = label, color = lineColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(QUOTA_LABEL_WIDTH))
             Box(
                 modifier = Modifier.weight(1f).height(QUOTA_BAR_HEIGHT).clip(RoundedCornerShape(50)).background(HelmColors.Line),
             ) {
@@ -205,7 +208,10 @@ private fun QuotaRow(label: String, window: SessionQuotaWindow, burn: QuotaBurn?
     }
 }
 
-/** % LEFT over the last few hours: solid 5h, dashed week, oldest at the left. Same as the desktop card. */
+/**
+ * % LEFT over the last few hours, oldest at the left, with a legend. Hue (not dash style) tells
+ * the windows apart: dashes mean limits on the context graph. Same as the desktop card.
+ */
 @Composable
 private fun QuotaGraph(usage: SessionQuotaUsage) {
     if (!QuotaBurns.graphReady(usage)) return
@@ -224,9 +230,25 @@ private fun QuotaGraph(usage: SessionQuotaUsage) {
                 if (i == 0) moveTo(x, y) else lineTo(x, y)
             }
         }
-        val stroke = 1.5.dp.toPx()
-        drawPath(line { it.third }, HelmColors.Dim, style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))))
-        drawPath(line { it.second }, HelmColors.Accent, style = Stroke(stroke))
+        val guide = 1.dp.toPx()
+        drawLine(HelmColors.Line, Offset(0f, 0f), Offset(size.width, 0f), guide)
+        drawLine(HelmColors.Line, Offset(0f, size.height), Offset(size.width, size.height), guide)
+        val stroke = Stroke(2.dp.toPx(), join = StrokeJoin.Round)
+        drawPath(line { it.third }, HelmColors.QuotaWeek, style = stroke)
+        drawPath(line { it.second }, HelmColors.Accent, style = stroke)
+    }
+    Row(modifier = Modifier.padding(top = HelmSpacing.Xs), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Md)) {
+        QuotaLegendItem("5h", usage.fiveHour, HelmColors.Accent)
+        QuotaLegendItem("Week", usage.weekly, HelmColors.QuotaWeek)
+    }
+}
+
+@Composable
+private fun QuotaLegendItem(label: String, window: SessionQuotaWindow, color: Color) {
+    val left = (100f - window.usedPercent).coerceIn(0f, 100f).toInt()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.width(12.dp).height(3.dp).clip(RoundedCornerShape(50)).background(color))
+        Text(text = "$label $left%", color = HelmColors.Txt, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = HelmSpacing.Xs))
     }
 }
 

@@ -52,6 +52,8 @@ describe('ContextRing hover card quota rows', () => {
     expect(rows[0].querySelector('.quota-row__burn--hot')).not.toBeNull();
     expect(rows[1].textContent).toContain('lasts to reset');
     expect(document.querySelectorAll('.quota-graph polyline')).toHaveLength(2);
+    const legend = [...document.querySelectorAll('.quota-legend__item')].map((el) => el.textContent?.replace(/\s+/g, ' ').trim());
+    expect(legend).toEqual(['5h 30%', 'Week 94%']);
     wrapper.unmount();
   });
 
