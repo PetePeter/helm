@@ -995,6 +995,31 @@ class HelmClientTest {
     }
 
     @Test
+    fun `confirmed terminal input re-reads the screen at once`() {
+        client.sessions.watchTerminal("s1")
+        client.onInbound(resultFor(lastCallId(), """{"screen":["$ "]}"""))
+        client.sessions.sendTerminal("s1", "ls{Enter}")
+
+        client.onInbound(resultFor(lastCallId(), "{}"))
+
+        assertEquals("session_read_terminal", JSONObject(String(sent.last(), Charsets.UTF_8)).getString("method"))
+    }
+
+    @Test
+    fun `input confirmed mid-read queues one more read after it`() {
+        client.sessions.watchTerminal("s1")
+        val read = lastCallId()
+        client.sessions.sendTerminal("s1", "ls{Enter}")
+        client.onInbound(resultFor(lastCallId(), "{}"))
+        val before = sent.size
+
+        client.onInbound(resultFor(read, """{"screen":["$ "]}"""))
+
+        assertEquals(before + 1, sent.size)
+        assertEquals("session_read_terminal", JSONObject(String(sent.last(), Charsets.UTF_8)).getString("method"))
+    }
+
+    @Test
     fun `terminal input goes out as session_send_input with no implied submit`() {
         client.sessions.sendTerminal("s1", "{Up}")
 

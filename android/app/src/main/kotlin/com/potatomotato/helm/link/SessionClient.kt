@@ -376,8 +376,25 @@ class SessionClient internal constructor(
         terminalReadInFlight = sessionId
         return readTerminal(sessionId, HelmClient.TERMINAL_LINES, HelmClient.SNAPSHOT_MODE) {
             if (terminalReadInFlight == sessionId) terminalReadInFlight = null
+            if (rereadPending == sessionId) {
+                rereadPending = null
+                watchTerminal(sessionId)
+            }
         }
     }
+
+    /**
+     * Re-read now rather than on the next tick — input just landed and the
+     * user is watching for its effect. A read already in flight may predate
+     * the input, so one more follows it instead of stacking beside it.
+     */
+    private fun rereadTerminal(sessionId: String) {
+        if (!control.isWatchingTerminal(sessionId)) return
+        if (terminalReadInFlight == sessionId) rereadPending = sessionId else watchTerminal(sessionId)
+    }
+
+    @Volatile
+    private var rereadPending: String? = null
 
     @Volatile
     private var terminalReadInFlight: String? = null
@@ -393,6 +410,7 @@ class SessionClient internal constructor(
             linkedMapOf("sessionId" to sessionId, "sequence" to sequence, "impliedSubmit" to false, "verify" to false),
         ) { outcome ->
             if (outcome is HelmClient.Outcome.Failed) control.noticed(SessionAction.TerminalInput, core.outcomeFor(outcome))
+            else rereadTerminal(sessionId)
         }
 
     /**

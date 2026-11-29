@@ -34,6 +34,7 @@ internal fun SessionTabBody(
         SessionTab.Terminal -> TerminalScreen(
             snapshot = state.snapshot,
             onInput = actions.session.onTerminalInput,
+            onChat = { actions.session.onSelectTab(SessionTab.Chat) },
         )
 
         SessionTab.Artifacts -> ArtifactsScreen(

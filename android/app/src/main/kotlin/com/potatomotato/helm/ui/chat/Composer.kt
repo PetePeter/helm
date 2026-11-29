@@ -50,7 +50,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.potatomotato.helm.R
 import com.potatomotato.helm.ui.components.Hairline
@@ -68,26 +67,19 @@ import com.potatomotato.helm.voice.PttKeyBinding
 internal fun Composer(
     draft: TextFieldValue,
     onDraft: (TextFieldValue) -> Unit,
-    onTerminal: (() -> Unit)?,
+    swap: ComposerSwap,
     onCall: (() -> Unit)?,
     onAttach: (() -> Unit)?,
     onSend: (String) -> Unit,
     allowEmpty: Boolean = false,
-    /**
-     * False keeps the controls in one row at any width. Chat stacks three
-     * circles on a narrow phone to give the draft room; the Terminal tab has
-     * two and needs the height for the screen it shows.
-     */
-    stackControls: Boolean = true,
     placeholderRes: Int = R.string.chat_placeholder,
-    draftMinHeight: Dp = 0.dp,
 ) {
     Hairline()
     val dictation = rememberDictation(draft = draft, onDraft = onDraft, onSubmit = onSend)
     if (dictation.message != null) ComposerNote(dictation.message)
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val horizontalActions = !stackControls || maxWidth >= HORIZONTAL_COMPOSER_MIN_WIDTH
+        val horizontalActions = maxWidth >= HORIZONTAL_COMPOSER_MIN_WIDTH
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -106,7 +98,7 @@ internal fun Composer(
                 onSend = { onSend(draft.text) },
                 placeholderRes = placeholderRes,
                 modifier = Modifier.weight(1f).heightIn(
-                    min = maxOf(draftMinHeight, if (horizontalActions) HelmSize.MicButton else STACKED_CONTROLS_HEIGHT),
+                    min = if (horizontalActions) HelmSize.MicButton else STACKED_CONTROLS_HEIGHT,
                 ),
             )
             ComposerControls(
@@ -114,7 +106,7 @@ internal fun Composer(
                 dictation = dictation,
                 hasText = draft.text.isNotBlank(),
                 allowEmpty = allowEmpty,
-                onTerminal = onTerminal,
+                swap = swap,
                 onCall = onCall,
                 onSend = { onSend(draft.text) },
                 onAttach = onAttach,
@@ -129,13 +121,13 @@ private fun ComposerControls(
     dictation: DictationHandle,
     hasText: Boolean,
     allowEmpty: Boolean,
-    onTerminal: (() -> Unit)?,
+    swap: ComposerSwap,
     onCall: (() -> Unit)?,
     onSend: () -> Unit,
     onAttach: (() -> Unit)?,
 ) {
     val controls: @Composable () -> Unit = {
-        if (onTerminal != null) ComposerTerminal(onTerminal)
+        ComposerSwapButton(swap)
         ComposerVoice(dictation = dictation, onCall = onCall)
         ComposerSend(hasText = hasText, allowEmpty = allowEmpty, onSend = onSend, onAttach = onAttach)
     }
@@ -208,24 +200,29 @@ private fun ComposerDraft(
     }
 }
 
-// A shortcut to the session's Terminal tab, where a user already composing
-// a reply can answer a prompt the chat cannot (a menu, a y/n).
+/**
+ * The first circle hops between a session's two typing places: Chat offers
+ * the Terminal (to answer a menu or a y/n the chat cannot), and the Terminal
+ * offers Chat back. Same spot on both, so the thumb finds the way home.
+ */
+internal class ComposerSwap(val glyph: String, val labelRes: Int, val onClick: () -> Unit)
+
 @Composable
-private fun ComposerTerminal(onTerminal: () -> Unit) {
-    val terminalLabel = stringResource(R.string.control_action_snapshot)
+private fun ComposerSwapButton(swap: ComposerSwap) {
+    val label = stringResource(swap.labelRes)
     Box(
         modifier = Modifier
             .size(HelmSize.MicButton)
             .clip(CircleShape)
             .background(HelmColors.Accent)
-            .clickable(onClick = onTerminal),
+            .clickable(onClick = swap.onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "🖥",
+            text = swap.glyph,
             color = HelmColors.OnAccent,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.semantics { contentDescription = terminalLabel },
+            modifier = Modifier.semantics { contentDescription = label },
         )
     }
 }

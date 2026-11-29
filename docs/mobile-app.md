@@ -126,10 +126,12 @@ removes.
   session or backgrounding stops it). The screen stays up between reads; a failed
   read keeps it, marked offline, and a late answer for the previous session is
   dropped. Below it, two rows of pill keys a phone keyboard lacks (Esc, Tab, ↑,
-  ⌫, Ctrl, ⏎ / ⇧Tab, ←, ↓, →, ^C, Del) in accent outline, and the Chat
-  composer held to one row with a three-line draft. Everything goes out as
+  ⌫, Ctrl, ⏎ / ⇧Tab, ←, ↓, →, ^C, Del) in accent outline (filled while
+  held, acting on release), and the Chat composer — same stacked circles, with
+  💬 in the first slot swapping back to Chat. Everything goes out as
   `session_send_input` sequence syntax. Send types the draft literally (braces
-  doubled) and presses Enter; an empty send is a bare Enter. Long lines wrap.
+  doubled) and presses Enter; an empty send is a bare Enter. Input re-reads
+  the screen at once. Long lines scroll sideways, never wrap.
   Ctrl is a one-shot latch: armed, it chords with the next key or typed letter.
   Chat's 🖥 button jumps here.
 

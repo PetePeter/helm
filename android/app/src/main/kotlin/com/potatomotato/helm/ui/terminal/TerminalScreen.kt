@@ -3,6 +3,8 @@ package com.potatomotato.helm.ui.terminal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.R
 import com.potatomotato.helm.data.Snapshot
 import com.potatomotato.helm.ui.chat.Composer
+import com.potatomotato.helm.ui.chat.ComposerSwap
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.control.Placeholder
 import com.potatomotato.helm.ui.control.Tail
@@ -48,7 +51,7 @@ import androidx.compose.ui.unit.dp
  * Input goes out as sequence syntax through [onInput].
  */
 @Composable
-internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
+internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit, onChat: () -> Unit) {
     // The actions are rebuilt on every recomposition — each poll is one — so
     // the keyboard must outlive them or an armed Ctrl would silently reset.
     val latestInput by rememberUpdatedState(onInput)
@@ -59,7 +62,7 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(HelmColors.Bg)) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (snapshot) {
-                is Snapshot.Lines -> Tail(snapshot.lines, follow = true, wrap = true)
+                is Snapshot.Lines -> Tail(snapshot.lines, follow = true)
                 is Snapshot.Failed -> Placeholder(snapshot.message, HelmColors.Danger)
                 is Snapshot.Loading -> Placeholder(stringResource(R.string.snapshot_loading, snapshot.lines))
                 Snapshot.Idle -> Unit
@@ -88,7 +91,7 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
                 val typed = if (grewByOne) next.text.substring(next.selection.start - 1, next.selection.start) else ""
                 if (grewByOne && keyboard.typed(typed)) ctrl = keyboard.ctrl else draft = next
             },
-            onTerminal = null,
+            swap = ComposerSwap("💬", R.string.session_tab_chat, onChat),
             onCall = null,
             onAttach = null,
             onSend = { text ->
@@ -96,15 +99,10 @@ internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
                 draft = TextFieldValue()
             },
             allowEmpty = true,
-            stackControls = false,
-            draftMinHeight = DRAFT_MIN_HEIGHT,
             placeholderRes = R.string.terminal_placeholder,
         )
     }
 }
-
-/** Room for about three lines, so a typed command is readable before it goes. */
-private val DRAFT_MIN_HEIGHT = 96.dp
 
 /** Pills shorter than a touch target: the screen above is what the tab is for. */
 private val KEY_HEIGHT = 34.dp
@@ -136,18 +134,22 @@ private fun KeyRows(ctrl: Boolean, onCtrl: () -> Unit, onKey: (TerminalKey) -> U
 @Composable
 private fun KeyPill(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(HelmRadius.Pill)
+    // Filled while the finger is down; the key acts on release, so sliding off cancels.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val filled = on || pressed
     Box(
         modifier = modifier
             .heightIn(min = KEY_HEIGHT)
             .clip(shape)
-            .background(if (on) HelmColors.Accent else HelmColors.Bg)
+            .background(if (filled) HelmColors.Accent else HelmColors.Bg)
             .border(HelmSize.Hairline, HelmColors.Accent, shape)
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (on) HelmColors.OnAccent else HelmColors.Accent,
+            color = if (filled) HelmColors.OnAccent else HelmColors.Accent,
             style = HelmType.Terminal,
         )
     }

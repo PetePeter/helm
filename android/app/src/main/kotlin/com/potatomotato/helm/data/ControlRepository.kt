@@ -239,6 +239,9 @@ class ControlRepository {
         live = true
     }
 
+    /** Whether the Terminal tab is live-reading [sessionId] right now. */
+    fun isWatchingTerminal(sessionId: String): Boolean = live && watchedSession == sessionId
+
     private fun isLate(sessionId: String?): Boolean = sessionId != null && sessionId != watchedSession
 
     /**

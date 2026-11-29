@@ -459,7 +459,7 @@ fun ChatScreen(
                 // is the store's cue to clear (see DraftStore).
                 drafts.save(sessionId, Draft(next.text, next.selection.min))
             },
-            onTerminal = onTerminal,
+            swap = ComposerSwap("🖥", R.string.session_tab_terminal, onTerminal),
             onCall = onCall,
             onAttach = onAttach?.let { attach ->
                 {

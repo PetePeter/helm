@@ -94,13 +94,11 @@ fun SnapshotScreen(
 }
 
 /**
- * [wrap]: fold long lines to the width instead of scrolling sideways — on a
- * phone, a live screen read sideways is a screen not read.
  * [follow]: keep the last line in view as new screens land - the Terminal
  * tab's live read, where the bottom is where the prompt is.
  */
 @Composable
-internal fun Tail(lines: List<String>, follow: Boolean = false, wrap: Boolean = false) {
+internal fun Tail(lines: List<String>, follow: Boolean = false) {
     // Terminal output is not prose: a wrapped line changes what a table or a
     // diff MEANS. It scrolls sideways instead, in its own scroller, so the
     // screen itself never scrolls horizontally.
@@ -110,7 +108,7 @@ internal fun Tail(lines: List<String>, follow: Boolean = false, wrap: Boolean = 
 
     LazyColumn(
         state = list,
-        modifier = Modifier.fillMaxSize().then(if (wrap) Modifier else Modifier.horizontalScroll(horizontal)),
+        modifier = Modifier.fillMaxSize().horizontalScroll(horizontal),
         contentPadding = PaddingValues(HelmSpacing.Md),
     ) {
         items(lines) { line ->
@@ -120,7 +118,7 @@ internal fun Tail(lines: List<String>, follow: Boolean = false, wrap: Boolean = 
                 text = line.ifEmpty { " " },
                 color = HelmColors.Terminal,
                 style = HelmType.Terminal,
-                maxLines = if (wrap) Int.MAX_VALUE else 1,
+                maxLines = 1,
             )
         }
     }
