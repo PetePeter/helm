@@ -378,6 +378,7 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             onRefreshPlanBoard = input.refreshPlanBoard,
             onDismissPlanWrite = client.plans.writes::dismiss,
             onCreatePlan = input.createPlan,
+            onTerminalInput = { sequence -> home.selectedSessionId?.let { client.sessions.sendTerminal(it, sequence) } },
         ),
         chat = phoneChatActions(
             PhoneChatActionContext(
@@ -385,7 +386,6 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                 appContext = appContext,
                 scope = input.scope,
                 home = home,
-                requestedLines = input.requestedLines,
                 dial = input.dial,
                 artifactFiles = input.artifactFiles,
                 comfyGallerySaved = input.comfyGallerySaved,
@@ -565,6 +565,8 @@ internal data class PhoneSessionActions(
     val onRefreshPlanBoard: () -> Unit,
     val onDismissPlanWrite: () -> Unit,
     val onCreatePlan: (String, String, String?, Boolean) -> Unit,
+    /** Sequence-syntax input from the Terminal tab, for the open session. */
+    val onTerminalInput: (String) -> Unit,
 )
 
 internal data class PhoneOverlayActions(

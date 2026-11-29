@@ -96,6 +96,14 @@ internal class HelmHomeState {
         destination = Destination.Thread
     }
 
+    /**
+     * The session whose terminal is live-read right now, or null. Only the
+     * Terminal tab of an open thread watches: every other surface, and every
+     * other session, must cost the radio nothing.
+     */
+    val watchedTerminalSessionId: String?
+        get() = selectedSessionId.takeIf { destination == Destination.Thread && sessionTab == SessionTab.Terminal }
+
     /** A normal session entry opens chat, while leaving the current destination alone. */
     fun selectSession(sessionId: String) {
         selectedSessionId = sessionId

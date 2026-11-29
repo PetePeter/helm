@@ -157,6 +157,7 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
         ?: (state.operator as? OperatorSummary.On)?.id?.takeIf { home.homeTab == HomeTab.Helm }
     val viewedChat = onScreenThread?.takeIf { home.destination == Destination.Thread }
     ReportViewedChat(client, viewedChat)
+    WatchTerminal(client, home.watchedTerminalSessionId?.takeIf { !transferring })
     LaunchedEffect(onScreenThread, home.destination) {
         val reading = home.destination == Destination.Thread ||
             home.destination == Destination.ArtifactDetail || home.destination == Destination.ArtifactEditor
@@ -382,6 +383,25 @@ internal fun WatchSessions(client: HelmClient, active: Boolean) {
                 }
             } finally {
                 client.sessions.watchSessions(false)
+            }
+        }
+    }
+}
+
+/**
+ * Live-read [sessionId]'s terminal while the Terminal tab shows it and the app
+ * is in front. A key change cancels the loop, so leaving the tab, switching
+ * session or backgrounding the app stops the reads at once.
+ */
+@Composable
+internal fun WatchTerminal(client: HelmClient, sessionId: String?) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, sessionId) {
+        if (sessionId == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                client.sessions.watchTerminal(sessionId)
+                delay(HelmClient.TERMINAL_POLL_MS)
             }
         }
     }

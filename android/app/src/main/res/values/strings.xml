@@ -81,6 +81,10 @@
     </plurals>
 
     <string name="session_tab_chat">Chat</string>
+    <string name="session_tab_terminal">Terminal</string>
+    <string name="terminal_placeholder">Type to the terminal…</string>
+    <string name="terminal_stale">Offline — showing the last screen</string>
+    <string name="terminal_ctrl">Ctrl</string>
     <string name="session_tab_artifacts">Artifacts</string>
     <string name="session_tab_plans">Plans</string>
     <string name="session_swipe_hint">Swipe to view other replies</string>

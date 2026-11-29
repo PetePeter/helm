@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,14 +93,21 @@ fun SnapshotScreen(
     }
 }
 
+/**
+ * [follow]: keep the last line in view as new screens land - the Terminal
+ * tab's live read, where the bottom is where the prompt is.
+ */
 @Composable
-private fun Tail(lines: List<String>) {
+internal fun Tail(lines: List<String>, follow: Boolean = false) {
     // Terminal output is not prose: a wrapped line changes what a table or a
     // diff MEANS. It scrolls sideways instead, in its own scroller, so the
     // screen itself never scrolls horizontally.
     val horizontal = rememberScrollState()
+    val list = rememberLazyListState()
+    if (follow) LaunchedEffect(lines) { if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex) }
 
     LazyColumn(
+        state = list,
         modifier = Modifier.fillMaxSize().horizontalScroll(horizontal),
         contentPadding = PaddingValues(HelmSpacing.Md),
     ) {
@@ -116,7 +125,7 @@ private fun Tail(lines: List<String>) {
 }
 
 @Composable
-private fun Placeholder(text: String, color: Color = HelmColors.Faint) {
+internal fun Placeholder(text: String, color: Color = HelmColors.Faint) {
     Box(modifier = Modifier.fillMaxSize().padding(HelmSpacing.Xl), contentAlignment = Alignment.Center) {
         Text(
             text = text,

@@ -28,6 +28,9 @@ enum class SessionAction(val tool: String) {
 
     /** Interrupts the running turn — an Esc keypress, which stops a CLI and an API tool alike. */
     Stop("session_send_input"),
+
+    /** A key or text from the Terminal tab. Reported only when it fails. */
+    TerminalInput("session_send_input"),
     KeepWarmOn("session_set_keep_warm"),
     KeepWarmOff("session_set_keep_warm"),
     Freeze("session_set_frozen"),
@@ -111,7 +114,8 @@ data class ArtifactLanding(val action: SessionAction, val artifactId: String?)
 sealed interface Snapshot {
     data object Idle : Snapshot
     data class Loading(val lines: Int) : Snapshot
-    data class Lines(val lines: List<String>, val requested: Int) : Snapshot
+    /** [stale]: a live read failed after this screen landed — kept, but no longer current. */
+    data class Lines(val lines: List<String>, val requested: Int, val stale: Boolean = false) : Snapshot
     data class Failed(val message: String) : Snapshot
 }
 
@@ -204,10 +208,38 @@ class ControlRepository {
         _spawnInFlight.value = false
     }
 
-    fun snapshotRequested(lines: Int) {
+    fun snapshotRequested(lines: Int, sessionId: String? = null) {
+        watchedSession = sessionId
+        live = false
         _snapshot.value = Snapshot.Loading(lines)
         _requestedLines.value = lines
     }
+
+    /**
+     * The session the Terminal tab is live-reading. Answers for any other
+     * session are late replies from before a switch and must not paint.
+     */
+    @Volatile
+    private var watchedSession: String? = null
+
+    /** The wanted read is the Terminal tab's live one, whose failure keeps the screen. */
+    @Volatile
+    private var live = false
+
+    /**
+     * A live read of [sessionId]. The screen already shown stays up while the
+     * next one is in flight — a poll that blanked to Loading every second would
+     * flicker, and so would a failure blanking to Loading on every retry. A
+     * new session, or a non-live read, starts from Loading: that text is not
+     * this tab's.
+     */
+    fun terminalWatched(sessionId: String, lines: Int) {
+        if (watchedSession != sessionId || !live || _snapshot.value == Snapshot.Idle) _snapshot.value = Snapshot.Loading(lines)
+        watchedSession = sessionId
+        live = true
+    }
+
+    private fun isLate(sessionId: String?): Boolean = sessionId != null && sessionId != watchedSession
 
     /**
      * Take a `session_read_terminal` result. Prefer the rendered `screen` from
@@ -215,7 +247,8 @@ class ControlRepository {
      * that do not support screen mode. A payload with neither array is a failure,
      * not an empty screen.
      */
-    fun snapshotArrived(result: Any?, requested: Int) {
+    fun snapshotArrived(result: Any?, requested: Int, sessionId: String? = null) {
+        if (isLate(sessionId)) return
         val response = result as? JSONObject
         val lines = (response?.opt("screen") as? JSONArray)
             ?: (response?.opt("stripped") as? JSONArray)
@@ -233,8 +266,11 @@ class ControlRepository {
         }
     }
 
-    fun snapshotFailed(message: String) {
-        _snapshot.value = Snapshot.Failed(message)
+    /** A failed live read keeps the screen it had, marked stale; anything else is a failure. */
+    fun snapshotFailed(message: String, sessionId: String? = null) {
+        if (isLate(sessionId)) return
+        val current = _snapshot.value
+        _snapshot.value = if (live && current is Snapshot.Lines) current.copy(stale = true) else Snapshot.Failed(message)
     }
 
     fun clearSnapshot() {

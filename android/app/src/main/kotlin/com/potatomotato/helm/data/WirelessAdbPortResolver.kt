@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import android.os.Handler
 import android.os.Looper
 import android.os.ext.SdkExtensions
@@ -132,10 +133,7 @@ internal class AndroidWirelessAdbPortResolver(context: Context) : WirelessAdbPor
 
                             @Suppress("DEPRECATION")
                             val serviceHosts = if (
-                                isAtLeastTiramisuExtension7(
-                                    Build.VERSION.SDK_INT,
-                                    tiramisuExtensionLevel(),
-                                )
+                                hasTiramisuExtension7()
                             ) {
                                 serviceInfo.hostAddresses.mapNotNull { it.hostAddress }
                             } else {
@@ -190,7 +188,7 @@ internal class AndroidWirelessAdbPortResolver(context: Context) : WirelessAdbPor
             knownServices.clear()
             stopDiscovery()
             activeResolveListener?.let { resolveListener ->
-                if (isAtLeastTiramisuExtension7(Build.VERSION.SDK_INT, tiramisuExtensionLevel())) {
+                if (hasTiramisuExtension7()) {
                     runCatching { manager.stopServiceResolution(resolveListener) }
                 }
                 activeResolveListener = null
@@ -230,6 +228,14 @@ private fun createMulticastLockIfNeeded(context: Context): WifiManager.Multicast
         }
     }.getOrNull()
 }
+
+/**
+ * The device's answer to [isAtLeastTiramisuExtension7]. Annotated so lint sees
+ * the extension guard it cannot read through the pure, testable helper.
+ */
+@ChecksSdkIntAtLeast(api = MULTICAST_LOCK_EXTENSION, extension = Build.VERSION_CODES.TIRAMISU)
+private fun hasTiramisuExtension7(): Boolean =
+    isAtLeastTiramisuExtension7(Build.VERSION.SDK_INT, tiramisuExtensionLevel())
 
 private fun tiramisuExtensionLevel(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU)

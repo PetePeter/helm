@@ -1,5 +1,6 @@
 package com.potatomotato.helm
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -139,7 +140,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** PTT enters here before window focus, so a dialog cannot swallow the release. */
+    /**
+     * PTT enters here before window focus, so a dialog cannot swallow the release.
+     * RestrictedApi is a lint false positive: this overrides the public
+     * Activity.dispatchKeyEvent, which androidx's ComponentActivity merely re-declares.
+     */
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (dispatchRedKey(event)) return true
         if (KeyboardPttEvents.handle(this, event, keyboardPttBindingStore)) return true

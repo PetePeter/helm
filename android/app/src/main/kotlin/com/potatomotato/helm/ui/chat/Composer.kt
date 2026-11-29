@@ -67,18 +67,25 @@ import com.potatomotato.helm.voice.PttKeyBinding
 internal fun Composer(
     draft: TextFieldValue,
     onDraft: (TextFieldValue) -> Unit,
-    onTerminal: () -> Unit,
+    onTerminal: (() -> Unit)?,
     onCall: (() -> Unit)?,
     onAttach: (() -> Unit)?,
     onSend: (String) -> Unit,
     allowEmpty: Boolean = false,
+    /**
+     * False keeps the controls in one row at any width. Chat stacks three
+     * circles on a narrow phone to give the draft room; the Terminal tab has
+     * two and needs the height for the screen it shows.
+     */
+    stackControls: Boolean = true,
+    placeholderRes: Int = R.string.chat_placeholder,
 ) {
     Hairline()
     val dictation = rememberDictation(draft = draft, onDraft = onDraft, onSubmit = onSend)
     if (dictation.message != null) ComposerNote(dictation.message)
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val horizontalActions = maxWidth >= HORIZONTAL_COMPOSER_MIN_WIDTH
+        val horizontalActions = !stackControls || maxWidth >= HORIZONTAL_COMPOSER_MIN_WIDTH
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -95,6 +102,7 @@ internal fun Composer(
                 draft = draft,
                 onDraft = onDraft,
                 onSend = { onSend(draft.text) },
+                placeholderRes = placeholderRes,
                 modifier = Modifier.weight(1f).heightIn(
                     min = if (horizontalActions) HelmSize.MicButton else STACKED_CONTROLS_HEIGHT,
                 ),
@@ -119,13 +127,13 @@ private fun ComposerControls(
     dictation: DictationHandle,
     hasText: Boolean,
     allowEmpty: Boolean,
-    onTerminal: () -> Unit,
+    onTerminal: (() -> Unit)?,
     onCall: (() -> Unit)?,
     onSend: () -> Unit,
     onAttach: (() -> Unit)?,
 ) {
     val controls: @Composable () -> Unit = {
-        ComposerTerminal(onTerminal)
+        if (onTerminal != null) ComposerTerminal(onTerminal)
         ComposerVoice(dictation = dictation, onCall = onCall)
         ComposerSend(hasText = hasText, allowEmpty = allowEmpty, onSend = onSend, onAttach = onAttach)
     }
@@ -159,6 +167,7 @@ private fun ComposerDraft(
     draft: TextFieldValue,
     onDraft: (TextFieldValue) -> Unit,
     onSend: () -> Unit,
+    placeholderRes: Int,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -170,7 +179,7 @@ private fun ComposerDraft(
     ) {
         if (draft.text.isEmpty()) {
             Text(
-                text = stringResource(R.string.chat_placeholder),
+                text = stringResource(placeholderRes),
                 color = HelmColors.Faint,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -197,9 +206,8 @@ private fun ComposerDraft(
     }
 }
 
-// The terminal preview is deliberately the same Snapshot journey as the
-// overflow action: one pull/navigation path, merely reachable where a
-// user is already composing a reply.
+// A shortcut to the session's Terminal tab, where a user already composing
+// a reply can answer a prompt the chat cannot (a menu, a y/n).
 @Composable
 private fun ComposerTerminal(onTerminal: () -> Unit) {
     val terminalLabel = stringResource(R.string.control_action_snapshot)

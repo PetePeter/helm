@@ -9,6 +9,7 @@ import com.potatomotato.helm.ui.components.LoadViews
 import com.potatomotato.helm.ui.components.LoadNote
 import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.plans.PlanList
+import com.potatomotato.helm.ui.terminal.TerminalScreen
 
 /** The session tab body shared by phone and tablet shells. */
 @Composable
@@ -28,6 +29,11 @@ internal fun SessionTabBody(
             onSwipeSession = onSwipeSession,
             earlierUnread = earlierUnread,
             laterUnread = laterUnread,
+        )
+
+        SessionTab.Terminal -> TerminalScreen(
+            snapshot = state.snapshot,
+            onInput = actions.session.onTerminalInput,
         )
 
         SessionTab.Artifacts -> ArtifactsScreen(

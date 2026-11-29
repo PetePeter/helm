@@ -14,6 +14,7 @@ import com.potatomotato.helm.data.ArtifactList
 import com.potatomotato.helm.link.HelmClient
 import com.potatomotato.helm.save.AndroidArtifactFiles
 import com.potatomotato.helm.ui.chat.ChatScreen
+import com.potatomotato.helm.ui.components.SessionTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,6 @@ internal data class PhoneChatActionContext(
     val appContext: Context,
     val scope: CoroutineScope,
     val home: HelmHomeState,
-    val requestedLines: Int,
     val dial: (String) -> Unit,
     val artifactFiles: AndroidArtifactFiles,
     val comfyGallerySaved: String,
@@ -74,8 +74,8 @@ internal fun phoneChatActions(input: PhoneChatActionContext) = PhoneChatActions(
     onDelete = { sessionId, keys -> input.client.sessions.deleteChats(sessionId, keys) },
     onTerminal = { sessionId ->
         input.home.selectedSessionId = sessionId
-        input.home.destination = Destination.Snapshot
-        input.client.sessions.readTerminal(sessionId, input.requestedLines)
+        input.home.sessionTab = SessionTab.Terminal
+        input.home.destination = Destination.Thread
     },
     onPull = { sessionId, key, attachment -> input.client.artifacts.pullChatAttachment(sessionId, key, attachment) },
     onCancelPull = { key -> input.client.sessions.chats.pullCancelled(key) },

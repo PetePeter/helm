@@ -326,6 +326,12 @@ class HelmClient(
          */
         const val MAX_SNAPSHOT_LINES = 500
 
+        /** The Terminal tab's live read: a screenful and some scrollback, cheap enough to ask every second. */
+        const val TERMINAL_LINES = 120
+
+        /** How often the Terminal tab re-reads while it is showing. */
+        const val TERMINAL_POLL_MS = 1_000L
+
         /**
          * Every deny path answers with this exact text, by desktop design, so a
          * stolen phone cannot tell a hard-deny from an unknown tool. The app can

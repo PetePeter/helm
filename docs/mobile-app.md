@@ -60,8 +60,8 @@ removes.
   Tokens shows per-CLI/model totals for those periods, including configured
   CLIs with no usage and the shared `other` row. Both views use the desktop's
   chart markup over the existing read-only `__timesheet__` route.
-- **Session tabs** — an open session shows two tabs under one app bar: **Chat**
-  and **Artifacts**. They are places, not actions, which is why they are tabs and
+- **Session tabs** — an open session shows four tabs under one app bar: **Chat**,
+  **Terminal**, **Artifacts** and **Plans**. They are places, not actions, which is why they are tabs and
   not sheet rows; the bar (title, link badge, ⋮) is owned by the scaffold, so
   switching tabs swaps only the body. A freshly opened session starts on Chat.
   Under the session name the bar shows the session's **mission** (`session_list`
@@ -120,6 +120,25 @@ removes.
   of an attachment pull made every slice two round trips. See **Session change
   feed** in [chat-fan-out.md](chat-fan-out.md). The app therefore needs a Helm
   that speaks protocol 5 and refuses an older one by name.
+- **Terminal** (tab) — the session's terminal, live: the same rendered-screen
+  `session_read_terminal` pull as **Snapshot**, re-asked every second while the
+  tab shows and the app is resumed (never a stream; leaving the tab, switching
+  session or backgrounding stops it). The screen stays up between reads; a failed
+  read keeps it, marked offline, and a late answer for the previous session is
+  dropped. Below it, two rows of pill keys a phone keyboard lacks (Esc, Tab, ↑,
+  ⌫, Ctrl, ⏎ / ⇧Tab, ←, ↓, →, ^C, Del) and the Chat composer held to one row.
+  Everything goes out as `session_send_input` sequence syntax with no implied
+  Enter — typed text is literal (braces doubled), Enter is a key. Ctrl is a
+  one-shot latch: armed, it chords with the next key or typed letter. Chat's 🖥
+  button jumps here.
+
+  ```mermaid
+  graph LR
+    T[Terminal tab visible] -->|every 1s| R[session_read_terminal screen]
+    R --> S[ControlRepository.snapshot]
+    S --> V[Tail view, follows bottom]
+    K[Key row / composer] -->|sequence| I[session_send_input]
+  ```
 - **Artifacts** (tab) — the session's artifact list, re-pulled on every arrival.
   Opening a row pushes the artifact **detail**, which hangs off the tab and
   carries its own bar.

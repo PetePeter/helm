@@ -358,16 +358,49 @@ class SessionClient internal constructor(
             control.snapshotFailed("Ask for 1 to $HelmClient.MAX_SNAPSHOT_LINES lines")
             return false
         }
-        control.snapshotRequested(lines)
+        control.snapshotRequested(lines, sessionId)
         return readTerminal(sessionId, lines, HelmClient.SNAPSHOT_MODE)
     }
+
+    /**
+     * One live read for the Terminal tab — the same pull as a snapshot, asked
+     * again by the tab while it is showing. Answers are tagged with
+     * [sessionId] so a reply that lands after a session switch is dropped.
+     */
+    fun watchTerminal(sessionId: String): Boolean {
+        // One read at a time: on a slow link, a tick that fired regardless would
+        // queue asks whose answers could land out of order. A new session does
+        // not wait: the old answer is late and will be dropped anyway.
+        if (terminalReadInFlight == sessionId) return false
+        control.terminalWatched(sessionId, HelmClient.TERMINAL_LINES)
+        terminalReadInFlight = sessionId
+        return readTerminal(sessionId, HelmClient.TERMINAL_LINES, HelmClient.SNAPSHOT_MODE) {
+            if (terminalReadInFlight == sessionId) terminalReadInFlight = null
+        }
+    }
+
+    @Volatile
+    private var terminalReadInFlight: String? = null
+
+    /**
+     * Keys and literal text from the Terminal tab, as sequence syntax. No
+     * implied submit: Enter is a key the user presses. A failure is the only
+     * outcome worth a notice — a bar after every keypress would be noise.
+     */
+    fun sendTerminal(sessionId: String, sequence: String): Boolean =
+        core.call(
+            HelmClient.METHOD_SESSION_SEND_INPUT,
+            linkedMapOf("sessionId" to sessionId, "sequence" to sequence, "impliedSubmit" to false, "verify" to false),
+        ) { outcome ->
+            if (outcome is HelmClient.Outcome.Failed) control.noticed(SessionAction.TerminalInput, core.outcomeFor(outcome))
+        }
 
     /**
      * Prefer the rendered screen. Older desktops can reject `screen`, and
      * desktops whose xterm buffer API is not enabled cannot render it, so retry
      * those known compatibility failures with their cleaned text tail.
      */
-    private fun readTerminal(sessionId: String, lines: Int, mode: String): Boolean {
+    private fun readTerminal(sessionId: String, lines: Int, mode: String, settled: () -> Unit = {}): Boolean {
         val params = linkedMapOf<String, Any>(
             "sessionId" to sessionId,
             // A NUMBER on the wire. The desktop reads it with a typeof check and
@@ -379,16 +412,20 @@ class SessionClient internal constructor(
         )
         val issued = core.call(HelmClient.METHOD_READ_TERMINAL, params) { outcome ->
             when (outcome) {
-                is HelmClient.Outcome.Ok -> control.snapshotArrived(outcome.result, lines)
+                is HelmClient.Outcome.Ok -> {
+                    settled()
+                    control.snapshotArrived(outcome.result, lines, sessionId)
+                }
                 is HelmClient.Outcome.Failed -> {
                     if (mode == HelmClient.SNAPSHOT_MODE && (
                             outcome.message.contains(HelmClient.LEGACY_SCREEN_MODE_ERROR) ||
                                 outcome.message.contains(HelmClient.PROPOSED_SCREEN_API_ERROR)
                             )
                     ) {
-                        readTerminal(sessionId, lines, HelmClient.LEGACY_SNAPSHOT_MODE)
+                        readTerminal(sessionId, lines, HelmClient.LEGACY_SNAPSHOT_MODE, settled)
                     } else {
-                        control.snapshotFailed(outcome.message)
+                        settled()
+                        control.snapshotFailed(outcome.message, sessionId)
                     }
                 }
             }

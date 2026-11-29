@@ -929,6 +929,84 @@ class HelmClientTest {
     }
 
     @Test
+    fun `a live terminal read keeps the shown screen while the next one is in flight`() {
+        client.sessions.watchTerminal("s1")
+        client.onInbound(resultFor(lastCallId(), """{"screen":["$ ls"]}"""))
+
+        client.sessions.watchTerminal("s1")
+
+        assertEquals(listOf("$ ls"), (client.workspace.control.snapshot.value as Snapshot.Lines).lines)
+    }
+
+    @Test
+    fun `a failed live read keeps the last screen and marks it stale`() {
+        client.sessions.watchTerminal("s1")
+        client.onInbound(resultFor(lastCallId(), """{"screen":["$ ls"]}"""))
+
+        client.sessions.watchTerminal("s1")
+        client.onInbound(errorFor(lastCallId(), "Helm did not answer"))
+
+        val shown = client.workspace.control.snapshot.value as Snapshot.Lines
+        assertEquals(listOf("$ ls"), shown.lines)
+        assertTrue(shown.stale)
+    }
+
+    @Test
+    fun `a late terminal answer for the previous session is dropped`() {
+        client.sessions.watchTerminal("s1")
+        val late = lastCallId()
+        client.sessions.watchTerminal("s2")
+
+        client.onInbound(resultFor(late, """{"screen":["s1 text"]}"""))
+
+        assertFalse(client.workspace.control.snapshot.value is Snapshot.Lines)
+    }
+
+    @Test
+    fun `a live read is not re-asked while the last one is unanswered`() {
+        assertTrue(client.sessions.watchTerminal("s1"))
+        assertFalse(client.sessions.watchTerminal("s1"))
+        assertEquals(1, sent.size)
+
+        client.onInbound(resultFor(lastCallId(), """{"screen":["$ ls"]}"""))
+
+        assertTrue(client.sessions.watchTerminal("s1"))
+    }
+
+    @Test
+    fun `a failing live read settles on the failure instead of flickering to loading`() {
+        client.sessions.watchTerminal("s1")
+        client.onInbound(errorFor(lastCallId(), "Helm did not answer"))
+
+        client.sessions.watchTerminal("s1")
+
+        assertTrue(client.workspace.control.snapshot.value is Snapshot.Failed)
+    }
+
+    @Test
+    fun `a late sheet snapshot does not paint over the terminal tab`() {
+        client.sessions.readTerminal("s1", 200)
+        val sheet = lastCallId()
+        client.sessions.watchTerminal("s2")
+
+        client.onInbound(resultFor(sheet, """{"screen":["s1 tail"]}"""))
+
+        assertFalse(client.workspace.control.snapshot.value is Snapshot.Lines)
+    }
+
+    @Test
+    fun `terminal input goes out as session_send_input with no implied submit`() {
+        client.sessions.sendTerminal("s1", "{Up}")
+
+        val call = JSONObject(String(sent.single(), Charsets.UTF_8))
+        assertEquals("session_send_input", call.getString("method"))
+        val params = call.getJSONObject("params")
+        assertEquals("s1", params.getString("sessionId"))
+        assertEquals("{Up}", params.getString("sequence"))
+        assertFalse(params.optBoolean("impliedSubmit", false))
+    }
+
+    @Test
     fun `a refusal for a permitted-looking action is a rule, not a dropped link`() {
         // The capability cache says yes — the gate is still the authority, and it
         // can refuse for a reason the cache cannot see (an allow-list edited since,

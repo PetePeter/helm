@@ -197,6 +197,7 @@ internal val SessionAction.labelRes: Int
         SessionAction.SwitchCli -> R.string.control_action_switch_cli
         SessionAction.Clone -> R.string.control_action_clone
         SessionAction.Stop -> R.string.control_action_stop
+        SessionAction.TerminalInput -> R.string.session_tab_terminal
         SessionAction.KeepWarmOn -> R.string.control_action_keep_warm
         SessionAction.KeepWarmOff -> R.string.control_action_stop_keep_warm
         SessionAction.Freeze -> R.string.control_action_freeze
@@ -222,6 +223,7 @@ internal val SessionAction.glyphRes: Int
         SessionAction.SwitchCli -> R.string.control_glyph_switch_cli
         SessionAction.Clone -> R.string.control_glyph_clone
         SessionAction.Stop -> R.string.control_glyph_stop
+        SessionAction.TerminalInput -> R.string.control_glyph_snapshot
         SessionAction.KeepWarmOn, SessionAction.KeepWarmOff -> R.string.control_glyph_keep_warm
         SessionAction.Freeze, SessionAction.Unfreeze -> R.string.control_glyph_freeze
         SessionAction.Spawn -> R.string.control_glyph_spawn
@@ -257,6 +259,7 @@ internal val SessionAction.noticeRes: Int
         SessionAction.SaveArtifact -> R.string.artifacts_notice_done_save
         SessionAction.DeleteArtifact -> R.string.artifacts_notice_done_delete
         SessionAction.Snapshot -> R.string.snapshot_title
+        SessionAction.TerminalInput -> R.string.session_tab_terminal
         SessionAction.Artifacts -> R.string.artifacts_title
         SessionAction.Call -> R.string.call_title
     }

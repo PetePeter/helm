@@ -28,11 +28,12 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
  * get a tab each — the same shape the desktop pane uses. The sheet keeps only the
  * things that DO something (rename, compact, close, snapshot, spawn).
  */
-enum class SessionTab { Chat, Artifacts, Plans }
+enum class SessionTab { Chat, Terminal, Artifacts, Plans }
 
 private val SessionTab.labelRes: Int
     get() = when (this) {
         SessionTab.Chat -> R.string.session_tab_chat
+        SessionTab.Terminal -> R.string.session_tab_terminal
         SessionTab.Artifacts -> R.string.session_tab_artifacts
         SessionTab.Plans -> R.string.session_tab_plans
     }

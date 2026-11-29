@@ -1,0 +1,144 @@
+package com.potatomotato.helm.ui.terminal
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import com.potatomotato.helm.R
+import com.potatomotato.helm.data.Snapshot
+import com.potatomotato.helm.ui.chat.Composer
+import com.potatomotato.helm.ui.components.Hairline
+import com.potatomotato.helm.ui.control.Placeholder
+import com.potatomotato.helm.ui.control.Tail
+import com.potatomotato.helm.ui.theme.HelmColors
+import com.potatomotato.helm.ui.theme.HelmRadius
+import com.potatomotato.helm.ui.theme.HelmSize
+import com.potatomotato.helm.ui.theme.HelmSpacing
+
+/**
+ * The session's terminal as a place: the live-read screen, a row of the keys
+ * a phone keyboard lacks, and the Chat composer kept to one row.
+ *
+ * The screen is xterm's render, re-read by HelmHomeEffects while this tab
+ * shows — never a stream, so the link pays only while someone is looking.
+ * Input goes out as sequence syntax through [onInput].
+ */
+@Composable
+internal fun TerminalScreen(snapshot: Snapshot, onInput: (String) -> Unit) {
+    // The actions are rebuilt on every recomposition — each poll is one — so
+    // the keyboard must outlive them or an armed Ctrl would silently reset.
+    val latestInput by rememberUpdatedState(onInput)
+    val keyboard = remember { TerminalKeyboard { latestInput(it) } }
+    var ctrl by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(TextFieldValue()) }
+
+    Column(modifier = Modifier.fillMaxSize().background(HelmColors.Bg)) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (snapshot) {
+                is Snapshot.Lines -> Tail(snapshot.lines, follow = true)
+                is Snapshot.Failed -> Placeholder(snapshot.message, HelmColors.Danger)
+                is Snapshot.Loading -> Placeholder(stringResource(R.string.snapshot_loading, snapshot.lines))
+                Snapshot.Idle -> Unit
+            }
+        }
+        if (snapshot is Snapshot.Lines && snapshot.stale) {
+            Text(
+                text = stringResource(R.string.terminal_stale),
+                color = HelmColors.Danger,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().background(HelmColors.Surface).padding(HelmSpacing.Xs),
+            )
+        }
+        Hairline()
+        KeyRows(
+            ctrl = ctrl,
+            onCtrl = { keyboard.toggleCtrl(); ctrl = keyboard.ctrl },
+            onKey = { keyboard.press(it); ctrl = keyboard.ctrl },
+        )
+        Composer(
+            draft = draft,
+            onDraft = { next ->
+                // An armed Ctrl takes the next typed letter as its chord.
+                val grewByOne = next.text.length == draft.text.length + 1 && next.selection.start > 0
+                val typed = if (grewByOne) next.text.substring(next.selection.start - 1, next.selection.start) else ""
+                if (grewByOne && keyboard.typed(typed)) ctrl = keyboard.ctrl else draft = next
+            },
+            onTerminal = null,
+            onCall = null,
+            onAttach = null,
+            onSend = { text ->
+                keyboard.send(text)
+                draft = TextFieldValue()
+            },
+            stackControls = false,
+            placeholderRes = R.string.terminal_placeholder,
+        )
+    }
+}
+
+/** Two rows of pills in the composer's colours. An armed Ctrl wears the accent. */
+@Composable
+private fun KeyRows(ctrl: Boolean, onCtrl: () -> Unit, onKey: (TerminalKey) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(HelmColors.Surface)
+            .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
+        verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+            listOf(TerminalKey.Esc, TerminalKey.Tab, TerminalKey.Up, TerminalKey.Backspace).forEach { key ->
+                KeyPill(key.label, on = false, modifier = Modifier.weight(1f)) { onKey(key) }
+            }
+            KeyPill(stringResource(R.string.terminal_ctrl), on = ctrl, modifier = Modifier.weight(1f), onClick = onCtrl)
+            KeyPill(TerminalKey.Enter.label, on = false, modifier = Modifier.weight(1f)) { onKey(TerminalKey.Enter) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+            listOf(TerminalKey.ShiftTab, TerminalKey.Left, TerminalKey.Down, TerminalKey.Right, TerminalKey.CtrlC, TerminalKey.Delete)
+                .forEach { key -> KeyPill(key.label, on = false, modifier = Modifier.weight(1f)) { onKey(key) } }
+        }
+    }
+}
+
+@Composable
+private fun KeyPill(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(HelmRadius.Pill)
+    Box(
+        modifier = modifier
+            .heightIn(min = HelmSize.TouchTarget)
+            .clip(shape)
+            .background(if (on) HelmColors.AccentTint else HelmColors.Surface2)
+            .border(HelmSize.Hairline, if (on) HelmColors.Accent else HelmColors.Line, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (on) HelmColors.Accent else HelmColors.Txt,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}

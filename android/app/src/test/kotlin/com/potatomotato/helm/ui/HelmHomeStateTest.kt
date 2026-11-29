@@ -422,4 +422,28 @@ class HelmHomeStateTest {
         val edgeBounceRequest: Int,
         val leaving: Boolean,
     )
+
+    @Test
+    fun `the terminal is watched only on the terminal tab of an open thread`() {
+        val state = HelmHomeState()
+        state.selectSession("s1")
+        assertEquals(null, state.watchedTerminalSessionId)
+
+        state.sessionTab = SessionTab.Terminal
+        assertEquals("s1", state.watchedTerminalSessionId)
+
+        state.destination = Destination.Sheet
+        assertEquals(null, state.watchedTerminalSessionId)
+    }
+
+    @Test
+    fun `switching session while on the terminal tab watches the new session`() {
+        val state = HelmHomeState()
+        state.selectSession("s1")
+        state.sessionTab = SessionTab.Terminal
+
+        state.selectSession("s2")
+
+        assertEquals(null, state.watchedTerminalSessionId)
+    }
 }
