@@ -46,6 +46,11 @@ import com.potatomotato.helm.data.SessionQuotaWindow
 import com.potatomotato.helm.data.QuotaBurn
 import com.potatomotato.helm.data.QuotaBurns
 import com.potatomotato.helm.data.QuotaWindowKey
+import com.potatomotato.helm.data.ContextLevel
+import com.potatomotato.helm.data.UsageChart
+import com.potatomotato.helm.data.UsageChartModel
+import com.potatomotato.helm.data.UsageChartPoint
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
@@ -137,7 +142,7 @@ fun ContextRing(
 
 /**
  * The open session's ring, tappable: the tap opens the same graph the desktop
- * shows on hover — tokens, window, the amber/red lines and the recent trend.
+ * shows on hover — one chart of context, 5h and Week % used, plus their rows.
  */
 @Composable
 fun ContextRingButton(
@@ -159,23 +164,21 @@ fun ContextRingButton(
         if (history != null || quotaUsage != null) {
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 Column(modifier = Modifier.width(POPOVER_WIDTH).padding(HelmSpacing.Md)) {
-                    if (history != null) {
-                        ContextGraph.summary(history)?.let {
-                            Text(text = it, color = HelmColors.Txt, style = MaterialTheme.typography.bodyMedium)
+                    val now = System.currentTimeMillis()
+                    history?.let { ContextGraph.summary(it) }?.let {
+                        Text(text = it, color = HelmColors.Txt, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    UsageChart.build(history, quotaUsage, now)?.let { UsageChartCanvas(it) }
+                    val limits = history?.limits
+                    history?.samples?.lastOrNull()?.let { last ->
+                        UsageChart.contextPercent(last.tokens, limits)?.let { pct ->
+                            val level = ContextGraph.level(last.tokens, limits)
+                            UsageRow("Context", HelmColors.Accent, pct, if (level == ContextLevel.Ok) HelmColors.Accent else level.color())
                         }
-                        ContextSparkline(
-                            samples = history.samples,
-                            window = history.window,
-                            limits = history.limits,
-                            detailed = true,
-                            modifier = Modifier.fillMaxWidth().height(POPOVER_GRAPH_HEIGHT).padding(top = HelmSpacing.Sm),
-                        )
                     }
                     if (quotaUsage != null) {
-                        val now = System.currentTimeMillis()
                         QuotaRow("5h", HelmColors.Quota5h, quotaUsage.fiveHour, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now))
                         QuotaRow("Week", HelmColors.QuotaWeek, quotaUsage.weekly, QuotaBurns.burn(quotaUsage, QuotaWindowKey.Weekly, now))
-                        QuotaGraph(quotaUsage)
                     }
                 }
             }
@@ -183,58 +186,56 @@ fun ContextRingButton(
     }
 }
 
-/** What is LEFT of one quota window: the bar drains right-to-left like the arcs. */
+/** One chart line's legend row, % USED; the bar warns amber/red, the label keeps the line's hue. */
 @Composable
-private fun QuotaRow(label: String, lineColor: Color, window: SessionQuotaWindow, burn: QuotaBurn?) {
-    val left = (100f - window.usedPercent).coerceIn(0f, 100f)
-    Column(modifier = Modifier.fillMaxWidth().padding(top = HelmSpacing.Sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = label, color = lineColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(QUOTA_LABEL_WIDTH))
-            Box(
-                modifier = Modifier.weight(1f).height(QUOTA_BAR_HEIGHT).clip(RoundedCornerShape(50)).background(HelmColors.Line),
-            ) {
-                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(left / 100f).background(quotaLevelColor(window.usedPercent, okColor = lineColor)))
-            }
-            Text(text = "${left.toInt()}%", color = HelmColors.Txt, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = HelmSpacing.Sm))
+private fun UsageRow(label: String, lineColor: Color, usedPercent: Float, barColor: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = HelmSpacing.Sm)) {
+        Text(text = label, color = lineColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(USAGE_LABEL_WIDTH))
+        Box(modifier = Modifier.weight(1f).height(USAGE_BAR_HEIGHT).clip(RoundedCornerShape(50)).background(HelmColors.Line)) {
+            Box(modifier = Modifier.fillMaxHeight().fillMaxWidth((usedPercent / 100f).coerceIn(0f, 1f)).background(barColor))
         }
-        formatQuotaResetIn(window.resetsAtEpochMs)?.let {
-            Text(text = it, color = HelmColors.Dim, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = QUOTA_LABEL_WIDTH))
-        }
-        QuotaBurns.label(burn)?.let {
-            val color = if (burn?.beforeReset == true) HelmColors.Danger else HelmColors.Dim
-            Text(text = it, color = color, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = QUOTA_LABEL_WIDTH))
-        }
+        Text(text = "${Math.round(usedPercent)}%", color = HelmColors.Txt, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = HelmSpacing.Sm))
     }
 }
 
-/**
- * % LEFT over the last few hours, oldest at the left. Hue (not dash style) tells
- * the windows apart: dashes mean limits on the context graph. Same as the desktop card.
- */
 @Composable
-private fun QuotaGraph(usage: SessionQuotaUsage) {
-    if (!QuotaBurns.graphReady(usage)) return
-    val points = usage.history.map { Triple(it.at, it.fiveHour, it.weekly) } +
-        Triple(usage.measuredAtEpochMs, usage.fiveHour.usedPercent, usage.weekly.usedPercent)
-    if (points.size < 2) return
-    val end = usage.measuredAtEpochMs
+private fun QuotaRow(label: String, lineColor: Color, window: SessionQuotaWindow, burn: QuotaBurn?) {
+    UsageRow(label, lineColor, window.usedPercent, quotaLevelColor(window.usedPercent, okColor = lineColor))
+    formatQuotaResetIn(window.resetsAtEpochMs)?.let {
+        Text(text = it, color = HelmColors.Dim, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = USAGE_LABEL_WIDTH))
+    }
+    QuotaBurns.label(burn)?.let {
+        val color = if (burn?.beforeReset == true) HelmColors.Danger else HelmColors.Dim
+        Text(text = it, color = color, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = USAGE_LABEL_WIDTH))
+    }
+}
+
+/** Context, 5h and Week overlaid as % used; dashes mark the context amber/red limits. Same as the desktop card. */
+@Composable
+private fun UsageChartCanvas(chart: UsageChartModel) {
     Canvas(
-        modifier = Modifier.fillMaxWidth().height(QUOTA_GRAPH_HEIGHT).padding(top = HelmSpacing.Sm)
+        modifier = Modifier.fillMaxWidth().height(USAGE_CHART_HEIGHT).padding(top = HelmSpacing.Sm)
             .clip(RoundedCornerShape(4.dp)).background(HelmColors.Line.copy(alpha = 0.3f)),
     ) {
-        fun line(used: (Triple<Long, Float, Float>) -> Float): Path = Path().apply {
-            points.forEachIndexed { i, p ->
-                val x = size.width * (1f - ((end - p.first).toFloat() / QuotaBurns.HISTORY_SPAN_MS).coerceAtMost(1f))
-                val y = size.height * (used(p) / 100f)
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
+        fun y(pct: Float) = size.height * (1f - pct.coerceAtMost(chart.ceiling) / chart.ceiling)
+        fun line(points: List<UsageChartPoint>) = Path().apply {
+            points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x * size.width, y(p.pct)) else lineTo(p.x * size.width, y(p.pct)) }
         }
         val guide = 1.dp.toPx()
         drawLine(HelmColors.Line, Offset(0f, 0f), Offset(size.width, 0f), guide)
         drawLine(HelmColors.Line, Offset(0f, size.height), Offset(size.width, size.height), guide)
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+        listOfNotNull(
+            chart.amberPct?.let { it to HelmColors.CacheWarn },
+            chart.redPct?.let { it to HelmColors.Danger },
+            (100f to HelmColors.Dim).takeIf { chart.ceiling > 100f },
+        ).forEach { (pct, color) ->
+            drawLine(color.copy(alpha = 0.7f), Offset(0f, y(pct)), Offset(size.width, y(pct)), guide, pathEffect = dash)
+        }
         val stroke = Stroke(2.dp.toPx(), join = StrokeJoin.Round)
-        drawPath(line { it.third }, HelmColors.QuotaWeek, style = stroke)
-        drawPath(line { it.second }, HelmColors.Quota5h, style = stroke)
+        drawPath(line(chart.weekly), HelmColors.QuotaWeek, style = stroke)
+        drawPath(line(chart.fiveHour), HelmColors.Quota5h, style = stroke)
+        drawPath(line(chart.context), HelmColors.Accent, style = stroke)
     }
 }
 
@@ -270,12 +271,11 @@ private fun heartbeat(): Float {
 internal val CONTEXT_RING_SIZE = 22.dp
 private val HEADER_RING_SIZE = 30.dp
 private val POPOVER_WIDTH = 260.dp
-private val POPOVER_GRAPH_HEIGHT = 80.dp
 /** Scales with the ring so the stroke-to-gap proportions match at every size (10dp at the 22dp row ring). */
 private const val QUOTA_RING_GUTTER = 10f / 22f
-private val QUOTA_LABEL_WIDTH = 40.dp
-private val QUOTA_BAR_HEIGHT = 6.dp
-private val QUOTA_GRAPH_HEIGHT = 48.dp
+private val USAGE_LABEL_WIDTH = 56.dp
+private val USAGE_BAR_HEIGHT = 6.dp
+private val USAGE_CHART_HEIGHT = 90.dp
 private const val QUOTA_AMBER_AT_PERCENT = 75f
 private const val QUOTA_RED_AT_PERCENT = 90f
 private const val RING_THICKNESS = 0.18f

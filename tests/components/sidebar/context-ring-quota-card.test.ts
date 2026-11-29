@@ -28,17 +28,20 @@ describe('ContextRing hover card quota rows', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now); });
   afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
 
-  it('shows remaining 5h and weekly quota with reset times and ring levels', async () => {
+  it('shows context, 5h and weekly as % used with reset times and levels', async () => {
     const wrapper = await hoverCard(quota(92, 6));
-    const rows = document.querySelectorAll('.quota-row');
-    expect(rows).toHaveLength(2);
+    const all = document.querySelectorAll('.usage-row');
+    expect(all).toHaveLength(3);
+    expect(all[0].textContent).toContain('Context');
+    expect(all[0].textContent).toContain('1%');
+    const rows = document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
     expect(rows[0].textContent).toContain('5h');
-    expect(rows[0].textContent).toContain('8%');
+    expect(rows[0].textContent).toContain('92%');
     expect(rows[0].textContent).toContain('resets in 3h 12m');
     expect(rows[0].classList.contains('level-hot')).toBe(true);
-    expect((rows[0].querySelector('.quota-row__fill') as HTMLElement).style.width).toBe('8%');
+    expect((rows[0].querySelector('.usage-row__fill') as HTMLElement).style.width).toBe('92%');
     expect(rows[1].textContent).toContain('Week');
-    expect(rows[1].textContent).toContain('94%');
+    expect(rows[1].textContent).toContain('6%');
     expect(rows[1].textContent).toContain('resets in 6d 4h');
     expect(rows[1].classList.contains('level-ok')).toBe(true);
     wrapper.unmount();
@@ -47,20 +50,21 @@ describe('ContextRing hover card quota rows', () => {
   it('shows the burn rate, flags one that runs out before reset, and draws the graph', async () => {
     const usage = { ...quota(70, 6), history: [{ at: now - 60 * MIN, fiveHour: 60, weekly: 6 }] };
     const wrapper = await hoverCard(usage);
-    const rows = document.querySelectorAll('.quota-row');
+    const rows = document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
     expect(rows[0].textContent).toContain('10%/h · out in 3h 0m');
-    expect(rows[0].querySelector('.quota-row__burn--hot')).not.toBeNull();
+    expect(rows[0].querySelector('.usage-row__burn--hot')).not.toBeNull();
     expect(rows[1].textContent).toContain('lasts to reset');
-    expect(document.querySelectorAll('.quota-graph polyline')).toHaveLength(2);
+    expect(document.querySelectorAll('.usage-chart polyline')).toHaveLength(3);
     wrapper.unmount();
   });
 
   it('hides quota rows without fresh quota data', async () => {
+    const quotaRows = () => document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
     const none = await hoverCard(null);
-    expect(document.querySelectorAll('.quota-row')).toHaveLength(0);
+    expect(quotaRows()).toHaveLength(0);
     none.unmount();
     const stale = await hoverCard(quota(10, 10, now - 60 * MIN));
-    expect(document.querySelectorAll('.quota-row')).toHaveLength(0);
+    expect(quotaRows()).toHaveLength(0);
     stale.unmount();
   });
 

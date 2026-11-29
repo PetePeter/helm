@@ -12,8 +12,8 @@ import { isFreshQuotaUsageSnapshot, quotaUsageLevel, SESSION_QUOTA_USAGE_MAX_AGE
 import { getActivityColor } from '../../state-colors.js';
 import { resolveCliTypeRecord } from '../../utils.js';
 import { formatQuotaBurn, formatQuotaResetIn, sessionContextUsageTitle } from '../../session-context-usage.js';
-import { quotaBurn, quotaGraphReady, QUOTA_HISTORY_SPAN_MS } from '../../../src/session/quota-burn.js';
-import ContextSparkline from './ContextSparkline.vue';
+import { quotaBurn } from '../../../src/session/quota-burn.js';
+import { contextPercent, usageChart, type UsageChartPoint } from '../../../src/session/usage-chart.js';
 
 const props = withDefaults(defineProps<{
   activityLevel: string;
@@ -55,42 +55,47 @@ const style = computed(() => ({
 
 // Fixed-position so the sidebar's scroll container cannot clip the card.
 const cardAt = ref<{ top: number; left: number } | null>(null);
-const hasGraph = computed(() => (props.contextHistory?.length ?? 0) >= 1);
-// Bars show what is LEFT, so they drain right-to-left like the arcs.
-const quotaRows = computed(() => {
+// One row per chart line, all % USED; amber/red still win over the line hue.
+const usageRows = computed(() => {
+  const rows: { key: string; label: string; usedPercent: number; level: string; resetIn?: string; burn?: string; burnHot?: boolean }[] = [];
+  const last = props.contextHistory?.at(-1) ?? (props.contextUsage ? { tokens: props.contextUsage.tokens } : undefined);
+  const ctxPct = last ? contextPercent(last.tokens, limits.value) : undefined;
+  if (ctxPct !== undefined) rows.push({ key: 'context', label: 'Context', usedPercent: Math.round(ctxPct), level: ring.value?.level ?? 'ok' });
   const q = quota.value;
-  if (!q) return [];
-  const now = Date.now();
-  return ([['5h', 'fiveHour'], ['Week', 'weekly']] as const).map(([label, key]) => {
-    const burn = quotaBurn(q.history ?? [], q, key, now);
-    return {
-      label,
-      leftPercent: Math.round(100 - q[key].usedPercent),
-      level: quotaUsageLevel(q[key].usedPercent),
-      resetIn: formatQuotaResetIn(q[key].resetsAtEpochMs, now),
-      burn: formatQuotaBurn(burn),
-      burnHot: burn?.beforeReset ?? false,
-    };
-  });
+  if (q) {
+    const now = Date.now();
+    for (const [key, label] of [['fiveHour', '5h'], ['weekly', 'Week']] as const) {
+      const burn = quotaBurn(q.history ?? [], q, key, now);
+      rows.push({
+        key,
+        label,
+        usedPercent: Math.round(q[key].usedPercent),
+        level: quotaUsageLevel(q[key].usedPercent),
+        resetIn: formatQuotaResetIn(q[key].resetsAtEpochMs, now),
+        burn: formatQuotaBurn(burn),
+        burnHot: burn?.beforeReset ?? false,
+      });
+    }
+  }
+  return rows;
 });
-// % LEFT over the last few hours, one line per window, oldest at the left.
-const QUOTA_GRAPH = { width: 280, height: 48 };
-const quotaGraph = computed(() => {
-  const q = quota.value;
-  if (!q || !quotaGraphReady(q.history ?? [], q.measuredAtEpochMs)) return null;
-  const points = [...(q.history ?? []), { at: q.measuredAtEpochMs, fiveHour: q.fiveHour.usedPercent, weekly: q.weekly.usedPercent }];
-  const end = q.measuredAtEpochMs;
-  const line = (key: 'fiveHour' | 'weekly') => points
-    .map((p) => {
-      const x = QUOTA_GRAPH.width * (1 - Math.min(1, (end - p.at) / QUOTA_HISTORY_SPAN_MS));
-      const y = QUOTA_GRAPH.height * (p[key] / 100);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-  return { fiveHour: line('fiveHour'), weekly: line('weekly') };
+const CHART = { width: 280, height: 90 };
+const chart = computed(() => {
+  const c = usageChart(props.contextHistory, limits.value, quota.value, Date.now());
+  if (!c) return null;
+  const y = (pct: number) => CHART.height * (1 - Math.min(pct, c.ceiling) / c.ceiling);
+  const line = (points: UsageChartPoint[]) => points.map((p) => `${(p.x * CHART.width).toFixed(1)},${y(p.pct).toFixed(1)}`).join(' ');
+  return {
+    context: line(c.context),
+    fiveHour: line(c.fiveHour),
+    weekly: line(c.weekly),
+    guides: [['warn', c.amberPct], ['hot', c.redPct], ['full', c.ceiling > 100 ? 100 : undefined]]
+      .filter((g): g is [string, number] => g[1] !== undefined)
+      .map(([level, pct]) => ({ level, y: y(pct) })),
+  };
 });
 function showCard(event: MouseEvent): void {
-  if (!hasGraph.value && !quotaRows.value.length) return;
+  if (!chart.value && !usageRows.value.length) return;
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
   cardAt.value = { top: rect.bottom + 6, left: Math.max(rect.left - 8, 4) };
 }
@@ -142,37 +147,30 @@ function showCard(event: MouseEvent): void {
     <Teleport to="body">
       <div v-if="cardAt" class="context-card" :style="{ top: `${cardAt.top}px`, left: `${cardAt.left}px` }">
         <div class="context-card__head">{{ sessionContextUsageTitle(contextUsage) }}</div>
-        <ContextSparkline
-          v-if="hasGraph"
-          :samples="contextHistory"
-          :window="contextUsage?.window"
-          :limits="limits"
-          :width="280"
-          :height="90"
-          detailed
-        />
-        <div v-for="row in quotaRows" :key="row.label" class="quota-row" :class="[`level-${row.level}`, { 'quota-row--week': row.label === 'Week' }]">
-          <span class="quota-row__label">{{ row.label }}</span>
-          <span class="quota-row__bar"><span class="quota-row__fill" :style="{ width: `${row.leftPercent}%` }" /></span>
-          <span class="quota-row__pct">{{ row.leftPercent }}%</span>
-          <span v-if="row.resetIn || row.burn" class="quota-row__reset">
+        <svg
+          v-if="chart"
+          class="usage-chart"
+          :viewBox="`0 0 ${CHART.width} ${CHART.height}`"
+          :width="CHART.width"
+          :height="CHART.height"
+          aria-label="Usage over the last 5 hours"
+        >
+          <line class="usage-chart__guide" x1="0" :x2="CHART.width" y1="0" y2="0" />
+          <line class="usage-chart__guide" x1="0" :x2="CHART.width" :y1="CHART.height" :y2="CHART.height" />
+          <line v-for="g in chart.guides" :key="g.level" class="usage-chart__limit" :class="`level-${g.level}`" x1="0" :x2="CHART.width" :y1="g.y" :y2="g.y" />
+          <polyline class="usage-chart__line usage-chart__line--weekly" :points="chart.weekly" />
+          <polyline class="usage-chart__line usage-chart__line--fiveHour" :points="chart.fiveHour" />
+          <polyline class="usage-chart__line usage-chart__line--context" :points="chart.context" />
+        </svg>
+        <div v-for="row in usageRows" :key="row.key" class="usage-row" :class="[`usage-row--${row.key}`, `level-${row.level}`]">
+          <span class="usage-row__label">{{ row.label }}</span>
+          <span class="usage-row__bar"><span class="usage-row__fill" :style="{ width: `${Math.min(row.usedPercent, 100)}%` }" /></span>
+          <span class="usage-row__pct">{{ row.usedPercent }}%</span>
+          <span v-if="row.resetIn || row.burn" class="usage-row__reset">
             {{ row.resetIn }}<template v-if="row.resetIn && row.burn"> · </template>
-            <span v-if="row.burn" :class="{ 'quota-row__burn--hot': row.burnHot }">{{ row.burn }}</span>
+            <span v-if="row.burn" :class="{ 'usage-row__burn--hot': row.burnHot }">{{ row.burn }}</span>
           </span>
         </div>
-        <svg
-          v-if="quotaGraph"
-          class="quota-graph"
-          :viewBox="`0 0 ${QUOTA_GRAPH.width} ${QUOTA_GRAPH.height}`"
-          :width="QUOTA_GRAPH.width"
-          :height="QUOTA_GRAPH.height"
-          aria-label="Quota left over the last 5 hours"
-        >
-          <line class="quota-graph__guide" x1="0" :x2="QUOTA_GRAPH.width" y1="0" y2="0" />
-          <line class="quota-graph__guide" x1="0" :x2="QUOTA_GRAPH.width" :y1="QUOTA_GRAPH.height" :y2="QUOTA_GRAPH.height" />
-          <polyline class="quota-graph__line quota-graph__line--week" :points="quotaGraph.weekly" />
-          <polyline class="quota-graph__line" :points="quotaGraph.fiveHour" />
-        </svg>
       </div>
     </Teleport>
   </span>
@@ -214,11 +212,8 @@ function showCard(event: MouseEvent): void {
 }
 .quota-ring__track { stroke: var(--border); }
 .quota-ring__arc { --quota-color: var(--accent); stroke: var(--quota-color); }
-.quota-row { --quota-color: var(--quota-5h); }
-/* Rows take their graph line's hue until they warn; amber/red still win (higher specificity). */
-.quota-row--week { --quota-color: var(--quota-week); }
-.quota-ring__arc.level-warn, .quota-row.level-warn { --quota-color: var(--status-blocked); }
-.quota-ring__arc.level-hot, .quota-row.level-hot { --quota-color: var(--danger); }
+.quota-ring__arc.level-warn { --quota-color: var(--status-blocked); }
+.quota-ring__arc.level-hot { --quota-color: var(--danger); }
 .context-ring__arc {
   position: absolute;
   inset: 0;
@@ -265,26 +260,36 @@ function showCard(event: MouseEvent): void {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
 }
-.quota-row {
+.usage-row {
+  --line-color: var(--accent);
+  --row-color: var(--line-color);
   display: grid;
-  grid-template-columns: 34px 1fr 34px;
+  grid-template-columns: 52px 1fr 34px;
   gap: 2px var(--spacing-xs);
   align-items: center;
   margin-top: var(--spacing-xs);
   font-size: var(--font-size-xs);
 }
-.quota-row__reset { color: var(--text-secondary); }
-/* Row labels share their graph line's colour, so the rows act as the legend. */
-.quota-row__label { color: var(--quota-5h); font-weight: 600; }
-.quota-row--week .quota-row__label { color: var(--quota-week); }
-.quota-row__pct { text-align: right; font-variant-numeric: tabular-nums; }
-.quota-row__bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
-.quota-row__fill { display: block; height: 100%; border-radius: 3px; background: var(--quota-color); }
-.quota-row__reset { grid-column: 2 / 4; }
-.quota-row__burn--hot { color: var(--danger); }
-.quota-graph { display: block; overflow: visible; margin-top: var(--spacing-xs); background: var(--bg-secondary); border-radius: 4px; }
-.quota-graph__guide { stroke: var(--border); vector-effect: non-scaling-stroke; }
-/* Hue, not dash style, tells the windows apart: dashes read as limits elsewhere (context graph). */
-.quota-graph__line { fill: none; stroke: var(--quota-5h); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.quota-graph__line--week { stroke: var(--quota-week); }
+.usage-row--fiveHour { --line-color: var(--quota-5h); }
+.usage-row--weekly { --line-color: var(--quota-week); }
+/* The bar warns amber/red; the label keeps its line's hue so the rows stay the legend. */
+.usage-row.level-warn { --row-color: var(--status-blocked); }
+.usage-row.level-hot { --row-color: var(--danger); }
+.usage-row__label { color: var(--line-color); font-weight: 600; }
+.usage-row__pct { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-row__bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.usage-row__fill { display: block; height: 100%; border-radius: 3px; background: var(--row-color); }
+.usage-row__reset { grid-column: 2 / 4; color: var(--text-secondary); }
+.usage-row__burn--hot { color: var(--danger); }
+.usage-chart { display: block; overflow: visible; background: var(--bg-secondary); border-radius: 4px; }
+.usage-chart__guide { stroke: var(--border); vector-effect: non-scaling-stroke; }
+/* Dashes mark limits; hue tells the lines apart. */
+.usage-chart__limit { stroke-dasharray: 4 3; stroke-opacity: 0.7; vector-effect: non-scaling-stroke; }
+.usage-chart__limit.level-warn { stroke: var(--status-blocked); }
+.usage-chart__limit.level-hot { stroke: var(--danger); }
+.usage-chart__limit.level-full { stroke: var(--text-dim); }
+.usage-chart__line { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.usage-chart__line--context { stroke: var(--accent); }
+.usage-chart__line--fiveHour { stroke: var(--quota-5h); }
+.usage-chart__line--weekly { stroke: var(--quota-week); }
 </style>
