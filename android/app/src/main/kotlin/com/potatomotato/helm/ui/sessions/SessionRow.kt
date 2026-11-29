@@ -3,9 +3,9 @@
 package com.potatomotato.helm.ui.sessions
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,33 +96,26 @@ fun SessionRow(
                             color = HelmColors.Txt,
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
-                            // Truncate, never wrap: a two-line row breaks the rhythm of the
-                            // list far more than a clipped name costs.
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            // Never wrap: a two-line row breaks the list's rhythm. A name too
+                            // long for the row tickers instead of clipping.
+                            modifier = Modifier.weight(1f).basicMarquee(),
                         )
-                        // Fixed-width slots (empty ones still take their width) so the name
-                        // and age columns line up on every row, whatever it carries.
-                        Text(
-                            text = eta?.let {
-                                stringResource(
+                        // Optional extras take room only when present; the name gets the rest.
+                        eta?.let {
+                            Text(
+                                text = stringResource(
                                     if (it.overdue) R.string.sessions_eta_row_overdue else R.string.sessions_eta_row_remaining,
                                     it.minutes,
-                                )
-                            }.orEmpty(),
-                            color = if (eta?.overdue == true) HelmColors.CacheWarn else HelmColors.Accent,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(ETA_SLOT),
-                        )
-                        Text(
-                            text = session.statusIcons(nowMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(ICON_SLOT),
-                        )
+                                ),
+                                color = if (it.overdue) HelmColors.CacheWarn else HelmColors.Accent,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                        session.statusIcons(nowMs).takeIf { it.isNotEmpty() }?.let {
+                            Text(text = it, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        // Age keeps a fixed width so times line up down the list.
                         Text(
                             text = age.orEmpty(),
                             color = HelmColors.Faint,
@@ -151,11 +144,8 @@ fun SessionRow(
                     )
                 }
                 // Unread chat is a count badge, not a sub-line word: findable without
-                // reading anything. Its own fixed slot, so a row without one keeps the
-                // same column.
-                Box(modifier = Modifier.width(BADGE_SLOT), contentAlignment = Alignment.Center) {
-                    badge?.let { SessionUnreadBadge(it) }
-                }
+                // reading anything. Takes no room when there is nothing unread.
+                badge?.let { SessionUnreadBadge(it) }
             }
         }
         Hairline(color = HelmColors.Separator)
@@ -180,10 +170,7 @@ private fun SessionUnreadBadge(label: String, compact: Boolean = false) {
     )
 }
 
-private val ICON_SLOT = 34.dp
-private val ETA_SLOT = 70.dp
 private val AGE_SLOT = 32.dp
-private val BADGE_SLOT = 28.dp
 private val COMPACT_GUTTER = 4.dp
 private val COMPACT_RING_SIZE = 20.dp
 private val COMPACT_BADGE_GUTTER = 2.dp
