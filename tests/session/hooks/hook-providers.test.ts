@@ -31,9 +31,9 @@ describe('HOOK_PROVIDERS', () => {
 
   it('pins the event spellings: common core everywhere, StopFailure Claude-only, Copilot camelCase', () => {
     const byProvider = Object.fromEntries(HOOK_PROVIDERS.map((p) => [p.provider, p.events]));
-    expect(byProvider.claude).toEqual(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'StopFailure']);
-    expect(byProvider.codex).toEqual(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop']);
-    expect(byProvider.copilot).toEqual(['sessionStart', 'userPromptSubmitted', 'userPromptTransformed', 'preToolUse', 'postToolUse', 'preCompact', 'agentStop']);
+    expect(byProvider.claude).toEqual(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'StopFailure', 'SubagentStart']);
+    expect(byProvider.codex).toEqual(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'SubagentStart']);
+    expect(byProvider.copilot).toEqual(['sessionStart', 'userPromptSubmitted', 'userPromptTransformed', 'preToolUse', 'postToolUse', 'preCompact', 'agentStop', 'subagentStart']);
     for (const provider of HOOK_PROVIDERS) {
       expect(provider.events).toContain(provider.provider === 'copilot' ? 'postToolUse' : 'PostToolUse');
       expect(provider.postToolUseContext).toBe(true);

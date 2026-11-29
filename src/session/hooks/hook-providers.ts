@@ -32,21 +32,21 @@ export const HOOK_PROVIDERS: HookProviderConfig[] = [
     configPath: '~/.claude/settings.json',
     // StopFailure is Claude's alone — the turn died on an API error (the
     // usage-limit stall), reported as fact instead of guessed from silence.
-    events: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'StopFailure'],
+    events: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'StopFailure', 'SubagentStart'],
     postToolUseContext: true,
   },
   {
     provider: 'codex',
     label: 'Codex',
     configPath: '~/.codex/hooks.json',
-    events: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop'],
+    events: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'SubagentStart'],
     postToolUseContext: true,
   },
   {
     provider: 'copilot',
     label: 'GitHub Copilot CLI',
     configPath: '~/.copilot/hooks/helm.json',
-    events: ['sessionStart', 'userPromptSubmitted', 'userPromptTransformed', 'preToolUse', 'postToolUse', 'preCompact', 'agentStop'],
+    events: ['sessionStart', 'userPromptSubmitted', 'userPromptTransformed', 'preToolUse', 'postToolUse', 'preCompact', 'agentStop', 'subagentStart'],
     postToolUseContext: true,
   },
 ];
