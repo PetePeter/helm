@@ -41,7 +41,7 @@
     # StopFailure is Claude's alone — the turn died on an API error (the
     # usage-limit stall), reported as fact instead of guessed from silence.
     # Codex and Copilot have no equivalent event, so they never register one.
-    events: [SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop, StopFailure]
+    events: [SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop, StopFailure, SubagentStart]
     # G2 PreToolUse deny rules. The reason is fed back to the model, so it must
     # NAME the Helm alternative — that redirect is the feature. Unknown tools,
     # malformed rules and internal errors always ALLOW (fail open).
@@ -88,7 +88,7 @@
   hooks:
     provider: codex
     configPath: ~/.codex/hooks.json
-    events: [SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop]
+    events: [SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop, SubagentStart]
     denyRules:
       - tools: [AskUserQuestion, ask_user]
         onlyWhenAway: true
@@ -124,7 +124,7 @@
   hooks:
     provider: copilot
     configPath: ~/.copilot/hooks/helm.json
-    events: [sessionStart, userPromptSubmitted, preToolUse, postToolUse, preCompact, agentStop]
+    events: [sessionStart, userPromptSubmitted, preToolUse, postToolUse, preCompact, agentStop, subagentStart]
     denyRules:
       - tools: [AskUserQuestion, askUserQuestion]
         onlyWhenAway: true

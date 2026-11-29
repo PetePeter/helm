@@ -112,6 +112,13 @@ function obj(payload: Record<string, unknown>, keys: string[]): Record<string, u
   for (const key of keys) {
     const value = payload[key];
     if (!!value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+    // Copilot's camelCase toolArgs may arrive JSON-encoded.
+    if (typeof value === 'string' && value.trimStart().startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (!!parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      } catch { /* not JSON — no arguments object */ }
+    }
   }
   return undefined;
 }
@@ -153,7 +160,7 @@ export function normaliseHookEvent(
     cliSessionId,
     cwd: str(input.payload, ['cwd']),
     toolName: str(input.payload, ['tool_name', 'toolName']),
-    toolInput: obj(input.payload, ['tool_input', 'toolInput']),
+    toolInput: obj(input.payload, ['tool_input', 'toolInput', 'toolArgs']),
     toolResponse: value(input.payload, ['tool_response', 'toolResponse', 'tool_result', 'toolResult']),
     source: str(input.payload, ['source']),
     prompt: str(input.payload, ['prompt']),
@@ -162,7 +169,7 @@ export function normaliseHookEvent(
     transcriptPath:
       str(input.payload, ['transcript_path', 'transcriptPath']) ??
       (input.cli === 'copilot' ? copilotTranscriptPath(cliSessionId) : undefined),
-    agentType: str(input.payload, ['agent_type', 'agentType']),
+    agentType: str(input.payload, ['agent_type', 'agentType', 'agentName']),
     agentId: str(input.payload, ['agent_id', 'agentId']),
     receivedAt: now(),
     raw: input.payload,

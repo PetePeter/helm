@@ -116,6 +116,18 @@ describe('normaliseHookEvent', () => {
     }
   });
 
+  it('reads Copilot toolArgs as the tool input, object or JSON string', () => {
+    expect(normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolName: 'task', toolArgs: { prompt: 'a' } } })?.toolInput)
+      .toEqual({ prompt: 'a' });
+    expect(normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolName: 'task', toolArgs: '{"prompt":"b"}' } })?.toolInput)
+      .toEqual({ prompt: 'b' });
+    expect(normalise({ cli: 'copilot', event: 'preToolUse', payload: { toolArgs: 'not json' } })?.toolInput).toBeUndefined();
+  });
+
+  it("takes Copilot subagentStart's agentName as the agent type", () => {
+    expect(normalise({ cli: 'copilot', event: 'subagentStart', payload: { agentName: 'explore' } })?.agentType).toBe('explore');
+  });
+
   it('captures Copilot original and model-facing prompt text for userPromptTransformed', () => {
     expect(normalise({
       cli: 'copilot',

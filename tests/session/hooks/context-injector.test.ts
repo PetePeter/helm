@@ -407,6 +407,27 @@ describe('SubagentStart memory injection', () => {
     expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/m1');
   });
 
+  it.each([
+    ['codex', 'spawn_agent', { message: 'codex task' }, 'codex task'],
+    ['codex', 'spawn_agent', { prompt: 'codex prompt' }, 'codex prompt'],
+    ['copilot', 'task', { prompt: 'copilot task' }, 'copilot task'],
+    ['copilot', 'task', { description: 'short', prompt: 'full copilot task' }, 'full copilot task'],
+  ] as const)('queues the %s %s spawn prompt for its SubagentStart', async (cli, toolName, toolInput, expected) => {
+    const seen: string[] = [];
+    const { injector } = makeInjector({ suggest: async (_s, prompt) => { seen.push(prompt); return 'memory/m1 (x)'; } });
+    await injector.respond(hookEvent({ cli, event: 'PreToolUse', toolName, toolInput: { ...toolInput } }));
+    const result = await injector.respond(hookEvent({ cli, event: 'SubagentStart' }));
+    expect(seen).toEqual([expected]);
+    expect(contextOf(result?.body)).toContain('memory/m1');
+  });
+
+  it("ignores another CLI's spawn tool name", async () => {
+    const { injector, calls } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
+    await injector.respond(hookEvent({ cli: 'codex', event: 'PreToolUse', toolName: 'Agent', toolInput: { prompt: 'x' } }));
+    expect(await injector.respond(hookEvent({ cli: 'codex', event: 'SubagentStart' }))).toBeNull();
+    expect(calls.suggest).toEqual([]);
+  });
+
   it('says nothing when no Agent prompt was seen', async () => {
     const { injector, calls } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
     expect(await injector.respond(start())).toBeNull();

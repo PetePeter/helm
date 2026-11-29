@@ -324,13 +324,23 @@ nothing) is the common case by design:
   result can add one skill or memory pointer beside the result. Claude Code,
   Codex, and Copilot support this response; the same per-session no-repeat
   ledger applies as prompt hints.
-- **SubagentStart** (Claude only) — memory recall for a subagent. The event
-  carries no task text, so the parent's `PreToolUse` for `Agent`/`Task`
-  queues its `prompt` (FIFO, capped at 8) and the next `SubagentStart` scores
-  the suggester against it. Only the pointer is injected: the parent writes
-  the subagent's task, so mission, todos and context alerts — all
-  parent-scoped — are withheld. **Not registered yet**: `SubagentStart` is
-  absent from `cli-types.yaml` until the injection is validated live.
+- **SubagentStart** — memory recall for a subagent, on all three CLIs. The
+  event carries no task text, so the parent's `PreToolUse` for its spawn tool
+  queues the task (FIFO, capped at 8) and the next `SubagentStart` scores the
+  suggester against it. Only the pointer is injected: the parent writes the
+  subagent's task, so mission, todos and context alerts — all parent-scoped —
+  are withheld.
+
+  | CLI | Spawn tool | Task text |
+  |-----|-----------|-----------|
+  | Claude | `Agent` (`Task` pre-rename) | `prompt` |
+  | Codex | `spawn_agent` | undocumented — first of `prompt`, `message`, `task`, `instructions`, `description` |
+  | Copilot | `task` (`toolArgs`, may be a JSON string) | same fallback list |
+
+  Codex and Copilot document the event and its `additionalContext` reply but
+  not the spawn tool's argument names, hence the ordered fallback. Copilot's
+  `subagentStart` reports `agentName` (read as the agent type). Codex skips a
+  new hook until it is trusted with `/hooks`.
 
   ```mermaid
   sequenceDiagram

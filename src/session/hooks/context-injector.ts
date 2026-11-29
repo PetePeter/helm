@@ -143,8 +143,16 @@ const MANIFESTO_REMINDER_PROMPTS = 10;
  *  that keeps re-stopping is not listening, and blocking it further only wedges it. */
 const STOP_BLOCK_LIMIT = 10;
 const STOP_BLOCK_WINDOW_MS = 2 * 60_000;
-/** Claude's subagent-spawning tool; "Task" is its pre-rename spelling. */
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+/** Each CLI's subagent-spawning tool. Claude: "Task" is Agent's pre-rename
+ *  spelling. Codex: spawn_agent. Copilot: task (camelCase hooks). */
+const SUBAGENT_TOOLS: Record<HookEvent['cli'], ReadonlySet<string>> = {
+  claude: new Set(['Agent', 'Task']),
+  codex: new Set(['spawn_agent']),
+  copilot: new Set(['task']),
+};
+/** Argument keys that may carry the subagent's task text, most specific first.
+ *  Codex and Copilot do not document theirs, so take the first non-empty one. */
+const SUBAGENT_PROMPT_KEYS = ['prompt', 'message', 'task', 'instructions', 'description'];
 /** Queued spawn prompts kept per session — a denied spawn never starts, so bound the leak. */
 const SUBAGENT_PROMPT_QUEUE_CAP = 8;
 
@@ -313,9 +321,12 @@ export class ContextInjector {
   // -- D. SubagentStart: memory recall from the parent's Agent prompt -------
 
   private queueSubagentPrompt(event: HookEvent, sessionId: string): void {
-    if (event.cli !== 'claude' || !event.toolName || !SUBAGENT_TOOLS.has(event.toolName)) return;
-    const prompt = event.toolInput?.prompt;
-    if (typeof prompt !== 'string' || !prompt.trim()) return;
+    if (!event.toolName || !SUBAGENT_TOOLS[event.cli]?.has(event.toolName)) return;
+    const input = event.toolInput ?? {};
+    const prompt = SUBAGENT_PROMPT_KEYS.map((key) => input[key]).find(
+      (value): value is string => typeof value === 'string' && !!value.trim(),
+    );
+    if (!prompt) return;
     const queue = this.subagentPrompts.get(sessionId) ?? [];
     queue.push(prompt);
     if (queue.length > SUBAGENT_PROMPT_QUEUE_CAP) queue.shift();
