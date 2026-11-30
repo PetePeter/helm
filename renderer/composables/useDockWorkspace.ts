@@ -88,6 +88,8 @@ export interface DockWorkspace {
   setMode: (paneId: PaneId, mode: DockMode) => void;
   /** Collapse the pane's tab group along its parent split, or restore it. */
   setCollapsed: (paneId: PaneId, collapsed: boolean) => void;
+  /** Whether the pane's tab group is collapsed. */
+  isCollapsed: (paneId: PaneId) => boolean;
   close: (paneId: PaneId) => void;
   ensurePane: (paneId: PaneId) => void;
   forgetPane: (paneId: PaneId) => void;
@@ -326,6 +328,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     pruneSessionTabs,
     setMode: (paneId, mode) => apply(setDockMode(layoutState.value, paneId, mode)),
     setCollapsed: (paneId, collapsed) => apply(setGroupCollapsed(layoutState.value, paneId, collapsed)),
+    isCollapsed: (paneId) => !!findPaneGroup(layoutState.value.root, paneId)?.collapsed,
     close: (paneId) => apply(closePane(layoutState.value, paneId)),
     ensurePane: (paneId) => {
       if (findPaneGroup(layoutState.value.root, paneId) || layoutState.value.closed.includes(paneId)) return;

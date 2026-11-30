@@ -17,6 +17,7 @@ import {
   setActiveTab,
   setDockMode,
   setGroupCollapsed,
+  groupCollapseAxis,
   closePane,
   restorePane,
   normalizeNode,
@@ -510,6 +511,17 @@ describe('tab group collapse', () => {
   it('is a no-op when the group is the whole workspace', () => {
     const base: DockWorkspaceLayout = { version: DOCK_LAYOUT_VERSION, root: { type: 'group', tabs: [PANE_TERMINAL], activeTab: PANE_TERMINAL }, closed: [] };
     expect(setGroupCollapsed(base, PANE_TERMINAL, true)).toBe(base);
+  });
+
+  it('refuses a group no split encloses (dock-only root)', () => {
+    const base: DockWorkspaceLayout = {
+      version: DOCK_LAYOUT_VERSION,
+      root: { type: 'dock', side: 'left', mode: 'pinned', child: { type: 'group', tabs: [PANE_TERMINAL], activeTab: PANE_TERMINAL } } as never,
+      closed: [PANE_CHAT],
+    };
+    expect(groupCollapseAxis(base.root, PANE_TERMINAL)).toBeNull();
+    expect(setGroupCollapsed(base, PANE_TERMINAL, true)).toBe(base);
+    expect(groupCollapseAxis(edgeDockLayout().root, PANE_TERMINAL)).toBeTruthy();
   });
 
   it('keeps the flag through tab activation and reorder', () => {

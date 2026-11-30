@@ -531,10 +531,27 @@ export function setDockMode(layout: DockWorkspaceLayout, paneId: PaneId, mode: D
  * A group that is the whole workspace has no split to give space to, so
  * collapsing it is a no-op.
  */
+/**
+ * Direction of the nearest split enclosing a pane's tab group — the axis it
+ * collapses along — or null when no split encloses it (nothing to collapse into).
+ */
+export function groupCollapseAxis(node: DockNode | null, paneId: PaneId, axis: SplitDirection | null = null): SplitDirection | null | undefined {
+  if (!node || node.type === 'empty') return undefined;
+  if (node.type === 'group') return node.tabs.includes(paneId) ? axis : undefined;
+  if (node.type === 'dock') return groupCollapseAxis(node.child, paneId, axis);
+  for (const child of node.children) {
+    const hit = groupCollapseAxis(child, paneId, node.direction);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
 export function setGroupCollapsed(layout: DockWorkspaceLayout, paneId: PaneId, collapsed: boolean): DockWorkspaceLayout {
   const target = findPaneGroup(layout.root, paneId);
   if (!target || !!target.collapsed === collapsed) return layout;
   if (collapsed && listPanes(layout.root).length === target.tabs.length) return layout;
+  // Same rule as the tab double-tap: only a group inside a split can collapse.
+  if (collapsed && !groupCollapseAxis(layout.root, paneId)) return layout;
   const root = mapNode(layout.root, node => {
     if (node.type !== 'group' || !node.tabs.includes(paneId)) return node;
     const { collapsed: _was, ...rest } = node;

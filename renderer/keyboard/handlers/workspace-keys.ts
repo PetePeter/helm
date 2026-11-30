@@ -15,7 +15,7 @@ import { PANE_DRAFT, type DockProfileId, type PaneId } from '../../dock-types.js
 import type { KeyHandler } from '../router.js';
 import { createNumberKeyHandlers, type NumberKeyDeps } from './number-keys.js';
 
-export interface WorkspaceKeyDeps extends NumberKeyDeps {
+export interface WorkspaceKeyDeps extends NumberKeyDeps, Partial<PaneCollapseDeps> {
   /** Show a pane. Reveal-vs-toggle policy belongs to the caller, not the keymap. */
   activatePane: (pane: PaneId) => void;
   /** Move the session spine. Panes stay where they are. */
@@ -24,19 +24,43 @@ export interface WorkspaceKeyDeps extends NumberKeyDeps {
   closeActiveSession: () => void;
 }
 
+/** Two presses of one pane shortcut inside this window collapse its group — near
+ *  the Windows double-click default, which the renderer cannot read. */
+export const PANE_SHORTCUT_DOUBLE_PRESS_MS = 500;
+
+/** The tab double-tap's keyboard twin; omit to keep shortcuts show-only. */
+export interface PaneCollapseDeps {
+  collapsePane: (pane: PaneId) => void;
+  isPaneCollapsed: (pane: PaneId) => boolean;
+  now?: () => number;
+}
+
 /** Pane navigation shared by the main dock and the pop-out dock profile. */
 export function createDockShortcutKeyHandlers(
   activatePane: (pane: PaneId) => void,
   profile: DockProfileId = 'main',
+  collapse?: PaneCollapseDeps,
 ): KeyHandler[] {
+  const now = collapse?.now ?? Date.now;
+  // The previous press, and whether it restored a collapsed group — that
+  // press's twin must not collapse it straight back (as restoredByFirstTap).
+  let last: { pane: PaneId; at: number; restored: boolean } | null = null;
   return [
     {
       id: 'workspace-panes',
       scope: 'global',
       allowInEditable: true,
       handle: (ctx) => {
-        const pane = getDockShortcutPane(ctx.event, ctx.focusedPane, profile);
+        const pane = getDockShortcutPane(ctx.event, profile);
         if (!pane) return false;
+        if (ctx.event.repeat) return true;
+        const at = now();
+        if (collapse && last?.pane === pane && at - last.at <= PANE_SHORTCUT_DOUBLE_PRESS_MS) {
+          if (!last.restored) collapse.collapsePane(pane);
+          last = null;
+          return true;
+        }
+        last = { pane, at, restored: !!collapse?.isPaneCollapsed(pane) };
         activatePane(pane);
         return true;
       },
@@ -56,7 +80,13 @@ export function createDockShortcutKeyHandlers(
 
 export function createWorkspaceKeyHandlers(deps: WorkspaceKeyDeps): KeyHandler[] {
   return [
-    ...createDockShortcutKeyHandlers(deps.activatePane),
+    ...createDockShortcutKeyHandlers(
+      deps.activatePane,
+      'main',
+      deps.collapsePane && deps.isPaneCollapsed
+        ? { collapsePane: deps.collapsePane, isPaneCollapsed: deps.isPaneCollapsed, now: deps.now }
+        : undefined,
+    ),
 
     {
       id: 'session-cycle',

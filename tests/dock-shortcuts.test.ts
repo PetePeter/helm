@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { getDockShortcutPane, paneShortcutHint } from '../renderer/dock-shortcuts.js';
 import {
-  dockPaneRegistry,
+  listProfilePanes,
   DOCK_PANES,
   PANE_DRAFT,
   PANE_TODOS,
   PANE_MEMORIES,
   PANE_TERMINAL,
-  type DockPaneDescriptor,
-  type PaneId,
 } from '../renderer/dock-types.js';
 
 /** Ctrl+Shift chords other handlers (or Chromium) already own. */
@@ -32,26 +30,14 @@ describe('workspace shortcuts', () => {
     expect(paneShortcutHint(PANE_DRAFT)).toBe('Ctrl+Shift+D');
   });
 
-  it('cycles matching pane shortcuts from the focused pane, wrapping or starting at the first', () => {
-    const panes: DockPaneDescriptor[] = [
-      { id: 'test-shortcut-a', kind: 'tool', title: 'A', icon: 'A', shortcut: 'z', closable: true, home: 'left', dynamic: true },
-      { id: 'test-shortcut-b', kind: 'tool', title: 'B', icon: 'B', shortcut: 'z', closable: true, home: 'left', dynamic: true },
-    ];
-    panes.forEach(pane => dockPaneRegistry.register(pane));
-
-    try {
-      expect(getDockShortcutPane(chord('z'))).toBe(panes[0].id);
-      expect(getDockShortcutPane(chord('z'), PANE_MEMORIES)).toBe(panes[0].id);
-      expect(getDockShortcutPane(chord('z'), panes[0].id)).toBe(panes[1].id);
-      expect(getDockShortcutPane(chord('z'), panes[1].id)).toBe(panes[0].id);
-    } finally {
-      panes.forEach(pane => dockPaneRegistry.unregister(pane.id));
-    }
+  it('gives every pane its own letter', () => {
+    const letters = listProfilePanes('main').map(pane => pane.shortcut).filter(Boolean);
+    expect(new Set(letters).size).toBe(letters.length);
   });
 
   it('resolves only panes available to the selected window profile', () => {
-    expect(getDockShortcutPane(chord('t'), null, 'popout')).toBe(PANE_TERMINAL);
-    expect(getDockShortcutPane(chord('s'), null, 'popout')).toBeNull();
+    expect(getDockShortcutPane(chord('t'), 'popout')).toBe(PANE_TERMINAL);
+    expect(getDockShortcutPane(chord('s'), 'popout')).toBeNull();
   });
 
   it('matches Ctrl+Shift and Meta+Shift case-insensitively', () => {

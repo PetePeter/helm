@@ -148,7 +148,12 @@ stateDiagram-v2
   restores its group — `activate` owns that, so no caller can open a pane into
   a collapsed group. A double tap's second tap is therefore swallowed.
 - A collapsed group's panes are not focusable, so gamepad focus cycling skips
-  them, as it skips a rail-collapsed dock. The double tap is mouse/touch only.
+  them, as it skips a rail-collapsed dock.
+- The keyboard twin of the double tap: pressing the same pane shortcut twice
+  within 500 ms collapses that pane's group (key auto-repeat never counts).
+  A first press that restored a collapsed group swallows its second, as above.
+- Only a group inside a split can collapse — `setGroupCollapsed` refuses
+  otherwise (`groupCollapseAxis`), so tap and key share one rule.
 
 ## Closing and restoring
 
@@ -197,14 +202,13 @@ cancel the click that is about to select a session.
 Panes can declare a `Ctrl+Shift+<letter>` shortcut on their
 `DockPaneDescriptor` (`renderer/dock-types.ts`): T terminal, J Chat, P plans, M
 memories, E mess, L timesheet, S sessions, H scheduler, Q quick spawn, F
-projects, A artifacts, D draft. The router and the visible tab key chip (also
+projects, A artifacts, D draft, K todos, U user tasks. The router and the visible tab key chip (also
 shown in the tooltip) read the descriptor through `paneShortcutHint` in
 `renderer/dock-shortcuts.ts`. These keys work from anywhere, text fields
 included — Ctrl+Shift+letter types nothing, so claiming it costs the field
-nothing. A shortcut shows/focuses its pane; it does not toggle visibility. If
-multiple panes share a key, each press advances to the next matching pane in
-registry order and wraps around; focus outside that set starts at its first
-pane. `Ctrl+Shift+N` remains the new-session shortcut, and Ctrl+G is an alias
+nothing. A shortcut shows/focuses its pane; it does not toggle visibility; a
+quick double press collapses the pane's group (above). Each letter names
+exactly one pane — a test pins that — so a repeat press never cycles. `Ctrl+Shift+N` remains the new-session shortcut, and Ctrl+G is an alias
 for the Draft pane.
 
 **Caret on focus.** A pane field marked `data-autofocus` takes the caret when

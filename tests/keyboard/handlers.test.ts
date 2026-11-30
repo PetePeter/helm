@@ -175,27 +175,64 @@ describe('dock pane shortcuts', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it('cycles shared shortcuts from the focused pane and starts at the first elsewhere', () => {
-    const sharedPanes: DockPaneDescriptor[] = [
-      { id: 'test-shared-a', kind: 'tool', title: 'A', icon: 'A', shortcut: 'z', closable: true, home: 'left', dynamic: true },
-      { id: 'test-shared-b', kind: 'tool', title: 'B', icon: 'B', shortcut: 'z', closable: true, home: 'left', dynamic: true },
-    ];
-    sharedPanes.forEach(pane => {
-      dockPaneRegistry.register(pane);
-      registeredTestPanes.push(pane.id);
+  describe('double press collapses', () => {
+    function collapsible(collapsedPanes = new Set<PaneId>()) {
+      let clock = 1_000;
+      const collapsed: PaneId[] = [];
+      const workspace = fakeWorkspace();
+      createWorkspaceKeyHandlers({
+        ...workspace.deps,
+        collapsePane: (pane) => { collapsed.push(pane); },
+        isPaneCollapsed: (pane) => collapsedPanes.has(pane),
+        now: () => clock,
+      }).forEach(registerKeyHandler);
+      install();
+      return { workspace, collapsed, advance: (ms: number) => { clock += ms; } };
+    }
+    const memories = () => press({ key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+
+    it('collapses the pane on a second press within the window', () => {
+      const t = collapsible();
+      memories();
+      t.advance(300);
+      memories();
+      expect(t.workspace.calls.activated).toEqual([PANE_MEMORIES]);
+      expect(t.collapsed).toEqual([PANE_MEMORIES]);
     });
-    const workspace = fakeWorkspace();
-    createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
-    let focusedPane: PaneId | null = PANE_MEMORIES;
-    install({ getFocusedPane: () => focusedPane });
 
-    press({ key: 'Z', ctrlKey: true, shiftKey: true });
-    focusedPane = 'test-shared-a';
-    press({ key: 'Z', ctrlKey: true, shiftKey: true });
-    focusedPane = 'test-shared-b';
-    press({ key: 'Z', ctrlKey: true, shiftKey: true });
+    it('treats a slow second press as another show', () => {
+      const t = collapsible();
+      memories();
+      t.advance(600);
+      memories();
+      expect(t.workspace.calls.activated).toEqual([PANE_MEMORIES, PANE_MEMORIES]);
+      expect(t.collapsed).toEqual([]);
+    });
 
-    expect(workspace.calls.activated).toEqual(['test-shared-a', 'test-shared-b', 'test-shared-a']);
+    it('does not pair presses of different shortcuts', () => {
+      const t = collapsible();
+      memories();
+      t.advance(100);
+      press({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true });
+      expect(t.workspace.calls.activated).toEqual([PANE_MEMORIES, PANE_TERMINAL]);
+      expect(t.collapsed).toEqual([]);
+    });
+
+    it('does not re-collapse a pane its first press restored', () => {
+      const t = collapsible(new Set([PANE_MEMORIES]));
+      memories();
+      t.advance(100);
+      memories();
+      expect(t.workspace.calls.activated).toEqual([PANE_MEMORIES]);
+      expect(t.collapsed).toEqual([]);
+    });
+
+    it('ignores key auto-repeat', () => {
+      const t = collapsible();
+      memories();
+      press({ key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true, repeat: true });
+      expect(t.collapsed).toEqual([]);
+    });
   });
 
   it('Ctrl+Shift+D activates the draft pane', () => {

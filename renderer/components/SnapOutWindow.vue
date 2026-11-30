@@ -87,7 +87,10 @@ const keyHandlerCleanups: Array<() => void> = [];
 
 // Register global bindings before pane setup so artifact-frame keydowns reach
 // the complete pop-out router as soon as a pane is ready.
-for (const handler of createDockShortcutKeyHandlers(onDockActivatePane, 'popout')) {
+for (const handler of createDockShortcutKeyHandlers(onDockActivatePane, 'popout', {
+  collapsePane: (paneId) => dockWorkspace.setCollapsed(paneId, true),
+  isPaneCollapsed: (paneId) => dockWorkspace.isCollapsed(paneId),
+})) {
   keyHandlerCleanups.push(registerKeyHandler(handler));
 }
 for (const handler of createNumberKeyHandlers({
