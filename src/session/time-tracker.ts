@@ -1,10 +1,10 @@
 /**
- * TimeTracker — how long the user worked on each project, in 2-minute slots.
+ * TimeTracker — how long the user worked on each project, in 5-minute slots.
  *
  * A slot is "user" time for exactly one project: the one that got the most
  * user input in it (ties go to the latest). AI activity is tracked as a
- * separate "ai" kind, one per project per slot, because agents genuinely run
- * in parallel. Token use is summed per project, CLI, and directory per slot;
+ * separate "ai" kind, one per session per slot, so N agents running in
+ * parallel earn N times the minutes. Token use is summed per project, CLI, and directory per slot;
  * keydowns are counted per project without the user-time noise floor.
  * Each context reading adds its rise; a drop (compact,
  * /clear, quick compact) adds the new, smaller context. Open slots live in
@@ -15,7 +15,7 @@
 import type { TimePersistence } from './time-persistence.js';
 import type { ChartModel } from './chart-model.js';
 
-export const SLOT_MS = 2 * 60_000;
+export const SLOT_MS = 5 * 60_000;
 /**
  * Noise floor: a project needs this much input in a slot to earn it. One
  * keystroke weighs 1; a submit (Enter, a phone message, a phone
@@ -44,6 +44,8 @@ export interface TimeSlot {
   dir: string;
   /** Kinds 'user' and 'ai': the slot's length; absent on legacy 5-minute slots. */
   minutes?: number;
+  /** Kind 'ai' only: the session that earned it; absent on slots that counted once per project. */
+  sessionId?: string;
   /** Kind 'tokens' only. */
   tokens?: number;
   /** Kind 'tokens' only; absent on slots written before it was recorded. */
@@ -143,7 +145,7 @@ export class TimeTracker {
     if (!where) return;
     const start = slotStart(this.now());
     const ai = this.slotFor().ai;
-    if (!ai.has(where.projectKey)) ai.set(where.projectKey, { start, kind: 'ai', projectKey: where.projectKey, projectName: where.projectName, dir: where.dir, minutes: SLOT_MINUTES });
+    if (!ai.has(sessionId)) ai.set(sessionId, { start, kind: 'ai', projectKey: where.projectKey, projectName: where.projectName, dir: where.dir, minutes: SLOT_MINUTES, sessionId });
   }
 
   /**
@@ -250,7 +252,7 @@ export class TimeTracker {
     // time is presence, so the latest wins; tokens are disjoint partials, so they sum.
     const unique = new Map<string, TimeSlot>();
     for (const s of all) {
-      const key = s.kind === 'user' ? `u${s.start}` : `${s.kind}${s.start}|${s.kind === 'tokens' ? tokenKey(s.projectKey, s.cliType, s.dir) : s.projectKey}`;
+      const key = s.kind === 'user' ? `u${s.start}` : `${s.kind}${s.start}|${s.kind === 'tokens' ? tokenKey(s.projectKey, s.cliType, s.dir) : s.kind === 'ai' ? s.sessionId ?? s.projectKey : s.projectKey}`;
       const seen = unique.get(key);
       unique.set(key, s.kind === 'tokens' && seen ? { ...s, tokens: (seen.tokens ?? 0) + (s.tokens ?? 0) }
         : s.kind === 'keys' && seen ? { ...s, keys: (seen.keys ?? 0) + (s.keys ?? 0) } : s);
