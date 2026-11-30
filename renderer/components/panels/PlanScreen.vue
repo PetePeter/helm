@@ -799,7 +799,13 @@ function taskCardOf(item: PlanItem) {
       :visible-ids="visiblePlanIds"
       :selected-id="selectedId"
       @node-click="(id) => emit('nodeClick', id)"
+      :contexts="contexts"
       @edit-node="(id) => emit('editNode', id)"
+      @assign-sequence="(planId, seqId) => emit('assignSequence', planId, seqId)"
+      @edit-sequence="(seqId) => seqPanelRef?.openEdit(sequences.find((s) => s.id === seqId))"
+      @context-bind="(id, type, target) => emit('contextBindTarget', id, type, target)"
+      @context-unbind="(id, type, target) => emit('contextUnbind', id, type, target)"
+      @context-edit="(id) => emit('contextEdit', id)"
       @keydown="onPlanKeydown"
     />
     <div

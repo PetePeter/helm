@@ -55,3 +55,35 @@ describe('PlanListView', () => {
     expect(wrapper.find('[data-plan-id="b"] .pl-pill').text()).toBe('List view');
   });
 });
+
+describe('PlanListView linking without drag', () => {
+  beforeEach(() => { planListState.dirPath = ''; loadPlanListView(`dir-${Math.random()}`); });
+  const contexts = [
+    { id: 'k1', title: 'Spec', type: 'doc', permission: 'readonly', content: '', planIds: ['b'], sequenceIds: [] },
+    { id: 'k2', title: 'Notes', type: 'doc', permission: 'writable', content: '', planIds: [], sequenceIds: [] },
+  ] as never[];
+  const mountWith = (selectedId: string | null) => mount(PlanListView, {
+    props: { items, deps, sequences, visibleIds: new Set(items.map(i => i.id)), selectedId, contexts },
+  });
+
+  it('moves the selected plan to a sequence or out of one', async () => {
+    const wrapper = mountWith('c');
+    await wrapper.find('select[aria-label="Move to sequence"]').setValue('S1');
+    expect(wrapper.emitted('assignSequence')?.[0]).toEqual(['c', 'S1']);
+  });
+
+  it('lists bound contexts with unbind, and binds an unbound one', async () => {
+    const wrapper = mountWith('b');
+    expect(wrapper.findAll('.pl-ctx').map(c => c.find('.pl-ctx__title').text())).toEqual(['Spec']);
+    await wrapper.find('.pl-ctx .pl-chip').trigger('click');
+    expect(wrapper.emitted('contextUnbind')?.[0]).toEqual(['k1', 'plan', 'b']);
+    await wrapper.find('select[aria-label="Bind a context"]').setValue('k2');
+    expect(wrapper.emitted('contextBind')?.[0]).toEqual(['k2', 'plan', 'b']);
+  });
+
+  it('edits a sequence from its header', async () => {
+    const wrapper = mountWith(null);
+    await wrapper.find('.pl-seq button[title="Edit sequence"]').trigger('click');
+    expect(wrapper.emitted('editSequence')?.[0]).toEqual(['S1']);
+  });
+});
