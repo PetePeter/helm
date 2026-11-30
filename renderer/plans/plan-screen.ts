@@ -4,6 +4,7 @@ import type { ContextBindingTargetType, ContextNode } from '../../src/types/cont
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
 import { deliverPromptSequence } from '../sequence-delivery.js';
+import { navigatePlanList, planListState, type PlanListSource } from './plan-list-state.js';
 import { hidePlanDeleteConfirm, showPlanDeleteConfirm } from '../stores/modal-bridge.js';
 import { bulkCleanup, setBulkCleanupCallback } from '../stores/modal-bridge.js';
 import { state } from '../state.js';
@@ -696,6 +697,12 @@ export function getSelectedContextId(): string | null {
 
 export function handlePlanScreenDpad(dir: string): boolean {
   planScreenState.selectedIds.clear();
+  if (planListState.view === 'list') {
+    // The list walks its own render order (Outline or Status), not layout layers.
+    const next = navigatePlanList(planListSource(), dir as 'up' | 'down' | 'left' | 'right');
+    if (next) selectNodeById(next);
+    return true;
+  }
   const layoutNodes = getNavigableLayoutNodes();
   if (layoutNodes.length === 0) return false;
 
@@ -723,6 +730,17 @@ export function handlePlanScreenDpad(dir: string): boolean {
     planScreenState.selectedId = target.id;
   }
   return true;
+}
+
+/** The list view's input: every plan, plus which ones the filters let through. */
+export function planListSource(): PlanListSource {
+  return {
+    items: planScreenState.items,
+    deps: planScreenState.deps,
+    sequences: planScreenState.sequences,
+    visibleIds: new Set(getLayoutNodes().map((node) => node.id)),
+    selectedId: planScreenState.selectedId,
+  };
 }
 
 export function handlePlanScreenAction(button: string): boolean {

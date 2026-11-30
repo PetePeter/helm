@@ -106,6 +106,8 @@ function buildPlanDom(): void {
 }
 
 async function getModule() {
+  // Canvas navigation; the list view (the default) has its own tests.
+  (await import('../renderer/plans/plan-list-state.js')).planListState.view = 'canvas';
   return await import('../renderer/plans/plan-screen.js');
 }
 

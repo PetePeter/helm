@@ -13,6 +13,8 @@ import FilterChip from '../common/FilterChip.vue';
 import EmptyState from '../common/EmptyState.vue';
 import SplitActionButton from '../buttons/SplitActionButton.vue';
 import SequencePanel from './SequencePanel.vue';
+import PlanListView from './PlanListView.vue';
+import { loadPlanListView, planListState, setPlanListOption } from '../../plans/plan-list-state.js';
 import { isEditableElement } from '../../input/input-ownership.js';
 import { getPlanStatusColor } from '../../state-colors.js';
 import { taskCardLines } from '../../plans/task-card.js';
@@ -131,6 +133,12 @@ const emit = defineEmits<{
 }>();
 
 const wrapperRef = ref<HTMLElement | null>(null);
+
+// ── List view (docs/directory-plans.md → List view): per-folder view choice ──
+watch(() => props.dirPath, (dir) => { if (dir) loadPlanListView(dir); }, { immediate: true });
+const isListView = computed(() => planListState.view === 'list');
+/** Plans passing the filters: the layout only holds the filtered plans. */
+const visiblePlanIds = computed(() => new Set(props.layout.nodes.map(node => node.id)));
 const svgRef = ref<SVGSVGElement | null>(null);
 const seqPanelRef = ref<InstanceType<typeof SequencePanel> | null>(null);
 const viewBox = ref({ x: 0, y: 0, w: 800, h: 600 });
@@ -720,6 +728,10 @@ function taskCardOf(item: PlanItem) {
       <template #actions>
         <div class="plan-header__controls">
           <button class="plan-header__btn" @click="emit('close')">← Back</button>
+          <div class="plan-view-toggle" role="group" aria-label="Planner view">
+            <button class="plan-header__btn plan-header__btn--secondary" :class="{ 'plan-view-toggle--on': isListView }" title="List view" @click="setPlanListOption('view', 'list')">☰ List</button>
+            <button class="plan-header__btn plan-header__btn--secondary" :class="{ 'plan-view-toggle--on': !isListView }" title="Canvas view" @click="setPlanListOption('view', 'canvas')">⌗ Canvas</button>
+          </div>
           <SplitActionButton label="+ Add" :items="[...ADD_ITEMS]" @primary="emit('addNode')" @select="handleAddSelection" />
           <button
             class="plan-header__btn plan-header__btn--secondary"
@@ -778,7 +790,19 @@ function taskCardOf(item: PlanItem) {
       </template>
     </PanelHeader>
 
+    <PlanListView
+      v-if="isListView"
+      :items="items"
+      :deps="deps"
+      :sequences="sequences"
+      :visible-ids="visiblePlanIds"
+      :selected-id="selectedId"
+      @node-click="(id) => emit('nodeClick', id)"
+      @edit-node="(id) => emit('editNode', id)"
+      @keydown="onPlanKeydown"
+    />
     <div
+      v-show="!isListView"
       ref="wrapperRef"
       class="plan-canvas"
       tabindex="0"
@@ -1042,7 +1066,16 @@ function taskCardOf(item: PlanItem) {
       </div>
     </div>
 
-    <div class="plan-controls-hint">
+    <div v-if="isListView" class="plan-controls-hint">
+      <span>↑↓ select</span>
+      <span>← fold / → unfold</span>
+      <span>A edit</span>
+      <span>Y add</span>
+      <span>X delete</span>
+      <span>Double click edit</span>
+      <span>Click a sequence header to focus it</span>
+    </div>
+    <div v-else class="plan-controls-hint">
       <span>Y add</span>
       <span>A edit</span>
       <span>X delete</span>
@@ -1188,6 +1221,8 @@ function taskCardOf(item: PlanItem) {
   opacity: 1;
 }
 
+.plan-view-toggle { display: inline-flex; gap: 2px; }
+.plan-view-toggle--on { border-color: var(--accent) !important; color: var(--accent) !important; }
 .plan-canvas {
   position: relative;
   flex: 1;

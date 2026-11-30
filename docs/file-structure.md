@@ -185,7 +185,8 @@ renderer/
 │   └── panels/
 │       ├── index.ts
 │       ├── TerminalPane.vue    # xterm.js lifecycle wrapper
-│       ├── PlanScreen.vue      # SVG DAG canvas + editor
+│       ├── PlanScreen.vue      # Planner: header, list/canvas toggle, SVG DAG canvas + editor
+│       ├── PlanListView.vue    # Planner list view: Outline/Status rows, sequence boxes, chain highlight, focus graph
 │       ├── MainView.vue        # Right panel view switcher
 │       └── ChipBar.vue         # Plan chips + chip-bar action strip (chips/ChipBar.vue; mounted via chips/TerminalChips.vue inside the terminal pane)
 ├── stores/
@@ -224,6 +225,8 @@ renderer/
 ├── plans/
 │   ├── plan-screen.ts          # SVG canvas screen — pan/zoom (viewBox-based), node rendering with status colors, quadratic bezier arrows, click-to-select, Add Node button. Renders inside #mainArea as .plan-screen overlay
 │   └── plan-layout.ts          # Sugiyama-style left-to-right layered auto-layout. Exports computeLayout(items, deps) → LayoutResult with nodes (id, x, y, layer, order) and width/height
+│   ├── plan-list-model.ts      # List view model: outline/status rows, chain walk, focus-graph layout
+│   ├── plan-list-state.ts      # List view state persisted per folder + row navigation
 ├── terminal/
 │   ├── terminal-view.ts        # xterm.js wrapper (fit/search/weblinks addons)
 │   ├── terminal-manager.ts     # Multi-terminal orchestration (create/switch/rename/resize/destroy + tab bar + PtyOutputBuffer + right-click paste prevention + pty:markSwitching before fit)

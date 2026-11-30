@@ -8,6 +8,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 
 // Mock state-colors before component imports
 vi.mock('../../../renderer/state-colors.js', () => ({
+  getPlanSequenceColor: () => '#ccff00',
   getActivityColor: (level: string) => {
     const map: Record<string, string> = { active: '#44cc44', inactive: '#4488ff', idle: '#555555' };
     return map[level] ?? '#555555';

@@ -128,6 +128,8 @@ let uninstallKeyRouter: (() => void) | null = null;
  */
 async function getModule() {
   const mod = await import('../renderer/plans/plan-screen.js');
+  // These suites cover the canvas; the list view is the default and tested on its own.
+  (await import('../renderer/plans/plan-list-state.js')).planListState.view = 'canvas';
   const { installKeyRouter } = await import('../renderer/keyboard/router.js');
   uninstallKeyRouter?.();
   uninstallKeyRouter = installKeyRouter({

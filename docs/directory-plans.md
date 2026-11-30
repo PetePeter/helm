@@ -227,6 +227,29 @@ interface LayoutResult {
 }
 ```
 
+## List View (default)
+
+The canvas stops being readable past a few dozen plans, so the planner opens in a **list** by default. The header's **☰ List / ⌗ Canvas** toggle switches views. The choice is saved per folder, and the canvas is unchanged.
+
+The list shows dependencies when you ask for them instead of drawing every edge:
+
+- **Outline mode:** each sequence is a foldable box (colour, mission, done/total, progress bar), with plans in no sequence in a last "No sequence" box. Inside a box, each plan nests under its first blocker in the same sequence; further in-sequence blockers show as "also after …". Folded branches report `N hidden · M open`, and a fold hiding the selection's chain is marked "◆ selection inside". There are Fold all and Expand all buttons.
+- **Status mode:** plans grouped by status (Coding, Review, Blocked, Ready, Planning, Suggested, Done). Done is folded by default.
+- **Every row** has a status dot, its P-number and title, a left bar in its sequence's colour, chips for its blockers (orange = still open, blue = done), and `→ N` for the plans it unblocks. In Outline, a blocker chip in another sequence names that sequence. That is how you see a chain leave "that sequence". Status rows show the sequence as a pill instead.
+- **Chain highlight** (toggle): selecting a plan marks everything upstream (blue edge) and downstream (orange edge) and fades the rest. Clicking a sequence header selects the whole sequence instead.
+- **Graph pane** (toggle): a small left-to-right graph of just the selected chain or sequence, with one dashed lane per sequence. Clicking a node selects it.
+- **Input:** ↑/↓ (d-pad or arrow keys) step through rows in render order, ← folds and → unfolds the selected branch, and A or Enter edits. Y, X and B work as on the canvas, and double-click edits.
+
+Filters apply to the list exactly as to the canvas: the list shows the plans in the filtered layout. Mode, folds and both toggles persist per folder in `localStorage` (`plan-list-v1:<dir>`). The sequence selection is session-only.
+
+Sequences have no stored colour. They take one from `PLAN_SEQUENCE_COLORS` (`renderer/state-colors.ts`) by display order. The palette is kept apart from the status colours so a lane never reads as a status.
+
+| Module | Role |
+|--------|------|
+| `renderer/plans/plan-list-model.ts` | Pure: dependency graph, chain walk, status groups, outline rows (sequence boxes + folds), focus-graph layout with sequence lanes |
+| `renderer/plans/plan-list-state.ts` | Per-folder view state + persistence, row order for d-pad/arrow navigation |
+| `renderer/components/panels/PlanListView.vue` | The list, toolbar and focus graph pane |
+
 ## SVG Canvas (Plan Screen)
 
 `renderer/plans/plan-screen.ts` renders the plan DAG as an SVG overlay inside `#mainArea`. It is **not** a separate screen — it's a `.plan-screen` overlay checked via `isPlanScreenVisible()` within the sessions case of the screen router.
