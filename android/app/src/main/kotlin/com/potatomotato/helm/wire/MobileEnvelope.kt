@@ -55,6 +55,7 @@ object MobileEnvelope {
         method: String,
         params: Map<String, Any>? = null,
         interruption: MobileCallInterruption? = null,
+        compress: Boolean = false,
     ): ByteArray {
         val json = StringBuilder()
         json.append("{\"v\":").append(VERSION)
@@ -79,6 +80,8 @@ object MobileEnvelope {
             }
             json.append("]}")
         }
+        // Last, and only when asked: "this phone can inflate a GZIP_MARKER answer".
+        if (compress) json.append(",\"compress\":true")
         json.append('}')
         return json.toString().toByteArray(Charsets.UTF_8)
     }
@@ -143,6 +146,33 @@ object MobileEnvelope {
      */
     const val BLOB_MARKER: Byte = 0xb1.toByte()
 
+    /**
+     * A compressed answer: this byte, then gzip of one whole JSON record. Sent
+     * only to a call that asked with `compress: true` (desktop
+     * `encodeCompressed`). The inner record must be plain JSON — never another
+     * compressed frame or a blob.
+     */
+    const val GZIP_MARKER: Byte = 0xb2.toByte()
+
+    /** A compressed frame may inflate past the frame cap, but not without bound. */
+    const val MAX_INFLATED_BYTES = 16 * 1024 * 1024
+
+    private fun inflate(payload: ByteArray): ByteArray? = try {
+        java.util.zip.GZIPInputStream(payload.inputStream(1, payload.size - 1)).use { input ->
+            val out = java.io.ByteArrayOutputStream(payload.size * 4)
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (out.size() + read > MAX_INFLATED_BYTES) return null
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     /** Bumped only for a breaking change to the binary layout. */
     const val BLOB_RECORD_VERSION: Byte = 1
 
@@ -153,7 +183,14 @@ object MobileEnvelope {
     fun decode(payload: ByteArray): MobileRecord? {
         if (payload.isEmpty() || payload.size > MAX_ENVELOPE_BYTES) return null
         if (payload[0] == BLOB_MARKER) return decodeBlob(payload)
+        // Inflated JSON may exceed the FRAME cap — that cap is about the wire,
+        // and MAX_INFLATED_BYTES bounds the memory. JSON only inside: never a
+        // nested compressed frame or a blob.
+        if (payload[0] == GZIP_MARKER) return inflate(payload)?.let(::decodeJson)
+        return decodeJson(payload)
+    }
 
+    private fun decodeJson(payload: ByteArray): MobileRecord? {
         // A ByteArray's own toString() is its object identity, never its text.
         val record = try {
             JSONObject(payload.toString(Charsets.UTF_8))

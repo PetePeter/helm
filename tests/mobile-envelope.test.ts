@@ -13,7 +13,11 @@ import {
   encodeChat,
   encodeError,
   encodeResult,
+  encodeCompressed,
+  GZIP_MARKER,
+  COMPRESS_MIN_BYTES,
 } from '../src/mobile/mobile-envelope';
+import { gunzipSync } from 'node:zlib';
 
 describe('mobile envelope round-trips', () => {
   it('round-trips a call with params', () => {
@@ -114,5 +118,38 @@ describe('mobile envelope rejects malformed input instead of throwing', () => {
 
   it('pins the protocol version so a bump is a deliberate act', () => {
     expect(MOBILE_ENVELOPE_VERSION).toBe(1);
+  });
+});
+
+describe('compressed records', () => {
+  it('carries the compress flag on a call, last, and only when asked', () => {
+    expect(encodeCall('c1', 'plan_summary', { dirPath: 'x' }, undefined, true).toString('utf8'))
+      .toBe('{"v":1,"t":"call","id":"c1","method":"plan_summary","params":{"dirPath":"x"},"compress":true}');
+    expect(encodeCall('c1', 'plan_summary').toString('utf8')).not.toContain('compress');
+    expect(decodeRecord(encodeCall('c1', 'plan_summary', undefined, undefined, true))).toMatchObject({ compress: true });
+  });
+
+  it('drops a non-boolean compress flag rather than the call', () => {
+    const decoded = decodeRecord(Buffer.from('{"v":1,"t":"call","id":"c1","method":"m","compress":"yes"}'));
+    expect(decoded).toEqual({ v: 1, t: 'call', id: 'c1', method: 'm' });
+  });
+
+  it('gzips a large record behind the marker byte, and it inflates back to the same bytes', () => {
+    const plain = encodeResult('c1', Array.from({ length: 200 }, (_, i) => ({ id: `plan-${i}`, status: 'ready' })));
+    const packed = encodeCompressed(plain);
+    expect(packed[0]).toBe(GZIP_MARKER);
+    expect(packed.length).toBeLessThan(plain.length / 3);
+    expect(gunzipSync(packed.subarray(1)).equals(plain)).toBe(true);
+  });
+
+  it('leaves a small record as plain JSON', () => {
+    const plain = encodeResult('c1', { ok: true });
+    expect(plain.length).toBeLessThan(COMPRESS_MIN_BYTES);
+    expect(encodeCompressed(plain)).toBe(plain);
+  });
+
+  it('refuses a compressed record inbound — a phone may only ask', () => {
+    const packed = encodeCompressed(encodeResult('c1', 'x'.repeat(2000)));
+    expect(decodeRecord(packed)).toBeNull();
   });
 });

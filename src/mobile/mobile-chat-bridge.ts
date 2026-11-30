@@ -42,7 +42,7 @@ import type { ChatJournalEntry } from './mobile-chat-journal.js';
 import {
   BLOB_UPLOAD_MIN_PROTOCOL,
 } from './protocol-version.js';
-import { decodeBlobResult, decodeRecord, encodeBlobResult, encodeChanges, encodeChat, encodeError, encodeResult, isBlobPayload } from './mobile-envelope.js';
+import { decodeBlobResult, decodeRecord, encodeBlobResult, encodeChanges, encodeChat, encodeCompressed, encodeError, encodeResult, isBlobPayload } from './mobile-envelope.js';
 import type { ChatRecordInput, MobileCallRecord, MobileChatKind } from './mobile-envelope.js';
 import { renderCallInterruption } from './mobile-call-interruption.js';
 import type { MobileArtifactUploadService } from './mobile-artifact-upload.js';
@@ -92,7 +92,9 @@ export interface MobileMessageLinks {
   isOnline(machineId: string): boolean;
   send(machineId: string, message: Buffer): boolean;
   on(event: 'message', handler: (machineId: string, payload: Buffer) => void): unknown;
+  on(event: 'offline', handler: (machineId: string) => void): unknown;
   off?(event: 'message', handler: (machineId: string, payload: Buffer) => void): unknown;
+  off?(event: 'offline', handler: (machineId: string) => void): unknown;
 }
 
 /** The gate's one method, resolved lazily so wiring order does not matter. */
@@ -189,6 +191,7 @@ export class MobileChatBridge implements ChatBridge {
     if (this.listening) return;
     this.listening = true;
     this.deps.links.on('message', this.onMessage);
+    this.deps.links.on('offline', this.onOffline);
     for (const feed of this.sessionFeeds()) feed.on('moved', this.onSessionsMoved);
   }
 
@@ -197,6 +200,7 @@ export class MobileChatBridge implements ChatBridge {
     if (!this.listening) return;
     this.listening = false;
     this.deps.links.off?.('message', this.onMessage);
+    this.deps.links.off?.('offline', this.onOffline);
     for (const feed of this.sessionFeeds()) feed.off('moved', this.onSessionsMoved);
     for (const timer of this.sessionNoticeTimers.values()) clearTimeout(timer);
     this.sessionNoticeTimers.clear();
@@ -326,7 +330,7 @@ export class MobileChatBridge implements ChatBridge {
     if (machines.length === 0) return { sent: false, reason: 'No phone is linked' };
 
     // Every linked phone gets it; one refusing does not cancel the others.
-    const sent = machines.map(machineId => this.deps.links.send(machineId, payload));
+    const sent = machines.map(machineId => this.send(machineId, payload));
     const carried = sent.some(Boolean);
     if (carried && input.kind === undefined) this.chatMessageObserver?.(input.sessionId);
     return carried
@@ -384,7 +388,7 @@ export class MobileChatBridge implements ChatBridge {
       ...extra,
     });
 
-    return machines.map(machineId => this.deps.links.send(machineId, payload)).some(Boolean);
+    return machines.map(machineId => this.send(machineId, payload)).some(Boolean);
   }
 
   /**
@@ -412,7 +416,7 @@ export class MobileChatBridge implements ChatBridge {
       kind: 'artifact',
     });
 
-    return machines.map(machineId => this.deps.links.send(machineId, payload)).some(Boolean);
+    return machines.map(machineId => this.send(machineId, payload)).some(Boolean);
   }
 
   /**
@@ -421,7 +425,7 @@ export class MobileChatBridge implements ChatBridge {
    */
   sendUserTasksChanged(profileId: string): boolean {
     const payload = encodeChanges(USER_TASKS_CHANGE_KIND, ++this.userTaskSeq);
-    return this.linkedMachines(profileId).map(machineId => this.deps.links.send(machineId, payload)).some(Boolean);
+    return this.linkedMachines(profileId).map(machineId => this.send(machineId, payload)).some(Boolean);
   }
 
   /** Enabled, registered devices this hub currently holds a link to. */
@@ -472,6 +476,10 @@ export class MobileChatBridge implements ChatBridge {
       logger.warn(`[MobileChat] Dropped a malformed or non-call record from ${device.id}`);
       return;
     }
+    // The phone's NEWEST call says whether it can inflate — so a reinstalled
+    // older APK turns compression off with its first call, before its replay.
+    if (record.compress === true) this.gzipLinks.add(machineId);
+    else this.gzipLinks.delete(machineId);
 
     const gate = this.deps.gate();
     if (!gate) {
@@ -614,7 +622,7 @@ export class MobileChatBridge implements ChatBridge {
 
     const payload = encodeChat({ ...entry.record, seq: entry.seq });
     for (const targetMachineId of this.linkedMachines(profileId, machineId)) {
-      this.deps.links.send(targetMachineId, payload);
+      this.send(targetMachineId, payload);
     }
   }
 
@@ -662,7 +670,7 @@ export class MobileChatBridge implements ChatBridge {
     this.sessionNoticeOwed.delete(machineId);
     if (!this.linkedMachines(owed.profileId).includes(machineId)) return;
     this.sessionNoticeSentAt.set(machineId, this.now());
-    if (!this.deps.links.send(machineId, encodeChanges(SESSIONS_CHANGE_KIND, feed.seq))) {
+    if (!this.send(machineId, encodeChanges(SESSIONS_CHANGE_KIND, feed.seq))) {
       logger.warn(`[MobileChat] Could not tell ${machineId} the session list moved; the link is gone`);
     }
   }
@@ -672,9 +680,32 @@ export class MobileChatBridge implements ChatBridge {
     return this.deps.isAdminProfile?.(profileId) ? this.deps.sessionFeed : undefined;
   }
 
+  /**
+   * Phones whose latest call carried `compress: true`. Every record Helm sends
+   * such a phone — answers AND pushed chat/replay — goes through
+   * `encodeCompressed`, which leaves small records alone. Blobs are exempt:
+   * file bytes are usually compressed already.
+   */
+  private readonly gzipLinks = new Set<string>();
+
+  /**
+   * A dropped link forgets the flag: the app that reconnects may be a
+   * different build (an update or a downgrade), so it gets plain JSON until
+   * its own first request says otherwise.
+   */
+  private readonly onOffline = (machineId: string): void => {
+    this.gzipLinks.delete(machineId);
+  };
+
+  /** The ONE way a record leaves this bridge. */
+  private send(machineId: string, payload: Buffer): boolean {
+    const wire = this.gzipLinks.has(machineId) && !isBlobPayload(payload) ? encodeCompressed(payload) : payload;
+    return this.deps.links.send(machineId, wire);
+  }
+
   private answer(machineId: string, payload: Buffer): void {
     logger.info(`[MobileChat] Sending reply to ${machineId} bytes=${payload.length}`);
-    if (this.deps.links.send(machineId, payload)) return;
+    if (this.send(machineId, payload)) return;
     logger.warn(`[MobileChat] Could not deliver a reply to ${machineId}; the link is gone`);
   }
 
@@ -702,7 +733,7 @@ export class MobileChatBridge implements ChatBridge {
       // it got to. Its cursor cannot have passed what it never received.
       // `replay` rides along: everything here is old news by construction, and
       // the phone must not buzz for a backlog it asked to be given.
-      if (!this.deps.links.send(machineId, encodeChat({ ...entry.record, seq: entry.seq, replay: true }))) {
+      if (!this.send(machineId, encodeChat({ ...entry.record, seq: entry.seq, replay: true }))) {
         logger.warn(`[MobileChat] Replay to ${machineId} stopped at seq ${entry.seq}; the link refused a send`);
         return;
       }

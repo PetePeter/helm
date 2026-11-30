@@ -198,7 +198,10 @@ class LanLinkController(
 
             val lan = LanLinkSession(
                 dialer = dialer,
-                onBytes = { bytes -> HelmLink.publishInbound(RANK_LAN, bytes) },
+                onBytes = { bytes ->
+                    HelmLink.onInboundProgress()
+                    HelmLink.publishInbound(RANK_LAN, bytes)
+                },
                 onStateChange = { state ->
                     // Only ever reports on its OWN rank. Whether that is the link
                     // the phone is using is HelmLink's decision, not this one's.

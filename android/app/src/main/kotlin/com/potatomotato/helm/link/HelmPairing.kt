@@ -116,6 +116,7 @@ object HelmPairing {
     fun init(context: Context) {
         if (started) return
         started = true
+        HelmLink.onInboundProgress = client::onInboundProgress
         // The notification surface and its stored setting both need a Context, so
         // they are attached here rather than constructed with the client — the
         // same shape as HelmLink.sender. Settings first: the router adopts what

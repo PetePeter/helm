@@ -17,7 +17,8 @@ import { ChatBroker } from '../src/session/chat/chat-broker';
 import { MobileChatJournal } from '../src/mobile/mobile-chat-journal';
 import { MobileDeviceStore } from '../src/mobile/mobile-device-store';
 import { MobileGate, MOBILE_DENY_MESSAGE, createDefaultMobileRateLimiter } from '../src/mobile/mobile-gate';
-import { decodeBlobResult, decodeRecord, encodeCall, isBlobPayload } from '../src/mobile/mobile-envelope';
+import { decodeBlobResult, decodeRecord, encodeCall, GZIP_MARKER, isBlobPayload } from '../src/mobile/mobile-envelope';
+import { gunzipSync } from 'node:zlib';
 import type { MobileDevice } from '../src/types/mobile-device';
 
 /** The slice of MobileLinkManager the bridge drives, with a recorder attached. */
@@ -162,6 +163,34 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(journal.sessionEntries('s1')).toHaveLength(1);
     expect(journal.sessionEntries('s1')[0].record.originId).toBe('lan:peer-1:77');
     expect(links.records().filter(record => record.t === 'chat')).toHaveLength(1);
+  });
+
+  it('gzips pushed chat to a phone whose latest call asked for compression, and stops when one does not', async () => {
+    links.online.add('phone-machine');
+    const text = 'the build is green '.repeat(100);
+
+    links.receive('phone-machine', encodeCall('z1', 'session_list', undefined, undefined, true));
+    await vi.waitFor(() => expect(links.sent).toHaveLength(1));
+    await bridge.sendToSession({ sessionId: 's1', text });
+    const pushed = links.sent[1].payload;
+    expect(pushed[0]).toBe(GZIP_MARKER);
+    expect(JSON.parse(gunzipSync(pushed.subarray(1)).toString('utf8'))).toMatchObject({ t: 'chat', text });
+
+    links.receive('phone-machine', encodeCall('z2', 'session_list'));
+    await vi.waitFor(() => expect(links.sent).toHaveLength(3));
+    await bridge.sendToSession({ sessionId: 's1', text });
+    expect(links.sent[3].payload[0]).toBe(0x7b);
+  });
+
+  it('forgets compression when the link drops, so a reinstalled app starts plain', async () => {
+    links.online.add('phone-machine');
+    const text = 'the build is green '.repeat(100);
+    links.receive('phone-machine', encodeCall('z1', 'session_list', undefined, undefined, true));
+    await vi.waitFor(() => expect(links.sent).toHaveLength(1));
+
+    links.emit('offline', 'phone-machine');
+    await bridge.sendToSession({ sessionId: 's1', text });
+    expect(links.sent[1].payload[0]).toBe(0x7b);
   });
 
   it('stays available with no phone linked, so the journal still takes the message', async () => {
@@ -931,6 +960,18 @@ describe('MobileChatBridge answering a download', () => {
 
     expect(otherLinks.records()[0]).toMatchObject({ t: 'result', id: 'd2' });
     expect(isBlobPayload(otherLinks.sent[0].payload)).toBe(false);
+  });
+
+  it('gzips the answer when the call asked for compression', async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({ id: `p${i}`, title: 'same title', status: 'ready' }));
+    const zipLinks = bridgeReturning(rows, ['session_list']);
+
+    zipLinks.receive('phone-machine', encodeCall('z1', 'session_list', undefined, undefined, true));
+    await vi.waitFor(() => expect(zipLinks.sent).toHaveLength(1));
+
+    const payload = zipLinks.sent[0].payload;
+    expect(payload[0]).toBe(GZIP_MARKER);
+    expect(JSON.parse(gunzipSync(payload.subarray(1)).toString('utf8'))).toEqual({ v: 1, t: 'result', id: 'z1', result: rows });
   });
 
   it('still goes through the gate: a tool outside the allow-list gets an error, never bytes', async () => {

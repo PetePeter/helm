@@ -41,6 +41,7 @@
  * be dropped and logged, not propagated into the session layer.
  */
 
+import { gzipSync } from 'node:zlib';
 import type { SessionAlertKind } from '../session/session-alert.js';
 
 /**
@@ -69,6 +70,11 @@ export interface MobileCallRecord {
   params?: unknown;
   /** Optional raw TTS progress attached to the user's next phone message. */
   interruption?: MobileCallInterruption;
+  /**
+   * The phone can inflate a compressed answer — see `encodeCompressed`. An
+   * older phone never sends it and keeps getting plain JSON.
+   */
+  compress?: boolean;
 }
 
 /** Raw call reply data; the desktop renders the human-readable report. */
@@ -282,6 +288,7 @@ export function encodeCall(
   method: string,
   params?: unknown,
   interruption?: MobileCallInterruption,
+  compress?: boolean,
 ): Buffer {
   const record: MobileCallRecord = { v: MOBILE_ENVELOPE_VERSION, t: 'call', id, method };
   if (params !== undefined) record.params = params;
@@ -292,7 +299,35 @@ export function encodeCall(
       queuedReplies: interruption.queuedReplies,
     };
   }
+  if (compress) record.compress = true;
   return encode(record);
+}
+
+/**
+ * A COMPRESSED record: a marker byte, then the gzip of one whole JSON record.
+ *
+ * WHY: a list reply (plan_summary on a big project) is repetitive JSON, and
+ * over BLE its size is what decides whether it arrives inside the phone's
+ * request deadline. Gzip shrinks it several times over. Opt-in per call
+ * (`compress: true`), so a phone that predates it is never sent a frame it
+ * cannot read.
+ *
+ *   byte 0   GZIP_MARKER — never '{' and never BLOB_MARKER, so the first byte
+ *            alone says which codec a frame needs.
+ *   rest     gzip(UTF-8 JSON of a result record).
+ *
+ * Helm → phone ONLY: `decodeRecord` refuses it inbound, like a blob.
+ */
+export const GZIP_MARKER = 0xb2;
+
+/** Below this a record is not worth the CPU or the gzip header. */
+export const COMPRESS_MIN_BYTES = 512;
+
+/** Gzip `record` behind GZIP_MARKER, or return it unchanged when that would not shrink it. */
+export function encodeCompressed(record: Buffer): Buffer {
+  if (record.length < COMPRESS_MIN_BYTES) return record;
+  const packed = Buffer.concat([Buffer.from([GZIP_MARKER]), gzipSync(record)]);
+  return packed.length < record.length ? packed : record;
 }
 
 export function encodeResult(id: string, result: unknown): Buffer {
@@ -482,7 +517,7 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
   if (payload.length === 0 || payload.length > MAX_ENVELOPE_BYTES) return null;
   // A blob is Helm → phone only. Refused HERE rather than left to JSON.parse,
   // so the "a phone may only ASK" rule is stated where it is enforced.
-  if (isBlobPayload(payload)) return null;
+  if (isBlobPayload(payload) || payload[0] === GZIP_MARKER) return null;
 
   let parsed: unknown;
   try {
@@ -504,6 +539,7 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
       if (decoded.interruption !== undefined && !isMobileCallInterruption(decoded.interruption)) {
         delete decoded.interruption;
       }
+      if (decoded.compress !== undefined && typeof decoded.compress !== 'boolean') delete decoded.compress;
       return decoded as unknown as MobileCallRecord;
     }
     case 'result':

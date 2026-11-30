@@ -124,7 +124,7 @@ class HelmClient(
 
     private data class PendingCall(
         val onOutcome: (Outcome) -> Unit,
-        val deadline: Cancellable?,
+        var deadline: Cancellable?,
     )
 
     /** How a call ended. A denial and a dead link are both [Failed] — by design. */
@@ -280,7 +280,9 @@ class HelmClient(
         onOutcome: (Outcome) -> Unit,
     ): Boolean {
         val callId = id ?: nextCallId()
-        val frame = MobileEnvelope.encodeCall(callId, method, params, interruption)
+        // Always asked: the desktop gzips only an answer big enough to gain, and
+        // one that predates the flag ignores it and answers in plain JSON.
+        val frame = MobileEnvelope.encodeCall(callId, method, params, interruption, compress = true)
         // Key NAMES only, never values — the same rule the desktop's audit keeps.
         HelmLog.d(HelmLog.CLIENT) {
             "call $id $method, ${frame.size} bytes, args ${params?.keys?.sorted() ?: emptyList<String>()}"
@@ -294,12 +296,40 @@ class HelmClient(
             return false
         }
         evictOldestIfFull()
-        val deadline = requestDeadlineMs?.let { timeout ->
-            scheduler.schedule(timeout) { settle(callId, Outcome.Failed(REQUEST_TIMED_OUT)) }
-        }
-        pending[callId] = PendingCall(onOutcome, deadline)
+        pending[callId] = PendingCall(onOutcome, requestDeadlineMs?.let { armDeadline(callId, it, it) })
         return true
     }
+
+    /**
+     * When the link last delivered ANY bytes — a chunk, not a whole record.
+     * Written from the radio's thread, read when a deadline fires.
+     */
+    @Volatile
+    private var lastInboundAt = 0L
+
+    /** The link heard something. Cheap enough to call per BLE chunk. */
+    fun onInboundProgress() {
+        lastInboundAt = now()
+    }
+
+    /**
+     * An IDLE deadline: a call fails only after [timeoutMs] in which the link
+     * delivered nothing at all. A large answer still streaming in over BLE is
+     * progress, and failing it at a fixed wall-clock mark is what kept a big
+     * plan board from ever loading. The chunks are encrypted, so which call
+     * they belong to is unknowable here — any inbound bytes count: a link
+     * that is talking is a link whose answers are queued, not lost.
+     */
+    private fun armDeadline(callId: String, timeoutMs: Long, delayMs: Long): Cancellable =
+        scheduler.schedule(delayMs) {
+            val call = pending[callId] ?: return@schedule
+            val quietFor = now() - lastInboundAt
+            if (quietFor < timeoutMs) {
+                call.deadline = armDeadline(callId, timeoutMs, timeoutMs - quietFor)
+            } else {
+                settle(callId, Outcome.Failed(REQUEST_TIMED_OUT))
+            }
+        }
 
     /** Monotonic call ids — the same "p<n>" the desktop's audit already sees. */
     internal fun nextCallId(): String = "p${sequence++}"

@@ -267,6 +267,7 @@ class BleLinkSession(
             return
         }
         chunksReceived++
+        HelmLink.onInboundProgress()
         HelmLog.v(HelmLog.BLE) { "rx chunk #$chunksReceived, ${chunk.size} bytes" }
         reassembler.push(chunk)
     }

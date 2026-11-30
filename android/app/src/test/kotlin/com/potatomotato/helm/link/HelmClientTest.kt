@@ -117,6 +117,28 @@ class HelmClientTest {
     }
 
     @Test
+    fun `a call whose answer is still streaming in is not timed out`() {
+        val outcomes = mutableListOf<HelmClient.Outcome>()
+        client.call("plan_summary") { outcomes += it }
+
+        clock += HelmClient.REQUEST_DEADLINE_MS - 1_000
+        client.onInboundProgress() // a chunk arrived just before the mark
+        clock += 1_000
+        scheduler.runNext()
+        assertTrue("progress re-arms the deadline instead of failing", outcomes.isEmpty())
+
+        clock += HelmClient.REQUEST_DEADLINE_MS
+        scheduler.runNext()
+        assertEquals(listOf<HelmClient.Outcome>(HelmClient.Outcome.Failed(HelmClient.REQUEST_TIMED_OUT)), outcomes)
+    }
+
+    @Test
+    fun `every call asks for a compressed answer`() {
+        client.call("plan_summary") {}
+        assertTrue(JSONObject(String(sent.last(), Charsets.UTF_8)).getBoolean("compress"))
+    }
+
+    @Test
     fun `a call deadline settles it and a late answer cannot apply it`() {
         client.sessions.refreshSessions()
         // Answer the cursor the refresh carried; its deadline stub still sits in

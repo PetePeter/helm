@@ -238,6 +238,14 @@ object HelmLink {
      * Bytes that arrived on [rank]'s transport. Dropped when that transport is
      * not attached: bytes from a transport nobody owns belong to no session.
      */
+    /**
+     * Raw bytes arrived on some transport — a chunk, before any record is whole.
+     * The request deadline listens here so a long answer that is still arriving
+     * is never failed as silent. Set once by HelmPairing; must stay cheap.
+     */
+    @Volatile
+    internal var onInboundProgress: () -> Unit = {}
+
     internal fun publishInbound(rank: Int, message: ByteArray) {
         // UNLIMITED upstream of a collector is bounded by the radio itself —
         // GATT cannot notify faster than the stack acks the last chunk.

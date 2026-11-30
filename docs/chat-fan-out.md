@@ -436,6 +436,26 @@ Measured on the first build that shipped it: **9.9MB over LAN in 2–3 seconds**
 against a baseline of 754KB in ~15s. Roughly 3–5 MB/s where it had been ~50KB/s.
 The bytes were never the problem.
 
+### Compressed answers and the idle deadline
+
+A big JSON answer (a `plan_summary` board with many open plans) used to miss the
+phone's 10 s request deadline over BLE. Two fixes, neither a wire break:
+
+- **Opt-in gzip.** A phone call may carry `compress: true` (last key). The
+  bridge remembers the flag of each phone's NEWEST call; while it is on, every
+  record it sends that phone — answers, pushed chat, journal replay — goes out
+  as `GZIP_MARKER` (0xb2) + gzip of the whole JSON record (`encodeCompressed`)
+  when it is ≥512 bytes and actually shrinks. Blobs are exempt (file bytes are
+  usually compressed already). An older phone never sets the flag and gets
+  plain JSON. A dropped link (any app update/reinstall) forgets the flag, so
+  the reconnecting build gets plain JSON until its own first call says
+  otherwise; an older desktop ignores the flag. Helm→phone only; `decodeRecord` refuses the marker inbound. The phone
+  caps inflation at 16 MiB and accepts only a JSON record inside.
+- **Idle deadline.** The phone's deadline fails a call only after 10 s in which
+  the link delivered *no bytes at all*. Every BLE chunk / LAN read re-arms it
+  (`HelmLink.onInboundProgress`), so an answer still streaming in is never
+  failed as silent. Chunks are encrypted, so any inbound traffic counts.
+
 `session_artifact_attachment_delete` bins one file without binning the artifact.
 
 ## Alerts — the phone's notification path
