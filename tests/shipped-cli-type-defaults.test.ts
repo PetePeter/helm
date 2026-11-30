@@ -15,7 +15,6 @@ import { CliTypeStore } from '../src/config/cli-type-store.js';
 import type { CliTypeConfig } from '../src/config/loader.js';
 const SHIPPED_PATH = path.join(process.cwd(), 'src', 'config', 'cli-types.yaml');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const HELM_INIT_SEQUENCE = 'Call session_info to get Helm MCP initial information.{Enter}';
 const EXPECTED_NAMES = ['Claude Code', 'Codex', 'GitHub Copilot CLI', 'cmd'];
 
 const shippedRaw = fs.readFileSync(SHIPPED_PATH, 'utf8');
@@ -68,19 +67,13 @@ describe('shipped cli-types.yaml', () => {
     expect(rules[0]?.reason).toContain('quoted mentions');
   });
 
-  it('gives the agent types the Helm session init prompt and the shell none', () => {
+  it('ships no initial prompt: hooked CLIs get Session instructions via SessionStart instead', () => {
     for (const [, config] of entries) {
       if (config.comfyUi) {
         expect(config.initialPrompt).toBeUndefined();
         continue;
       }
-      if (config.displayName === 'cmd') {
-        expect(config.initialPrompt).toEqual([]);
-        continue;
-      }
-      expect(config.initialPrompt).toEqual([
-        { label: 'Helm session init', sequence: HELM_INIT_SEQUENCE },
-      ]);
+      expect(config.initialPrompt).toEqual([]);
     }
   });
 });

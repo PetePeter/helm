@@ -38,6 +38,7 @@ import {
 } from '../types/auto-memory.js';
 import { DEFAULT_DREAM_PROMPT, type DreamingSettings } from '../types/dreaming.js';
 import { migrateSavedDreamPrompt } from './dreaming-prompt-migration.js';
+import { INITIAL_PROMPT_MIGRATION_ID, markMigrationApplied, moveInitialPromptsToSessionStart, readAppliedMigrations } from './initial-prompt-migration.js';
 import type { ProjectStore } from '../session/project-store.js';
 import {
   DEFAULT_FLEET_CONFIG,
@@ -704,7 +705,27 @@ export class ConfigLoader {
     if (ownsGlobalConfig) {
       this.migrateLegacyBindings(slugToId);
       this.sharedConfigState.globalLoaded = true;
+      this.migrateInitialPromptsToSessionStart();
     }
+  }
+
+  /** Hooked CLI types' initial prompts become the SessionStart instructions, once per profile. */
+  private migrateInitialPromptsToSessionStart(): void {
+    const ledger = path.join(this.profileConfigDir, 'config-migrations.yaml');
+    if (!this.settings || readAppliedMigrations(ledger).includes(INITIAL_PROMPT_MIGRATION_ID)) return;
+    const entries: Record<string, CliTypeConfig> = {};
+    for (const id of this.cliTypeStore.list()) entries[id] = structuredClone(this.cliTypeStore.get(id)!);
+    const { instructions, changedIds } = moveInitialPromptsToSessionStart(entries);
+    if (changedIds.length) {
+      const file = path.join(this.profileConfigDir, 'cli-types.yaml');
+      if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.backup-${INITIAL_PROMPT_MIGRATION_ID}`);
+    }
+    for (const id of changedIds) this.cliTypeStore.set(id, entries[id]);
+    if (instructions && this.getHookInjectionOverrides().sessionInstructions === undefined) {
+      this.setHookInjectionOverrides({ sessionInstructions: instructions });
+    }
+    markMigrationApplied(ledger, INITIAL_PROMPT_MIGRATION_ID);
+    if (changedIds.length) logger.info(`[Config] Moved initial prompts of ${changedIds.length} hooked CLI type(s) into Session instructions`);
   }
 
   private loadGlobalConfig(): void {

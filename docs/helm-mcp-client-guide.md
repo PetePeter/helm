@@ -24,6 +24,10 @@ When a Claude Code session receives a `[HELM_MSG]` message, it should:
 > current turn — do not resend; if it still sits unsubmitted once the target
 > idles (e.g. a Codex composer), send `session_send_input "{Enter}"`.
 
+## Session Start Context
+
+A CLI with Helm hooks gets **Session instructions** as SessionStart context at start and again after compaction or clear (by default: call `session_info`). The user edits them in Settings → hook injections → Session start; they apply to every hooked CLI. Nothing is typed into your terminal for this, so a fresh session waits for its first real prompt. CLIs without hooks still get their CLI type's `initialPrompt`.
+
 ## Verifying a New Session
 
 `session_create` takes `expectsResponse` (default false): set it to have the `initialPrompt` envelope ask the new session to reply to you, exactly as `session_send_text` does.

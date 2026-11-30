@@ -307,8 +307,12 @@ pressure alerts and stop nudges, and can add an alert alongside a PreToolUse
 decision. Each context source is independently optional — and **null** (send
 nothing) is the common case by design:
 
-- **SessionStart** — the session's claimed plan, its
-  mission, and any pending handover note, out-of-band at startup. Nothing is preloaded
+- **SessionStart** — the **Session instructions** injection (standing rules
+  for every hooked session; default `Call session_info…`), then the session's claimed plan, its
+  mission, and any pending handover note, out-of-band at startup and again after compaction or clear.
+  Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
+  of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local
+  models, cmd) still rely on `initialPrompt`, which stays available per CLI. Nothing is preloaded
   wholesale; each source is capped at 800 chars, the whole payload at 2500,
   and whole parts are dropped from the end before anything is cut mid-line.
 - **UserPromptSubmit** — for a prompt carrying a `[HELM_MSG]` envelope, the
@@ -506,7 +510,7 @@ how it reaches the session changed.
 | R2 | Remote chat reply rules for a phone message while the user is away | `src/session/intersession-directive.ts` (`HELM_REMOTE_HOOK_RULES`) | `ContextInjector` injects for mobile-origin `[HELM_MSG]` prompts on the remote channel | **keep** — editable as `remoteChatRules`, delivered by `remoteChatInstruction` |
 | — | `expectsResponse` reply-routing tag on the envelope opening | `helm-session-delivery-service.ts` | prepend only | **keep inline** — per-sender dynamic content, not a standing rule |
 | — | Mess pokes (`[HELM_MESS] N new — call mess_check`, join line) | `src/session/mess-notifier.ts` | `sendSystemReminder` PTY write | **keep inline** — the unread count IS the message (per-event content); the per-CLI-type `messReminders` flag already is its off-switch |
-| — | Spawn init prompt (`Call session_info…`) | `cli-types.yaml` `initialPrompt` | PTY after spawn | **keep inline** — it triggers the CLI's first turn; injection alone would leave nothing to respond to |
+| `sessionInstructions` | Session instructions (was the spawn init prompt `Call session_info…`) | hook injection, group Session start | SessionStart | **moved** — hooked CLIs get it as start context; the user's first prompt starts the turn. `initialPrompt` stays for per-CLI first messages and hookless CLIs |
 | — | Handover paste, `session_clear` context note, large-text temp-file notices | handover-delivery / delivery service | PTY | **keep inline** — one-shot per-message payloads |
 | — | Mission reminder `[HELM_MISSION]` on every prompt | `src/session/hooks/context-injector.ts` | `ContextInjector` inject only | **hook-only, no mode** — no prepend twin, so a G9 mode would offer a `pty` option that does nothing |
 | — | G2 deny reasons | `cli-types.yaml` `hooks.denyRules` | PreToolUse deny response | not injected text — event-driven enforcement, delivered exactly when relevant |

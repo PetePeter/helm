@@ -14,6 +14,14 @@ export const HOOK_INJECTION_DEFINITIONS = [
     defaultTemplate: OPERATOR_MANTRA,
   },
   {
+    id: 'sessionInstructions',
+    label: 'Session instructions',
+    group: 'Session start',
+    description:
+      'Standing instructions for every hooked session, given at start and after compaction or clear. Replaces the per-CLI initial prompt for CLIs with hooks.',
+    defaultTemplate: 'Call session_info to get Helm MCP initial information.',
+  },
+  {
     id: 'workingPlan',
     label: 'Working plan',
     group: 'Session start',

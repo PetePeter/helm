@@ -84,7 +84,7 @@ describe('SessionStart injection', () => {
   it('never gives ring-me reminders to a non-operator session', async () => {
     const getRingRequests = vi.fn(() => ['[RING-ME] call when done']);
     const { injector } = makeInjector({ getRingRequests });
-    expect(await injector.respond(hookEvent())).toBeNull();
+    expect(contextOf((await injector.respond(hookEvent()))!.body)).not.toContain('RING-ME');
     expect(getRingRequests).not.toHaveBeenCalled();
   });
 
@@ -114,13 +114,26 @@ describe('SessionStart injection', () => {
   it('never lists operator tasks to a non-operator session', async () => {
     const getOpenTasks = vi.fn(() => ['P-0901 "build G"']);
     const { injector } = makeInjector({ getOpenTasks });
-    expect(await injector.respond(hookEvent())).toBeNull();
+    expect(contextOf((await injector.respond(hookEvent()))!.body)).not.toContain('P-0901');
     expect(getOpenTasks).not.toHaveBeenCalled();
   });
 
-  it('sends NOTHING when there is no plan or handover', async () => {
+  it('sends only the Session instructions when there is no plan or handover', async () => {
     const { injector } = makeInjector();
+    expect(contextOf((await injector.respond(hookEvent()))!.body)).toBe('Call session_info to get Helm MCP initial information.');
+  });
+
+  it('sends NOTHING when Session instructions are blanked and there is no other context', async () => {
+    const { injector } = makeInjector({ getHookInjectionOverrides: () => ({ sessionInstructions: '' }) });
     expect(await injector.respond(hookEvent())).toBeNull();
+  });
+
+  it('puts a customised Session instructions text first', async () => {
+    const { injector } = makeInjector({
+      getHookInjectionOverrides: () => ({ sessionInstructions: 'Plan first.' }),
+      getClaimedPlan: () => ({ humanId: 'P-1', title: 'T', status: 'coding' }),
+    });
+    expect(contextOf((await injector.respond(hookEvent()))!.body)).toMatch(/^Plan first\.\n[\s\S]*Working plan: P-1/);
   });
 
   it('injects plan and handover in one additionalContext', async () => {

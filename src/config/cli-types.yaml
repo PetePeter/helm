@@ -14,9 +14,9 @@
   # recording model. It must read {promptFile} and write {outputFile}; a type
   # without one cannot be picked. Change it to name a cheaper model.
   headlessCommand: claude -p --no-session-persistence --strict-mcp-config --output-format text --tools "" < "{promptFile}" > "{outputFile}"
-  initialPrompt:
-    - label: Helm session init
-      sequence: Call session_info to get Helm MCP initial information.{Enter}
+  # Hooked CLIs get Helm's start context from the "Session instructions"
+  # hook injection; this field is for per-CLI first messages only.
+  initialPrompt: []
   initialPromptDelay: 2000
   pasteMode: pty
   submitSuffix: \r
@@ -70,9 +70,9 @@
   headlessCommand: codex exec --skip-git-repo-check --ephemeral --sandbox read-only -o "{outputFile}" - < "{promptFile}"
   continueCommand: codex resume --last
   renameCommand: /rename helm-{cliSessionName}
-  initialPrompt:
-    - label: Helm session init
-      sequence: Call session_info to get Helm MCP initial information.{Enter}
+  # Hooked CLIs get Helm's start context from the "Session instructions"
+  # hook injection; this field is for per-CLI first messages only.
+  initialPrompt: []
   initialPromptDelay: 2000
   pasteMode: pty
   submitSuffix: \r
@@ -106,9 +106,9 @@
   spawnCommand: copilot --name={cliSessionName}
   resumeCommand: copilot --resume={cliThreadId}
   continueCommand: copilot --continue
-  initialPrompt:
-    - label: Helm session init
-      sequence: Call session_info to get Helm MCP initial information.{Enter}
+  # Hooked CLIs get Helm's start context from the "Session instructions"
+  # hook injection; this field is for per-CLI first messages only.
+  initialPrompt: []
   initialPromptDelay: 2000
   pasteMode: pty
   submitSuffix: \r

@@ -257,6 +257,10 @@ export class ContextInjector {
     // Manifesto context and any already-pending handover travel together, but
     // keep the whole persistent section ahead of capped incidental context.
     const parts: string[] = session.role === 'operator' ? [this.injection('operatorMantra')] : [];
+    // Standing instructions lead: the total cap drops trailing sources first.
+    const instructions = this.injection('sessionInstructions').trim();
+    // User-authored rules, so only the whole-payload cap applies.
+    if (instructions) parts.push(truncate(instructions, TOTAL_CAP_CHARS));
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
     const manifestoContext = formattedManifesto ? this.injection('manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
