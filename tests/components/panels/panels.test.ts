@@ -8,7 +8,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 
 // Mock state-colors before component imports
 vi.mock('../../../renderer/state-colors.js', () => ({
-  getPlanSequenceColor: () => '#ccff00',
+  PLAN_SEQUENCE_COLOR: '#8a8f98',
   getActivityColor: (level: string) => {
     const map: Record<string, string> = { active: '#44cc44', inactive: '#4488ff', idle: '#555555' };
     return map[level] ?? '#555555';
@@ -737,138 +737,79 @@ describe('ItemEditor', () => {
 
   // --- ItemEditor plan mode maxHeightPx (P-0318) ---
 
-  it('passes maxHeightPx to PromptTextarea in plan mode', async () => {
-    (window as any).helm = { config: { configGetEditorPrefs: vi.fn().mockResolvedValue({}), configSetEditorPrefs: vi.fn().mockResolvedValue({}) } };
+  // --- v5 overlay: fill body, Sequence, Blocked by, Bind to ---
 
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'plan',
-        sessionId: 'sess-1',
-        initialLabel: 'Task',
-        initialText: 'Body',
-        planStatus: 'coding',
-        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    await flushPromises();
-
-    const promptTextarea = w.findComponent(PromptTextarea);
-    // Plan mode should pass a maxHeightPx (75% of viewport)
-    expect(promptTextarea.props('maxHeightPx')).toBeGreaterThan(0);
-    expect(promptTextarea.props('maxHeightPx')).toBeLessThanOrEqual(window.innerHeight);
-    expect(w.find('.item-editor').classes()).toContain('item-editor--plan');
-
-    delete (window as any).helm;
+  const linkPlans = [
+    { id: 'plan-1', title: 'Self', status: 'ready', dirPath: 'X:/p', sequenceId: 's1' },
+    { id: 'p2', title: 'Blocker', humanId: 'P-0002', status: 'coding', dirPath: 'X:/p' },
+    { id: 'p3', title: 'Candidate', status: 'planning', dirPath: 'X:/p' },
+    { id: 'p4', title: 'Downstream', status: 'planning', dirPath: 'X:/p' },
+  ];
+  function mockLinks() {
+    const api = {
+      planGetItem: vi.fn().mockResolvedValue(linkPlans[0]),
+      planList: vi.fn().mockResolvedValue(linkPlans),
+      planDeps: vi.fn().mockResolvedValue([{ fromId: 'p2', toId: 'plan-1' }, { fromId: 'plan-1', toId: 'p4' }]),
+      planSequenceList: vi.fn().mockResolvedValue([{ id: 's1', title: 'Auth', order: 0 }, { id: 's2', title: 'UI', order: 1 }]),
+      planSequenceAssign: vi.fn().mockResolvedValue(true),
+      planAddDep: vi.fn().mockResolvedValue(true),
+      planRemoveDep: vi.fn().mockResolvedValue(true),
+      planAttachmentList: vi.fn().mockResolvedValue([]),
+    };
+    (window as any).gamepadCli = api;
+    return api;
+  }
+  const mountLinkedPlan = () => mount(ItemEditor, {
+    props: { visible: true, mode: 'plan', sessionId: 's', planId: 'plan-1', initialLabel: 'Self', initialText: '', planStatus: 'ready', planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() } },
   });
 
-  // --- ItemEditor resize persistence (P-0309) ---
-
-  it('applies persisted plan editor height on mount', async () => {
-    const getHeight = vi.fn().mockResolvedValue({ planEditorHeight: 200 });
-    const setPrefs = vi.fn().mockResolvedValue({});
-    (window as any).helm = { config: { configGetEditorPrefs: getHeight, configSetEditorPrefs: setPrefs } };
-
+  it('renders as a centred overlay with a full-height body', async () => {
     const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'plan',
-        sessionId: 'sess-1',
-        initialLabel: 'Task',
-        initialText: 'Body',
-        planStatus: 'coding',
-        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onApply: vi.fn(), onDone: vi.fn() },
-      },
+      props: { visible: true, mode: 'plan', sessionId: 's', initialLabel: 'T', initialText: 'B', planStatus: 'coding', planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() } },
     });
-    await flushPromises();
-
-    // Config was queried for editor prefs on mount
-    expect(getHeight).toHaveBeenCalled();
-    const textarea = w.find('.item-editor-content').element as HTMLTextAreaElement;
-    expect(textarea.style.height).toBe('200px');
-
-    delete (window as any).helm;
+    expect(w.find('.item-editor-backdrop .item-editor--plan').exists()).toBe(true);
+    expect(w.findComponent(PromptTextarea).props('fill')).toBe(true);
   });
 
-  it('saves height on resize event from PromptTextarea', async () => {
-    vi.useFakeTimers();
-    const setPrefs = vi.fn().mockResolvedValue({});
-    (window as any).helm = { config: { configGetEditorPrefs: vi.fn().mockResolvedValue({}), configSetEditorPrefs: setPrefs } };
-
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'plan',
-        sessionId: 'sess-1',
-        initialLabel: 'Task',
-        initialText: '',
-        planStatus: 'coding',
-        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onApply: vi.fn(), onDone: vi.fn() },
-      },
-    });
+  it('shows the plan sequence and moves it through planSequenceAssign', async () => {
+    const api = mockLinks();
+    const w = mountLinkedPlan();
     await flushPromises();
-
-    const promptTextarea = w.findComponent(PromptTextarea);
-    promptTextarea.vm.$emit('resized', 250);
-
-    // Debounced — not saved yet
-    expect(setPrefs).not.toHaveBeenCalled();
-
-    await vi.advanceTimersByTimeAsync(300);
-    expect(setPrefs).toHaveBeenCalledWith({ planEditorHeight: 250 });
-
-    vi.useRealTimers();
-    delete (window as any).helm;
+    const select = w.find('.item-editor-sequence-select');
+    expect((select.element as HTMLSelectElement).value).toBe('s1');
+    await select.setValue('s2');
+    await flushPromises();
+    expect(api.planSequenceAssign).toHaveBeenCalledWith('plan-1', 's2');
+    await select.setValue('');
+    expect(api.planSequenceAssign).toHaveBeenCalledWith('plan-1', null);
   });
 
-  it('cancels pending height saves on unmount', async () => {
-    vi.useFakeTimers();
-    const getHeight = vi.fn().mockResolvedValue({});
-    const setPrefs = vi.fn().mockResolvedValue({});
-    (window as any).helm = { config: { configGetEditorPrefs: getHeight, configSetEditorPrefs: setPrefs } };
-
-    const w = mount(ItemEditor, {
-      props: { visible: true, mode: 'plan', sessionId: 'sess-1', initialLabel: 'T', initialText: 'B', planStatus: 'ready' },
-    });
+  it('lists blockers and offers only cycle-free candidates', async () => {
+    const api = mockLinks();
+    const w = mountLinkedPlan();
     await flushPromises();
-    w.findComponent(PromptTextarea).vm.$emit('resized', 220);
-    w.unmount();
-    await vi.advanceTimersByTimeAsync(300);
-
-    expect(getHeight).toHaveBeenCalled();
-    expect(setPrefs).not.toHaveBeenCalled();
-
-    vi.useRealTimers();
-    delete (window as any).helm;
+    expect(w.find('.item-editor-blockers').text()).toContain('P-0002');
+    const options = w.findAll('.item-editor-blocker-select option').map(o => o.attributes('value'));
+    expect(options).toEqual(['', 'p3']);
+    await w.find('.item-editor-blocker-select').setValue('p3');
+    expect(api.planAddDep).toHaveBeenCalledWith('p3', 'plan-1');
+    await w.find('.item-editor-blockers .context-bound-badge-remove').trigger('click');
+    expect(api.planRemoveDep).toHaveBeenCalledWith('p2', 'plan-1');
   });
 
-  it('uses correct config key per mode', async () => {
-    vi.useFakeTimers();
-    const setPrefs = vi.fn().mockResolvedValue({});
-    (window as any).helm = { config: { configGetEditorPrefs: vi.fn().mockResolvedValue({}), configSetEditorPrefs: setPrefs } };
-
-    // Context mode
+  it('binds a context to a picked plan or sequence', async () => {
+    const onBind = vi.fn();
     const w = mount(ItemEditor, {
       props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
+        visible: true, mode: 'context', sessionId: '', contextId: 'ctx-1', initialLabel: 'T', initialText: 'C',
+        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onBind },
+        contextBindTargets: { plans: [{ id: 'p9', title: 'Nine', status: 'ready' }], sequences: [{ id: 's9', title: 'Seq' }] },
       },
     });
-    await flushPromises();
-
-    w.findComponent(PromptTextarea).vm.$emit('resized', 180);
-    await vi.advanceTimersByTimeAsync(300);
-    expect(setPrefs).toHaveBeenCalledWith({ contextEditorHeight: 180 });
-
-    vi.useRealTimers();
-    delete (window as any).helm;
+    await w.find('.item-editor-bind-select').setValue('sequence:s9');
+    expect(onBind).toHaveBeenCalledWith('sequence', 's9');
+    await w.find('.item-editor-bind-select').setValue('plan:p9');
+    expect(onBind).toHaveBeenCalledWith('plan', 'p9');
   });
 });
 

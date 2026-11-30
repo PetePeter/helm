@@ -243,7 +243,7 @@ The list shows dependencies when you ask for them instead of drawing every edge:
 
 Filters apply to the list exactly as to the canvas: the list shows the plans in the filtered layout. Mode, folds and both toggles persist per folder in `localStorage` (`plan-list-v1:<dir>`). The sequence selection is session-only.
 
-Sequences have no stored colour. They take one from `PLAN_SEQUENCE_COLORS` (`renderer/state-colors.ts`) by display order. The palette is kept apart from the status colours so a lane never reads as a status.
+Sequences have no stored colour. All of them use the one neutral `PLAN_SEQUENCE_COLOR` (`renderer/state-colors.ts`), so a sequence box or lane never competes with the status colours.
 
 | Module | Role |
 |--------|------|
@@ -305,17 +305,19 @@ Dependency arrows use quadratic bezier curves:
 
 ## Editor Panel
 
-`renderer/components/panels/ItemEditor.vue` — Vue editor panel used for plan edits when a node is selected.
+`renderer/components/panels/ItemEditor.vue` is the one editor for plans and contexts. The session plan chip under a terminal, the planner list, the canvas and **+ Add** all open it, so a change here reaches every entry point. It is a large centred overlay (about 1100 × 760, capped to the window): fields on the left, and the body, the plan's Description or the context's Content, filling the full height on the right. The body is where the writing happens, so it gets the space.
 
-### Components
+| Field | Behaviour |
+|-------|-----------|
+| Title, Type, Status, State info | Autosaved (500 ms debounce); Esc or a backdrop click saves and closes. Blocked/Done require State info. |
+| Sequence | Moves the plan into a sequence or out of all of them. Applies immediately (`planSequenceAssign`). |
+| Blocked by | Chips for the plans this one waits on (× removes the dependency) and a picker to add one (`planAddDep` / `planRemoveDep`). The picker leaves out the plan itself, current blockers and anything downstream, so it cannot form a cycle. |
+| Auto-implement, Completion recap | Checkboxes, autosaved. |
+| Completion notes, Attachments | Shown for done plans / saved plans. |
+| Context: Type, Permission | Autosaved. |
+| Context: Bound to | Chips with × (unbinds on save) and a **Bind to…** picker over the planner's unbound plans and sequences, which binds immediately. |
 
-| Element | Behaviour |
-|---------|-----------|
-| Status indicator | Shows the current lifecycle label (`planning`, `ready`, `coding`, `review`, `blocked`, `done`) |
-| Title input | Text field, saves on blur or Enter |
-| Description textarea | Multi-line text area, saves on blur |
-| 🗑 Delete button | Deletes item after `window.confirm()` confirmation |
-| ✓ Done button | Only shown when status is `coding` or `review`. Marks item as done. |
+Sequence and Blocked by load the plan's own folder (`usePlanEditorLinks`), because the session chip opens the editor without the planner loaded. They apply at once rather than with the autosave, the same as the canvas; the main process's plan-changed event refreshes every planner view.
 
 ## Plan Badges & Chips
 

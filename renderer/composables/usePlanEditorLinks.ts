@@ -1,0 +1,88 @@
+/**
+ * usePlanEditorLinks — the plan editor's Sequence and Blocked-by fields.
+ *
+ * The editor opens from several places (session plan chip, planner list,
+ * canvas, + Add) that do not share loaded planner data, so it loads the
+ * plan's own folder itself. Edits apply immediately through the same IPC the
+ * canvas uses; the main process broadcasts plan changes, so every planner
+ * view refreshes on its own.
+ */
+import { computed, ref, watch, type Ref } from 'vue';
+import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
+import { plansClient } from '../ipc/clients.js';
+
+export function usePlanEditorLinks(planId: Ref<string | null>, active: Ref<boolean>) {
+  const items = ref<PlanItem[]>([]);
+  const deps = ref<PlanDependency[]>([]);
+  const sequences = ref<PlanSequence[]>([]);
+  const sequenceId = ref<string | null>(null);
+  const error = ref('');
+  let loadToken = 0;
+
+  async function load(): Promise<void> {
+    const id = planId.value;
+    const token = ++loadToken;
+    if (!id || !active.value) { items.value = []; deps.value = []; sequences.value = []; sequenceId.value = null; return; }
+    try {
+      const item = await plansClient.planGetItem?.(id) as PlanItem | null;
+      if (!item || token !== loadToken) return;
+      const [list, depList, seqList] = await Promise.all([
+        plansClient.planList?.(item.dirPath),
+        plansClient.planDeps?.(item.dirPath),
+        plansClient.planSequenceList?.(item.dirPath) ?? Promise.resolve([]),
+      ]);
+      if (token !== loadToken) return;
+      items.value = list ?? [];
+      deps.value = depList ?? [];
+      sequences.value = [...(seqList ?? [])].sort((a: PlanSequence, b: PlanSequence) => a.order - b.order);
+      sequenceId.value = item.sequenceId ?? null;
+      error.value = '';
+    } catch {
+      if (token === loadToken) error.value = 'Could not load links';
+    }
+  }
+
+  const blockerIds = computed(() => new Set(deps.value.filter(d => d.toId === planId.value).map(d => d.fromId)));
+  const blockers = computed(() => items.value.filter(item => blockerIds.value.has(item.id)));
+
+  /** Plans that may block this one: not itself, not already a blocker, and not downstream of it (no cycles). */
+  const blockerCandidates = computed(() => {
+    const self = planId.value;
+    const downstream = new Set<string>();
+    const queue = self ? [self] : [];
+    while (queue.length) {
+      const from = queue.pop()!;
+      for (const dep of deps.value) {
+        if (dep.fromId === from && !downstream.has(dep.toId)) { downstream.add(dep.toId); queue.push(dep.toId); }
+      }
+    }
+    return items.value.filter(item => item.id !== self && !blockerIds.value.has(item.id) && !downstream.has(item.id));
+  });
+
+  async function run(action: () => unknown, failure: string): Promise<void> {
+    try { await action(); error.value = ''; } catch { error.value = failure; }
+    await load();
+  }
+
+  function setSequence(next: string | null): Promise<void> {
+    const id = planId.value;
+    if (!id || next === sequenceId.value) return Promise.resolve();
+    return run(() => plansClient.planSequenceAssign?.(id, next), 'Could not change sequence');
+  }
+
+  function addBlocker(fromId: string): Promise<void> {
+    const id = planId.value;
+    if (!id || !fromId) return Promise.resolve();
+    return run(() => plansClient.planAddDep?.(fromId, id), 'Could not add blocker');
+  }
+
+  function removeBlocker(fromId: string): Promise<void> {
+    const id = planId.value;
+    if (!id) return Promise.resolve();
+    return run(() => plansClient.planRemoveDep?.(fromId, id), 'Could not remove blocker');
+  }
+
+  watch([planId, active], () => { void load(); }, { immediate: true });
+
+  return { sequences, sequenceId, blockers, blockerCandidates, error, setSequence, addBlocker, removeBlocker };
+}

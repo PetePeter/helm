@@ -7,7 +7,7 @@
  * only the selected chain. Sequences stay visible everywhere ("that sequence").
  */
 import type { PlanDependency, PlanItem, PlanSequence, PlanStatus } from '../../src/types/plan.js';
-import { getPlanSequenceColor } from '../state-colors.js';
+import { PLAN_SEQUENCE_COLOR } from '../state-colors.js';
 
 export type PlanListMode = 'outline' | 'status';
 
@@ -35,8 +35,8 @@ export function buildPlanGraph(items: PlanItem[], deps: PlanDependency[], sequen
     before.get(dep.fromId)!.push(dep.toId);
   }
   const ordered = [...sequences].sort((a, b) => a.order - b.order);
-  const seqs = new Map(ordered.map((seq, index) => [seq.id, {
-    id: seq.id, title: seq.title, missionStatement: seq.missionStatement, color: getPlanSequenceColor(index),
+  const seqs = new Map(ordered.map((seq) => [seq.id, {
+    id: seq.id, title: seq.title, missionStatement: seq.missionStatement, color: PLAN_SEQUENCE_COLOR,
   }]));
   return { byId, after, before, sequences: seqs };
 }

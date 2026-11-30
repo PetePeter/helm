@@ -59,12 +59,8 @@ export function getPlanStatusColor(status: string): string {
 }
 
 /**
- * Plan sequence identity colours (the list view's left bar, pill and graph lane).
- * Sequences carry no colour of their own: index = the sequence's display order.
- * Chosen apart from the plan status colours so a lane never reads as a status.
+ * Plan sequence colour (the list view's left bar, pill and graph lane).
+ * One neutral tone: a sequence is a grouping, not a state, so it must never
+ * compete with the plan status colours.
  */
-export const PLAN_SEQUENCE_COLORS = ['#ccff00', '#33d6c8', '#ff6fb5', '#ffd23f', '#8fa8ff', '#ff8a5c', '#7ee08a', '#d58bff'] as const;
-
-export function getPlanSequenceColor(index: number): string {
-  return PLAN_SEQUENCE_COLORS[((index % PLAN_SEQUENCE_COLORS.length) + PLAN_SEQUENCE_COLORS.length) % PLAN_SEQUENCE_COLORS.length];
-}
+export const PLAN_SEQUENCE_COLOR = '#8a8f98';

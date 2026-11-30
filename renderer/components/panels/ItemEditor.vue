@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import AppButton from '../common/AppButton.vue';
 /**
- * ItemEditor.vue — Slide-down editor panel for plan items and contexts.
+ * ItemEditor.vue — The one large overlay editor for plan items and contexts
+ * (session plan chip, planner list, canvas, + Add): fields left, body right.
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, toRef } from 'vue';
 import type { PlanStatus } from '../../src/types/plan.js';
 import type { PlanAttachment } from '../../src/types/plan-attachment.js';
 import { formatDateTime } from '../../utils/date-format.js';
@@ -11,7 +12,8 @@ import { getDisplayTitle } from '../../types.js';
 import PromptTextarea from '../common/PromptTextarea.vue';
 import Badge from '../common/Badge.vue';
 import PlanChip from '../chips/PlanChip.vue';
-import { attachmentsClient, configClient, dialogClient } from '../../ipc/clients.js';
+import { attachmentsClient, dialogClient } from '../../ipc/clients.js';
+import { usePlanEditorLinks } from '../../composables/usePlanEditorLinks.js';
 import { copyPlanRef } from '../../composables/useCopyPlanRef.js';
 
 type ContextBoundPlan = {
@@ -36,6 +38,7 @@ export interface ContextCallbacks {
   onSave: (updates: { title: string; content: string; type: string; permission: 'readonly' | 'writable' }) => void;
   onDelete: () => void;
   onUnbind?: (targetType: 'plan' | 'sequence', targetId: string) => void;
+  onBind?: (targetType: 'plan' | 'sequence', targetId: string) => void;
   onClose?: () => void;
 }
 
@@ -61,6 +64,8 @@ export interface ItemEditorProps {
   contextCallbacks?: ContextCallbacks | null;
   contextBoundPlans?: ContextBoundPlan[];
   contextBoundSequences?: Array<{ id: string; title: string }>;
+  /** Plans and sequences the context can be bound to now (not already bound). */
+  contextBindTargets?: { plans: ContextBoundPlan[]; sequences: Array<{ id: string; title: string }> };
   contextPendingUnbindCount?: number;
   completionNotes?: string;
 }
@@ -84,6 +89,7 @@ const props = withDefaults(defineProps<ItemEditorProps>(), {
   contextCallbacks: null,
   contextBoundPlans: undefined,
   contextBoundSequences: undefined,
+  contextBindTargets: undefined,
   contextPendingUnbindCount: 0,
   completionNotes: '',
 });
@@ -131,6 +137,7 @@ const stateInfoRef = ref<HTMLInputElement | null>(null);
 const typeSelectRef = ref<HTMLSelectElement | null>(null);
 const autoImplementRef = ref<HTMLInputElement | null>(null);
 const completionRecapRef = ref<HTMLInputElement | null>(null);
+const fieldsRef = ref<HTMLElement | null>(null);
 const bodyPromptRef = ref<InstanceType<typeof PromptTextarea> | null>(null);
 
 const attachments = ref<PlanAttachment[]>([]);
@@ -138,13 +145,10 @@ const attachmentsLoading = ref(false);
 const attachmentBusyId = ref<string | null>(null);
 const attachmentError = ref('');
 
-const heightDebounceTimer = ref<ReturnType<typeof setTimeout> | null>(null);
-const editorHeightKey = computed(() => isContext.value ? 'contextEditorHeight' : 'planEditorHeight');
-// Plans and contexts are large content editors — let the body textarea grow up
-// to 75% of the viewport when dragged.
-const tallEditorMaxHeightPx = computed(() => Math.round(window.innerHeight * 0.75));
-
 const isPlan = computed(() => props.mode === 'plan');
+const links = usePlanEditorLinks(toRef(props, 'planId'), computed(() => props.visible && props.mode === 'plan'));
+const blockerPick = ref('');
+const bindPick = ref('');
 const isContext = computed(() => props.mode === 'context');
 const hasContextBindings = computed(() =>
   isContext.value && ((props.contextBoundPlans?.length ?? 0) + (props.contextBoundSequences?.length ?? 0)) > 0,
@@ -217,6 +221,7 @@ const focusableElements = computed<FocusableTarget[]>(() => {
     elements.push(ctxPermissionSelectRef.value);
   }
   const focusables: FocusableTarget[] = elements.filter(Boolean) as HTMLElement[];
+  for (const el of fieldsRef.value?.querySelectorAll<HTMLElement>('[data-editor-link]') ?? []) focusables.push(el);
   if (bodyPromptRef.value) focusables.push(bodyPromptRef.value);
   return focusables;
 });
@@ -249,11 +254,9 @@ watch(() => props.visible, (visible) => {
     nextTick(() => {
       hydratingFromProps.value = false;
       applyFocus();
-      void applyPersistedHeight();
     });
   } else {
     hydratingFromProps.value = false;
-    teardownHeightPersistence();
     if (autoSaveTimer.value) {
       clearTimeout(autoSaveTimer.value);
       autoSaveTimer.value = null;
@@ -354,6 +357,25 @@ function onDelete(): void {
   if (isContext.value) emit('context-delete');
   else emit('plan-delete');
 }
+
+function onSequenceChange(e: Event): void {
+  void links.setSequence((e.target as HTMLSelectElement).value || null);
+}
+
+function onBlockerPick(): void {
+  const id = blockerPick.value;
+  blockerPick.value = '';
+  if (id) void links.addBlocker(id);
+}
+
+/** Bind-to-now value is `plan:<id>` or `sequence:<id>`. */
+function onBindPick(): void {
+  const [targetType, targetId] = bindPick.value.split(':') as ['plan' | 'sequence', string];
+  bindPick.value = '';
+  if (targetId) props.contextCallbacks?.onBind?.(targetType, targetId);
+}
+
+const hasBindTargets = computed(() => ((props.contextBindTargets?.plans.length ?? 0) + (props.contextBindTargets?.sequences.length ?? 0)) > 0);
 
 function onContextUnbind(targetType: 'plan' | 'sequence', targetId: string): void {
   props.contextCallbacks?.onUnbind?.(targetType, targetId);
@@ -461,37 +483,16 @@ watch([() => props.planId, () => props.visible], ([, visible]) => {
   else attachments.value = [];
 }, { immediate: true });
 
-async function applyPersistedHeight(): Promise<void> {
-  const prefs = await configClient.configGetEditorPrefs?.() ?? {};
-  const key = editorHeightKey.value as keyof typeof prefs;
-  const heightPx = prefs[key] as number | undefined;
-  if (Number.isFinite(heightPx) && heightPx! > 0 && bodyPromptRef.value) {
-    bodyPromptRef.value.setHeight(heightPx);
-  }
-}
-function scheduleHeightSave(heightPx: number): void {
-  if (heightDebounceTimer.value) clearTimeout(heightDebounceTimer.value);
-  heightDebounceTimer.value = setTimeout(async () => {
-    heightDebounceTimer.value = null;
-    if (!Number.isFinite(heightPx) || heightPx <= 0) return;
-    await configClient.configSetEditorPrefs?.({ [editorHeightKey.value]: Math.round(heightPx) });
-  }, 300);
-}
-function teardownHeightPersistence(): void {
-  if (heightDebounceTimer.value) { clearTimeout(heightDebounceTimer.value); heightDebounceTimer.value = null; }
-}
-
-onMounted(() => { if (props.visible) void applyPersistedHeight(); });
-onUnmounted(() => { teardownHeightPersistence(); });
-
 defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 </script>
 
 <template>
+  <div v-if="visible" class="item-editor-backdrop" @mousedown.self="onEscape">
   <div
-    v-if="visible"
     class="item-editor"
     :class="{ 'item-editor--plan': isPlan, 'item-editor--context': isContext }"
+    role="dialog"
+    aria-modal="true"
     @keydown="onKeyDown"
   >
     <div class="item-editor-header">
@@ -510,118 +511,207 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
     </div>
     <div v-if="planMetaText" class="item-editor-plan-meta">{{ planMetaText }}</div>
 
-    <div class="plan-edit-rows">
-      <!-- Row 1: Title -->
-      <div class="plan-edit-row-title">
-        <input ref="labelInputRef" v-model="label" type="text" class="item-editor-label" placeholder="Title..." maxlength="100" @keydown="onLabelKeyDown" />
-      </div>
-
-      <!-- Row 2: Controls — Feature | State | State context | Auto-implement | Completion recap -->
-      <div class="plan-edit-row-controls">
-        <select v-if="isPlan" ref="typeSelectRef" v-model="type" class="item-editor-plan-select item-editor-type-select">
-          <option :value="undefined">None</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="research">Research</option>
-        </select>
-        <select v-if="showPlanStateSelect && props.planStatus !== 'suggested'" ref="stateSelectRef" v-model="status" class="item-editor-plan-select item-editor-status-select" @change="onStateSelectChange">
-          <option value="planning">⏸ Planning</option><option value="ready">▶ Ready</option><option value="coding">🔄 Coding</option><option value="review">⏳ Review</option><option value="blocked">⛔ Blocked</option><option value="done">✓ Done</option>
-        </select>
-        <span v-else-if="isPlan && props.planStatus === 'suggested'" class="item-editor-suggested-status">💡 Suggested</span>
-        <input v-if="showPlanStateInfo" ref="stateInfoRef" v-model="stateInfo" type="text" class="item-editor-plan-info" :placeholder="status === 'done' ? 'Required completion notes...' : requiresStateInfo ? 'Required blocker reason...' : 'Add state context...'" maxlength="200" />
-        <label v-if="isPlan" class="item-editor-plan-checkbox">
-          <input ref="autoImplementRef" v-model="autoImplement" type="checkbox">
-          <span>Auto-implement</span>
+    <div class="item-editor-columns">
+      <div ref="fieldsRef" class="item-editor-fields">
+        <label class="item-editor-field">
+          <span class="item-editor-field__label">Title</span>
+          <input ref="labelInputRef" v-model="label" type="text" class="item-editor-label" placeholder="Title..." maxlength="100" @keydown="onLabelKeyDown" />
         </label>
-        <label v-if="isPlan" class="item-editor-plan-checkbox" title="When this plan is marked done, the hub verifies you recently read the plan, then writes its Acceptance Criteria into your terminal — forcing re-verification">
-          <input ref="completionRecapRef" v-model="completionRecap" type="checkbox">
-          <span>Completion recap <span class="tooltip-icon">ⓘ</span></span>
-        </label>
-        <!-- Context type (free text with datalist) -->
-        <input v-if="isContext" ref="ctxTypeInputRef" v-model="ctxType" type="text" class="item-editor-plan-select item-editor-type-select" placeholder="Type..." maxlength="50" list="context-type-options" />
-        <datalist id="context-type-options">
-          <option value="Testing" /><option value="Coding" /><option value="Review" /><option value="Knowledge" />
-        </datalist>
-        <!-- Context permission select -->
-        <select v-if="isContext" ref="ctxPermissionSelectRef" v-model="ctxPermission" class="item-editor-plan-select item-editor-permission-select">
-          <option value="readonly">readonly</option><option value="writable">writable</option>
-        </select>
+
+        <template v-if="isPlan">
+          <div class="item-editor-field-row">
+            <label class="item-editor-field">
+              <span class="item-editor-field__label">Type</span>
+              <select ref="typeSelectRef" v-model="type" class="item-editor-plan-select item-editor-type-select">
+                <option :value="undefined">None</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="research">Research</option>
+              </select>
+            </label>
+            <label class="item-editor-field">
+              <span class="item-editor-field__label">Status</span>
+              <select v-if="props.planStatus !== 'suggested'" ref="stateSelectRef" v-model="status" class="item-editor-plan-select item-editor-status-select" @change="onStateSelectChange">
+                <option value="planning">⏸ Planning</option><option value="ready">▶ Ready</option><option value="coding">🔄 Coding</option><option value="review">⏳ Review</option><option value="blocked">⛔ Blocked</option><option value="done">✓ Done</option>
+              </select>
+              <span v-else class="item-editor-suggested-status">💡 Suggested</span>
+            </label>
+          </div>
+          <label class="item-editor-field">
+            <span class="item-editor-field__label">State info</span>
+            <input ref="stateInfoRef" v-model="stateInfo" type="text" class="item-editor-plan-info" :placeholder="status === 'done' ? 'Required completion notes...' : requiresStateInfo ? 'Required blocker reason...' : 'Add state context...'" maxlength="200" />
+          </label>
+
+          <label v-if="planId" class="item-editor-field">
+            <span class="item-editor-field__label">Sequence</span>
+            <select data-editor-link class="item-editor-plan-select item-editor-sequence-select" :value="links.sequenceId.value ?? ''" @change="onSequenceChange">
+              <option value="">— None —</option>
+              <option v-for="seq in links.sequences.value" :key="seq.id" :value="seq.id">{{ seq.title }}</option>
+            </select>
+          </label>
+
+          <div v-if="planId" class="item-editor-field">
+            <span class="item-editor-field__label">Blocked by</span>
+            <div v-if="links.blockers.value.length" class="item-editor-chips item-editor-blockers">
+              <PlanChip v-for="b in links.blockers.value" :key="b.id" :title="getBoundPlanLabel(b)" :status="b.status" compact :interactive="false" class="context-bound-badge">
+                <span>{{ STATUS_ICONS[b.status] }}</span>
+                <span class="context-bound-badge-label">{{ getBoundPlanLabel(b) }}</span>
+                <button type="button" class="context-bound-badge-remove" :title="`Unblock from ${b.title}`" @click="links.removeBlocker(b.id)">&times;</button>
+              </PlanChip>
+            </div>
+            <select data-editor-link v-model="blockerPick" class="item-editor-plan-select item-editor-blocker-select" :disabled="links.blockerCandidates.value.length === 0" @change="onBlockerPick">
+              <option value="">+ Add blocker…</option>
+              <option v-for="c in links.blockerCandidates.value" :key="c.id" :value="c.id">{{ getBoundPlanLabel(c) }}</option>
+            </select>
+          </div>
+          <div v-if="links.error.value" class="item-editor-attachments__error">{{ links.error.value }}</div>
+
+          <div class="item-editor-checks">
+            <label class="item-editor-plan-checkbox">
+              <input ref="autoImplementRef" v-model="autoImplement" type="checkbox">
+              <span>Auto-implement</span>
+            </label>
+            <label class="item-editor-plan-checkbox" title="When this plan is marked done, the hub verifies you recently read the plan, then writes its Acceptance Criteria into your terminal — forcing re-verification">
+              <input ref="completionRecapRef" v-model="completionRecap" type="checkbox">
+              <span>Completion recap <span class="tooltip-icon">ⓘ</span></span>
+            </label>
+          </div>
+
+          <div v-if="planStatus === 'done' && completionNotes" class="item-editor__completion-notes">
+            <label>Completion Notes</label>
+            <p class="item-editor__completion-notes-text">{{ completionNotes }}</p>
+          </div>
+
+          <div v-if="planId" class="item-editor-attachments">
+            <div class="item-editor-attachments__header"><span class="item-editor-attachments__title">Attachments</span><AppButton variant="secondary" size="sm" @click="addAttachment">Attach File</AppButton></div>
+            <div v-if="attachmentError" class="item-editor-attachments__error">{{ attachmentError }}</div>
+            <div v-if="attachmentsLoading" class="item-editor-attachments__empty">Loading…</div>
+            <div v-else-if="attachments.length === 0" class="item-editor-attachments__empty">No attachments</div>
+            <div v-else class="item-editor-attachments__list">
+              <div v-for="att in attachments" :key="att.id" class="item-editor-attachments__row">
+                <span class="item-editor-attachments__name">{{ att.filename }}</span><span class="item-editor-attachments__size">{{ formatAttachmentSize(att.sizeBytes) }}</span>
+                <AppButton variant="secondary" size="sm" :disabled="attachmentBusyId === att.id" @click="openAttachment(att)">Open</AppButton>
+                <AppButton variant="danger" size="sm" :disabled="attachmentBusyId === att.id" @click="deleteAttachment(att)">Delete</AppButton>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-if="isContext">
+          <div class="item-editor-field-row">
+            <label class="item-editor-field">
+              <span class="item-editor-field__label">Type</span>
+              <input ref="ctxTypeInputRef" v-model="ctxType" type="text" class="item-editor-plan-select item-editor-type-select" placeholder="Type..." maxlength="50" list="context-type-options" />
+              <datalist id="context-type-options">
+                <option value="Testing" /><option value="Coding" /><option value="Review" /><option value="Knowledge" />
+              </datalist>
+            </label>
+            <label class="item-editor-field">
+              <span class="item-editor-field__label">Permission</span>
+              <select ref="ctxPermissionSelectRef" v-model="ctxPermission" class="item-editor-plan-select item-editor-permission-select">
+                <option value="readonly">readonly</option><option value="writable">writable</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="item-editor-field context-bound">
+            <span class="item-editor-field__label">Bound to</span>
+            <div v-if="hasContextBindings" class="context-bound-list">
+              <PlanChip
+                v-for="plan in (contextBoundPlans ?? [])"
+                :key="`bp-${plan.id}`"
+                :title="getBoundPlanLabel(plan)"
+                :status="getBoundPlanStatus(plan)"
+                compact
+                :interactive="false"
+                class="context-bound-badge"
+              >
+                <span>{{ STATUS_ICONS[getBoundPlanStatus(plan)] }}</span>
+                <span class="context-bound-badge-label">{{ getBoundPlanLabel(plan) }}</span>
+                <button type="button" class="context-bound-badge-remove" @click="onContextUnbind('plan', plan.id)">&times;</button>
+              </PlanChip>
+              <Badge v-for="seq in (contextBoundSequences ?? [])" :key="`bs-${seq.id}`" class="context-bound-badge" tone="neutral">
+                <span class="context-bound-badge-label">{{ seq.title }}</span>
+                <button type="button" class="context-bound-badge-remove" @click="onContextUnbind('sequence', seq.id)">&times;</button>
+              </Badge>
+            </div>
+            <div v-else class="item-editor-attachments__empty">Not bound</div>
+            <select v-if="contextCallbacks?.onBind && hasBindTargets" data-editor-link v-model="bindPick" class="item-editor-plan-select item-editor-bind-select" @change="onBindPick">
+              <option value="">+ Bind to…</option>
+              <optgroup v-if="contextBindTargets?.sequences.length" label="Sequences">
+                <option v-for="seq in contextBindTargets.sequences" :key="seq.id" :value="`sequence:${seq.id}`">{{ seq.title }}</option>
+              </optgroup>
+              <optgroup v-if="contextBindTargets?.plans.length" label="Plans">
+                <option v-for="plan in contextBindTargets.plans" :key="plan.id" :value="`plan:${plan.id}`">{{ getBoundPlanLabel(plan) }}</option>
+              </optgroup>
+            </select>
+          </div>
+        </template>
       </div>
 
-      <!-- Row 3: Content -->
-      <PromptTextarea
-        ref="bodyPromptRef"
-        v-model="text"
-        placeholder="Enter your prompt..."
-        :rows="4"
-        :min-rows="4"
-        :max-rows="18"
-        :max-height-px="tallEditorMaxHeightPx"
-        textarea-class="item-editor-content"
-        @resized="scheduleHeightSave"
-      />
-    </div>
-
-    <div v-if="isContext && hasContextBindings" class="context-bound">
-      <div class="context-bound__header"><span class="context-bound__title">Bound To</span></div>
-      <div class="context-bound-list">
-        <PlanChip
-          v-for="plan in (contextBoundPlans ?? [])"
-          :key="`bp-${plan.id}`"
-          :title="getBoundPlanLabel(plan)"
-          :status="getBoundPlanStatus(plan)"
-          compact
-          :interactive="false"
-          class="context-bound-badge"
-        >
-          <span>{{ STATUS_ICONS[getBoundPlanStatus(plan)] }}</span>
-          <span class="context-bound-badge-label">{{ getBoundPlanLabel(plan) }}</span>
-          <button type="button" class="context-bound-badge-remove" @click="onContextUnbind('plan', plan.id)">&times;</button>
-        </PlanChip>
-        <Badge v-for="seq in (contextBoundSequences ?? [])" :key="`bs-${seq.id}`" class="context-bound-badge" tone="warn">
-          <span class="context-bound-badge-label">{{ seq.title }}</span>
-          <button type="button" class="context-bound-badge-remove" @click="onContextUnbind('sequence', seq.id)">&times;</button>
-        </Badge>
+      <div class="item-editor-body">
+        <span class="item-editor-field__label">{{ isContext ? 'Content' : 'Description' }}</span>
+        <PromptTextarea
+          ref="bodyPromptRef"
+          v-model="text"
+          :placeholder="isContext ? 'Context content…' : 'Describe the plan (markdown)…'"
+          fill
+          textarea-class="item-editor-content"
+        />
       </div>
     </div>
-
-    <div v-if="isPlan && planId" class="item-editor-attachments">
-      <div class="item-editor-attachments__header"><span class="item-editor-attachments__title">Attachments</span><AppButton variant="secondary" size="sm" @click="addAttachment">Attach File</AppButton></div>
-      <div v-if="attachmentError" class="item-editor-attachments__error">{{ attachmentError }}</div>
-      <div v-if="attachmentsLoading" class="item-editor-attachments__empty">Loading…</div>
-      <div v-else-if="attachments.length === 0" class="item-editor-attachments__empty">No attachments</div>
-      <div v-else class="item-editor-attachments__list">
-        <div v-for="att in attachments" :key="att.id" class="item-editor-attachments__row">
-          <span class="item-editor-attachments__name">{{ att.filename }}</span><span class="item-editor-attachments__size">{{ formatAttachmentSize(att.sizeBytes) }}</span>
-          <AppButton variant="secondary" size="sm" :disabled="attachmentBusyId === att.id" @click="openAttachment(att)">Open</AppButton>
-          <AppButton variant="danger" size="sm" :disabled="attachmentBusyId === att.id" @click="deleteAttachment(att)">Delete</AppButton>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="mode === 'plan' && planStatus === 'done' && completionNotes" class="item-editor__completion-notes">
-      <label>Completion Notes</label>
-      <p class="item-editor__completion-notes-text">{{ completionNotes }}</p>
-    </div>
+  </div>
   </div>
 </template>
 
 <style scoped>
+/* Large centred overlay over the main area: the editor is where plans and
+   contexts are written, so the body gets the space, not a strip at the top. */
+.item-editor-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
 .item-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 8px;
+  width: min(1100px, 94vw);
+  height: min(760px, 90vh);
+  padding: 12px 14px;
   background: #1e1e2e;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  position: relative;
-  z-index: 20;
-  max-height: 55vh;
-  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
 
-.item-editor--plan,
-.item-editor--context {
-  max-height: 82vh;
+.item-editor-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: 14px;
 }
+
+.item-editor-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
+}
+
+.item-editor-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.item-editor-field-row { display: flex; gap: 8px; }
+.item-editor-field__label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; }
+.item-editor-checks { display: flex; flex-direction: column; gap: 6px; }
+.item-editor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.item-editor-body { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.item-editor-body :deep(.prompt-textarea--fill) { flex: 1; min-height: 0; }
 
 .item-editor-header {
   display: flex;
@@ -646,26 +736,6 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
   gap: 4px;
 }
 
-.item-editor-plan-state {
-  display: flex;
-  gap: 6px;
-}
-
-.item-editor-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.item-editor-title-row .item-editor-plan-select {
-  min-width: 110px;
-  font-size: 11px;
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
-.item-editor-title-row .item-editor-label { flex: 1; }
-
 .item-editor-plan-select,
 .item-editor-plan-info {
   padding: 4px 8px;
@@ -688,8 +758,8 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
   border-color: var(--accent);
 }
 
-.item-editor-plan-select { min-width: 150px; }
-.item-editor-plan-info { flex: 1; min-width: 0; }
+.item-editor-plan-select { min-width: 0; width: 100%; }
+.item-editor-plan-info { width: 100%; min-width: 0; }
 
 .item-editor-label {
   padding: 4px 8px;
@@ -715,9 +785,6 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 .plan-save-status--saving { color: var(--text-dim); }
 .plan-save-status--saved { color: var(--status-coding); }
 
-.plan-edit-rows { display: flex; flex-direction: column; gap: 6px; }
-.plan-edit-row-title input { width: 100%; }
-.plan-edit-row-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tooltip-icon { color: var(--text-dim); font-size: 11px; cursor: help; }
 .item-editor-plan-checkbox:hover .tooltip-icon { color: var(--accent, #58a6ff); }
 .item-editor-attachments { border-top: 1px solid #2a2a2a; padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px; }
@@ -730,15 +797,14 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 .item-editor-attachments__name { font-size: 12px; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-editor-attachments__size { font-size: 11px; color: #666; white-space: nowrap; }
 .item-editor-plan-checkbox { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
-.item-editor__completion-notes { margin-top: 12px; padding: 12px; background: var(--bg-tertiary); border-radius: 4px; border-left: 3px solid var(--status-coding); }
+.item-editor__completion-notes { padding: 12px; background: var(--bg-tertiary); border-radius: 4px; border-left: 3px solid var(--status-coding); }
 .item-editor__completion-notes label { display: block; font-size: 0.8rem; font-weight: 500; color: var(--text-secondary); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
 .item-editor__completion-notes-text { margin: 0; font-size: 0.9rem; color: var(--text-primary); white-space: pre-wrap; line-height: 1.5; }
-.context-bound { border-top: 1px solid #2a2a2a; padding-top: 10px; margin-top: 4px; }
+.context-bound { gap: 6px; }
 .context-bound__header { display: flex; align-items: center; justify-content: space-between; }
 .context-bound__title { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
 .context-bound-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .context-bound-badge { gap: 6px; }
-.context-bound-badge.badge--warn { padding: 6px 10px; border: 1px solid rgba(255, 158, 84, 0.35); border-radius: 999px; background: rgba(255, 158, 84, 0.12); color: #ffd1ab; }
 .context-bound-badge-label { border: 0; background: transparent; color: inherit; font: inherit; cursor: default; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-bound-badge-remove { border: 0; background: transparent; color: inherit; font-size: 16px; cursor: pointer; line-height: 1; padding: 0 0 0 4px; opacity: 0.6; }
 .context-bound-badge-remove:hover { opacity: 1; }

@@ -1,8 +1,9 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type ItemEditor from '../components/panels/ItemEditor.vue';
 import type { PlanStatus, PlanType } from '../../src/types/plan.js';
 import type { ContextCallbacks, PlanCallbacks } from '../components/panels/ItemEditor.vue';
 import { planScreenState } from '../plans/plan-screen.js';
+import { contextsClient } from '../ipc/clients.js';
 
 type ContextUnbind = { targetType: 'plan' | 'sequence'; targetId: string };
 
@@ -103,6 +104,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
         void saveContextEditor(context.id, updates);
       },
       onUnbind: queueContextUnbind,
+      onBind: (targetType, targetId) => { void bindContextNow(context.id, targetType, targetId); },
     };
     itemEditorContextBoundPlans.value = (context.planIds ?? [])
       .map((pid) => planScreenState.items.find((item) => item.id === pid))
@@ -118,6 +120,35 @@ export function useItemEditor(deps: ItemEditorDeps) {
       .map((sid) => planScreenState.sequences.find((seq) => seq.id === sid))
       .filter(Boolean) as Array<{ id: string; title: string }>;
     itemEditorVisible.value = true;
+  }
+
+  /** Planner plans/sequences the open context is not bound to yet. */
+  const itemEditorContextBindTargets = computed(() => {
+    const boundPlans = new Set(itemEditorContextBoundPlans.value.map((p) => p.id));
+    const boundSeqs = new Set(itemEditorContextBoundSequences.value.map((s) => s.id));
+    return {
+      plans: planScreenState.items
+        .filter((item) => !boundPlans.has(item.id))
+        .map((item) => ({ id: item.id, title: item.title, humanId: item.humanId, type: item.type, status: item.status })),
+      sequences: planScreenState.sequences
+        .filter((seq) => !boundSeqs.has(seq.id))
+        .map((seq) => ({ id: seq.id, title: seq.title })),
+    };
+  });
+
+  /** Bind immediately (like the planner's Bind a context…), then reflect it in the editor. */
+  async function bindContextNow(contextId: string, targetType: 'plan' | 'sequence', targetId: string): Promise<void> {
+    const ok = await contextsClient.planContextBind?.(contextId, targetType, targetId);
+    if (!ok || itemEditorContextId.value !== contextId) return;
+    itemEditorPendingContextUnbinds.value = itemEditorPendingContextUnbinds.value
+      .filter((entry) => !(entry.targetType === targetType && entry.targetId === targetId));
+    if (targetType === 'plan') {
+      const target = itemEditorContextBindTargets.value.plans.find((p) => p.id === targetId);
+      if (target) itemEditorContextBoundPlans.value = [...itemEditorContextBoundPlans.value, target];
+    } else {
+      const target = itemEditorContextBindTargets.value.sequences.find((seq) => seq.id === targetId);
+      if (target) itemEditorContextBoundSequences.value = [...itemEditorContextBoundSequences.value, target];
+    }
   }
 
   async function saveContextEditor(
@@ -190,6 +221,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
     itemEditorContextBoundPlans,
     itemEditorContextBoundSequences,
     itemEditorPendingContextUnbinds,
+    itemEditorContextBindTargets,
     itemEditorRef,
     openPlanEditor,
     openContextEditor,

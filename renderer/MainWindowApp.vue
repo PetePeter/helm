@@ -361,6 +361,7 @@ const {
   itemEditorContextCallbacks,
   itemEditorContextBoundPlans,
   itemEditorContextBoundSequences,
+  itemEditorContextBindTargets,
   itemEditorPendingContextUnbinds,
   itemEditorRef,
   openPlanEditor,
@@ -1165,6 +1166,7 @@ onUnmounted(() => {
           :context-callbacks="itemEditorContextCallbacks"
           :context-bound-plans="itemEditorContextBoundPlans"
           :context-bound-sequences="itemEditorContextBoundSequences"
+          :context-bind-targets="itemEditorContextBindTargets"
           :context-pending-unbind-count="itemEditorPendingContextUnbinds.length"
           @close="onItemEditorClose"
           @plan-save="onPlanSave"
