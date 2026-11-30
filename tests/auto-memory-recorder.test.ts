@@ -119,7 +119,9 @@ describe('auto-save for API sessions', () => {
       const stops = hooks.filter((hook) => hook.startsWith('Stop')).length;
       const judged = passes.length;
       proc.write(`${text}\r`);
-      await vi.waitFor(() => expect(hooks.filter((hook) => hook.startsWith('Stop')).length).toBe(stops + 1));
+      // A turn is real HTTP round-trips (plus a tool call): under full-suite load
+      // it can outrun waitFor's 1s default, which made this suite flaky.
+      await vi.waitFor(() => expect(hooks.filter((hook) => hook.startsWith('Stop')).length).toBe(stops + 1), { timeout: 10_000 });
       return passes.length > judged ? passes.at(-1) : undefined;
     };
     return { memory, proc, turn, hooks, chats, historyFile, live };

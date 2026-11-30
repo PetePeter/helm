@@ -1187,12 +1187,13 @@ describe('ContextRing', () => {
       props: {
         activityLevel: 'active',
         contextUsage: usage(100_000),
-        contextHistory: [{ at: 2, tokens: 100_000 }],
+        // The card charts the last 5 hours, so the sample must be recent.
+        contextHistory: [{ at: Date.now() - 60_000, tokens: 100_000 }],
       },
     });
     await w.trigger('mouseenter');
     expect(document.body.querySelector('.context-card')).not.toBeNull();
-    expect(document.body.querySelector('.context-card .context-sparkline circle.now')).not.toBeNull();
+    expect(document.body.querySelector('.context-card .usage-chart__line--context')).not.toBeNull();
     await w.trigger('mouseleave');
     expect(document.body.querySelector('.context-card')).toBeNull();
     w.unmount();
