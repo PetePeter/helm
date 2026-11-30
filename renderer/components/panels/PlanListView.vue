@@ -9,6 +9,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../../src/types/plan.js';
 import type { ContextBindingTargetType, ContextNode } from '../../../src/types/context.js';
 import PlanListRow from './PlanListRow.vue';
+import { usePanelResize } from '../../composables/usePanelResize.js';
 import { getPlanStatusColor } from '../../state-colors.js';
 import {
   buildPlanGraph, chainOf, layoutFocus, sequenceOf, sequenceFoldKey, FOCUS_NODE_W, FOCUS_NODE_H, type SequenceInfo,
@@ -119,6 +120,14 @@ watch(() => props.selectedId, async (id) => {
 });
 const listRef = ref<HTMLElement | null>(null);
 
+/**
+ * The list/chain split: drag the bar to share width; the pane width persists
+ * app-wide (a layout preference, not per folder). CSS clamps it to 75%.
+ */
+const { splitterRef: graphSplitterRef, panelRef: graphPaneRef } = usePanelResize({
+  storageKey: 'plan-list:graph-width', fromRight: true, minWidth: 220,
+});
+
 /** What the side pane manages: the selected sequence, else the selected plan. */
 const bindTarget = computed<{ type: ContextBindingTargetType; id: string } | null>(() =>
   selectedSequence.value ? { type: 'sequence', id: selectedSequence.value.id }
@@ -211,7 +220,8 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
         <p v-if="visibleIds.size === 0" class="pl-empty">No plans match the filters.</p>
       </div>
 
-      <aside v-if="planListState.graph || bindTarget" class="pl-graph" aria-label="Focus graph">
+      <div v-if="planListState.graph || bindTarget" ref="graphSplitterRef" class="panel-splitter pl-splitter" role="separator" aria-orientation="vertical" title="Drag to resize" />
+      <aside v-if="planListState.graph || bindTarget" ref="graphPaneRef" class="pl-graph" aria-label="Focus graph">
         <template v-if="focus || bindTarget">
           <h3 v-if="selectedSequence" class="pl-graph__title" :style="{ color: selectedSequence.color }">{{ selectedSequence.title }}</h3>
           <h3 v-else class="pl-graph__title">{{ focusedPlan?.humanId }} chain</h3>
@@ -282,7 +292,7 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
 .pl-legend__down { background: var(--warning); }
 .pl-body { display: flex; flex: 1; min-height: 0; }
 .pl-list { flex: 1; overflow: auto; min-width: 0; }
-.pl-graph { width: 42%; max-width: 640px; border-left: 1px solid var(--border); overflow: auto; padding: var(--spacing-sm); }
+.pl-graph { width: 42%; min-width: 220px; max-width: 75%; flex: none; overflow: auto; padding: var(--spacing-sm); }
 .pl-seq { display: flex; align-items: center; gap: var(--spacing-sm); padding: 6px var(--spacing-sm); background: var(--bg-secondary); border-bottom: 1px solid var(--border); border-left: 3px solid; cursor: pointer; position: sticky; top: 0; z-index: 1; }
 .pl-seq--selected { background: var(--accent-tint); }
 .pl-seq__title { font-weight: 600; white-space: nowrap; }

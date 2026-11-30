@@ -706,6 +706,10 @@ function taskCardOf(item: PlanItem) {
   );
   return taskCardLines(card, Date.now());
 }
+
+/** The project switcher lists projects A–Z (case-insensitive), whatever order the config holds. */
+const sortedDirectories = computed(() => [...(props.directories ?? [])]
+  .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })));
 </script>
 
 <template>
@@ -723,7 +727,7 @@ function taskCardOf(item: PlanItem) {
           title="Switch project"
           @change="emit('switchDir', ($event.target as HTMLSelectElement).value)"
         >
-          <option v-for="dir in directories" :key="dir.path" :value="dir.path" :title="dir.path">{{ dir.name }}</option>
+          <option v-for="dir in sortedDirectories" :key="dir.path" :value="dir.path" :title="dir.path">{{ dir.name }}</option>
         </select>
       </template>
       <template #actions>

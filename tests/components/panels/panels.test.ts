@@ -866,7 +866,7 @@ describe('PlanScreen', () => {
     ];
     const w = mount(PlanScreen, { props: { ...baseProps, directories } });
     const select = w.find('select.plan-header__project');
-    expect(select.findAll('option').map((o) => o.text())).toEqual(['project', 'other']);
+    expect(select.findAll('option').map((o) => o.text())).toEqual(['other', 'project']);
     expect((select.element as HTMLSelectElement).value).toBe('/home/project');
     await select.setValue('/home/other');
     expect(w.emitted('switchDir')).toEqual([['/home/other']]);

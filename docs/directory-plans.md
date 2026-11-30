@@ -241,7 +241,7 @@ The list shows dependencies when you ask for them instead of drawing every edge:
 - **Linking without drag:** the canvas links by dragging, which a gamepad cannot do. In the list, the side pane manages the selection: a **Sequence** picker moves the selected plan into a sequence or out of all of them, and **Contexts** lists what is bound to the selected plan (or the selected sequence), with Unbind, click to edit, and a **Bind a context…** picker. Each sequence header has ✎ to edit it. All of these use the same IPC as the canvas. The side pane appears whenever something is selected, even with the graph turned off.
 - **Input:** ↑/↓ (d-pad or arrow keys) step through rows in render order, ← folds and → unfolds the selected branch, and A or Enter edits. Y, X and B work as on the canvas, and double-click edits.
 
-Filters apply to the list exactly as to the canvas: the list shows the plans in the filtered layout. Mode, folds and both toggles persist per folder in `localStorage` (`plan-list-v1:<dir>`). The sequence selection is session-only.
+Filters apply to the list exactly as to the canvas: the list shows the plans in the filtered layout. Mode, folds and both toggles persist per folder in `localStorage` (`plan-list-v1:<dir>`). The sequence selection is session-only. A drag bar between the list and the side pane shares the width between them; the side pane's width persists app-wide (`plan-list:graph-width`, a layout preference rather than a per-folder one) and is clamped to 220 px – 75%. The header's project switcher lists projects A–Z.
 
 Sequences have no stored colour. All of them use the one neutral `PLAN_SEQUENCE_COLOR` (`renderer/state-colors.ts`), so a sequence box or lane never competes with the status colours.
 
