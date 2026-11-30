@@ -249,6 +249,7 @@ Sequences have no stored colour. They take one from `PLAN_SEQUENCE_COLORS` (`ren
 | `renderer/plans/plan-list-model.ts` | Pure: dependency graph, chain walk, status groups, outline rows (sequence boxes + folds), focus-graph layout with sequence lanes |
 | `renderer/plans/plan-list-state.ts` | Per-folder view state + persistence, row order for d-pad/arrow navigation |
 | `renderer/components/panels/PlanListView.vue` | The list, toolbar and focus graph pane |
+| `renderer/components/panels/PlanListRow.vue` | One plan row, shared by Outline and Status |
 
 ## SVG Canvas (Plan Screen)
 

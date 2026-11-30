@@ -41,6 +41,11 @@ export function buildPlanGraph(items: PlanItem[], deps: PlanDependency[], sequen
   return { byId, after, before, sequences: seqs };
 }
 
+/** Plans passing the planner filters: the filtered layout holds exactly those. */
+export function visibleIdsOf(layout: { nodes: ReadonlyArray<{ id: string }> }): Set<string> {
+  return new Set(layout.nodes.map(node => node.id));
+}
+
 /** The sequence a plan belongs to, or null (also for a dangling sequenceId). */
 export function sequenceOf(graph: PlanGraph, id: string): SequenceInfo | null {
   const seqId = graph.byId.get(id)?.sequenceId;
@@ -99,9 +104,10 @@ export function buildOutline(
   const boxes: Array<SequenceInfo | null> = [...graph.sequences.values(), null];
   for (const seq of boxes) {
     const seqId = seq?.id ?? null;
-    const members = visible.filter(item => (item.sequenceId && graph.sequences.has(item.sequenceId) ? item.sequenceId : null) === seqId);
+    const inSeq = (item: PlanItem) => (sequenceOf(graph, item.id)?.id ?? null) === seqId;
+    const members = visible.filter(inSeq);
     if (members.length === 0) continue;
-    const all = [...graph.byId.values()].filter(item => (item.sequenceId && graph.sequences.has(item.sequenceId) ? item.sequenceId : null) === seqId);
+    const all = [...graph.byId.values()].filter(inSeq);
     const boxKey = sequenceFoldKey(seqId);
     const boxFolded = folded.has(boxKey);
     rows.push({

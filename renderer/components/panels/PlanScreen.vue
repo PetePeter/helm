@@ -15,6 +15,7 @@ import SplitActionButton from '../buttons/SplitActionButton.vue';
 import SequencePanel from './SequencePanel.vue';
 import PlanListView from './PlanListView.vue';
 import { loadPlanListView, planListState, setPlanListOption } from '../../plans/plan-list-state.js';
+import { visibleIdsOf } from '../../plans/plan-list-model.js';
 import { isEditableElement } from '../../input/input-ownership.js';
 import { getPlanStatusColor } from '../../state-colors.js';
 import { taskCardLines } from '../../plans/task-card.js';
@@ -138,7 +139,7 @@ const wrapperRef = ref<HTMLElement | null>(null);
 watch(() => props.dirPath, (dir) => { if (dir) loadPlanListView(dir); }, { immediate: true });
 const isListView = computed(() => planListState.view === 'list');
 /** Plans passing the filters: the layout only holds the filtered plans. */
-const visiblePlanIds = computed(() => new Set(props.layout.nodes.map(node => node.id)));
+const visiblePlanIds = computed(() => visibleIdsOf(props.layout));
 const svgRef = ref<SVGSVGElement | null>(null);
 const seqPanelRef = ref<InstanceType<typeof SequencePanel> | null>(null);
 const viewBox = ref({ x: 0, y: 0, w: 800, h: 600 });

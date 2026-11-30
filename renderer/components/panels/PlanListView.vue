@@ -7,7 +7,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../../src/types/plan.js';
-import { getDisplayTitle } from '../../types.js';
+import PlanListRow from './PlanListRow.vue';
 import { getPlanStatusColor } from '../../state-colors.js';
 import {
   buildPlanGraph, chainOf, layoutFocus, sequenceOf, sequenceFoldKey, FOCUS_NODE_W, FOCUS_NODE_H, type SequenceInfo,
@@ -34,7 +34,7 @@ const source = computed<PlanListSource>(() => ({
   items: props.items, deps: props.deps, sequences: props.sequences, visibleIds: props.visibleIds, selectedId: props.selectedId,
 }));
 const graph = computed(() => buildPlanGraph(props.items, props.deps, props.sequences));
-const rows = computed(() => listRows(source.value));
+const rows = computed(() => listRows(source.value, graph.value));
 
 const selectedSequence = computed<SequenceInfo | null>(() =>
   planListState.selectedSequenceId ? graph.value.sequences.get(planListState.selectedSequenceId) ?? null : null);
@@ -63,19 +63,6 @@ function rowClass(id: string): Record<string, boolean> {
   };
 }
 
-function blockerChips(item: PlanItem) {
-  const mine = sequenceOf(graph.value, item.id);
-  return (graph.value.after.get(item.id) ?? []).map((id) => {
-    const blocker = graph.value.byId.get(id)!;
-    const theirs = sequenceOf(graph.value, id);
-    return {
-      id, label: blocker.humanId ?? id.slice(0, 6), title: blocker.title, done: blocker.status === 'done',
-      // Name the other sequence when the dependency leaves this one.
-      crossSequence: theirs?.id !== mine?.id ? (theirs ?? { title: 'no sequence', color: 'var(--text-secondary)' }) : null,
-    };
-  });
-}
-const unblocksCount = (id: string) => graph.value.before.get(id)?.length ?? 0;
 const seqOf = (id: string) => sequenceOf(graph.value, id);
 const labelOf = (id: string) => graph.value.byId.get(id)?.humanId ?? '';
 
@@ -105,7 +92,7 @@ function onKeydown(event: KeyboardEvent): void {
   const dir = ARROWS[event.key];
   if (dir) {
     event.preventDefault();
-    const next = navigatePlanList(source.value, dir);
+    const next = navigatePlanList(source.value, dir, graph.value);
     if (next) selectPlan(next);
   } else if (event.key === 'Enter' && props.selectedId) {
     event.preventDefault();
@@ -132,7 +119,7 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
         <button class="focusable" :class="{ on: planListState.mode === 'status' }" @click="setPlanListOption('mode', 'status')">Status</button>
       </div>
       <template v-if="planListState.mode === 'outline'">
-        <button class="pl-chip focusable" @click="foldAll(source)">Fold all</button>
+        <button class="pl-chip focusable" @click="foldAll(source, graph)">Fold all</button>
         <button class="pl-chip focusable" @click="expandAll()">Expand all</button>
       </template>
       <span class="pl-spacer"></span>
@@ -160,32 +147,21 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
               <span class="pl-count">{{ row.done }}/{{ row.total }} done</span>
               <span class="pl-prog"><i :style="{ width: `${row.total ? (row.done / row.total) * 100 : 0}%`, background: row.sequence?.color ?? 'var(--text-dim)' }"></i></span>
             </div>
-            <div
+            <PlanListRow
               v-else
-              class="pl-row"
-              :class="rowClass(row.item.id)"
-              :style="{ paddingLeft: `calc(var(--spacing-sm) + ${row.depth * 20}px)` }"
-              role="treeitem"
-              :aria-selected="row.item.id === selectedId"
-              :aria-expanded="row.foldable ? !row.folded : undefined"
-              :data-plan-id="row.item.id"
-              @click="selectPlan(row.item.id)"
-              @dblclick="emit('editNode', row.item.id)"
+              :item="row.item" :graph="graph" :row-class="rowClass(row.item.id)" :selected="row.item.id === selectedId"
+              :depth="row.depth" :expanded="row.foldable ? !row.folded : undefined"
+              @select="selectPlan" @edit="(id) => emit('editNode', id)"
             >
-              <span v-if="seqOf(row.item.id)" class="pl-row__seqbar" :style="{ background: seqOf(row.item.id)!.color }"></span>
-              <button v-if="row.foldable" class="pl-fold" :aria-label="row.folded ? 'Unfold' : 'Fold'" @click.stop="toggleFold(row.key)">{{ row.folded ? '▸' : '▾' }}</button>
-              <span v-else class="pl-fold pl-fold--blank"></span>
-              <span class="pl-dot" :style="{ background: getPlanStatusColor(row.item.status) }"></span>
-              <span class="pl-id">{{ row.item.humanId }}</span>
-              <span class="pl-title">{{ getDisplayTitle(row.item.title, row.item.type) }}</span>
-              <span v-if="row.item.status === 'blocked' && row.item.stateInfo" class="pl-why">— {{ row.item.stateInfo }}</span>
-              <span v-if="row.alsoAfter.length" class="pl-also">also after {{ row.alsoAfter.map(labelOf).join(', ') }}</span>
-              <span v-if="row.folded" class="pl-count">{{ row.hidden }} hidden · {{ row.hiddenOpen }} open<span v-if="row.holdsSelection" class="pl-inside"> ◆ selection inside</span></span>
-              <span v-for="chip in blockerChips(row.item)" :key="chip.id" class="pl-dep" :class="chip.done ? 'pl-dep--done' : 'pl-dep--open'" :title="`Waits on ${chip.title}`">
-                ⟵ {{ chip.label }}<template v-if="chip.crossSequence"> · <span :style="{ color: chip.crossSequence.color }">{{ chip.crossSequence.title }}</span></template>
-              </span>
-              <span v-if="unblocksCount(row.item.id)" class="pl-dep" title="Plans this unblocks">→ {{ unblocksCount(row.item.id) }}</span>
-            </div>
+              <template #lead>
+                <button v-if="row.foldable" class="pl-fold" :aria-label="row.folded ? 'Unfold' : 'Fold'" @click.stop="toggleFold(row.key)">{{ row.folded ? '▸' : '▾' }}</button>
+                <span v-else class="pl-fold pl-fold--blank"></span>
+              </template>
+              <template #extra>
+                <span v-if="row.alsoAfter.length" class="pl-also">also after {{ row.alsoAfter.map(labelOf).join(', ') }}</span>
+                <span v-if="row.folded" class="pl-count">{{ row.hidden }} hidden · {{ row.hiddenOpen }} open<span v-if="row.holdsSelection" class="pl-inside"> ◆ selection inside</span></span>
+              </template>
+            </PlanListRow>
           </template>
         </template>
 
@@ -195,25 +171,12 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
             <div v-if="row.kind === 'group'" class="pl-group" @click="toggleFold(row.key)">
               {{ row.folded ? '▸' : '▾' }} {{ STATUS_LABEL[row.status] ?? row.status }} · {{ row.count }}
             </div>
-            <div
+            <PlanListRow
               v-else
-              class="pl-row"
-              :class="rowClass(row.item.id)"
-              role="treeitem"
-              :aria-selected="row.item.id === selectedId"
-              :data-plan-id="row.item.id"
-              @click="selectPlan(row.item.id)"
-              @dblclick="emit('editNode', row.item.id)"
-            >
-              <span v-if="seqOf(row.item.id)" class="pl-row__seqbar" :style="{ background: seqOf(row.item.id)!.color }"></span>
-              <span class="pl-dot" :style="{ background: getPlanStatusColor(row.item.status) }"></span>
-              <span class="pl-id">{{ row.item.humanId }}</span>
-              <span class="pl-title">{{ getDisplayTitle(row.item.title, row.item.type) }}</span>
-              <span v-if="row.item.status === 'blocked' && row.item.stateInfo" class="pl-why">— {{ row.item.stateInfo }}</span>
-              <span v-if="seqOf(row.item.id)" class="pl-pill" :style="{ color: seqOf(row.item.id)!.color, borderColor: seqOf(row.item.id)!.color }">{{ seqOf(row.item.id)!.title }}</span>
-              <span v-for="chip in blockerChips(row.item)" :key="chip.id" class="pl-dep" :class="chip.done ? 'pl-dep--done' : 'pl-dep--open'" :title="`Waits on ${chip.title}`">⟵ {{ chip.label }}</span>
-              <span v-if="unblocksCount(row.item.id)" class="pl-dep" title="Plans this unblocks">→ {{ unblocksCount(row.item.id) }}</span>
-            </div>
+              :item="row.item" :graph="graph" :row-class="rowClass(row.item.id)" :selected="row.item.id === selectedId"
+              sequence-pill
+              @select="selectPlan" @edit="(id) => emit('editNode', id)"
+            />
           </template>
         </template>
         <p v-if="visibleIds.size === 0" class="pl-empty">No plans match the filters.</p>
@@ -277,27 +240,12 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
 .pl-seq__title { font-weight: 600; white-space: nowrap; }
 .pl-seq__mission { flex: 1; color: var(--text-secondary); font-size: var(--font-size-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-group { padding: 5px var(--spacing-sm); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); background: var(--bg-secondary); border-bottom: 1px solid var(--border); cursor: pointer; position: sticky; top: 0; z-index: 1; }
-.pl-row { position: relative; display: flex; align-items: center; gap: var(--spacing-sm); padding: 5px var(--spacing-sm); border-bottom: 1px solid var(--border); cursor: pointer; font-size: var(--font-size-sm); }
-.pl-row:hover { background: var(--bg-hover); }
-.pl-row--selected { background: var(--accent-tint); box-shadow: var(--focus-ring); }
-.pl-row--up { box-shadow: inset 3px 0 0 var(--status-ready); }
-.pl-row--down { box-shadow: inset 3px 0 0 var(--warning); }
-.pl-row--faded { opacity: .35; }
-.pl-row--done .pl-title { text-decoration: line-through; color: var(--text-dim); }
-.pl-row__seqbar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .pl-fold { width: 16px; flex: none; background: none; border: 0; color: var(--text-secondary); cursor: pointer; padding: 0; }
 .pl-fold:hover { color: var(--accent); }
-.pl-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.pl-id { color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; width: 56px; flex: none; }
-.pl-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pl-why { color: var(--warning); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
 .pl-also, .pl-count { font-size: 11px; color: var(--text-secondary); flex: none; }
 .pl-inside { color: var(--accent); font-size: 11px; flex: none; }
 .pl-prog { width: 70px; height: 5px; background: var(--bg-tertiary); border-radius: 3px; overflow: hidden; flex: none; }
 .pl-prog i { display: block; height: 100%; }
-.pl-dep { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-secondary); flex: none; white-space: nowrap; }
-.pl-dep--open { color: var(--warning); }
-.pl-dep--done { color: var(--status-ready); }
 .pl-pill { font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid; flex: none; white-space: nowrap; }
 .pl-empty { color: var(--text-secondary); padding: var(--spacing-md); }
 .pl-graph__title { margin: 0; font-size: var(--font-size-md, 14px); }

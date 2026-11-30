@@ -5,6 +5,7 @@ import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
 import { deliverPromptSequence } from '../sequence-delivery.js';
 import { navigatePlanList, planListState, type PlanListSource } from './plan-list-state.js';
+import { visibleIdsOf } from './plan-list-model.js';
 import { hidePlanDeleteConfirm, showPlanDeleteConfirm } from '../stores/modal-bridge.js';
 import { bulkCleanup, setBulkCleanupCallback } from '../stores/modal-bridge.js';
 import { state } from '../state.js';
@@ -738,7 +739,7 @@ export function planListSource(): PlanListSource {
     items: planScreenState.items,
     deps: planScreenState.deps,
     sequences: planScreenState.sequences,
-    visibleIds: new Set(getLayoutNodes().map((node) => node.id)),
+    visibleIds: visibleIdsOf(planScreenState.layout),
     selectedId: planScreenState.selectedId,
   };
 }

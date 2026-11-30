@@ -8,7 +8,7 @@
 import { reactive } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../src/types/plan.js';
 import {
-  allFoldKeys, buildOutline, buildPlanGraph, statusGroups, type OutlineRow, type PlanListMode,
+  allFoldKeys, buildOutline, buildPlanGraph, statusGroups, type OutlineRow, type PlanGraph, type PlanListMode,
 } from './plan-list-model.js';
 
 export type PlanView = 'list' | 'canvas';
@@ -78,9 +78,9 @@ export type StatusRow =
   | { kind: 'group'; key: string; status: PlanItem['status']; count: number; folded: boolean }
   | { kind: 'plan'; key: string; item: PlanItem };
 
-export function listRows(src: PlanListSource): { outline: OutlineRow[]; status: StatusRow[] } {
+/** Pass the caller's graph when it already has one; it is the costliest part. */
+export function listRows(src: PlanListSource, graph: PlanGraph = buildPlanGraph(src.items, src.deps, src.sequences)): { outline: OutlineRow[]; status: StatusRow[] } {
   const visible = src.items.filter(item => src.visibleIds.has(item.id));
-  const graph = buildPlanGraph(src.items, src.deps, src.sequences);
   const outline = planListState.mode === 'outline' ? buildOutline(graph, visible, planListState.folded, src.selectedId) : [];
   const status: StatusRow[] = [];
   if (planListState.mode === 'status') {
@@ -94,10 +94,10 @@ export function listRows(src: PlanListSource): { outline: OutlineRow[]; status: 
   return { outline, status };
 }
 
-export function foldAll(src: PlanListSource): void {
+export function foldAll(src: PlanListSource, graph?: PlanGraph): void {
   // Expand first so nested foldable rows are discoverable, then fold them all.
   planListState.folded.clear();
-  for (const key of allFoldKeys(listRows(src).outline)) planListState.folded.add(key);
+  for (const key of allFoldKeys(listRows(src, graph).outline)) planListState.folded.add(key);
   savePlanListView();
 }
 
@@ -111,8 +111,8 @@ export function expandAll(): void {
  * order; right unfolds and left folds the selected plan's branch (outline).
  * Returns the plan id to select, or null when nothing changes.
  */
-export function navigatePlanList(src: PlanListSource, dir: 'up' | 'down' | 'left' | 'right'): string | null {
-  const rows = listRows(src);
+export function navigatePlanList(src: PlanListSource, dir: 'up' | 'down' | 'left' | 'right', graph?: PlanGraph): string | null {
+  const rows = listRows(src, graph);
   const planIds = planListState.mode === 'outline'
     ? rows.outline.filter(r => r.kind === 'plan').map(r => r.key)
     : rows.status.filter(r => r.kind === 'plan').map(r => r.key);
