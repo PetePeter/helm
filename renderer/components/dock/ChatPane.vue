@@ -354,7 +354,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
 .chat-pane__thread { display: flex; min-width: 0; min-height: 0; flex-direction: column; gap: var(--spacing-sm); overflow: auto; padding: var(--spacing-md); }
 .chat-pane__history-error { min-width: 0; padding: var(--spacing-sm) var(--spacing-md); color: var(--danger); background: var(--bg-secondary); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .chat-pane__empty { display: grid; min-width: 0; place-items: center; color: var(--text-dim); }
-.chat-pane__message { min-width: 0; max-width: min(76%, 860px); box-sizing: border-box; padding: var(--spacing-sm) var(--spacing-md); overflow-wrap: anywhere; line-height: 1.4; white-space: pre-wrap; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 12px; border-bottom-left-radius: 3px; }
+.chat-pane__message { min-width: 0; font-size: var(--font-size-md); max-width: min(76%, 860px); box-sizing: border-box; padding: var(--spacing-sm) var(--spacing-md); overflow-wrap: anywhere; line-height: 1.4; white-space: pre-wrap; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 12px; border-bottom-left-radius: 3px; }
 .chat-pane__message--user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); border-bottom-right-radius: 3px; border-bottom-left-radius: 12px; }
 .chat-pane__message--failed { border-color: var(--danger); }
 .chat-pane__origin { color: var(--text-dim); font-size: 10px; }
@@ -380,7 +380,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
 .chat-pane__paste-error button { flex: 0 0 auto; color: inherit; background: transparent; border: 0; cursor: pointer; }
 .chat-pane__composer { display: flex; min-width: 0; align-items: flex-end; gap: var(--spacing-sm); padding: var(--spacing-sm); border-top: 1px solid var(--border); }
 .chat-pane__composer-actions { display: flex; flex: 0 0 auto; flex-direction: column; gap: var(--spacing-xs); }
-.chat-pane__input { flex: 1; min-width: 0; min-height: 40px; max-height: 30vh; box-sizing: border-box; overflow-y: hidden; padding: var(--spacing-sm) var(--spacing-md); color: var(--text-primary); font: inherit; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); resize: none; }
+.chat-pane__input { flex: 1; min-width: 0; min-height: 40px; max-height: 30vh; box-sizing: border-box; overflow-y: hidden; padding: var(--spacing-sm) var(--spacing-md); color: var(--text-primary); font: inherit; font-size: var(--font-size-md); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); resize: none; }
 .chat-pane__hint { min-width: 0; padding: 0 var(--spacing-md) var(--spacing-xs); color: var(--text-dim); font-size: 10px; overflow-wrap: anywhere; }
 
 @media (max-width: 680px) {
