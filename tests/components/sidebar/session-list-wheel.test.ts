@@ -189,7 +189,7 @@ describe('SessionList wheel navigation', () => {
     expect(state.activeSessionId).toBe('c');
   });
 
-  it('skips headers and hidden rows even when hidden sessions are shown', () => {
+  it('steps through shown hidden rows one per notch and skips headers', () => {
     setSessions(['a', 'hidden', 'c'], ['hidden']);
     state.sessions[2]!.workingDir = '/other';
     sessionsState.groupPrefs = { order: ['/repo', '/other'], collapsed: [], bookmarked: [] };
@@ -197,16 +197,33 @@ describe('SessionList wheel navigation', () => {
     useNavigationStore(pinia).init();
     mountList();
     const list = document.querySelector('.sessions-list')!;
+    const wheel = (deltaY: number) => list.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
 
-    list.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+    wheel(100);
+    expect(state.activeSessionId).toBe('hidden');
+    wheel(100);
     expect(state.activeSessionId).toBe('c');
     expect(sessionsState.navList[sessionsState.sessionsFocusIndex]).toMatchObject({ type: 'session-card', id: 'c' });
-
-    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
+    wheel(-100);
+    wheel(-100);
+    wheel(-100);
     expect(state.activeSessionId).toBe('a');
     expect(sessionsState.navList[sessionsState.sessionsFocusIndex]).toMatchObject({ type: 'session-card', id: 'a' });
+  });
 
-    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }));
+  it('never scrolls up onto the pinned operator', () => {
+    setSessions(['op', 'a', 'b']);
+    (state.sessions[0] as { role?: string }).role = 'operator';
+    state.activeSessionId = 'a';
+    useNavigationStore(pinia).init();
+    useNavigationStore(pinia).syncSidebarToSession('a');
+    mountList();
+    expect(sessionsState.navList[0]).toMatchObject({ type: 'operator', id: 'op' });
+
+    document.querySelector('.sessions-list')!.dispatchEvent(
+      new WheelEvent('wheel', { deltaY: -300, bubbles: true, cancelable: true }),
+    );
+
     expect(state.activeSessionId).toBe('a');
     expect(sessionsState.navList[sessionsState.sessionsFocusIndex]).toMatchObject({ type: 'session-card', id: 'a' });
   });

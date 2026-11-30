@@ -12,7 +12,7 @@ import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-ind
 import SessionGroup from './SessionGroup.vue';
 import SessionCard from './SessionCard.vue';
 import EmptyState from '../common/EmptyState.vue';
-import { isNavItemFocused, isSessionNavItem, type SessionPreviewMode } from '../../session-groups.js';
+import { isNavItemFocused, type SessionPreviewMode } from '../../session-groups.js';
 import { pickGroupFlashEntry } from '../../composables/useFlashAttention.js';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { useSessionPreviews } from '../../composables/useSessionPreviews.js';
@@ -234,7 +234,9 @@ function onWheel(event: WheelEvent): void {
     let nextIndex = sessionsState.sessionsFocusIndex + direction;
     while (nextIndex >= 0 && nextIndex < navList.length) {
       const item = navList[nextIndex]!;
-      if (isSessionNavItem(item) && state.sessions.some(session => session.id === item.id && !session.hidden)) break;
+      // Every rendered session row, hidden-but-shown included; never the
+      // pinned operator or a group header (the gamepad still reaches those).
+      if (item.type === 'session-card') break;
       nextIndex += direction;
     }
     if (nextIndex < 0 || nextIndex >= navList.length) break;
