@@ -497,17 +497,8 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
   >
     <div class="item-editor-header">
       <span class="item-editor-title">{{ titleText }}</span>
-      <div class="item-editor-actions">
-        <span v-if="saveStatus !== 'clean'" class="plan-save-status" :class="`plan-save-status--${saveStatus}`">{{ saveStatusText }}</span>
-        <AppButton variant="secondary" size="sm" v-if="isPlan && planHumanId" :title="`Copy reference ${planHumanId}`" @click="copyPlanRef(planHumanId, label)">⧉ Copy ref</AppButton>
-        <AppButton variant="primary" size="sm" @click="onSave">Save</AppButton>
-        <AppButton variant="primary" size="sm" v-if="showApplyButton" @click="onApply">{{ applyButtonText }}</AppButton>
-        <AppButton variant="success" size="sm" v-if="showDoneButton" @click="onDone">✓ Done</AppButton>
-        <AppButton variant="success" size="sm" v-if="showSuggestionActions" @click="onAcceptSuggestion">✓ Accept</AppButton>
-        <AppButton variant="danger" size="sm" v-if="showSuggestionActions" @click="onRejectSuggestion">✕ Reject</AppButton>
-        <AppButton variant="danger" size="sm" v-if="!showSuggestionActions" @click="onDelete">Delete</AppButton>
-        <AppButton variant="secondary" size="sm" @click="onCancel">Cancel</AppButton>
-      </div>
+      <span v-if="saveStatus !== 'clean'" class="plan-save-status" :class="`plan-save-status--${saveStatus}`">{{ saveStatusText }}</span>
+      <button type="button" class="item-editor-close" title="Close (Esc)" aria-label="Close" @click="onEscape">✕</button>
     </div>
     <div v-if="planMetaText" class="item-editor-plan-meta">{{ planMetaText }}</div>
 
@@ -657,6 +648,17 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
         />
       </div>
     </div>
+    <div class="item-editor-footer item-editor-actions">
+      <AppButton variant="danger" size="sm" v-if="!showSuggestionActions" @click="onDelete">Delete</AppButton>
+      <AppButton variant="secondary" size="sm" v-if="isPlan && planHumanId" :title="`Copy reference ${planHumanId}`" @click="copyPlanRef(planHumanId, label)">⧉ Copy ref</AppButton>
+      <span class="item-editor-footer__spacer" />
+      <AppButton variant="secondary" size="sm" @click="onCancel">Cancel</AppButton>
+      <AppButton variant="primary" size="sm" v-if="showApplyButton" @click="onApply">{{ applyButtonText }}</AppButton>
+      <AppButton variant="success" size="sm" v-if="showDoneButton" @click="onDone">✓ Done</AppButton>
+      <AppButton variant="danger" size="sm" v-if="showSuggestionActions" @click="onRejectSuggestion">✕ Reject</AppButton>
+      <AppButton variant="success" size="sm" v-if="showSuggestionActions" @click="onAcceptSuggestion">✓ Accept</AppButton>
+      <AppButton variant="primary" size="sm" class="item-editor-save" @click="onSave">Save</AppButton>
+    </div>
   </div>
   </div>
 </template>
@@ -715,9 +717,17 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
 
 .item-editor-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
+.item-editor-header .item-editor-title { flex: 1; }
+.item-editor-close { border: 0; background: transparent; color: var(--text-dim); font-size: 16px; cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+.item-editor-close:hover { color: var(--text-primary); background: #2a2a3a; }
+
+/* Actions sit at the bottom, where the eye ends after editing: destructive
+   left and apart, Save last on the right. */
+.item-editor-footer { display: flex; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.item-editor-footer__spacer { flex: 1; }
 
 .item-editor-title {
   font-size: 13px;
@@ -731,10 +741,6 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
   margin: 0 0 8px;
 }
 
-.item-editor-actions {
-  display: flex;
-  gap: 4px;
-}
 
 .item-editor-plan-select,
 .item-editor-plan-info {

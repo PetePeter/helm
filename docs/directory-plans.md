@@ -305,7 +305,7 @@ Dependency arrows use quadratic bezier curves:
 
 ## Editor Panel
 
-`renderer/components/panels/ItemEditor.vue` is the one editor for plans and contexts. The session plan chip under a terminal, the planner list, the canvas and **+ Add** all open it, so a change here reaches every entry point. It is a large centred overlay (about 1100 × 760, capped to the window): fields on the left, and the body, the plan's Description or the context's Content, filling the full height on the right. The body is where the writing happens, so it gets the space.
+`renderer/components/panels/ItemEditor.vue` is the one editor for plans and contexts. The session plan chip under a terminal, the planner list, the canvas and **+ Add** all open it, so a change here reaches every entry point. It is a large centred overlay (about 1100 × 760, capped to the window): fields on the left, and the body, the plan's Description or the context's Content, filling the full height on the right. The body is where the writing happens, so it gets the space. The header holds only the title, save status and ✕; the actions sit in a footer, Delete and Copy ref apart on the left, Cancel, the status actions and Save (last) on the right.
 
 | Field | Behaviour |
 |-------|-----------|

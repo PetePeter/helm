@@ -102,7 +102,7 @@ describe('ItemEditor', () => {
     expect(w.find('.item-editor-status-select').exists()).toBe(true);
     await w.find('.item-editor-status-select').setValue('blocked');
     await w.find('.item-editor-plan-info').setValue('Waiting on API key');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
     expect(w.emitted('plan-save')).toEqual([[
       {
         title: 'Plan task',
@@ -185,7 +185,7 @@ describe('ItemEditor', () => {
     expect((typeSelect.element as HTMLSelectElement).value).toBe('feature');
 
     await typeSelect.setValue('research');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
 
     expect(w.emitted('plan-save')?.[0][0]).toMatchObject({ type: 'research' });
   });
@@ -205,7 +205,7 @@ describe('ItemEditor', () => {
     });
 
     await w.find('.item-editor-type-select').setValue('');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
 
     expect(w.emitted('plan-save')?.[0][0]).toMatchObject({ type: undefined });
   });
@@ -225,7 +225,7 @@ describe('ItemEditor', () => {
     });
 
     await w.find('.item-editor-status-select').setValue('blocked');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
 
     expect(w.emitted('plan-save')).toBeUndefined();
     expect(w.emitted('close')).toBeUndefined();
@@ -249,14 +249,14 @@ describe('ItemEditor', () => {
     });
 
     await w.find('.item-editor-status-select').setValue('done');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
 
     expect(w.emitted('plan-save')).toBeUndefined();
     expect(w.emitted('close')).toBeUndefined();
     expect(document.activeElement).toBe(w.find('.item-editor-plan-info').element);
 
     await w.find('.item-editor-plan-info').setValue('Reviewed and completed');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
 
     expect(w.emitted('plan-save')?.[0][0]).toMatchObject({
       status: 'done',
@@ -427,7 +427,7 @@ describe('ItemEditor', () => {
     });
     await w.find('.item-editor-label').setValue('New Title');
     await w.find('.item-editor-content').setValue('New content');
-    await w.find('.item-editor-actions button').trigger('click');
+    await w.find('.item-editor-save').trigger('click');
     expect(w.emitted('context-save')).toEqual([[
       { title: 'New Title', content: 'New content', type: 'Knowledge', permission: 'readonly' },
     ]]);
