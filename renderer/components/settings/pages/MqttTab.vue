@@ -10,10 +10,12 @@ import EmptyState from '../../common/EmptyState.vue';
 import SettingsCard from '../primitives/SettingsCard.vue';
 import FieldRow from '../primitives/FieldRow.vue';
 import ToggleRow from '../primitives/ToggleRow.vue';
+import PlaceholderHelp from '../../common/PlaceholderHelp.vue';
 import { eventsClient, mqttClient, projectsClient } from '../../../ipc/clients.js';
 import { useAppStore } from '../../../stores/app.js';
 import { getCliDisplayName } from '../../../utils.js';
 import type { MqttRule, MqttSnapshot, CreateMqttRuleParams } from '../../../../src/types/mqtt-trigger.js';
+import { MQTT_PROMPT_PLACEHOLDERS, promptPlaceholderIssues, topicFilterWarning } from '../../../../src/session/mqtt-trigger.js';
 import type { ProjectRecord } from '../../../../src/types/project.js';
 
 const appStore = useAppStore();
@@ -34,6 +36,27 @@ const sessions = computed(() => appStore.state.sessions.filter(session => !sessi
 const cliTypes = computed(() => appStore.state.availableSpawnTypes.length ? appStore.state.availableSpawnTypes : appStore.state.cliTypes);
 const canCreate = computed(() => rule.name.trim() && rule.topic.trim() && rule.prompt.trim()
   && (rule.targetKind === 'session' ? rule.sessionId : rule.cliType && rule.dirPath));
+
+/** The rule being edited in the form; null = the form adds a new rule. */
+const editingId = ref<string | null>(null);
+const promptInput = ref<HTMLTextAreaElement | null>(null);
+const promptIssues = computed(() => promptPlaceholderIssues(rule.prompt));
+const topicWarning = computed(() => topicFilterWarning(rule.topic));
+/** `{name}` — built in script: a `}}` inside a template mustache ends it early. */
+const braced = (name: string): string => `{${name}}`;
+/** Split a stored prompt into text and placeholder parts so the list can highlight them. */
+function promptParts(prompt: string): { text: string; token: boolean }[] {
+  return prompt.split(/(\{(?:topic|payload)[^{}]*\})/g).filter(Boolean)
+    .map(text => ({ text, token: /^\{(?:topic|payload)/.test(text) }));
+}
+
+function insertPlaceholder(token: string): void {
+  const el = promptInput.value;
+  const start = el?.selectionStart ?? rule.prompt.length;
+  const end = el?.selectionEnd ?? start;
+  rule.prompt = rule.prompt.slice(0, start) + token + rule.prompt.slice(end);
+  requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + token.length, start + token.length); });
+}
 
 let offChanged: (() => void) | null = null;
 
@@ -66,7 +89,30 @@ async function clearPassword(): Promise<void> {
   if (next) apply(next);
 }
 
-async function createRule(): Promise<void> {
+function resetForm(): void {
+  editingId.value = null;
+  Object.assign(rule, { name: '', topic: '', prompt: '', targetKind: 'session', sessionId: '', cliType: '', dirPath: '', reuse: true, intervalSec: 5 });
+}
+
+function editRule(target: MqttRule): void {
+  editingId.value = target.id;
+  Object.assign(rule, {
+    name: target.name, topic: target.topic, prompt: target.prompt,
+    targetKind: target.target.kind,
+    sessionId: target.target.kind === 'session' ? target.target.sessionId : '',
+    cliType: target.target.kind === 'spawn' ? target.target.cliType : '',
+    dirPath: target.target.kind === 'spawn' ? target.target.dirPath : '',
+    reuse: target.target.kind === 'spawn' ? target.target.reuse : true,
+    intervalSec: Math.round(target.minIntervalMs / 1000),
+  });
+}
+
+function sameTarget(a: MqttRule['target'], b: CreateMqttRuleParams['target']): boolean {
+  if (a.kind === 'session' || b.kind === 'session') return a.kind === b.kind && (a as { sessionId?: string }).sessionId === (b as { sessionId?: string }).sessionId;
+  return a.cliType === b.cliType && a.dirPath === b.dirPath && a.reuse === b.reuse;
+}
+
+async function saveRule(): Promise<void> {
   const params: CreateMqttRuleParams = {
     name: rule.name.trim(),
     topic: rule.topic.trim(),
@@ -76,9 +122,15 @@ async function createRule(): Promise<void> {
       : { kind: 'spawn', cliType: rule.cliType, dirPath: rule.dirPath, reuse: rule.reuse },
     minIntervalMs: Math.max(0, rule.intervalSec) * 1000,
   };
-  if (await run(() => mqttClient.mqttCreateRule(params))) {
-    Object.assign(rule, { name: '', topic: '', prompt: '' });
+  const existing = editingId.value ? snapshot.value?.rules.find(r => r.id === editingId.value) : undefined;
+  if (existing) {
+    // Resending an unchanged target would make a reuse rule forget the session it spawned.
+    const { target, ...rest } = params;
+    const update = sameTarget(existing.target, target) ? rest : params;
+    if (await run(() => mqttClient.mqttUpdateRule(existing.id, update))) resetForm();
+    return;
   }
+  if (await run(() => mqttClient.mqttCreateRule(params))) resetForm();
 }
 
 function setEnabled(target: MqttRule, enabled: boolean): void {
@@ -86,6 +138,7 @@ function setEnabled(target: MqttRule, enabled: boolean): void {
 }
 
 function deleteRule(target: MqttRule): void {
+  if (editingId.value === target.id) resetForm();
   void run(() => mqttClient.mqttDeleteRule(target.id));
 }
 
@@ -143,21 +196,31 @@ onUnmounted(() => offChanged?.());
           <span class="mqtt-rule__target">{{ targetLabel(item.target) }}</span>
           <span class="mqtt-rule__spacer"></span>
           <ToggleRow :model-value="item.enabled" label="Enabled" @update:model-value="setEnabled(item, $event)" />
+          <AppButton size="sm" class="focusable" :aria-label="`Edit ${item.name}`" @click="editRule(item)">Edit</AppButton>
           <AppButton variant="danger" size="sm" class="focusable" :aria-label="`Delete ${item.name}`" @click="deleteRule(item)">Delete</AppButton>
         </div>
-        <p class="mqtt-rule__prompt">{{ item.prompt }}</p>
+        <p class="mqtt-rule__prompt"><template v-for="(part, i) in promptParts(item.prompt)" :key="i"><code v-if="part.token" class="mqtt-token">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></p>
+        <p v-if="!promptPlaceholderIssues(item.prompt).carriesData" class="mqtt-warn">No placeholder: the agent gets this text only, not the message.</p>
+        <p v-if="topicFilterWarning(item.topic)" class="mqtt-warn">{{ topicFilterWarning(item.topic) }}</p>
       </div>
     </SettingsCard>
 
-    <SettingsCard title="Add rule" class="settings-span">
+    <SettingsCard :title="editingId ? 'Edit rule' : 'Add rule'" class="settings-span">
       <FieldRow label="Name" for="mqtt-rule-name">
         <input id="mqtt-rule-name" v-model="rule.name" class="input focusable" placeholder="Doorbell" />
       </FieldRow>
       <FieldRow label="Topic" hint="+ matches one level, # the rest." for="mqtt-rule-topic">
         <input id="mqtt-rule-topic" v-model="rule.topic" class="input focusable" placeholder="timbre/+/call/agent_question" />
+        <p v-if="topicWarning" class="mqtt-warn" role="alert">{{ topicWarning }}</p>
       </FieldRow>
-      <FieldRow label="Prompt" hint="{topic}, {payload}, {payload.a.b}" for="mqtt-rule-prompt">
-        <textarea id="mqtt-rule-prompt" v-model="rule.prompt" class="input focusable mqtt-prompt" rows="3"></textarea>
+      <FieldRow label="Prompt" hint="Message data reaches the agent only through placeholders." for="mqtt-rule-prompt">
+        <div class="mqtt-placeholders" aria-label="Insert placeholder">
+          <PlaceholderHelp :placeholders="MQTT_PROMPT_PLACEHOLDERS" label="Prompt" @insert="insertPlaceholder" />
+          <button v-for="p in MQTT_PROMPT_PLACEHOLDERS" :key="p.name" type="button" class="mqtt-chip focusable" :title="p.meaning" @mousedown.prevent @click="insertPlaceholder(braced(p.name))">{{ braced(p.name) }}</button>
+        </div>
+        <textarea id="mqtt-rule-prompt" ref="promptInput" v-model="rule.prompt" class="input focusable mqtt-prompt" rows="3" placeholder="SMS from {payload.contact}: {payload.details.text}"></textarea>
+        <p v-if="rule.prompt.trim() && !promptIssues.carriesData" class="mqtt-warn" role="alert">The agent will not see the message: add {{ braced('payload') }} or {{ braced('payload.field') }}.</p>
+        <p v-if="promptIssues.malformed.length" class="mqtt-warn mqtt-warn--bad" role="alert">Not a valid placeholder: {{ promptIssues.malformed.join(', ') }} — it will be sent literally.</p>
       </FieldRow>
       <FieldRow label="Send to" for="mqtt-rule-kind">
         <select id="mqtt-rule-kind" v-model="rule.targetKind" class="app-select app-select--secondary focusable">
@@ -190,7 +253,8 @@ onUnmounted(() => offChanged?.());
         <input id="mqtt-rule-interval" v-model.number="rule.intervalSec" class="input focusable mqtt-interval" type="number" min="0" />
       </FieldRow>
       <div class="mqtt-actions">
-        <AppButton variant="primary" class="focusable" :disabled="!canCreate" @click="createRule">Add rule</AppButton>
+        <AppButton v-if="editingId" class="focusable" @click="resetForm">Cancel</AppButton>
+        <AppButton variant="primary" class="focusable" :disabled="!canCreate" @click="saveRule">{{ editingId ? 'Save rule' : 'Add rule' }}</AppButton>
       </div>
     </SettingsCard>
   </div>
@@ -199,8 +263,14 @@ onUnmounted(() => offChanged?.());
 <style scoped>
 .mqtt-intro { color: var(--text-secondary); font-size: var(--font-size-sm); margin: 0; }
 .mqtt-error { color: var(--danger); font-size: var(--font-size-sm); margin: 0; }
-.mqtt-actions { display: flex; justify-content: flex-end; padding-top: var(--spacing-sm); }
 .mqtt-prompt { width: 100%; resize: vertical; font-family: inherit; }
+.mqtt-placeholders { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-xs); margin-bottom: var(--spacing-xs); }
+.mqtt-chip { font-family: var(--font-mono); font-size: var(--font-size-sm); padding: 2px var(--spacing-sm); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--accent); cursor: pointer; }
+.mqtt-chip:hover, .mqtt-chip:focus-visible { border-color: var(--accent); }
+.mqtt-token { color: var(--accent); }
+.mqtt-warn { margin: var(--spacing-xs) 0 0; color: var(--warning); font-size: var(--font-size-sm); }
+.mqtt-warn--bad { color: var(--danger); }
+.mqtt-actions { display: flex; justify-content: flex-end; gap: var(--spacing-sm); padding-top: var(--spacing-sm); }
 .mqtt-interval { width: 6em; }
 .mqtt-rule { padding: var(--spacing-sm) 0; border-bottom: 1px solid var(--border); }
 .mqtt-rule:last-child { border-bottom: none; }

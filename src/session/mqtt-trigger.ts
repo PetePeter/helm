@@ -72,3 +72,29 @@ function quote(value: unknown): string {
   const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
   return JSON.stringify(text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS)}…[truncated]` : text);
 }
+
+/** The placeholders a rule prompt can use; the Settings editor lists and inserts these. */
+export const MQTT_PROMPT_PLACEHOLDERS: readonly { name: string; meaning: string }[] = [
+  { name: 'topic', meaning: 'The topic the message arrived on' },
+  { name: 'payload', meaning: 'The whole message (JSON or plain text)' },
+  { name: 'payload.details.text', meaning: 'One field of a JSON payload, by dotted path (example path)' },
+];
+
+/** Problems with a rule prompt the editor should show before saving. */
+export function promptPlaceholderIssues(prompt: string): { carriesData: boolean; malformed: string[] } {
+  const tokens = prompt.match(/\{(?:topic|payload)[^{}]*\}/g) ?? [];
+  const valid = new RegExp(`^${PLACEHOLDER.source}$`);
+  return {
+    carriesData: tokens.some(token => valid.test(token)),
+    malformed: tokens.filter(token => !valid.test(token)),
+  };
+}
+
+/** A filter ending in `/` never matches the same topic without it — a common, silent miss. */
+export function topicFilterWarning(filter: string): string | null {
+  const trimmed = filter.trim();
+  if (trimmed.length > 1 && trimmed.endsWith('/')) {
+    return `Ends with "/": it will not match "${trimmed.slice(0, -1)}". MQTT treats those as different topics.`;
+  }
+  return null;
+}

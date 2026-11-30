@@ -39,7 +39,10 @@ Messages that no enabled rule matches are ignored. Every trigger, drop and failu
 
 ## Surfaces
 
-- **Settings → Connections → MQTT triggers:** broker URL, username and password, connection status, plus the rule list and an "Add rule" form. The password is write-only: the renderer only learns `hasPassword`.
+- **Settings → Connections → MQTT triggers:** broker URL, username and password, connection status, plus the rule list and an Add/Edit rule form. The password is write-only: the renderer only learns `hasPassword`.
+  - The Prompt field shows the placeholders as click-to-insert chips (plus the shared placeholder-help popup). The list is `MQTT_PROMPT_PLACEHOLDERS` in `mqtt-trigger.ts`, next to the renderer that fills them, so the UI cannot drift from what Helm substitutes.
+  - **Why the warnings:** a prompt with no placeholder sends the agent only its own text, and a topic filter ending in `/` never matches the same topic without it. Both fail silently at runtime, so the editor and the rule list flag them (`promptPlaceholderIssues`, `topicFilterWarning`), along with malformed tokens such as `{payload.}` that would be sent literally.
+  - Editing a rule leaves its target out of the update when unchanged, so a reuse rule keeps the session it spawned.
 - **MCP:** `mqtt_rule_create` (target `targetSession:"caller"`, `sessionId`, or `cliType` + `dirPath`), `mqtt_rule_list` and `mqtt_rule_delete`. Spawn folders pass the same working-directory gate as every other spawn. `mqtt_rule_create` and `mqtt_rule_delete` are hard-denied to Fleet peers and phones, because a rule has an owner-trusted template and outlives a revoked caller.
 
 ## Storage and lifetime
@@ -50,7 +53,7 @@ Rules and broker config are per user profile, stored in `mqtt-triggers.yaml` in 
 
 | Module | Role |
 |--------|------|
-| `src/session/mqtt-trigger.ts` | Pure helpers: `topicMatches`, `assertTopicFilter`, `renderTriggerPrompt` |
+| `src/session/mqtt-trigger.ts` | Pure helpers: `topicMatches`, `assertTopicFilter`, `renderTriggerPrompt`, `MQTT_PROMPT_PLACEHOLDERS`, editor checks |
 | `src/session/mqtt-trigger-manager.ts` | Broker client, subscriptions, rules, rate limit, dispatch to injected deliver/spawn |
 | `src/session/mqtt-trigger-persistence.ts` | YAML load/save |
 | `src/electron/ipc/mqtt-handlers.ts` | `mqtt:*` IPC and `mqtt:changed` push |
