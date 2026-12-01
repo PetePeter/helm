@@ -6,12 +6,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import com.potatomotato.helm.ui.theme.HelmRadius
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,11 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSize
-import com.potatomotato.helm.ui.theme.HelmType
 
 /**
  * The mockup has exactly two button shapes, and every screen uses them. They
@@ -83,47 +89,114 @@ fun GhostButton(
     }
 }
 
+/** Accent = the loud lime circle; Surface = the quiet grey one. */
+enum class CircleStyle { Accent, Surface }
+
 /**
- * The round one — the composer's send/mic circles, promoted here because a
- * second screen now needs them: the artifact editor's attach toolbar. Same
- * 40dp circle, same accent fill, same disabled treatment (Surface2 + hairline,
- * never a half-opacity accent), so a lime circle means the same thing at
- * whatever screen it stands on.
+ * The round one — every circle button in the app draws through here, so a
+ * lime circle means the same thing on every screen. Visual only: [modifier]
+ * carries the gesture, because the composer's circles need press/hold/slide
+ * handling a plain click cannot express. [HelmIconButton] is the tap case.
  *
- * [glyph] is a text glyph from strings.xml, not an icon asset — the app's
- * controls are drawn from the type ramp the same way the composer's are.
+ * Disabled is Surface2 + hairline with a Dim icon — never a half-opacity accent,
+ * and never Faint, which vanishes against Surface2 and reads as a layout hole.
  */
 @Composable
-fun RoundAccentButton(
-    glyph: String,
+fun HelmCircle(
+    icon: ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    style: CircleStyle = CircleStyle.Accent,
+    enabled: Boolean = true,
+    size: Dp = HelmSize.MicButton,
+) {
+    val accent = enabled && style == CircleStyle.Accent
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (accent) HelmColors.Accent else HelmColors.Surface2)
+            .then(if (accent) Modifier else Modifier.border(HelmSize.Hairline, HelmColors.Line, CircleShape)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = when {
+                accent -> HelmColors.OnAccent
+                enabled -> HelmColors.Txt
+                else -> HelmColors.Dim
+            },
+            modifier = Modifier.size(size * ICON_RATIO),
+        )
+    }
+}
+
+/** [HelmCircle] with a plain tap. */
+@Composable
+fun HelmIconButton(
+    icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    style: CircleStyle = CircleStyle.Accent,
     enabled: Boolean = true,
+    size: Dp = HelmSize.MicButton,
 ) {
-    Box(
+    HelmCircle(
+        icon = icon,
+        contentDescription = contentDescription,
+        modifier = modifier.clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
+        style = style,
+        enabled = enabled,
+        size = size,
+    )
+}
+
+/** Icon fills just over half the circle — big enough to read, room for the ring. */
+private const val ICON_RATIO = 0.55f
+
+/** Outline reads as a setting (selected = accent ring); Fill reads as a mode (selected = accent body). */
+enum class ChipStyle { Outline, Fill }
+
+/**
+ * The oblong one — every pill toggle draws through here. [onClick] null means
+ * the caller's [modifier] carries its own gesture (press-and-hold talk).
+ */
+@Composable
+fun HelmChip(
+    text: String,
+    selected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    style: ChipStyle = ChipStyle.Outline,
+    selectedColor: Color = HelmColors.Accent,
+    textDecoration: TextDecoration? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
+) {
+    val shape = RoundedCornerShape(HelmRadius.Pill)
+    val textColor = when {
+        style == ChipStyle.Fill && selected -> HelmColors.OnAccent
+        style == ChipStyle.Fill -> HelmColors.Txt
+        selected -> selectedColor
+        else -> HelmColors.Dim
+    }
+    Text(
+        text = text,
+        color = textColor,
+        style = MaterialTheme.typography.labelLarge,
+        textDecoration = textDecoration,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
         modifier = modifier
-            .size(HelmSize.MicButton)
-            .clip(CircleShape)
-            .background(if (enabled) HelmColors.Accent else HelmColors.Surface2)
+            .clip(shape)
             .then(
-                if (enabled) {
-                    Modifier
-                } else {
-                    Modifier.border(HelmSize.Hairline, HelmColors.Line, CircleShape)
+                when (style) {
+                    ChipStyle.Fill -> Modifier.background(if (selected) selectedColor else HelmColors.Surface2)
+                    ChipStyle.Outline -> Modifier.border(HelmSize.Hairline, if (selected) selectedColor else HelmColors.Line, shape)
                 },
             )
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = glyph,
-            // Dim rather than Faint while disabled, for the composer's reason:
-            // Faint is the placeholder colour and disappears against Surface2,
-            // which reads as a layout hole, not a dead control.
-            color = if (enabled) HelmColors.OnAccent else HelmColors.Dim,
-            style = HelmType.SendGlyph,
-            modifier = Modifier.semantics { this.contentDescription = contentDescription },
-        )
-    }
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(contentPadding),
+    )
 }

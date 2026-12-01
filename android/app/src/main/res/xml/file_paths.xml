@@ -4,7 +4,8 @@
 
   The app's own external Download folder — the pre-API-29 landing place for a
   pulled attachment — plus the cache directories the artifact editor and
-  ComfyUI gallery use. These expose only camera captures, staged attachment
+  ComfyUI gallery use, and artifact bodies opened in
+  another app. These expose only camera captures, staged attachment
   copies, and preview images through a grant instead of a raw
   `file://` uri. Nothing else is listed, so a bug in a uri cannot turn into a
   grant over the app's private data.
@@ -14,5 +15,6 @@
     <cache-path name="artifact-capture" path="artifact-capture/" />
     <cache-path name="artifact-uploads" path="artifact-uploads/" />
     <cache-path name="comfy-previews" path="comfy-previews/" />
+    <cache-path name="artifact-open" path="artifact-open/" />
     <cache-path name="user-task-attachments" path="user-task-attachments/" />
 </paths>

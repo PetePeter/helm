@@ -50,7 +50,8 @@ import com.potatomotato.helm.ui.components.ConfirmDelete
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.HelmAppBar
 import com.potatomotato.helm.ui.components.PrimaryButton
-import com.potatomotato.helm.ui.components.RoundAccentButton
+import com.potatomotato.helm.ui.components.HelmIconButton
+import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmRadius
 import com.potatomotato.helm.ui.theme.HelmSize
@@ -511,18 +512,18 @@ private fun AttachToolbar(
     when (support) {
         null -> {}
         UploadSupport.Available -> Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-            RoundAccentButton(
-                glyph = stringResource(R.string.artifacts_attach_camera_glyph),
+            HelmIconButton(
+                icon = HelmIcons.Camera,
                 contentDescription = stringResource(R.string.artifacts_attach_camera),
                 onClick = onCamera,
             )
-            RoundAccentButton(
-                glyph = stringResource(R.string.artifacts_attach_gallery_glyph),
+            HelmIconButton(
+                icon = HelmIcons.Image,
                 contentDescription = stringResource(R.string.artifacts_attach_gallery),
                 onClick = onGallery,
             )
-            RoundAccentButton(
-                glyph = stringResource(R.string.artifacts_attach_files_glyph),
+            HelmIconButton(
+                icon = HelmIcons.File,
                 contentDescription = stringResource(R.string.artifacts_attach_files),
                 onClick = onFiles,
             )

@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.potatomotato.helm.ui.components.HelmCircle
+import com.potatomotato.helm.ui.components.HelmIconButton
+import com.potatomotato.helm.ui.components.HelmIcons
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -219,53 +223,22 @@ private fun ComposerDraft(
  * the Terminal (to answer a menu or a y/n the chat cannot), and the Terminal
  * offers Chat back. Same spot on both, so the thumb finds the way home.
  */
-internal class ComposerSwap(val glyph: String, val labelRes: Int, val onClick: () -> Unit, val iconRes: Int? = null)
+internal class ComposerSwap(val icon: ImageVector, val labelRes: Int, val onClick: () -> Unit)
 
 /** Tap to pick a file; its path lands in the draft. Dark when there is no attach path. */
 @Composable
 private fun ComposerAttach(onAttach: (() -> Unit)?) {
-    val label = stringResource(R.string.chat_attach)
-    Box(
-        modifier = Modifier
-            .size(HelmSize.MicButton)
-            .clip(CircleShape)
-            .background(if (onAttach != null) HelmColors.Accent else HelmColors.Surface2)
-            .clickable(enabled = onAttach != null) { onAttach?.invoke() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.chat_attach_glyph),
-            color = if (onAttach != null) HelmColors.OnAccent else HelmColors.Dim,
-            style = HelmType.SendGlyph,
-            modifier = Modifier.semantics { contentDescription = label },
-        )
-    }
+    HelmIconButton(
+        icon = HelmIcons.Attach,
+        contentDescription = stringResource(R.string.chat_attach),
+        onClick = { onAttach?.invoke() },
+        enabled = onAttach != null,
+    )
 }
 
 @Composable
 private fun ComposerSwapButton(swap: ComposerSwap) {
-    val label = stringResource(swap.labelRes)
-    Box(
-        modifier = Modifier
-            .size(HelmSize.MicButton)
-            .clip(CircleShape)
-            .background(HelmColors.Accent)
-            .clickable(onClick = swap.onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        // A colour emoji ignores the tint, so a glyph that must read dark on
-        // the accent is a drawable instead.
-        if (swap.iconRes != null) {
-            Icon(painterResource(swap.iconRes), contentDescription = label, tint = HelmColors.OnAccent, modifier = Modifier.size(20.dp))
-        } else {
-            Text(
-                text = swap.glyph,
-                color = HelmColors.OnAccent,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.semantics { contentDescription = label },
-            )
-        }
-    }
+    HelmIconButton(icon = swap.icon, contentDescription = stringResource(swap.labelRes), onClick = swap.onClick)
 }
 
 /**
@@ -348,9 +321,10 @@ private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
     var pressed by remember { mutableStateOf(false) }
 
     HoldHint(pressed) {
-        Box(
+        HelmCircle(
+            icon = HelmIcons.Mic,
+            contentDescription = micLabel,
             modifier = Modifier
-                .size(HelmSize.MicButton)
                 .drawBehind {
                     if (halo <= 0f) return@drawBehind
                     val core = size.minDimension / 2
@@ -358,8 +332,6 @@ private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
                     drawCircle(accent.copy(alpha = 0.10f * halo), radius = core + HALO_SPREAD.toPx() * halo)
                     drawCircle(accent.copy(alpha = 0.22f * halo), radius = core + HALO_SPREAD.toPx() * halo * 0.5f)
                 }
-                .clip(CircleShape)
-                .background(accent)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -385,15 +357,8 @@ private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
                             current.onRelease()
                         }
                     }
-                }
-                .semantics { contentDescription = micLabel },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.voice_mic_glyph),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+                },
+        )
     }
 }
 
@@ -406,11 +371,11 @@ private fun ComposerPhone(onCall: (() -> Unit)?, onLongPress: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
     HoldHint(pressed, onAccent = onCall != null) {
-        Box(
+        HelmCircle(
+            icon = HelmIcons.Phone,
+            contentDescription = label,
+            enabled = onCall != null,
             modifier = Modifier
-                .size(HelmSize.MicButton)
-                .clip(CircleShape)
-                .background(if (onCall != null) HelmColors.Accent else HelmColors.Surface2)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onPress = {
@@ -424,16 +389,8 @@ private fun ComposerPhone(onCall: (() -> Unit)?, onLongPress: () -> Unit) {
                             currentLongPress()
                         },
                     )
-                }
-                .semantics { contentDescription = label },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.control_glyph_call),
-                color = if (onCall != null) HelmColors.OnAccent else HelmColors.Dim,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+                },
+        )
     }
 }
 
@@ -443,7 +400,7 @@ private fun ComposerPhone(onCall: (() -> Unit)?, onLongPress: () -> Unit) {
 // control that does nothing is worse than a visibly dead one.
 //
 // Like the voice button it has two modes, switched by holding it: Send, and
-// Attach (📎, tap to pick a file). Typed text always wins — with words in the
+// Attach (tap to pick a file). Typed text always wins — with words in the
 // box the button sends, so attach mode can never swallow a message.
 @Composable
 private fun ComposerSend(hasText: Boolean, allowEmpty: Boolean, onSend: () -> Unit, onAttach: (() -> Unit)?) {
@@ -466,14 +423,11 @@ private fun ComposerSend(hasText: Boolean, allowEmpty: Boolean, onSend: () -> Un
     var pressed by remember { mutableStateOf(false) }
     Box {
         HoldHint(pressed, holdable = onAttach != null, onAccent = enabled) {
-            Box(
+            HelmCircle(
+                icon = if (attaching) HelmIcons.Attach else HelmIcons.Send,
+                contentDescription = sendLabel,
+                enabled = enabled,
                 modifier = Modifier
-                    .size(HelmSize.MicButton)
-                    .clip(CircleShape)
-                    .background(if (enabled) HelmColors.Accent else HelmColors.Surface2)
-                    .then(
-                        if (enabled) Modifier else Modifier.border(HelmSize.Hairline, HelmColors.Line, CircleShape),
-                    )
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
@@ -491,18 +445,7 @@ private fun ComposerSend(hasText: Boolean, allowEmpty: Boolean, onSend: () -> Un
                             },
                         )
                     },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(if (attaching) R.string.chat_attach_glyph else R.string.chat_send_glyph),
-                    // Dim rather than Faint while disabled: Faint is the placeholder's
-                    // colour, and a send arrow in it disappears against the Surface2
-                    // circle — which reads as a layout hole, not a dead button.
-                    color = if (enabled) HelmColors.OnAccent else HelmColors.Dim,
-                    style = HelmType.SendGlyph,
-                    modifier = Modifier.semantics { contentDescription = sendLabel },
-                )
-            }
+            )
         }
         DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
             DropdownMenuItem(text = { Text(stringResource(R.string.send_mode_send)) }, onClick = { choose(false) })

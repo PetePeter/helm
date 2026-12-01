@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui.time
 
+import com.potatomotato.helm.ui.components.ChipStyle
+import com.potatomotato.helm.ui.components.HelmChip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -143,16 +145,7 @@ fun TimeScreen(
 
 @Composable
 private fun Toggle(text: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text = text,
-        color = if (selected) HelmColors.OnAccent else HelmColors.Txt,
-        style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier
-            .clip(RoundedCornerShape(HelmRadius.Pill))
-            .background(if (selected) HelmColors.Accent else HelmColors.Surface2)
-            .clickable(onClick = onClick)
-            .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
-    )
+    HelmChip(text = text, selected = selected, onClick = onClick, style = ChipStyle.Fill)
 }
 
 @Composable

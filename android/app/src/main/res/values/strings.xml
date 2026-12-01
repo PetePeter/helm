@@ -225,9 +225,7 @@
     <string name="chat_empty">Nothing here yet. Anything this session says will appear here.</string>
     <string name="chat_placeholder">Reply…</string>
     <string name="chat_send">Send</string>
-    <string name="chat_send_glyph">↑</string>
     <string name="chat_attach">Attach a file</string>
-    <string name="chat_attach_glyph">📎</string>
     <string name="hold_hint_arrow">⌃</string>
     <string name="send_mode_send">↑ Send</string>
     <string name="send_mode_attach">📎 Attach</string>
@@ -278,7 +276,6 @@
     <string name="chat_cancel_selection">Cancel</string>
     <string name="chat_cancel_glyph">←</string>
 
-    <string name="voice_mic_glyph">🎙</string>
     <string name="voice_mic_hold">Hold to speak</string>
 
     <string name="voice_error_network">No offline language pack on this phone, and no network to fall back on.</string>
@@ -397,7 +394,8 @@
     <string name="artifacts_sort_created">Created</string>
     <string name="artifacts_sort_updated">Updated</string>
     <string name="artifacts_sort_az">A–Z</string>
-    <string name="artifacts_glyph_expand">⤢</string>
+    <string name="artifacts_action_expand">Full screen</string>
+    <string name="artifacts_action_open_external">Open in another app</string>
     <string name="artifacts_none_match">No artifacts match these filters.</string>
     <string name="artifacts_view_source">View source</string>
     <string name="artifacts_view_rendered">View rendered</string>
@@ -433,11 +431,8 @@
 
     <!-- Attach toolbar: three circles above Create, staged chips below the body. -->
     <string name="artifacts_attach_camera">Take a photo to attach</string>
-    <string name="artifacts_attach_camera_glyph">📷</string>
     <string name="artifacts_attach_gallery">Choose a photo to attach</string>
-    <string name="artifacts_attach_gallery_glyph">🖼</string>
     <string name="artifacts_attach_files">Choose a file to attach</string>
-    <string name="artifacts_attach_files_glyph">📎</string>
     <string name="artifacts_attach_remove">Remove this attachment</string>
     <string name="artifacts_attach_remove_glyph">✕</string>
     <string name="artifacts_attach_retry">Send this attachment again</string>

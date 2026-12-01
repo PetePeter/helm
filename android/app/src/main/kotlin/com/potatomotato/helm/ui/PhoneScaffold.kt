@@ -177,6 +177,7 @@ internal data class PhoneActionContext(
     val toThread: () -> Unit,
     val setTimeAsk: (TimeAsk) -> Unit,
     val openAttachment: (String, String) -> Unit,
+    val openArtifactExternally: (com.potatomotato.helm.data.HelmArtifactRead) -> Unit,
     val artifactFiles: com.potatomotato.helm.save.AndroidArtifactFiles,
     val comfyGallerySaved: String,
     val comfyGallerySaveFailed: String,
@@ -356,6 +357,7 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                 }
             },
             onOpenAttachment = input.openAttachment,
+            onOpenArtifactExternally = input.openArtifactExternally,
             onDeleteArtifact = {
                 home.selectedSessionId?.let { session -> client.artifacts.deleteArtifact(session, home.openArtifactId!!) }
             },
@@ -551,6 +553,7 @@ internal data class PhoneDestinationActions(
     val onDownloadArtifact: () -> Unit,
     val onDownloadAttachment: (com.potatomotato.helm.data.HelmArtifactAttachment) -> Unit,
     val onOpenAttachment: (String, String) -> Unit,
+    val onOpenArtifactExternally: (com.potatomotato.helm.data.HelmArtifactRead) -> Unit,
     val onDeleteArtifact: () -> Unit,
 )
 

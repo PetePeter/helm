@@ -1,11 +1,14 @@
 package com.potatomotato.helm.ui.call
 
+import com.potatomotato.helm.ui.components.ChipStyle
+import com.potatomotato.helm.ui.components.HelmChip
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -116,18 +119,14 @@ fun CallPanel(call: VoiceCallService.Call, modifier: Modifier = Modifier) {
                 },
                 modifier = Modifier.weight(1f),
             )
-            Text(
+            HelmChip(
                 text = stringResource(R.string.call_hang_up),
-                color = HelmColors.OnAccent,
-                style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(HelmRadius.Pill))
-                    .background(HelmColors.Danger)
-                    .heightIn(min = 64.dp)
-                    .clickable { VoiceCallService.hangUp(context) }
-                    .padding(vertical = 20.dp),
+                selected = true,
+                onClick = { VoiceCallService.hangUp(context) },
+                modifier = Modifier.weight(1f).heightIn(min = CALL_BUTTON_HEIGHT),
+                style = ChipStyle.Fill,
+                selectedColor = HelmColors.Danger,
+                contentPadding = CALL_BUTTON_PADDING,
             )
         }
     }
@@ -168,15 +167,12 @@ fun rememberDialer(): (targetId: String) -> Unit {
  */
 @Composable
 private fun TalkButton(held: Boolean, onHeld: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    Text(
+    HelmChip(
         text = stringResource(if (held) R.string.call_ptt_talking else R.string.call_ptt_hold),
-        color = if (held) HelmColors.OnAccent else HelmColors.Txt,
-        style = MaterialTheme.typography.labelLarge,
-        textAlign = TextAlign.Center,
+        selected = held,
+        onClick = null,
         modifier = modifier
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(HelmRadius.Pill))
-            .background(if (held) HelmColors.Accent else HelmColors.Surface2)
+            .heightIn(min = CALL_BUTTON_HEIGHT)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
@@ -185,8 +181,9 @@ private fun TalkButton(held: Boolean, onHeld: (Boolean) -> Unit, modifier: Modif
                         onHeld(false)
                     },
                 )
-            }
-            .padding(vertical = 20.dp, horizontal = HelmSpacing.Md),
+            },
+        style = ChipStyle.Fill,
+        contentPadding = CALL_BUTTON_PADDING,
     )
 }
 
@@ -198,20 +195,19 @@ private fun Chip(
     modifier: Modifier = Modifier,
     selectedColor: Color = HelmColors.Accent,
 ) {
-    Text(
+    HelmChip(
         text = text,
-        color = if (selected) HelmColors.OnAccent else HelmColors.Txt,
-        style = MaterialTheme.typography.labelLarge,
-        maxLines = 1,
-        textAlign = TextAlign.Center,
-        modifier = modifier
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(HelmRadius.Pill))
-            .background(if (selected) selectedColor else HelmColors.Surface2)
-            .clickable(onClick = onClick)
-            .padding(vertical = 20.dp, horizontal = HelmSpacing.Md),
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.heightIn(min = CALL_BUTTON_HEIGHT),
+        style = ChipStyle.Fill,
+        selectedColor = selectedColor,
+        contentPadding = CALL_BUTTON_PADDING,
     )
 }
+
+private val CALL_BUTTON_HEIGHT = 64.dp
+private val CALL_BUTTON_PADDING = PaddingValues(vertical = 20.dp, horizontal = HelmSpacing.Md)
 
 private val CallPhase.labelRes: Int
     get() = when (this) {

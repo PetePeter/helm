@@ -43,6 +43,9 @@ import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.log.LogExport
 import com.potatomotato.helm.log.LogExportResult
 import com.potatomotato.helm.save.AndroidArtifactFiles
+import com.potatomotato.helm.save.AndroidAttachmentPreviews
+import com.potatomotato.helm.save.ExternalView
+import com.potatomotato.helm.data.HelmArtifactRead
 import com.potatomotato.helm.save.AndroidLogFiles
 import com.potatomotato.helm.ui.artifacts.ArtifactEdit
 import com.potatomotato.helm.ui.call.rememberDialer
@@ -205,6 +208,17 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     }
 
     val artifactFiles = remember { AndroidArtifactFiles(context) }
+
+    // An artifact body handed to the phone's default app for its kind: written
+    // to a provider-exposed cache file, then opened like any attachment.
+    val externalViews = remember { AndroidAttachmentPreviews(context, AndroidAttachmentPreviews.EXTERNAL_VIEW_DIRECTORY) }
+    val openArtifactExternally: (HelmArtifactRead) -> Unit = remember(openAttachment) {
+        { read ->
+            val target = ExternalView.forArtifact(read.artifact.title, read.artifact.kind)
+            val saved = externalViews.save(target.filename, target.mimeType, read.content.byteInputStream())
+            openAttachment(saved.uri, target.mimeType)
+        }
+    }
 
     // The log export deliberately does NOT go over the link: the reports it
     // exists to serve are "it says Linked but nothing arrives", so an export
@@ -442,6 +456,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 toThread = toThread,
                 setTimeAsk = { timeAsk = it },
                 openAttachment = openAttachment,
+                openArtifactExternally = openArtifactExternally,
                 artifactFiles = artifactFiles,
                 comfyGallerySaved = comfyGallerySaved,
                 comfyGallerySaveFailed = comfyGallerySaveFailed,

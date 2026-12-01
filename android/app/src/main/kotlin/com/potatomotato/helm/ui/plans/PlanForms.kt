@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.plans
 
+import com.potatomotato.helm.ui.components.HelmChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -252,17 +253,10 @@ private fun FormField(label: String, value: String, onChange: (String) -> Unit, 
 /** A toggle that reads as one: accent and a check when on, so colour is never the only signal. */
 @Composable
 private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
+    HelmChip(
         text = if (selected) stringResource(R.string.plan_choice_selected, text) else text,
-        color = if (selected) HelmColors.Accent else HelmColors.Dim,
-        style = MaterialTheme.typography.labelMedium,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(HelmRadius.Pill))
-            .background(HelmColors.Surface2)
-            .border(HelmSize.Hairline, if (selected) HelmColors.Accent else HelmColors.Line, RoundedCornerShape(HelmRadius.Pill))
-            .clickable(onClick = onClick)
-            .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
+        selected = selected,
+        onClick = onClick,
     )
 }
 

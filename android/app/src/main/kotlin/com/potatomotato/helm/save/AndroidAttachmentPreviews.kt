@@ -6,15 +6,19 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
-/** Stores a ComfyUI image opened for preview without adding it to user Downloads. */
-class AndroidAttachmentPreviews(context: Context) {
+/**
+ * Writes a file into a FileProvider-exposed cache folder so another app can open
+ * it, without adding it to user Downloads. [directory] must be listed in
+ * res/xml/file_paths.xml.
+ */
+class AndroidAttachmentPreviews(context: Context, private val directory: String = PREVIEW_DIRECTORY) {
     private val appContext = context.applicationContext
 
     @Throws(IOException::class)
     fun save(filename: String, mimeType: String, content: InputStream): SavedFile {
-        val directory = File(appContext.cacheDir, PREVIEW_DIRECTORY)
+        val directory = File(appContext.cacheDir, directory)
         if (!directory.isDirectory && !directory.mkdirs()) {
-            throw IOException("Could not create image preview cache")
+            throw IOException("Could not create $directory cache")
         }
         val safeName = filename.substringAfterLast('/').substringAfterLast('\\')
             .ifBlank { "image" }
@@ -25,7 +29,8 @@ class AndroidAttachmentPreviews(context: Context) {
         return SavedFile("Temporary preview", uri.toString())
     }
 
-    private companion object {
+    companion object {
         const val PREVIEW_DIRECTORY = "comfy-previews"
+        const val EXTERNAL_VIEW_DIRECTORY = "artifact-open"
     }
 }

@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.artifacts
 
+import com.potatomotato.helm.ui.components.HelmChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +61,9 @@ import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.artifactAttachmentKey
 import com.potatomotato.helm.data.answered
 import com.potatomotato.helm.data.permits
+import com.potatomotato.helm.ui.components.CircleStyle
+import com.potatomotato.helm.ui.components.HelmIconButton
+import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.components.ConfirmDelete
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.Hairline
@@ -211,29 +215,15 @@ private fun TriChip(text: String, state: TriState, onClick: () -> Unit) {
     OutlineChip(text, on = state == TriState.Yes, excluded = state == TriState.No, onClick = onClick)
 }
 
+// An outline reads as a setting, a fill as a button; excluded is struck in danger.
 @Composable
 private fun OutlineChip(text: String, on: Boolean, excluded: Boolean = false, onClick: () -> Unit) {
-    // A chosen chip outlines in accent rather than filling, like the snapshot
-    // line counts: an outline reads as a setting, a fill as a button.
-    val tint = when {
-        excluded -> HelmColors.Danger
-        on -> HelmColors.Accent
-        else -> HelmColors.Dim
-    }
-    Text(
+    HelmChip(
         text = text,
-        color = tint,
-        style = MaterialTheme.typography.labelLarge,
+        selected = on || excluded,
+        onClick = onClick,
+        selectedColor = if (excluded) HelmColors.Danger else HelmColors.Accent,
         textDecoration = if (excluded) TextDecoration.LineThrough else null,
-        modifier = Modifier
-            .clip(RoundedCornerShape(HelmRadius.Pill))
-            .border(
-                HelmSize.Hairline,
-                if (on || excluded) tint else HelmColors.Line,
-                RoundedCornerShape(HelmRadius.Pill),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
     )
 }
 
@@ -320,7 +310,7 @@ private fun InlineViewer(artifact: HelmArtifact, read: ArtifactRead, onPull: (ve
     }
 }
 
-/** Small round ✚ / ⤢ buttons pinned at the strip's right end, one above the other. */
+/** Small round new / expand buttons pinned at the strip's right end, one above the other. */
 @Composable
 private fun StripActions(onNew: (() -> Unit)?, onExpand: (() -> Unit)?) {
     // Stacked, so the pair spans the card height instead of eating strip width.
@@ -328,23 +318,12 @@ private fun StripActions(onNew: (() -> Unit)?, onExpand: (() -> Unit)?) {
         modifier = Modifier.padding(end = HelmSpacing.Md),
         verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
     ) {
-        onNew?.let { RoundGlyph(stringResource(R.string.artifacts_glyph_new), it) }
-        onExpand?.let { RoundGlyph(stringResource(R.string.artifacts_glyph_expand), it) }
-    }
-}
-
-@Composable
-private fun RoundGlyph(glyph: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(GLYPH_SIZE)
-            .clip(RoundedCornerShape(HelmRadius.Pill))
-            .background(HelmColors.Surface2)
-            .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Pill))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = glyph, color = HelmColors.Txt, style = MaterialTheme.typography.titleMedium)
+        onNew?.let {
+            HelmIconButton(HelmIcons.Plus, stringResource(R.string.artifacts_action_new), it, style = CircleStyle.Surface, size = GLYPH_SIZE)
+        }
+        onExpand?.let {
+            HelmIconButton(HelmIcons.Expand, stringResource(R.string.artifacts_action_expand), it, style = CircleStyle.Surface, size = GLYPH_SIZE)
+        }
     }
 }
 
@@ -377,6 +356,7 @@ fun ArtifactDetailScreen(
     attachmentPulls: Map<String, PullState>,
     onDownloadAttachment: (HelmArtifactAttachment) -> Unit,
     onOpenAttachment: (uri: String, mimeType: String) -> Unit,
+    onOpenExternally: (HelmArtifactRead) -> Unit,
     onDelete: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -394,6 +374,17 @@ fun ArtifactDetailScreen(
                 title = title,
                 linkState = linkState,
                 onBack = onBack,
+                actions = shownRead(state)?.let { read ->
+                    {
+                        HelmIconButton(
+                            icon = HelmIcons.OpenExternal,
+                            contentDescription = stringResource(R.string.artifacts_action_open_external),
+                            onClick = { onOpenExternally(read) },
+                            style = CircleStyle.Surface,
+                            size = GLYPH_SIZE,
+                        )
+                    }
+                },
             )
 
             val displayedIntent = shownRead(state)?.artifact?.intent ?: artifact?.intent

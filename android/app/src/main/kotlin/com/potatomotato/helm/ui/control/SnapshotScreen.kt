@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.control
 
+import com.potatomotato.helm.ui.components.HelmChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -153,22 +154,8 @@ private fun LineCountBar(selected: Int?, onPick: (Int) -> Unit) {
     ) {
         for (count in LINE_COUNTS) {
             val on = count == selected
-            // The mockup outlines the chosen chip in accent rather than filling
-            // it: a fill reads as a button, an outline reads as a setting.
-            Text(
-                text = count.toString(),
-                color = if (on) HelmColors.Accent else HelmColors.Dim,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(HelmRadius.Pill))
-                    .border(
-                        HelmSize.Hairline,
-                        if (on) HelmColors.Accent else HelmColors.Line,
-                        RoundedCornerShape(HelmRadius.Pill),
-                    )
-                    .clickable { onPick(count) }
-                    .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
-            )
+            // Outlined, not filled: a fill reads as a button, an outline as a setting.
+            HelmChip(text = count.toString(), selected = on, onClick = { onPick(count) })
         }
         Text(
             text = stringResource(R.string.snapshot_lines),

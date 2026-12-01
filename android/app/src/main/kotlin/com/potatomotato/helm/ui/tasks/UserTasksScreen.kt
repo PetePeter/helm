@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui.tasks
 
+import com.potatomotato.helm.ui.components.HelmIcons
+import com.potatomotato.helm.ui.components.HelmIconButton
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -160,11 +162,13 @@ fun UserTasksScreen(
                         visible.isEmpty() -> Hint(if (filter == TaskFilter.Done) "Nothing done yet" else "Nothing for you to do 🎉")
                         else -> TaskGrid(visible, projectName, gridState, columns, select)
                     }
-                    Box(
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Lg).size(52.dp)
-                            .background(HelmColors.Accent, CircleShape).clickable { adding = true },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("+", color = HelmColors.OnAccent, style = MaterialTheme.typography.headlineSmall) }
+                    HelmIconButton(
+                        icon = HelmIcons.Plus,
+                        contentDescription = "Add task",
+                        onClick = { adding = true },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Lg),
+                        size = 52.dp,
+                    )
                 }
             }
         }

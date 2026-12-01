@@ -35,6 +35,7 @@ import com.potatomotato.helm.data.attachToDraft
 import androidx.compose.ui.text.TextRange
 import com.potatomotato.helm.ui.chat.Composer
 import com.potatomotato.helm.ui.chat.ComposerSwap
+import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.control.Placeholder
 import com.potatomotato.helm.ui.control.Tail
@@ -99,7 +100,7 @@ internal fun TerminalScreen(
                 val typed = if (grewByOne) next.text.substring(next.selection.start - 1, next.selection.start) else ""
                 if (grewByOne && keyboard.typed(typed)) ctrl = keyboard.ctrl else draft = next
             },
-            swap = ComposerSwap("", R.string.session_tab_chat, onChat, iconRes = R.drawable.ic_chat),
+            swap = ComposerSwap(HelmIcons.Chat, R.string.session_tab_chat, onChat),
             onCall = null,
             voice = false,
             // The uploaded file's path lands at the caret, as it does in Chat.

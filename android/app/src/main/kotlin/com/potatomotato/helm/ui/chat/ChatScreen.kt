@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.chat
 
+import com.potatomotato.helm.ui.components.HelmIconButton
 import com.potatomotato.helm.ui.call.CallPanel
 import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.voice.CallPhase
@@ -71,6 +72,7 @@ import com.potatomotato.helm.data.PrefsDraftStore
 import com.potatomotato.helm.data.PullState
 import com.potatomotato.helm.data.nextComfyReferenceSelection
 import com.potatomotato.helm.data.rangeSelection
+import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSize
@@ -459,7 +461,7 @@ fun ChatScreen(
                 // is the store's cue to clear (see DraftStore).
                 drafts.save(sessionId, Draft(next.text, next.selection.min))
             },
-            swap = ComposerSwap("🖥", R.string.session_tab_terminal, onTerminal),
+            swap = ComposerSwap(HelmIcons.Terminal, R.string.session_tab_terminal, onTerminal),
             onCall = onCall,
             onAttach = onAttach?.let { attach ->
                 {
@@ -519,19 +521,12 @@ private fun SessionSwipeCueHint(modifier: Modifier = Modifier) {
 /** Shown only while the reader is scrolled up; landing at the end resumes following. */
 @Composable
 private fun JumpToBottomButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val label = stringResource(R.string.chat_jump_to_bottom)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(HelmSize.MicButton)
-            .clip(CircleShape)
-            .background(HelmColors.Accent)
-            .border(HelmSize.Hairline, HelmColors.Bg, CircleShape)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = label },
-    ) {
-        Text(text = "↓", color = HelmColors.OnAccent, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-    }
+    HelmIconButton(
+        icon = HelmIcons.ArrowDown,
+        contentDescription = stringResource(R.string.chat_jump_to_bottom),
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 private const val SESSION_SWITCH_MS = 220

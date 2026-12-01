@@ -206,6 +206,8 @@ fun HelmAppBar(
     settings: SettingsMenuActions? = null,
     /** Fits the root actions in the expanded tablet's left pane. */
     compact: Boolean = false,
+    /** Screen-owned icon buttons, drawn before the link badge. */
+    actions: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -301,6 +303,7 @@ fun HelmAppBar(
                 )
             }
         }
+        actions?.invoke()
         if (!showLinkBadge) {
             // Header keeps the room for the session.
         } else if (onLinkClick == null) {

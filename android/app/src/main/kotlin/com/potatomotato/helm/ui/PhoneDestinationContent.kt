@@ -205,6 +205,7 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                 attachmentPulls = state.artifactPulls,
                 onDownloadAttachment = action.onDownloadAttachment,
                 onOpenAttachment = action.onOpenAttachment,
+                onOpenExternally = action.onOpenArtifactExternally,
                 onDelete = action.onDeleteArtifact,
                 onBack = action.onBackToThread,
             )
