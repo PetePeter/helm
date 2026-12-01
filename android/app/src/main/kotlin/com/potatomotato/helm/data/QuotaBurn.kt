@@ -15,6 +15,8 @@ data class QuotaBurn(
     val outInMs: Long?,
     /** It runs out before the window resets. */
     val beforeReset: Boolean,
+    /** Reset time minus run-out time: positive = runs out that long before the reset, negative = lasts that long past it; null when not rising. */
+    val marginMs: Long?,
 )
 
 enum class QuotaWindowKey { FiveHour, Weekly }
@@ -46,19 +48,21 @@ object QuotaBurns {
         if (spanMs < MIN_RATE_SPAN_MS) return null
 
         val perHour = ((window.usedPercent - from.second) / (spanMs / HOUR_MS)).toFloat()
-        if (perHour <= 0f) return QuotaBurn(0f, null, false)
+        if (perHour <= 0f) return QuotaBurn(0f, null, false, null)
         val outInMs = Math.round((100f - window.usedPercent) / perHour * HOUR_MS)
-        return QuotaBurn(perHour, outInMs, now + outInMs < window.resetsAtEpochMs)
+        val marginMs = window.resetsAtEpochMs - (now + outInMs)
+        return QuotaBurn(perHour, outInMs, marginMs > 0, marginMs)
     }
 
-    /** "12%/h · out in 3h 20m", or "lasts to reset" when the burn is flat or slow enough. */
+    /** Mirrors formatQuotaBurn: runway vs the reset, or "lasts to reset" when flat. */
     fun label(burn: QuotaBurn?): String? {
         burn ?: return null
-        val rate = Math.round(burn.perHour)
-        if (burn.outInMs == null || !burn.beforeReset) {
-            return if (rate > 0) "$rate%/h · lasts to reset" else "lasts to reset"
-        }
-        return "$rate%/h · out in ${formatSpan(burn.outInMs)}"
+        val outInMs = burn.outInMs ?: return "lasts to reset"
+        val marginMs = burn.marginMs ?: return "lasts to reset"
+        val rate = "${Math.round(burn.perHour)}%/h"
+        val gap = formatSpan(Math.abs(marginMs))
+        return if (burn.beforeReset) "$rate · out in ${formatSpan(outInMs)} · $gap before reset"
+        else "$rate · lasts ${formatSpan(outInMs)} · $gap past reset"
     }
 
     private fun SessionQuotaUsage.window(key: QuotaWindowKey) = if (key == QuotaWindowKey.FiveHour) fiveHour else weekly

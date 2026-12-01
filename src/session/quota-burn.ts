@@ -23,6 +23,8 @@ export interface QuotaBurn {
   outInMs: number | null;
   /** It runs out before the window resets. */
   beforeReset: boolean;
+  /** Reset time minus run-out time: positive = runs out that long before the reset, negative = lasts that long past it; null when not rising. */
+  marginMs: number | null;
 }
 
 export type QuotaWindowKey = 'fiveHour' | 'weekly';
@@ -71,7 +73,8 @@ export function quotaBurn(
   if (spanMs < MIN_RATE_SPAN_MS) return null;
 
   const perHour = (current.usedPercent - from.used) / (spanMs / HOUR_MS);
-  if (perHour <= 0) return { perHour: 0, outInMs: null, beforeReset: false };
+  if (perHour <= 0) return { perHour: 0, outInMs: null, beforeReset: false, marginMs: null };
   const outInMs = Math.round(((100 - current.usedPercent) / perHour) * HOUR_MS);
-  return { perHour, outInMs, beforeReset: now + outInMs < current.resetsAtEpochMs };
+  const marginMs = current.resetsAtEpochMs - (now + outInMs);
+  return { perHour, outInMs, beforeReset: marginMs > 0, marginMs };
 }

@@ -25,7 +25,6 @@ export function sessionContextUsageTitle(usage: SessionContextUsageSnapshot | un
   return `${tokens} context tokens · ${Math.round(usage.tokens / usage.window * 100)}% of ${contextWindow}`;
 }
 
-/** "resets in 3h 12m" style countdown; undefined once the reset has passed. */
 /** "3h 20m", "2d 4h", "12m", "<1m". */
 function formatSpan(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
@@ -36,16 +35,19 @@ function formatSpan(ms: number): string {
   return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
+/** "resets in 3h 12m" style countdown; undefined once the reset has passed. */
 export function formatQuotaResetIn(resetsAtEpochMs: number, now = Date.now()): string | undefined {
   if (!(resetsAtEpochMs > now)) return undefined;
   return `resets in ${formatSpan(resetsAtEpochMs - now)}`;
 }
 
-/** "12%/h · out in 3h 20m", or "lasts to reset" when the burn is flat or slow enough. */
+/** "12%/h · out in 2h 10m · 50m before reset" / "4%/h · lasts 9h 0m · 6h 0m past reset" / "lasts to reset". */
 export function formatQuotaBurn(burn: QuotaBurn | null): string | undefined {
   if (!burn) return undefined;
-  if (burn.outInMs == null || !burn.beforeReset) {
-    return Math.round(burn.perHour) > 0 ? `${Math.round(burn.perHour)}%/h · lasts to reset` : 'lasts to reset';
-  }
-  return `${Math.round(burn.perHour)}%/h · out in ${formatSpan(burn.outInMs)}`;
+  if (burn.outInMs == null || burn.marginMs == null) return 'lasts to reset';
+  const rate = `${Math.round(burn.perHour)}%/h`;
+  const gap = formatSpan(Math.abs(burn.marginMs));
+  return burn.beforeReset
+    ? `${rate} · out in ${formatSpan(burn.outInMs)} · ${gap} before reset`
+    : `${rate} · lasts ${formatSpan(burn.outInMs)} · ${gap} past reset`;
 }

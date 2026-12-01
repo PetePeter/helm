@@ -33,19 +33,23 @@ class QuotaBurnTest {
         val burn = fiveHour(usage(70f, listOf(QuotaHistoryPoint(now - hour, 60f, 10f)), fiveReset = now + 5 * hour))!!
         assertEquals(3 * hour, burn.outInMs)
         assertTrue(burn.beforeReset)
-        assertEquals("10%/h · out in 3h 0m", QuotaBurns.label(burn))
+        assertEquals(2 * hour, burn.marginMs)
+        assertEquals("10%/h · out in 3h 0m · 2h 0m before reset", QuotaBurns.label(burn))
     }
 
     @Test
     fun `a burn that lasts until the reset is not flagged`() {
         val burn = fiveHour(usage(70f, listOf(QuotaHistoryPoint(now - hour, 60f, 10f)), fiveReset = now + hour))!!
         assertFalse(burn.beforeReset)
-        assertEquals("10%/h · lasts to reset", QuotaBurns.label(burn))
+        assertEquals(-2 * hour, burn.marginMs)
+        assertEquals("10%/h · lasts 3h 0m · 2h 0m past reset", QuotaBurns.label(burn))
     }
 
     @Test
     fun `flat usage has no burn`() {
-        assertEquals(QuotaBurn(0f, null, false), fiveHour(usage(40f, listOf(QuotaHistoryPoint(now - hour, 40f, 10f)))))
+        val burn = fiveHour(usage(40f, listOf(QuotaHistoryPoint(now - hour, 40f, 10f))))
+        assertEquals(QuotaBurn(0f, null, false, null), burn)
+        assertEquals("lasts to reset", QuotaBurns.label(burn))
     }
 
     @Test

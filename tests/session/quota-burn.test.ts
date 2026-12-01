@@ -7,6 +7,7 @@ import {
   QUOTA_HISTORY_SPAN_MS,
   type QuotaHistoryPoint,
 } from '../../src/session/quota-burn.js';
+import { formatQuotaBurn } from '../../renderer/session-context-usage.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -32,18 +33,23 @@ describe('quotaBurn', () => {
     const burn = quotaBurn(history, snap(NOW, 70, 10, NOW + 5 * HOUR), 'fiveHour', NOW);
     expect(burn?.outInMs).toBe(3 * HOUR);
     expect(burn?.beforeReset).toBe(true);
+    expect(burn?.marginMs).toBe(2 * HOUR);
+    expect(formatQuotaBurn(burn)).toBe('10%/h · out in 3h 0m · 2h 0m before reset');
   });
 
   it('does not flag a burn that lasts until the reset', () => {
     const history: QuotaHistoryPoint[] = [{ at: NOW - HOUR, fiveHour: 60, weekly: 10 }];
     const burn = quotaBurn(history, snap(NOW, 70, 10, NOW + 1 * HOUR), 'fiveHour', NOW);
     expect(burn?.beforeReset).toBe(false);
+    expect(burn?.marginMs).toBe(-2 * HOUR);
+    expect(formatQuotaBurn(burn)).toBe('10%/h · lasts 3h 0m · 2h 0m past reset');
   });
 
   it('reports no burn when usage is flat', () => {
     const history: QuotaHistoryPoint[] = [{ at: NOW - HOUR, fiveHour: 40, weekly: 10 }];
     const burn = quotaBurn(history, snap(NOW, 40), 'fiveHour', NOW);
-    expect(burn).toEqual({ perHour: 0, outInMs: null, beforeReset: false });
+    expect(burn).toEqual({ perHour: 0, outInMs: null, beforeReset: false, marginMs: null });
+    expect(formatQuotaBurn(burn)).toBe('lasts to reset');
   });
 
   it('ignores samples from before a window reset', () => {
