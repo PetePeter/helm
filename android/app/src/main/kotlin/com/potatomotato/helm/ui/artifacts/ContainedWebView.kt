@@ -1,5 +1,8 @@
 package com.potatomotato.helm.ui.artifacts
 
+import com.potatomotato.helm.ui.components.CircleStyle
+import com.potatomotato.helm.ui.components.HelmIconButton
+import com.potatomotato.helm.ui.components.HelmIcons
 import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.WebResourceRequest
@@ -180,14 +183,12 @@ private fun DiagramViewer(html: String, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(modifier = Modifier.fillMaxSize().background(HelmColors.Bg)) {
             ContainedWebView(html = html, modifier = Modifier.fillMaxSize(), zoomable = true)
-            Text(
-                text = stringResource(R.string.control_glyph_close),
-                color = HelmColors.Txt,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .clickable(onClick = onClose)
-                    .padding(HelmSpacing.Lg),
+            HelmIconButton(
+                icon = HelmIcons.Close,
+                contentDescription = stringResource(R.string.control_action_close),
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.TopEnd).padding(HelmSpacing.Lg),
+                style = CircleStyle.Surface,
             )
         }
     }

@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.plans
 
+import com.potatomotato.helm.ui.components.HelmIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -421,7 +422,7 @@ private fun PlanRow(
                     CopyGlyphButton(text = HelmReferences.plan(plan))
                     // Its own target, beside copy: spawning is not opening the plan.
                     GlyphButton(
-                        glyph = stringResource(R.string.plans_spawn_glyph),
+                        icon = HelmIcons.Terminal,
                         description = stringResource(R.string.plans_spawn_description),
                         onClick = onSpawn,
                     )

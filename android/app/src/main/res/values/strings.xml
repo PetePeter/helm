@@ -215,7 +215,6 @@
       long-tap menu on a chat bubble. One wording, so a copied thing is
       confirmed the same way wherever it was copied from.
     -->
-    <string name="copy_glyph">⧉</string>
     <string name="copy">Copy</string>
     <string name="copy_toast">Copied</string>
     <!-- Announced for the ⧉ button, whose glyph says nothing on its own. -->
@@ -321,20 +320,8 @@
     <string name="control_action_spawn">Spawn session</string>
     <string name="control_action_close">Close session</string>
     <string name="control_action_artifacts">Artifacts</string>
-    <string name="control_glyph_snapshot">📄</string>
-    <string name="control_glyph_rename">✎</string>
-    <string name="control_glyph_compact">🛠</string>
-    <string name="control_glyph_clear">🧹</string>
-    <string name="control_glyph_helm_compact">🗜</string>
-    <string name="control_glyph_switch_cli">🔀</string>
-    <string name="control_glyph_clone">🧬</string>
-    <string name="control_glyph_stop">⏹</string>
-    <string name="control_glyph_keep_warm">⏰</string>
-    <string name="control_glyph_freeze">❄</string>
-    <string name="control_glyph_spawn">✦</string>
     <string name="control_glyph_close">✕</string>
     <string name="control_action_call">Call</string>
-    <string name="control_glyph_call">📞</string>
     <string name="control_group_chat">Chat</string>
     <string name="control_group_context">Context</string>
     <string name="control_group_flow">Flow</string>
@@ -343,7 +330,6 @@
     <string name="control_notice_done_stop_keep_warm">Keep-warm stopped</string>
     <string name="control_notice_done_freeze">Session frozen</string>
     <string name="control_notice_done_unfreeze">Session unfrozen</string>
-    <string name="control_glyph_artifacts">🗂</string>
     <string name="control_not_permitted">not permitted</string>
     <string name="control_asking">checking…</string>
     <string name="control_rename_title">Rename session</string>
@@ -407,14 +393,10 @@
       HTML body is edited as source even though the viewer renders it contained.
     -->
     <string name="artifacts_action_new">New artifact</string>
-    <string name="artifacts_glyph_new">✚</string>
     <string name="artifacts_action_revise">Revise</string>
-    <string name="artifacts_glyph_revise">✎</string>
     <string name="artifacts_action_save">Save to phone</string>
     <string name="artifacts_code_line_truncated">%1$d characters omitted. Use Save to phone for the full artifact.</string>
-    <string name="artifacts_glyph_save">⇣</string>
     <string name="artifacts_action_delete">Delete</string>
-    <string name="artifacts_glyph_delete">🗑</string>
 
     <string name="artifacts_editor_new">New artifact</string>
     <string name="artifacts_editor_revise">Revise “%1$s”</string>
@@ -513,7 +495,6 @@
         <item quantity="one">%1$d folder</item>
         <item quantity="other">%1$d folders</item>
     </plurals>
-    <string name="plans_spawn_glyph">&gt;_</string>
     <string name="plans_spawn_description">Start a session for this plan</string>
 
     <!--
@@ -588,7 +569,6 @@
     <string name="plan_complete_body">Helm needs a note of what was done — behaviour, files, tests, risk. At least %1$d characters.</string>
     <string name="plan_complete_confirm">Mark done</string>
     <string name="plan_assign_title">Move to sequence</string>
-    <string name="plan_assign_glyph">⇄</string>
     <string name="plan_action_edit">Edit plan</string>
     <string name="plan_action_delete">Delete plan</string>
     <string name="plan_action_reopen">Reopen</string>

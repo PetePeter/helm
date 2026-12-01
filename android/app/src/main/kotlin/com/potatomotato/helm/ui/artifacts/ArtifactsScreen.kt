@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.artifacts
 
+import androidx.compose.material3.Icon
 import com.potatomotato.helm.ui.components.HelmChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,7 +77,7 @@ import com.potatomotato.helm.ui.theme.HelmRadius
 import com.potatomotato.helm.ui.theme.HelmSize
 import com.potatomotato.helm.ui.theme.HelmSpacing
 import com.potatomotato.helm.ui.theme.HelmType
-import com.potatomotato.helm.ui.control.glyphRes
+import com.potatomotato.helm.ui.control.icon
 import com.potatomotato.helm.ui.control.labelColor
 import com.potatomotato.helm.ui.control.labelRes
 
@@ -658,10 +659,11 @@ private fun GatedRow(
                 .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Sm)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = stringResource(action.glyphRes),
-                color = action.labelColor(permitted),
-                style = MaterialTheme.typography.bodyLarge,
+            Icon(
+                imageVector = action.icon,
+                contentDescription = null,
+                tint = action.labelColor(permitted),
+                modifier = Modifier.size(HelmSize.ActionTile * 0.55f),
             )
         }
         Text(

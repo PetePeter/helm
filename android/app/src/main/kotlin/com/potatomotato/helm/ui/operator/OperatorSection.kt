@@ -1,5 +1,8 @@
 package com.potatomotato.helm.ui.operator
 
+import com.potatomotato.helm.ui.components.CircleStyle
+import com.potatomotato.helm.ui.components.HelmIconButton
+import com.potatomotato.helm.ui.components.HelmIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,14 +81,11 @@ fun OperatorSection(
                 )
             }
             if (onCall != null) {
-                Text(
-                    text = stringResource(R.string.control_glyph_call),
-                    color = HelmColors.Accent,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier
-                        .heightIn(min = HelmSize.TouchTarget)
-                        .clickable(onClick = onCall)
-                        .padding(HelmSpacing.Sm),
+                HelmIconButton(
+                    icon = HelmIcons.Phone,
+                    contentDescription = stringResource(R.string.control_action_call),
+                    onClick = onCall,
+                    style = CircleStyle.Surface,
                 )
             }
         }

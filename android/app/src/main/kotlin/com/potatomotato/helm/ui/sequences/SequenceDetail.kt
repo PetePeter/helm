@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.sequences
 
+import com.potatomotato.helm.ui.components.HelmIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,12 +66,12 @@ fun SequenceDetail(
                     horizontalArrangement = Arrangement.End,
                 ) {
                     GlyphButton(
-                        glyph = stringResource(R.string.control_glyph_rename),
+                        icon = HelmIcons.Pencil,
                         description = stringResource(R.string.sequence_edit_title),
                         onClick = { editing = true },
                     )
                     GlyphButton(
-                        glyph = stringResource(R.string.artifacts_glyph_delete),
+                        icon = HelmIcons.Trash,
                         description = stringResource(R.string.sequence_delete_action),
                         onClick = { deleting = true },
                     )

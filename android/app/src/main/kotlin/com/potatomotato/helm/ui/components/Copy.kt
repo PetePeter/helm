@@ -1,5 +1,8 @@
 package com.potatomotato.helm.ui.components
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.Icon
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -66,16 +69,16 @@ private const val COPY_CLIP_LABEL = "Helm"
 fun CopyGlyphButton(text: String, modifier: Modifier = Modifier) {
     val copy = rememberCopy()
     GlyphButton(
-        glyph = stringResource(R.string.copy_glyph),
+        icon = HelmIcons.Copy,
         description = stringResource(R.string.copy_content_description),
         onClick = { copy(text) },
         modifier = modifier,
     )
 }
 
-/** A full-touch-target text glyph that acts — the shape the ⧉ copy button set. */
+/** A full-touch-target line icon that acts — copy, edit, delete on rows and headers. */
 @Composable
-fun GlyphButton(glyph: String, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun GlyphButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(HelmSize.TouchTarget)
@@ -83,11 +86,8 @@ fun GlyphButton(glyph: String, description: String, onClick: () -> Unit, modifie
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = glyph,
-            color = HelmColors.Dim,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { contentDescription = description },
-        )
+        Icon(imageVector = icon, contentDescription = description, tint = HelmColors.Dim, modifier = Modifier.size(GLYPH_ICON))
     }
 }
+
+private val GLYPH_ICON = 20.dp

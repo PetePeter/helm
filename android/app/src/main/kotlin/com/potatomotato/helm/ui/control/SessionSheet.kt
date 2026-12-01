@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.control
 
+import androidx.compose.material3.Icon
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -201,10 +202,11 @@ private fun ActionRow(
                 .border(HelmSize.Hairline, HelmColors.Line, RoundedCornerShape(HelmRadius.Sm)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = stringResource(entry.glyphRes),
-                color = entry.action.labelColor(permitted),
-                style = MaterialTheme.typography.bodyLarge,
+            Icon(
+                imageVector = entry.icon,
+                contentDescription = null,
+                tint = entry.action.labelColor(permitted),
+                modifier = Modifier.size(HelmSize.ActionTile * 0.55f),
             )
         }
         Text(

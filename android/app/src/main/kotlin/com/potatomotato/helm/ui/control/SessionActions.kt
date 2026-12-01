@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui.control
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.potatomotato.helm.ui.components.HelmIcons
 import androidx.compose.ui.graphics.Color
 import com.potatomotato.helm.R
 import com.potatomotato.helm.data.Capabilities
@@ -36,7 +38,7 @@ internal data class SessionActionConfirmation(
 
 internal data class SessionActionEntry(
     val action: SessionAction,
-    val glyphRes: Int,
+    val icon: ImageVector,
     val labelRes: Int,
     val phoneCategory: SessionActionCategory?,
     val barGroup: SessionActionBarGroup?,
@@ -116,7 +118,7 @@ internal fun sessionActions(
         }
         SessionActionEntry(
             action = action,
-            glyphRes = action.glyphRes,
+            icon = action.icon,
             labelRes = action.labelRes,
             phoneCategory = phoneCategoryByAction[action],
             barGroup = barGroupByAction[action],
@@ -212,28 +214,27 @@ internal val SessionAction.labelRes: Int
         SessionAction.DeleteArtifact -> R.string.artifacts_action_delete
     }
 
-internal val SessionAction.glyphRes: Int
+internal val SessionAction.icon: ImageVector
     get() = when (this) {
-        SessionAction.Snapshot -> R.string.control_glyph_snapshot
-        SessionAction.Artifacts -> R.string.control_glyph_artifacts
-        SessionAction.Rename -> R.string.control_glyph_rename
-        SessionAction.Compact -> R.string.control_glyph_compact
-        SessionAction.Clear -> R.string.control_glyph_clear
-        SessionAction.HelmCompact -> R.string.control_glyph_helm_compact
-        SessionAction.SwitchCli -> R.string.control_glyph_switch_cli
-        SessionAction.Clone -> R.string.control_glyph_clone
-        SessionAction.Stop -> R.string.control_glyph_stop
-        SessionAction.TerminalInput -> R.string.control_glyph_snapshot
-        SessionAction.KeepWarmOn, SessionAction.KeepWarmOff -> R.string.control_glyph_keep_warm
-        SessionAction.Freeze, SessionAction.Unfreeze -> R.string.control_glyph_freeze
-        SessionAction.Spawn -> R.string.control_glyph_spawn
-        SessionAction.Close -> R.string.control_glyph_close
-        SessionAction.Call -> R.string.control_glyph_call
-        SessionAction.CreateArtifact -> R.string.artifacts_glyph_new
-        SessionAction.ReviseArtifact -> R.string.artifacts_glyph_revise
-        SessionAction.SetArtifactIntent -> R.string.artifacts_glyph_revise
-        SessionAction.SaveArtifact -> R.string.artifacts_glyph_save
-        SessionAction.DeleteArtifact -> R.string.artifacts_glyph_delete
+        SessionAction.Snapshot -> HelmIcons.File
+        SessionAction.Artifacts -> HelmIcons.Stack
+        SessionAction.Rename -> HelmIcons.Pencil
+        SessionAction.Compact -> HelmIcons.Wrench
+        SessionAction.Clear -> HelmIcons.Eraser
+        SessionAction.HelmCompact -> HelmIcons.Collapse
+        SessionAction.SwitchCli -> HelmIcons.Shuffle
+        SessionAction.Clone -> HelmIcons.Copy
+        SessionAction.Stop -> HelmIcons.Stop
+        SessionAction.TerminalInput -> HelmIcons.Terminal
+        SessionAction.KeepWarmOn, SessionAction.KeepWarmOff -> HelmIcons.Clock
+        SessionAction.Freeze, SessionAction.Unfreeze -> HelmIcons.Snowflake
+        SessionAction.Spawn -> HelmIcons.Spark
+        SessionAction.Close -> HelmIcons.Close
+        SessionAction.Call -> HelmIcons.Phone
+        SessionAction.CreateArtifact -> HelmIcons.Plus
+        SessionAction.ReviseArtifact, SessionAction.SetArtifactIntent -> HelmIcons.Pencil
+        SessionAction.SaveArtifact -> HelmIcons.Download
+        SessionAction.DeleteArtifact -> HelmIcons.Trash
     }
 
 /** Success is stated in the past tense of the thing that happened, never "OK". */

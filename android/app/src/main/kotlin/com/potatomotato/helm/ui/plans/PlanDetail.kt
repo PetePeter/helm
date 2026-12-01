@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.plans
 
+import com.potatomotato.helm.ui.components.HelmIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -198,18 +199,18 @@ private fun PlanActionRow(status: PlanStatus, actions: PlanDetailActions, onDial
             }
         }
         GlyphButton(
-            glyph = stringResource(R.string.control_glyph_rename),
+            icon = HelmIcons.Pencil,
             description = stringResource(R.string.plan_action_edit),
             onClick = { onDialog(PlanDialog.Edit) },
         )
         GlyphButton(
-            glyph = stringResource(R.string.plan_assign_glyph),
+            icon = HelmIcons.Person,
             description = stringResource(R.string.plan_assign_title),
             onClick = { onDialog(PlanDialog.Assign) },
         )
         if (status != PlanStatus.Suggested) {
             GlyphButton(
-                glyph = stringResource(R.string.artifacts_glyph_delete),
+                icon = HelmIcons.Trash,
                 description = stringResource(R.string.plan_action_delete),
                 onClick = { onDialog(PlanDialog.Delete) },
             )

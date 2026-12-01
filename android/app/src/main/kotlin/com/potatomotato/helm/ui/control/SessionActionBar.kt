@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui.control
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -98,10 +100,11 @@ private fun SessionActionGroupDropdown(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
                         ) {
-                            Text(
-                                text = stringResource(entry.glyphRes),
-                                color = HelmColors.Dim,
-                                style = MaterialTheme.typography.bodyMedium,
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = null,
+                                tint = HelmColors.Dim,
+                                modifier = Modifier.size(MENU_ICON),
                             )
                             Text(
                                 text = stringResource(entry.labelRes),
@@ -152,3 +155,5 @@ private fun SessionActionBarPreview() {
 
 /** Forbidden rows receive the same whole-control fade as the phone sheet. */
 private const val FORBIDDEN_ACTION_ALPHA = 0.3f
+
+private val MENU_ICON = 18.dp
