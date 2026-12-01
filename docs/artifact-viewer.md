@@ -422,6 +422,11 @@ replies `helm-artifact-scroll-to` once the frame reports ready. Keyed by version
 because a new version's layout differs — it opens at the top. Memory only: a
 reading position is not worth a write to disk.
 
+Each session also remembers **which artifact and pinned version** was open
+(`useArtifactViewer`, in memory), so switching sessions and back reopens it —
+and, through the map above, at the same scroll. A remembered artifact that was
+deleted meanwhile falls back to the newest.
+
 ## Selection & copy
 
 Artifact text is fully selectable. The selection lives inside the frame, and

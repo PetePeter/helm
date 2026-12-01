@@ -28,6 +28,13 @@ const unread = ref<Set<string>>(new Set());
 /** Attachments of the currently-selected artifact (metadata only). */
 const attachments = ref<ArtifactAttachment[]>([]);
 
+/**
+ * What each session last had open, so switching away and back lands on the
+ * same artifact and version (scroll is kept per version in
+ * artifactScrollPositions). In-memory, like the artifacts themselves.
+ */
+const sessionSelections = new Map<string, { id: string; version: number | null }>();
+
 /** The session the panel is currently bound to (host-driven). */
 let activeSessionId: string | null = null;
 let subscribed = false;
@@ -105,9 +112,14 @@ function pruneUnread(liveIds: Set<string>): void {
 /** Point the panel at a session; clears selection state and reloads. */
 async function setActiveSession(sessionId: string | null): Promise<void> {
   if (sessionId === activeSessionId) return;
+  if (activeSessionId && selectedId.value) {
+    sessionSelections.set(activeSessionId, { id: selectedId.value, version: selectedVersion.value });
+  }
   activeSessionId = sessionId;
-  selectedId.value = null;
-  selectedVersion.value = null;
+  // refresh() drops a remembered artifact that has since been deleted.
+  const remembered = sessionId ? sessionSelections.get(sessionId) : undefined;
+  selectedId.value = remembered?.id ?? null;
+  selectedVersion.value = remembered?.version ?? null;
   unread.value = new Set();
   await refresh(sessionId);
 }
