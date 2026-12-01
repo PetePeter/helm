@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
@@ -62,6 +64,8 @@ internal data class SettingsMenuRow(
     val switchChecked: Boolean? = null,
     val supportingText: String? = null,
     val pttBinding: PttKeyBinding? = null,
+    /** Long-press copies this (the ip:port once the Wireless debugging port is known). */
+    val copyText: String? = null,
 )
 
 internal data class SettingsMenuModel(
@@ -86,6 +90,8 @@ internal fun settingsMenuModel(
                     switchChecked = wirelessAdb.enabled,
                     supportingText = wirelessAdb.localEndpoint(wirelessAdbPortStatus)
                         .takeIf { wirelessAdb.enabled },
+                    copyText = wirelessAdb.localEndpoint(wirelessAdbPortStatus)
+                        .takeIf { wirelessAdb.enabled && wirelessAdbPortStatus is WirelessAdbPortStatus.Resolved },
                 ),
             )
         }
@@ -137,6 +143,13 @@ internal fun SettingsMenu(actions: SettingsMenuActions) {
                     row.pttBinding != null -> stringResource(pttBindingLabelRes(row.pttBinding))
                     row.supportingText != null -> stringResource(R.string.wireless_adb_ip, row.supportingText)
                     else -> null
+                },
+                onLongClick = row.copyText?.let { text ->
+                    {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+                        Toast.makeText(context, context.getString(R.string.wireless_adb_copied, text), Toast.LENGTH_SHORT).show()
+                    }
                 },
             )
         },

@@ -230,6 +230,10 @@ describe('HelmSessionService.closeSession', () => {
     sessionManager.updateSession('s1', { retiringAt: 1 });
 
     expect(service.listSessions()).toEqual([]);
+    // The phone (the user) still sees the row, flagged so it shows the red X.
+    expect(service.listSessions(undefined, undefined, { includeRetiring: true })).toEqual([
+      expect.objectContaining({ id: 's1', retiring: true }),
+    ]);
   });
 
   it('succeeds when killing the PTY synchronously removes its session', async () => {

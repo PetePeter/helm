@@ -3,7 +3,9 @@ package com.potatomotato.helm.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +72,7 @@ import com.potatomotato.helm.ui.theme.HelmSize
  * [separatorBefore] groups unlike things in one menu, such as a list of modes
  * followed by a way out to another screen. [supportingText] adds a quiet second
  * line, and [switchChecked] renders a stateful switch at the row's trailing edge.
+ * [onLongClick] gives the row a long-press action (closes the menu first).
  */
 data class HelmDropdownItem(
     val label: String,
@@ -78,6 +81,7 @@ data class HelmDropdownItem(
     val separatorBefore: Boolean = false,
     val supportingText: String? = null,
     val switchChecked: Boolean? = null,
+    val onLongClick: (() -> Unit)? = null,
 )
 
 /**
@@ -88,6 +92,7 @@ data class HelmDropdownItem(
  * put a chip inside a bar that already has three. It receives the open state so
  * it can show it, and the opener so the whole anchor is one touch target.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HelmDropdown(
     items: List<HelmDropdownItem>,
@@ -126,7 +131,13 @@ fun HelmDropdown(
                 DropdownMenuItem(
                     text = {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().let { base ->
+                                val longClick = item.onLongClick ?: return@let base
+                                base.combinedClickable(onClick = selectItem, onLongClick = {
+                                    expanded = false
+                                    longClick()
+                                })
+                            },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
                         ) {

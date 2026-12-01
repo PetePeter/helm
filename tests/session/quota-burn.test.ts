@@ -34,7 +34,7 @@ describe('quotaBurn', () => {
     expect(burn?.outInMs).toBe(3 * HOUR);
     expect(burn?.beforeReset).toBe(true);
     expect(burn?.marginMs).toBe(2 * HOUR);
-    expect(formatQuotaBurn(burn)).toBe('10%/h · out in 3h 0m · 2h 0m before reset');
+    expect(formatQuotaBurn(burn)).toBe('runs out 2h 0m before reset');
   });
 
   it('does not flag a burn that lasts until the reset', () => {
@@ -42,14 +42,14 @@ describe('quotaBurn', () => {
     const burn = quotaBurn(history, snap(NOW, 70, 10, NOW + 1 * HOUR), 'fiveHour', NOW);
     expect(burn?.beforeReset).toBe(false);
     expect(burn?.marginMs).toBe(-2 * HOUR);
-    expect(formatQuotaBurn(burn)).toBe('10%/h · lasts 3h 0m · 2h 0m past reset');
+    expect(formatQuotaBurn(burn)).toBe('lasts 2h 0m past reset');
   });
 
   it('reports no burn when usage is flat', () => {
     const history: QuotaHistoryPoint[] = [{ at: NOW - HOUR, fiveHour: 40, weekly: 10 }];
     const burn = quotaBurn(history, snap(NOW, 40), 'fiveHour', NOW);
     expect(burn).toEqual({ perHour: 0, outInMs: null, beforeReset: false, marginMs: null });
-    expect(formatQuotaBurn(burn)).toBe('lasts to reset');
+    expect(formatQuotaBurn(burn)).toBe('lasts past reset');
   });
 
   it('ignores samples from before a window reset', () => {
@@ -73,6 +73,16 @@ describe('quotaBurn', () => {
       { at: NOW - HOUR, fiveHour: 10, weekly: 10 },
     ];
     expect(quotaBurn(history, snap(NOW, 40), 'fiveHour', NOW)?.perHour).toBeCloseTo(30);
+  });
+
+  it('reads the weekly slope over the whole history, so slow weekly use still shows', () => {
+    const history: QuotaHistoryPoint[] = [
+      { at: NOW - 4 * HOUR, fiveHour: 0, weekly: 10 },
+      { at: NOW - HOUR, fiveHour: 0, weekly: 12 },
+    ];
+    const burn = quotaBurn(history, snap(NOW, 0, 12), 'weekly', NOW);
+    expect(burn?.perHour).toBeCloseTo(0.5);
+    expect(formatQuotaBurn(burn)).toBe('lasts 4d 8h past reset');
   });
 });
 

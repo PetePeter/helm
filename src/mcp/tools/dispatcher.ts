@@ -728,9 +728,11 @@ export async function callMcpTool(
         const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
         // `since` present — even unreadable — asks for the delta shape; absent
         // keeps the plain array every existing caller expects.
+        // The phone is the user: it sees a closing row (red X); LLMs never do.
+        const options = { includeRetiring: isMobileSessionId(authContext.sessionId) };
         return args.since === undefined
-          ? service.listSessions(dirPath, projectId)
-          : service.listSessionChanges(parseSessionFeedCursor(args.epoch, args.since), dirPath, projectId);
+          ? service.listSessions(dirPath, projectId, options)
+          : service.listSessionChanges(parseSessionFeedCursor(args.epoch, args.since), dirPath, projectId, options);
       }
       case 'recycle_bin_search': {
         const limit = args.limit;

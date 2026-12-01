@@ -304,6 +304,8 @@
     <string name="settings_ptt_binding_cancel">Cancel</string>
     <string name="wireless_adb_label">Wireless debugging</string>
     <string name="wireless_adb_ip">IP: %1$s</string>
+    <string name="session_retiring_glyph">✕</string>
+    <string name="wireless_adb_copied">Copied %1$s</string>
     <string name="wireless_adb_toggle_failed">Could not change wireless debugging.</string>
 
     <string name="control_overflow_glyph">⋮</string>

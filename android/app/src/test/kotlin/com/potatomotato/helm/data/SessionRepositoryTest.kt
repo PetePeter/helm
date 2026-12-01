@@ -515,6 +515,14 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `a closing session parses as retiring`() {
+        val parsed = SessionWire.parseList(
+            listOf(JSONObject().put("id", "a").put("retiring", true), JSONObject().put("id", "b")).toJsonArray(),
+        )!!
+        assertEquals(listOf(true, false), parsed.map { it.retiring })
+    }
+
+    @Test
     fun `ComfyUI session choices parse image workflow capability and dimensions`() {
         val row = JSONObject()
             .put("id", "s1")

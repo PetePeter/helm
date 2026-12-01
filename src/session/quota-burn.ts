@@ -33,7 +33,8 @@ export const QUOTA_HISTORY_BUCKET_MS = 10 * 60_000;
 export const QUOTA_HISTORY_SPAN_MS = 5 * 60 * 60_000;
 /** The graph needs this much history to be a line rather than a dot at the edge. */
 export const QUOTA_GRAPH_MIN_SPAN_MS = 30 * 60_000;
-const RATE_LOOKBACK_MS = 60 * 60_000;
+/** Weekly % barely moves in an hour, so it reads its slope over the whole history. */
+const RATE_LOOKBACK_MS: Record<QuotaWindowKey, number> = { fiveHour: 60 * 60_000, weekly: QUOTA_HISTORY_SPAN_MS };
 const MIN_RATE_SPAN_MS = 10 * 60_000;
 const HOUR_MS = 60 * 60_000;
 
@@ -68,7 +69,7 @@ export function quotaBurn(
   while (start > 0 && points[start - 1].used <= points[start].used) start--;
   const run = points.slice(start);
 
-  const from = run.find((p) => now - p.at <= RATE_LOOKBACK_MS) ?? run[run.length - 1];
+  const from = run.find((p) => now - p.at <= RATE_LOOKBACK_MS[key]) ?? run[run.length - 1];
   const spanMs = snapshot.measuredAtEpochMs - from.at;
   if (spanMs < MIN_RATE_SPAN_MS) return null;
 

@@ -418,7 +418,10 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                             SessionAction.KeepWarmOff -> Destination.Thread.also { client.sessions.keepWarm(open.id, false) }
                             SessionAction.Freeze -> Destination.Thread.also { client.sessions.setFrozen(open.id, true) }
                             SessionAction.Unfreeze -> Destination.Thread.also { client.sessions.setFrozen(open.id, false) }
-                            SessionAction.Close -> Destination.Thread.also { client.sessions.closeSession(open.id) }
+                            SessionAction.Close -> Destination.Thread.also {
+                                client.sessions.closeSession(open.id)
+                                home.leaveClosedSession()
+                            }
                             // Rename carries a name to its callback; artifact actions have visible
                             // rows on the artifacts tab and the screens beneath it.
                             SessionAction.Rename -> Destination.Thread

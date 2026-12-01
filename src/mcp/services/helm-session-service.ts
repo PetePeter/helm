@@ -116,12 +116,13 @@ export class HelmSessionService {
     return this.runtimeGroupManager;
   }
 
-  listSessions(dirPath?: string, projectId?: string): SessionSummary[] {
+  /** `includeRetiring` is for the user's own surfaces (the phone), which show a closing row with the red X. */
+  listSessions(dirPath?: string, projectId?: string, { includeRetiring = false } = {}): SessionSummary[] {
     return this.sessionManager
       .getAllSessions()
       .filter((session) => {
-        // Closing (saving its memories): gone for the phone and other LLMs; only the desktop row shows the X.
-        if (session.retiringAt !== undefined) return false;
+        // Closing (saving its memories): gone for other LLMs, which must not address it.
+        if (session.retiringAt !== undefined && !includeRetiring) return false;
         if (!dirPath && !projectId) return true;
         if (projectId) return session.projectId === projectId;
         if (!dirPath) return false;
@@ -527,6 +528,7 @@ export class HelmSessionService {
       ...(session.locked ? { locked: true } : {}),
       ...(session.frozen ? { frozen: true } : {}),
       ...(session.keepWarm ? { keepWarm: true } : {}),
+      ...(session.retiringAt !== undefined ? { retiring: true } : {}),
       ...(this.scheduledSessionLookup?.(session.id) ? { scheduled: true } : {}),
       ...(session.lastPromptAt != null ? { lastPromptAtEpochMs: session.lastPromptAt } : {}),
       cacheWarnMinutes: warnAfterMs(cliEntry) / 60_000,

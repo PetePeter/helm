@@ -181,6 +181,8 @@ export interface SessionSummary {
   locked?: boolean;
   /** Keep-warm is on (absent when off). */
   keepWarm?: boolean;
+  /** Closing (saving memories before it exits); only the user's own surfaces see such rows. */
+  retiring?: boolean;
   /** A pending direct scheduled task targets this session (absent when none). */
   scheduled?: boolean;
   /** The session's mission TL;DR, who set it, and when (epoch ms). */
@@ -1567,8 +1569,8 @@ export class HelmControlService extends EventEmitter {
   // Session lifecycle
   // ---------------------------------------------------------------------------
 
-  listSessions(dirPath?: string, projectId?: string) {
-    return this.nameRemoteMachines(this.sessionService.listSessions(dirPath, projectId));
+  listSessions(dirPath?: string, projectId?: string, options?: { includeRetiring?: boolean }) {
+    return this.nameRemoteMachines(this.sessionService.listSessions(dirPath, projectId, options));
   }
 
   /**
@@ -1577,10 +1579,15 @@ export class HelmControlService extends EventEmitter {
    * the whole list and `full: true`, which tells the caller to replace rather
    * than merge. See SessionChangeFeed.
    */
-  listSessionChanges(cursor: SessionFeedCursor | null, dirPath?: string, projectId?: string): SessionListChanges {
+  listSessionChanges(
+    cursor: SessionFeedCursor | null,
+    dirPath?: string,
+    projectId?: string,
+    options?: { includeRetiring?: boolean },
+  ): SessionListChanges {
     const feed = this.sessionChangeFeed;
     const delta = feed.since(cursor);
-    const sessions = this.listSessions(dirPath, projectId);
+    const sessions = this.listSessions(dirPath, projectId, options);
     if (delta.full) return { epoch: feed.epoch, seq: feed.seq, full: true, sessions, removed: [] };
     const changed = new Set(delta.changed);
     return {

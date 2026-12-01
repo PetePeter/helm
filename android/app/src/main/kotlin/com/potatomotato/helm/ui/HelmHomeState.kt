@@ -192,6 +192,13 @@ internal class HelmHomeState {
         selectedSessionId = null
     }
 
+    /** After a close is sent: back to the session list, where the closing row shows its red X. */
+    fun leaveClosedSession() {
+        selectedSessionId = null
+        destination = Destination.Thread
+        selectHomeTab(HomeTab.Sessions)
+    }
+
     fun openNewSessionForm() {
         selectedSessionId = null
         destination = Destination.Spawn

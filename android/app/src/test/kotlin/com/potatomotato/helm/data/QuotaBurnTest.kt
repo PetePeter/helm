@@ -34,7 +34,7 @@ class QuotaBurnTest {
         assertEquals(3 * hour, burn.outInMs)
         assertTrue(burn.beforeReset)
         assertEquals(2 * hour, burn.marginMs)
-        assertEquals("10%/h · out in 3h 0m · 2h 0m before reset", QuotaBurns.label(burn))
+        assertEquals("runs out 2h 0m before reset", QuotaBurns.label(burn))
     }
 
     @Test
@@ -42,14 +42,22 @@ class QuotaBurnTest {
         val burn = fiveHour(usage(70f, listOf(QuotaHistoryPoint(now - hour, 60f, 10f)), fiveReset = now + hour))!!
         assertFalse(burn.beforeReset)
         assertEquals(-2 * hour, burn.marginMs)
-        assertEquals("10%/h · lasts 3h 0m · 2h 0m past reset", QuotaBurns.label(burn))
+        assertEquals("lasts 2h 0m past reset", QuotaBurns.label(burn))
     }
 
     @Test
     fun `flat usage has no burn`() {
         val burn = fiveHour(usage(40f, listOf(QuotaHistoryPoint(now - hour, 40f, 10f))))
         assertEquals(QuotaBurn(0f, null, false, null), burn)
-        assertEquals("lasts to reset", QuotaBurns.label(burn))
+        assertEquals("lasts past reset", QuotaBurns.label(burn))
+    }
+
+    @Test
+    fun `weekly slope spans the whole history so slow weekly use still shows`() {
+        val history = listOf(QuotaHistoryPoint(now - 4 * hour, 0f, 10f), QuotaHistoryPoint(now - hour, 0f, 12f))
+        val burn = QuotaBurns.burn(usage(0f, history).copy(weekly = SessionQuotaWindow(12f, now + 72 * hour)), QuotaWindowKey.Weekly, now)!!
+        assertEquals(0.5f, burn.perHour, 0.01f)
+        assertEquals("lasts 4d 8h past reset", QuotaBurns.label(burn))
     }
 
     @Test

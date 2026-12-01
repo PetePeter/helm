@@ -24,6 +24,17 @@ class HelmHomeStateTest {
     }
 
     @Test
+    fun `closing a session returns to the session list`() {
+        val state = populatedState()
+
+        state.leaveClosedSession()
+
+        assertNull(state.selectedSessionId)
+        assertEquals(Destination.Thread, state.destination)
+        assertEquals(HomeTab.Sessions, state.homeTab)
+    }
+
+    @Test
     fun `long press selects row and opens its sheet`() {
         val state = populatedState()
         val before = state.snapshot()

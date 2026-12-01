@@ -42,6 +42,7 @@ class SettingsMenuModelTest {
         assertEquals(PttKeyBinding.AltSpace, rows[1].pttBinding)
         assertEquals(true, rows[2].switchChecked)
         assertEquals("192.0.2.7:5037", rows[2].supportingText)
+        assertEquals("192.0.2.7:5037", rows[2].copyText)
     }
 
     @Test
@@ -104,6 +105,7 @@ class SettingsMenuModelTest {
         ).rows.first { it.action == SettingsMenuAction.WirelessAdb }
 
         assertEquals("192.0.2.7", wirelessAdb.supportingText)
+        assertEquals(null, wirelessAdb.copyText)
     }
 
     @Test

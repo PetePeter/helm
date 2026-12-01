@@ -41,13 +41,10 @@ export function formatQuotaResetIn(resetsAtEpochMs: number, now = Date.now()): s
   return `resets in ${formatSpan(resetsAtEpochMs - now)}`;
 }
 
-/** "12%/h · out in 2h 10m · 50m before reset" / "4%/h · lasts 9h 0m · 6h 0m past reset" / "lasts to reset". */
+/** "runs out 50m before reset" / "lasts 6h 0m past reset" / "lasts past reset" (flat). */
 export function formatQuotaBurn(burn: QuotaBurn | null): string | undefined {
   if (!burn) return undefined;
-  if (burn.outInMs == null || burn.marginMs == null) return 'lasts to reset';
-  const rate = `${Math.round(burn.perHour)}%/h`;
+  if (burn.marginMs == null) return 'lasts past reset';
   const gap = formatSpan(Math.abs(burn.marginMs));
-  return burn.beforeReset
-    ? `${rate} · out in ${formatSpan(burn.outInMs)} · ${gap} before reset`
-    : `${rate} · lasts ${formatSpan(burn.outInMs)} · ${gap} past reset`;
+  return burn.beforeReset ? `runs out ${gap} before reset` : `lasts ${gap} past reset`;
 }

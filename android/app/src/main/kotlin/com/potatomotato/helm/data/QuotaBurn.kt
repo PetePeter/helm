@@ -25,7 +25,8 @@ object QuotaBurns {
     const val HISTORY_SPAN_MS = 5 * 60 * 60_000L
     /** The graph needs this much history to be a line rather than a dot at the edge. */
     const val GRAPH_MIN_SPAN_MS = 30 * 60_000L
-    private const val RATE_LOOKBACK_MS = 60 * 60_000L
+    /** Weekly % barely moves in an hour, so it reads its slope over the whole history. */
+    private fun rateLookbackMs(key: QuotaWindowKey) = if (key == QuotaWindowKey.FiveHour) 60 * 60_000L else HISTORY_SPAN_MS
     private const val MIN_RATE_SPAN_MS = 10 * 60_000L
     private const val HOUR_MS = 60 * 60_000.0
 
@@ -43,7 +44,7 @@ object QuotaBurns {
         while (start > 0 && points[start - 1].second <= points[start].second) start--
         val run = points.subList(start, points.size)
 
-        val from = run.firstOrNull { now - it.first <= RATE_LOOKBACK_MS } ?: run.last()
+        val from = run.firstOrNull { now - it.first <= rateLookbackMs(key) } ?: run.last()
         val spanMs = usage.measuredAtEpochMs - from.first
         if (spanMs < MIN_RATE_SPAN_MS) return null
 
@@ -54,15 +55,12 @@ object QuotaBurns {
         return QuotaBurn(perHour, outInMs, marginMs > 0, marginMs)
     }
 
-    /** Mirrors formatQuotaBurn: runway vs the reset, or "lasts to reset" when flat. */
+    /** Mirrors formatQuotaBurn: "runs out X before reset" / "lasts X past reset" / "lasts past reset" (flat). */
     fun label(burn: QuotaBurn?): String? {
         burn ?: return null
-        val outInMs = burn.outInMs ?: return "lasts to reset"
-        val marginMs = burn.marginMs ?: return "lasts to reset"
-        val rate = "${Math.round(burn.perHour)}%/h"
+        val marginMs = burn.marginMs ?: return "lasts past reset"
         val gap = formatSpan(Math.abs(marginMs))
-        return if (burn.beforeReset) "$rate · out in ${formatSpan(outInMs)} · $gap before reset"
-        else "$rate · lasts ${formatSpan(outInMs)} · $gap past reset"
+        return if (burn.beforeReset) "runs out $gap before reset" else "lasts $gap past reset"
     }
 
     private fun SessionQuotaUsage.window(key: QuotaWindowKey) = if (key == QuotaWindowKey.FiveHour) fiveHour else weekly
