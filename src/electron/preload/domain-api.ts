@@ -685,9 +685,12 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   projectAddDir: (id: string, dirPath: string) =>
     ipcRenderer.invoke('project:addDir', id, dirPath),
 
-  /** No-op: retained for API compatibility; projects are single-path records. */
   projectRemoveDir: (id: string, dirPath: string) =>
     ipcRenderer.invoke('project:removeDir', id, dirPath),
+
+  /** Removes every alternate folder of the project that no longer exists on disk. */
+  projectPruneMissingDirs: (id: string) =>
+    ipcRenderer.invoke('project:pruneMissingDirs', id),
 
   /** No-op: retained for API compatibility; projects are single-path records. */
   projectSetMainDir: (id: string, dirPath: string) =>

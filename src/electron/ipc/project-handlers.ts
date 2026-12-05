@@ -137,6 +137,18 @@ export function setupProjectHandlers(
     }
   });
 
+  ipcMain.handle('project:pruneMissingDirs', (_event, id: string) => {
+    try {
+      const removed = projectStore.pruneMissingDirectories(id);
+      if (removed.length) projectStore.save();
+      logger.info(`[IPC] Pruned ${removed.length} missing directories from project ${id}`);
+      return { success: true, removed };
+    } catch (error) {
+      logger.error(`[IPC] Failed to prune directories of project ${id}: ${error}`);
+      return { success: false, error: String(error) };
+    }
+  });
+
   ipcMain.handle('project:setMainDir', (_event, id: string, dirPath: string) => {
     try {
       validateProjectDirectory(dirPath);

@@ -165,6 +165,15 @@ async function onRemoveDir(projectId: string, dirPath: string): Promise<void> {
   await refresh();
 }
 
+async function onPruneMissingDirs(projectId: string): Promise<void> {
+  try {
+    errorMessage.value = '';
+    const result = await projectsClient.projectPruneMissingDirs(projectId);
+    if (result?.success === false) errorMessage.value = result.error || 'Prune failed';
+  } catch (error) { errorMessage.value = String(error); }
+  await refresh();
+}
+
 async function onSetMainDir(projectId: string, dirPath: string): Promise<void> {
   try {
     errorMessage.value = '';
@@ -272,6 +281,12 @@ async function onSetMainDir(projectId: string, dirPath: string): Promise<void> {
             class="focusable settings-project-add-dir"
             @click="onAddDir(project.id)"
           >+ Add Directory</AppButton>
+          <AppButton variant="secondary" size="sm"
+            v-if="project.alternatePaths.length"
+            class="focusable settings-project-add-dir"
+            title="Remove every alternate directory that no longer exists on disk"
+            @click="onPruneMissingDirs(project.id)"
+          >Prune Missing</AppButton>
         </div>
       </div>
 

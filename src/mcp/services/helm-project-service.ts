@@ -107,9 +107,8 @@ export class HelmProjectService {
 
   /** Drops every alternate path that no longer exists on disk. */
   pruneMissingProjectDirs(projectId: string): { removed: string[] } {
-    const record = this.requireProject(projectId);
-    const removed = (record.alternatePaths ?? []).filter(p => !isExistingDirectory(p));
-    for (const dir of removed) this.projectStore.removeDirectory(projectId, dir);
+    this.requireProject(projectId);
+    const removed = this.projectStore.pruneMissingDirectories(projectId);
     if (removed.length) this.projectStore.save();
     return { removed };
   }

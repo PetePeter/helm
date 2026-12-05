@@ -155,6 +155,7 @@ export const PRELOAD_API_DOMAINS = {
     'projectDelete',
     'projectAddDir',
     'projectRemoveDir',
+    'projectPruneMissingDirs',
     'projectSetMainDir',
   ],
   userTasks: [

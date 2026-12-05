@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { loadProjectRecords, saveProjectRecords } from './persistence.js';
 import { dirDisplayNameFromPath, normalizeProjectPath } from './project-identity.js';
 import type { ProjectRecord } from '../types/project.js';
+import { isExistingDirectory } from './validation.js';
 
 export class ProjectStore {
   private records: ProjectRecord[];
@@ -135,6 +136,19 @@ export class ProjectStore {
       this.dirty = true;
       this.notifyChanged();
     }
+  }
+
+  /** Drops every alternate path missing on disk; returns the removed paths. */
+  pruneMissingDirectories(projectId: string): string[] {
+    const record = this.requireRecord(projectId);
+    const removed = (record.alternatePaths ?? []).filter((p) => !isExistingDirectory(p));
+    if (removed.length) {
+      record.alternatePaths = record.alternatePaths!.filter((p) => !removed.includes(p));
+      record.updatedAt = Date.now();
+      this.dirty = true;
+      this.notifyChanged();
+    }
+    return removed;
   }
 
   /** Promotes an alternate path to canonical; the old canonical becomes an alternate. */

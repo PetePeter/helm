@@ -34,3 +34,32 @@ describe('project:removeDir', () => {
     expect(projectStore.save).toHaveBeenCalledOnce();
   });
 });
+
+describe('project:pruneMissingDirs', () => {
+  it('removes only missing alternate folders and persists them away', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { ProjectStore } = await import('../src/session/project-store.js');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'helm-prune-ipc-'));
+    try {
+      const file = path.join(tmp, 'projects.json');
+      const [main, alive, dead] = ['main', 'alive', 'dead'].map(n => path.join(tmp, n));
+      for (const d of [main, alive]) fs.mkdirSync(d);
+      const store = new ProjectStore(file);
+      const id = store.resolveForPath(main).id;
+      store.addDirectory(id, alive);
+      store.addDirectory(id, dead);
+      handlers.clear();
+      setupProjectHandlers(store);
+
+      const result = handlers.get('project:pruneMissingDirs')!({}, id);
+
+      expect(result.success).toBe(true);
+      expect(result.removed).toHaveLength(1);
+      expect(new ProjectStore(file).getById(id)?.alternatePaths).toHaveLength(1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
