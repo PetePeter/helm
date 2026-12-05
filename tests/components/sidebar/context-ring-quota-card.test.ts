@@ -51,9 +51,9 @@ describe('ContextRing hover card quota rows', () => {
     const usage = { ...quota(70, 6), history: [{ at: now - 60 * MIN, fiveHour: 60, weekly: 6 }] };
     const wrapper = await hoverCard(usage);
     const rows = document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
-    expect(rows[0].textContent).toContain('10%/h · out in 3h 0m');
+    expect(rows[0].textContent).toContain('runs out 12m before reset');
     expect(rows[0].querySelector('.usage-row__burn--hot')).not.toBeNull();
-    expect(rows[1].textContent).toContain('lasts to reset');
+    expect(rows[1].textContent).toContain('lasts past reset');
     expect(document.querySelectorAll('.usage-chart polyline')).toHaveLength(3);
     wrapper.unmount();
   });

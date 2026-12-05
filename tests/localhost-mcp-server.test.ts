@@ -1388,7 +1388,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       },
     });
 
-    expect((service.listSessions as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('X:\\coding\\gamepad-cli-hub', undefined);
+    expect((service.listSessions as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('X:\\coding\\gamepad-cli-hub', undefined, { includeRetiring: false });
   });
 
   it('passes an optional projectId filter into session_list', async () => {
@@ -1408,7 +1408,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       },
     });
 
-    expect((service.listSessions as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(undefined, 'proj-123');
+    expect((service.listSessions as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(undefined, 'proj-123', { includeRetiring: false });
   });
 
   it('calls listDirectories for directory_list', async () => {
