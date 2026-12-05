@@ -772,7 +772,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'project_dir_list',
     title: 'List Project Directories',
-    description: 'List all directories (canonical and alternate) for a project by its ID.',
+    description: 'List all directories for a project by its ID: canonical first, then alternates. Each entry is { path, canonical, exists }; exists=false marks a folder missing on disk (remove it with project_dir_remove or project_dir_prune_missing).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -799,7 +799,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'project_dir_remove',
     title: 'Remove Project Directory',
-    description: 'Remove an alternate directory path from a project. Cannot remove the canonical path. Changes are persisted immediately.',
+    description: 'Remove an alternate directory path from a project. The path must be listed for the project but need not exist on disk. Cannot remove the canonical path. Changes are persisted immediately.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -807,6 +807,19 @@ export const MCP_TOOLS: McpTool[] = [
         dirPath: { type: 'string' },
       },
       required: ['projectId', 'dirPath'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'project_dir_prune_missing',
+    title: 'Prune Missing Project Directories',
+    description: 'Remove every alternate directory of a project that no longer exists on disk. Returns { removed: string[] }. The canonical path is never touched. Changes are persisted immediately.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+      },
+      required: ['projectId'],
       additionalProperties: false,
     },
   },

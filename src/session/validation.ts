@@ -20,3 +20,12 @@ export function validateProjectPath(dirPath: string): void {
     throw new Error('Directory path must not be empty');
   }
 }
+
+/** True when the path exists and is a directory; never throws. */
+export function isExistingDirectory(dirPath: string): boolean {
+  try {
+    return statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}

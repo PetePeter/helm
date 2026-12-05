@@ -118,3 +118,54 @@ describe('HelmProjectService project rename/delete', () => {
     expect(projects.find(project => project.id === hidden.id)).toMatchObject({ hiddenFromPicker: true });
   });
 });
+
+describe('HelmProjectService project directories with missing folders', () => {
+  let tmpDir: string;
+  let projectsFile: string;
+  let canonical: string;
+  let alive: string;
+  let dead: string;
+  let service: HelmProjectService;
+  let projectId: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helm-project-dirs-'));
+    projectsFile = path.join(tmpDir, 'projects.json');
+    canonical = path.join(tmpDir, 'main');
+    alive = path.join(tmpDir, 'alive');
+    dead = path.join(tmpDir, 'dead');
+    for (const d of [canonical, alive, dead]) fs.mkdirSync(d);
+    service = new HelmProjectService(new ProjectStore(projectsFile));
+    projectId = service.createProject(canonical).id;
+    service.addProjectDir(projectId, alive);
+    service.addProjectDir(projectId, dead);
+    fs.rmSync(dead, { recursive: true }); // worktree deleted after registration
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('lists alternate paths and flags the missing ones', () => {
+    const dirs = service.listProjectDirs(projectId);
+    expect(dirs.map(d => [d.canonical, d.exists])).toEqual([[true, true], [false, true], [false, false]]);
+  });
+
+  it('removes a listed alternate path that no longer exists on disk', () => {
+    service.removeProjectDir(projectId, dead);
+    const reloaded = new HelmProjectService(new ProjectStore(projectsFile));
+    expect(reloaded.listProjectDirs(projectId)).toHaveLength(2);
+  });
+
+  it('refuses a path not listed for the project, and the canonical path', () => {
+    expect(() => service.removeProjectDir(projectId, path.join(tmpDir, 'never'))).toThrow('not listed');
+    expect(() => service.removeProjectDir(projectId, canonical)).toThrow('canonical');
+  });
+
+  it('prunes only missing alternate paths and persists', () => {
+    expect(service.pruneMissingProjectDirs(projectId).removed).toHaveLength(1);
+    const reloaded = new HelmProjectService(new ProjectStore(projectsFile));
+    expect(reloaded.listProjectDirs(projectId).every(d => d.exists)).toBe(true);
+    expect(reloaded.listProjectDirs(projectId)).toHaveLength(2);
+  });
+});

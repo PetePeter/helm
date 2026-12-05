@@ -1,4 +1,5 @@
-import { validateProjectDirectory } from '../../session/validation.js';
+import { isExistingDirectory, validateProjectDirectory, validateProjectPath } from '../../session/validation.js';
+import { normalizeProjectPath } from '../../session/project-identity.js';
 import type { ProjectStore } from '../../session/project-store.js';
 import type { MemoryManager } from '../../session/memory-manager.js';
 
@@ -72,10 +73,14 @@ export class HelmProjectService {
     }));
   }
 
-  listProjectDirs(projectId: string) {
-    const record = this.projectStore.getById(projectId);
-    if (!record) throw new Error(`Project not found: ${projectId}`);
-    return [record.canonicalPath];
+  /** Every registered folder, canonical first; `exists` flags dead paths so they can be pruned. */
+  listProjectDirs(projectId: string): Array<{ path: string; canonical: boolean; exists: boolean }> {
+    const record = this.requireProject(projectId);
+    return [record.canonicalPath, ...(record.alternatePaths ?? [])].map((dir, i) => ({
+      path: dir,
+      canonical: i === 0,
+      exists: isExistingDirectory(dir),
+    }));
   }
 
   addProjectDir(projectId: string, dirPath: string): { ok: true } {
@@ -85,10 +90,33 @@ export class HelmProjectService {
     return { ok: true };
   }
 
+  /** Membership, not disk existence, gates removal — a dead folder must stay removable. */
   removeProjectDir(projectId: string, dirPath: string): { ok: true } {
-    validateProjectDirectory(dirPath);
-    this.projectStore.removeDirectory(projectId, dirPath);
+    validateProjectPath(dirPath);
+    const record = this.requireProject(projectId);
+    const normalized = normalizeProjectPath(dirPath);
+    if (normalizeProjectPath(record.canonicalPath) === normalized) {
+      throw new Error(`Cannot remove the canonical path of project ${projectId}: ${dirPath}`);
+    }
+    const listed = record.alternatePaths?.find(p => normalizeProjectPath(p) === normalized);
+    if (!listed) throw new Error(`Path is not listed for project ${projectId}: ${dirPath}`);
+    this.projectStore.removeDirectory(projectId, listed);
     this.projectStore.save();
     return { ok: true };
+  }
+
+  /** Drops every alternate path that no longer exists on disk. */
+  pruneMissingProjectDirs(projectId: string): { removed: string[] } {
+    const record = this.requireProject(projectId);
+    const removed = (record.alternatePaths ?? []).filter(p => !isExistingDirectory(p));
+    for (const dir of removed) this.projectStore.removeDirectory(projectId, dir);
+    if (removed.length) this.projectStore.save();
+    return { removed };
+  }
+
+  private requireProject(projectId: string) {
+    const record = this.projectStore.getById(projectId);
+    if (!record) throw new Error(`Project not found: ${projectId}`);
+    return record;
   }
 }

@@ -1565,6 +1565,10 @@ export class HelmControlService extends EventEmitter {
     return this.requireProjectService().removeProjectDir(projectId, dirPath);
   }
 
+  pruneMissingProjectDirs(projectId: string) {
+    return this.requireProjectService().pruneMissingProjectDirs(projectId);
+  }
+
   // ---------------------------------------------------------------------------
   // Session lifecycle
   // ---------------------------------------------------------------------------

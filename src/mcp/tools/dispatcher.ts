@@ -677,6 +677,8 @@ export async function callMcpTool(
           asString(args.projectId, 'projectId is required'),
           asString(args.dirPath, 'dirPath is required'),
         );
+      case 'project_dir_prune_missing':
+        return service.pruneMissingProjectDirs(asString(args.projectId, 'projectId is required'));
       case 'session_create': {
         // The operator delegates in one call: the work rides initialPrompt and
         // becomes a tracked task. Both are checked before anything spawns.
