@@ -112,6 +112,7 @@ export type CliTypeOptions = {
   largeTextAsTempFile?: boolean;
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
+  disabledHookInjections?: string[];
   cacheWarnMinutes?: number;
   /** ETA overrun watchdog threshold in percent; 0 clears it (off). */
   overrunStopPercent?: number;

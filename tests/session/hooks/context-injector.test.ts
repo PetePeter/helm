@@ -1031,3 +1031,72 @@ describe('manifesto upkeep ([HELM_MANIFESTO])', () => {
     expect(context).toContain('remember the vectors');
   });
 });
+
+describe('per-CLI disabled hook injections', () => {
+  const disabledFor = (cliType: string, ids: string[]) =>
+    (s: SessionInfo) => (s.cliType === cliType ? ids : []);
+
+  it('drops the TODO reminder for that CLI but keeps the ETA reminder', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [],
+      getDisabledHookInjections: disabledFor('claude-code', ['todosPrompt']),
+    });
+    const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'p' })))!.body);
+    expect(context).not.toContain('[HELM_TODOS]');
+    expect(context).toContain('[HELM_ETA]');
+  });
+
+  it('leaves other CLIs untouched', async () => {
+    const { injector } = makeInjector(
+      { getTodos: () => [], getDisabledHookInjections: disabledFor('codex', ['todosPrompt']) },
+    );
+    const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'p' })))!.body);
+    expect(context).toContain('[HELM_TODOS]');
+  });
+
+  it('stays silent when every prompt injection that would fire is disabled', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [],
+      getDisabledHookInjections: () => ['todosPrompt', 'etaPrompt'],
+    });
+    expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'p' }))).toBeNull();
+  });
+
+  it('lets a Stop pass when its only nudge (ETA) is disabled', async () => {
+    const { injector } = makeInjector(
+      { getDisabledHookInjections: () => ['stopEtaNudge'] },
+      { eta: { at: 2, setAt: 1 } },
+    );
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+  });
+
+  it('never asks the loop driver when its Stop block is disabled', async () => {
+    const stopBlock = vi.fn(() => 'Continue the plan chain');
+    const { injector } = makeInjector({
+      loop: { stopBlock },
+      getDisabledHookInjections: () => ['loopStopBlock'],
+    });
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+    expect(stopBlock).not.toHaveBeenCalled();
+  });
+
+  it('ignores unknown ids', async () => {
+    const { injector } = makeInjector({ getTodos: () => [], getDisabledHookInjections: () => ['bogus'] });
+    const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'p' })))!.body);
+    expect(context).toContain('[HELM_TODOS]');
+  });
+});
+
+describe('per-CLI disabled handover', () => {
+  it('keeps a disabled handover pending instead of marking it delivered', async () => {
+    const onHandoverInjected = vi.fn();
+    const { injector } = makeInjector({
+      getHandover: () => 'pick up from step 3',
+      onHandoverInjected,
+      getDisabledHookInjections: () => ['handover'],
+    });
+    const response = await injector.respond(hookEvent());
+    expect(contextOf(response?.body)).not.toContain('pick up from step 3');
+    expect(onHandoverInjected).not.toHaveBeenCalled();
+  });
+});

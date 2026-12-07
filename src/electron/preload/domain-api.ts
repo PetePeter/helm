@@ -784,6 +784,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       largeTextAsTempFile?: boolean;
       messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
+      disabledHookInjections?: string[];
       cacheWarnMinutes?: number;
       overrunStopPercent?: number;
       cacheExpireMinutes?: number;
@@ -809,6 +810,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       largeTextAsTempFile?: boolean;
       messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
+      disabledHookInjections?: string[];
       cacheWarnMinutes?: number;
       overrunStopPercent?: number;
       cacheExpireMinutes?: number;

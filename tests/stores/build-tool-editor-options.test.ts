@@ -123,6 +123,7 @@ describe('buildToolEditorOptions', () => {
       // options builder always states it so a CLI type cannot inherit silence.
       messReminders: true,
       saveMemoriesOnClose: true,
+      disabledHookInjections: [],
       overrunStopPercent: 0,
       mouseTracking: true,
       noPromptCache: false,

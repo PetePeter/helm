@@ -142,6 +142,7 @@ import { homedir } from 'node:os';
 import { HookReceiver } from '../../session/hooks/hook-receiver.js';
 import { ensureOperatorHome } from '../../session/operator-home.js';
 import { ContextInjector, RING_ME_PREFIX } from '../../session/hooks/context-injector.js';
+import { withDisabledHookInjections } from '../../session/hooks/hook-injections.js';
 import { getRingMemoryRequests } from '../../session/memory-idea-policy.js';
 import { resolveContextLimits } from '../../session/context-limits.js';
 import { openTaskLines } from '../../session/operator-tasks.js';
@@ -392,7 +393,10 @@ export function registerIPCHandlers(
       return appendSessionTodoContext(
         formatManifestoContext(owner.artifactManager.getManifestosForSession(sessionId)),
         owner.todoManager.list(sessionId),
-        owner.configLoader.getHookInjectionOverrides(),
+        withDisabledHookInjections(
+          owner.configLoader.getHookInjectionOverrides(),
+          owner.configLoader.getCliTypeEntry(owner.sessionManager.getSession(sessionId)?.cliType ?? '')?.disabledHookInjections,
+        ),
       );
     },
     // Wishes land as reviews on one all-projects skill, where skill feedback is already read.
@@ -806,6 +810,8 @@ export function registerIPCHandlers(
       return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow);
     },
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
+    getDisabledHookInjections: (session) =>
+      registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],
     loop: session => loopDrivers.get(session.userProfileId ?? '1'),
   });
   hookReceiver.setResponder(async event => {

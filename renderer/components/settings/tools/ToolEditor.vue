@@ -13,6 +13,7 @@ import PromptTextarea from '../../common/PromptTextarea.vue';
 import PillTabs from '../primitives/PillTabs.vue';
 import ToggleRow from '../primitives/ToggleRow.vue';
 import TemplateFieldInput from './TemplateFieldInput.vue';
+import { HOOK_INJECTION_DEFINITIONS } from '../../../../src/session/hooks/hook-injections.js';
 import { useAutosave } from '../../../composables/useAutosave.js';
 import { toolsClient } from '../../../ipc/clients.js';
 import type { ToolEditorApiConfig, ToolEditorComfyUiConfig } from '../../../stores/modal-bridge.js';
@@ -63,6 +64,7 @@ export interface ToolEditorData {
   largeTextAsTempFile: boolean;
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
+  disabledHookInjections?: string[];
   cacheWarnMinutes?: number;
   overrunStopPercent?: number;
   cacheExpireMinutes?: number;
@@ -90,6 +92,7 @@ export interface ToolEditorValues {
   largeTextAsTempFile: boolean;
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
+  disabledHookInjections?: string[];
   cacheWarnMinutes?: number;
   overrunStopPercent?: number;
   cacheExpireMinutes?: number;
@@ -134,6 +137,14 @@ const largeTextAsTempFile = ref(false);
 const DEFAULT_OVERRUN_PERCENT = 50;
 const messReminders = ref(true);
 const saveMemoriesOnClose = ref(true);
+const disabledHookInjections = ref<string[]>([]);
+/** closeSaveMemories is a PTY prompt with its own toggle above, not a hook injection. */
+const HOOK_INJECTION_ROWS = HOOK_INJECTION_DEFINITIONS.filter(item => item.id !== 'closeSaveMemories');
+function setHookInjection(id: string, on: boolean): void {
+  disabledHookInjections.value = on
+    ? disabledHookInjections.value.filter(item => item !== id)
+    : [...disabledHookInjections.value, id];
+}
 const overrunWatchdog = ref(false);
 const overrunPercent = ref(DEFAULT_OVERRUN_PERCENT);
 const cacheWarnMinutes = ref(DEFAULT_CACHE_WARN_MINUTES);
@@ -319,6 +330,7 @@ function initForm(): void {
   largeTextAsTempFile.value = Boolean(d.largeTextAsTempFile);
   messReminders.value = d.messReminders !== false;
   saveMemoriesOnClose.value = d.saveMemoriesOnClose !== false;
+  disabledHookInjections.value = [...(d.disabledHookInjections ?? [])];
   overrunWatchdog.value = (d.overrunStopPercent ?? 0) > 0;
   overrunPercent.value = d.overrunStopPercent || DEFAULT_OVERRUN_PERCENT;
   cacheWarnMinutes.value = d.cacheWarnMinutes || DEFAULT_CACHE_WARN_MINUTES;
@@ -420,6 +432,7 @@ function collectValues(): ToolEditorValues {
     largeTextAsTempFile: largeTextAsTempFile.value,
     ...(messReminders.value !== true ? { messReminders: messReminders.value } : {}),
     saveMemoriesOnClose: saveMemoriesOnClose.value,
+    disabledHookInjections: [...disabledHookInjections.value],
     overrunStopPercent: overrunWatchdog.value && overrunPercent.value > 0 ? overrunPercent.value : 0,
     cacheWarnMinutes: cacheWarnMinutes.value,
     cacheExpireMinutes: cacheExpireMinutes.value,
@@ -686,6 +699,29 @@ onMounted(async () => {
         <ToggleRow v-model="saveMemoriesOnClose" label="Save memories on close">
           <template #hint>When enabled (default), closing a session of this type first asks its LLM to save key memories, then it closes itself (or after 5 minutes). Close it again to close at once.</template>
         </ToggleRow>
+        <div v-if="toolKind !== 'comfyui'" class="te-field">
+          <label>Hook injections</label>
+          <p class="te-section__hint">Text Helm adds to this CLI's context through its hooks. Untick to stop sending it to sessions of this type. Wording is edited in Settings → CLI Integrations.</p>
+          <table class="te-hook-table">
+            <thead><tr><th>Group</th><th>Injection</th><th>What it does</th><th>On</th></tr></thead>
+            <tbody>
+              <tr v-for="item in HOOK_INJECTION_ROWS" :key="item.id">
+                <td>{{ item.group }}</td>
+                <td>{{ item.label }}</td>
+                <td class="te-hook-table__desc">{{ item.description }}</td>
+                <td>
+                  <input
+                    type="checkbox"
+                    class="focusable"
+                    :aria-label="item.label"
+                    :checked="!disabledHookInjections.includes(item.id)"
+                    @change="setHookInjection(item.id, ($event.target as HTMLInputElement).checked)"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <ToggleRow v-model="overrunWatchdog" label="Stop on ETA overrun">
           <template #hint>Breaks death spirals. Once a session runs this much past its own finish estimate, Helm sends the stop action (Helm actions) and asks whether it is stuck: if so, it asks its orchestrator, else the session that created it, else you. Once per estimate.</template>
         </ToggleRow>
@@ -768,6 +804,11 @@ onMounted(async () => {
 .te-env-value-row { display: flex; align-items: center; gap: var(--spacing-sm); }
 .te-env-value-row .te-input { flex: 1; }
 .te-section { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-primary); padding: var(--spacing-md); margin: 0; display: flex; flex-direction: column; gap: var(--spacing-sm); }
+.te-hook-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+.te-hook-table th, .te-hook-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.te-hook-table th { color: var(--text-dim); font-weight: 600; }
+.te-hook-table__desc { color: var(--text-dim); }
+.te-hook-table tbody tr:hover, .te-hook-table tbody tr:focus-within { background: var(--bg-hover); }
 .te-section__hint { margin: 0; font-size: var(--font-size-sm); color: var(--text-dim); line-height: 1.4; }
 .te-section__legend { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); padding: 0 var(--spacing-xs); user-select: none; }
 .te-grid-2col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-sm); }

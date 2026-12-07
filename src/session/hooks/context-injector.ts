@@ -43,7 +43,7 @@ import { logger } from '../../utils/logger.js';
 import { appendManifestoContext, formatManifestoContext } from '../artifact-context.js';
 import type { ManifestoSnapshot } from '../artifact-manager.js';
 import { contextLevel, type ContextLimits } from '../context-limits.js';
-import { renderHookInjection, type HookInjectionOverrides } from './hook-injections.js';
+import { renderHookInjection, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
 import { renderSessionTodoContext } from '../todo-context.js';
 import type { SessionTodo } from '../../types/todo.js';
 import { supportsPostToolUseContext } from './hook-providers.js';
@@ -112,6 +112,8 @@ export interface ContextInjectorDeps {
   /** Last known token thresholds and editable injection templates. */
   getContextLimits?(session: SessionInfo): ContextLimits | undefined;
   getHookInjectionOverrides?(): HookInjectionOverrides;
+  /** Injection ids the session's CLI type has switched off (cli-types.yaml disabledHookInjections). */
+  getDisabledHookInjections?(session: SessionInfo): readonly string[];
   /**
    * G8 loop driving: continuation (autoImplement-gated) and verification
    * (completionRecap-gated) on the same Stop event. Checked BEFORE the
@@ -182,8 +184,17 @@ export class ContextInjector {
     this.deps = deps;
   }
 
-  private injection(id: Parameters<typeof renderHookInjection>[0], values: Record<string, string | number | undefined> = {}): string {
-    return renderHookInjection(id, values, this.deps.getHookInjectionOverrides?.());
+  /** Template overrides for this session, with its CLI's disabled injections blanked. */
+  private overrides(session: SessionInfo): HookInjectionOverrides {
+    return withDisabledHookInjections(this.deps.getHookInjectionOverrides?.(), this.deps.getDisabledHookInjections?.(session));
+  }
+
+  private enabled(session: SessionInfo, id: HookInjectionId): boolean {
+    return !this.deps.getDisabledHookInjections?.(session).includes(id);
+  }
+
+  private injection(session: SessionInfo, id: HookInjectionId, values: Record<string, string | number | undefined> = {}): string {
+    return renderHookInjection(id, values, this.overrides(session));
   }
 
   /** A closed session takes its ledgers with it. */
@@ -256,18 +267,18 @@ export class ContextInjector {
   private respondSessionStart(event: HookEvent, session: SessionInfo): InjectorResponse {
     // Manifesto context and any already-pending handover travel together, but
     // keep the whole persistent section ahead of capped incidental context.
-    const parts: string[] = session.role === 'operator' ? [this.injection('operatorMantra')] : [];
+    const parts: string[] = session.role === 'operator' ? [this.injection(session, 'operatorMantra')] : [];
     // Standing instructions lead: the total cap drops trailing sources first.
-    const instructions = this.injection('sessionInstructions').trim();
+    const instructions = this.injection(session, 'sessionInstructions').trim();
     // User-authored rules, so only the whole-payload cap applies.
     if (instructions) parts.push(truncate(instructions, TOTAL_CAP_CHARS));
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
-    const manifestoContext = formattedManifesto ? this.injection('manifestoContext', { content: formattedManifesto }) : '';
+    const manifestoContext = formattedManifesto ? this.injection(session, 'manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
     if (plan) {
       parts.push(
         truncate(
-          this.injection('workingPlan', { humanId: plan.humanId ?? 'P-?', title: plan.title, status: plan.status }),
+          this.injection(session, 'workingPlan', { humanId: plan.humanId ?? 'P-?', title: plan.title, status: plan.status }),
           SOURCE_CAP_CHARS,
         ),
       );
@@ -277,7 +288,7 @@ export class ContextInjector {
     const tasks = session.role === 'operator' ? this.deps.getOpenTasks?.(session.id) ?? [] : [];
     if (tasks.length > 0) {
       parts.push(truncate(
-        this.injection('openTasks', { tasks: tasks.join('; ') }),
+        this.injection(session, 'openTasks', { tasks: tasks.join('; ') }),
         SOURCE_CAP_CHARS,
       ));
     }
@@ -285,36 +296,39 @@ export class ContextInjector {
     // who is not watching instead of the operator that is waiting.
     if (session.reportsTo) {
       parts.push(
-        this.injection('reportsTo', { sessionId: session.reportsTo }),
+        this.injection(session, 'reportsTo', { sessionId: session.reportsTo }),
       );
     }
     const mission = this.deps.getMission?.(session.id);
-    if (mission) parts.push(truncate(this.injection('missionStart', { text: mission.text }), SOURCE_CAP_CHARS));
+    if (mission) parts.push(truncate(this.injection(session, 'missionStart', { text: mission.text }), SOURCE_CAP_CHARS));
     const todos = this.deps.getTodos?.(session.id);
-    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.deps.getHookInjectionOverrides?.()), SOURCE_CAP_CHARS));
+    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.overrides(session)), SOURCE_CAP_CHARS));
     const rings = session.role === 'operator' ? this.deps.getRingRequests?.(session.id) ?? [] : [];
     if (rings.length > 0) {
       parts.push(truncate(
-        this.injection('ringRequests', { requests: rings.join('; ') }),
+        this.injection(session, 'ringRequests', { requests: rings.join('; ') }),
         SOURCE_CAP_CHARS,
       ));
     }
     const handover = this.deps.getHandover(session.id);
+    // A disabled handover renders '' and stays pending rather than being marked delivered.
+    const handoverText = handover ? this.injection(session, 'handover', { content: handover }) : '';
     const persistentContext = appendManifestoContext(
-      handover ? this.injection('handover', { content: handover }) : undefined,
+      handoverText || undefined,
       manifestoContext,
     );
     if (persistentContext) {
       if (manifestoContext) parts.unshift(persistentContext);
       else parts.push(truncate(persistentContext, SOURCE_CAP_CHARS));
     }
-    if (parts.length === 0) return null;
+    const kept = parts.filter(Boolean);
+    if (kept.length === 0) return null;
 
     // Manifestos are explicitly opted-in persistent context: reserve space for
     // every one plus the ordinary allowance for other context sources.
     const protectedLength = manifestoContext ? persistentContext?.length ?? 0 : 0;
-    const context = capJoined(parts, protectedLength + TOTAL_CAP_CHARS);
-    if (handover) this.deps.onHandoverInjected?.(session.id);
+    const context = capJoined(kept, protectedLength + TOTAL_CAP_CHARS);
+    if (handoverText) this.deps.onHandoverInjected?.(session.id);
     logger.info(
       `[HookInject] SessionStart session=${session.id} (${session.name}): ` +
         `${parts.length} source(s), ${context.length} chars`,
@@ -344,9 +358,8 @@ export class ContextInjector {
     if (!prompt) return null;
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
     const pointer = await this.deps.suggest(session.id, prompt, projectId);
-    if (!pointer) return null;
     logger.debug(`[HookInject] SubagentStart session=${session.id} agent=${event.agentType ?? '?'}`);
-    return { statusCode: 200, body: encodeAdditionalContext(event, this.injection('suggestionPointer', { content: pointer })) };
+    return this.pointerResponse(event, session, pointer);
   }
 
   // -- B/C/E. UserPromptSubmit: rules, suggester pointer, nudges ------------
@@ -371,9 +384,12 @@ export class ContextInjector {
     if (!query) return null;
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
     const pointer = await this.deps.suggestTool(session.id, query, projectId);
-    return pointer
-      ? { statusCode: 200, body: encodeAdditionalContext(event, this.injection('suggestionPointer', { content: pointer })) }
-      : null;
+    return this.pointerResponse(event, session, pointer);
+  }
+
+  private pointerResponse(event: HookEvent, session: SessionInfo, pointer: string | null): InjectorResponse {
+    const text = pointer ? this.injection(session, 'suggestionPointer', { content: pointer }) : '';
+    return text ? { statusCode: 200, body: encodeAdditionalContext(event, text) } : null;
   }
 
   /**
@@ -414,9 +430,9 @@ export class ContextInjector {
       if (
         mobileOrigin && session.interactionChannel === 'remote' && can('chat_send') && remoteRulesOnHook
       ) {
-        parts.push(this.injection('remoteChatRules'));
+        parts.push(this.injection(session, 'remoteChatRules'));
       } else if (can('chat_send') && resolveReminderDelivery('helmMsgRules', mode('helmMsgRules'), hookCanCarryStandingRules).channel === 'hook') {
-        parts.push(this.injection('helmMsgRules'));
+        parts.push(this.injection(session, 'helmMsgRules'));
       }
     }
 
@@ -428,38 +444,39 @@ export class ContextInjector {
       const mission = this.deps.getMission(session.id);
       if (can('session_mission_set')) {
         parts.push(mission
-          ? this.injection('missionPromptCurrent', { text: mission.text })
-          : this.injection('missionPromptUnset'));
-      } else if (mission) parts.push(this.injection('missionStart', { text: mission.text }));
+          ? this.injection(session, 'missionPromptCurrent', { text: mission.text })
+          : this.injection(session, 'missionPromptUnset'));
+      } else if (mission) parts.push(this.injection(session, 'missionStart', { text: mission.text }));
     }
 
     if (this.deps.getTodos && !this.compactPending(session)) {
       parts.push(truncate(
-        renderSessionTodoContext(this.deps.getTodos(session.id), this.deps.getHookInjectionOverrides?.()),
+        renderSessionTodoContext(this.deps.getTodos(session.id), this.overrides(session)),
         SOURCE_CAP_CHARS,
       ));
     }
 
-    const manifestoReminder = can('artifact_update') && !this.compactPending(session) ? this.manifestoReminder(session.id) : null;
+    const manifestoReminder = can('artifact_update') && !this.compactPending(session) ? this.manifestoReminder(session) : null;
     if (manifestoReminder) {
       parts.push(manifestoReminder);
       // Same cadence as the manifesto reminder, so idea capture adds no prompts of its own.
-      if (can('memory_create') && this.deps.isIdeaPromptEnabled?.()) parts.push(this.injection('ideasPrompt'));
+      if (can('memory_create') && this.deps.isIdeaPromptEnabled?.()) parts.push(this.injection(session, 'ideasPrompt'));
     }
 
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
     const pointer = await this.deps.suggest(session.id, prompt, projectId);
-    if (pointer && (can('memory_get') || can('skill_get'))) parts.push(this.injection('suggestionPointer', { content: pointer }));
+    if (pointer && (can('memory_get') || can('skill_get'))) parts.push(this.injection(session, 'suggestionPointer', { content: pointer }));
 
     const nudge = this.oneShotNudges(session, can);
     if (nudge) parts.push(nudge);
 
     const alert = this.contextAlert(session, includePromptAlert);
     if (alert) parts.unshift(alert);
-    if (parts.length === 0) return null;
-    const context = capJoined(parts, TOTAL_CAP_CHARS);
+    const kept = parts.filter(Boolean);
+    if (kept.length === 0) return null;
+    const context = capJoined(kept, TOTAL_CAP_CHARS);
     logger.debug(
-      `[HookInject] UserPromptSubmit session=${session.id}: ${parts.length} part(s), ${context.length} chars`,
+      `[HookInject] UserPromptSubmit session=${session.id}: ${kept.length} part(s), ${context.length} chars`,
     );
     return context;
   }
@@ -469,7 +486,8 @@ export class ContextInjector {
    * current: ask for one on the first prompt without it, and name it once it
    * goes MANIFESTO_REMINDER_PROMPTS prompts unchanged. Silent in between.
    */
-  private manifestoReminder(sessionId: string): string | null {
+  private manifestoReminder(session: SessionInfo): string | null {
+    const sessionId = session.id;
     if (!this.deps.getManifestos) return null;
     const manifestos = this.deps.getManifestos(sessionId);
     const stamp = manifestos.map(m => `${m.id}:${m.version}`).join(',');
@@ -478,9 +496,9 @@ export class ContextInjector {
     this.manifestoWatch.set(sessionId, { stamp, prompts });
     if (prompts % MANIFESTO_REMINDER_PROMPTS !== 0) return null;
     const latest = manifestos[manifestos.length - 1];
-    if (!latest) return this.injection('manifestoPromptMissing');
+    if (!latest) return this.injection(session, 'manifestoPromptMissing');
     if (prompts === 0) return null;
-    return this.injection('manifestoPromptStale', { title: latest.title, id: latest.id, prompts });
+    return this.injection(session, 'manifestoPromptStale', { title: latest.title, id: latest.id, prompts });
   }
 
   /** The session asked to be compacted and no compact or clear has landed since. */
@@ -496,7 +514,7 @@ export class ContextInjector {
     if (typeof tokens !== 'number' || tokens <= 0 || !limits) return null;
     const level = contextLevel(tokens, limits);
     const values = { tokens, amber: limits.amber, red: limits.red, level: level === 'hot' ? 'red' : 'amber' };
-    const overrides = this.deps.getHookInjectionOverrides?.();
+    const overrides = this.overrides(session);
     if (level === 'hot') return renderHookInjection('redContextAlert', values, overrides);
     if (promptEvent && level === 'warn') return renderHookInjection('amberContextAlert', values, overrides);
     return null;
@@ -536,7 +554,7 @@ export class ContextInjector {
       for (const plan of this.deps.getStartablePlans(dirPath, session.id)) {
         const key = `startable:${plan.humanId ?? plan.title}`;
         if (!this.markNudged(session.id, key)) continue;
-        lines.push(this.injection('startablePlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
+        lines.push(this.injection(session, 'startablePlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
         break; // one pointer is a nudge; a list is a nag
       }
     }
@@ -576,34 +594,35 @@ export class ContextInjector {
     // G8 FIRST: continuation into an auto-implement follow-up, then the
     // one-shot recap verification. Exactly one block per Stop event — when
     // the loop speaks, the nudge below stays silent (and its ledger intact).
+    // A disabled loop block must not even consult the driver: stopBlock advances its state.
     const loop = typeof this.deps.loop === 'function' ? this.deps.loop(session) : this.deps.loop;
-    const loopBlock = loop?.stopBlock(session);
+    const loopBlock = this.enabled(session, 'loopStopBlock') ? loop?.stopBlock(session) : null;
     if (loopBlock) {
-      return { statusCode: 200, body: encodeStopBlock(event, this.injection('loopStopBlock', { content: loopBlock })) };
+      return { statusCode: 200, body: encodeStopBlock(event, this.injection(session, 'loopStopBlock', { content: loopBlock })) };
     }
 
     const plan = this.deps.getClaimedPlan(session.id);
     // The plan nudge fires once per session (the second Stop always passes);
     // the todo reminder once per user turn.
-    const nudge = plan && !this.stopNudged.has(session.id);
-    const openTodos = this.stopTodosNudged.has(session.id)
+    const nudge = plan && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
+    const openTodos = this.stopTodosNudged.has(session.id) || !this.enabled(session, 'stopTodosNudge')
       ? []
       : (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open');
-    const openEta = session.eta !== undefined && !this.stopEtaNudged.has(session.id);
+    const openEta = session.eta !== undefined && this.enabled(session, 'stopEtaNudge') && !this.stopEtaNudged.has(session.id);
     if (!nudge && openTodos.length === 0 && !openEta) return null;
 
     const lines: string[] = [];
     if (nudge) {
       this.stopNudged.add(session.id);
-      lines.push(this.injection('stopPlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
+      lines.push(this.injection(session, 'stopPlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
     }
     if (openTodos.length) {
       this.stopTodosNudged.add(session.id);
-      lines.push(this.injection('stopTodosNudge', { todos: openTodos.map(todo => `- ${todo.text}`).join('\n') }));
+      lines.push(this.injection(session, 'stopTodosNudge', { todos: openTodos.map(todo => `- ${todo.text}`).join('\n') }));
     }
     if (openEta) {
       this.stopEtaNudged.add(session.id);
-      lines.push(this.injection('stopEtaNudge'));
+      lines.push(this.injection(session, 'stopEtaNudge'));
     }
     logger.info(`[HookInject] Stop nudge session=${session.id} (${session.name}): blocked once`);
     return { statusCode: 200, body: encodeStopBlock(event, lines.join('\n')) };

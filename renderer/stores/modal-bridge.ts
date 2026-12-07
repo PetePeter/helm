@@ -353,6 +353,7 @@ export interface ToolEditorBridgeData {
   largeTextAsTempFile: boolean;
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
+  disabledHookInjections?: string[];
   cacheWarnMinutes?: number;
   overrunStopPercent?: number;
   cacheExpireMinutes?: number;
@@ -411,6 +412,7 @@ export function buildToolEditorOptions(values: Record<string, any>): {
   largeTextAsTempFile?: boolean;
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
+  disabledHookInjections?: string[];
   cacheWarnMinutes?: number;
   overrunStopPercent?: number;
   cacheExpireMinutes?: number;
@@ -451,6 +453,7 @@ export function buildToolEditorOptions(values: Record<string, any>): {
     largeTextAsTempFile: Boolean(values.largeTextAsTempFile),
     messReminders: values.messReminders !== false,
     saveMemoriesOnClose: values.saveMemoriesOnClose !== false,
+    disabledHookInjections: values.disabledHookInjections ?? [],
     overrunStopPercent: Number(values.overrunStopPercent) > 0 ? Number(values.overrunStopPercent) : 0,
     ...(Number(values.cacheWarnMinutes) > 0 ? { cacheWarnMinutes: Number(values.cacheWarnMinutes) } : {}),
     ...(Number(values.cacheExpireMinutes) > 0 ? { cacheExpireMinutes: Number(values.cacheExpireMinutes) } : {}),

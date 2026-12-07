@@ -462,6 +462,19 @@ describe('ConfigLoader', () => {
       expect(loader.getCliTypeEntry(cliRef(loader, 'claude-code'))?.contextWindow).toBeUndefined();
     });
 
+    it('updateCliType saves disabled hook injections and drops the key when all are back on', () => {
+      loader.load();
+      const key = cliRef(loader, 'claude-code');
+      loader.updateCliType(key, 'Claude Code', [], 0, { disabledHookInjections: ['todosPrompt', 'etaPrompt'] });
+      expect(loader.getCliTypeEntry(key)?.disabledHookInjections).toEqual(['todosPrompt', 'etaPrompt']);
+
+      loader.updateCliType(key, 'Claude Code', [], 0, {});
+      expect(loader.getCliTypeEntry(key)?.disabledHookInjections).toEqual(['todosPrompt', 'etaPrompt']);
+
+      loader.updateCliType(key, 'Claude Code', [], 0, { disabledHookInjections: [] });
+      expect(loader.getCliTypeEntry(key)).not.toHaveProperty('disabledHookInjections');
+    });
+
     it('updateCliType throws for non-existent key', () => {
       loader.load();
       expect(() => loader.updateCliType(cliRef(loader, 'nope'), 'X', ''))

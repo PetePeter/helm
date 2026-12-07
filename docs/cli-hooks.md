@@ -413,6 +413,20 @@ such as `{{tokens}}`, `{{red}}`, and `{{content}}` are replaced when the hook
 runs. Each edit autosaves to `settings.yaml`; **Reset defaults** removes the
 overrides and restores the shipped templates.
 
+**Per-CLI switches.** Wording is global; *whether* an injection is sent is per
+CLI type. Settings → Tools → (tool) → **Behaviour → Hook injections** is a table
+of every injection with an On checkbox, saved as `disabledHookInjections: [id…]`
+on the CLI type in `cli-types.yaml` (absent = all on). Why per CLI: a reminder
+that helps one model (e.g. the TODO or ETA nudge) is noise for another.
+
+One chokepoint: `withDisabledHookInjections()` blanks disabled ids in the
+session's overrides, so every renderer yields `''` and the injector drops empty
+parts — a response with nothing left stays silent. Stop is the exception that
+is checked up front: a disabled Stop nudge must not block, and a disabled
+`loopStopBlock` must not even consult the loop driver (`stopBlock` advances its
+state). Read live per hook call — no reinstall. `closeSaveMemories` is not in
+the table: it is a PTY prompt with its own *Save memories on close* toggle.
+
 The encoders (`src/session/hooks/hook-encoder.ts`) matter: Claude and Codex
 silently IGNORE a top-level `additionalContext` — it must nest under
 `hookSpecificOutput.hookEventName`. Copilot wants it flat. Getting the shape

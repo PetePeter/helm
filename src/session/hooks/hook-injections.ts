@@ -264,3 +264,16 @@ export function renderHookInjection(
     String(values[key] ?? ''),
   );
 }
+
+/**
+ * Overrides with each disabled injection blanked, so every renderer yields ''
+ * for it and callers drop empty parts. One chokepoint for per-CLI switches.
+ */
+export function withDisabledHookInjections(
+  overrides: HookInjectionOverrides = {},
+  disabled: readonly string[] = [],
+): HookInjectionOverrides {
+  const result: HookInjectionOverrides = { ...overrides };
+  for (const id of disabled) if (isHookInjectionId(id)) result[id] = '';
+  return result;
+}

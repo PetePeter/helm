@@ -319,6 +319,8 @@ export interface CliTypeConfig {
    * and do NOT consult per-type hooks blocks (see session/hooks/hook-providers.ts).
    */
   provider?: 'claude' | 'codex' | 'copilot' | null;
+  /** Hook injection ids (hook-injections.ts) this CLI type never receives; absent = all on. */
+  disabledHookInjections?: string[];
   /** Legacy carrier of provider + denyRules for this type. Install/uninstall no longer read it; denyRules remain user-editable here. */
   hooks?: CliHooksIntegration;
   /** Present = an API tool: Helm hosts the agent loop in-process, no CLI is spawned. */
@@ -1602,6 +1604,7 @@ export class ConfigLoader {
     if (options?.largeTextAsTempFile === true) tool.largeTextAsTempFile = true;
     if (options?.messReminders === false) tool.messReminders = false;
     if (options?.saveMemoriesOnClose === false) tool.saveMemoriesOnClose = false;
+    if (options?.disabledHookInjections?.length) tool.disabledHookInjections = [...options.disabledHookInjections];
     if (options?.overrunStopPercent && options.overrunStopPercent > 0) tool.overrunStopPercent = options.overrunStopPercent;
     if (options?.cacheWarnMinutes && options.cacheWarnMinutes !== DEFAULT_CACHE_WARN_MINUTES) tool.cacheWarnMinutes = options.cacheWarnMinutes;
     if (options?.cacheExpireMinutes && options.cacheExpireMinutes !== DEFAULT_CACHE_EXPIRE_MINUTES) tool.cacheExpireMinutes = options.cacheExpireMinutes;
@@ -1697,6 +1700,10 @@ export class ConfigLoader {
       if (options.saveMemoriesOnClose !== undefined) {
         if (options.saveMemoriesOnClose === true) delete existing.saveMemoriesOnClose;  // omit default from YAML
         else existing.saveMemoriesOnClose = false;
+      }
+      if (options.disabledHookInjections !== undefined) {
+        if (options.disabledHookInjections.length === 0) delete existing.disabledHookInjections;  // omit default from YAML
+        else existing.disabledHookInjections = [...options.disabledHookInjections];
       }
       if (options.overrunStopPercent !== undefined) {
         if (options.overrunStopPercent > 0) existing.overrunStopPercent = options.overrunStopPercent;

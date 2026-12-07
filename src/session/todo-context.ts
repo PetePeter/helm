@@ -10,7 +10,7 @@ export function renderSessionTodoContext(
   return [
     renderHookInjection('todosPrompt', { items: items.length ? items.join('\n') : '- (none)' }, overrides),
     renderHookInjection('etaPrompt', {}, overrides),
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 /** Put the current checklist beside persistent manifesto text on API reset paths. */
