@@ -23,7 +23,6 @@ const activeTasks = computed(() => tasks.value
     return nextRunMs(a) - nextRunMs(b);
   }));
 const userTasks = computed(() => activeTasks.value.filter((task) => !task.systemKind));
-const scheduleTasks = computed(() => userTasks.value.slice(0, 4));
 
 async function loadTasks(): Promise<void> {
   try {
@@ -77,17 +76,17 @@ onUnmounted(() => {
       <button class="scheduler-group-heading focusable" data-focus-id="scheduler:schedules" type="button" :aria-expanded="!schedulesCollapsed" @click="schedulesCollapsed = !schedulesCollapsed">
         <span class="scheduler-group-chevron">{{ schedulesCollapsed ? '›' : '⌄' }}</span>
         <span>Schedules</span>
-        <span class="scheduler-group-count">{{ scheduleTasks.length }}</span>
+        <span class="scheduler-group-count">{{ userTasks.length }}</span>
       </button>
       <div v-if="!schedulesCollapsed" class="scheduler-group-body">
         <EmptyState
-          v-if="scheduleTasks.length === 0"
+          v-if="userTasks.length === 0"
           title="No schedules yet"
           hint="Create a schedule to run a prompt at a time or recurrence."
           compact
         />
         <div
-          v-for="task in scheduleTasks"
+          v-for="task in userTasks"
           :key="task.id"
           class="scheduler-row"
           :class="{ 'scheduler-row--running': task.status === 'executing' }"
@@ -153,6 +152,8 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 6px;
   padding: 6px;
+  max-height: 40vh;
+  overflow-y: auto;
 }
 .scheduler-row {
   width: 100%;

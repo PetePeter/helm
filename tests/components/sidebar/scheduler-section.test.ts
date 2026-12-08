@@ -45,7 +45,7 @@ describe('SchedulerSection', () => {
     vi.useRealTimers();
   });
 
-  it('shows the total schedule count, including tasks beyond the preview rows', async () => {
+  it('lists every active schedule, matching the total count', async () => {
     mockScheduledTaskList.mockResolvedValue([
       task,
       { ...task, id: 'task-2', title: 'Second' },
@@ -58,7 +58,7 @@ describe('SchedulerSection', () => {
     await flushPromises();
 
     expect(wrapper.find('.scheduler-total-count').text()).toBe('5');
-    expect(wrapper.findAll('.scheduler-row')).toHaveLength(4);
+    expect(wrapper.findAll('.scheduler-row')).toHaveLength(5);
     wrapper.unmount();
     vi.useRealTimers();
   });
