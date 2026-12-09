@@ -60,6 +60,38 @@ describe('SubagentTokenIngest', () => {
     expect(total()).toBe(0);
   });
 
+  describe('sweepActive (timer path)', () => {
+    it('skips a session with no output since its last sweep, then reads it again after new output', () => {
+      const ingest = new SubagentTokenIngest(tracker, false);
+      writeFileSync(agentFile, reply(10_000));
+      ingest.sweepActive([session({ lastOutputAt: 1 })]);
+      expect(total()).toBe(10_000);
+
+      appendFileSync(agentFile, reply(30_000));
+      ingest.sweepActive([session({ lastOutputAt: 1 })]);
+      expect(total()).toBe(10_000);
+
+      ingest.sweepActive([session({ lastOutputAt: Date.now() + 1 })]);
+      expect(total()).toBe(30_000);
+    });
+
+    it('skips frozen sessions', () => {
+      const ingest = new SubagentTokenIngest(tracker, false);
+      writeFileSync(agentFile, reply(8_000));
+      ingest.sweepActive([session({ frozen: true })]);
+      expect(total()).toBe(0);
+    });
+
+    it('full sweep still reads an idle session (removal path)', () => {
+      const ingest = new SubagentTokenIngest(tracker, false);
+      writeFileSync(agentFile, reply(5_000));
+      ingest.sweepActive([session({ lastOutputAt: 1 })]);
+      appendFileSync(agentFile, reply(9_000));
+      ingest.sweep([session({ lastOutputAt: 1 })]);
+      expect(total()).toBe(9_000);
+    });
+  });
+
   it('with no saved baselines, the first sweep of a session only primes: earlier runs counted that context', () => {
     const ingest = new SubagentTokenIngest(tracker, true);
     writeFileSync(agentFile, reply(20_000));

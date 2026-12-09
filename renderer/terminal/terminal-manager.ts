@@ -14,6 +14,7 @@ import { loadStoredSessions } from '../session-store.js';
 import { eventsClient, terminalClient } from '../ipc/clients.js';
 import { cliTypeWantsMouseTracking } from '../utils.js';
 import { useHandover } from '../composables/useHandover.js';
+import { HiddenOutputQueue, needsImmediateReply } from './hidden-output-queue.js';
 
 export interface TerminalSession {
   sessionId: string;
@@ -47,6 +48,7 @@ export class TerminalManager {
   private fitWatchdog: ReturnType<typeof setInterval> | null = null;
   private outputBuffer: PtyOutputBuffer;
   private snapBackBuffer: Map<string, string[]> = new Map();
+  private hiddenOutput = new HiddenOutputQueue();
   private sessionsWithOutput: Set<string> = new Set();
   private firstOutputWaiters: Map<string, Set<(error?: Error) => void>> = new Map();
 
@@ -304,6 +306,7 @@ export class TerminalManager {
     }
 
     // Show new
+    this.flushHiddenOutput(sessionId);
     session.element.style.display = 'block';
     this.activeSessionId = sessionId;
 
@@ -461,6 +464,7 @@ export class TerminalManager {
     session.view.dispose();
     session.element.remove();
     this.terminals.delete(sessionId);
+    this.hiddenOutput.delete(sessionId);
     this.managedSessions.delete(sessionId);
 
     terminalClient.ptyKill?.(sessionId);
@@ -513,6 +517,7 @@ export class TerminalManager {
     session.view.dispose();
     session.element.remove();
     this.terminals.delete(sessionId);
+    this.hiddenOutput.delete(sessionId);
     this.outputBuffer.clear(sessionId);
     if (buffer) this.snapBackBuffer.set(sessionId, []);
 
@@ -523,13 +528,26 @@ export class TerminalManager {
   writeToTerminal(sessionId: string, data: string): void {
     const session = this.terminals.get(sessionId);
     if (session) {
-      session.view.write(data);
+      if (sessionId === this.activeSessionId) {
+        session.view.write(data);
+      } else if (needsImmediateReply(data)) {
+        this.flushHiddenOutput(sessionId);
+        session.view.write(data);
+      } else {
+        this.hiddenOutput.push(sessionId, data);
+      }
     } else if (this.snapBackBuffer.has(sessionId)) {
       // Buffer PTY data during the snap-back gap (detach → adopt)
       const chunks = this.snapBackBuffer.get(sessionId)!;
       chunks.push(data);
       if (chunks.length > 200) chunks.shift(); // cap buffer to prevent unbounded growth
     }
+  }
+
+  /** Write output queued while the terminal was hidden. */
+  private flushHiddenOutput(sessionId: string): void {
+    const pending = this.hiddenOutput.drain(sessionId);
+    if (pending) this.terminals.get(sessionId)?.view.write(pending);
   }
 
   /** Fit all visible terminals to their containers */
@@ -636,7 +654,9 @@ export class TerminalManager {
   /** Read last N lines from a terminal's xterm.js buffer */
   getTerminalLines(sessionId: string, count: number): string[] {
     const session = this.terminals.get(sessionId);
-    return session ? session.view.getBufferLines(count) : [];
+    if (!session) return [];
+    this.flushHiddenOutput(sessionId);
+    return session.view.getBufferLines(count);
   }
 
   /** Clean up all terminals and listeners */
@@ -680,7 +700,7 @@ export class TerminalManager {
       this.unsubscribers.push(eventsClient.onPtyExit((sessionId: string, _exitCode: number) => {
         this.finishFirstOutputWaiters(sessionId, new Error(`Shell exited before producing output`));
         const session = this.terminals.get(sessionId);
-        if (session) session.view.write('\r\n\x1b[33m[Process exited]\x1b[0m\r\n');
+        if (session) this.writeToTerminal(sessionId, '\r\n\x1b[33m[Process exited]\x1b[0m\r\n');
       }));
     }
     if (eventsClient.onSessionUpdated) {

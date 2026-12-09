@@ -64,6 +64,25 @@ comes first; both run the same idempotent cleanup. The second exists because
 removes the session before its PTY's exit lands, so that exit is dropped and
 `session:removed` is the only signal.
 
+## Scaling with many sessions
+
+Per-session work must not grow with the total session count. Four rules keep it bounded:
+
+```mermaid
+graph LR
+    PTY[pty:data] -->|visible| XV[xterm write]
+    PTY -->|hidden| Q[HiddenOutputQueue<br/>capped per session]
+    Q -->|switchTo / getTerminalLines| XV
+    PTY -->|terminal query DSR/DA/OSC ?| XV
+    UPD[session:updated] -->|50ms keyed batch| ROWS[state.sessions rows]
+    UPD2[updateSession] -->|1s coalesce| YAML[sessions.yaml]
+```
+
+- **Hidden terminals don't parse output.** It queues in `renderer/terminal/hidden-output-queue.ts` and is written when the terminal is shown. The exception is terminal queries: a CLI waiting on a cursor-position or device-attributes reply would hang, so those chunks reach xterm immediately. MCP reads use main-process buffers and are unaffected. Pop-outs own their own view.
+- **Session saves are coalesced.** `updateSession` writes `sessions.yaml` at most once per `PERSIST_COALESCE_MS`. Add/remove write straight away, and IPC cleanup flushes on quit.
+- **Renderer row updates are batched.** `session:updated` row replacements apply once per 50ms window (`renderer/utils/keyed-batcher.ts`), so the session list re-sorts once per window instead of once per event. A timer is used rather than rAF so updates still land while the window is minimised.
+- **The sub-agent sweep skips quiet sessions.** On its 60s timer it reads only sessions with output since their last sweep. Frozen sessions are skipped.
+
 ## Activity Dots
 
 Session cards use activity-based coloring (turn activity):

@@ -7,6 +7,9 @@ import { normalizeProjectPath } from './project-identity.js';
 import { normalizeMissionBarHeight, normalizeMissionText, isSessionMission } from './mission.js';
 import type { SessionMission } from '../types/session.js';
 
+/** Window over which field updates are coalesced into a single sessions.yaml write. */
+export const PERSIST_COALESCE_MS = 1000;
+
 /**
  * Manages CLI sessions, tracking active sessions and handling focus switching.
  *
@@ -30,6 +33,7 @@ export class SessionManager extends EventEmitter {
   private readonly userProfileId: string;
   private readonly hasExplicitProfileIdentity: boolean;
   private readonly sessionsFile?: string;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options?: { userProfileId: string; sessionsFile: string; projectStore?: ProjectStore });
   constructor(projectStore?: ProjectStore);
@@ -278,7 +282,7 @@ export class SessionManager extends EventEmitter {
     }
     Object.assign(session, updates);
     this.applyProjectIdentity(session);
-    this.persistSessions();
+    this.schedulePersist();
 
     const event: SessionUpdatedEvent = {
       ...session,
@@ -469,8 +473,28 @@ export class SessionManager extends EventEmitter {
     return saved;
   }
 
+  /**
+   * Coalesce field updates into one write per window. Activity transitions
+   * fire constantly across many sessions; a full synchronous YAML rewrite per
+   * transition made save cost scale with session count.
+   */
+  private schedulePersist(): void {
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(() => this.persistSessions(), PERSIST_COALESCE_MS);
+    this.persistTimer.unref?.();
+  }
+
+  /** Write any coalesced updates now (shutdown). */
+  flushPersist(): void {
+    if (this.persistTimer) this.persistSessions();
+  }
+
   /** Write current session list to disk. */
   private persistSessions(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
     this.projectStore?.save();
     saveSessions(this.getAllSessions(), this.sessionsFile);
   }

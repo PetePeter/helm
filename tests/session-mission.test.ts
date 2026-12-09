@@ -68,6 +68,7 @@ describe('SessionManager.setMission', () => {
     expect(mission.setAt).toBeGreaterThanOrEqual(before);
     expect(events).toHaveLength(1);
     expect(events[0].mission?.text).toBe('ship the mission bar');
+    manager.flushPersist();
     expect(persisted[0].mission?.text).toBe('ship the mission bar');
   });
 

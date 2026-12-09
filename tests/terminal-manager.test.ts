@@ -462,6 +462,59 @@ describe('TerminalManager', () => {
     mgr.dispose();
   });
 
+  describe('hidden terminal output', () => {
+    const writesOf = (mgr: TerminalManager, id: string) =>
+      (mgr.getSession(id)!.view as any).terminal.write.mock.calls.map((c: unknown[]) => c[0]);
+
+    it('defers output for a hidden terminal and writes it in order on switch', async () => {
+      const mgr = new TerminalManager(container);
+      await mgr.createTerminal('s1', 'aider', 'aider');
+      await mgr.createTerminal('s2', 'claude', 'claude');
+      mgr.switchTo('s1');
+
+      capturedPtyDataCb!('s2', 'one ');
+      capturedPtyDataCb!('s2', 'two');
+      expect(writesOf(mgr, 's2')).not.toContain('one ');
+
+      mgr.switchTo('s2');
+      expect(writesOf(mgr, 's2').join('')).toContain('one two');
+      mgr.dispose();
+    });
+
+    it('writes output for the visible terminal immediately', async () => {
+      const mgr = new TerminalManager(container);
+      await mgr.createTerminal('s1', 'aider', 'aider');
+      capturedPtyDataCb!('s1', 'live');
+      expect(writesOf(mgr, 's1')).toContain('live');
+      mgr.dispose();
+    });
+
+    it('delivers terminal queries to a hidden terminal immediately so the CLI gets its reply', async () => {
+      const mgr = new TerminalManager(container);
+      await mgr.createTerminal('s1', 'aider', 'aider');
+      await mgr.createTerminal('s2', 'claude', 'claude');
+      mgr.switchTo('s1');
+
+      capturedPtyDataCb!('s2', 'before ');
+      capturedPtyDataCb!('s2', '\x1b[6n');
+      expect(writesOf(mgr, 's2').join('')).toBe('before \x1b[6n');
+      mgr.dispose();
+    });
+
+    it('getTerminalLines flushes pending output first', async () => {
+      const mgr = new TerminalManager(container);
+      await mgr.createTerminal('s1', 'aider', 'aider');
+      await mgr.createTerminal('s2', 'claude', 'claude');
+      mgr.switchTo('s1');
+      capturedPtyDataCb!('s2', 'pending');
+      expect(writesOf(mgr, 's2')).not.toContain('pending');
+
+      mgr.getTerminalLines('s2', 5);
+      expect(writesOf(mgr, 's2')).toContain('pending');
+      mgr.dispose();
+    });
+  });
+
   it('adopts a new host without recreating terminals, losing scrollback, or changing PTY target', async () => {
     const nextContainer = createContainer();
     const mgr = new TerminalManager(container);

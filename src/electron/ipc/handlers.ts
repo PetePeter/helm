@@ -556,7 +556,7 @@ export function registerIPCHandlers(
   const SUBAGENT_SWEEP_MS = 60_000;
   const sweepSubagents = () => {
     for (const runtime of registry.all()) {
-      profileComposition.subagentIngestors.get(runtime.userProfileId)!.sweep(runtime.sessionManager.getAllSessions());
+      profileComposition.subagentIngestors.get(runtime.userProfileId)!.sweepActive(runtime.sessionManager.getAllSessions());
     }
   };
   const subagentSweepTimer = setInterval(sweepSubagents, SUBAGENT_SWEEP_MS);
@@ -1312,6 +1312,7 @@ export function registerIPCHandlers(
       stateDetector.dispose();
       notificationManager.dispose();
       ptyManager.killAll();
+      for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
       await incomingWatcher.close();
       // Await the socket close so the next instance can bind the fixed port.
       await localhostMcpServer.close();

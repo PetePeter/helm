@@ -52,6 +52,10 @@ import { useNavigationStore } from '../stores/navigation.js';
 import { refreshProjects, type RendererProjectRecord } from '../projects-sync.js';
 import { normalizeCmdInput } from '../utils/shell-command.js';
 import { hasCaseInsensitivePaths } from '../utils/platform.js';
+import { createKeyedBatcher } from '../utils/keyed-batcher.js';
+
+/** Window over which session:updated row replacements are coalesced. */
+const SESSION_UPDATE_BATCH_MS = 50;
 
 export { startTimerRefresh, stopTimerRefresh } from './useTimerRefresh.js';
 // The project mirror is shared with the pop-out shell, which cannot import this
@@ -554,11 +558,22 @@ function setupIpcListeners(): void {
     await refreshSessions();
   });
 
+  // Activity transitions fire constantly across many sessions; each one used
+  // to replace a state.sessions row and re-sort the whole list. Coalesce row
+  // replacements into one pass per window.
+  const sessionRowBatcher = createKeyedBatcher<Partial<Session>>(
+    (updates) => {
+      for (const [id, update] of updates) {
+        const idx = state.sessions.findIndex(existing => existing.id === id);
+        if (idx !== -1) state.sessions[idx] = { ...state.sessions[idx], ...update };
+      }
+    },
+    (prev, next) => ({ ...prev, ...next }),
+    SESSION_UPDATE_BATCH_MS,
+  );
+
   eventsClient.onSessionUpdated?.((session) => {
-    const idx = state.sessions.findIndex(existing => existing.id === session.id);
-    if (idx !== -1) {
-      state.sessions[idx] = { ...state.sessions[idx], ...session };
-    }
+    sessionRowBatcher.push(session.id, session);
     const displayState = session.state;
     if (displayState) {
       state.sessionStates.set(session.id, displayState);
