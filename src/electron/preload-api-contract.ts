@@ -283,6 +283,7 @@ export const PRELOAD_API_DOMAINS = {
     'mqttCreateRule',
     'mqttUpdateRule',
     'mqttDeleteRule',
+    'mqttDiscover',
   ],
   recycleBin: [
     'recycleBinList',

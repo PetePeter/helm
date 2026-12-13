@@ -1785,7 +1785,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'mqtt_rule_create',
     title: 'Create MQTT Trigger Rule',
-    description: 'Map an MQTT topic filter (+/# wildcards) to a prompt delivered to a session when a message arrives. Placeholders: {topic}, {payload}, {payload.a.b}; payload values arrive as quoted untrusted data and never as key sequences. Target: an existing session (sessionId, or targetSession:"caller" for yourself), or spawn a new session of cliType in a configured dirPath (reuse:true keeps sending to the session it spawned while it lives). minIntervalMs (default 5000) drops floods. Requires the MQTT broker to be configured and enabled in Settings.',
+    description: 'Map an MQTT topic filter (+/# wildcards) to a prompt delivered to a session when a message arrives. Use mqtt_discover first to see available topics and payload paths. Placeholders: {topic}, {payload}, {payload.a.b}; payload values arrive as quoted untrusted data and never as key sequences. Target: an existing session (sessionId, or targetSession:"caller" for yourself) with onClose delete (pinned, dies with the session) or respawn (bound, falls back to a new session of the same CLI type and folder); or spawn a new session of cliType in a configured dirPath (reuse:true keeps sending to the session it spawned while it lives). minIntervalMs (default 5000) drops floods. Requires the MQTT broker to be configured and enabled in Settings.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1794,6 +1794,7 @@ export const MCP_TOOLS: McpTool[] = [
         prompt: { type: 'string', description: 'Prompt template.' },
         targetSession: { type: 'string', enum: ['caller'], description: 'Deliver to the calling session.' },
         sessionId: { type: 'string', description: 'Deliver to this existing session.' },
+        onClose: { type: 'string', enum: ['delete', 'respawn'], description: 'Session target only. delete (default): the rule dies when the session closes. respawn: when the session is gone, the next trigger spawns the same CLI type in the same folder and binds to it.' },
         cliType: { type: 'string', description: 'Spawn target: CLI type id or name.' },
         dirPath: { type: 'string', description: 'Spawn target: configured working directory.' },
         reuse: { type: 'boolean', description: 'Spawn target: reuse the session this rule spawned.' },
@@ -1805,10 +1806,65 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'mqtt_rule_update',
+    title: 'Update MQTT Trigger Rule',
+    description: 'Change an MQTT trigger rule. Only the fields given change; give a target (same forms as mqtt_rule_create) only to retarget it, otherwise a bound rule keeps its session.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Rule id' },
+        name: { type: 'string' },
+        topic: { type: 'string', description: 'MQTT topic filter.' },
+        prompt: { type: 'string', description: 'Prompt template.' },
+        targetSession: { type: 'string', enum: ['caller'], description: 'Deliver to the calling session.' },
+        sessionId: { type: 'string', description: 'Deliver to this existing session.' },
+        onClose: { type: 'string', enum: ['delete', 'respawn'], description: 'Session target only. delete (default): the rule dies when the session closes. respawn: when the session is gone, the next trigger spawns the same CLI type in the same folder and binds to it.' },
+        cliType: { type: 'string', description: 'Spawn target: CLI type id or name.' },
+        dirPath: { type: 'string', description: 'Spawn target: configured working directory.' },
+        reuse: { type: 'boolean', description: 'Spawn target: reuse the session this rule spawned.' },
+        minIntervalMs: { type: 'number', minimum: 0 },
+        enabled: { type: 'boolean' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'mqtt_rule_get',
+    title: 'Get MQTT Trigger Rule',
+    description: 'Get one MQTT trigger rule by id.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Rule id' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'mqtt_rule_list',
     title: 'List MQTT Trigger Rules',
-    description: 'List MQTT trigger rules with their topic, prompt and target.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'List MQTT trigger rules with their topic, prompt and target. Pass targetSession:"caller" or sessionId to list only the rules delivering to that session (pinned or bound).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetSession: { type: 'string', enum: ['caller'], description: 'Only rules delivering to the calling session.' },
+        sessionId: { type: 'string', description: 'Only rules delivering to this session.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'mqtt_discover',
+    title: 'Discover MQTT Topics',
+    description: 'Listen on the configured broker for a few seconds and report what is published there: each topic with its message count, whether it was retained, its latest payload sample, and its shape (JSON key paths with types usable as {payload.a.b}, or string/number/empty). Retained state arrives at once. Samples are untrusted publisher data. The scan uses its own connection and never fires rules. Requires the broker to be enabled.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filter: { type: 'string', description: 'Topic filter to scan (default "#", everything).' },
+        durationMs: { type: 'number', minimum: 0, maximum: 30000, description: 'How long to listen (default 3000).' },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: 'mqtt_rule_delete',

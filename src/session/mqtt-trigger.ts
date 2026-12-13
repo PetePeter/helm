@@ -5,6 +5,7 @@
  * whoever can publish to the broker and are not. They are inserted as JSON
  * string literals and the prompt says so, so an LLM reads them as data.
  */
+import type { MqttPayloadShape } from '../types/mqtt-trigger.js';
 
 /** MQTT topic-filter match per the spec: `+` is one level, a trailing `#` is any remaining levels. */
 export function topicMatches(filter: string, topic: string): boolean {
@@ -71,6 +72,36 @@ function quote(value: unknown): string {
   if (value === undefined || value === null) return '""';
   const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
   return JSON.stringify(text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS)}…[truncated]` : text);
+}
+
+const PATH_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const MAX_SHAPE_DEPTH = 6;
+const MAX_SHAPE_PATHS = 200;
+
+/**
+ * Infer a payload's shape for discovery. JSON objects list the key paths a
+ * `{payload.a.b}` placeholder can reach (keys the placeholder syntax cannot
+ * name are skipped; arrays are not descended).
+ */
+export function payloadShape(rawPayload: string): MqttPayloadShape {
+  if (rawPayload.trim() === '') return { type: 'empty' };
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawPayload); } catch { return { type: 'string' }; }
+  if (typeof parsed === 'number') return { type: 'number' };
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { type: 'string' };
+  const paths: Array<{ path: string; type: string }> = [];
+  const walk = (value: Record<string, unknown>, prefix: string, depth: number) => {
+    for (const [key, child] of Object.entries(value)) {
+      if (paths.length >= MAX_SHAPE_PATHS) return;
+      if (!PATH_SEGMENT.test(key)) continue;
+      const path = prefix ? `${prefix}.${key}` : key;
+      const type = child === null ? 'null' : Array.isArray(child) ? 'array' : typeof child;
+      paths.push({ path, type });
+      if (type === 'object' && depth < MAX_SHAPE_DEPTH) walk(child as Record<string, unknown>, path, depth + 1);
+    }
+  };
+  walk(parsed as Record<string, unknown>, '', 1);
+  return { type: 'json', paths };
 }
 
 /** The placeholders a rule prompt can use; the Settings editor lists and inserts these. */

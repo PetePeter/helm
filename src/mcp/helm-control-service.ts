@@ -30,7 +30,7 @@ import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
-import type { CreateMqttRuleParams, MqttRule } from '../types/mqtt-trigger.js';
+import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
 import { HelmDirectoryService } from './services/helm-directory-service.js';
 import { HelmPeerService } from './services/helm-peer-service.js';
@@ -2180,24 +2180,41 @@ export class HelmControlService extends EventEmitter {
   }
 
   createMqttRule(params: CreateMqttRuleParams): MqttRule {
-    const manager = this.requireMqtt();
-    if (params.target?.kind === 'session' && !this.sessionManager.getSession(params.target.sessionId)) {
-      throw new Error(`Session not found: ${params.target.sessionId}`);
-    }
-    if (params.target?.kind === 'spawn') {
-      // Same gate as every other spawn path: only a configured working directory.
-      params = { ...params, target: { ...params.target, dirPath: resolveWorkingDirectory(this.configLoader, this.projectStore, params.target.dirPath).path } };
-    }
-    return manager.createRule(params);
+    return this.requireMqtt().createRule({ ...params, target: this.gatedMqttTarget(params.target) });
   }
 
-  listMqttRules(): MqttRule[] {
-    return this.requireMqtt().listRules();
+  updateMqttRule(id: string, params: UpdateMqttRuleParams): MqttRule {
+    return this.requireMqtt().updateRule(id, params.target ? { ...params, target: this.gatedMqttTarget(params.target) } : params);
+  }
+
+  getMqttRule(id: string): MqttRule | null {
+    return this.requireMqtt().getRule(id);
+  }
+
+  /** All rules, or only those delivering to `sessionId` (pinned or bound). */
+  listMqttRules(sessionId?: string): MqttRule[] {
+    const manager = this.requireMqtt();
+    return sessionId ? manager.rulesForSession(sessionId) : manager.listRules();
+  }
+
+  discoverMqttTopics(options: { filter?: string; durationMs?: number }): Promise<MqttTopicInfo[]> {
+    return this.requireMqtt().discover(options);
   }
 
   deleteMqttRule(id: string): { ok: true } {
     if (!this.requireMqtt().deleteRule(id)) throw new Error(`MQTT rule not found: ${id}`);
     return { ok: true };
+  }
+
+  /** A session target must exist; a spawn folder passes the same gate as every other spawn path. */
+  private gatedMqttTarget(target: CreateMqttRuleParams['target']): CreateMqttRuleParams['target'] {
+    if (target?.kind === 'session' && !this.sessionManager.getSession(target.sessionId)) {
+      throw new Error(`Session not found: ${target.sessionId}`);
+    }
+    if (target?.kind === 'spawn') {
+      return { ...target, dirPath: resolveWorkingDirectory(this.configLoader, this.projectStore, target.dirPath).path };
+    }
+    return target;
   }
 
   private requireMqtt(): MqttTriggerManager {

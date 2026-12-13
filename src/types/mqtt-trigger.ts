@@ -32,6 +32,19 @@ export interface MqttSpawnTarget {
 
 export type MqttRuleTarget = MqttSessionTarget | MqttSpawnTarget;
 
+/**
+ * What happens to a session-bound rule when its session closes:
+ * `delete` (pinned) removes the rule; `respawn` (bound) stores it as a reuse
+ * spawn target seeded with the session, so the next trigger spawns the same
+ * CLI type in the same folder and rebinds to it.
+ */
+export type MqttOnClose = 'delete' | 'respawn';
+
+/** Input-only form of a session target; `respawn` is persisted as a spawn target. */
+export interface MqttSessionTargetInput extends MqttSessionTarget {
+  onClose?: MqttOnClose;
+}
+
 export interface MqttRule {
   id: string;
   name: string;
@@ -51,7 +64,7 @@ export interface CreateMqttRuleParams {
   name: string;
   topic: string;
   prompt: string;
-  target: MqttSessionTarget | Omit<MqttSpawnTarget, 'ownSessionId'>;
+  target: MqttSessionTargetInput | Omit<MqttSpawnTarget, 'ownSessionId'>;
   minIntervalMs?: number;
   enabled?: boolean;
 }
@@ -70,4 +83,18 @@ export interface MqttSnapshot {
   broker: Omit<MqttBrokerConfig, 'password'> & { hasPassword: boolean };
   status: MqttConnectionStatus;
   rules: MqttRule[];
+}
+
+/** Inferred payload shape: JSON key paths usable as `{payload.a.b}`, or a scalar kind. */
+export type MqttPayloadShape =
+  | { type: 'json'; paths: Array<{ path: string; type: string }> }
+  | { type: 'string' | 'number' | 'empty' };
+
+/** One topic seen during a discovery scan. Samples are untrusted publisher data. */
+export interface MqttTopicInfo {
+  topic: string;
+  count: number;
+  retained: boolean;
+  sample: string;
+  shape: MqttPayloadShape;
 }

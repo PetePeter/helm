@@ -14,7 +14,7 @@ import PlaceholderHelp from '../../common/PlaceholderHelp.vue';
 import { eventsClient, mqttClient, projectsClient } from '../../../ipc/clients.js';
 import { useAppStore } from '../../../stores/app.js';
 import { getCliDisplayName } from '../../../utils.js';
-import type { MqttRule, MqttSnapshot, CreateMqttRuleParams } from '../../../../src/types/mqtt-trigger.js';
+import type { MqttRule, MqttSnapshot, MqttTopicInfo, CreateMqttRuleParams } from '../../../../src/types/mqtt-trigger.js';
 import { MQTT_PROMPT_PLACEHOLDERS, promptPlaceholderIssues, topicFilterWarning } from '../../../../src/session/mqtt-trigger.js';
 import type { ProjectRecord } from '../../../../src/types/project.js';
 
@@ -27,7 +27,7 @@ const broker = reactive({ enabled: false, url: '', username: '', password: '' })
 const rule = reactive({
   name: '', topic: '', prompt: '',
   targetKind: 'session' as 'session' | 'spawn',
-  sessionId: '', cliType: '', dirPath: '', reuse: true, intervalSec: 5,
+  sessionId: '', respawn: false, cliType: '', dirPath: '', reuse: true, intervalSec: 5,
 });
 
 const STATUS_TONE = { connected: 'ok', connecting: 'warn', error: 'error', disabled: 'neutral' } as const;
@@ -56,6 +56,23 @@ function insertPlaceholder(token: string): void {
   const end = el?.selectionEnd ?? start;
   rule.prompt = rule.prompt.slice(0, start) + token + rule.prompt.slice(end);
   requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + token.length, start + token.length); });
+}
+
+/** Broker browser: what the last scan found. null = not scanned yet. */
+const topics = ref<MqttTopicInfo[] | null>(null);
+const scanning = ref(false);
+
+async function browseTopics(): Promise<void> {
+  scanning.value = true;
+  const found = await run(() => mqttClient.mqttDiscover({}));
+  scanning.value = false;
+  if (found) topics.value = found;
+}
+
+/** A bound rule is stored as a reuse spawn holding a live session; the form shows it as that session. */
+function boundSession(target: MqttRule['target']): string | null {
+  if (target.kind !== 'spawn' || !target.reuse || !target.ownSessionId) return null;
+  return sessions.value.some(session => session.id === target.ownSessionId) ? target.ownSessionId : null;
 }
 
 let offChanged: (() => void) | null = null;
@@ -91,15 +108,17 @@ async function clearPassword(): Promise<void> {
 
 function resetForm(): void {
   editingId.value = null;
-  Object.assign(rule, { name: '', topic: '', prompt: '', targetKind: 'session', sessionId: '', cliType: '', dirPath: '', reuse: true, intervalSec: 5 });
+  Object.assign(rule, { name: '', topic: '', prompt: '', targetKind: 'session', sessionId: '', respawn: false, cliType: '', dirPath: '', reuse: true, intervalSec: 5 });
 }
 
 function editRule(target: MqttRule): void {
   editingId.value = target.id;
+  const bound = boundSession(target.target);
   Object.assign(rule, {
     name: target.name, topic: target.topic, prompt: target.prompt,
-    targetKind: target.target.kind,
-    sessionId: target.target.kind === 'session' ? target.target.sessionId : '',
+    targetKind: bound ? 'session' : target.target.kind,
+    sessionId: bound ?? (target.target.kind === 'session' ? target.target.sessionId : ''),
+    respawn: bound !== null,
     cliType: target.target.kind === 'spawn' ? target.target.cliType : '',
     dirPath: target.target.kind === 'spawn' ? target.target.dirPath : '',
     reuse: target.target.kind === 'spawn' ? target.target.reuse : true,
@@ -108,6 +127,7 @@ function editRule(target: MqttRule): void {
 }
 
 function sameTarget(a: MqttRule['target'], b: CreateMqttRuleParams['target']): boolean {
+  if (b.kind === 'session' && b.onClose === 'respawn') return boundSession(a) === b.sessionId;
   if (a.kind === 'session' || b.kind === 'session') return a.kind === b.kind && (a as { sessionId?: string }).sessionId === (b as { sessionId?: string }).sessionId;
   return a.cliType === b.cliType && a.dirPath === b.dirPath && a.reuse === b.reuse;
 }
@@ -118,7 +138,7 @@ async function saveRule(): Promise<void> {
     topic: rule.topic.trim(),
     prompt: rule.prompt,
     target: rule.targetKind === 'session'
-      ? { kind: 'session', sessionId: rule.sessionId }
+      ? { kind: 'session', sessionId: rule.sessionId, ...(rule.respawn ? { onClose: 'respawn' as const } : {}) }
       : { kind: 'spawn', cliType: rule.cliType, dirPath: rule.dirPath, reuse: rule.reuse },
     minIntervalMs: Math.max(0, rule.intervalSec) * 1000,
   };
@@ -143,6 +163,8 @@ function deleteRule(target: MqttRule): void {
 }
 
 function targetLabel(target: MqttRule['target']): string {
+  const bound = boundSession(target);
+  if (bound) return `→ ${sessions.value.find(session => session.id === bound)?.name} (respawns if closed)`;
   if (target.kind === 'session') {
     return `→ ${sessions.value.find(session => session.id === target.sessionId)?.name ?? 'closed session'}`;
   }
@@ -210,8 +232,22 @@ onUnmounted(() => offChanged?.());
         <input id="mqtt-rule-name" v-model="rule.name" class="input focusable" placeholder="Doorbell" />
       </FieldRow>
       <FieldRow label="Topic" hint="+ matches one level, # the rest." for="mqtt-rule-topic">
-        <input id="mqtt-rule-topic" v-model="rule.topic" class="input focusable" placeholder="timbre/+/call/agent_question" />
+        <div class="mqtt-topic-input">
+          <input id="mqtt-rule-topic" v-model="rule.topic" class="input focusable" placeholder="timbre/+/call/agent_question" />
+          <AppButton size="sm" class="focusable" :disabled="scanning || snapshot?.status !== 'connected'" @click="browseTopics">{{ scanning ? 'Scanning…' : 'Browse topics' }}</AppButton>
+        </div>
         <p v-if="topicWarning" class="mqtt-warn" role="alert">{{ topicWarning }}</p>
+        <div v-if="topics" class="mqtt-topics" aria-label="Broker topics">
+          <p v-if="!topics.length" class="mqtt-intro">Nothing published in the last few seconds.</p>
+          <div v-for="item in topics" :key="item.topic" class="mqtt-topic">
+            <button type="button" class="mqtt-topic__name focusable" :title="item.sample" @click="rule.topic = item.topic">{{ item.topic }}</button>
+            <span class="mqtt-topic__meta">{{ item.count }}×{{ item.retained ? ' · retained' : '' }}</span>
+            <template v-if="item.shape.type === 'json'">
+              <button v-for="field in item.shape.paths" :key="field.path" type="button" class="mqtt-chip focusable" :title="field.type" @mousedown.prevent @click="insertPlaceholder(braced(`payload.${field.path}`))">{{ field.path }} <span class="mqtt-topic__type">{{ field.type }}</span></button>
+            </template>
+            <span v-else class="mqtt-topic__type">{{ item.shape.type }}</span>
+          </div>
+        </div>
       </FieldRow>
       <FieldRow label="Prompt" hint="Message data reaches the agent only through placeholders." for="mqtt-rule-prompt">
         <div class="mqtt-placeholders" aria-label="Insert placeholder">
@@ -234,6 +270,9 @@ onUnmounted(() => offChanged?.());
           <option v-for="session in sessions" :key="session.id" :value="session.id">{{ session.name }}</option>
         </select>
       </FieldRow>
+      <ToggleRow v-if="rule.targetKind === 'session'" v-model="rule.respawn" label="Respawn if closed">
+        <template #hint>Off: the rule is deleted with the session. On: a new session of the same CLI in the same folder takes over.</template>
+      </ToggleRow>
       <template v-else>
         <FieldRow label="CLI" for="mqtt-rule-cli">
           <select id="mqtt-rule-cli" v-model="rule.cliType" class="app-select app-select--secondary focusable">
@@ -272,6 +311,13 @@ onUnmounted(() => offChanged?.());
 .mqtt-warn--bad { color: var(--danger); }
 .mqtt-actions { display: flex; justify-content: flex-end; gap: var(--spacing-sm); padding-top: var(--spacing-sm); }
 .mqtt-interval { width: 6em; }
+.mqtt-topic-input { display: flex; gap: var(--spacing-sm); align-items: center; }
+.mqtt-topic-input .input { flex: 1; }
+.mqtt-topics { margin-top: var(--spacing-sm); max-height: 16em; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--spacing-xs) var(--spacing-sm); }
+.mqtt-topic { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-xs) 0; font-size: var(--font-size-sm); }
+.mqtt-topic__name { font-family: var(--font-mono); background: none; border: none; padding: 0; color: var(--text-primary); cursor: pointer; text-decoration: underline dotted; }
+.mqtt-topic__name:hover, .mqtt-topic__name:focus-visible { color: var(--accent); }
+.mqtt-topic__meta, .mqtt-topic__type { color: var(--text-secondary); }
 .mqtt-rule { padding: var(--spacing-sm) 0; border-bottom: 1px solid var(--border); }
 .mqtt-rule:last-child { border-bottom: none; }
 .mqtt-rule__head { display: flex; align-items: center; gap: var(--spacing-sm); flex-wrap: wrap; font-size: var(--font-size-sm); }

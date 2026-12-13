@@ -54,6 +54,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   // and outlive the caller: a peer or phone authoring one would keep acting
   // after revocation. Rule administration stays local.
   'mqtt_rule_create',
+  'mqtt_rule_update',
   'mqtt_rule_delete',
   // Mobile pairing + grant administration: LOCAL AI ONLY. A phone that could
   // reach these would pair further devices or widen its own allow-list — the

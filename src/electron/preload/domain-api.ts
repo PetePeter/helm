@@ -3,7 +3,7 @@ import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
 import type { SessionMission } from '../../types/session.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
-import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
+import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
 import type { ContextMenuAction } from '../../types/context-menu.js';
@@ -1307,6 +1307,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   mqttCreateRule: (params: CreateMqttRuleParams): Promise<MqttRule> => ipcRenderer.invoke('mqtt:createRule', params),
   mqttUpdateRule: (id: string, update: UpdateMqttRuleParams): Promise<MqttRule> => ipcRenderer.invoke('mqtt:updateRule', id, update),
   mqttDeleteRule: (id: string): Promise<boolean> => ipcRenderer.invoke('mqtt:deleteRule', id),
+  mqttDiscover: (options: { filter?: string; durationMs?: number }): Promise<MqttTopicInfo[]> => ipcRenderer.invoke('mqtt:discover', options),
   onMqttChanged: (callback: (snapshot: MqttSnapshot) => void) => {
     const listener = (_e: unknown, snapshot: MqttSnapshot) => { callback(snapshot); };
     ipcRenderer.on('mqtt:changed', listener);

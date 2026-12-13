@@ -8,6 +8,7 @@ import type { ArtifactFileResult } from '../../session/artifact-file-import.js';
 import type { UserTaskAttachRequest } from '../services/helm-user-task-service.js';
 import type { UserTaskChecklistItemInput } from '../../types/user-task.js';
 import type { ScheduledTaskFrozenPolicy } from '../../types/scheduled-task.js';
+import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
 import { deviceIdFromMobileSessionId, isMobileSessionId } from '../../mobile/mobile-identity.js';
 import { parsePlanTask } from '../../session/operator-tasks.js';
@@ -119,6 +120,38 @@ function artifactFileReceipt(result: ArtifactFileResult) {
  * only trustworthy identity is the server-derived authContext.sessionId; throw
  * a clear error when Helm did not inject it.
  */
+/** The one rule target an mqtt_rule_* call names, or null when it names none. */
+function mqttTargetFromArgs(args: Record<string, unknown>, authContext: AuthContext, tool: string): CreateMqttRuleParams['target'] | null {
+  const spawn = args.cliType !== undefined || args.dirPath !== undefined;
+  const callerTarget = args.targetSession === 'caller';
+  if (args.targetSession !== undefined && !callerTarget) throw new Error('targetSession must be "caller" when provided');
+  const given = [callerTarget, args.sessionId !== undefined, spawn].filter(Boolean).length;
+  if (given > 1) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');
+  if (args.onClose !== undefined && args.onClose !== 'delete' && args.onClose !== 'respawn') throw new Error('onClose must be "delete" or "respawn"');
+  if (args.onClose !== undefined && (spawn || given === 0)) throw new Error('onClose applies to a session target only');
+  if (given === 0) return null;
+  if (spawn) {
+    return {
+      kind: 'spawn',
+      cliType: asString(args.cliType, 'cliType is required for a spawn target'),
+      dirPath: asString(args.dirPath, 'dirPath is required for a spawn target'),
+      reuse: args.reuse === true,
+    };
+  }
+  return {
+    kind: 'session',
+    sessionId: callerTarget ? requireCallerSession(authContext, tool) : asString(args.sessionId, 'sessionId is required'),
+    ...(args.onClose === 'respawn' ? { onClose: 'respawn' as const } : {}),
+  };
+}
+
+function mqttOptionalFields(args: Record<string, unknown>): { minIntervalMs?: number; enabled?: boolean } {
+  return {
+    ...(typeof args.minIntervalMs === 'number' ? { minIntervalMs: args.minIntervalMs } : {}),
+    ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),
+  };
+}
+
 function requireCallerSession(authContext: AuthContext, tool: string): string {
   if (!authContext.sessionId) {
     throw new Error(
@@ -1091,36 +1124,46 @@ export async function callMcpTool(
       case 'scheduler_delete':
         return service.deleteScheduledTask(asString(args.id, 'id is required'));
       case 'mqtt_rule_create': {
-        const spawn = args.cliType !== undefined || args.dirPath !== undefined;
-        const callerTarget = args.targetSession === 'caller';
-        if (args.targetSession !== undefined && !callerTarget) throw new Error('targetSession must be "caller" when provided');
-        if ([callerTarget, args.sessionId !== undefined, spawn].filter(Boolean).length !== 1) {
-          throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');
-        }
-        const target = spawn
-          ? {
-            kind: 'spawn' as const,
-            cliType: asString(args.cliType, 'cliType is required for a spawn target'),
-            dirPath: asString(args.dirPath, 'dirPath is required for a spawn target'),
-            reuse: args.reuse === true,
-          }
-          : {
-            kind: 'session' as const,
-            sessionId: callerTarget ? requireCallerSession(authContext, 'mqtt_rule_create') : asString(args.sessionId, 'sessionId is required'),
-          };
+        const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
+        if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');
         return service.createMqttRule({
           name: asString(args.name, 'name is required'),
           topic: asString(args.topic, 'topic is required'),
           prompt: asString(args.prompt, 'prompt is required'),
           target,
-          ...(typeof args.minIntervalMs === 'number' ? { minIntervalMs: args.minIntervalMs } : {}),
-          ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),
+          ...mqttOptionalFields(args),
         });
       }
-      case 'mqtt_rule_list':
-        return service.listMqttRules();
+      case 'mqtt_rule_update': {
+        const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_update');
+        return service.updateMqttRule(asString(args.id, 'id is required'), {
+          ...(typeof args.name === 'string' ? { name: args.name } : {}),
+          ...(typeof args.topic === 'string' ? { topic: args.topic } : {}),
+          ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
+          ...(target ? { target } : {}),
+          ...mqttOptionalFields(args),
+        });
+      }
+      case 'mqtt_rule_get': {
+        const id = asString(args.id, 'id is required');
+        const rule = service.getMqttRule(id);
+        if (!rule) throw new Error(`MQTT rule not found: ${id}`);
+        return rule;
+      }
+      case 'mqtt_rule_list': {
+        if (args.targetSession !== undefined && args.targetSession !== 'caller') throw new Error('targetSession must be "caller" when provided');
+        const sessionId = args.targetSession === 'caller'
+          ? requireCallerSession(authContext, 'mqtt_rule_list')
+          : typeof args.sessionId === 'string' ? args.sessionId : undefined;
+        return service.listMqttRules(sessionId);
+      }
       case 'mqtt_rule_delete':
         return service.deleteMqttRule(asString(args.id, 'id is required'));
+      case 'mqtt_discover':
+        return service.discoverMqttTopics({
+          ...(typeof args.filter === 'string' ? { filter: args.filter } : {}),
+          ...(typeof args.durationMs === 'number' ? { durationMs: args.durationMs } : {}),
+        });
       case 'artifact_create': {
         const sessionId = requireCallerSession(authContext, 'artifact_create');
         if (args.filePath !== undefined) {

@@ -9,14 +9,18 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import mqtt, { type MqttClient } from 'mqtt';
 import { logger } from '../utils/logger.js';
-import { assertTopicFilter, renderTriggerPrompt, topicMatches } from './mqtt-trigger.js';
+import { assertTopicFilter, payloadShape, renderTriggerPrompt, topicMatches } from './mqtt-trigger.js';
 import type {
   CreateMqttRuleParams, MqttBrokerConfig, MqttConnectionStatus, MqttRule, MqttRuleTarget,
-  MqttTriggerState, UpdateMqttRuleParams,
+  MqttTopicInfo, MqttTriggerState, UpdateMqttRuleParams,
 } from '../types/mqtt-trigger.js';
 
 export const DEFAULT_MQTT_URL = 'mqtt://homeassistant.local:1883';
 export const DEFAULT_MIN_INTERVAL_MS = 5_000;
+export const DEFAULT_DISCOVER_MS = 3_000;
+export const MAX_DISCOVER_MS = 30_000;
+const MAX_DISCOVER_TOPICS = 500;
+const MAX_SAMPLE_CHARS = 500;
 
 export interface MqttSpawnRequest {
   cliType: string;
@@ -32,6 +36,8 @@ export interface MqttTriggerDeps {
   /** Spawns a session delivering `prompt` as its first message; returns its id. */
   spawn: (request: MqttSpawnRequest) => string;
   sessionExists: (sessionId: string) => boolean;
+  /** CLI type and folder of a live session; seeds a respawn binding. */
+  describeSession: (sessionId: string) => { cliType: string; dirPath: string } | null;
   connect?: (config: MqttBrokerConfig) => MqttClient;
   now?: () => number;
 }
@@ -123,13 +129,32 @@ export class MqttTriggerManager extends EventEmitter {
 
   // --- Rules --------------------------------------------------------------
 
-  listRules(): MqttRule[] { return this.state.rules.map(rule => ({ ...rule, target: { ...rule.target } })); }
+  listRules(): MqttRule[] { return this.state.rules.map(copyRule); }
+
+  getRule(id: string): MqttRule | null {
+    const rule = this.state.rules.find(r => r.id === id);
+    return rule ? copyRule(rule) : null;
+  }
+
+  /** Rules delivering to `sessionId`: pinned to it, or bound to it with respawn. */
+  rulesForSession(sessionId: string): MqttRule[] {
+    return this.state.rules.filter(rule => boundSessionId(rule) === sessionId).map(copyRule);
+  }
+
+  /** A closed session takes its pinned rules with it; bound rules respawn on their next trigger. */
+  sessionClosed(sessionId: string): void {
+    const before = this.state.rules.length;
+    this.state.rules = this.state.rules.filter(rule => !(rule.target.kind === 'session' && rule.target.sessionId === sessionId));
+    if (this.state.rules.length === before) return;
+    logger.info(`[MqttTrigger] Session ${sessionId} closed: removed ${before - this.state.rules.length} pinned rule(s)`);
+    this.rulesChanged();
+  }
 
   createRule(params: CreateMqttRuleParams): MqttRule {
     const rule: MqttRule = {
       id: randomUUID(),
       createdAt: this.now(),
-      ...validated(params as Required<CreateMqttRuleParams>),
+      ...validated({ ...params, target: this.resolveTarget(params.target) } as Required<CreateMqttRuleParams>),
     };
     this.state.rules.push(rule);
     this.rulesChanged();
@@ -142,7 +167,7 @@ export class MqttTriggerManager extends EventEmitter {
       name: update.name ?? rule.name,
       topic: update.topic ?? rule.topic,
       prompt: update.prompt ?? rule.prompt,
-      target: update.target ?? rule.target,
+      target: update.target ? this.resolveTarget(update.target) : rule.target,
       minIntervalMs: update.minIntervalMs ?? rule.minIntervalMs,
       enabled: update.enabled ?? rule.enabled,
     });
@@ -199,7 +224,62 @@ export class MqttTriggerManager extends EventEmitter {
     return sessionId;
   }
 
+  // --- Discovery ----------------------------------------------------------
+
+  /**
+   * Listen on `filter` for `durationMs` with a separate short-lived client, so
+   * the scan's subscription (and the retained messages it pulls) never fires
+   * rules. Returns each topic seen, sorted, with its latest (untrusted) payload sample.
+   */
+  async discover(options: { filter?: string; durationMs?: number }): Promise<MqttTopicInfo[]> {
+    if (!this.state.broker.enabled) throw new Error('MQTT broker is not enabled');
+    const filter = (options.filter ?? '#').trim();
+    assertTopicFilter(filter);
+    const durationMs = Math.min(Math.max(options.durationMs ?? DEFAULT_DISCOVER_MS, 0), MAX_DISCOVER_MS);
+    const seen = new Map<string, MqttTopicInfo>();
+    const client = (this.deps.connect ?? defaultConnect)(this.state.broker);
+    try {
+      // A silent or refusing broker surfaces as 'error' (connectTimeout / ECONNREFUSED).
+      await new Promise<void>((resolve, reject) => {
+        client.once('error', reject);
+        client.on('message', (topic, payload, packet) => {
+          const count = (seen.get(topic)?.count ?? 0) + 1;
+          if (count === 1 && seen.size >= MAX_DISCOVER_TOPICS) return;
+          // The latest message wins: it is the topic's current state.
+          const text = payload.toString('utf8');
+          seen.set(topic, {
+            topic, count, retained: packet.retain === true,
+            sample: text.length > MAX_SAMPLE_CHARS ? `${text.slice(0, MAX_SAMPLE_CHARS)}…[truncated]` : text,
+            shape: payloadShape(text),
+          });
+        });
+        client.once('connect', () => {
+          client.subscribe(filter, (err) => {
+            if (err) return reject(err);
+            setTimeout(resolve, durationMs);
+          });
+        });
+      });
+    } finally {
+      client.removeAllListeners();
+      client.on('error', () => {});
+      client.end(true);
+    }
+    return [...seen.values()].sort((a, b) => a.topic.localeCompare(b.topic));
+  }
+
   // --- Internals ----------------------------------------------------------
+
+  /** Turn a respawn session binding into the reuse spawn target it is stored as. */
+  private resolveTarget(target: CreateMqttRuleParams['target']): CreateMqttRuleParams['target'] | MqttRuleTarget {
+    if (target?.kind !== 'session' || target.onClose !== 'respawn') {
+      return target?.kind === 'session' ? { kind: 'session', sessionId: target.sessionId } : target;
+    }
+    const sessionId = target.sessionId?.trim();
+    const session = sessionId ? this.deps.describeSession(sessionId) : null;
+    if (!session) throw new Error(`Session ${sessionId} not found; a respawn binding needs a live session`);
+    return { kind: 'spawn', cliType: session.cliType, dirPath: session.dirPath, reuse: true, ownSessionId: sessionId };
+  }
 
   private requireRule(id: string): MqttRule {
     const rule = this.state.rules.find(r => r.id === id);
@@ -241,6 +321,12 @@ export class MqttTriggerManager extends EventEmitter {
     this.deps.persist(this.state);
     this.emit('changed');
   }
+}
+
+function copyRule(rule: MqttRule): MqttRule { return { ...rule, target: { ...rule.target } }; }
+
+function boundSessionId(rule: MqttRule): string | undefined {
+  return rule.target.kind === 'session' ? rule.target.sessionId : rule.target.reuse ? rule.target.ownSessionId : undefined;
 }
 
 /** Re-validate a persisted rule; anything that no longer validates is dropped. */

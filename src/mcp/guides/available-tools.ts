@@ -130,7 +130,10 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'scheduler_cancel', title: 'Cancel Scheduler Entry', description: 'Cancel a pending scheduled task.' },
     { name: 'scheduler_delete', title: 'Delete Scheduler Entry', description: 'Delete a scheduled task and cancel its pending run.' },
     { name: 'mqtt_rule_create', title: 'Create MQTT Trigger Rule', description: 'Map an MQTT topic filter to a prompt delivered to a session (existing, caller, or spawned) when a message arrives.' },
-    { name: 'mqtt_rule_list', title: 'List MQTT Trigger Rules', description: 'List MQTT trigger rules.' },
+    { name: 'mqtt_rule_update', title: 'Update MQTT Trigger Rule', description: 'Change an MQTT trigger rule; only the given fields change.' },
+    { name: 'mqtt_rule_get', title: 'Get MQTT Trigger Rule', description: 'Get one MQTT trigger rule by id.' },
+    { name: 'mqtt_rule_list', title: 'List MQTT Trigger Rules', description: 'List MQTT trigger rules, optionally only those delivering to a session.' },
+    { name: 'mqtt_discover', title: 'Discover MQTT Topics', description: 'Scan the broker for topics and their payload shapes.' },
     { name: 'mqtt_rule_delete', title: 'Delete MQTT Trigger Rule', description: 'Delete an MQTT trigger rule by id.' },
   ];
 }

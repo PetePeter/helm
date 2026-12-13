@@ -1,3 +1,4 @@
+import type { SessionRemovedEvent } from '../types/session.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { ConfigLoader } from '../config/loader.js';
 import { getProfilePersistencePaths } from '../session/persistence-paths.js';
@@ -166,6 +167,14 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       return sessionId;
     },
     sessionExists: sessionId => sessionManager.hasSession(sessionId),
+    describeSession: sessionId => {
+      const session = sessionManager.getSession(sessionId);
+      return session?.workingDir ? { cliType: session.cliType, dirPath: session.workingDir } : null;
+    },
+  });
+  // A restore rollback is not a user close, so pinned rules survive it.
+  sessionManager.on('session:removed', ({ sessionId, reason }: SessionRemovedEvent) => {
+    if (!reason) mqttTriggerManager.sessionClosed(sessionId);
   });
   const startupPromptWatcher = new StartupPromptWatcher({
     getPrompts: cliType => configLoader.getStartupPrompts(cliType),

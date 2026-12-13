@@ -5,7 +5,7 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import type { MqttTriggerManager } from '../../session/mqtt-trigger-manager.js';
 import type { WindowManager } from '../window-manager.js';
-import type { CreateMqttRuleParams, MqttBrokerConfig, MqttSnapshot, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
+import type { CreateMqttRuleParams, MqttBrokerConfig, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 
 export function mqttSnapshot(manager: MqttTriggerManager): MqttSnapshot {
   const { password, ...broker } = manager.getBroker();
@@ -31,4 +31,5 @@ export function setupMqttHandlers(manager: MqttTriggerManager, windowManager?: W
   ipcMain.handle('mqtt:createRule', (_event, params: CreateMqttRuleParams) => manager.createRule(params));
   ipcMain.handle('mqtt:updateRule', (_event, id: string, update: UpdateMqttRuleParams) => manager.updateRule(id, update));
   ipcMain.handle('mqtt:deleteRule', (_event, id: string) => manager.deleteRule(id));
+  ipcMain.handle('mqtt:discover', (_event, options: { filter?: string; durationMs?: number }): Promise<MqttTopicInfo[]> => manager.discover(options ?? {}));
 }

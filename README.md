@@ -436,7 +436,7 @@ Helm can run an agent loop directly against an OpenAI-compatible chat-completion
 
 ## MQTT Triggers
 
-Point Helm at an MQTT broker (for example Home Assistant's Mosquitto) under **Settings → Connections → MQTT triggers**. A rule maps a topic filter (`+`/`#` wildcards) to a prompt template (`{topic}`, `{payload}`, `{payload.a.b}`) and a target: an existing session, or a new session of a chosen CLI in a project folder, optionally reused. A per-rule minimum interval drops floods. Payload values are inserted as quoted untrusted data and are never parsed as key sequences. Agents can manage rules with `mqtt_rule_create` / `mqtt_rule_list` / `mqtt_rule_delete`. The broker is off by default. See [docs/mqtt-triggers.md](docs/mqtt-triggers.md).
+Point Helm at an MQTT broker (for example Home Assistant's Mosquitto) under **Settings → Connections → MQTT triggers**. A rule maps a topic filter (`+`/`#` wildcards) to a prompt template (`{topic}`, `{payload}`, `{payload.a.b}`) and a target: an existing session (pinned, or bound so a new session of the same CLI takes over when it closes), or a new session of a chosen CLI in a project folder, optionally reused. **Browse topics** scans the broker for what is published and the payload fields each topic carries. A per-rule minimum interval drops floods. Payload values are inserted as quoted untrusted data and are never parsed as key sequences. Agents can discover topics with `mqtt_discover` and manage rules with `mqtt_rule_create` / `mqtt_rule_update` / `mqtt_rule_get` / `mqtt_rule_list` / `mqtt_rule_delete`. The broker is off by default. See [docs/mqtt-triggers.md](docs/mqtt-triggers.md).
 
 ## Fleet (Cross-Machine)
 
