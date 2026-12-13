@@ -30,6 +30,7 @@ import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
+import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
 import { HelmDirectoryService } from './services/helm-directory-service.js';
@@ -2197,8 +2198,9 @@ export class HelmControlService extends EventEmitter {
     return sessionId ? manager.rulesForSession(sessionId) : manager.listRules();
   }
 
-  discoverMqttTopics(options: { filter?: string; durationMs?: number }): Promise<MqttTopicInfo[]> {
-    return this.requireMqtt().discover(options);
+  /** Samples are publisher data, so the result carries the same untrusted-data note as trigger prompts. */
+  async discoverMqttTopics(options: { filter?: string; durationMs?: number }): Promise<{ note: string; topics: MqttTopicInfo[] }> {
+    return { note: UNTRUSTED_PAYLOAD_NOTE, topics: await this.requireMqtt().discover(options) };
   }
 
   deleteMqttRule(id: string): { ok: true } {
