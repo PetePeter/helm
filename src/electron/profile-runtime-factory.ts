@@ -201,6 +201,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     persist: roles => saveRoles(roles, paths.rolesFile),
     skillExists: skillId => skillManager.get(skillId) !== null,
   });
+  sessionManager.setRoleResolver(roleId => roleManager.get(roleId));
   const factoryManager = new FactoryManager({
     initial: loadFactories(paths.factoriesFile),
     persist: factories => saveFactories(factories, paths.factoriesFile),

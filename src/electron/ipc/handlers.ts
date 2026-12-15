@@ -357,6 +357,7 @@ export function registerIPCHandlers(
   const hookReceiver = new HookReceiver({
     getSession: (sessionId) => registry.findSessionOwner(sessionId)?.sessionManager.getSession(sessionId) ?? null,
     getDenyRules: (provider) => configLoader.getHookDenyRules(provider),
+    getRole: (sessionId, roleId) => registry.findSessionOwner(sessionId)?.roleManager.get(roleId) ?? null,
   });
   // G4 dual-path capability: does a recipient session inject its inter-session
   // rules via hooks (so the prepended header can be skipped)? Read live, on

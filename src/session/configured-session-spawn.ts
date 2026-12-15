@@ -16,6 +16,9 @@ import { assertCwdInProfileProjects, getDefaultProfileProjectCwd } from './profi
 import { scheduleSessionReloadPrompt } from './session-reload-prompt.js';
 import { getActiveSandbox } from '../utils/sandbox-state.js';
 import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
+import { ADHOC_ROLE_ID } from './role-manager.js';
+import { roleSpawnArgs } from './role-spawn-args.js';
+import { inferCliProvider } from './hooks/hook-providers.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
 
@@ -64,8 +67,10 @@ export interface ConfiguredSessionSpawnParams {
   creatorSessionId?: string;
   /** Born with its role/lock so no listener ever sees it as a plain session (the operator). */
   role?: SessionInfo['role'];
-  /** Software Factory role id; absent = adhoc. */
+  /** Software Factory role id; absent = adhoc (a resume keeps the one its row already has). */
   factoryRoleId?: string;
+  /** The factory instance the session works in. */
+  factoryId?: string;
   locked?: boolean;
   /** Seed session-scoped reload context before its first CLI hook can run. */
   prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
@@ -107,6 +112,11 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
     ? params.resumeThreadId ?? params.sessionManager.getSession(sessionId)?.cliThreadId
     : undefined;
   const normalizedCwd = normalizeProjectPath(cwd);
+  // A restart or bin-restore resume names no role of its own: the row (or the
+  // caller, for a bin entry) carries it, and it must keep applying.
+  const factoryRoleId = params.factoryRoleId
+    ?? (isResume ? params.sessionManager.getSession(sessionId)?.factoryRoleId : undefined);
+  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg);
   if (cfg?.api && cfg?.comfyUi) throw new Error('A tool type cannot be both API and ComfyUI');
 
   // An API tool has no CLI: Helm hosts the agent loop and adopts it like a Remote row.
@@ -142,7 +152,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
         ...(params.creatorSessionId ? { creatorSessionId: params.creatorSessionId } : {}),
       });
       startNotified = true;
-      launched = spawnCliProcess(params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd });
+      launched = spawnCliProcess(roleArgs ? { ...params, extraArgs: [params.extraArgs, roleArgs].filter(Boolean).join(' ') } : params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd });
     }
     const { pty } = launched;
     const sessionInfo = {
@@ -157,7 +167,8 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       ...(params.createdByPeerId ? { createdByPeerId: params.createdByPeerId } : {}),
       ...(params.createdByMobileDeviceId ? { createdByMobileDeviceId: params.createdByMobileDeviceId } : {}),
       ...(params.role ? { role: params.role } : {}),
-      ...(params.factoryRoleId ? { factoryRoleId: params.factoryRoleId } : {}),
+      ...(factoryRoleId ? { factoryRoleId } : {}),
+      ...(params.factoryId ? { factoryId: params.factoryId } : {}),
       ...(params.locked ? { locked: true } : {}),
       ...(preparation?.sessionContext ?? {}),
       ...(apiProcess ? { apiTool: true } : {}),
@@ -209,6 +220,24 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   });
 
   return { sessionId, cliSessionName, pty, rawCommand, command, args };
+}
+
+/**
+ * The command-line limits a factory role puts on the session. Throws before
+ * anything spawns when the role is unknown or cannot be confined on this CLI
+ * type: a session that names a role never starts without its limits.
+ */
+function resolveRoleArgs(
+  params: ConfiguredSessionSpawnParams,
+  roleId: string | undefined,
+  cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
+): string {
+  if (!roleId || roleId === ADHOC_ROLE_ID) return '';
+  const role = params.sessionManager.getRoleResolver?.()?.(roleId) ?? null;
+  if (!role) throw new Error(`Role "${roleId}" is not defined, so the session cannot start under it. Define it with role_set first.`);
+  // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
+  const provider = cfg && !cfg.api && !cfg.comfyUi ? inferCliProvider(cfg) : null;
+  return roleSpawnArgs(role, provider);
 }
 
 function rollbackSessionPreparation(preparation: SessionSpawnPreparation | undefined, sessionId: string): void {

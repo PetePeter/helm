@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnConfiguredSession } from '../../src/session/configured-session-spawn.js';
+import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
 import { makeFactoryHarness } from './factory-harness.js';
 
@@ -61,6 +63,61 @@ describe('spawning a session with a role', () => {
 
     const switched = (h.service as any).sessionService.switchCli(created.id, 'claude-code', {});
     expect(h.sessions.get(switched.newSessionId)?.factoryRoleId).toBe('reviewer');
+  });
+});
+
+describe('role limits at spawn', () => {
+  const spawnedCommand = (h: ReturnType<typeof makeFactoryHarness>) => (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
+
+  it('starts a reviewer on codex read-only and a boss on claude without the writing tools', () => {
+    const h = makeFactoryHarness();
+    h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
+    expect(spawnedCommand(h)).toBe('codex --sandbox read-only');
+    h.service.spawnCli('claude-code', process.cwd(), 'Boss', { roleId: 'boss' });
+    expect(spawnedCommand(h)).toBe('claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit');
+  });
+
+  it('adds nothing to an ad hoc spawn', () => {
+    const h = makeFactoryHarness();
+    h.service.spawnCli('codex', process.cwd(), 'Plain');
+    expect(spawnedCommand(h)).toBe('codex');
+  });
+
+  it('does not start a restricted role on a tool Helm cannot confine', () => {
+    const h = makeFactoryHarness();
+    expect(() => h.service.spawnCli('plain', process.cwd(), 'X', { roleId: 'reviewer' })).toThrow(/cannot confine/);
+    expect(h.ptyManager.spawn).not.toHaveBeenCalled();
+    expect(h.sessions.size).toBe(0);
+  });
+
+  it('keeps the limits when the session is resumed from its row', () => {
+    const h = makeFactoryHarness();
+    h.sessions.set('r1', { id: 'r1', name: 'R', cliType: 'codex', factoryRoleId: 'reviewer', cliThreadId: 'thread-9' });
+    spawnConfiguredSession({
+      ptyManager: h.ptyManager as never, sessionManager: h.sessionManager as never, configLoader: h.configLoader as never,
+      sessionId: 'r1', cliType: 'codex', cwd: process.cwd(), resumeSessionName: 'cli-name',
+    });
+    expect(spawnedCommand(h)).toBe('codex resume thread-9 --sandbox read-only');
+  });
+
+  it('refuses to resume a session whose role has since vanished, instead of resuming it unrestricted', () => {
+    const h = makeFactoryHarness();
+    h.sessions.set('r1', { id: 'r1', name: 'R', cliType: 'codex', factoryRoleId: 'deleted-role' });
+    expect(() => spawnConfiguredSession({
+      ptyManager: h.ptyManager as never, sessionManager: h.sessionManager as never, configLoader: h.configLoader as never,
+      sessionId: 'r1', cliType: 'codex', cwd: process.cwd(), resumeSessionName: 'cli-name',
+    })).toThrow(/deleted-role/);
+    expect(h.ptyManager.spawn).not.toHaveBeenCalled();
+  });
+
+  it('carries role and factory through the recycle bin so a restored session is not promoted to adhoc', () => {
+    const appended: Array<Record<string, unknown>> = [];
+    recordRemovedSession(
+      { sessionId: 's1', timestamp: 1, session: { id: 's1', name: 'W', cliType: 'codex', processId: 1, cliSessionName: 'c', workingDir: '/w', factoryRoleId: 'worker', factoryId: 'f1' } } as never,
+      { append: entry => { appended.push(entry); return { id: 'e', ...entry } as never; } },
+      () => {},
+    );
+    expect(appended[0]).toMatchObject({ factoryRoleId: 'worker', factoryId: 'f1' });
   });
 });
 

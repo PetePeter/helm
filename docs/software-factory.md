@@ -1,6 +1,6 @@
 # Software Factory
 
-**Status: backend only, built in slices (roles, factory instances so far). No UI yet.**
+**Status: backend only, built in slices (roles, factory instances, spawn-arg and hook enforcement so far). No UI yet.**
 
 A Factory lets one session (the *boss*) run a small team of other sessions
 (*workers*, *reviewers*) on a project without anyone being able to wreck the
@@ -58,12 +58,50 @@ cannot be deleted. An adhoc session belongs to no factory.
 A brief is a request; a model can ignore it, forget it after compaction, or be
 talked out of it. So each role limit is applied wherever Helm has a lever:
 
-- **Spawn arguments** per CLI provider (sandbox / disallowed tools).
-- **Hook policy**: PreToolUse denies, naming the Helm tool to use instead.
+- **Spawn arguments** per provider (`role-spawn-args.ts`): codex runs
+  `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
+  worker; claude gets `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for
+  write:none. A restricted role on a tool Helm can neither flag nor hook (a plain
+  shell, an API tool) does not start.
+- **Hook policy** (`hooks/factory-role-policy.ts`): PreToolUse denies write tools
+  whose target is outside the worker's worktree (or any write for write:none) and
+  raw `git worktree`, `git branch -d/-D` and `git push` for every factory role.
+  Each reason names the Helm tool to use instead (`factory_spawn`,
+  `factory_merge`), since the CLI feeds it back to the model.
 - **MCP gates**: who may spawn, merge or close.
+
+```mermaid
+flowchart LR
+    S[Session starts] --> A{role?}
+    A -->|adhoc / none| F1[today: nothing added, hooks fail open]
+    A -->|factory role| P[spawn args per provider]
+    P --> H[hook policy on every tool call]
+    H -->|unreadable, unknown role, error| D[deny: fail CLOSED]
+    H -->|clear violation| D
+    H -->|ok| T[tool runs]
+```
+
+The two layers differ on purpose. The ordinary deny rules are user data and fail
+open, because a broken rule must never brick a session. A factory role exists to
+confine, so its checks fail **closed**: a write whose path cannot be read, a shell
+call with no readable command, a role that cannot be found, or an error all deny.
+A session that names a role nobody can find is treated as read-only, never as
+unrestricted, and one resumed under a deleted role does not start.
+
+The role has to follow the session everywhere a CLI is spawned, or restarting or
+restoring it from the recycle bin would quietly promote it to adhoc. So the
+resolver hangs off the `SessionManager` (like the spawn cwd context) rather than
+being passed by each caller, a resume re-reads the role from the session row, and
+recycle-bin entries carry `factoryRoleId` / `factoryId`.
 
 The parent link is the existing `createdBySessionId` / `reportsTo`; no second
 hierarchy is stored.
+
+## Known limits
+
+- A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are
+  sandboxed by their spawn args, claude write:none by its disallowed tools.
+- The path limit of a worker rests on hooks, so it needs the CLI's hooks installed.
 
 ## MCP surface so far
 

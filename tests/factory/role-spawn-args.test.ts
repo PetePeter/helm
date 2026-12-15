@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
+import { roleSpawnArgs } from '../../src/session/role-spawn-args.js';
+
+const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
+
+describe('roleSpawnArgs', () => {
+  it('sandboxes codex per write scope', () => {
+    expect(roleSpawnArgs(role('reviewer'), 'codex')).toBe('--sandbox read-only');
+    expect(roleSpawnArgs(role('boss'), 'codex')).toBe('--sandbox read-only');
+    expect(roleSpawnArgs(role('worker'), 'codex')).toBe('--sandbox workspace-write');
+  });
+
+  it('takes the file-writing tools away from a write:none claude, and leaves a worker to the hook policy', () => {
+    expect(roleSpawnArgs(role('boss'), 'claude')).toBe('--disallowedTools Edit,MultiEdit,Write,NotebookEdit');
+    expect(roleSpawnArgs(role('worker'), 'claude')).toBe('');
+  });
+
+  it('adds nothing for adhoc or any write scope, on any provider', () => {
+    for (const provider of ['claude', 'codex', 'copilot', null] as const) {
+      expect(roleSpawnArgs(role('adhoc'), provider)).toBe('');
+    }
+  });
+
+  it('leaves copilot to the hook policy, which its hooks cover', () => {
+    expect(roleSpawnArgs(role('worker'), 'copilot')).toBe('');
+  });
+
+  it('refuses a restricted role on a tool Helm cannot confine (no provider, no hooks)', () => {
+    expect(() => roleSpawnArgs(role('worker'), null)).toThrow(/cannot confine/);
+    expect(() => roleSpawnArgs(role('boss'), null)).toThrow(/cannot confine/);
+  });
+});

@@ -31,6 +31,9 @@ export interface RecycleBinEntry {
   runtimeGroupId?: string;
   /** The runtime group's display name at close time, used to recreate the group on restore. */
   runtimeGroupName?: string;
+  /** Software Factory role and instance at close time: a restored session keeps its limits (docs/software-factory.md). */
+  factoryRoleId?: string;
+  factoryId?: string;
   /** The session's mission at close time — re-applied verbatim on restore. */
   mission?: SessionMission;
   /** The session's mission-bar height at close time. */

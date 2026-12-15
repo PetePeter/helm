@@ -6,6 +6,7 @@ import type { ProjectStore } from './project-store.js';
 import { normalizeProjectPath } from './project-identity.js';
 import { normalizeMissionBarHeight, normalizeMissionText, isSessionMission } from './mission.js';
 import type { SessionMission } from '../types/session.js';
+import type { RoleDefinition } from '../types/factory.js';
 
 /** Window over which field updates are coalesced into a single sessions.yaml write. */
 export const PERSIST_COALESCE_MS = 1000;
@@ -32,6 +33,7 @@ export class SessionManager extends EventEmitter {
   private readonly projectStore?: ProjectStore;
   private readonly userProfileId: string;
   private readonly hasExplicitProfileIdentity: boolean;
+  private roleResolver: ((roleId: string) => RoleDefinition | null) | null = null;
   private readonly sessionsFile?: string;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -55,6 +57,20 @@ export class SessionManager extends EventEmitter {
 
   getUserProfileId(): string {
     return this.userProfileId;
+  }
+
+  /**
+   * How a spawn finds the Software Factory role a session works under. It lives
+   * on the session container, like the spawn cwd context, so EVERY spawn path
+   * (MCP, restart resume, recycle-bin restore) applies the role's limits
+   * without each caller remembering to look it up.
+   */
+  setRoleResolver(resolver: (roleId: string) => RoleDefinition | null): void {
+    this.roleResolver = resolver;
+  }
+
+  getRoleResolver(): ((roleId: string) => RoleDefinition | null) | null {
+    return this.roleResolver;
   }
 
   getSpawnCwdContext(): { userProfileId?: string; projectStore?: ProjectStore } {

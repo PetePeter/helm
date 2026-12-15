@@ -7,7 +7,9 @@
  * without changing the policy decision. Other events may return context or a
  * one-shot stop block.
  *
- * FAIL OPEN on every decision path: unknown tools and events allow by
+ * FAIL OPEN on every decision path — except for a session working under a
+ * factory role (docs/software-factory.md), whose checks FAIL CLOSED: for it a
+ * crashed decision is a deny, because the role exists to confine it. The rest: unknown tools and events allow by
  * construction, and any error inside the decision machinery — a throwing
  * session lookup, a broken rule source, a throwing responder — is swallowed
  * into a no-op. A crashed or confused decision must never brick a session.
@@ -18,6 +20,8 @@ import { encodeDenyResponse, normaliseHookEvent, type HookEvent, type HookProvid
 import { decideHookPolicy } from './hook-policy.js';
 import type { InjectorResponse } from './context-injector.js';
 import type { SessionInfo } from '../../types/session.js';
+import type { RoleDefinition } from '../../types/factory.js';
+import { ADHOC_ROLE_ID } from '../role-manager.js';
 import { logger } from '../../utils/logger.js';
 
 export interface HookReceiverDeps {
@@ -26,6 +30,8 @@ export interface HookReceiverDeps {
   getSession?: (helmSessionId: string) => SessionInfo | null;
   /** Deny rules for a provider, read live from config; empty = deny nothing. */
   getDenyRules?: (cli: HookProvider) => readonly unknown[] | null;
+  /** The factory role a session works under, read live from its profile; null = no such role. */
+  getRole?: (helmSessionId: string, roleId: string) => RoleDefinition | null;
   /**
    * G4's non-deny responder (injection, nudges). Null/absent = no-op for
    * every event the policy is not involved in. Absent in G1/G2 wiring.
@@ -105,10 +111,14 @@ export class HookReceiver extends EventEmitter {
    */
   private async decide(event: HookEvent): Promise<HookReceiveResult> {
     if (event.event !== 'PreToolUse') return NO_OP;
+    let session: SessionInfo | null = null;
     try {
+      // Session first: if anything after it throws, the catch must know whether a factory role is at stake.
+      session = event.helmSessionId ? this.deps.getSession?.(event.helmSessionId) ?? null : null;
       const rules = this.deps.getDenyRules?.(event.cli) ?? [];
-      const session = event.helmSessionId ? this.deps.getSession?.(event.helmSessionId) ?? null : null;
-      const decision = decideHookPolicy(event, session, rules);
+      const roleId = session?.factoryRoleId;
+      const role = roleId && roleId !== ADHOC_ROLE_ID ? this.deps.getRole?.(event.helmSessionId!, roleId) ?? null : undefined;
+      const decision = decideHookPolicy(event, session, rules, role);
       if (decision.decision === 'deny') {
         logger.info(
           `[Hook] Denied ${event.cli} ${event.toolName} session=${event.helmSessionId ?? '?'}: ${decision.reason}`,
@@ -118,6 +128,10 @@ export class HookReceiver extends EventEmitter {
       }
       return (await this.safeRespond(event)) ?? NO_OP;
     } catch (error) {
+      if (session?.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) {
+        logger.warn(`[Hook] Policy failed CLOSED for factory role ${session.factoryRoleId}, ${event.cli} ${event.toolName}: ${String(error)}`);
+        return { statusCode: 200, body: encodeDenyResponse(event, 'Helm could not check this tool call against your role, so it is refused rather than guessed at.') };
+      }
       logger.warn(`[Hook] Policy failed open for ${event.cli} ${event.toolName}: ${String(error)}`);
       return (await this.safeRespond(event)) ?? NO_OP;
     }

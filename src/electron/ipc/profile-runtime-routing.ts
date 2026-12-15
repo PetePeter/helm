@@ -78,6 +78,8 @@ export function createProfileRecycleBinRestorer(options: {
         cwd: entry.workingDir,
         resumeSessionName: entry.cliSessionName,
         resumeThreadId: entry.cliThreadId,
+        ...(entry.factoryRoleId ? { factoryRoleId: entry.factoryRoleId } : {}),
+        ...(entry.factoryId ? { factoryId: entry.factoryId } : {}),
         markRestored: sessionId => options.stateDetector.markRestored(sessionId),
         onPromptCancel: cancel => options.trackPromptCanceller(restoredSessionId, cancel),
       });
