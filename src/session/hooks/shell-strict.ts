@@ -267,6 +267,10 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   }
   const onDrive = args.some(arg => DRIVE_TARGET.test(arg));
   const pathCommand = (ITEM_WRITERS.has(name) && !VARIABLE_SETTERS.has(name)) || CONTENT_WRITERS.has(name) || FILE_MOVERS.has(name) || DIRECTORY_CHANGER_NAMES.has(name);
+  // A path or name that is computed (`Set-Item (Join-Path Env: X) 1`, `cd ('En'+'v:')`, `Set-Item "$('Env:')X" 1`) is unreadable, whatever it evaluates to.
+  if ((pathCommand || VARIABLE_SETTERS.has(name)) && (command.computed || args.some(arg => arg.includes(OPAQUE)))) {
+    return refuse(`\`${name}\`: its path or name is computed, which Helm cannot read, so it is refused for your role. Write the path or name out as plain text.`);
+  }
   if (pathCommand && usesOtherProvider(args)) {
     return refuse(`\`${name}\` with a provider-qualified path (Environment::, Alias::, Registry::, Certificate::...) is refused for your role: only plain paths and FileSystem:: paths are allowed, because the other providers are the environment, the aliases, the registry and the rest of the machine's state.`);
   }

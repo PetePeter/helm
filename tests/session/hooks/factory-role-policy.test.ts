@@ -931,3 +931,36 @@ describe('round 3c: provider-qualified paths are the same class as Env: (Environ
     ]);
   });
 });
+
+describe('round 3d: a COMPUTED path or name argument is unreadable, so a path or name command refuses it (fail-closed)', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses the Join-Path sequence, a string built at run time, and a $( ) inside the argument', () => {
+    denied([
+      'Set-Item (Join-Path Env: GIT_CONFIG_COUNT) 1; Set-Item (Join-Path Env: GIT_CONFIG_KEY_0) core.fsmonitor; Set-Item (Join-Path Env: GIT_CONFIG_VALUE_0) x; git status',
+      "Set-Item \"$('Env:')GIT_CONFIG_COUNT\" 1", 'Set-Item -Path ("En"+"v:GIT_DIR") x', "Set-Location ('En'+'v:')", "cd ('Env'+':')", "cd $('Env:')", "Set-Item ('GIT_'+'X') 1",
+      'Rename-Item (Join-Path Env: X) GIT_DIR', 'Set-Content (Join-Path Env: GIT_DIR) x', 'Copy-Item Env:Path (Join-Path Env: GIT_DIR)', 'Set-Variable ("GIT_"+"DIR") x', 'New-Item -Path (Get-Location) -Name x',
+      'sl (Join-Path Env: "")', 'pushd ${HOME}', 'Set-Item ${env:X} 1', 'ni (Join-Path Env: GIT_X)',
+    ]);
+  });
+
+  it('refuses the computed form under every spelling of the cmdlet, wrappers around it included', () => {
+    denied(['si (Join-Path Env: X) 1', 'ni (Join-Path Env: X)', 'sv ("GIT_"+"X") 1', 'setx ("GIT_"+"X") 1', 'mi (Join-Path Env: X) Y', 'cpi (Join-Path Env: X) Y', 'chdir ("En"+"v:")', 'Push-Location ("En"+"v:")', 'time Set-Item (Join-Path Env: X) 1']);
+  });
+
+  it('leaves everything else alone: git with a substitution, reads, a command that is not a path or name setter', () => {
+    allowed([
+      'git status $(pwd)', 'echo $(date)', 'npm test -- $(echo x)', '(Get-Item x).Length', 'Get-Content (Join-Path . x)',
+      'ls (Join-Path src x)', 'Get-ChildItem (Join-Path src x)', 'Write-Output (Get-Date)', 'git log --format="%h $(echo x)"', 'node build.js $(echo x)', 'dir (Join-Path . src)', 'Select-String x (Join-Path . a.txt)',
+    ], ['worker', 'reviewer']);
+    // A commit message built with a substitution is not a path or a name: nothing here concerns it.
+    allowed(['git commit -m "$(cat msg)"', "git commit -m \"$(cat <<'EOF'\nfix: x\nEOF\n)\"", 'git add -A && git commit -m "$(date)"'], ['worker']);
+    allowed(['cd src', 'Set-Location ./src', 'New-Item git_utils.py', 'Set-Content notes.txt hi', 'cp a.txt b.txt', 'Set-Item x.txt 1'], ['worker']);
+  });
+});

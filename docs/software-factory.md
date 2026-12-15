@@ -115,7 +115,11 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     The same place is spelled three ways (`Env:`, `Environment::`, `Microsoft.PowerShell.Core\Environment::`),
     so the class is closed rather than the spelling: a path command or directory changer with any
     provider-qualified argument (`::`) other than `FileSystem::` is refused (`Registry::`,
-    `Certificate::`, `WSMan::`, ...), with no list of providers; the **known** launchers `Invoke-Command`,
+    `Certificate::`, `WSMan::`, ...), with no list of providers; and a path or name that is
+    COMPUTED is refused whatever it evaluates to (`Set-Item (Join-Path Env: X) 1`, `cd ('En'+'v:')`,
+    `Set-Item "$('Env:')X" 1`): the lexer marks a command whose argument holds `(`, `$(` or `${`, and
+    the path/name cmdlets and directory changers refuse it (a plain `git commit -m "$(cat msg)"` is
+    not one of them); the **known** launchers `Invoke-Command`,
     `Start-Process`, `start`, `Invoke-Item`/`ii`, `New-PSDrive` (an Environment drive), `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
     `forfiles`, `ssh`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
     `runas`, scheduled-task makers (a list, not "any launcher": a program that launches

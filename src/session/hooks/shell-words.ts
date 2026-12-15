@@ -26,6 +26,8 @@ export interface ShellCommand {
   heredoc: boolean;
   /** This command reads the output of a previous one (`a | this`). */
   pipedFrom: boolean;
+  /** A `(`, `$(` or `${` follows the program word: an argument is an expression whose value this lexer cannot know (`Set-Item (Join-Path Env: X) 1`). */
+  computed?: boolean;
 }
 
 /** The next character that is not blank, or ''. */
@@ -51,6 +53,7 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
   const pendingHeredocs: Array<{ delimiter: string; quoted: boolean; stripTabs: boolean }> = [];
   let heredocSeen = false;
   let piped = false;
+  let computedSeen = false;
 
   const endWord = () => {
     if (inWord) words.push(word);
@@ -59,10 +62,11 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
   };
   const endCommand = () => {
     endWord();
-    if (words.length > 0) commands.push({ words, heredoc: heredocSeen, pipedFrom: piped });
+    if (words.length > 0) commands.push({ words, heredoc: heredocSeen, pipedFrom: piped, ...(computedSeen ? { computed: true } : {}) });
     words = [];
     heredocSeen = false;
     piped = false;
+    computedSeen = false;
   };
   const nested = (text: string) => { for (const command of shellCommands(text, depth + 1)) commands.push(command); };
 
@@ -87,7 +91,9 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
       inWord = true;
       continue;
     }
+    if (ch === '$' && (source[i + 1] === '{') && (words.length > 0 || inWord)) computedSeen = true;
     if (ch === '$' && source[i + 1] === '(') {
+      if (words.length > 0 || inWord) computedSeen = true;
       const [inner, next] = readParens(source, i + 2);
       nested(inner);
       word += OPAQUE; // what it prints becomes part of this word: unknowable here
@@ -141,6 +147,8 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
       continue;
     }
     if (ch === ';' || ch === '&' || ch === '(' || ch === ')') {
+      // `Set-Item (Join-Path Env: X) 1`: the expression after the program word is an argument this lexer cannot evaluate.
+      if (ch === '(' && (words.length > 0 || inWord)) computedSeen = true;
       endCommand();
       i++;
       continue;
