@@ -1197,6 +1197,9 @@ export async function callMcpTool(
         return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
       case 'factory_merge':
         return service.factoryMerge(requireCallerSession(authContext, 'factory_merge'), asString(args.sessionId ?? args.name, 'sessionId is required'));
+      case 'factory_cleanup':
+        // The user (no session) or the parent; the service decides which.
+        return service.factoryCleanup(authContext.sessionId, asString(args.sessionId ?? args.name, 'sessionId is required'));
       case 'mqtt_rule_create': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
         if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');

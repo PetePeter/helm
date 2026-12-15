@@ -21,6 +21,7 @@ vi.mock('../src/session/manager.js', () => ({
     this.addSession = vi.fn();
     this.removeSession = vi.fn();
     this.setRoleResolver = vi.fn();
+    this.setRoleSettingsDir = vi.fn();
     this.setActiveSession = vi.fn();
   }),
 }));

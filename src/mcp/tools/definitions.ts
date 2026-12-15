@@ -1937,10 +1937,21 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_merge',
     title: 'Merge Factory Member',
-    description: 'Land a session you spawned: merge its branch into YOUR branch (the factory manager\'s branch is the target branch, in the main checkout), then remove its worktree, delete its branch, close it and, for a worker, complete its plan. Only the session that spawned it may call this. Refused when the child has uncommitted changes or live sessions of its own. On a merge conflict nothing is changed: the conflicting files are returned and the child, worktree and branch stay. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
+    description: 'Land a session you spawned: merge its branch into YOUR branch (the factory manager\'s branch is the target branch, in the main checkout), then remove its worktree, delete its branch, close it and, for a worker, complete its plan. Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. On a merge conflict nothing is changed: the conflicting files are returned and the child, worktree and branch stay. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
     inputSchema: {
       type: 'object',
       properties: { sessionId: { type: 'string', description: 'The child session (id or name).' } },
+      required: ['sessionId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_cleanup',
+    title: 'Clean Up After a Factory Member',
+    description: 'Finish a merge or spawn that stopped halfway and left a session, worktree or branch behind (the session may already be closed: Helm finds it in the recycle bin). Callable by the user or by the session that spawned it. Idempotent, and it never discards work: the branch is deleted only once it is part of its parent\'s branch, and git refuses a worktree with uncommitted changes. Each step is reported.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'The factory member (id or name; the id of a closed one works).' } },
       required: ['sessionId'],
       additionalProperties: false,
     },

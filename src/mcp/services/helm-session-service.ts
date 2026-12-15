@@ -152,6 +152,12 @@ export class HelmSessionService {
   }
   private closeGate: ((session: SessionInfo) => string | null) | null = null;
 
+  /** Late-bound: a replaced factory session hands the question it asked to its replacement. */
+  setPendingMover(mover: (fromSessionId: string, toSessionId: string) => void): void {
+    this.pendingMover = mover;
+  }
+  private pendingMover: ((fromSessionId: string, toSessionId: string) => void) | null = null;
+
   /** Late-bound: the profile's roles, resolved when a session is spawned with one. */
   setRoleManager(manager: RoleManager): void {
     this.roleManager = manager;
@@ -472,6 +478,7 @@ export class HelmSessionService {
    * the real one), and the children that were spawned from the old session.
    */
   private inheritFactoryPlace(source: SessionInfo, replacementId: string): void {
+    this.pendingMover?.(source.id, replacementId);
     this.sessionManager.updateSession(replacementId, {
       createdBySessionId: source.createdBySessionId,
       reportsTo: source.reportsTo,

@@ -91,6 +91,34 @@ export class FactoryManager extends EventEmitter {
     return true;
   }
 
+  /**
+   * The session that asked has gone (closed, crashed, removed): its question can never be settled by
+   * it, and the single pending slot would block every other manager of the factory for good.
+   */
+  clearPendingForSession(sessionId: string): boolean {
+    let cleared = false;
+    for (const factory of [...this.factories.values()]) {
+      if (factory.pending?.sessionId !== sessionId) continue;
+      const { pending: _pending, ...rest } = factory;
+      this.factories.set(factory.id, rest);
+      cleared = true;
+    }
+    if (cleared) this.changed();
+    return cleared;
+  }
+
+  /** A session was replaced by another (CLI switch): the question it asked is the replacement's to settle. */
+  movePending(fromSessionId: string, toSessionId: string): boolean {
+    let moved = false;
+    for (const factory of [...this.factories.values()]) {
+      if (factory.pending?.sessionId !== fromSessionId) continue;
+      this.factories.set(factory.id, { ...factory, pending: { ...factory.pending, sessionId: toSessionId } });
+      moved = true;
+    }
+    if (moved) this.changed();
+    return moved;
+  }
+
   /** A factory with live sessions is still running work; deleting it would orphan them. */
   delete(id: string): void {
     this.mustGet(id);

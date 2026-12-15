@@ -112,12 +112,58 @@ export async function removeWorktree(repoDir: string, path: string): Promise<voi
 }
 
 /**
- * Delete a branch whose work has been merged. `-D`, not `-d`: a worker merged into its
- * sequence manager's branch is not an ancestor of the main checkout's HEAD, so `-d`
- * would call it unmerged. The caller has just seen the merge succeed.
+ * Remove a worktree and report what was there. Idempotent: a worktree that is not registered and
+ * whose directory is gone is already removed. Windows keeps a directory locked for a moment after
+ * its process dies, so a failure is retried before it is believed.
  */
-export async function deleteMergedBranch(repoDir: string, branch: string): Promise<void> {
+export async function removeWorktreeWhenFree(repoDir: string, path: string, options: { tries?: number; delayMs?: number } = {}): Promise<'removed' | 'absent'> {
+  const tries = options.tries ?? 8;
+  const delayMs = options.delayMs ?? 250;
+  for (let attempt = 1; ; attempt++) {
+    const registered = await worktreeRegistered(repoDir, path);
+    if (!registered && !existsSync(path)) return 'absent';
+    try {
+      if (registered) await removeWorktree(repoDir, path);
+      else await pruneWorktrees(repoDir);
+      if (!existsSync(path)) return 'removed';
+      throw new Error(`"${path}" is still on disk after git removed it`);
+    } catch (error) {
+      if (attempt >= tries) throw error;
+      await new Promise(resolvePromise => setTimeout(resolvePromise, delayMs));
+    }
+  }
+}
+
+/** Is every commit of `ancestor` already in `descendant`? (`git merge-base --is-ancestor`: exit 1 is a plain no, anything else is an error.) */
+export async function isAncestor(repoDir: string, ancestor: string, descendant: string): Promise<boolean> {
+  try {
+    await git(repoDir, ['merge-base', '--is-ancestor', `refs/heads/${ancestor}`, `refs/heads/${descendant}`]);
+    return true;
+  } catch (error) {
+    if (error instanceof GitError && !error.stderr.trim()) return false;
+    throw error;
+  }
+}
+
+/**
+ * Delete a branch whose work has been merged into `into`, and ONLY then. `-D`, not `-d`: a worker
+ * merged into its sequence manager's branch is not an ancestor of the main checkout's HEAD, so `-d`
+ * would call it unmerged. The ancestor check is the proof; without it nothing is deleted, so an
+ * unmerged branch can never be thrown away by a retry or a stale record. A branch that is already
+ * gone is a success (retries are idempotent).
+ */
+export async function deleteMergedBranch(repoDir: string, branch: string, into: string): Promise<'deleted' | 'absent'> {
+  if (!(await branchExists(repoDir, branch))) return 'absent';
+  if (!(await isAncestor(repoDir, branch, into))) {
+    throw new Error(`Branch "${branch}" is not merged into "${into}": it is kept, so no work is lost.`);
+  }
   await git(repoDir, ['branch', '-D', branch]);
+  return 'deleted';
+}
+
+/** Drop the admin records of worktrees whose directory is gone. */
+export async function pruneWorktrees(repoDir: string): Promise<void> {
+  await git(repoDir, ['worktree', 'prune']);
 }
 
 export type MergeOutcome =

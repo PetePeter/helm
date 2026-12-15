@@ -34,6 +34,11 @@ export interface RecycleBinEntry {
   /** Software Factory role and instance at close time: a restored session keeps its limits (docs/software-factory.md). */
   factoryRoleId?: string;
   factoryId?: string;
+  /** Who spawned it, whom it reports to, which branch Helm gave it, and whether it was waiting on the user: a restore puts the session back in its place in the tree, and factory_cleanup finds a closed session's worktree here. */
+  createdBySessionId?: string;
+  reportsTo?: string;
+  factoryBranch?: string;
+  surfaced?: boolean;
   /** The session's mission at close time — re-applied verbatim on restore. */
   mission?: SessionMission;
   /** The session's mission-bar height at close time. */

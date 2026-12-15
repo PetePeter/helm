@@ -6,6 +6,7 @@
  */
 import { afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,7 +50,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   const projectStore = new ProjectStore(paths.projectsFile);
   const project = projectStore.resolveForPath(workDir);
   const planManager = new PlanManager(projectStore, paths);
-  const sessionManager = {
+  const sessionManager = Object.assign(new EventEmitter(), {
     getSession: (id: string) => sessions.get(id) ?? null,
     getAllSessions: () => [...sessions.values()],
     hasSession: (id: string) => sessions.has(id),
@@ -58,11 +59,12 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
       sessions.set(info.id, { ...info, ...(projectId ? { projectId } : {}) });
     },
     updateSession: (id: string, update: Record<string, any>) => { sessions.set(id, { ...sessions.get(id), ...update }); },
-    removeSession: (id: string) => { sessions.delete(id); },
+    removeSession: (id: string) => { sessions.delete(id); sessionManager.emit('session:removed', { sessionId: id }); },
+    setSessionFrozen: (id: string, frozen: boolean) => { sessions.set(id, { ...sessions.get(id), frozen }); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),
     getRoleSettingsDir: () => paths.roleSettingsDir,
-  };
+  });
   const ptyManager = {
     has: () => true,
     nudgeResize: () => Promise.resolve(),

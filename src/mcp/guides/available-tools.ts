@@ -143,6 +143,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'factory_settle', title: 'Settle Factory Question', description: 'Manager only: clear your pending question and surfaced flag.' },
     { name: 'factory_attach', title: 'Attach Session to Factory', description: 'Attach an ad hoc session to a factory so it can talk to the factory manager; no role limits, no worktree.' },
     { name: 'factory_merge', title: 'Merge Factory Member', description: 'As the parent: merge a child\'s branch into yours, then remove its worktree and branch, close it and complete its plan. Pushes only a merge onto the target branch.' },
+    { name: 'factory_cleanup', title: 'Clean Up After a Factory Member', description: 'User or parent: finish a merge or spawn that stopped halfway (remove the worktree, delete the branch once merged, close the session). Idempotent; never discards unmerged work.' },
     { name: 'mqtt_rule_create', title: 'Create MQTT Trigger Rule', description: 'Map an MQTT topic filter to a prompt delivered to a session (existing, caller, or spawned) when a message arrives.' },
     { name: 'mqtt_rule_update', title: 'Update MQTT Trigger Rule', description: 'Change an MQTT trigger rule; only the given fields change.' },
     { name: 'mqtt_rule_get', title: 'Get MQTT Trigger Rule', description: 'Get one MQTT trigger rule by id.' },

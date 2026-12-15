@@ -83,6 +83,19 @@ export function createProfileRecycleBinRestorer(options: {
         markRestored: sessionId => options.stateDetector.markRestored(sessionId),
         onPromptCancel: cancel => options.trackPromptCanceller(restoredSessionId, cancel),
       });
+      if (entry.factoryId) {
+        // Back in its place in the tree: the parent that may merge it, who it reports to, its branch, a question it was waiting on.
+        try {
+          runtime.sessionManager.updateSession(entry.sessionId, {
+            ...(entry.createdBySessionId ? { createdBySessionId: entry.createdBySessionId } : {}),
+            ...(entry.reportsTo ? { reportsTo: entry.reportsTo } : {}),
+            ...(entry.factoryBranch ? { factoryBranch: entry.factoryBranch } : {}),
+            ...(entry.surfaced ? { surfaced: true } : {}),
+          });
+        } catch (error) {
+          logger.warn(`[recycleBin:restore] Failed to restore factory place: ${error}`);
+        }
+      }
       try {
         runtime.sessionManager.restoreMission(entry.sessionId, entry.mission, entry.missionBarHeight);
       } catch (error) {

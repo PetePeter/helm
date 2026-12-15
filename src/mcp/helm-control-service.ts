@@ -507,6 +507,7 @@ export class HelmControlService extends EventEmitter {
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
+      removedSession: sessionId => this.removedSessionRecord(sessionId),
     });
     this.sessionService.setCloseGate(session => this.factoryService.closeBlock(session));
     (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.closeBlock(session));
@@ -607,6 +608,11 @@ export class HelmControlService extends EventEmitter {
   /** Wire the FactoryManager behind the factory_* MCP tools. */
   setFactoryManager(manager: FactoryManager): void {
     this.factoryManager = manager;
+    this.sessionService.setPendingMover((from, to) => { manager.movePending(from, to); });
+    // A session that asked the user a question and then closes can never settle it; the factory's one slot would stay taken.
+    (this.sessionManager as Partial<EventEmitter>).on?.('session:removed', (event: { sessionId?: string; reason?: string }) => {
+      if (event?.sessionId && !event.reason) manager.clearPendingForSession(event.sessionId);
+    });
   }
 
   /** Wire the DraftManager behind the session_draft_* MCP tools. */
@@ -657,6 +663,21 @@ export class HelmControlService extends EventEmitter {
     restoreEntry: RecycleBinRestorer,
   ): void {
     this.recycleBinService = new HelmRecycleBinService(manager, profileId, restoreEntry);
+    this.recycleBin = manager;
+  }
+
+  private recycleBin?: Pick<RecycleBinManager, 'list' | 'peek'>;
+
+  /** The newest recycle-bin record of a closed session: where its worktree and branch were, for factory_cleanup. */
+  private removedSessionRecord(sessionId: string) {
+    const entries = (this.recycleBin?.list() ?? []).filter(entry => entry.sessionId === sessionId);
+    const latest = entries.sort((left, right) => right.closedAt - left.closedAt)[0];
+    return latest ? {
+      sessionId: latest.sessionId, name: latest.name, workingDir: latest.workingDir,
+      ...(latest.factoryId ? { factoryId: latest.factoryId } : {}),
+      ...(latest.factoryBranch ? { factoryBranch: latest.factoryBranch } : {}),
+      ...(latest.createdBySessionId ? { createdBySessionId: latest.createdBySessionId } : {}),
+    } : null;
   }
 
   searchRecycleBin(options?: RecycleBinSearchOptions): ReturnType<HelmRecycleBinService['search']> {
@@ -1929,6 +1950,11 @@ export class HelmControlService extends EventEmitter {
 
   factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
     return this.factoryService.merge(callerSessionId, sessionRef);
+  }
+
+  /** Finish a merge or spawn that stopped halfway: the user, or the session's parent. */
+  factoryCleanup(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    return this.factoryService.cleanup(callerSessionId, sessionRef);
   }
 
   private requireFactories(): FactoryManager {

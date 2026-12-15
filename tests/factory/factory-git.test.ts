@@ -1,14 +1,16 @@
 /** Real git, real temp repositories: nothing here is mocked. */
 // Real git repositories: slow under a loaded full-suite run.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, mergeBranch,
-  pushTargetBranch, removeWorktree, worktreePathFor, worktreeRegistered,
+  worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, isAncestor, mergeBranch,
+  pushTargetBranch, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 let root: string;
 let repo: string;
@@ -82,7 +84,7 @@ describe('mergeBranch', () => {
     expect(sh(repo, 'log', '-1', '--format=%s')).toBe('Merge P-0001-thing');
     expect(existsSync(join(repo, 'b.txt'))).toBe(true);
     await removeWorktree(repo, path);
-    await deleteMergedBranch(repo, 'P-0001-thing');
+    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toBe('deleted');
     expect(existsSync(path)).toBe(false);
     expect(await branchExists(repo, 'P-0001-thing')).toBe(false);
   });
@@ -107,6 +109,68 @@ describe('mergeBranch', () => {
     sh(repo, 'checkout', '-q', 'main');
     writeFileSync(join(repo, 'a.txt'), 'dirty\n');
     await expect(mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'm' })).rejects.toThrow(/uncommitted changes/);
+  });
+});
+
+describe('deleting a merged branch', () => {
+  async function worker(name: string) {
+    const path = worktreePathFor(repo, name);
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: name, path });
+    return path;
+  }
+
+  it('deletes a branch only once it is part of the branch it was merged into', async () => {
+    const path = await worker('P-0001-thing');
+    commitFile(path, 'b.txt', 'work\n');
+    expect(await isAncestor(repo, 'P-0001-thing', 'main')).toBe(false);
+    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).rejects.toThrow(/not merged into "main"/);
+    expect(await branchExists(repo, 'P-0001-thing')).toBe(true);
+
+    await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'm' });
+    expect(await isAncestor(repo, 'P-0001-thing', 'main')).toBe(true);
+    await removeWorktree(repo, path);
+    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toBe('deleted');
+  });
+
+  it('treats a branch that is already gone as done, so a retry is harmless', async () => {
+    await expect(deleteMergedBranch(repo, 'never-existed', 'main')).resolves.toBe('absent');
+  });
+});
+
+describe('removeWorktreeWhenFree', () => {
+  it('removes a worktree, and calls a second removal done instead of failing', async () => {
+    const path = worktreePathFor(repo, 'P-0002-x');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0002-x', path });
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).resolves.toBe('removed');
+    expect(existsSync(path)).toBe(false);
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).resolves.toBe('absent');
+  });
+
+  it('prunes the records of a worktree whose directory was deleted from under git', async () => {
+    const path = worktreePathFor(repo, 'P-0003-y');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0003-y', path });
+    rmSync(path, { recursive: true, force: true });
+    expect(await worktreeRegistered(repo, path)).toBe(true);
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).resolves.toBe('removed');
+    expect(await worktreeRegistered(repo, path)).toBe(false);
+  });
+
+  it('refuses a worktree with uncommitted work, keeping it', async () => {
+    const path = worktreePathFor(repo, 'P-0004-z');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0004-z', path });
+    writeFileSync(join(path, 'wip.txt'), 'x');
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1, delayMs: 1 })).rejects.toThrow();
+    expect(existsSync(join(path, 'wip.txt'))).toBe(true);
+  });
+});
+
+describe('worktreeMainCheckout', () => {
+  it('finds the checkout a linked worktree belongs to, and nothing for an ordinary directory', async () => {
+    const path = worktreePathFor(repo, 'P-0005-w');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0005-w', path });
+    expect(worktreeMainCheckout(path)?.toLowerCase()).toBe(repo.toLowerCase());
+    expect(worktreeMainCheckout(repo)).toBeNull();
+    expect(worktreeMainCheckout(root)).toBeNull();
   });
 });
 

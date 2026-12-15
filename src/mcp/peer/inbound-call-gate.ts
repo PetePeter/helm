@@ -68,6 +68,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   // or phone does not have.
   'factory_spawn',
   'factory_merge',
+  'factory_cleanup',
   'factory_attach',
   'factory_ask',
   'factory_settle',
