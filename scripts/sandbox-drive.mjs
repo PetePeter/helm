@@ -39,17 +39,16 @@
 // The debug port exists only in a sandbox (a real Helm launch can never receive it: the app honours
 // --sandbox-debug-port only inside sandbox mode).
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import {
   list, liveSandboxPid, mcp, parseArgs, readRuntime, resolveDir, start, status, stop,
 } from './sandbox.mjs';
 
 export const DEFAULT_DEBUG_PORT = 9333;
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const out = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const note = (message) => process.stderr.write(`[drive] ${message}\n`);
@@ -248,8 +247,7 @@ const COMMANDS = {
     launchFlags['debug-port'] = typeof flags['debug-port'] === 'string' ? flags['debug-port'] : String(await freePort(DEFAULT_DEBUG_PORT));
     // The driver never seeds unless asked: an agent's test sandbox starts clean.
     if (flags.seed !== true) launchFlags['no-seed'] = true;
-    // Build only on request, or when there is nothing to launch yet.
-    if (flags.build !== true && existsSync(join(REPO_ROOT, 'dist-electron', 'main.js'))) launchFlags['no-build'] = true;
+    // Building is the launcher's decision (--build, or nothing built yet); never implicit.
     return start({ flags: launchFlags, allowDirs });
   },
 

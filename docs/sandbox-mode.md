@@ -10,11 +10,12 @@ points that dir somewhere else.
 ## Launch
 
 ```bash
-npm run sandbox                                   # build, then launch attached to this terminal
+npm run build && npm run sandbox                  # launch attached to this terminal
+npm run sandbox -- --build                        # same, building first
 npm run sandbox -- --name=ux-review --mobile      # named sandbox, with its own phone bridge (below)
 ```
 
-`npm run sandbox` seeds the sandbox from your real settings the first time its dir is used, then never again.
+`npm run sandbox` does **not** build unless you pass `--build` (or nothing is built yet): a build writes `dist/` in the checkout, and a real dev Helm run from the same checkout loads that `dist/`. It seeds the sandbox from your real settings the first time its dir is used, then never again.
 Close the window to quit. **Only one sandbox runs at a time** (see [One at a time](#one-at-a-time)).
 
 By hand: `electron . --sandbox[=<dir>]`, or set `HELM_SANDBOX_DIR`. Any `--sandbox-*` flag activates sandbox

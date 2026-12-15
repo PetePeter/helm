@@ -4,7 +4,7 @@
 //   npm run sandbox:ctl -- <command>     drive a sandbox from a script or an agent
 //
 // Commands
-//   start        build (unless --no-build) and launch. --detach returns once launched;
+//   start        launch the built app (builds only with --build, or when nothing is built yet). --detach returns once launched;
 //                --wait (implies --detach) returns once the sandbox MCP endpoint answers and
 //                prints its sandbox.json (url, token, pid) as JSON on stdout.
 //   status       print sandbox.json plus whether the pid and the MCP endpoint are alive.
@@ -20,7 +20,7 @@
 // ONE sandbox at a time: start/launch reuses a sandbox already running in the same dir and REFUSES while a
 // different one is up. Matching keys on the exact `--sandbox=<dir>` flag, never on the word "sandbox".
 //
-// Options: --as=<sessionId> (call) --name=<n> --dir=<path> --no-build --no-seed --detach --wait --debug-port=<n>
+// Options: --as=<sessionId> (call) --name=<n> --dir=<path> --build --no-seed --detach --wait --debug-port=<n>
 //          --port=<n> --allow-dir=<path> (repeatable) --enable=<svc,svc> --reseed
 //          --mobile (own LAN phone bridge, loopback only, for an Android emulator at 10.0.2.2)
 //          --mobile-host=<ip> --mobile-port=<n>
@@ -135,6 +135,14 @@ export async function mcpAlive(runtime) {
     });
     return true;
   } catch { return false; }
+}
+
+/**
+ * Build only when asked (`--build`) or when there is nothing to launch. A build writes dist/ in this
+ * checkout — and a real dev Helm run from the same checkout loads that dist.
+ */
+export function shouldBuild(flags, distExists) {
+  return flags.build === true || !distExists;
 }
 
 function build() {
@@ -294,7 +302,7 @@ export async function start({ flags, allowDirs = [] }) {
     process.stdout.write(`${JSON.stringify({ ok: false, error, pid: recorded.pid, dir })}\n`);
     return 1;
   }
-  if (flags['no-build'] !== true) build();
+  if (shouldBuild(flags, existsSync(join(REPO_ROOT, 'dist-electron', 'main.js')))) build();
 
   const args = buildSandboxArgs({ dir, flags, allowDirs }, existsSync(join(dir, SEED_MARKER)));
   // Keep the real Helm session's credentials out of the sandbox even before its own bootstrap scrubs them.

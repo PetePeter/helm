@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { join, resolve } from 'node:path';
 // @ts-expect-error plain ESM script, no types
-import { buildSandboxArgs, commandLineMatchesSandbox, defaultSandboxDir, parseArgs, resolveDir } from '../../scripts/sandbox.mjs';
+import { buildSandboxArgs, commandLineMatchesSandbox, defaultSandboxDir, parseArgs, resolveDir, shouldBuild } from '../../scripts/sandbox.mjs';
 import { resolveSandboxContext } from '../../src/utils/sandbox.js';
 
 const ENV = { LOCALAPPDATA: resolve('C:/Users/u/AppData/Local') } as NodeJS.ProcessEnv;
@@ -68,5 +68,15 @@ describe('sandbox launcher', () => {
     expect(commandLineMatchesSandbox(mine, dir.replace('e2e', 'other'))).toBe(false);
     expect(commandLineMatchesSandbox('notepad.exe', dir)).toBe(false);
     expect(commandLineMatchesSandbox('', dir)).toBe(false);
+  });
+
+  it('does NOT build by default: a build writes dist/ in the checkout, which a live dev Helm may be loading', () => {
+    expect(shouldBuild({}, true)).toBe(false);
+    expect(shouldBuild(parseArgs(['start']).flags, true)).toBe(false);
+  });
+
+  it('builds only on --build, or when there is nothing built to launch', () => {
+    expect(shouldBuild(parseArgs(['start', '--build']).flags, true)).toBe(true);
+    expect(shouldBuild({}, false)).toBe(true);
   });
 });
