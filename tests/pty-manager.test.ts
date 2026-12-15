@@ -369,16 +369,26 @@ describe('PtyManager', () => {
     });
 
     it('keeps waiting while output keeps arriving, then resolves true once it stops', async () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      const chatter = setInterval(() => mock.triggerData('frame'), 20);
-      const waiting = manager.waitForQuiet('s1', { quietMs: 80, pollMs: 10, budgetMs: 5_000 });
+      // Fake clock: the real-timer version raced a 20ms interval against an 80ms window and failed whenever a
+      // busy machine stalled the interval for longer than the window (full-suite runs).
+      vi.useFakeTimers();
+      try {
+        manager.spawn({ sessionId: 's1', command: 'test' });
+        const chatter = setInterval(() => mock.triggerData('frame'), 20);
+        const waiting = manager.waitForQuiet('s1', { quietMs: 80, pollMs: 10, budgetMs: 5_000 });
+        let settled = false;
+        void waiting.then(() => { settled = true; });
 
-      // Still busy 100ms in — the chatty window has not gone quiet yet.
-      const settled = await Promise.race([waiting.then(() => true), new Promise<boolean>(r => setTimeout(() => r(false), 100))]);
-      expect(settled).toBe(false);
+        // Still busy 100ms in — the chatty window has not gone quiet yet.
+        await vi.advanceTimersByTimeAsync(100);
+        expect(settled).toBe(false);
 
-      clearInterval(chatter);
-      await expect(waiting).resolves.toBe(true);
+        clearInterval(chatter);
+        await vi.advanceTimersByTimeAsync(200);
+        await expect(waiting).resolves.toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('resolves false (fail-open signal) when the budget is exhausted under continuous output', async () => {
