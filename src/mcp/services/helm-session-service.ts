@@ -1,5 +1,5 @@
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
-import { expireAfterMs, warnAfterMs } from '../../session/prompt-staleness.js';
+import { expireAfterMs, shortCacheMs } from '../../session/prompt-staleness.js';
 import { logger } from '../../utils/logger.js';
 import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
@@ -620,7 +620,7 @@ export class HelmSessionService {
       ...(session.retiringAt !== undefined ? { retiring: true } : {}),
       ...(this.scheduledSessionLookup?.(session.id) ? { scheduled: true } : {}),
       ...(session.lastPromptAt != null ? { lastPromptAtEpochMs: session.lastPromptAt } : {}),
-      cacheWarnMinutes: warnAfterMs(cliEntry) / 60_000,
+      cacheWarnMinutes: shortCacheMs(cliEntry) / 60_000,
       cacheExpireMinutes: expireAfterMs(cliEntry) / 60_000,
       ...(context.known ? { context: {
         tokens: context.tokens,

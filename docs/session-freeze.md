@@ -7,30 +7,35 @@ wakes one by accident.
 
 ## Thresholds (per CLI type)
 
-| Setting | Default | Effect once exceeded |
+The staleness timer is **one tier**: the long cache. There is no early warning.
+
+| Setting | Default | Effect |
 |---|---|---|
-| `cacheWarnMinutes` (short cache) | 5 | Row tint has faded out; Mess reminders stop; orange banner above the terminal |
-| `cacheExpireMinutes` (long cache) | 60 | Red banner, then `AutoFreezer` freezes the session |
+| `cacheExpireMinutes` (long cache) | 60 | Past it: red banner, then `AutoFreezer` freezes the session. The ONE staleness tier. |
+| `cacheWarnMinutes` (short cache) | 5 | No longer a stage. It is the window **keep-warm** protects (pings 10 s before it lapses) and the span the row tint fade drains over. Legacy key name; the phone still reads it. |
+
+Mess reminders are not on this timer at all: they fire on a session stopping
+with unread mail ([mess.md](mess.md#notifications)). The orange "short cache
+expired" banner is gone.
 
 Both are edited in the CLI type editor and stored only when they differ from
 the default. A CLI type with **No prompt cache** (`noPromptCache`, for local models) is
-never stale: no fade, no banner, no Mess dormancy, no keep-warm, no auto-freeze.
+never stale: no banner, no keep-warm, no auto-freeze.
 The operator never shows a cache banner either. The clock is `lastPromptAt` (`src/session/prompt-staleness.ts`). The hook
 tracker restarts it on every context mutation: `UserPromptSubmit` (Mess pokes
 included), `PreToolUse`/`PostToolUse` (subagent results arrive here too), `SessionStart` (start/resume/clear/compact) and `PreCompact`.
 
 ```mermaid
 graph LR
-    P[prompt] -->|0 min| F[fresh: tinted row]
-    F -->|short cache| W[warn: faded, no Mess pokes, orange banner]
-    W -->|long cache| X[auto-frozen: hatched, blue banner, overlay]
+    P[prompt] -->|0 min| F[fresh: tinted row, fades over the short cache]
+    F -->|long cache| X[expired: red banner, then auto-frozen:<br/>hatched, blue banner, overlay]
     X -->|user ❄ / Unfreeze / MCP session_set_frozen| P
 ```
 
 ## What counts as a prompt
 
 - `UserPromptSubmit` hook — except a prompt starting `[HELM_MESS]`: a Mess
-  poke is Helm talking, and counting it would keep a dormant session awake.
+  poke is Helm talking, and counting it would keep a stale session from ever expiring.
 - Enter typed on the desktop (CLIs without hooks), unless the session is frozen.
 - A delivered `session_send_text` — the sender's message re-arms the recipient.
 - Thawing — so an auto-frozen session does not refreeze on the next tick.
@@ -48,7 +53,7 @@ missed:
   an error instead of a silent drop.
 
 `LoopDriver` never Stop-blocks a frozen session (a block is a new prompt), and
-`MessNotifier` skips it. The operator is never auto-frozen.
+`MessNotifier` skips it (frozen is the one condition both agree on). The operator is never auto-frozen.
 
 Ways to thaw: the row's ⋮ menu (or right-click the frozen terminal) →
 Unfreeze, the Unfreeze button on the terminal overlay, or MCP

@@ -1,6 +1,6 @@
 import type { SessionManager } from './manager.js';
 import type { SessionInfo } from '../types/session.js';
-import { dormantAfterMs, type StalenessThresholds } from './prompt-staleness.js';
+import { shortCacheMs, type StalenessThresholds } from './prompt-staleness.js';
 import { buildKeepWarmPrompt } from './keep-warm-prompt.js';
 import { logger } from '../utils/logger.js';
 
@@ -11,7 +11,7 @@ export const KEEP_WARM_MARGIN_MS = 10_000;
 
 /** When to ping: the CLI type's short cache window minus the margin. Never, with no prompt cache. */
 export function keepWarmAfterMs(t: StalenessThresholds | null | undefined): number {
-  return dormantAfterMs(t) - KEEP_WARM_MARGIN_MS;
+  return (t?.noPromptCache ? Infinity : shortCacheMs(t)) - KEEP_WARM_MARGIN_MS;
 }
 
 /**
