@@ -634,3 +634,63 @@ export function describeSandboxMobile(context: Pick<SandboxContext, 'mobileHost'
     emulatorPairingAddress: `${dial}:${pairingPort}`,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Per-session MCP routing for sandbox CLIs
+// ---------------------------------------------------------------------------
+
+/**
+ * Claude and Codex register Helm's MCP once, in the user's GLOBAL config, at the REAL instance's fixed
+ * URL (the token and session id come from the PTY env, the URL does not). A sandbox session would
+ * therefore dial the real port with a sandbox token and get a 401. These per-launch arguments repoint
+ * the `helm` server at the sandbox for THAT process only — nothing global is ever rewritten.
+ */
+export const SANDBOX_CLAUDE_MCP_FILE = 'mcp-claude.json';
+
+/** The `helm` server entry for Claude, token and session id left as env placeholders Claude expands per launch. */
+export function buildSandboxClaudeMcpConfig(port: number): { mcpServers: { helm: Record<string, unknown> } } {
+  return {
+    mcpServers: {
+      helm: {
+        type: 'http',
+        url: `http://127.0.0.1:${port}/mcp`,
+        headers: {
+          // Same placeholders the user's global registration uses: the session's own signed token.
+          Authorization: 'Bearer ${HELM_MCP_TOKEN}',
+          'X-Helm-Session-Id': '${HELM_SESSION_ID}',
+        },
+      },
+    },
+  };
+}
+
+/** Write `<sandbox>/mcp-claude.json` for the current port (only when it changed) and return its path. */
+export function writeSandboxClaudeMcpConfig(context: Pick<SandboxContext, 'dir'>, port: number): string {
+  const file = path.join(context.dir, SANDBOX_CLAUDE_MCP_FILE);
+  const content = `${JSON.stringify(buildSandboxClaudeMcpConfig(port), null, 2)}\n`;
+  let current: string | null = null;
+  try { current = fs.readFileSync(file, 'utf8'); } catch { /* first write */ }
+  if (current !== content) {
+    fs.mkdirSync(context.dir, { recursive: true });
+    fs.writeFileSync(file, content, { mode: 0o600 });
+  }
+  return file;
+}
+
+/**
+ * Arguments to append to a CLI launch so its `helm` MCP server is THIS sandbox's. Empty for any other
+ * family. Append them LAST: Claude's `--mcp-config` is variadic and would swallow a following positional.
+ *
+ * Codex: `-c mcp_servers.helm.url=<url>` overrides just the URL; its `bearer_token_env_var` (HELM_MCP_TOKEN)
+ * still supplies the session token. Unquoted is deliberate — codex reads a non-TOML value as a string, and it
+ * survives cmd.exe, PowerShell and POSIX shells unchanged.
+ */
+export function sandboxMcpCliArgs(
+  provider: 'claude' | 'codex' | 'copilot' | null | undefined,
+  context: Pick<SandboxContext, 'dir'>,
+  port: number,
+): string[] {
+  if (provider === 'claude') return ['--mcp-config', writeSandboxClaudeMcpConfig(context, port)];
+  if (provider === 'codex') return ['-c', `mcp_servers.helm.url=http://127.0.0.1:${port}/mcp`];
+  return [];
+}
