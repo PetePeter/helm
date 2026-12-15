@@ -29,7 +29,7 @@ const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$/gm;
 const PATCH_MOVE = /^\*\*\* Move to: (.+?)\s*$/gm;
 
 const deny = (reason: string): HookPolicyDecision => ({ decision: 'deny', reason });
-const WORKTREE_HELP = 'Helm manages worktrees and branches: the boss makes one with factory_spawn and lands it with factory_merge.';
+const WORKTREE_HELP = 'Helm manages worktrees and branches: the manager makes one with factory_spawn and lands it with factory_merge.';
 
 /**
  * `null` means the policy has no opinion and the ordinary deny rules decide.
@@ -64,7 +64,7 @@ function decideWrite(
   if (role.write === 'any') return null;
   if (role.write === 'none') {
     return deny(
-      `Your role "${role.id}" never changes files${missingNote}. Delegate the change: the boss spawns a worker with factory_spawn; a reviewer reports findings to its superior with session_send_text.`,
+      `Your role "${role.id}" never changes files${missingNote}. Delegate the change: the manager spawns a worker with factory_spawn; a reviewer reports findings to its superior with session_send_text.`,
     );
   }
   const base = session.workingDir;

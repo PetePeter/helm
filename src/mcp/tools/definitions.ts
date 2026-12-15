@@ -839,6 +839,7 @@ export const MCP_TOOLS: McpTool[] = [
         runtimeGroupId: { type: 'string' },
         initialPrompt: { type: 'string' },
         expectsResponse: { type: 'boolean', default: false, description: 'Ask the new session to reply to you about initialPrompt.' },
+        factoryId: { type: 'string', description: 'Factory (factory_list) the session works in, e.g. a manager for it. Needs a roleId. Workers join a factory through factory_spawn.' },
         roleId: { type: 'string', description: 'Software Factory role (see role_list) the session works as; its brief is injected at start and its write limits are enforced. Omit for an ad hoc, unrestricted session. Roles that write in a worktree are spawned with factory_spawn instead.' },
         task: { type: 'string', description: 'OPERATOR ONLY, when the hand-off needs following up: a short title for a new follow-up task, or the P-id of your open task for this work. Helm records the builder and prompts a check when it finishes (a slow repeating timer is the safety net); the result echoes taskId. Omit for a one-off note.' },
       },
@@ -1823,7 +1824,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_create',
     title: 'Create Factory',
-    description: 'Create a Software Factory instance: a boss and its workers working one project toward targetBranch. A project can run many factories at once. Workers get a git worktree cut from targetBranch and are merged back onto it by factory_merge. pushToRemote (default true) makes Helm push targetBranch upstream after each successful merge; workers can never push themselves. Local-only: this decides what Helm pushes.',
+    description: 'Create a Software Factory instance: a manager and its workers working one project toward targetBranch. A project can run many factories at once. Workers get a git worktree cut from targetBranch and are merged back onto it by factory_merge. pushToRemote (default true) makes Helm push targetBranch upstream after each successful merge; workers can never push themselves. Local-only: this decides what Helm pushes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1871,6 +1872,24 @@ export const MCP_TOOLS: McpTool[] = [
     title: 'Delete Factory',
     description: 'Delete a factory. Refused while it still has live sessions: merge or close them first. Local-only.',
     inputSchema: { type: 'object', properties: { factoryId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
+    name: 'factory_spawn',
+    title: 'Spawn Factory Member',
+    description: 'Spawn a session working under a factory role for a plan; YOU become its superior (it reports to you). A worker (write:worktree) gets a new git worktree and branch named P-<plan number>-<slug>, cut from the factory\'s targetBranch, and its cwd is that worktree; it claims the plan. A reviewer/manager spawns in the project directory. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        factoryId: { type: 'string', description: 'Factory to spawn into; defaults to your own factory.' },
+        planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); it must belong to the factory\'s project.' },
+        roleId: { type: 'string', description: 'Role to spawn (role_list), e.g. worker or reviewer.' },
+        cliTypeId: { type: 'string', description: 'CLI type id or name (the engine).' },
+        name: { type: 'string' },
+        prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the plan.' },
+      },
+      required: ['planId', 'roleId', 'cliTypeId'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'mqtt_rule_create',

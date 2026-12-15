@@ -1,8 +1,8 @@
 # Software Factory
 
-**Status: backend only, built in slices (roles, factory instances, spawn-arg and hook enforcement so far). No UI yet.**
+**Status: backend only, built in slices (roles, factory instances, enforcement, spawning so far). No UI yet.**
 
-A Factory lets one session (the *boss*) run a small team of other sessions
+A Factory lets one session (the *manager*) run a small team of other sessions
 (*workers*, *reviewers*) on a project without anyone being able to wreck the
 checkout. The aim is not trust in the models but containment: what a session may
 change is decided by Helm, not by its prompt.
@@ -17,7 +17,7 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | Role | write | canSpawn | Job |
 |---|---|---|---|
 | `adhoc` (default) | any | yes | Exactly today's behaviour. Fixed: it cannot be edited. |
-| `boss` | none | yes | Plans, delegates, reviews, merges. |
+| `manager` | none | yes | Plans, delegates, reviews, merges. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
 | `reviewer` | none | no | Reads and reports. |
 
@@ -41,7 +41,7 @@ graph LR
 
 ## A Factory is an instance
 
-A factory is one boss with its workers on one project, working toward a target
+A factory is one manager with its workers on one project, working toward a target
 branch. A project can run **many at once** (say, one per feature line), so a factory
 has its own id rather than being a per-project setting: `id`, `projectId`, `name`,
 `targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true).
@@ -96,6 +96,42 @@ recycle-bin entries carry `factoryRoleId` / `factoryId`.
 
 The parent link is the existing `createdBySessionId` / `reportsTo`; no second
 hierarchy is stored.
+
+## Spawning, worktrees and caps
+
+`factory_spawn {factoryId?, planId, roleId, cliTypeId}` makes the caller the new
+session's superior (`createdBySessionId`, plus `reportsTo` so the child reports to
+it). It is refused when the caller's role has `canSpawn: false`. A worker inherits
+the caller's factory; naming a different one is refused.
+
+```mermaid
+sequenceDiagram
+    participant M as Manager
+    participant H as Helm
+    participant G as git
+    M->>H: factory_spawn(plan P-0004, worker, claude)
+    H->>H: caps: maxWorkers, weekly quota under 85%
+    H->>G: worktree add -b P-0004-slug (from targetBranch)
+    H->>H: worktree becomes a project directory
+    H->>H: spawn in the worktree, claim the plan
+    H-->>M: sessionId, worktree path, branch
+```
+
+- **Name = plan number + slug** (`P-0004-add-the-feature`) for branch and worktree
+  alike. Two factories on one project cannot clash: if the branch, the path or a
+  registered worktree already exists, the spawn is refused and nothing is touched.
+- **Where**: beside the repository (`<repo>.helm-worktrees/`), so the working tree is
+  never written to. While it lives the worktree is registered as an extra directory
+  of its project, which is what lets the working-directory gate, project grouping and
+  plan claim treat it like any project folder; it is removed again at merge.
+- **Caps**: `maxWorkers` is per factory and counts live `write:worktree` sessions.
+  The quota cap is per account and CLI type (sessions of one CLI type share an
+  account): any fresh reading at or above 85% weekly refuses the spawn. No reading
+  means no refusal.
+- **Rollback**: if the process cannot start or the plan cannot be claimed, the
+  session, worktree, branch and project directory are removed again.
+- A reviewer or manager spawns in the project directory, with no worktree and no
+  plan claim.
 
 ## Known limits
 

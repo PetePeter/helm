@@ -21,7 +21,7 @@ export interface RoleDefinition {
 }
 
 /**
- * A Factory is an INSTANCE: one boss with its workers, working a project toward
+ * A Factory is an INSTANCE: one manager with its workers, working a project toward
  * a target branch. A project can run many at once. A session belongs to at most
  * one (`SessionInfo.factoryId`); adhoc sessions belong to none.
  */

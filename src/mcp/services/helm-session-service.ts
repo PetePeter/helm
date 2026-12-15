@@ -266,6 +266,8 @@ export class HelmSessionService {
       expectsResponse?: boolean;
       /** Factory role the session works as (docs/software-factory.md). Absent = adhoc. */
       roleId?: string;
+      /** Factory instance the session works in (set by factory_spawn / session_create). */
+      factoryId?: string;
       prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
     } = {},
   ): { id: string; runtimeGroupId?: string; runtimeGroupName?: string } {
@@ -307,6 +309,7 @@ export class HelmSessionService {
       ...(createdByMobileDeviceId ? { createdByMobileDeviceId } : {}),
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
       ...(opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? { factoryRoleId: opts.roleId } : {}),
+      ...(opts.factoryId ? { factoryId: opts.factoryId } : {}),
       ...(initialPrompt ? { contextText: initialPrompt } : {}),
       ...(opts.prepareSession ? { prepareSession: opts.prepareSession } : {}),
     });
@@ -413,6 +416,7 @@ export class HelmSessionService {
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
       runtimeGroupId: group?.id ?? 'none',
       ...(source.factoryRoleId ? { roleId: source.factoryRoleId } : {}),
+      ...(source.factoryId ? { factoryId: source.factoryId } : {}),
       initialPrompt: buildTranscriptResumePrompt(transcriptFile, opts.handover),
       prepareSession: (targetSessionId) => {
         const rollbacks: Array<() => void> = [];

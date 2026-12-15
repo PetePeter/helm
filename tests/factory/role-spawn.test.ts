@@ -44,14 +44,14 @@ describe('spawning a session with a role', () => {
     expect(h.ptyManager.spawn).not.toHaveBeenCalled();
   });
 
-  it('stops a role without canSpawn from creating sessions, but not adhoc or boss callers', () => {
+  it('stops a role without canSpawn from creating sessions, but not adhoc or manager callers', () => {
     const h = makeFactoryHarness();
     h.sessions.set('reviewer-1', { id: 'reviewer-1', name: 'R', cliType: 'claude-code', factoryRoleId: 'reviewer' });
-    h.sessions.set('boss-1', { id: 'boss-1', name: 'B', cliType: 'claude-code', factoryRoleId: 'boss' });
+    h.sessions.set('manager-1', { id: 'manager-1', name: 'B', cliType: 'claude-code', factoryRoleId: 'manager' });
     h.sessions.set('plain-1', { id: 'plain-1', name: 'P', cliType: 'claude-code' });
 
     expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'reviewer-1' })).toThrow(/may not create sessions/);
-    expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'boss-1' })).not.toThrow();
+    expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'manager-1' })).not.toThrow();
     expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'plain-1' })).not.toThrow();
   });
 
@@ -69,11 +69,11 @@ describe('spawning a session with a role', () => {
 describe('role limits at spawn', () => {
   const spawnedCommand = (h: ReturnType<typeof makeFactoryHarness>) => (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
 
-  it('starts a reviewer on codex read-only and a boss on claude without the writing tools', () => {
+  it('starts a reviewer on codex read-only and a manager on claude without the writing tools', () => {
     const h = makeFactoryHarness();
     h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
     expect(spawnedCommand(h)).toBe('codex --sandbox read-only');
-    h.service.spawnCli('claude-code', process.cwd(), 'Boss', { roleId: 'boss' });
+    h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'manager' });
     expect(spawnedCommand(h)).toBe('claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit');
   });
 

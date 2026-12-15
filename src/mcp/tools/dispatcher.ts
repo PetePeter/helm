@@ -736,6 +736,7 @@ export async function callMcpTool(
             ...(typeof args.initialPrompt === 'string' ? { initialPrompt: args.initialPrompt } : {}),
             ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
             ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
+            ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
           },
         );
         return operatorTask ? { ...created, ...trackOperatorTask(service, operatorTask, created.id) } : created;
@@ -1159,6 +1160,15 @@ export async function callMcpTool(
         });
       case 'factory_delete':
         return service.deleteFactory(asString(args.factoryId, 'factoryId is required'));
+      case 'factory_spawn':
+        return service.factorySpawn(requireCallerSession(authContext, 'factory_spawn'), {
+          ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
+          planId: asString(args.planId, 'planId is required'),
+          roleId: asString(args.roleId, 'roleId is required'),
+          cliTypeId: asString(args.cliTypeId, 'cliTypeId is required'),
+          ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
+          ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
+        });
       case 'mqtt_rule_create': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
         if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');

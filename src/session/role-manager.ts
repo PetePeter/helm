@@ -18,8 +18,8 @@ const MAX_BRIEF_CHARS = 4000;
 export const BUILTIN_ROLES: readonly RoleDefinition[] = [
   { id: ADHOC_ROLE_ID, name: 'Ad hoc', skills: [], write: 'any', canSpawn: true, brief: '' },
   {
-    id: 'boss', name: 'Boss', skills: [], write: 'none', canSpawn: true,
-    brief: 'You are a boss: you plan, delegate and review, you never write code yourself. Spawn workers and reviewers with factory_spawn, check progress with factory_status, and land finished work with factory_merge.',
+    id: 'manager', name: 'Manager', skills: [], write: 'none', canSpawn: true,
+    brief: 'You are a manager: you plan, delegate and review, you never write code yourself. Spawn workers and reviewers with factory_spawn, check progress with factory_status, and land finished work with factory_merge.',
   },
   {
     id: 'worker', name: 'Worker', skills: [], write: 'worktree', canSpawn: false,

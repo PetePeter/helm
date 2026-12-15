@@ -34,6 +34,7 @@ import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
 import type { Factory, RoleDefinition } from '../types/factory.js';
+import { HelmFactoryService, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -389,6 +390,7 @@ export class HelmControlService extends EventEmitter {
   private mqttTriggerManager: MqttTriggerManager | null = null;
   private roleManager: RoleManager | null = null;
   private factoryManager: FactoryManager | null = null;
+  private readonly factoryService: HelmFactoryService;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
   constructor(
@@ -490,6 +492,16 @@ export class HelmControlService extends EventEmitter {
 
     this.sessionDelivery = new HelmSessionDeliveryService(sessionManager, ptyManager, configLoader);
     this.sessionService = new HelmSessionService(sessionManager, ptyManager, configLoader, planManager, projectStore);
+    this.factoryService = new HelmFactoryService({
+      sessionManager,
+      sessionService: this.sessionService,
+      planManager,
+      projectStore,
+      roles: () => this.roleManager,
+      factories: () => this.factoryManager,
+      resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
+      claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
+    });
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
@@ -1679,9 +1691,13 @@ export class HelmControlService extends EventEmitter {
     cliType: string,
     dirPath: string,
     name: string | undefined,
-    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string } = {},
+    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string; factoryId?: string } = {},
   ) {
     this.requireCallerMaySpawn(opts.creatorSessionId);
+    if (opts.factoryId) {
+      this.requireFactories().mustGet(opts.factoryId);
+      if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "manager"');
+    }
     // A worktree role writes only inside its own worktree, and only factory_spawn makes one.
     if (opts.roleId && opts.roleId !== ADHOC_ROLE_ID && this.requireRoles().resolve(opts.roleId).write === 'worktree') {
       throw new Error(`Role "${opts.roleId}" works inside its own git worktree: spawn it with factory_spawn, not session_create.`);
@@ -1739,6 +1755,10 @@ export class HelmControlService extends EventEmitter {
   deleteFactory(id: string): { ok: true } {
     this.requireFactories().delete(id);
     return { ok: true };
+  }
+
+  factorySpawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
+    return this.factoryService.spawn(callerSessionId, params);
   }
 
   private requireFactories(): FactoryManager {

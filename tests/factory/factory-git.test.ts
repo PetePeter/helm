@@ -1,0 +1,130 @@
+/** Real git, real temp repositories: nothing here is mocked. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, mergeBranch,
+  pushTargetBranch, removeWorktree, worktreePathFor, worktreeRegistered,
+} from '../../src/session/factory-git.js';
+
+let root: string;
+let repo: string;
+
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+function commitFile(dir: string, file: string, content: string, message = `edit ${file}`) {
+  writeFileSync(join(dir, file), content);
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '-m', message);
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'helm-factory-git-'));
+  repo = join(root, 'repo');
+  mkdirSync(repo);
+  sh(repo, 'init', '-q', '-b', 'main');
+  sh(repo, 'config', 'user.email', 'helm@test');
+  sh(repo, 'config', 'user.name', 'Helm Test');
+  sh(repo, 'config', 'core.autocrlf', 'false');
+  commitFile(repo, 'a.txt', 'one\n', 'init');
+});
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+describe('worktrees', () => {
+  it('cuts a branch from the target into a worktree beside the repository', async () => {
+    const path = worktreePathFor(repo, 'P-0001-thing');
+    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path });
+    expect(existsSync(join(path, 'a.txt'))).toBe(true);
+    expect(await currentBranch(path)).toBe('P-0001-thing');
+    expect(await worktreeRegistered(repo, path)).toBe(true);
+    expect(path.startsWith(join(root, 'repo.helm-worktrees'))).toBe(true);
+  });
+
+  it('refuses a name another factory already owns, whether branch or path', async () => {
+    const path = worktreePathFor(repo, 'P-0001-thing');
+    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path });
+    await expect(createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path: worktreePathFor(repo, 'other') })).rejects.toThrow(/Branch .* already exists/);
+    sh(repo, 'branch', 'free-branch');
+    await expect(createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0002-new', path })).rejects.toThrow(/Worktree .* already exists/);
+    expect(await branchExists(repo, 'P-0002-new')).toBe(false);
+  });
+
+  it('refuses a target branch that does not exist', async () => {
+    await expect(createWorktree({ repoDir: repo, targetBranch: 'nope', branch: 'P-1-x', path: worktreePathFor(repo, 'P-1-x') })).rejects.toThrow(/Target branch "nope"/);
+  });
+
+  it('sees tracked edits and untracked files as uncommitted, and clean after a commit', async () => {
+    const path = worktreePathFor(repo, 'P-0001-thing');
+    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path });
+    expect(await hasUncommittedChanges(path)).toBe(false);
+    writeFileSync(join(path, 'new.txt'), 'x');
+    expect(await hasUncommittedChanges(path)).toBe(true);
+    sh(path, 'add', '-A'); sh(path, 'commit', '-q', '-m', 'add');
+    expect(await hasUncommittedChanges(path)).toBe(false);
+  });
+});
+
+describe('mergeBranch', () => {
+  async function worker(name: string) {
+    const path = worktreePathFor(repo, name);
+    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: name, path });
+    return path;
+  }
+
+  it('merges onto the target in the main checkout, then the worktree and branch can go', async () => {
+    const path = await worker('P-0001-thing');
+    commitFile(path, 'b.txt', 'worker\n');
+    const outcome = await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'Merge P-0001-thing' });
+    expect(outcome).toMatchObject({ merged: true });
+    expect(sh(repo, 'log', '-1', '--format=%s')).toBe('Merge P-0001-thing');
+    expect(existsSync(join(repo, 'b.txt'))).toBe(true);
+    await removeWorktree(repo, path);
+    await deleteMergedBranch(repo, 'P-0001-thing');
+    expect(existsSync(path)).toBe(false);
+    expect(await branchExists(repo, 'P-0001-thing')).toBe(false);
+  });
+
+  it('returns a conflict, aborts the merge, and leaves worktree and branch in place', async () => {
+    const path = await worker('P-0001-thing');
+    commitFile(path, 'a.txt', 'worker version\n');
+    commitFile(repo, 'a.txt', 'boss version\n');
+    const outcome = await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'm' });
+    expect(outcome).toEqual({ merged: false, conflicts: ['a.txt'] });
+    expect(sh(repo, 'status', '--porcelain')).toBe('');
+    expect(sh(repo, 'show', 'HEAD:a.txt')).toBe('boss version');
+    expect(existsSync(path)).toBe(true);
+    expect(await branchExists(repo, 'P-0001-thing')).toBe(true);
+  });
+
+  it('refuses when the main checkout is on another branch or has tracked changes', async () => {
+    const path = await worker('P-0001-thing');
+    commitFile(path, 'b.txt', 'w\n');
+    sh(repo, 'checkout', '-q', '-b', 'side');
+    await expect(mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'm' })).rejects.toThrow(/is on "side"/);
+    sh(repo, 'checkout', '-q', 'main');
+    writeFileSync(join(repo, 'a.txt'), 'dirty\n');
+    await expect(mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'm' })).rejects.toThrow(/uncommitted changes/);
+  });
+});
+
+describe('pushTargetBranch', () => {
+  it('pushes the target branch to its upstream and nothing else', async () => {
+    const remote = join(root, 'remote.git');
+    mkdirSync(remote);
+    sh(remote, 'init', '-q', '--bare', '-b', 'main');
+    sh(repo, 'remote', 'add', 'origin', remote);
+    sh(repo, 'push', '-q', '-u', 'origin', 'main');
+    sh(repo, 'branch', 'unrelated');
+    commitFile(repo, 'c.txt', 'c\n');
+
+    expect(await pushTargetBranch(repo, 'main')).toEqual({ pushed: true, remote: 'origin', ref: 'refs/heads/main' });
+    expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'main'));
+    expect(sh(remote, 'branch', '--list')).not.toContain('unrelated');
+  });
+
+  it('reports a branch with no upstream as skipped rather than failing', async () => {
+    expect(await pushTargetBranch(repo, 'main')).toMatchObject({ pushed: false, reason: expect.stringContaining('no upstream') });
+  });
+});

@@ -14,7 +14,7 @@ export interface FactoryManagerDeps {
   initial?: readonly Factory[];
   persist: (factories: Factory[]) => void;
   projectExists: (projectId: string) => boolean;
-  /** Live sessions in the factory, boss included. */
+  /** Live sessions in the factory, manager included. */
   liveSessionCount: (factoryId: string) => number;
 }
 

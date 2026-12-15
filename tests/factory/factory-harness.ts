@@ -1,28 +1,60 @@
 /**
- * Shared harness for the Software Factory tests: a real HelmControlService and
- * RoleManager over an in-memory session table and a recording PTY fake.
+ * Shared harness for the Software Factory tests: a real HelmControlService with
+ * real RoleManager, FactoryManager, ProjectStore and PlanManager (isolated in a
+ * temp dir, never the shared APPDATA), over an in-memory session table and a
+ * recording PTY fake. `git: true` makes the project a real temp git repository.
  */
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { HelmControlService } from '../../src/mcp/helm-control-service.js';
 import { RoleManager } from '../../src/session/role-manager.js';
 import { FactoryManager } from '../../src/session/factory-manager.js';
 import { ProjectStore } from '../../src/session/project-store.js';
+import { PlanManager } from '../../src/session/plan-manager.js';
+import { getProfilePersistencePaths } from '../../src/session/persistence-paths.js';
 import { unusedPlanAttachmentManager } from '../helpers/plan-attachment-manager.js';
 import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 
-export function makeFactoryHarness(workDir: string = process.cwd()) {
+const tempRoots: string[] = [];
+afterEach(() => { for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+export const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+export function makeFactoryHarness(options: { git?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'helm-factory-'));
+  tempRoots.push(root);
+  let workDir = process.cwd();
+  if (options.git) {
+    workDir = join(root, 'repo');
+    mkdirSync(workDir);
+    sh(workDir, 'init', '-q', '-b', 'main');
+    sh(workDir, 'config', 'user.email', 'helm@test');
+    sh(workDir, 'config', 'user.name', 'Helm Test');
+    sh(workDir, 'config', 'core.autocrlf', 'false');
+    writeFileSync(join(workDir, 'a.txt'), 'one\n');
+    sh(workDir, 'add', '-A');
+    sh(workDir, 'commit', '-q', '-m', 'init');
+  }
+  const paths = getProfilePersistencePaths(join(root, 'config'));
   const savedRoles: RoleDefinition[][] = [];
+  const savedFactories: Factory[][] = [];
   const roles = new RoleManager({ persist: list => savedRoles.push(list) });
   const sessions = new Map<string, Record<string, any>>();
   const delivered: Array<{ sessionId: string; text: string }> = [];
-  const savedFactories: Factory[][] = [];
-  const projectStore = new ProjectStore();
+  const projectStore = new ProjectStore(paths.projectsFile);
   const project = projectStore.resolveForPath(workDir);
+  const planManager = new PlanManager(projectStore, paths);
   const sessionManager = {
     getSession: (id: string) => sessions.get(id) ?? null,
     getAllSessions: () => [...sessions.values()],
     hasSession: (id: string) => sessions.has(id),
-    addSession: (info: Record<string, any>) => { sessions.set(info.id, { ...info }); },
+    addSession: (info: Record<string, any>) => {
+      const projectId = info.workingDir ? projectStore.findByPath(info.workingDir)?.id : undefined;
+      sessions.set(info.id, { ...info, ...(projectId ? { projectId } : {}) });
+    },
     updateSession: (id: string, update: Record<string, any>) => { sessions.set(id, { ...sessions.get(id), ...update }); },
     removeSession: (id: string) => { sessions.delete(id); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
@@ -53,22 +85,11 @@ export function makeFactoryHarness(workDir: string = process.cwd()) {
     getCliTypeConfig: () => ({}),
     getMcpConfig: () => ({ enabled: true, port: 47373, authToken: 'helm-token' }),
     getHookInjectionOverrides: () => ({}),
-  };
-  const planManager = {
-    getForDirectory: () => [],
-    getItem: vi.fn(),
-    getSequence: () => null,
-    getProjectIdForDirectory: () => null,
-    getDirectoryForProject: () => null,
-    exportAll: () => ({}),
-    resolveItemRef: () => ({ status: 'missing' as const }),
-    setState: vi.fn(),
-    claimPlan: () => true,
-    claimedItemFor: () => null,
+    ensureWorkingDirectory: (dirPath: string, name?: string) => ({ name: name ?? dirPath, path: dirPath }),
   };
   const service = new HelmControlService(
-    planManager as never, sessionManager as never, ptyManager as never, configLoader as never,
-    unusedPlanAttachmentManager(), undefined, undefined,
+    planManager, sessionManager as never, ptyManager as never, configLoader as never,
+    unusedPlanAttachmentManager(), undefined, undefined, projectStore,
   );
   service.setRoleManager(roles);
   const factories = new FactoryManager({
@@ -77,5 +98,8 @@ export function makeFactoryHarness(workDir: string = process.cwd()) {
     liveSessionCount: id => [...sessions.values()].filter(s => s.factoryId === id).length,
   });
   service.setFactoryManager(factories);
-  return { service, roles, factories, project, sessions, sessionManager, configLoader, workDir, delivered, savedRoles, savedFactories, ptyManager };
+  return {
+    service, roles, factories, project, planManager, projectStore, sessions, sessionManager, configLoader, workDir,
+    delivered, savedRoles, savedFactories, ptyManager,
+  };
 }
