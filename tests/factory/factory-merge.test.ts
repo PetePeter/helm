@@ -195,8 +195,10 @@ describe('close gate', () => {
   });
 
   it('reaches the same refusal through the session_close tool', async () => {
-    const { h, worker } = await team();
+    const { h, worker, sm } = await team();
     const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
-    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/factory_merge/);
+    // The parent is inside the seal, so it reaches the close gate; a session outside the factory is stopped by the seal first.
+    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: sm.sessionId })).rejects.toThrow(/factory_merge/);
+    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/attach a session to factory/);
   });
 });

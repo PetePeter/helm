@@ -36,6 +36,7 @@ export class SessionManager extends EventEmitter {
   private closeGuard: ((session: SessionInfo) => string | null) | null = null;
   private roleResolver: ((roleId: string) => RoleDefinition | null) | null = null;
   private roleSettingsDir: string | null = null;
+  private roleProtectedDirs: string[] = [];
   private readonly sessionsFile?: string;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -91,8 +92,14 @@ export class SessionManager extends EventEmitter {
   }
 
   /** Where a claude role's settings file (its path-scoped permission rules) is written; unset = none can be, so such a role does not start. */
-  setRoleSettingsDir(dir: string): void {
+  setRoleSettingsDir(dir: string, protectedDirs: readonly string[] = []): void {
     this.roleSettingsDir = dir;
+    this.roleProtectedDirs = [...protectedDirs];
+  }
+
+  /** Helm's own config directories: a confined claude role may not read them (settings, tokens, role files). */
+  getRoleProtectedDirs(): readonly string[] {
+    return this.roleProtectedDirs;
   }
 
   getRoleSettingsDir(): string | null {

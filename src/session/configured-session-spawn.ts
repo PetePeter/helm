@@ -247,7 +247,7 @@ function resolveRoleArgs(
   // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
   const provider = cfg && !cfg.api && !cfg.comfyUi ? inferCliProvider(cfg) : null;
   const claudeSettingsPath = provider === 'claude' && role.write !== 'any'
-    ? writeClaudeRoleSettings(params.sessionManager.getRoleSettingsDir?.() ?? null, sessionId, role, cwd)
+    ? writeClaudeRoleSettings(params.sessionManager.getRoleSettingsDir?.() ?? null, params.sessionManager.getRoleProtectedDirs?.() ?? [], sessionId, role, cwd)
     : undefined;
   return roleSpawnArgs(role, provider, {
     writableDirs: role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : [],
@@ -256,9 +256,12 @@ function resolveRoleArgs(
 }
 
 /** One settings file per session under the profile's config dir (never the repo tree); rewritten on every start so a resume keeps its limits. */
-function writeClaudeRoleSettings(dir: string | null, sessionId: string, role: RoleDefinition, cwd: string | undefined): string {
+function writeClaudeRoleSettings(dir: string | null, protectedDirs: readonly string[], sessionId: string, role: RoleDefinition, cwd: string | undefined): string {
   if (!dir) throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
-  const settings = claudeRoleSettings(role, role.write === 'worktree' && cwd ? { mainCheckout: worktreeMainCheckout(cwd) } : undefined);
+  const settings = claudeRoleSettings(role, {
+    ...(role.write === 'worktree' && cwd ? { mainCheckout: worktreeMainCheckout(cwd) } : {}),
+    protectedDirs: protectedDirs,
+  });
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${sessionId}.json`);
   writeFileSync(file, JSON.stringify(settings, null, 2), 'utf8');

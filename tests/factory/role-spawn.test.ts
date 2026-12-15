@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { claudeAbsolutePattern } from '../../src/session/role-spawn-args.js';
 import { spawnConfiguredSession } from '../../src/session/configured-session-spawn.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
@@ -96,7 +97,9 @@ describe('role limits at spawn', () => {
     const manager = h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
     const settingsFile = join(h.paths.roleSettingsDir, `${manager.id}.json`);
     expect(spawnedCommand(h)).toBe(`claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit --settings "${settingsFile}"`);
-    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual({ permissions: { deny: ['Edit(//**)'] } });
+    const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    expect(settings.permissions.deny).toContain('Edit(//**)');
+    expect(settings.permissions.deny).toContain(`Read(${claudeAbsolutePattern(dirname(h.paths.roleSettingsDir))}/**)`);
   });
 
   it('starts a restricted role on a CLI type that carries a sandbox-bypass flag, with level none and the flag as the reason', async () => {

@@ -70,11 +70,16 @@ export interface ClaudeRoleSettings {
  *    into the main checkout by any route Claude Code checks (a worker's worktree is not inside it).
  * Shell writes that Claude Code cannot parse (scripts, `python -c`) are not covered: see the docs.
  */
-export function claudeRoleSettings(role: RoleDefinition, worktree?: { mainCheckout?: string | null }): ClaudeRoleSettings {
-  if (role.write === 'none') return { permissions: { deny: ['Edit(//**)'] } };
+export function claudeRoleSettings(
+  role: RoleDefinition,
+  options: { mainCheckout?: string | null; protectedDirs?: readonly string[] } = {},
+): ClaudeRoleSettings {
+  // Helm's own configuration (settings, tokens, role files) is no business of a confined session, whatever it may write.
+  const unreadable = (options.protectedDirs ?? []).map(dir => `Read(${claudeAbsolutePattern(dir)}/**)`);
+  if (role.write === 'none') return { permissions: { deny: ['Edit(//**)', ...unreadable] } };
   const deny = ['Edit(**/.git/**)', 'Edit(**/.git)'];
-  if (worktree?.mainCheckout) deny.push(`Edit(${claudeAbsolutePattern(worktree.mainCheckout)}/**)`);
-  return { permissions: { deny, blockWritesOutsideWorkingDirectories: true } };
+  if (options.mainCheckout) deny.push(`Edit(${claudeAbsolutePattern(options.mainCheckout)}/**)`);
+  return { permissions: { deny: [...deny, ...unreadable], blockWritesOutsideWorkingDirectories: true } };
 }
 
 /** Claude Code's absolute path form: `//` then the POSIX path, a Windows drive as `/c/...`. */

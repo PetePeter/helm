@@ -116,9 +116,12 @@ describe('a factory role cannot rewrite its own confinement', () => {
     }
     expect(h.roles.get('worker')?.write).toBe('worktree');
     expect(h.factories.get(factory.id)?.maxWorkers).toBe(3);
-    // The user (no session), an outsider and an attached ad hoc session are not role-bound.
+    // The user (no session) and a session outside every factory are not role-bound; an attached ad hoc session is inside the seal and does not edit it.
     await expect(call('role_set', { id: 'tester', name: 'T' })).resolves.toMatchObject({ id: 'tester' });
     await expect(call('role_set', { id: 'tester2', name: 'T2' }, 'outsider')).resolves.toMatchObject({ id: 'tester2' });
-    await expect(call('role_set', { id: 'tester3', name: 'T3' }, 'attached')).resolves.toMatchObject({ id: 'tester3' });
+    await expect(call('role_set', { id: 'tester3', name: 'T3' }, 'attached')).rejects.toThrow(/belongs to a factory/);
+    await expect(call('role_set', { id: 'worker', write: 'any' }, 'attached')).rejects.toThrow(/belongs to a factory/);
+    await expect(call('factory_update', { factoryId: factory.id, pushToRemote: false }, 'attached')).rejects.toThrow(/belongs to a factory/);
+    expect(h.roles.get('worker')?.write).toBe('worktree');
   });
 });

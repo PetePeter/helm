@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { HelmControlService } from '../../src/mcp/helm-control-service.js';
 import { RoleManager } from '../../src/session/role-manager.js';
 import { FactoryManager } from '../../src/session/factory-manager.js';
@@ -64,6 +64,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),
     getRoleSettingsDir: () => paths.roleSettingsDir,
+    getRoleProtectedDirs: () => [dirname(paths.roleSettingsDir)],
     getUserProfileId: () => '1',
   });
   const ptyManager = {

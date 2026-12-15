@@ -1845,6 +1845,12 @@ export class HelmControlService extends EventEmitter {
     return target;
   }
 
+  /** The role and factory of a local session making an MCP call, for the factory tool gate; null for a phone, a peer proxy or an unknown id. */
+  factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string } | null {
+    const session = this.sessionManager?.getSession?.(sessionId);
+    return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}) } : null;
+  }
+
   /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. */
   assertMayDeliver(senderSessionId: string | undefined, targetRef: string): void {
     this.resolveDeliveryTarget(senderSessionId, targetRef);
@@ -1934,8 +1940,13 @@ export class HelmControlService extends EventEmitter {
    * session outside any factory or an attached ad hoc one may.
    */
   private requireNoFactoryRole(callerSessionId: string | undefined, tool: string): void {
-    const roleId = callerSessionId ? this.sessionManager.getSession(callerSessionId)?.factoryRoleId : undefined;
+    const caller = callerSessionId ? this.sessionManager.getSession(callerSessionId) : undefined;
+    const roleId = caller?.factoryRoleId;
     if (roleId && roleId !== ADHOC_ROLE_ID) throw new Error(`${tool} is not available under the factory role "${roleId}": roles and factories are changed by the user.`);
+    // An ad hoc session attached to a factory has no role but is inside the seal, and a role or a factory setting is the confinement.
+    if (caller?.factoryId && (tool === 'role_set' || tool === 'factory_update')) {
+      throw new Error(`${tool} is not available to a session that belongs to a factory (an attached ad hoc session included): roles and factories are changed by the user.`);
+    }
   }
 
   listRoles(): RoleDefinition[] {

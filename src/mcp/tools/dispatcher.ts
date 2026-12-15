@@ -12,6 +12,7 @@ import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import { ROLE_WRITE_SCOPES } from '../../types/factory.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
 import { isProxySessionId } from '../peer/proxy-identity.js';
+import { assertFactoryToolAllowed } from '../factory-tool-gate.js';
 import { deviceIdFromMobileSessionId, isMobileSessionId } from '../../mobile/mobile-identity.js';
 import { parsePlanTask } from '../../session/operator-tasks.js';
 import { parseSessionFeedCursor } from '../../session/session-change-feed.js';
@@ -370,6 +371,8 @@ export async function callMcpTool(
     getMainProcessAdminGuard().requireAdmin(deps.userProfileId);
   }
   const { service, setPlanStateWithValidation, completePlanWithValidation } = deps;
+  // The factory's seal and a role holder's reach, decided in one place for every tool (a batch re-enters here per item).
+  assertFactoryToolAllowed(service, name, args, authContext);
 
   const batch = BATCH_ARGS[name];
   if (batch && args[batch.plural] !== undefined) {
