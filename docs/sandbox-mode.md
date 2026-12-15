@@ -100,7 +100,7 @@ Helm's.
 |---|---|
 | `mobile-lan` | No phone LAN bridge. (BLE is always off in a sandbox.) `--sandbox-mobile` turns this one on |
 | `fleet` | No cross-machine peer transport or discovery |
-| `scheduler` | Scheduled tasks and keep-warm pings do not fire |
+| `scheduler` | Scheduled tasks and keep-warm pings do not fire. (Auto-freeze of idle sessions still runs: it only flips a local flag and sends nothing) |
 | `mqtt` | No broker connection or trigger rules |
 | `updater` | No GitHub check, download or installer run (an installer would otherwise replace the **real** install) |
 | `voice` | No voice-operator session |

@@ -19,7 +19,7 @@
 export const SANDBOX_SERVICES = [
   'mobile-lan', // the LAN phone bridge ONLY (own port, loopback by default). BLE can never be re-enabled: the radio is the real Helm's
   'fleet', // cross-machine peer transport + discovery
-  'scheduler', // scheduled tasks, auto-freeze and keep-warm timers
+  'scheduler', // scheduled tasks and keep-warm pings. NOT auto-freeze: that only flips a local flag, sends nothing, and keeps running
   'mqtt', // MQTT broker connection + trigger rules
   'updater', // GitHub release check + installer download/launch
   'voice', // voice operator session (OpenWhispr/Piper/telephony driven)

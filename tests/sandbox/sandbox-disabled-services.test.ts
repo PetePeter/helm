@@ -32,7 +32,7 @@ import { PtyManager } from '../../src/session/pty-manager.js';
 import { getProfilePersistencePaths } from '../../src/session/persistence-paths.js';
 import { saveScheduledTasks } from '../../src/session/scheduled-task-persistence.js';
 import { getProfileConfigDir } from '../../src/utils/app-paths.js';
-import { activateSandbox, deactivateSandbox, isServiceAllowed } from '../../src/utils/sandbox-state.js';
+import { SANDBOX_SERVICES, activateSandbox, deactivateSandbox, isServiceAllowed } from '../../src/utils/sandbox-state.js';
 import { SANDBOX_HOOKS_MESSAGE, resolveSandboxContext } from '../../src/utils/sandbox.js';
 import type { ScheduledTask } from '../../src/types/scheduled-task.js';
 
@@ -60,13 +60,19 @@ afterEach(() => {
 });
 
 describe('service gate', () => {
-  it('everything runs outside a sandbox; inside, only what a flag re-enabled', () => {
-    expect(isServiceAllowed('mobile')).toBe(true);
-    startSandbox(['--sandbox-enable=fleet']);
-    expect(isServiceAllowed('fleet')).toBe(true);
-    for (const service of ['mobile-lan', 'scheduler', 'mqtt', 'updater', 'voice', 'comfyui'] as const) {
-      expect(isServiceAllowed(service), service).toBe(false);
+  it('every service runs outside a sandbox', () => {
+    for (const service of SANDBOX_SERVICES) expect(isServiceAllowed(service), service).toBe(true);
+  });
+
+  it('inside one, exactly the re-enabled services run — a service added later is covered automatically', () => {
+    startSandbox(['--sandbox-enable=fleet,mqtt']);
+    for (const service of SANDBOX_SERVICES) {
+      expect(isServiceAllowed(service), service).toBe(service === 'fleet' || service === 'mqtt');
     }
+  });
+
+  it('the names the tests and the gates use are real services (a typo here would make a gate test vacuous)', () => {
+    expect([...SANDBOX_SERVICES].sort()).toEqual(['comfyui', 'fleet', 'mobile-lan', 'mqtt', 'scheduler', 'updater', 'voice']);
   });
 });
 
