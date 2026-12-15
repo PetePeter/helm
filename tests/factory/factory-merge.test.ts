@@ -31,6 +31,9 @@ describe('factory_merge: a worker into its sequence manager', () => {
     expect(h.sessions.has(worker.sessionId)).toBe(false);
     expect(h.planManager.getItem(plan.id)?.status).toBe('done');
     expect(h.projectStore.getById(h.project.id)?.alternatePaths?.length).toBe(1); // only the SM's worktree is left
+    expect(h.factories.list()[0].merges).toEqual([{
+      from: worker.worktree!.branch, into: sm.worktree!.branch, sha: sh(sm.worktree!.path, 'rev-parse', 'HEAD'), push: 'local', at: expect.any(Number), planId: plan.id,
+    }]);
   });
 
   it('does not push a merge that does not land on the target branch, even with pushToRemote on', async () => {
@@ -98,6 +101,7 @@ describe('factory_merge: a sequence manager into the factory manager', () => {
     expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('origin') });
     expect(existsSync(join(t.h.workDir, 'cart.txt'))).toBe(true);
     expect(sh(remote, 'rev-parse', 'main')).toBe(sh(t.h.workDir, 'rev-parse', 'main'));
+    expect(t.h.factories.list()[0].merges?.at(-1)).toMatchObject({ into: 'main', push: 'ok', sha: sh(t.h.workDir, 'rev-parse', 'main') });
     expect(existsSync(t.sm.worktree!.path)).toBe(false);
   });
 
@@ -105,6 +109,7 @@ describe('factory_merge: a sequence manager into the factory manager', () => {
     const t = await landed(false);
     const result = await t.merge(t.fm.id, t.sm.sessionId);
     expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('pushToRemote is off') });
+    expect(t.h.factories.list()[0].merges?.at(-1)).toMatchObject({ into: 'main', push: 'off' });
   });
 
   it('reports a failed push but keeps the merge and finishes the cleanup', async () => {
@@ -115,6 +120,7 @@ describe('factory_merge: a sequence manager into the factory manager', () => {
     const result = await t.merge(t.fm.id, t.sm.sessionId);
     expect(result.ok).toBe(true);
     expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: false });
+    expect(t.h.factories.list()[0].merges?.at(-1)).toMatchObject({ into: 'main', push: 'failed', error: expect.any(String) });
     expect(existsSync(join(t.h.workDir, 'cart.txt'))).toBe(true);
     expect(existsSync(t.sm.worktree!.path)).toBe(false);
     expect(t.h.sessions.has(t.sm.sessionId)).toBe(false);

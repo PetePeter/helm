@@ -19,7 +19,7 @@ import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
-import { buildFactoryBoard, heldPlanIds, memberRow, selectFactoryPlans, type BoardLane } from '../../factory/factory-board.js';
+import { buildFactoryBoard, heldPlanIds, memberRow, recentMerges, selectFactoryPlans, type BoardLane } from '../../factory/factory-board.js';
 import { usePlansStore } from '../../stores/plans.js';
 import {
   allMembers,
@@ -73,7 +73,8 @@ const banner = computed(() => selectPendingBanner(factory.value, sessionIndex.va
 /** Only a banner whose asker is running can take focus or be opened. */
 const bannerOpenable = computed(() => banner.value?.askerLive === true);
 const rail = computed(() => selectAskRail(factory.value, sessionIndex.value));
-const railVisible = computed(() => rail.value.open.length > 0 || rail.value.settled.length > 0);
+const merges = computed(() => recentMerges(factory.value));
+const railVisible = computed(() => rail.value.open.length > 0 || rail.value.settled.length > 0 || merges.value.length > 0);
 const settledOpen = ref(false);
 const pausing = ref(false);
 const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? [], sessionIndex.value, now.value));
@@ -218,7 +219,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           />
         </div>
 
-        <aside v-if="railVisible" class="factory-rail" aria-label="Asks">
+        <aside v-if="railVisible" class="factory-rail" aria-label="Asks and recent merges">
           <h3 class="factory-rail__head">Asks <span class="factory-chip">{{ rail.open.length }}</span></h3>
           <p v-if="!rail.open.length" class="factory-rail__empty">Nobody is waiting on you.</p>
           <button
@@ -253,6 +254,20 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
                 <span class="factory-rail__question">{{ ask.question }}<b v-if="ask.answer"> → {{ ask.answer }}</b></span>
               </div>
             </template>
+          </template>
+
+          <template v-if="merges.length">
+            <h3 class="factory-rail__head">Recent merges</h3>
+            <div v-for="merge in merges" :key="merge.key" class="factory-rail__settled">
+              <span class="factory-rail__meta">
+                <span class="factory-rail__question">{{ merge.from }} → {{ merge.into }}</span>
+                <Badge :tone="merge.badge.tone" :title="merge.badge.title">{{ merge.badge.label }}</Badge>
+              </span>
+              <span class="factory-rail__meta">
+                <code v-if="merge.shortSha">{{ merge.shortSha }}</code>
+                <span class="factory-rail__age">{{ ago(merge.at) }}</span>
+              </span>
+            </div>
           </template>
         </aside>
       </div>

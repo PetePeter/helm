@@ -6,6 +6,7 @@ import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dis
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
 import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
+import { MERGES_KEPT } from '../../src/session/factory-manager.js';
 import { makeFactoryHarness } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
@@ -72,6 +73,29 @@ describe('factory persistence', () => {
     expect(loadFactories(file)).toEqual([f]);
     writeFileSync(file, 'factories:\n  - id: bad\n    projectId: p\n  - id: ok\n    projectId: p\n    name: N\n    targetBranch: main\n    maxWorkers: 1\n    pushToRemote: true\n');
     expect(loadFactories(file).map(x => x.id)).toEqual(['ok']);
+  });
+
+  it('keeps only the last MERGES_KEPT merges, persisted and emitted', () => {
+    const h = makeFactoryHarness();
+    const f = h.factories.create({ projectId: h.project.id, name: 'A', targetBranch: 'main' });
+    const seen: unknown[] = [];
+    h.factories.on('changed', list => seen.push(list));
+    for (let at = 1; at <= MERGES_KEPT + 3; at++) h.factories.recordMerge(f.id, { from: `b${at}`, into: 'main', sha: `s${at}`, push: 'ok', at });
+    const merges = h.factories.get(f.id)!.merges!;
+    expect(merges).toHaveLength(MERGES_KEPT);
+    expect(merges[0].at).toBe(4);
+    expect(h.savedFactories.at(-1)![0].merges).toEqual(merges);
+    expect(seen).toHaveLength(MERGES_KEPT + 3);
+  });
+
+  it('drops a malformed merge entry on load, never the factory', () => {
+    const file = join(dir, 'factories.yaml');
+    const good = { from: 'P-1', into: 'main', sha: 'abc', push: 'failed', at: 5, planId: 'p1', error: 'rejected' };
+    const f = { id: 'f1', projectId: 'p', name: 'A', targetBranch: 'main', maxWorkers: 2, pushToRemote: true };
+    saveFactories([{ ...f, merges: [good, { ...good, push: 'maybe' }, { from: 'x' }] } as never], file);
+    expect(loadFactories(file)).toEqual([{ ...f, merges: [good] }]);
+    saveFactories([{ ...f, merges: [{ from: 'x' }] } as never], file);
+    expect(loadFactories(file)).toEqual([f]);
   });
 
   it('writes factoryId with the session (invariant 6 allow-list)', () => {

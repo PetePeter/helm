@@ -125,16 +125,21 @@ whole mirror; the board only selects from it.
 
 | Plan status | Holder | Where it shows |
 |-------------|--------|----------------|
-| `done` | a worker still holds it | Ready to merge column |
-| `done` | nobody | the head's **Done n** counter |
+| `done` | a worker still holds it, no merge recorded for the plan | Ready to merge column |
+| `done` | nobody, or the merge log has the plan | the head's **Done n** counter |
 | `review`, or any | a reviewer | Review column |
 | `coding`, or any | a worker | In progress column |
 | `planning` / `ready` / `blocked` | nobody | the head's **Queued n** counter |
 | — | a worker with no plan | In progress, titled by the session (live work is never hidden) |
 
-Ready and Done have no merge record yet, so they are derived only where the data
-proves it: a finished worker holds its slot until merged. `TODO(S5)` in
-`boardStage` marks the seam where the merge log replaces this.
+A finished worker holds its slot until merged. The factory's merge log
+(`FactoryNode.merges`, written by `factory_merge`, see
+[software-factory.md](software-factory.md)) moves a plan from Ready to merge to Done.
+`recentMerges(factory, limit)` is the pure read for the rail's **Recent merges**
+section (below the asks; the rail shows when there are asks or merges): newest
+first, `from → into`, short sha, age, and the push state as a badge: `pushed` /
+`push off` neutral, `local` accent, `push failed` warn with the error in its title.
+There is no Retry: a failed push is the factory manager's to fix.
 
 ```mermaid
 flowchart LR

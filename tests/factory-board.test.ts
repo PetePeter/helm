@@ -4,6 +4,7 @@ import {
   buildFactoryBoard,
   boardGridColumns,
   cardPreviewVisible,
+  recentMerges,
   selectFactoryPlans,
 } from '../renderer/factory/factory-board.js';
 import type { PlanItem, PlanSequence } from '../src/types/plan.js';
@@ -34,6 +35,28 @@ describe('boardStage', () => {
   ] as const)('%s held by %j -> %s', (status, roles, stage) => {
     const holders = roles.map(role => member(role, role, [], { planId: 'p' }));
     expect(boardStage(plan('p', { status }), holders)).toBe(stage);
+  });
+});
+
+describe('merge log on the board', () => {
+  const merge = (planId: string | undefined, at: number, push: 'ok' | 'failed' = 'ok') =>
+    ({ from: `P-${at}`, into: 'main', sha: `sha${at}`, push, at, ...(planId ? { planId } : {}) });
+
+  it('a done plan whose branch has a recorded merge leaves Ready to merge for the Done counter', () => {
+    const node = { ...factory('f', [member('fm', 'factory-manager', [member('sm', 'sequence-manager', [worker('a'), worker('b')])])]), merges: [merge('a', 1)] };
+    const plans = [plan('a', { sequenceId: 's1', status: 'done' }), plan('b', { sequenceId: 's1', status: 'done' })];
+    const lane = buildFactoryBoard(node, plans, [sequence('s1', 0)]).lanes[0];
+    expect(lane.done.map(c => c.key)).toEqual(['a']);
+    expect(lane.columns.ready.map(c => c.key)).toEqual(['b']);
+  });
+
+  it('recentMerges lists newest first, capped, with the push state as a badge', () => {
+    const merges = [merge('a', 1), { ...merge(undefined, 2, 'failed'), error: 'rejected (non-fast-forward)' }, merge('c', 3)];
+    const rows = recentMerges({ merges }, 2);
+    expect(rows.map(m => [m.at, m.shortSha, m.badge.tone])).toEqual([[3, 'sha3', 'neutral'], [2, 'sha2', 'warn']]);
+    expect(rows[1].badge.title).toContain('rejected (non-fast-forward)');
+    expect(recentMerges({ merges: [{ ...merge('l', 4), push: 'local', error: 'no upstream' }] })[0].badge).toMatchObject({ tone: 'accent', title: expect.stringContaining('no upstream') });
+    expect(recentMerges(undefined)).toEqual([]);
   });
 });
 

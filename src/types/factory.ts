@@ -56,6 +56,25 @@ export interface Factory {
   settledAsks?: FactorySettledAsk[];
   /** Paused by the user: factory_spawn and factory_merge are refused; running workers carry on. Separate from the quota cap. */
   paused?: boolean;
+  /** The last few merges Helm made (factory_merge), oldest first (capped; see MERGES_KEPT). */
+  merges?: FactoryMerge[];
+}
+
+/** What happened to the push after a merge: pushed, failed, not the target branch (local), or pushToRemote off. */
+export const FACTORY_PUSH_STATES = ['ok', 'failed', 'local', 'off'] as const;
+export type FactoryPushState = typeof FACTORY_PUSH_STATES[number];
+
+/** One merge factory_merge landed: the floor's "Recent merges" rail and push state. */
+export interface FactoryMerge {
+  from: string;
+  into: string;
+  /** Merge commit; empty when the branch had already landed and the merge only finished its cleanup. */
+  sha: string;
+  push: FactoryPushState;
+  at: number;
+  planId?: string;
+  /** Why the push failed (failed), or why it was skipped (local). */
+  error?: string;
 }
 
 /** A question a factory manager or sequence manager is waiting on the user for. */
@@ -100,6 +119,8 @@ export interface FactoryNode {
   /** Open asks, oldest first; empty when nobody is waiting. */
   asks: FactoryPending[];
   settledAsks: FactorySettledAsk[];
+  /** Recent merges, oldest first. */
+  merges: FactoryMerge[];
   /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
   members: MemberNode[];
 }

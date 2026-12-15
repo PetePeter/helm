@@ -8,10 +8,12 @@
  */
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryPending } from '../types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryMerge, type FactoryPending } from '../types/factory.js';
 
 /** How many settled asks a factory remembers. */
 export const SETTLED_ASKS_KEPT = 10;
+/** How many merges a factory remembers. */
+export const MERGES_KEPT = 20;
 
 /** An empty ask list is not stored. */
 function withAsks(factory: Factory, asks: FactoryPending[]): Factory {
@@ -121,6 +123,12 @@ export class FactoryManager extends EventEmitter {
       .slice(-SETTLED_ASKS_KEPT);
     this.put({ ...factory, asks: (factory.asks ?? []).filter(ask => !settling.includes(ask)), settledAsks: settled });
     return true;
+  }
+
+  /** Remember a merge factory_merge landed, for the floor's merge rail; the oldest drop past MERGES_KEPT. */
+  recordMerge(id: string, merge: FactoryMerge): Factory {
+    const factory = this.mustGet(id);
+    return this.put({ ...factory, merges: [...(factory.merges ?? []), { ...merge }].slice(-MERGES_KEPT) });
   }
 
   /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. */

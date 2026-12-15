@@ -18,6 +18,7 @@ export function factory(id: string, members: MemberNode[] = [], extra: Partial<F
     paused: false,
     asks: [],
     settledAsks: [],
+    merges: [],
     members,
     ...extra,
   };
