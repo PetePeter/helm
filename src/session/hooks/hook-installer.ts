@@ -178,8 +178,8 @@ function statuslineConfigPath(deps: HookInstallerDeps, target: HookTarget): stri
   return path.join(path.dirname(deps.shimPath), target.statuslineBackupName);
 }
 
-function readStatuslineBackup(deps: HookInstallerDeps, target: HookTarget): { command: string } | undefined {
-  const file = statuslineConfigPath(deps, target);
+function readBackupNamed(deps: HookInstallerDeps, name: string): { command: string } | undefined {
+  const file = path.join(path.dirname(deps.shimPath), name);
   if (!existsSync(file)) return undefined;
   try {
     const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
@@ -189,6 +189,20 @@ function readStatuslineBackup(deps: HookInstallerDeps, target: HookTarget): { co
   } catch {
     return undefined;
   }
+}
+
+function readStatuslineBackup(deps: HookInstallerDeps, target: HookTarget): { command: string } | undefined {
+  return readBackupNamed(deps, target.statuslineBackupName);
+}
+
+/**
+ * The backup a Helm statusline wrapper points at: its argument, or the default
+ * name when it has none. A settings file copied between accounts, or a folder
+ * that moved or is spelled another way (junction, 8.3), carries a wrapper
+ * naming a backup that is not this folder's own.
+ */
+function backupNameOf(command: string): string {
+  return /(?:^|\s)statusline\s+"?(helm-claude-statusline-[0-9a-f]+\.json)"?(?:\s|$)/.exec(command)?.[1] ?? CLAUDE_STATUSLINE_CONFIG;
 }
 
 function writeStatuslineBackup(deps: HookInstallerDeps, target: HookTarget, command: string): void {
@@ -223,6 +237,13 @@ function installClaudeStatusline(
   const desired = statuslineCommand(deps, interpreter, target);
   if (isOurStatusline(command, deps)) {
     if (command === desired) return false;
+    // Re-pointing the wrapper must not strand the user's original status line:
+    // bring it across from the backup the old wrapper named, so uninstall can
+    // still restore it. The old backup stays — another folder may still use it.
+    if (!existsSync(statuslineConfigPath(deps, target))) {
+      const carried = readBackupNamed(deps, backupNameOf(command));
+      if (carried) writeStatuslineBackup(deps, target, carried.command);
+    }
     status.command = desired;
     return true;
   }
@@ -246,14 +267,17 @@ function uninstallClaudeStatusline(obj: JsonRecord, deps: HookInstallerDeps, tar
   const command = statusLine && typeof statusLine === 'object' && !Array.isArray(statusLine)
     ? (statusLine as JsonRecord).command
     : undefined;
-  const backup = readStatuslineBackup(deps, target);
+  const ownBackup = readStatuslineBackup(deps, target);
   let changed = false;
   if (isOurStatusline(command, deps)) {
+    // Never drop the key while an original is known: fall back to the backup
+    // the wrapper itself names when this folder has none of its own.
+    const backup = ownBackup ?? readBackupNamed(deps, backupNameOf(command));
     if (backup) (statusLine as JsonRecord).command = backup.command;
     else delete obj.statusLine;
     changed = true;
   }
-  if (backup || existsSync(statuslineConfigPath(deps, target))) {
+  if (ownBackup || existsSync(statuslineConfigPath(deps, target))) {
     removeStatuslineBackup(deps, target);
     changed = true;
   }

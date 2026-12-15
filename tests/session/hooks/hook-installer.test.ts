@@ -413,6 +413,67 @@ describe('per login folder (CLAUDE_CONFIG_DIR / CODEX_HOME)', () => {
     expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
   });
 
+  describe('a Helm statusline wrapper that names another backup (copied settings file, moved or re-spelled folder)', () => {
+    const original = { type: 'command', command: 'node main-status.js', padding: 1 };
+    const backupFile = (name: string) => join(hooksDir(), name);
+    const writeBackup = (name: string, command: string) => {
+      mkdirSync(hooksDir(), { recursive: true });
+      writeFileSync(backupFile(name), JSON.stringify({ command }));
+    };
+    const statuslineOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).statusLine;
+
+    it('carries the original over to the folder\'s own backup when the wrapper came from the default folder', async () => {
+      // settings.json copied from the main account: its wrapper has no argument.
+      writeBackup('helm-claude-statusline.json', original.command);
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({ statusLine: { ...original, command: `python "${shimPath}" statusline` } }));
+
+      await installCliHooks(CLAUDE, depsWithPython(), work);
+      uninstallCliHooks(CLAUDE, depsWithPython(), work);
+
+      expect(statuslineOf(work)).toEqual({ ...original, command: original.command });
+      // The main account's own backup is untouched.
+      expect(JSON.parse(readFileSync(backupFile('helm-claude-statusline.json'), 'utf8')).command).toBe(original.command);
+    });
+
+    it('carries the original over from a backup named by an old argument', async () => {
+      writeBackup('helm-claude-statusline-aaaaaaaaaa.json', original.command);
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({
+        statusLine: { ...original, command: `python "${shimPath}" statusline helm-claude-statusline-aaaaaaaaaa.json` },
+      }));
+
+      await installCliHooks(CLAUDE, depsWithPython(), work);
+      expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('installed');
+      uninstallCliHooks(CLAUDE, depsWithPython(), work);
+
+      expect(statuslineOf(work).command).toBe(original.command);
+    });
+
+    it('uninstall restores the original from the backup the wrapper names, even when the folder\'s own backup is absent', async () => {
+      writeBackup('helm-claude-statusline-bbbbbbbbbb.json', original.command);
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({
+        statusLine: { ...original, command: `python "${shimPath}" statusline helm-claude-statusline-bbbbbbbbbb.json` },
+      }));
+
+      expect(uninstallCliHooks(CLAUDE, depsWithPython(), work).changed).toBe(true);
+
+      expect(statuslineOf(work).command).toBe(original.command);
+    });
+
+    it('still drops a wrapper that never had an original anywhere', async () => {
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({
+        statusLine: { type: 'command', command: `python "${shimPath}" statusline helm-claude-statusline-cccccccccc.json` },
+      }));
+
+      uninstallCliHooks(CLAUDE, depsWithPython(), work);
+
+      expect(JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8')).statusLine).toBeUndefined();
+    });
+  });
+
   it('refuses a relative folder: the CLI resolves it against its own cwd, not Helm\'s', async () => {
     await expect(installCliHooks(CLAUDE, depsWithPython(), 'accounts/work')).rejects.toThrow(/absolute/);
     await expect(readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, 'accounts/work')).rejects.toThrow(/absolute/);
