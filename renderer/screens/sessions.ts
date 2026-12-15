@@ -10,7 +10,7 @@ import { state } from '../state.js';
 import { VALID_SESSION_STATES } from '../../src/types/session.js';
 import { buildPlannerDirectories, buildPlannerDirectorySource } from './planner-directories.js';
 import { sessionsState } from './sessions-state.js';
-import { factoryRowFor } from '../stores/sessions-screen.js';
+import { primaryViewFor } from '../stores/sessions-screen.js';
 import { getFactoryNavigator } from '../factory/factory-navigator.js';
 import { logEvent, getCliDisplayName, toDirection } from '../utils.js';
 import type { Session } from '../state.js';
@@ -556,7 +556,7 @@ function handleSessionsZoneButton(button: string, closeSession?: CloseSession): 
       return true;
     }
     // A factory manager answers in Chat, never its terminal.
-    if (factoryRowFor(navItem.id)?.role.opensChat) {
+    if (primaryViewFor(navItem.id) === 'chat') {
       void getFactoryNavigator()?.openSession(navItem.id, 'chat');
       return true;
     }

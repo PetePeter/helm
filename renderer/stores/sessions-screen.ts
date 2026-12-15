@@ -16,7 +16,7 @@ import { state, type Session } from '../state.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import type { ProjectDirectoryItem } from '../screens/planner-directories.js';
 import { useFactories } from './factories.js';
-import { applySessionListFilter, type SessionListFilter } from '../factory/factory-list.js';
+import { applySessionListFilter, sessionPrimaryView, type SessionListFilter, type SessionPrimaryView } from '../factory/factory-list.js';
 
 export type SessionsFocus = 'sessions' | 'spawn' | 'plans';
 
@@ -142,13 +142,9 @@ export function setSessionListFilter(filter: SessionListFilter): void {
   sessionsState.listFilter = filter;
 }
 
-/** The factory row behind a session card, when the session is a factory member. */
-export function factoryRowFor(sessionId: string) {
-  for (const group of sessionsState.groups) {
-    const row = group.factory?.rows.get(sessionId);
-    if (row) return row;
-  }
-  return undefined;
+/** Where the list row of `sessionId` leads: Chat for factory managers, else its terminal. */
+export function primaryViewFor(sessionId: string): SessionPrimaryView {
+  return sessionPrimaryView(sessionsState.groups, sessionId);
 }
 
 export function toggleShowHiddenSessions(): void {

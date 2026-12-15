@@ -7,6 +7,7 @@ import { configClient } from '../ipc/clients.js';
 
 import { state } from '../state.js';
 import { sessionsState } from './sessions-state.js';
+import { primaryViewFor } from '../stores/sessions-screen.js';
 import { logEvent } from '../utils.js';
 import type { TerminalManager } from '../terminal/terminal-manager.js';
 import { findNavIndexBySessionId, isSessionNavItem } from '../session-groups.js';
@@ -186,6 +187,9 @@ export function autoSelectFocusedSession(): void {
 
   const session = state.sessions.find(s => s.id === navItem.id);
   if (!session || state.gridSessions.has(session.id)) return;
+  // A factory manager is reached through Chat only, and only on A/click: passing
+  // over its row keeps the current view and leaves focus in the list.
+  if (primaryViewFor(session.id) === 'chat') return;
   const navStore = useNavigationStore();
   navStore.activateSession(session.id);
   navStore.syncSidebarToSession(session.id);

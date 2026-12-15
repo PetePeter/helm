@@ -143,6 +143,7 @@ with no live session has no card, but its children still show.
 | ▸/▾ or header | Collapse or expand the factory (persisted per factory in group prefs, default expanded) |
 | 🏭 name | `openFactoryPane(id)` |
 | FM / SM row (mouse or gamepad A) | That manager's Chat, never its terminal |
+| D-pad passing over an FM / SM row | Nothing: no terminal switch, no Chat; focus stays in the list. One rule, `sessionPrimaryView`, drives click, A and auto-select |
 | Worker / reviewer / ADHOC row | The normal session switch |
 | Manager ▸/▾ on its row | Collapse that subtree (`useFactories().toggleCollapsed`) |
 | Amber `💬 who: question (n)` | The asker's Chat. Shown only while the factory is collapsed; `n` is the asker's unread chat count, at least 1 |

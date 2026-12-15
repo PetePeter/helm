@@ -98,6 +98,21 @@ export function buildFactoryGroups(
   });
 }
 
+export type SessionPrimaryView = 'chat' | 'terminal';
+
+/**
+ * Where a session list row leads. Factory managers talk to the user in Chat
+ * only, so their row never opens (or auto-selects) a terminal. The one rule
+ * behind click, gamepad A and D-pad auto-select.
+ */
+export function sessionPrimaryView(
+  groups: ReadonlyArray<{ factory?: FactoryGroupInfo }>,
+  sessionId: string,
+): SessionPrimaryView {
+  const opensChat = groups.some(group => group.factory?.rows.get(sessionId)?.role.opensChat);
+  return opensChat ? 'chat' : 'terminal';
+}
+
 export type SessionListFilter = 'all' | 'factory' | 'normal';
 
 /** Factory = factory groups only; Normal = everything else (members are never in other groups). */

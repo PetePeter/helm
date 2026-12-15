@@ -27,7 +27,7 @@ import { state } from '../../state.js';
 import { isKeyboardModalOpen } from '../../keyboard/install.js';
 import { updateSessionsFocus } from '../../screens/sessions.js';
 import { createWheelStepAccumulator } from './wheel-step-accumulator.js';
-import type { FactoryGroupInfo } from '../../factory/factory-list.js';
+import { sessionPrimaryView, type FactoryGroupInfo } from '../../factory/factory-list.js';
 import { getFactoryNavigator, openFactoryPane } from '../../factory/factory-navigator.js';
 import { useFactories } from '../../stores/factories.js';
 import type { SessionListFilter } from '../../factory/factory-list.js';
@@ -217,8 +217,7 @@ function openChat(sessionId: string): void {
 
 function onSessionClick(sessionId: string): void {
   // Factory managers talk to the user in Chat only: never switch to their terminal.
-  const row = props.groups.map(group => factoryRowOf(group, sessionId)).find(Boolean);
-  if (row?.role.opensChat) {
+  if (sessionPrimaryView(props.groups, sessionId) === 'chat') {
     openChat(sessionId);
     return;
   }
