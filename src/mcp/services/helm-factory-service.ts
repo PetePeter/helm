@@ -17,7 +17,7 @@ import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type 
 import type { ProjectStore } from '../../session/project-store.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PlanManager } from '../../session/plan-manager.js';
-import { isFreshQuotaUsageSnapshot, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../session/quota-usage.js';
+import { describeQuotaUsage } from '../../session/quota-usage.js';
 import * as factoryGit from '../../session/factory-git.js';
 import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -600,8 +600,11 @@ export class HelmFactoryService {
     let worst = 0;
     for (const session of this.deps.sessionManager.getAllSessions()) {
       const quota = session.quotaUsage;
-      if (session.cliType !== cliTypeId || !quota || !isFreshQuotaUsageSnapshot(quota, now, SESSION_QUOTA_USAGE_MAX_AGE_MS)) continue;
-      worst = Math.max(worst, quota.weekly.usedPercent);
+      if (session.cliType !== cliTypeId || !quota) continue;
+      // Only a reading that is current and whose windows are still open counts; the quota policy itself is being redesigned.
+      const reading = describeQuotaUsage(quota, now);
+      if (!reading.fresh || !reading.valid) continue;
+      worst = Math.max(worst, reading.weekly.usedPercent ?? 0);
     }
     if (worst >= QUOTA_SPAWN_CAP_PERCENT) {
       throw new Error(`The weekly quota for this CLI type is ${Math.round(worst)}% used (cap ${QUOTA_SPAWN_CAP_PERCENT}%): not starting more work on it. Use another CLI type or wait for the reset.`);
