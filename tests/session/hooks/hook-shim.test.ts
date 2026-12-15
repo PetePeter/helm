@@ -7,7 +7,7 @@
  * a hook that crashes must never brick a CLI session.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
@@ -104,6 +104,10 @@ async function startRecordingServer(reply: string): Promise<{ url: string; reque
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+
+// Each case starts a real Python process (and, for the statusline, a shell under it). Under a full-suite run on a
+// busy machine that overruns vitest's 5s default and fails with a timeout, not an assertion.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe.skipIf(python === null)('helm-hook-shim.py', () => {
   it('is shipped where the installer expects it', () => {

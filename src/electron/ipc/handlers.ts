@@ -140,6 +140,8 @@ import { SecretStore } from '../../mcp/peer/secret-store.js';
 import { loadPeerPins, savePeerPins, loadPeerSecrets, savePeerSecrets } from '../../mcp/peer/peer-secret-persistence.js';
 import { asRecord } from '../../mcp/tools/validation.js';
 import { getConfigDir, getTempDir } from '../../utils/app-paths.js';
+import { getActiveSandbox, isServiceAllowed } from '../../utils/sandbox-state.js';
+import { sandboxHookShimPath, sandboxMobileAddresses, sandboxMobileMachineId } from '../../utils/sandbox.js';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { HookReceiver } from '../../session/hooks/hook-receiver.js';
@@ -333,9 +335,15 @@ export function registerIPCHandlers(
   // The shim is seeded into the user config dir alongside the other shipped
   // defaults; the installer writes CLI configs that point HERE at it. Shared by
   // the settings handlers (below) and the G4 rules-via-hooks capability check.
+  // A sandbox reads hook status against the REAL install's shim: the CLIs' global
+  // hook entries point there, and the shim is env-driven, so it reports sandbox
+  // sessions to the sandbox. The install/uninstall handlers refuse in a sandbox.
+  const sandbox = getActiveSandbox();
   const hookDeps: HookInstallerDeps = {
     homeDir: () => homedir(),
-    shimPath: join(getGlobalPersistencePaths(getConfigDir(dirname ?? process.cwd())).hooksDir, 'helm-hook-shim.py'),
+    shimPath: sandbox
+      ? sandboxHookShimPath(sandbox)
+      : join(getGlobalPersistencePaths(getConfigDir(dirname ?? process.cwd())).hooksDir, 'helm-hook-shim.py'),
   };
   // G1 transport + G2 enforcement: receives CLI lifecycle hooks on POST /hooks,
   // correlates them by session token, logs them, and routes PreToolUse through
@@ -490,7 +498,12 @@ export function registerIPCHandlers(
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
   setupSystemHandlers(dirname ?? process.cwd());
-  setupUpdateHandlers({ tempDir: getTempDir(dirname ?? process.cwd()), modeStore: configLoader });
+  setupUpdateHandlers({
+    tempDir: getTempDir(dirname ?? process.cwd()),
+    modeStore: configLoader,
+    // A sandbox must never download or run an installer over the real install.
+    disabled: !isServiceAllowed('updater'),
+  });
 
   // Voice operator singleton (docs/voice-operator.md). Runs after
   // restoreSessions, so a persisted operator is found and left for the
@@ -518,7 +531,7 @@ export function registerIPCHandlers(
   });
   noteOperatorFlight = (flight) => operatorSessionManager.noteFlight(flight);
   try {
-    operatorSessionManager.ensure();
+    if (isServiceAllowed('voice')) operatorSessionManager.ensure();
   } catch (error) {
     logger.error(`[IPC] Operator ensure failed: ${error}`);
   }
@@ -1010,15 +1023,21 @@ export function registerIPCHandlers(
   profileMcpRouter = new ProfileMcpRouter(profileComposition, mobileDeviceStore);
   const mobileSecretStore = new SecretStore((secrets) => saveMobileSecrets(secrets));
   mobileSecretStore.importAll(loadMobileSecrets());
+  // A sandbox presents its own id to phones: a phone keys its pairing on it, and sharing the real
+  // desktop's hostname would collide with (or overwrite) that record on a phone paired to both.
+  const mobileMachineId = sandbox ? sandboxMobileMachineId(hostname(), sandbox) : hostname();
+  // Sandbox phone bridge binds loopback only (an emulator reaches it as 10.0.2.2) unless told otherwise.
+  const mobileBindHost = sandbox ? { host: sandbox.mobileHost } : {};
   const mobilePairing = new MobilePairing({
     deviceStore: mobileDeviceStore,
     secretStore: mobileSecretStore,
-    machineId: hostname(),
+    machineId: mobileMachineId,
   });
   // The manager owns BLE/LAN transport lifetimes and device presence. BLE loads
   // lazily; LAN settings are hot-applied through the retained transport.
   const mobileLanTransport = new SocketLinkTransport({
     ...configLoader.getMobileLanConfig(),
+    ...mobileBindHost,
     logger: (message, error) =>
       error ? logger.warn(`[mobile-lan] ${message}: ${error}`) : logger.info(`[mobile-lan] ${message}`),
   });
@@ -1029,23 +1048,34 @@ export function registerIPCHandlers(
   };
   const mobilePairingTransport = new SocketLinkTransport({
     ...pairingLanConfig(),
+    ...mobileBindHost,
     pairingOnly: true,
     logger: (message, error) =>
       error ? logger.warn(`[mobile-lan-pairing] ${message}: ${error}`) : logger.info(`[mobile-lan-pairing] ${message}`),
   });
   const mobileLinkManager = new MobileLinkManager({
-    createTransports: () => [new BleLinkClient({
-      noble: loadNoble(),
-      logger: (message, error) =>
-        error ? logger.warn(`${message}: ${error}`) : logger.info(message),
-    }), mobileLanTransport, mobilePairingTransport],
+    // A sandbox never touches the Bluetooth radio: it is the real Helm's, and a second central would
+    // fight it for the paired phones. The LAN transports are the only ones it can run.
+    createTransports: () => sandbox
+      ? [mobileLanTransport, mobilePairingTransport]
+      : [new BleLinkClient({
+        noble: loadNoble(),
+        logger: (message, error) =>
+          error ? logger.warn(`${message}: ${error}`) : logger.info(message),
+      }), mobileLanTransport, mobilePairingTransport],
     deviceStore: mobileDeviceStore,
     secretStore: mobileSecretStore,
     pairing: mobilePairing,
-    machineId: hostname(),
+    machineId: mobileMachineId,
   });
-  void mobileLinkManager.start()
-    .catch((err) => logger.error(`[mobile] Failed to start the BLE link manager: ${err}`));
+  // BLE radio, LAN port and the machine id are the real Helm's; a sandbox leaves them alone
+  // unless --sandbox-mobile asked for its own LAN bridge.
+  if (isServiceAllowed('mobile-lan')) {
+    void mobileLinkManager.start()
+      .catch((err) => logger.error(`[mobile] Failed to start the BLE link manager: ${err}`));
+  } else {
+    logger.info('[mobile] Sandbox: BLE/LAN phone transports not started');
+  }
   // mobile_* tools share the renderer's coordinator for headless pairing.
   helmControlService.setMobileDeps({
     pairing: mobilePairing,
@@ -1077,7 +1107,9 @@ export function registerIPCHandlers(
         mobileAddressAdvertiser.advertiseAll();
       },
       boundPort: () => mobileLanTransport.boundPort,
-      addresses: (port) => primaryLanAddress.addresses(port),
+      addresses: (port) => sandbox
+        ? sandboxMobileAddresses(sandbox, port, p => primaryLanAddress.addresses(p))
+        : primaryLanAddress.addresses(port),
     },
   });
   const remoteServiceForRuntime = (runtime: typeof activeRuntime) => userProfileStore.isAdmin(runtime.userProfileId)
@@ -1258,7 +1290,9 @@ export function registerIPCHandlers(
     addresses: () => {
       const boundPort = mobileLanTransport.boundPort;
       // An empty address list tells phones to stop dialing.
-      return boundPort === null ? [] : primaryLanAddress.addresses(boundPort);
+      return sandbox
+        ? sandboxMobileAddresses(sandbox, boundPort, p => primaryLanAddress.addresses(p))
+        : boundPort === null ? [] : primaryLanAddress.addresses(boundPort);
     },
     linkedMachines: () => mobileDeviceStore.list()
       .filter((device) => device.enabled !== false && mobileLinkManager.isOnline(device.machineId))
@@ -1293,8 +1327,12 @@ export function registerIPCHandlers(
   });
 
   // Apply the persisted config now (starts the stack iff enabled).
-  void fleetController.start()
-    .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
+  if (isServiceAllowed('fleet')) {
+    void fleetController.start()
+      .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
+  } else {
+    logger.info('[fleet] Sandbox: peer transport not started');
+  }
 
   // Artifact and attachment-index writes are async: wait for the one in flight, write the rest.
   const drainArtifactStores = async (): Promise<void> => {

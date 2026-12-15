@@ -80,6 +80,8 @@ const loginFolders = useHookLoginFolders();
 const loading = ref(true);
 const busyId = ref<string | null>(null);
 const errorText = ref('');
+/** Set only in a sandbox build: hooks come from the real install and cannot be changed here. */
+const sandboxNote = ref('');
 
 /** Tool mapping: which CLI family each configured tool speaks (drives capability). */
 interface ToolMappingEntry {
@@ -101,6 +103,7 @@ async function loadStatus(): Promise<void> {
   const result = await configClient.hooksGetStatus();
   if (result.success) {
     items.value = result.items;
+    sandboxNote.value = typeof result.sandboxNote === 'string' ? result.sandboxNote : '';
     errorText.value = '';
   } else {
     errorText.value = result.error ?? 'Could not read hook install state';
@@ -333,6 +336,9 @@ onUnmounted(() => {
         Installs Helm's lifecycle hooks into each CLI's own user-level config, once per CLI —
         not per session. Hook events arrive while Helm is running and are logged; nothing else
         changes yet. Remove is always available and touches only Helm's own block.
+      </p>
+      <p v-if="sandboxNote" class="settings-form__hint" data-testid="sandbox-hook-note">
+        {{ sandboxNote }}
       </p>
       <p v-if="errorText" class="settings-form__hint settings-cli-integrations-panel__error">
         {{ errorText }}

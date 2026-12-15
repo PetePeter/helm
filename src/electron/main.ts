@@ -5,7 +5,10 @@
  * Manages window creation, IPC communication, and application lifecycle.
  */
 
-import { app, BrowserWindow, Menu, crashReporter, ipcMain, protocol } from 'electron';
+// MUST stay the first import: it activates sandbox mode (docs/sandbox-mode.md)
+// before the logger and the persistence modules compute their paths at import.
+import './sandbox-bootstrap.js';
+import { app, BrowserWindow, Menu, crashReporter, dialog, ipcMain, protocol } from 'electron';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { registerIPCHandlers } from './ipc/handlers.js';
@@ -26,6 +29,10 @@ import { registerHelmImgProtocol } from './helm-img-protocol-handler.js';
 import { registerHelmArtifactProtocol } from './helm-artifact-protocol.js';
 import { installComfyUiTools } from './comfyui-tool-installer.js';
 import { migrateProfileConfig } from '../config/profile-config-migration.js';
+import { getActiveSandbox, isServiceAllowed } from '../utils/sandbox-state.js';
+import { removeSandboxRuntimeInfo, sandboxTitlePrefix } from '../utils/sandbox.js';
+import { finalizeSandboxStartup, runSandboxStartupStep, seedSandboxIfRequested } from './sandbox-startup.js';
+import { restartApp } from './restart.js';
 
 // Register the custom schemes as privileged BEFORE app is ready.
 // standard+secure makes them behave like https for CSP/CORS; supportFetchAPI
@@ -47,13 +54,32 @@ app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
 // Relocate data written by older builds that used the bare $HOME/Helm fallback
 // (pre platform-aware paths) into the correct per-platform userData dir. Must run
 // before configureElectronAppIdentity/seedConfigIfNeeded create the new dirs.
-const appDataDir = app.getPath('appData');
-const relocated = migrateLegacyUserDataIfNeeded(appDataDir);
+const sandbox = getActiveSandbox();
+if (sandbox) {
+  // Point every Electron-owned path at the sandbox before anything else reads one.
+  app.setPath('appData', sandbox.appDataBase);
+  app.setPath('temp', sandbox.tempDir);
+  app.setPath('crashDumps', join(sandbox.dir, 'crash-dumps'));
+  // Opt-in CDP endpoint so an agent can screenshot/drive the UI. Must precede app ready.
+  if (sandbox.debugPort) app.commandLine.appendSwitch('remote-debugging-port', String(sandbox.debugPort));
+}
+const appDataDir = sandbox ? sandbox.appDataBase : app.getPath('appData');
+// The legacy $HOME/Helm relocation moves directories; a sandbox has no legacy data
+// and must never move anything on the real machine.
+const relocated = sandbox ? [] : migrateLegacyUserDataIfNeeded(appDataDir);
 if (relocated.length > 0) {
   logger.info(`[Migration] Relocated legacy $HOME/Helm data: ${relocated.join(', ')}`);
 }
 
 configureElectronAppIdentity(app, appDataDir);
+
+// Its own single-instance lock (keyed by the sandbox userData), so two launches of
+// the SAME sandbox dir cannot share state. The real instance takes no lock and its
+// userData differs, so the two never contend.
+if (sandbox && !app.requestSingleInstanceLock()) {
+  logger.error(`[Sandbox] "${sandbox.name}" is already running from ${sandbox.dir}; exiting`);
+  app.exit(0);
+}
 
 // Enable crash reporter to capture native crash dumps for diagnosis
 crashReporter.start({
@@ -70,8 +96,27 @@ app.on('child-process-gone', (_event, details) => {
   logger.error(`[Main] Child process gone: type=${details.type}, reason=${details.reason}, exitCode=${details.exitCode}`);
 });
 
-// Set app identity so Windows toast notifications show our name, not "Electron"
-app.setAppUserModelId('com.helm.desktop');
+if (sandbox) {
+  // A second launch of this sandbox dir asked us to focus rather than start twice.
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+  // Every window other than the main one (snap-out, planner, user guide) keeps its
+  // own title but carries the sandbox prefix, so no window can pass for the real Helm.
+  app.on('browser-window-created', (_event, win) => {
+    win.on('page-title-updated', (event, title) => {
+      if (win === mainWindow) return;
+      event.preventDefault();
+      win.setTitle(`${sandboxTitlePrefix(sandbox)} ${title}`);
+    });
+  });
+}
+
+// Set app identity so Windows toast notifications show our name, not "Electron".
+// A sandbox gets its own id so Windows does not group its taskbar button and toasts with the real Helm.
+app.setAppUserModelId(sandbox ? `com.helm.desktop.sandbox.${sandbox.name}` : 'com.helm.desktop');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const globalConfigDir = getConfigDir(__dirname, appDataDir);
@@ -215,7 +260,7 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false, // Required: preload needs Node.js APIs for contextBridge IPC
     },
-    title: `Helm — steer your fleet of agents v${app.getVersion()}`,
+    title: `${sandbox ? `${sandboxTitlePrefix(sandbox)} ` : ''}Helm — steer your fleet of agents v${app.getVersion()}`,
   });
 
   mainWindow.once('show', () => startRecycleBinMaintenance?.());
@@ -341,7 +386,8 @@ app.whenReady().then(async () => {
   logger.info(`[Main] Crash dumps directory: ${app.getPath('crashDumps')}`);
 
   try {
-    const installedTools = installComfyUiTools({
+    // Writes into %LOCALAPPDATA%\Helm\tools — outside any sandbox dir — so it stays off.
+    const installedTools = !isServiceAllowed('comfyui') ? [] : installComfyUiTools({
       platform: process.platform,
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
@@ -356,7 +402,19 @@ app.whenReady().then(async () => {
   }
 
   // Migrate user data folder from old name to new name (packaged builds only)
-  migrateUserDataFolder(process.env.APPDATA || process.env.HOME || '.', app.isPackaged);
+  // Skipped in a sandbox: it renames folders under the real %APPDATA%.
+  if (!sandbox) migrateUserDataFolder(process.env.APPDATA || process.env.HOME || '.', app.isPackaged);
+
+  // A failed sandbox step must not leave a half-started instance holding the lock: say so, release it, quit.
+  const abortSandboxStartup = (label: string, error: unknown): void => {
+    logger.error(`[Main] Sandbox startup step "${label}" failed; refusing to run without isolation: ${error}`);
+    dialog.showErrorBox('Sandbox failed to start', `Step "${label}" failed:\n\n${error instanceof Error ? error.message : String(error)}`);
+    app.releaseSingleInstanceLock();
+    app.exit(2);
+  };
+
+  // Copy the real settings in first, so the bundled-default seeding below only fills gaps.
+  if (sandbox && !await runSandboxStartupStep('seed', () => seedSandboxIfRequested(sandbox), abortSandboxStartup)) return;
 
   // Move legacy user state before seeding or loading either config root.
   try {
@@ -378,6 +436,15 @@ app.whenReady().then(async () => {
     include: ['cli-types.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
   });
   migrateLegacyDraftStore(profileConfigDir);
+
+  // Isolation policy last, so neither a seeded nor a bundled settings file can win:
+  // own MCP port + token, opt-in services off, one scratch project.
+  if (sandbox && !await runSandboxStartupStep('finalize', () => finalizeSandboxStartup(sandbox, {
+    globalConfigDir,
+    profileConfigDir,
+    userData: app.getPath('userData'),
+    appVersion: app.getVersion(),
+  }), abortSandboxStartup)) return;
 
   // Migrate monolithic plans.yaml → individual files if still present
   try {
@@ -405,12 +472,12 @@ app.whenReady().then(async () => {
   const windowManager = ipc.windowManager;
   ipc.helmControlService.on('restart-requested', () => {
     logger.info('[Main] Restart requested - relaunching with startup delay');
-    const relaunchArgs = process.argv
-      .slice(1)
-      .filter(arg => !arg.startsWith('--startup-delay='))
-      .concat([`--startup-delay=${RESTART_STARTUP_DELAY_MS}`]);
-    app.relaunch({ args: relaunchArgs });
-    app.quit();
+    restartApp(app, {
+      argv: process.argv,
+      startupDelayMs: RESTART_STARTUP_DELAY_MS,
+      // Only a sandbox takes the lock (see above); the real instance never has one to release.
+      holdsSingleInstanceLock: sandbox !== null,
+    });
   });
 
   // Start watching for incoming plan files from CLIs
@@ -517,6 +584,7 @@ app.on('before-quit', (event) => {
  */
 app.on('will-quit', (event) => {
   logger.info('[Main] App will quit');
+  if (sandbox) removeSandboxRuntimeInfo(sandbox, process.pid);
 
   // Prevent default quit to allow cleanup
   // event.preventDefault();

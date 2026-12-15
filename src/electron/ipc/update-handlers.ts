@@ -86,7 +86,15 @@ export interface UpdateHandlerOverrides {
   sendProgress?: (progress: UpdateProgress) => void;
   /** Ask the app to quit (runs the normal cleanup path). */
   quit?: () => void;
+  /**
+   * Sandbox mode: no network check, no download, no installer. The handlers stay
+   * registered (the settings pane calls them) but answer inertly, so a sandbox
+   * can never run an installer over the real install it sits beside.
+   */
+  disabled?: boolean;
 }
+
+export const UPDATES_DISABLED_MESSAGE = 'Updates are disabled in sandbox mode';
 
 export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
   const requireAdmin = () => (overrides.adminGuard ?? getMainProcessAdminGuard()).requireAdmin();
@@ -104,6 +112,7 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
 
   ipcMain.handle('update:check', async (): Promise<UpdateCheckResult> => {
     const current = app.getVersion();
+    if (overrides.disabled) return { packaged: false, current, update: null };
     try {
       const response = await fetchRelease(LATEST_RELEASE_API_URL, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'helm-desktop' },
@@ -125,6 +134,9 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
 
   ipcMain.handle('update:listReleases', async (_event, options?: unknown): Promise<ReleaseListResult> => {
     const current = app.getVersion();
+    if (overrides.disabled) {
+      return { packaged: false, current, releases: [], defaultVersion: null, stale: false };
+    }
     const force = typeof options === 'object' && options !== null && (options as { force?: unknown }).force === true;
     const fetched = await releaseCache.get({ force });
     if (fetched.error) logger.warn(`[Update] Release list: ${fetched.error.kind} — ${fetched.error.message}`);
@@ -154,6 +166,7 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
   });
 
   ipcMain.handle('update:install', async (_event, requested: unknown): Promise<{ success: boolean; error?: string }> => {
+    if (overrides.disabled) return { success: false, error: UPDATES_DISABLED_MESSAGE };
     try { requireAdmin(); } catch (error) { return { success: false, error: String(error) }; }
     // The renderer already hides Install in dev, but main is the one that runs
     // the installer, so main decides: a dev build has no install to replace.

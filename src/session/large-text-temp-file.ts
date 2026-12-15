@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { getTempDir } from '../utils/app-paths.js';
 
 const DEFAULT_LARGE_TEXT_THRESHOLD = 1024;
 
@@ -16,8 +17,8 @@ export function shouldSendLargeTextAsTempFile(enabled: boolean | undefined, text
 }
 
 export function writeLargeTextTempFile(text: string, label: string): string {
-  const baseDir = process.env.APPDATA || process.env.HOME || process.cwd();
-  const tmpDir = resolve(baseDir, 'Helm', 'tmp');
+  // The shared temp resolver, so a sandbox's large-text files stay in the sandbox.
+  const tmpDir = getTempDir('');
   if (!existsSync(tmpDir)) {
     mkdirSync(tmpDir, { recursive: true });
   }

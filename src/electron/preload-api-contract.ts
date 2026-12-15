@@ -9,6 +9,7 @@ export const PRELOAD_API_COMPATIBILITY_POLICY = {
 export const PRELOAD_API_DOMAINS = {
   app: [
     'appGetVersion',
+    'appGetSandbox',
     'appStartupReady',
     'appConfirmClose',
   ],

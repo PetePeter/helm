@@ -22,6 +22,8 @@ import { summarizeSuggestionUsage, type SuggestionUsageItemResolver, type Sugges
 import { isHookInjectionId, type HookInjectionOverrides } from '../../session/hooks/hook-injections.js';
 import { normalizeProjectPath, dirDisplayNameFromPath } from '../../session/project-identity.js';
 import { logger } from '../../utils/logger.js';
+import { getActiveSandbox } from '../../utils/sandbox-state.js';
+import { SANDBOX_HOOKS_MESSAGE, sandboxHookNote } from '../../utils/sandbox.js';
 
 export function setupConfigHandlers(
   configLoader: ConfigLoader,
@@ -618,7 +620,7 @@ export function setupConfigHandlers(
           ...buildHookSnippet(resolved, hookDeps, interpreter),
         });
       }
-      return { success: true, items };
+      return { success: true, items, ...sandboxHookNote(items.map(item => item.status)) };
     } catch (error) {
       logger.error(`[IPC] Failed to read hook integration status: ${error}`);
       return { success: false, error: String(error) };
@@ -679,6 +681,7 @@ export function setupConfigHandlers(
 
   ipcMain.handle('hooks:install', async (_event, provider: string, loginDir?: string) => {
     if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
+    if (getActiveSandbox()) return { success: false, error: SANDBOX_HOOKS_MESSAGE };
     try {
       requireAdmin();
       const resolved = resolveHooks(provider);
@@ -696,6 +699,7 @@ export function setupConfigHandlers(
 
   ipcMain.handle('hooks:uninstall', (_event, provider: string, loginDir?: string) => {
     if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
+    if (getActiveSandbox()) return { success: false, error: SANDBOX_HOOKS_MESSAGE };
     try {
       requireAdmin();
       const resolved = resolveHooks(provider);

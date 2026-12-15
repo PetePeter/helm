@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { createRequire } from 'node:module';
 import { logger } from '../utils/logger.js';
 import { validateProjectDirectory } from './validation.js';
+import { getActiveSandbox } from '../utils/sandbox-state.js';
 import {
   buildPastePayload,
   BRACKETED_PASTE_POLL_MS,
@@ -162,7 +163,9 @@ export class PtyManager extends EventEmitter {
     // A requested cwd is part of the caller's intent: silently starting the CLI
     // somewhere else produces a session recorded against a project it never
     // opened. Only the "no directory asked for" case falls back to home.
-    let resolvedCwd = process.env.USERPROFILE || process.env.HOME || process.cwd();
+    // A sandbox never falls back to the real home dir: its scratch workspace is the default.
+    let resolvedCwd = getActiveSandbox()?.workspaceDir
+      || process.env.USERPROFILE || process.env.HOME || process.cwd();
     if (cwd) {
       try {
         validateProjectDirectory(cwd);

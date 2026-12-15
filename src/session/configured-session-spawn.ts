@@ -14,6 +14,8 @@ import { getApiSessionHost } from './api/api-session-host.js';
 import { getComfyUiSessionHost } from './comfyui/comfyui-session-host.js';
 import { assertCwdInProfileProjects, getDefaultProfileProjectCwd } from './profile-spawn-cwd.js';
 import { scheduleSessionReloadPrompt } from './session-reload-prompt.js';
+import { getActiveSandbox } from '../utils/sandbox-state.js';
+import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
 
@@ -240,10 +242,17 @@ function spawnCliProcess(
     if (rawCommand) rawCommand = `${rawCommand} ${extraArgs}`;
     else args = [...(args ?? []), ...extraArgs.split(/\s+/)];
   }
-  const env = resolveConfiguredSpawnEnv(params.configLoader, params.cliType, {
+  let env = resolveConfiguredSpawnEnv(params.configLoader, params.cliType, {
     sessionId: ctx.sessionId,
     sessionName: ctx.sessionName,
   });
+  // Sandbox only: point this CLI's `helm` MCP server at the sandbox for this launch (see sandboxMcpLaunch).
+  const sandboxMcp = sandboxMcpLaunchFor(ctx.cfg, params.configLoader, ctx.sessionId, env?.HELM_MCP_TOKEN);
+  if (sandboxMcp.args.length > 0) {
+    if (rawCommand) rawCommand = `${rawCommand} ${sandboxMcp.args.map(quoteForShell).join(' ')}`;
+    else args = [...(args ?? []), ...sandboxMcp.args];
+  }
+  if (Object.keys(sandboxMcp.env).length > 0) env = { ...(env ?? {}), ...sandboxMcp.env };
   const pty = params.ptyManager.spawn({
     sessionId: ctx.sessionId,
     command,
@@ -253,6 +262,24 @@ function spawnCliProcess(
     ...(env ? { env } : {}),
   });
   return { pty, rawCommand, command, args };
+}
+
+/** Sandbox-only MCP routing for this CLI type's family; nothing outside a sandbox or for an unmapped tool. */
+function sandboxMcpLaunchFor(
+  cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
+  configLoader: ConfigLoader | undefined,
+  sessionId: string,
+  token: string | undefined,
+): { args: string[]; env: Record<string, string> } {
+  const sandbox = getActiveSandbox();
+  if (!sandbox || !cfg) return { args: [], env: {} };
+  const port = configLoader?.getMcpConfig?.()?.port ?? 47373;
+  return sandboxMcpLaunch(sandboxMcpFamily(cfg), sandbox, port, { sessionId, token: token ?? '' });
+}
+
+/** Quote a token for the raw command line the PTY shell reads, only when it needs it. */
+function quoteForShell(token: string): string {
+  return /[\s"]/.test(token) ? `"${token.replace(/"/g, '\\"')}"` : token;
 }
 
 function resolveSpawnCommand(options: {
