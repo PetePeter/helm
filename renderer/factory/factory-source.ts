@@ -11,6 +11,10 @@
  * `onChanged` may deliver the new status or just a nudge; a nudge is answered by
  * re-reading `status()`.
  *
+ * NOTE: the integration target is the typed clients (`factoryClient.factoryStatus`
+ * / `factoryUpdate` and `eventsClient.onFactoryChanged`); this adapter is the one
+ * place to switch over once they are merged.
+ *
  * Every method is optional at runtime. The pane ships ahead of the backend, and
  * an older main process must leave an empty, working UI rather than throw, so a
  * missing method degrades to "no factories" / "cannot edit" instead of an error.
@@ -38,6 +42,20 @@ export interface FactoryBridge {
 }
 
 export const EMPTY_FACTORY_STATUS: FactoryStatus = Object.freeze({ factories: [] }) as FactoryStatus;
+
+/**
+ * Electron prefixes a handler's rejection with "Error invoking remote method
+ * '<channel>': Error: ". That is transport noise; the user needs the reason.
+ */
+export function cleanBridgeError(error: unknown): string {
+  let message = error instanceof Error ? error.message : String(error);
+  for (;;) {
+    const stripped = message.replace(/^Error invoking remote method '[^']*':\s*/, '').replace(/^Error:\s*/, '');
+    if (stripped === message) break;
+    message = stripped;
+  }
+  return message.trim() || 'The factory rejected the change.';
+}
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -158,11 +176,11 @@ export function createFactorySource(getBridge: () => FactoryBridge | undefined):
         const result = await update(id, patch);
         if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === false) {
           const error = (result as { error?: unknown }).error;
-          return { ok: false, error: typeof error === 'string' && error ? error : 'The factory rejected the change.' };
+          return { ok: false, error: cleanBridgeError(typeof error === 'string' && error ? error : '') };
         }
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        return { ok: false, error: cleanBridgeError(error) };
       }
     },
   };

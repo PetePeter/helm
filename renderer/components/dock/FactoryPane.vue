@@ -48,6 +48,8 @@ const views = computed(() => new Map(rows.value.map(row => [
   joinMemberSession(row.member, sessionIndex.value, appStore.state.sessionActivityLevels, now.value),
 ])));
 const banner = computed(() => selectPendingBanner(factory.value, sessionIndex.value));
+/** Only a banner whose asker is running can take focus or be opened. */
+const bannerOpenable = computed(() => banner.value?.askerLive === true);
 const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? [], sessionIndex.value, now.value));
 
 function open(sessionId: string, view: FactorySessionView): void {
@@ -84,8 +86,8 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-kv">Target <b>{{ factory.targetBranch || '—' }}</b></span>
         <span class="factory-kv">Workers <b>{{ factory.workerCount }}/{{ factory.maxWorkers }}</b></span>
         <span class="factory-kv">Push <b>{{ factory.pushToRemote ? 'on' : 'off' }}</b></span>
-        <span class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
-        <span v-if="factory.readyCount" class="factory-chip factory-chip--ready" title="Done and awaiting merge">{{ factory.readyCount }} ready</span>
+        <span v-if="factory.intakeCount > 0" class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
+        <span v-if="factory.readyCount > 0" class="factory-chip factory-chip--ready" title="Plans that can be started now">{{ factory.readyCount }} ready to start</span>
 
         <span v-for="group in quotaGroups" :key="group.cliType" class="factory-quota">
           <span class="factory-quota__cli">{{ getCliDisplayName(group.cliType) }}</span>
@@ -118,14 +120,15 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         v-if="banner"
         type="button"
         class="factory-ask focusable"
-        data-autofocus
+        :data-autofocus="bannerOpenable ? '' : undefined"
         data-focus-id="factory-pending"
+        :disabled="!bannerOpenable"
         @click="open(banner.sessionId, 'chat')"
       >
         <span class="factory-ask__icon" aria-hidden="true">⚠</span>
         <span class="factory-ask__who">{{ banner.roleTag }} {{ banner.who }}</span>
         <span class="factory-ask__text">asks: “{{ banner.question }}”</span>
-        <span class="factory-ask__open">open chat ›</span>
+        <span class="factory-ask__open">{{ bannerOpenable ? 'open chat ›' : 'asker not running' }}</span>
       </button>
 
       <div class="factory-tree" role="tree" aria-label="Factory members">
@@ -135,7 +138,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           :row="row"
           :view="views.get(row.member.sessionId)!"
           :active="row.member.sessionId === appStore.state.activeSessionId"
-          :autofocus="!banner && index === 0"
+          :autofocus="!bannerOpenable && index === 0"
           @open="open"
           @toggle="store.toggleCollapsed"
         />
@@ -240,7 +243,8 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
   font-size: var(--font-size-md);
   text-align: left;
 }
-.factory-ask:hover { background: color-mix(in srgb, var(--status-blocked) 16%, transparent); }
+.factory-ask:hover:not(:disabled) { background: color-mix(in srgb, var(--status-blocked) 16%, transparent); }
+.factory-ask:disabled { cursor: default; }
 .factory-ask:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .factory-ask__icon { color: var(--status-blocked); }
 .factory-ask__who { flex: none; font-weight: 600; color: var(--status-blocked); }

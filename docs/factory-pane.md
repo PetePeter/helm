@@ -28,8 +28,11 @@ flowchart LR
 ## Why it is built this way
 
 **One adapter, optional everywhere.** `renderer/factory/factory-source.ts` is the
-only code that knows the bridge exists (`window.helm.factory`: `status()`,
-`onChanged(cb)`, `update(id, patch)`). The pane was built ahead of the backend,
+only code that knows the bridge exists. Until the backend merges, it reads a
+provisional `window.helm.factory` (`status()`, `onChanged(cb)`, `update(id,
+patch)`). The target API is `factoryClient.factoryStatus` /
+`factoryClient.factoryUpdate` plus `eventsClient.onFactoryChanged`; switching to
+them at integration is a change to this one file (and the worker cap, below). The pane was built ahead of the backend,
 and a main process without it must give an empty, working UI. So a missing
 method degrades to "no factories" and "cannot edit" rather than throwing, and
 whatever does arrive is normalised: a malformed factory or member is dropped, not
@@ -55,7 +58,8 @@ ad-hoc so a backend that grows a new role never makes a member vanish.
 reports `pending`, the banner names who is asking and what, and opens *that*
 session's Chat. The asker is named from the live session, else from the tree,
 else from its role, so the question stays answerable even if the asker dropped
-out of the member list between two pushes.
+out of the member list between two pushes. If the asker's session is gone the
+banner is disabled and says "asker not running" rather than opening nothing.
 
 **The tab exists only while a factory does.** `useFactoryPane` registers the
 dynamic pane `factory:main` (titled `🏭 <name>`) when the backend reports a
@@ -76,14 +80,14 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count, ready count, quota meters, ⚙ Settings |
+| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
 | Tree | factory → FM → SMs → workers/reviewers, ad-hoc members beside; 12px indent per level |
 | Collapse | FM and SM rows with children only; keyed by session id so it survives status pushes; a collapsed row shows how many members it hides |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
-| Settings | Name, target branch, max workers, push. Only changed fields are sent, after local checks; the backend's refusal is shown as written |
-| Gamepad / keyboard | Rows and buttons are `.focusable`, so D-pad, arrows and A/Enter use the generic pane navigation; the pane takes initial focus on the pending banner, else the first row |
+| Settings | Name, target branch, max workers (1 to 16, mirroring the backend's `MAX_FACTORY_WORKERS`; import it at integration), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
+| Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its twisty and ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a long tree is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
 
 ## Opening a factory from elsewhere
 

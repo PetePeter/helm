@@ -21,8 +21,11 @@ export interface FactorySettingsResult {
   errors: Partial<Record<keyof FactorySettingsDraft, string>>;
 }
 
-/** An upper bound that catches a slipped key without pretending to know the machine. */
-export const MAX_WORKERS_LIMIT = 64;
+/**
+ * Mirrors the backend's MAX_FACTORY_WORKERS so a typo is caught at the field.
+ * TODO(integration): import the backend constant instead of repeating it.
+ */
+export const MAX_WORKERS_LIMIT = 16;
 
 export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
   return {

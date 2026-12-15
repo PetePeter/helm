@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createFactorySource, normalizeFactoryStatus, type FactoryBridge } from '../renderer/factory/factory-source.js';
+import { cleanBridgeError, createFactorySource, normalizeFactoryStatus, type FactoryBridge } from '../renderer/factory/factory-source.js';
 import { factory, member } from './factory-test-data.js';
 
 describe('createFactorySource without a bridge', () => {
@@ -105,6 +105,16 @@ describe('createFactorySource update', () => {
     const result = await createFactorySource(() => ({ update })).update('f1', { maxWorkers: 4 });
     expect(result).toEqual({ ok: true });
     expect(update).toHaveBeenCalledWith('f1', { maxWorkers: 4 });
+  });
+
+  it('strips the Electron IPC wrapper from a rejection before it reaches the user', async () => {
+    const wrapped = new Error("Error invoking remote method 'factory:update': Error: Target branch does not exist");
+    const result = await createFactorySource(() => ({ update: async () => { throw wrapped; } })).update('f', {});
+    expect(result).toEqual({ ok: false, error: 'Target branch does not exist' });
+    expect(cleanBridgeError("Error: plain")).toBe('plain');
+    expect(cleanBridgeError("Error invoking remote method 'factory:update': max workers is 16")).toBe('max workers is 16');
+    expect(cleanBridgeError('already clean')).toBe('already clean');
+    expect(cleanBridgeError(new Error('Error: '))).toBe('The factory rejected the change.');
   });
 
   it('surfaces a refusal or a throw as an error result', async () => {

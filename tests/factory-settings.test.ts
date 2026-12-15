@@ -18,6 +18,8 @@ describe('buildFactoryPatch', () => {
     const bad = buildFactoryPatch(base, { name: ' ', targetBranch: 'two words', maxWorkers: '', pushToRemote: true });
     expect(Object.keys(bad.errors).sort()).toEqual(['maxWorkers', 'name', 'targetBranch']);
     expect(bad.patch).toEqual({});
+    expect(MAX_WORKERS_LIMIT).toBe(16);
+    expect(buildFactoryPatch(base, { ...draftFromFactory(base), maxWorkers: '16' }).patch).toEqual({ maxWorkers: 16 });
     for (const maxWorkers of ['0', '-2', '2.5', 'abc', String(MAX_WORKERS_LIMIT + 1)]) {
       expect(buildFactoryPatch(base, { ...draftFromFactory(base), maxWorkers }).errors.maxWorkers).toBeTruthy();
     }

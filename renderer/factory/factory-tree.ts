@@ -132,6 +132,8 @@ export interface PendingBanner {
   who: string;
   question: string;
   at: number;
+  /** The asker's session exists, so its Chat can be opened. */
+  askerLive: boolean;
 }
 
 /**
@@ -156,6 +158,7 @@ export function selectPendingBanner(
     who,
     question: pending.question.trim() || 'is waiting for you',
     at: pending.at,
+    askerLive: index.has(pending.sessionId),
   };
 }
 

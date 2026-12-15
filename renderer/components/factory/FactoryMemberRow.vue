@@ -5,7 +5,7 @@
  * right-click open the SAME session menu the session list uses, so a factory
  * member keeps compact, clear, export, rename, keep-warm and the rest.
  */
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
 import { showSessionMenu } from '../../stores/modal-bridge.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
@@ -29,6 +29,19 @@ const sessionId = computed(() => props.row.member.sessionId);
 /** Managers answer in Chat; everything else opens where its work happens. */
 const primaryView = computed<FactorySessionView>(() => (props.row.role.opensChat ? 'chat' : 'terminal'));
 const roleTitle = computed(() => props.row.role.label);
+
+/**
+ * The row is the D-pad stop. Its twisty and ⌨ 💬 ⋮ buttons join the focus order
+ * only while focus is inside the row, so a long tree costs one stop per row
+ * rather than four or five, and the icons are still one press away once a row
+ * is reached.
+ */
+const focusWithin = ref(false);
+
+function onFocusOut(event: FocusEvent): void {
+  const row = event.currentTarget as HTMLElement;
+  if (!(event.relatedTarget instanceof Node) || !row.contains(event.relatedTarget)) focusWithin.value = false;
+}
 
 function open(view: FactorySessionView): void {
   if (props.view.live) emit('open', sessionId.value, view);
@@ -58,13 +71,18 @@ function openMenu(event: MouseEvent): void {
     :data-focus-id="`member:${sessionId}`"
     :data-autofocus="autofocus ? '' : undefined"
     @click="open(primaryView)"
+    @keydown.enter.self.prevent="open(primaryView)"
+    @keydown.space.self.prevent="open(primaryView)"
     @contextmenu="openMenu"
+    @focusin="focusWithin = true"
+    @focusout="onFocusOut"
   >
     <div class="factory-row__line">
       <button
         v-if="row.collapsible"
         type="button"
-        class="factory-row__twisty focusable"
+        class="factory-row__twisty"
+        :class="{ focusable: focusWithin }"
         :data-focus-id="`member:${sessionId}:toggle`"
         :aria-label="row.collapsed ? `Expand ${view.displayName}` : `Collapse ${view.displayName}`"
         :title="row.collapsed ? 'Expand' : 'Collapse'"
@@ -96,7 +114,8 @@ function openMenu(event: MouseEvent): void {
       <div v-if="view.live" class="factory-row__actions">
         <button
           type="button"
-          class="factory-row__btn focusable"
+          class="factory-row__btn"
+          :class="{ focusable: focusWithin }"
           :data-focus-id="`member:${sessionId}:terminal`"
           :aria-label="`Open ${view.displayName} terminal`"
           title="Terminal"
@@ -104,7 +123,8 @@ function openMenu(event: MouseEvent): void {
         >⌨</button>
         <button
           type="button"
-          class="factory-row__btn focusable"
+          class="factory-row__btn"
+          :class="{ focusable: focusWithin }"
           :data-focus-id="`member:${sessionId}:chat`"
           :aria-label="`Open ${view.displayName} chat`"
           title="Chat"
@@ -112,7 +132,8 @@ function openMenu(event: MouseEvent): void {
         >💬</button>
         <button
           type="button"
-          class="factory-row__btn focusable"
+          class="factory-row__btn"
+          :class="{ focusable: focusWithin }"
           :data-focus-id="`member:${sessionId}:menu`"
           :aria-label="`Actions for ${view.displayName}`"
           :title="`Actions for ${view.displayName}`"

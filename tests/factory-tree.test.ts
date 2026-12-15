@@ -125,14 +125,15 @@ describe('selectPendingBanner', () => {
   it('names the asker from the live session, with its role tag and question', () => {
     const f = factory('f', tree, { pending: { sessionId: 'sm-a', roleId: 'sequence-manager', question: ' Merge first? ', at: 5 } });
     const banner = selectPendingBanner(f, indexSessions([session('sm-a', { name: 'tabs' })]));
-    expect(banner).toEqual({ sessionId: 'sm-a', roleTag: 'SM', who: 'tabs', question: 'Merge first?', at: 5 });
+    expect(banner).toEqual({ sessionId: 'sm-a', roleTag: 'SM', who: 'tabs', question: 'Merge first?', at: 5, askerLive: true });
   });
 
   it('falls back to the tree name, then to the role, when the session is not in the store', () => {
     const inTree = factory('f', tree, { pending: { sessionId: 'fm', roleId: 'factory-manager', question: 'q', at: 1 } });
     expect(selectPendingBanner(inTree, new Map())?.who).toBe('name-fm');
     const orphan = factory('f', tree, { pending: { sessionId: 'dropped', roleId: 'factory-manager', question: 'q', at: 1 } });
-    expect(selectPendingBanner(orphan, new Map())).toMatchObject({ sessionId: 'dropped', who: 'Factory manager', roleTag: 'FM' });
+    expect(selectPendingBanner(orphan, new Map())).toMatchObject({ sessionId: 'dropped', who: 'Factory manager', roleTag: 'FM', askerLive: false });
+    expect(selectPendingBanner(inTree, new Map())?.askerLive).toBe(false);
   });
 
   it('keeps the banner when the question text is empty', () => {

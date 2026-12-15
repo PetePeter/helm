@@ -112,6 +112,35 @@ describe('FactoryPane', () => {
     expect(opened).toEqual([['sm-a', 'chat']]);
   });
 
+  it('opens a row from Enter or Space on the row itself, but not from a key pressed on its buttons', async () => {
+    const w = await mountPane();
+    await rowFor(w, 'w1').trigger('keydown', { key: 'Enter' });
+    await rowFor(w, 'sm-a').trigger('keydown', { key: ' ' });
+    await w.find('[data-focus-id="member:w1:chat"]').trigger('keydown', { key: 'Enter' });
+    expect(opened).toEqual([['w1', 'terminal'], ['sm-a', 'chat']]);
+  });
+
+  it('costs one D-pad stop per row: a row\'s twisty and icons join the focus order only while focus is inside it', async () => {
+    const w = await mountPane();
+    const focusOrder = () => w.findAll('.focusable').map(el => el.attributes('data-focus-id') ?? el.attributes('aria-label') ?? el.classes().join('.'));
+    const idle = focusOrder().filter(id => id?.startsWith('member:'));
+    expect(idle).toEqual(['member:fm', 'member:sm-a', 'member:w1', 'member:r1', 'member:sm-b', 'member:w2', 'member:adhoc']);
+
+    await rowFor(w, 'sm-a').trigger('focusin');
+    const focused = focusOrder().filter(id => id?.startsWith('member:'));
+    expect(focused).toEqual([
+      'member:fm',
+      'member:sm-a', 'member:sm-a:toggle', 'member:sm-a:terminal', 'member:sm-a:chat', 'member:sm-a:menu',
+      'member:w1', 'member:r1', 'member:sm-b', 'member:w2', 'member:adhoc',
+    ]);
+
+    // Focus moving onto one of its own buttons keeps them reachable; leaving the row drops them.
+    await rowFor(w, 'sm-a').trigger('focusout', { relatedTarget: w.find('[data-focus-id="member:sm-a:chat"]').element });
+    expect(focusOrder().filter(id => id?.startsWith('member:sm-a:'))).toHaveLength(4);
+    await rowFor(w, 'sm-a').trigger('focusout', { relatedTarget: rowFor(w, 'w1').element });
+    expect(focusOrder().filter(id => id?.startsWith('member:'))).toEqual(idle);
+  });
+
   it('collapses a manager subtree from its twisty without opening the session', async () => {
     const w = await mountPane();
     await w.find('[data-focus-id="member:sm-a:toggle"]').trigger('click');
@@ -166,6 +195,33 @@ describe('FactoryPane', () => {
     await w.find('form.factory-settings').trigger('submit');
     await flushPromises();
     expect(w.find('[role="alert"]').text()).toBe('Branch wip/x does not exist');
+  });
+
+  it('disables the pending banner and says so when the asker is not running', async () => {
+    const { state } = useAppStore();
+    state.sessions.splice(state.sessions.findIndex(s => s.id === 'sm-a'), 1);
+    const w = await mountPane();
+    const banner = w.find('.factory-ask');
+    expect(banner.attributes('disabled')).toBeDefined();
+    expect(banner.text()).toContain('asker not running');
+    expect(banner.attributes('data-autofocus')).toBeUndefined();
+    expect(rowFor(w, 'fm').attributes('data-autofocus')).toBeDefined();
+    await banner.trigger('click');
+    expect(opened).toEqual([]);
+  });
+
+  it('labels readyCount as plans ready to start and hides the intake chip while it is zero', async () => {
+    bridge.status = async () => ({ factories: [factory('f1', [member('a', 'worker')], { readyCount: 3, intakeCount: 0 })] });
+    const w = await mountPane();
+    const header = w.find('.factory-head').text();
+    expect(header).toContain('3 ready to start');
+    expect(header).not.toContain('📥');
+    expect(header).not.toContain('awaiting merge');
+  });
+
+  it('shows the intake count once there is intake', async () => {
+    const w = await mountPane();
+    expect(w.find('.factory-head').text()).toContain('📥 2');
   });
 
   it('renders an empty state, not an error, when the build has no factory bridge', async () => {
