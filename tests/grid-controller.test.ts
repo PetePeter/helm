@@ -129,6 +129,32 @@ describe('GridController placement and PTY ownership', () => {
     expect(ctx.registry.snapshot().grids).toEqual([]);
     expect(ctx.windowManager.getWindowIdForSession('a')).toBeUndefined();
   });
+
+  it('a failed open leaves sessions in the grid that held them, still owned by its window', () => {
+    const g1 = (ctx.controller.open(['a', 'b']) as { gridId: number }).gridId;
+    const win1 = ctx.windows.get(g1)!;
+    ctx.controller.pullToMain('b');
+    ctx.snapshots.length = 0;
+
+    ctx.setFailOpen(true);
+    expect(ctx.controller.open(['a', 'b', 'c'])).toMatchObject({ success: false });
+
+    expect(ctx.registry.placementOf('a')).toEqual({ kind: 'grid', gridId: g1 });
+    expect(ctx.registry.placementOf('b')).toEqual({ kind: 'main' });
+    expect(ctx.registry.gridOf('b')).toBe(g1);
+    expect(ctx.windowManager.getWindowIdForSession('a')).toBe(win1.windowId);
+    expect(ctx.windowManager.getWindowIdForSession('c')).toBeUndefined();
+    expect(win1.closed).toBe(false);
+    expect(ctx.snapshots.at(-1)!.grids.find(g => g.id === g1)!.sessionIds).toEqual(['a', 'b']);
+  });
+
+  it('a failed open does not close the window of a grid it would have emptied', () => {
+    const g1 = (ctx.controller.open(['a']) as { gridId: number }).gridId;
+    ctx.setFailOpen(true);
+    expect(ctx.controller.open(['a'])).toMatchObject({ success: false });
+    expect(ctx.windows.get(g1)!.closed).toBe(false);
+    expect(ctx.registry.placementOf('a')).toEqual({ kind: 'grid', gridId: g1 });
+  });
 });
 
 describe('GridController return-on-close', () => {

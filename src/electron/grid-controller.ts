@@ -57,15 +57,16 @@ export class GridController {
       if (session.remote) return { success: false, error: 'A remote session cannot be shown in a grid' };
     }
 
+    const undo = this.deps.registry.checkpoint();
     const { gridId, closedGrids } = this.deps.registry.open(ids);
     let port: GridWindowPort;
     try {
       port = this.deps.openWindow(gridId);
     } catch (error) {
       logger.error(`[Grid] Failed to open grid window: ${error}`);
-      this.deps.registry.closeGrid(gridId);
-      for (const id of ids) this.release(id);
-      this.closeWindows(closedGrids);
+      // Nothing has moved yet: ownership and every window are as they were, so only the
+      // bookkeeping is undone. Sessions stay with the grids that held them.
+      undo();
       this.broadcast();
       return { success: false, error: String(error) };
     }

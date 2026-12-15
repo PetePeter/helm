@@ -72,6 +72,23 @@ export class GridRegistry extends EventEmitter {
   }
 
   /**
+   * Remember the current placement; the returned function puts it back exactly
+   * (members, placeholders, emptied grids) and announces it. For a multi-step
+   * operation that can fail partway, like opening a window. Grid ids are not
+   * rewound, so an undone grid's id is never handed out again.
+   */
+  checkpoint(): () => void {
+    const grids = new Map<number, Grid>();
+    for (const [id, grid] of this.grids) grids.set(id, { id, members: [...grid.members], inMain: new Set(grid.inMain) });
+    const gridOfSession = new Map(this.gridOfSession);
+    return () => {
+      this.grids = new Map([...grids].map(([id, grid]) => [id, { id, members: [...grid.members], inMain: new Set(grid.inMain) }]));
+      this.gridOfSession = new Map(gridOfSession);
+      this.emitChanged();
+    };
+  }
+
+  /**
    * Remove a grid. Returns the sessions whose terminal was in it — the caller
    * hands those back to main. Placeholder members were already in main.
    */

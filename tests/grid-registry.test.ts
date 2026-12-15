@@ -93,6 +93,46 @@ describe('GridRegistry ownership', () => {
   });
 });
 
+describe('GridRegistry checkpoint', () => {
+  it('puts every session back where it was, placeholders and emptied grids included', () => {
+    const reg = new GridRegistry();
+    const g1 = reg.open(['a', 'b']).gridId;
+    const g2 = reg.open(['c']).gridId;
+    reg.pullToMain('b');
+    const before = reg.snapshot();
+
+    const restore = reg.checkpoint();
+    reg.open(['a', 'b', 'c']);
+    expect(reg.snapshot().grids.map(g => g.id)).not.toContain(g1);
+    restore();
+
+    expect(reg.snapshot()).toEqual(before);
+    expect(reg.placementOf('a')).toEqual({ kind: 'grid', gridId: g1 });
+    expect(reg.placementOf('b')).toEqual({ kind: 'main' });
+    expect(reg.gridOf('c')).toBe(g2);
+  });
+
+  it('never reuses the id of the grid it undid', () => {
+    const reg = new GridRegistry();
+    const restore = reg.checkpoint();
+    const undone = reg.open(['a']).gridId;
+    restore();
+    expect(reg.open(['a']).gridId).toBeGreaterThan(undone);
+  });
+
+  it('announces the restored state', () => {
+    const reg = new GridRegistry();
+    reg.open(['a']);
+    const restore = reg.checkpoint();
+    reg.open(['a', 'b']);
+    const seen = vi.fn();
+    reg.on('changed', seen);
+    restore();
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.lastCall![0].grids[0].sessionIds).toEqual(['a']);
+  });
+});
+
 describe('GridRegistry return-on-close', () => {
   it('returns only the placed sessions when a grid closes', () => {
     const reg = new GridRegistry();
