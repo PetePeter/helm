@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setFactorySource, useFactories } from '../renderer/stores/factories.js';
-import { EMPTY_FACTORY_STATUS, createFactorySource, type FactoryPatch, type FactorySource } from '../renderer/factory/factory-source.js';
+import type { FactoryPatch, FactorySource } from '../renderer/factory/factory-source.js';
 import type { FactoryStatus } from '../src/types/factory.js';
 import { factory } from './factory-test-data.js';
 
@@ -113,13 +113,4 @@ describe('useFactories', () => {
     expect(source.updates).toEqual([]);
   });
 
-  it('stays empty and editable-less against a build with no factory bridge', async () => {
-    setFactorySource(createFactorySource(() => undefined));
-    const store = useFactories();
-    store.start();
-    await vi.waitFor(() => expect(store.loaded).toBe(true));
-    expect(store.factories).toEqual(EMPTY_FACTORY_STATUS.factories);
-    expect(store.selected).toBeUndefined();
-    await expect(store.update('a', { name: 'x' })).resolves.toMatchObject({ ok: false });
-  });
 });

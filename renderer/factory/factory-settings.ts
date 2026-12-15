@@ -4,7 +4,7 @@
  * is caught at the field instead of as a rejected round trip.
  */
 
-import type { FactoryNode } from '../../src/types/factory.js';
+import { MAX_FACTORY_WORKERS, type FactoryNode } from '../../src/types/factory.js';
 import type { FactoryPatch } from './factory-source.js';
 
 /** The editable fields as the form holds them (numbers arrive as input text). */
@@ -21,11 +21,6 @@ export interface FactorySettingsResult {
   errors: Partial<Record<keyof FactorySettingsDraft, string>>;
 }
 
-/**
- * Mirrors the backend's MAX_FACTORY_WORKERS so a typo is caught at the field.
- * TODO(integration): import the backend constant instead of repeating it.
- */
-export const MAX_WORKERS_LIMIT = 16;
 
 export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
   return {
@@ -51,8 +46,8 @@ export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDr
 
   const raw = typeof draft.maxWorkers === 'string' ? draft.maxWorkers.trim() : draft.maxWorkers;
   const maxWorkers = typeof raw === 'string' ? (raw === '' ? NaN : Number(raw)) : raw;
-  if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > MAX_WORKERS_LIMIT) {
-    errors.maxWorkers = `Workers must be a whole number from 1 to ${MAX_WORKERS_LIMIT}.`;
+  if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > MAX_FACTORY_WORKERS) {
+    errors.maxWorkers = `Workers must be a whole number from 1 to ${MAX_FACTORY_WORKERS}.`;
   } else if (maxWorkers !== factory.maxWorkers) {
     patch.maxWorkers = maxWorkers;
   }

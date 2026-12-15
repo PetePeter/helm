@@ -44,8 +44,8 @@ function seedSessions(): void {
 beforeEach(() => {
   opened = [];
   update = vi.fn(async () => ({ ok: true }));
-  bridge = { status: async () => STATUS, update };
-  setFactorySource(createFactorySource(() => bridge));
+  bridge = { factoryStatus: async () => STATUS, factoryUpdate: update, onFactoryChanged: () => () => {} };
+  setFactorySource(createFactorySource(bridge));
   const navigator: FactoryNavigator = {
     openSession: async (sessionId, view) => { opened.push([sessionId, view]); },
     showFactoryPane: async () => {},
@@ -188,7 +188,7 @@ describe('FactoryPane', () => {
   });
 
   it('keeps the form open with the backend\'s reason when an update is refused', async () => {
-    update.mockResolvedValue({ ok: false, error: 'Branch wip/x does not exist' });
+    update.mockRejectedValue(new Error("Error invoking remote method 'factory:update': Error: Branch wip/x does not exist"));
     const w = await mountPane();
     await w.findAll('button').find(b => b.text().includes('Settings'))!.trigger('click');
     await w.find('input[aria-label="Target branch"]').setValue('wip/x');
@@ -211,7 +211,7 @@ describe('FactoryPane', () => {
   });
 
   it('labels readyCount as plans ready to start and hides the intake chip while it is zero', async () => {
-    bridge.status = async () => ({ factories: [factory('f1', [member('a', 'worker')], { readyCount: 3, intakeCount: 0 })] });
+    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('a', 'worker')], { readyCount: 3, intakeCount: 0 })] });
     const w = await mountPane();
     const header = w.find('.factory-head').text();
     expect(header).toContain('3 ready to start');
@@ -224,15 +224,15 @@ describe('FactoryPane', () => {
     expect(w.find('.factory-head').text()).toContain('📥 2');
   });
 
-  it('renders an empty state, not an error, when the build has no factory bridge', async () => {
-    setFactorySource(createFactorySource(() => undefined));
+  it('renders an empty state when there are no factories', async () => {
+    bridge.factoryStatus = async () => ({ factories: [] });
     const w = await mountPane();
     expect(w.text()).toContain('No factory yet');
     expect(w.findAll('[role="treeitem"]')).toHaveLength(0);
   });
 
   it('switches factories from the header when there are several', async () => {
-    bridge.status = async () => ({ factories: [factory('f1', [member('a', 'worker')], { name: 'one' }), factory('f2', [member('b', 'worker')], { name: 'two' })] });
+    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('a', 'worker')], { name: 'one' }), factory('f2', [member('b', 'worker')], { name: 'two' })] });
     const w = await mountPane();
     expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:a']);
     await w.find('select').setValue('f2');

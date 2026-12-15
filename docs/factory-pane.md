@@ -27,17 +27,14 @@ flowchart LR
 
 ## Why it is built this way
 
-**One adapter, optional everywhere.** `renderer/factory/factory-source.ts` is the
-only code that knows the bridge exists. Until the backend merges, it reads a
-provisional `window.helm.factory` (`status()`, `onChanged(cb)`, `update(id,
-patch)`). The target API is `factoryClient.factoryStatus` /
-`factoryClient.factoryUpdate` plus `eventsClient.onFactoryChanged`; switching to
-them at integration is a change to this one file (and the worker cap, below). The pane was built ahead of the backend,
-and a main process without it must give an empty, working UI. So a missing
-method degrades to "no factories" and "cannot edit" rather than throwing, and
-whatever does arrive is normalised: a malformed factory or member is dropped, not
-rendered half-broken. `onChanged` may push the new status or only nudge; a nudge
-is answered by re-reading `status()`.
+**One adapter.** `renderer/factory/factory-source.ts` is the only code that
+talks to the backend: `factoryClient.factoryStatus` / `factoryClient.factoryUpdate`
+and the `factory:changed` push via `eventsClient.onFactoryChanged`, which always
+carries the full `FactoryStatus`. The types are the backend's
+(`src/types/factory.ts`); the renderer does not re-validate them. A failed read
+shows an empty pane; a rejected update shows the backend's reason with Electron's
+IPC prefix stripped. `tests/factory-preload-contract.test.ts` pins the method
+names to `PRELOAD_API_DOMAINS`.
 
 **Members stay ordinary sessions.** A factory-specific menu would force a choice
 between hiding session actions and duplicating them, and both rot. Instead every
@@ -86,7 +83,7 @@ Chat only needs the active session to change, so it never touches the terminal.
 | Collapse | FM and SM rows with children only; keyed by session id so it survives status pushes; a collapsed row shows how many members it hides |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
-| Settings | Name, target branch, max workers (1 to 16, mirroring the backend's `MAX_FACTORY_WORKERS`; import it at integration), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
+| Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
 | Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its twisty and ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a long tree is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
 
 ## Opening a factory from elsewhere
@@ -104,7 +101,7 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | File | Role |
 |------|------|
 | `src/types/factory.ts` | The status contract shared with the backend |
-| `renderer/factory/factory-source.ts` | The one bridge adapter; normalisation and graceful degradation |
+| `renderer/factory/factory-source.ts` | The one backend adapter over the factory preload domain |
 | `renderer/factory/factory-tree.ts` | Pure view-model: flatten + collapse, session join, banner, quota groups |
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
 | `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
