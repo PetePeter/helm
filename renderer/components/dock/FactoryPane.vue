@@ -26,8 +26,11 @@ import {
   factoryQuotaGroups,
   indexSessions,
   joinMemberSession,
+  selectAskRail,
   selectPendingBanner,
 } from '../../factory/factory-tree.js';
+import { factoryClient } from '../../ipc/clients.js';
+import { formatElapsed } from '../../../src/utils/time-parser.js';
 import { formatQuotaResetIn } from '../../session-context-usage.js';
 import { getCliDisplayName } from '../../utils.js';
 
@@ -69,6 +72,10 @@ const views = computed(() => new Map(allMembers(factory.value?.members ?? []).ma
 const banner = computed(() => selectPendingBanner(factory.value, sessionIndex.value));
 /** Only a banner whose asker is running can take focus or be opened. */
 const bannerOpenable = computed(() => banner.value?.askerLive === true);
+const rail = computed(() => selectAskRail(factory.value, sessionIndex.value));
+const railVisible = computed(() => rail.value.open.length > 0 || rail.value.settled.length > 0);
+const settledOpen = ref(false);
+const pausing = ref(false);
 const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? [], sessionIndex.value, now.value));
 
 function open(sessionId: string, view: FactorySessionView): void {
@@ -80,6 +87,24 @@ async function openPlans(lane: BoardLane): Promise<void> {
   if (!lane.dirPath) return;
   const { showPlanScreen } = await import('../../plans/plan-screen.js');
   await showPlanScreen(lane.dirPath);
+}
+
+/** Pause holds spawns and merges only; the store picks the new state up from the factory push. */
+async function togglePaused(): Promise<void> {
+  if (!factory.value || pausing.value) return;
+  pausing.value = true;
+  try {
+    await factoryClient.factorySetPaused(factory.value.id, !factory.value.paused);
+  } catch (error) {
+    console.error('[FactoryPane] set paused failed:', error);
+  } finally {
+    pausing.value = false;
+  }
+}
+
+function ago(at: number): string {
+  const elapsed = formatElapsed(now.value - at);
+  return elapsed === 'just now' ? elapsed : `${elapsed} ago`;
 }
 
 function meterTitle(group: { cliType: string }, meter: { label: string; usedPercent: number; resetsAtEpochMs: number }): string {
@@ -112,7 +137,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-kv">Target <b>{{ factory.targetBranch || '—' }}</b></span>
         <span class="factory-kv">Workers <b>{{ factory.workerCount }}/{{ factory.maxWorkers }}</b></span>
         <span class="factory-kv">Push <b>{{ factory.pushToRemote ? 'on' : 'off' }}</b></span>
-        <Badge v-if="factory.paused" tone="warn" title="New work is held until you resume the factory">⏸ Paused by you</Badge>
+        <Badge v-if="factory.paused" tone="warn" title="No new spawns or merges until you resume; running workers carry on">⏸ Paused by you</Badge>
         <span v-if="factory.intakeCount > 0" class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
         <span v-if="factory.readyCount > 0" class="factory-chip factory-chip--ready" title="Plans that can be started now">{{ factory.readyCount }} ready to start</span>
 
@@ -132,6 +157,16 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         </span>
 
         <span class="factory-head__spacer" />
+        <AppButton
+          :variant="factory.paused ? 'primary' : 'secondary'"
+          size="sm"
+          class="focusable"
+          :disabled="pausing"
+          :title="factory.paused
+            ? 'Resume: managers may spawn workers and merge again'
+            : 'Pause: stops new spawns and merges only; running workers carry on'"
+          @click="togglePaused"
+        >{{ factory.paused ? '▶ Resume factory' : '⏸ Pause factory' }}</AppButton>
         <AppButton
           variant="secondary"
           size="sm"
@@ -158,27 +193,69 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-ask__open">{{ bannerOpenable ? 'open chat ›' : 'asker not running' }}</span>
       </button>
 
-      <div v-if="managers.length" class="factory-managers">
-        <template v-for="(row, index) in managers" :key="row.member.sessionId">
-          <FactoryMemberRow
-            v-if="views.get(row.member.sessionId)"
-            :row="row"
-            :view="views.get(row.member.sessionId)!"
-            :active="row.member.sessionId === appStore.state.activeSessionId"
-            :autofocus="!bannerOpenable && index === 0"
-            @open="open"
-          />
-        </template>
-      </div>
+      <div class="factory-body">
+        <div class="factory-main">
+          <div v-if="managers.length" class="factory-managers">
+            <template v-for="(row, index) in managers" :key="row.member.sessionId">
+              <FactoryMemberRow
+                v-if="views.get(row.member.sessionId)"
+                :row="row"
+                :view="views.get(row.member.sessionId)!"
+                :active="row.member.sessionId === appStore.state.activeSessionId"
+                :autofocus="!bannerOpenable && index === 0"
+                @open="open"
+              />
+            </template>
+          </div>
 
-      <FactoryBoard
-        v-if="board"
-        :board="board"
-        :views="views"
-        :active-session-id="appStore.state.activeSessionId"
-        @open="open"
-        @open-plans="openPlans"
-      />
+          <FactoryBoard
+            v-if="board"
+            :board="board"
+            :views="views"
+            :active-session-id="appStore.state.activeSessionId"
+            @open="open"
+            @open-plans="openPlans"
+          />
+        </div>
+
+        <aside v-if="railVisible" class="factory-rail" aria-label="Asks">
+          <h3 class="factory-rail__head">Asks <span class="factory-chip">{{ rail.open.length }}</span></h3>
+          <p v-if="!rail.open.length" class="factory-rail__empty">Nobody is waiting on you.</p>
+          <button
+            v-for="ask in rail.open"
+            :key="ask.sessionId"
+            type="button"
+            class="factory-rail__ask focusable"
+            :disabled="!ask.askerLive"
+            :title="ask.askerLive ? 'Answer in Chat' : 'Asker not running'"
+            @click="open(ask.sessionId, 'chat')"
+          >
+            <span class="factory-rail__meta">
+              <span class="factory-rail__who">{{ ask.roleTag }} {{ ask.who }}</span>
+              <span class="factory-rail__age">{{ ago(ask.at) }}</span>
+            </span>
+            <span class="factory-rail__question">{{ ask.question }}</span>
+          </button>
+
+          <template v-if="rail.settled.length">
+            <button
+              type="button"
+              class="factory-rail__toggle focusable"
+              :aria-expanded="settledOpen"
+              @click="settledOpen = !settledOpen"
+            >{{ settledOpen ? '▾' : '▸' }} Settled ({{ rail.settled.length }})</button>
+            <template v-if="settledOpen">
+              <div v-for="ask in rail.settled" :key="`${ask.sessionId}-${ask.settledAt}`" class="factory-rail__settled">
+                <span class="factory-rail__meta">
+                  <span>{{ ask.roleTag }} {{ ask.who }}</span>
+                  <span class="factory-rail__age">settled {{ ago(ask.settledAt) }}</span>
+                </span>
+                <span class="factory-rail__question">{{ ask.question }}<b v-if="ask.answer"> → {{ ask.answer }}</b></span>
+              </div>
+            </template>
+          </template>
+        </aside>
+      </div>
     </template>
   </section>
 </template>
@@ -291,6 +368,72 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
   white-space: nowrap;
 }
 .factory-ask__open { flex: none; color: var(--text-secondary); font-size: var(--font-size-sm); }
+
+.factory-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.factory-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.factory-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  flex: none;
+  width: 320px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+}
+.factory-rail__head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+.factory-rail__empty { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.factory-rail__ask,
+.factory-rail__settled {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  text-align: left;
+}
+.factory-rail__ask {
+  border-color: var(--status-blocked);
+  background: color-mix(in srgb, var(--status-blocked) 9%, transparent);
+}
+.factory-rail__ask:hover:not(:disabled) { background: color-mix(in srgb, var(--status-blocked) 16%, transparent); }
+.factory-rail__ask:disabled { cursor: default; opacity: 0.7; }
+.factory-rail__ask:focus-visible,
+.factory-rail__toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.factory-rail__meta { display: flex; justify-content: space-between; gap: var(--spacing-sm); }
+.factory-rail__who { font-weight: 600; color: var(--status-blocked); }
+.factory-rail__age { flex: none; color: var(--text-secondary); }
+.factory-rail__question { overflow-wrap: anywhere; }
+.factory-rail__settled b { font-weight: 500; }
+.factory-rail__toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
 
 .factory-managers {
   display: flex;
