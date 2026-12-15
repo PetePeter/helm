@@ -4,6 +4,10 @@ import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dis
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
 import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
+import { SETTLED_ASKS_KEPT } from '../../src/session/factory-manager.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { makeFactoryHarness, team } from './factory-harness.js';
 import type { ChatBroker } from '../../src/session/chat/chat-broker.js';
 import type { FactoryStatus } from '../../src/types/factory.js';
@@ -32,7 +36,8 @@ describe('factory_status', () => {
       id: factory.id, projectId: h.project.id, name: 'Alpha', targetBranch: 'main', maxWorkers: 3, pushToRemote: false,
       workerCount: 1, intakeCount: 0,
     });
-    expect(node.pending).toBeUndefined();
+    expect(node.asks).toEqual([]);
+    expect(node.paused).toBe(false);
     expect(node.members.map(m => [m.roleId, m.sessionId])).toEqual([['factory-manager', fm.id], ['adhoc', 'attached']]);
     const fmNode = node.members[0];
     expect(fmNode).toMatchObject({ name: 'FM', branch: 'main' });
@@ -79,19 +84,35 @@ describe('factory_ask / factory_settle', () => {
     expect(posted[0].text).toContain('Ship on Friday?');
     expect(posted[0].text).toContain('1. Yes');
     const node = (await callAs(h)('factory_status', {}) as FactoryStatus).factories[0];
-    expect(node.pending).toMatchObject({ sessionId: fm.id, roleId: 'factory-manager', question: 'Ship on Friday?', at: expect.any(Number) });
-    expect(h.factories.get(factory.id)?.pending?.question).toBe('Ship on Friday?');
+    expect(node.asks).toEqual([expect.objectContaining({ sessionId: fm.id, roleId: 'factory-manager', question: 'Ship on Friday?', at: expect.any(Number) })]);
+    expect(h.factories.get(factory.id)?.asks?.[0].question).toBe('Ship on Friday?');
   });
 
-  it('works for a sequence manager, and one open question blocks another session\'s', async () => {
-    const { h, fm, sm } = await team();
+  it('keeps one open ask per manager: two managers ask side by side, asking again replaces your own', async () => {
+    const { h, factory, fm, sm } = await team();
     withChat(h);
     const call = callAs(h);
     await call('factory_ask', { question: 'Which API?', why: 'Two exist.' }, sm.sessionId);
-    await expect(call('factory_ask', { question: 'Other', why: 'x' }, fm.id)).rejects.toThrow(/already has a question open/);
+    await call('factory_ask', { question: 'Ship?', why: 'x' }, fm.id);
     await call('factory_ask', { question: 'Which API, again?', why: 'Still unsure.' }, sm.sessionId);
-    expect(h.sessions.get(sm.sessionId)?.surfaced).toBe(true);
-    expect(h.sessions.get(fm.id)?.surfaced).toBeUndefined();
+    expect(h.factories.get(factory.id)?.asks?.map(ask => [ask.sessionId, ask.question])).toEqual([[fm.id, 'Ship?'], [sm.sessionId, 'Which API, again?']]);
+
+    await call('factory_settle', { answer: ' REST ' }, sm.sessionId);
+    const node = ((await call('factory_status', {})) as FactoryStatus).factories[0];
+    expect(node.asks.map(ask => ask.sessionId)).toEqual([fm.id]);
+    expect(node.settledAsks).toEqual([expect.objectContaining({ sessionId: sm.sessionId, question: 'Which API, again?', answer: 'REST', settledAt: expect.any(Number) })]);
+  });
+
+  it('keeps only the last few settled asks', async () => {
+    const { h, factory, fm } = await team();
+    for (let i = 0; i < SETTLED_ASKS_KEPT + 3; i++) {
+      h.factories.setPending(factory.id, { sessionId: fm.id, roleId: 'factory-manager', question: `q${i}`, at: i });
+      h.factories.clearPending(factory.id, fm.id);
+    }
+    const settled = h.factories.get(factory.id)?.settledAsks ?? [];
+    expect(settled).toHaveLength(SETTLED_ASKS_KEPT);
+    expect(settled.at(-1)?.question).toBe(`q${SETTLED_ASKS_KEPT + 2}`);
+    expect(settled[0].answer).toBeUndefined();
   });
 
   it('reports a missing chat surface instead of failing, and the state still holds', async () => {
@@ -120,11 +141,11 @@ describe('factory_ask / factory_settle', () => {
     // The user answers: an ordinary message to the manager from the desktop. Nothing settles.
     h.service.assertMayDeliver(undefined, fm.id);
     expect(h.sessions.get(fm.id)?.surfaced).toBe(true);
-    expect(((await call('factory_status', {})) as FactoryStatus).factories[0].pending).toBeDefined();
+    expect(((await call('factory_status', {})) as FactoryStatus).factories[0].asks).toHaveLength(1);
 
     expect(await call('factory_settle', {}, fm.id)).toMatchObject({ ok: true, settled: true });
     expect(h.sessions.get(fm.id)?.surfaced).toBe(false);
-    expect(((await call('factory_status', {})) as FactoryStatus).factories[0].pending).toBeUndefined();
+    expect(((await call('factory_status', {})) as FactoryStatus).factories[0].asks).toEqual([]);
     expect(posted).toHaveLength(1);
     expect(await call('factory_settle', {}, fm.id)).toMatchObject({ settled: false });
   });
@@ -141,6 +162,35 @@ describe('persistence', () => {
     await callAs(h)('factory_ask', { question: 'Q?', why: 'W' }, fm.id);
     const file = `${h.workDir}.factories.yaml`;
     saveFactories(h.factories.list(), file);
-    expect(loadFactories(file).find(f => f.id === factory.id)?.pending?.question).toBe('Q?');
+    expect(loadFactories(file).find(f => f.id === factory.id)?.asks?.[0].question).toBe('Q?');
+  });
+
+  it('drops a malformed ask entry but keeps the factory and the good entries', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'helm-factory-badask-')), 'factories.yaml');
+    writeFileSync(file, [
+      'factories:',
+      '  - id: f1', '    projectId: p', '    name: Old', '    targetBranch: main', '    maxWorkers: 2', '    pushToRemote: false',
+      '    settledAsks:',
+      '      - { sessionId: s1, roleId: factory-manager, question: Good?, at: 1, settledAt: 2, answer: yes }',
+      '      - { sessionId: s2, question: no role or settledAt }',
+    ].join('\n'));
+    const [loaded] = loadFactories(file);
+    expect(loaded?.id).toBe('f1');
+    expect(loaded.settledAsks).toEqual([{ sessionId: 's1', roleId: 'factory-manager', question: 'Good?', at: 1, settledAt: 2, answer: 'yes' }]);
+    expect(loaded).not.toHaveProperty('asks');
+    rmSync(dirname(file), { recursive: true, force: true });
+  });
+
+  it('migrates the legacy single pending question into the asks list', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'helm-factory-legacy-')), 'factories.yaml');
+    writeFileSync(file, [
+      'factories:',
+      '  - id: f1', '    projectId: p', '    name: Old', '    targetBranch: main', '    maxWorkers: 2', '    pushToRemote: false',
+      '    pending:', '      sessionId: s1', '      roleId: factory-manager', '      question: Ship?', '      at: 5',
+    ].join('\n'));
+    const [loaded] = loadFactories(file);
+    expect(loaded.asks).toEqual([{ sessionId: 's1', roleId: 'factory-manager', question: 'Ship?', at: 5 }]);
+    expect(loaded).not.toHaveProperty('pending');
+    rmSync(dirname(file), { recursive: true, force: true });
   });
 });

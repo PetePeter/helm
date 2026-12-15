@@ -43,7 +43,7 @@ afterEach(() => uninstall());
 
 function mountList(collapsed: string[] = [], pending = false) {
   const f = factory('f1', sampleTree(), pending
-    ? { pending: { sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge?', at: 1 } }
+    ? { asks: [{ sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge?', at: 1 }] }
     : {});
   const store = useFactories();
   const groups = buildSessionGroups(sessions, () => 'X:/repo', { order: [], collapsed }, [], {

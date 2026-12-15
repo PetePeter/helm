@@ -15,6 +15,9 @@ export function factory(id: string, members: MemberNode[] = [], extra: Partial<F
     workerCount: 0,
     readyCount: 0,
     intakeCount: 0,
+    paused: false,
+    asks: [],
+    settledAsks: [],
     members,
     ...extra,
   };

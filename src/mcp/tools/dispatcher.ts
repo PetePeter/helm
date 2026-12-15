@@ -731,7 +731,7 @@ export async function callMcpTool(
               'A session opened without it sits idle with nothing to do.',
           );
         }
-        const roleEnforcement = typeof args.roleId === 'string' ? await service.roleEnforcementFor(asString(args.cliType, 'cliType is required'), args.roleId) : undefined;
+        const weakRole = typeof args.roleId === 'string' ? await service.roleEnforcementFor(asString(args.cliType, 'cliType is required'), args.roleId) : undefined;
         const created = service.spawnCli(
           asString(args.cliType, 'cliType is required'),
           asString(args.dirPath, 'dirPath is required'),
@@ -746,10 +746,13 @@ export async function callMcpTool(
             ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
             ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
             ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
-            ...(roleEnforcement ? { roleEnforcement } : {}),
+            ...(weakRole ? { roleEnforcement: weakRole.level } : {}),
           },
         );
-        return operatorTask ? { ...created, ...trackOperatorTask(service, operatorTask, created.id) } : created;
+        // A restricted role on a weaker tool starts anyway, and says so in the result. Only the user
+        // (no caller session) starts a role here, so there is no manager chat to post into.
+        const result = weakRole ? { ...created, roleWarning: weakRole.warning } : created;
+        return operatorTask ? { ...result, ...trackOperatorTask(service, operatorTask, created.id) } : result;
       }
       case 'session_group_list':
         return service.listSessionGroups();
@@ -1197,7 +1200,9 @@ export async function callMcpTool(
           ...(args.options !== undefined ? { options: asStringArray(args.options, 'options must be a list of strings') } : {}),
         });
       case 'factory_settle':
-        return service.factorySettle(authContext.sessionId);
+        return service.factorySettle(authContext.sessionId, args.answer !== undefined ? asString(args.answer, 'answer must be a string') : undefined);
+      case 'factory_set_paused':
+        return service.setFactoryPaused(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), asBoolean(args.paused, 'paused must be a boolean'));
       case 'factory_attach':
         return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
       case 'factory_merge':

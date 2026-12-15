@@ -2,10 +2,18 @@
  * Software Factory types — roles layered on CLI types, and factory instances.
  * See docs/software-factory.md.
  */
+import type { QuotaCapVerdict } from '../session/quota-cap.js';
+import type { QuotaUsageReading } from '../session/quota-usage.js';
 
 /** How far a role may write: nowhere, only inside its own worktree, or anywhere. */
 export const ROLE_WRITE_SCOPES = ['none', 'worktree', 'any'] as const;
 export type RoleWriteScope = typeof ROLE_WRITE_SCOPES[number];
+
+/** A role id: lowercase, starts with a letter, at most 32 characters. */
+export const ROLE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+export const MAX_ROLE_BRIEF_CHARS = 4000;
+/** The shipped roles: restored on every load, so never deletable. `adhoc` is also never editable. */
+export const BUILTIN_ROLE_IDS: readonly string[] = ['adhoc', 'factory-manager', 'sequence-manager', 'worker', 'reviewer'];
 
 export interface RoleDefinition {
   /** Stable lowercase id; what a session's `factoryRoleId` stores. */
@@ -42,8 +50,12 @@ export interface Factory {
   pushToRemote: boolean;
   /** The push URL of targetBranch's remote, recorded before any member exists. Helm pushes only to this URL: a remote repointed since is not pushed to. Cleared when targetBranch or pushToRemote changes. */
   pushUrl?: string;
-  /** The one question a manager has put to the user (factory_ask), until it settles. */
-  pending?: FactoryPending;
+  /** Open questions to the user (factory_ask): at most one per manager, oldest first. */
+  asks?: FactoryPending[];
+  /** The last few settled asks, oldest first (capped; see SETTLED_ASKS_KEPT). */
+  settledAsks?: FactorySettledAsk[];
+  /** Paused by the user: factory_spawn and factory_merge are refused; running workers carry on. Separate from the quota cap. */
+  paused?: boolean;
 }
 
 /** A question a factory manager or sequence manager is waiting on the user for. */
@@ -54,6 +66,12 @@ export interface FactoryPending {
   at: number;
   why?: string;
   options?: string[];
+}
+
+/** A settled ask: when, and the manager's note of the answer, if it gave one. */
+export interface FactorySettledAsk extends FactoryPending {
+  settledAt: number;
+  answer?: string;
 }
 
 /**
@@ -78,7 +96,10 @@ export interface FactoryNode {
   readyCount: number;
   /** Not built yet: always 0. */
   intakeCount: number;
-  pending?: { sessionId: string; roleId: string; question: string; at: number; why?: string; options?: string[] };
+  paused: boolean;
+  /** Open asks, oldest first; empty when nobody is waiting. */
+  asks: FactoryPending[];
+  settledAsks: FactorySettledAsk[];
   /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
   members: MemberNode[];
 }
@@ -95,6 +116,21 @@ export interface RoleEnforcement {
 }
 /** What factory:enforcement (IPC) returns: per CLI type id, per role id. */
 export type RoleEnforcementTable = Record<string, { name: string; roles: Record<string, RoleEnforcement> }>;
+
+/**
+ * One subscription account as the Tools page shows it (factory:accounts): the provider and
+ * login folder a CLI type bills to, its latest reading and the factory's cap verdict for it.
+ * CLI types with no subscription quota (an API key, a plain shell) are in no account.
+ */
+export interface QuotaAccountView {
+  provider?: 'claude' | 'codex';
+  cliTypes: string[];
+  reading: QuotaUsageReading | null;
+  cap: QuotaCapVerdict;
+}
+
+/** Saved sessions per role id (factory:role-usage), for the "in use" warning before a delete. */
+export type RoleUsage = Record<string, number>;
 
 export interface MemberNode {
   sessionId: string;

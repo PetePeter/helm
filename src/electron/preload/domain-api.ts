@@ -6,7 +6,7 @@ import type { PlanItem } from '../../types/plan.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
-import type { Factory, FactoryStatus, RoleDefinition, RoleEnforcementTable } from '../../types/factory.js';
+import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
@@ -1360,9 +1360,18 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   factoryRoles: (): Promise<RoleDefinition[]> => ipcRenderer.invoke('factory:roles'),
   /** Per CLI type id and restricted role id: how much of the role that CLI can enforce (full | partial | none) and why. */
   factoryEnforcement: (): Promise<RoleEnforcementTable> => ipcRenderer.invoke('factory:enforcement'),
+  /** Create or patch a role (the Roles page); adhoc is refused. */
+  factoryRoleSet: (input: Partial<RoleDefinition> & { id: string }): Promise<RoleDefinition> => ipcRenderer.invoke('factory:role-set', input),
+  /** Delete a custom role; built-ins are refused. */
+  factoryRoleDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:role-delete', id),
+  /** Sessions per role id, for the in-use warning before a delete. */
+  factoryRoleUsage: (): Promise<RoleUsage> => ipcRenderer.invoke('factory:role-usage'),
+  /** Subscription accounts with their latest reading and the factory cap verdict (Tools → Account card). */
+  factoryAccounts: (): Promise<QuotaAccountView[]> => ipcRenderer.invoke('factory:accounts'),
   factoryCreate: (params: CreateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:create', params),
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
   factoryDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:delete', id),
+  factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
   factoryAttach: (sessionId: string, factoryId: string): Promise<{ ok: true; sessionId: string; factoryId: string }> => ipcRenderer.invoke('factory:attach', sessionId, factoryId),
   onFactoryChanged: (callback: (status: FactoryStatus) => void) => {
     const listener = (_e: unknown, status: FactoryStatus) => { callback(status); };

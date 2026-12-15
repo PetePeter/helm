@@ -50,7 +50,9 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     workerCount: members.filter(s => s.factoryRoleId && source.roleWrite(s.factoryRoleId) === 'worktree').length,
     readyCount: source.readyPlans(factory.projectId),
     intakeCount: 0,
-    ...(factory.pending ? { pending: { ...factory.pending } } : {}),
+    paused: factory.paused === true,
+    asks: (factory.asks ?? []).map(ask => ({ ...ask })),
+    settledAsks: (factory.settledAsks ?? []).map(ask => ({ ...ask })),
     members: roots.map(memberNode),
   };
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ADHOC_ROLE_ID, BUILTIN_ROLES, RoleManager } from '../../src/session/role-manager.js';
 import { loadRoles, saveRoles } from '../../src/session/role-persistence.js';
-import type { RoleDefinition } from '../../src/types/factory.js';
+import { BUILTIN_ROLE_IDS, type RoleDefinition } from '../../src/types/factory.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'helm-roles-')); });
@@ -61,6 +61,21 @@ describe('RoleManager', () => {
     expect(() => roles.set({ id: 'x', brief: 'a'.repeat(4001) })).toThrow(/brief/);
     expect(saved).toHaveLength(0);
     expect(roles.set({ id: 'x', skills: ['known', 'known'] }).skills).toEqual(['known']);
+  });
+
+  it('deletes a custom role, persists, and refuses built-ins and unknown ids', () => {
+    const { roles, saved } = manager();
+    roles.set({ id: 'tester', name: 'Tester' });
+    roles.delete('tester');
+    expect(roles.get('tester')).toBeNull();
+    expect(saved.at(-1)?.some(r => r.id === 'tester')).toBe(false);
+    for (const builtin of BUILTIN_ROLES) expect(() => roles.delete(builtin.id)).toThrow(/built in/);
+    expect(() => roles.delete('ghost')).toThrow(/Role not found: ghost/);
+    expect(saved).toHaveLength(2);
+  });
+
+  it('BUILTIN_ROLE_IDS lists exactly the shipped roles', () => {
+    expect([...BUILTIN_ROLE_IDS].sort()).toEqual(BUILTIN_ROLES.map(r => r.id).sort());
   });
 
   it('returns copies, so a caller cannot edit a role behind the manager', () => {

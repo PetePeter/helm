@@ -45,7 +45,7 @@ const STATUS: FactoryStatus = {
     workerCount: 2,
     intakeCount: 2,
     pushToRemote: true,
-    pending: { sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge order?', at: 1 },
+    asks: [{ sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge order?', at: 1 }],
   })],
 };
 

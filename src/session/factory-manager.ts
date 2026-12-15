@@ -10,6 +10,15 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryPending } from '../types/factory.js';
 
+/** How many settled asks a factory remembers. */
+export const SETTLED_ASKS_KEPT = 10;
+
+/** An empty ask list is not stored. */
+function withAsks(factory: Factory, asks: FactoryPending[]): Factory {
+  const { asks: _asks, ...rest } = factory;
+  return asks.length ? { ...rest, asks } : rest;
+}
+
 export interface FactoryManagerDeps {
   initial?: readonly Factory[];
   persist: (factories: Factory[]) => void;
@@ -84,53 +93,44 @@ export class FactoryManager extends EventEmitter {
     return { ...factory };
   }
 
-  /** Record the question a manager is waiting on; one slot per factory, so another session's open question blocks it. */
-  setPending(id: string, pending: FactoryPending): Factory {
-    const factory = this.mustGet(id);
-    if (factory.pending && factory.pending.sessionId !== pending.sessionId) {
-      throw new Error(`Another session ("${factory.pending.roleId}") already has a question open for the user: "${factory.pending.question}". It settles it with factory_settle.`);
-    }
-    this.factories.set(id, { ...factory, pending });
+  /** Pause or resume the factory: while paused, no spawn and no merge; running workers carry on. Only the user does this. */
+  setPaused(id: string, paused: boolean): Factory {
+    const { paused: _was, ...rest } = this.mustGet(id);
+    const factory: Factory = paused ? { ...rest, paused: true } : rest;
+    this.factories.set(id, factory);
     this.changed();
-    return { ...factory, pending };
+    return { ...factory };
   }
 
-  /** Clear the pending question; only the session that asked it may (or anyone, when `bySessionId` is omitted). */
-  clearPending(id: string, bySessionId?: string): boolean {
+  /** Record the question a manager is waiting on: one open ask per manager, so asking again replaces the caller's own. */
+  setPending(id: string, ask: FactoryPending): Factory {
     const factory = this.mustGet(id);
-    if (!factory.pending || (bySessionId && factory.pending.sessionId !== bySessionId)) return false;
-    const { pending: _pending, ...rest } = factory;
-    this.factories.set(id, rest);
-    this.changed();
-    return true;
+    const asks = [...(factory.asks ?? []).filter(open => open.sessionId !== ask.sessionId), ask];
+    return this.put({ ...factory, asks });
   }
 
   /**
-   * The session that asked has gone (closed, crashed, removed): its question can never be settled by
-   * it, and the single pending slot would block every other manager of the factory for good.
+   * Settle the ask of `sessionId` (or every ask, when omitted): it moves into the short settled
+   * history with the answer, if one was given. Returns false when there was nothing to settle.
    */
+  clearPending(id: string, sessionId?: string, answer?: string, now: number = Date.now()): boolean {
+    const factory = this.mustGet(id);
+    const settling = (factory.asks ?? []).filter(ask => !sessionId || ask.sessionId === sessionId);
+    if (!settling.length) return false;
+    const settled = [...(factory.settledAsks ?? []), ...settling.map(ask => ({ ...ask, settledAt: now, ...(answer?.trim() ? { answer: answer.trim() } : {}) }))]
+      .slice(-SETTLED_ASKS_KEPT);
+    this.put({ ...factory, asks: (factory.asks ?? []).filter(ask => !settling.includes(ask)), settledAsks: settled });
+    return true;
+  }
+
+  /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. */
   clearPendingForSession(sessionId: string): boolean {
-    let cleared = false;
-    for (const factory of [...this.factories.values()]) {
-      if (factory.pending?.sessionId !== sessionId) continue;
-      const { pending: _pending, ...rest } = factory;
-      this.factories.set(factory.id, rest);
-      cleared = true;
-    }
-    if (cleared) this.changed();
-    return cleared;
+    return this.mapAsks(sessionId, () => null);
   }
 
   /** A session was replaced by another (CLI switch): the question it asked is the replacement's to settle. */
   movePending(fromSessionId: string, toSessionId: string): boolean {
-    let moved = false;
-    for (const factory of [...this.factories.values()]) {
-      if (factory.pending?.sessionId !== fromSessionId) continue;
-      this.factories.set(factory.id, { ...factory, pending: { ...factory.pending, sessionId: toSessionId } });
-      moved = true;
-    }
-    if (moved) this.changed();
-    return moved;
+    return this.mapAsks(fromSessionId, ask => ({ ...ask, sessionId: toSessionId }));
   }
 
   /** A factory with live sessions is still running work; deleting it would orphan them. */
@@ -159,6 +159,26 @@ export class FactoryManager extends EventEmitter {
     }
     if (typeof factory.pushToRemote !== 'boolean') throw new Error('pushToRemote must be a boolean');
     return { ...factory, name };
+  }
+
+  /** Rewrite (or drop, on null) the asks of one session across every factory. */
+  private mapAsks(sessionId: string, map: (ask: FactoryPending) => FactoryPending | null): boolean {
+    let touched = false;
+    for (const factory of [...this.factories.values()]) {
+      if (!factory.asks?.some(ask => ask.sessionId === sessionId)) continue;
+      const asks = factory.asks.flatMap(ask => ask.sessionId === sessionId ? [map(ask)].filter((a): a is FactoryPending => a !== null) : [ask]);
+      this.factories.set(factory.id, withAsks(factory, asks));
+      touched = true;
+    }
+    if (touched) this.changed();
+    return touched;
+  }
+
+  private put(factory: Factory): Factory {
+    const stored = withAsks(factory, factory.asks ?? []);
+    this.factories.set(stored.id, stored);
+    this.changed();
+    return { ...stored };
   }
 
   private changed(): void {

@@ -8,14 +8,12 @@
  * MCP gates all read them from here.
  */
 import { EventEmitter } from 'node:events';
-import { ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
+import { BUILTIN_ROLE_IDS, MAX_ROLE_BRIEF_CHARS, ROLE_ID_PATTERN, ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
 
 export const ADHOC_ROLE_ID = 'adhoc';
 /** The root of a factory: its branch is the factory's target branch. */
 export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
 export const SEQUENCE_MANAGER_ROLE_ID = 'sequence-manager';
-const ROLE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
-const MAX_BRIEF_CHARS = 4000;
 
 /** Shipped defaults; roles.yaml seeds the same four, and a missing one is restored on load. */
 export const BUILTIN_ROLES: readonly RoleDefinition[] = [
@@ -122,13 +120,21 @@ export class RoleManager extends EventEmitter {
     return copy(role);
   }
 
+  /** Remove a custom role. Built-ins are restored on every load, so deleting one is refused rather than undone later. */
+  delete(id: string): void {
+    if (BUILTIN_ROLE_IDS.includes(id)) throw new Error(`The ${id} role is built in and cannot be deleted`);
+    if (!this.roles.delete(id)) throw new Error(`Role not found: ${id}`);
+    this.deps.persist(this.list());
+    this.emit('changed', this.list());
+  }
+
   private validated(role: RoleDefinition): RoleDefinition {
-    if (!ROLE_ID.test(role.id)) throw new Error('Role id must be lowercase letters, digits, - or _, starting with a letter (max 32)');
+    if (!ROLE_ID_PATTERN.test(role.id)) throw new Error('Role id must be lowercase letters, digits, - or _, starting with a letter (max 32)');
     const name = typeof role.name === 'string' ? role.name.trim() : '';
     if (!name) throw new Error('Role name is required');
     if (!ROLE_WRITE_SCOPES.includes(role.write)) throw new Error(`write must be one of: ${ROLE_WRITE_SCOPES.join(', ')}`);
     if (typeof role.canSpawn !== 'boolean') throw new Error('canSpawn must be a boolean');
-    if (typeof role.brief !== 'string' || role.brief.length > MAX_BRIEF_CHARS) throw new Error(`brief must be text of at most ${MAX_BRIEF_CHARS} characters`);
+    if (typeof role.brief !== 'string' || role.brief.length > MAX_ROLE_BRIEF_CHARS) throw new Error(`brief must be text of at most ${MAX_ROLE_BRIEF_CHARS} characters`);
     if (!Array.isArray(role.skills) || role.skills.some(skill => typeof skill !== 'string' || !skill)) throw new Error('skills must be a list of skill ids');
     const unknown = role.skills.find(skill => this.deps.skillExists && !this.deps.skillExists(skill));
     if (unknown) throw new Error(`Unknown skill: ${unknown}`);

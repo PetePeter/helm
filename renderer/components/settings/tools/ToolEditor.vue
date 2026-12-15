@@ -15,6 +15,13 @@ import PromptTextarea from '../../common/PromptTextarea.vue';
 import PillTabs from '../primitives/PillTabs.vue';
 import ToggleRow from '../primitives/ToggleRow.vue';
 import TemplateFieldInput from './TemplateFieldInput.vue';
+import ToolStatusBox from './ToolStatusBox.vue';
+import AccountCard from './AccountCard.vue';
+import Badge from '../../common/Badge.vue';
+import type { QuotaAccountView, RoleEnforcement } from '../../../../src/types/factory.js';
+import type { ToolHookView } from './tool-status-view.js';
+import { ENFORCEMENT_LABELS, ENFORCEMENT_TONES } from './enforcement-view.js';
+import { accountCardView } from './account-view.js';
 import { HOOK_INJECTION_DEFINITIONS } from '../../../../src/session/hooks/hook-injections.js';
 import { useAutosave } from '../../../composables/useAutosave.js';
 import { toolsClient } from '../../../ipc/clients.js';
@@ -93,6 +100,17 @@ export interface ToolEditorData {
   initialPrompt: Array<{ label: string; sequence: string }>;
 }
 
+export interface ToolStatus {
+  hook: ToolHookView;
+  hookBusy: boolean;
+  hookError: string;
+  account: QuotaAccountView | null;
+  /** Names of every tool on the same account. */
+  accountSharedBy: string[];
+  enforcement: RoleEnforcement | null;
+  profileName?: string;
+}
+
 export interface ToolEditorValues {
   name: string;
   env: Array<{ name: string; value: string; mode?: 'replace' | 'append' | 'prepend' }>;
@@ -134,7 +152,10 @@ const props = defineProps<{
   save: (toolKey: string, values: ToolEditorValues) => Promise<boolean>;
   /** Writes the provider mapping at once (its own channel, not the autosave). */
   setProvider?: (toolKey: string, provider: ToolProvider | null) => Promise<boolean>;
+  /** What the status box and the Hooks / Account cards show; read by the page, per tool. */
+  status?: ToolStatus;
 }>();
+const emit = defineEmits<{ 'hook-action': [action: 'install' | 'update' | 'remove']; 'open-roles': [] }>();
 
 const name = ref('');
 const nameError = ref<string | null>(null);
@@ -355,7 +376,42 @@ const TABS_BY_KIND: Record<ToolKind, TabId[]> = {
   api: ['basics', 'tools', 'input', 'cache', 'advanced'],
   comfyui: ['basics', 'workflows', 'advanced'],
 };
-const tabs = computed(() => TABS_BY_KIND[toolKind.value].map(id => ({ id, label: TAB_LABELS[id] })));
+/** A tab's warning count: hooks missing in the folder, or a CLI tool with no provider. */
+function tabWarnings(id: TabId): number {
+  if (id === 'hooks') return props.status?.hook.warns ? 1 : 0;
+  if (id === 'basics') return toolKind.value === 'cli' && !provider.value ? 1 : 0;
+  return 0;
+}
+const tabs = computed(() => TABS_BY_KIND[toolKind.value].map(id => ({ id, label: TAB_LABELS[id], warnings: tabWarnings(id) })));
+
+const PROVIDER_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
+const providerLabel = computed(() => PROVIDER_LABELS[provider.value] ?? '');
+/** Claude bills per token when an API key is set for it: no subscription to meter. */
+const billsByApiKey = computed(() => provider.value === 'claude' && envItems.value.some(item => item.name.trim() === 'ANTHROPIC_API_KEY' && item.value.trim() !== ''));
+const accountReading = computed(() => props.status?.account ? accountCardView(props.status.account.reading, props.status.account.cap) : null);
+const accountLine = computed(() => accountReading.value?.windows.map(w => `${w.label} ${w.percent ?? '–'}%`).join(' · ') ?? '');
+const accountDetail = computed(() => {
+  if (toolKind.value !== 'cli') return 'Nothing to meter';
+  if (!provider.value) return 'No provider';
+  if (billsByApiKey.value) return 'API key: billed per token';
+  if (!props.status?.account) return `${providerLabel.value}: no quota Helm can read`;
+  const shared = props.status.accountSharedBy.length;
+  return `${providerLabel.value}${props.status.hook.folder ? ` · ${props.status.hook.folder.dir}` : ''} · shared by ${shared}`;
+});
+const accountBadge = computed(() => {
+  const badge = accountReading.value?.freshness.badge;
+  return badge === 'fresh' || badge === 'stale' ? badge : null;
+});
+const cacheLine = computed(() => cacheMode.value === 'off' ? 'Off' : `${cacheEffectiveMinutes.value} min`);
+const cacheDetail = computed(() => cacheMode.value === 'off' ? 'never stale' : 'then the session freezes');
+/** {cliThreadId} only ever arrives from hooks: warn when this folder has none. */
+const resumeNeedsHooks = computed(() => resumeCommand.value.includes('{cliThreadId}')
+  && (props.status?.hook.state === 'not-installed' || props.status?.hook.state === 'interpreter-missing'));
+const providerSelect = ref<HTMLSelectElement | null>(null);
+function chooseProvider(): void {
+  selectTab('basics');
+  void nextTick(() => providerSelect.value?.focus());
+}
 /** The remembered tab when this tool has it, else Basics — without forgetting it. */
 const tab = computed<TabId>(() => TABS_BY_KIND[toolKind.value].includes(view.tab as TabId) ? view.tab as TabId : 'basics');
 function selectTab(id: string): void {
@@ -372,7 +428,13 @@ async function restoreScroll(): Promise<void> {
   await nextTick();
   if (bodyEl.value) bodyEl.value.scrollTop = remembered;
 }
-watch(tab, () => { void restoreScroll(); });
+const rootEl = ref<HTMLElement | null>(null);
+watch(tab, async () => {
+  void restoreScroll();
+  // Narrow layout: the tab row scrolls, so keep the active tab in view (LB / RB move it).
+  await nextTick();
+  rootEl.value?.querySelector('.pill-tabs__tab--active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+});
 
 const isOpen = (id: string) => view.open.includes(id);
 function toggleOpen(id: string): void {
@@ -591,7 +653,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="tool-editor">
+  <div ref="rootEl" class="tool-editor">
+    <ToolStatusBox
+      v-if="status"
+      :hook="status.hook" :busy="status.hookBusy"
+      :account-line="accountLine" :account-detail="accountDetail" :account-badge="accountBadge"
+      :enforcement="status.enforcement" :cache-line="cacheLine" :cache-detail="cacheDetail"
+      @jump="selectTab" @open-roles="emit('open-roles')"
+      @hook-action="status.hook.action && status.hook.action !== 'remove' && emit('hook-action', status.hook.action)"
+    />
     <PillTabs :model-value="tab" class="tool-editor__sections" :tabs="tabs" @update:model-value="selectTab" />
     <div ref="bodyEl" class="tool-editor__body" @scroll="onBodyScroll">
       <!-- Basics -->
@@ -609,14 +679,14 @@ onMounted(async () => {
               <p class="te-section__hint">Chosen when the tool was created; it cannot be changed.</p>
             </div>
           </div>
-          <p v-if="nameError" class="te-error">{{ nameError }}</p>
+          <p v-if="nameError" class="te-error" role="alert">Not saved: {{ nameError }}</p>
           <div class="te-grid-2col">
             <div v-if="toolKind === 'cli'" class="te-field">
               <label for="te-provider">Provider</label>
-              <select id="te-provider" :value="provider" class="te-select focusable" @change="onProviderChange">
+              <select id="te-provider" ref="providerSelect" :value="provider" class="te-select focusable" @change="onProviderChange">
                 <option v-for="option in PROVIDER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
-              <p class="te-section__hint">Which CLI family this tool speaks. Decides hooks, injected reminders and deny rules.</p>
+              <p class="te-section__hint">Which CLI family this tool speaks. Decides hooks, injections, role enforcement and quota.</p>
               <p v-if="providerError" class="te-error" role="alert">{{ providerError }}</p>
             </div>
             <div class="te-field">
@@ -630,6 +700,18 @@ onMounted(async () => {
           </div>
         </fieldset>
 
+        <p v-if="toolKind === 'cli' && !provider" class="te-warn" role="status">
+          No provider is set, so hooks, injections, quota and role enforcement are off for this tool.
+          <button type="button" class="te-link focusable" @click="chooseProvider">Choose provider</button>
+        </p>
+        <AccountCard
+          v-if="toolKind === 'cli' && status"
+          :account="status.account" :provider-label="providerLabel" :profile-name="status.profileName"
+          :folder="status.hook.folder?.dir" :shared-by="status.accountSharedBy"
+          :hooks-missing="status.hook.state === 'not-installed' && Boolean(status.hook.folder) && !status.hook.folder?.isDefault"
+          :is-api-key="billsByApiKey"
+          @install="emit('hook-action', 'install')"
+        />
         <fieldset v-if="toolKind === 'api'" class="te-section">
           <legend class="te-section__legend">Model</legend>
           <div class="te-grid-2col">
@@ -672,6 +754,10 @@ onMounted(async () => {
         <legend class="te-section__legend">Commands</legend>
         <TemplateFieldInput v-model="spawnCommand" field="spawnCommand" input-id="te-spawn" label="Start" placeholder="e.g. codex --dangerously-bypass-approvals-and-sandbox" />
         <TemplateFieldInput v-model="resumeCommand" field="resumeCommand" input-id="te-resume" label="Resume" placeholder="Template for resuming sessions" />
+        <p v-if="resumeNeedsHooks" class="te-warn" role="status">
+          This line needs a thread id from the hooks, and there are none in {{ status?.hook.folder?.dir }}. Until a hook reports one, Helm resumes by the session name instead.
+          <button v-if="status?.hook.action === 'install' || status?.hook.action === 'update'" type="button" class="te-link focusable" @click="emit('hook-action', status!.hook.action!)">Install into {{ status?.hook.folder?.dir }}</button>
+        </p>
         <TemplateFieldInput v-model="continueCommand" field="continueCommand" input-id="te-continue" label="Continue (most recent)" placeholder="Template for continuing sessions" />
         <TemplateFieldInput v-model="headlessCommand" field="headlessCommand" input-id="te-headless" label="Headless command (Auto memory recorder)" :title="HEADLESS_COMMAND_HINT" placeholder="Blank = this tool cannot be the Auto memory recording model" />
       </fieldset>
@@ -838,6 +924,23 @@ onMounted(async () => {
 
       <!-- Hooks & safety (CLI) -->
       <template v-if="tab === 'hooks'">
+        <p v-if="!provider" class="te-warn" role="status">
+          Plain shell or unmapped tool: no provider, no hooks, no deny rules. Role enforcement: None.
+          <button type="button" class="te-link focusable" @click="chooseProvider">Choose provider</button>
+        </p>
+        <fieldset v-if="status && provider" class="te-section">
+          <legend class="te-section__legend">Hook integration for this tool</legend>
+          <div class="te-hook-head">
+            <Badge :tone="status.hook.state === 'installed' ? 'ok' : status.hook.state === 'interpreter-missing' ? 'error' : 'warn'">{{ status.hook.label }}</Badge>
+            <span class="te-section__hint">{{ status.hook.detail }}</span>
+            <AppButton
+              v-if="status.hook.action" :variant="status.hook.action === 'remove' ? 'secondary' : 'primary'" size="sm" class="focusable"
+              :disabled="status.hookBusy" @click="emit('hook-action', status.hook.action!)"
+            >{{ status.hook.action === 'remove' ? 'Remove' : status.hook.action === 'update' ? 'Update' : 'Install' }}</AppButton>
+          </div>
+          <p v-if="status.hookError" class="te-error" role="alert">{{ status.hookError }}</p>
+          <p class="te-section__hint">Helm checks hooks per login folder: this tool's folder comes from its CLAUDE_CONFIG_DIR / CODEX_HOME. Tools that share a folder share the install. Events and file location are derived from the provider and not editable.</p>
+        </fieldset>
         <fieldset class="te-section">
           <legend class="te-section__legend">Context Helm adds through hooks ({{ HOOK_INJECTION_ROWS.length }})</legend>
           <table class="te-hook-table">
@@ -886,6 +989,16 @@ onMounted(async () => {
             </tbody>
           </table>
           <p class="te-section__hint">A rule blocks a tool call before it runs; the message is fed back to the model. Rules fail open: a broken rule is skipped, it never blocks a session. Edit cli-types.yaml (hooks.denyRules) to change them.</p>
+        </fieldset>
+
+        <fieldset v-if="status" class="te-section">
+          <legend class="te-section__legend">Roles on this tool</legend>
+          <div class="te-hook-head">
+            <span class="te-label">Enforcement</span>
+            <Badge v-if="status.enforcement" :tone="ENFORCEMENT_TONES[status.enforcement.level]">{{ ENFORCEMENT_LABELS[status.enforcement.level] }}</Badge>
+            <AppButton variant="secondary" size="sm" class="focusable" @click="emit('open-roles')">Open Roles</AppButton>
+          </div>
+          <p class="te-section__hint">{{ status.enforcement?.reason ?? 'No restricted roles to enforce.' }} Details and the other tools are on the Roles page.</p>
         </fieldset>
       </template>
 
@@ -965,29 +1078,17 @@ onMounted(async () => {
   </div>
 </template>
 
+<style src="./tools-shared.css"></style>
 <style scoped>
-.tool-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.tool-editor__sections { padding: 8px 22px; border-bottom: 1px solid var(--border); }
-.tool-editor__body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--spacing-md); padding: var(--spacing-md) 22px; }
-.te-disclosure { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; font-weight: 600; cursor: pointer; }
-.te-disclosure:focus { outline: none; box-shadow: var(--focus-ring); }
-.te-disclosure__caret { display: inline-block; color: var(--text-dim); transition: transform 0.12s; }
-.te-disclosure__caret--open { transform: rotate(90deg); }
-.te-hook-table__count { color: var(--text-secondary); white-space: nowrap; }
-.te-hook-table__item { padding-left: 28px !important; }
-.te-seg { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid var(--border); border-radius: 999px; }
-.te-seg__opt {
-  padding: 5px 11px; border: 0; border-radius: 999px; background: transparent;
-  color: var(--text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+.tool-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; container: tool-editor / inline-size; }
+/* Narrow: one scrolling tab row, and two-column rows stack. */
+@container tool-editor (max-width: 760px) {
+  .tool-editor__sections { flex-wrap: nowrap; overflow-x: auto; }
+  .tool-editor__sections :deep(.pill-tabs__tab) { flex: none; }
+  .te-grid-2col { grid-template-columns: minmax(0, 1fr); }
 }
-.te-seg__opt:hover { background: var(--bg-hover); }
-.te-seg__opt--active, .te-seg__opt--active:hover { background: var(--accent-tint); color: var(--accent); }
-.te-seg__opt:focus { outline: none; box-shadow: var(--focus-ring); }
-.te-stepper { display: flex; gap: 6px; align-items: center; }
-.te-stepper .te-input { width: 90px; text-align: center; }
+.tool-editor__sections { padding: 8px 22px; border-bottom: 1px solid var(--border); }
 .te-cache-effects { margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: var(--font-size-sm); }
-.te-chip { display: inline-block; margin: 0 4px 2px 0; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
-.te-error { margin: 0; padding: 6px 10px; border: 1px solid rgba(255, 82, 82, 0.5); border-radius: var(--radius-sm); color: var(--danger); background: rgba(255, 82, 82, 0.08); font-size: var(--font-size-sm); }
 .te-identity { margin: 0; color: var(--text-dim); font-size: 11px; font-family: var(--font-mono); user-select: text; }
 .te-env-list { display: flex; flex-direction: column; gap: var(--spacing-sm); }
 .te-env-item { align-items: center; }
@@ -995,24 +1096,6 @@ onMounted(async () => {
 .te-env-list--managed { margin-bottom: var(--spacing-xs); }
 .te-env-value-row { display: flex; align-items: center; gap: var(--spacing-sm); }
 .te-env-value-row .te-input { flex: 1; }
-.te-section { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-primary); padding: var(--spacing-md); margin: 0; display: flex; flex-direction: column; gap: var(--spacing-sm); }
-.te-hook-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
-.te-hook-table th, .te-hook-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-.te-hook-table th { color: var(--text-dim); font-weight: 600; }
-.te-hook-table__desc { color: var(--text-dim); }
-.te-hook-table tbody tr:hover, .te-hook-table tbody tr:focus-within { background: var(--bg-hover); }
-.te-section__hint { margin: 0; font-size: var(--font-size-sm); color: var(--text-dim); line-height: 1.4; }
-.te-section__legend { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); padding: 0 var(--spacing-xs); user-select: none; }
-.te-grid-2col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-sm); }
-.te-grid-3col { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--spacing-sm); align-items: center; }
-.te-input--mode { width: 90px; padding: 4px 6px; font-size: 11px; background: var(--bg-primary); color: var(--text-secondary, #aaa); border: 1px solid var(--border, #444); border-radius: 4px; }
-.te-field { display: flex; flex-direction: column; gap: var(--spacing-xs); }
-.te-field label { font-size: var(--font-size-sm); color: var(--text-secondary); font-weight: 500; }
-.te-input, .te-select { background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--spacing-sm) var(--spacing-md); color: var(--text-primary); font-size: var(--font-size-md); font-family: inherit; width: 100%; }
-.te-input:focus, .te-select:focus { border-color: var(--accent); outline: none; }
-.te-input--mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
-.te-input--sm { font-size: 11px; padding: var(--spacing-xs) var(--spacing-sm); }
-.te-section--prompts .te-prompts-list { display: flex; flex-direction: column; gap: var(--spacing-xs); min-height: 60px; padding-right: var(--spacing-xs); }
 .te-prompts-actions { display: flex; gap: var(--spacing-xs); flex-wrap: wrap; }
 .te-prompt-item { display: flex; flex-direction: column; gap: var(--spacing-xs); padding: var(--spacing-sm); background: var(--bg-secondary); border-radius: var(--radius-sm); }
 .te-prompt-item__header { display: flex; align-items: center; gap: 6px; }

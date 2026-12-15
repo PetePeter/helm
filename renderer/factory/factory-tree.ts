@@ -134,10 +134,13 @@ export interface PendingBanner {
   at: number;
   /** The asker's session exists, so its Chat can be opened. */
   askerLive: boolean;
+  /** Open asks in the factory; the banner shows the oldest. */
+  count: number;
 }
 
 /**
- * The banner for a factory's pending question, or null when nobody is waiting.
+ * The banner for a factory's oldest open ask, or null when nobody is waiting.
+ * The only place the renderer reads `asks`, so the board and the list stay in step.
  *
  * The asker is named from the live session when it exists, else from the tree,
  * else by its role: the question must still be answerable if the asker was
@@ -147,7 +150,7 @@ export function selectPendingBanner(
   factory: FactoryNode | undefined,
   index: ReadonlyMap<string, FactorySessionLike>,
 ): PendingBanner | null {
-  const pending = factory?.pending;
+  const pending = factory?.asks?.[0];
   if (!factory || !pending?.sessionId) return null;
   const role = factoryRole(pending.roleId);
   const member = allMembers(factory.members).find(candidate => candidate.sessionId === pending.sessionId);
@@ -159,6 +162,7 @@ export function selectPendingBanner(
     question: pending.question.trim() || 'is waiting for you',
     at: pending.at,
     askerLive: index.has(pending.sessionId),
+    count: factory.asks.length,
   };
 }
 

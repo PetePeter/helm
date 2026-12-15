@@ -9,14 +9,18 @@ import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '.
 import type { RoleManager } from '../../session/role-manager.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { WindowManager } from '../window-manager.js';
-import type { Factory, FactoryStatus, RoleDefinition, RoleEnforcementTable } from '../../types/factory.js';
+import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleUsage } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
 
 /** The slice of the control service the handlers call; the active profile's, resolved per call. */
 export interface FactoryHandlerService {
   factoryStatus(): FactoryStatus;
   roleEnforcementTable(): Promise<RoleEnforcementTable>;
+  quotaAccounts(): QuotaAccountView[];
+  roleUsage(): RoleUsage;
+  setRole(callerSessionId: string | undefined, input: Partial<RoleDefinition> & { id: string }): RoleDefinition;
   factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string };
+  setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory;
 }
 
 const CHANGE_DEBOUNCE_MS = 250;
@@ -54,10 +58,17 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:status', (): FactoryStatus => deps.getService().factoryStatus());
   ipcMain.handle('factory:roles', (): RoleDefinition[] => deps.roleManager.list());
   // Per CLI type and restricted role: { level: full | partial | none, reason }. A report for the UI to warn on, never a gate.
+  // The desktop Roles page edits in place: the user is the caller, so no session-role gate applies.
+  ipcMain.handle('factory:role-set', (_event, input: Partial<RoleDefinition> & { id: string }): RoleDefinition => deps.getService().setRole(undefined, input));
+  ipcMain.handle('factory:role-delete', (_event, id: string): { ok: true } => { deps.roleManager.delete(id); return { ok: true }; });
+  ipcMain.handle('factory:role-usage', (): RoleUsage => deps.getService().roleUsage());
+  ipcMain.handle('factory:accounts', (): QuotaAccountView[] => deps.getService().quotaAccounts());
   ipcMain.handle('factory:enforcement', (): Promise<RoleEnforcementTable> => deps.getService().roleEnforcementTable());
   ipcMain.handle('factory:create', (_event, params: CreateFactoryParams): Factory => deps.factoryManager.create(params));
   ipcMain.handle('factory:update', (_event, id: string, update: UpdateFactoryParams): Factory => deps.factoryManager.update(id, update));
   ipcMain.handle('factory:delete', (_event, id: string): { ok: true } => { deps.factoryManager.delete(id); return { ok: true }; });
+  // The user pauses or resumes: no caller session.
+  ipcMain.handle('factory:set-paused', (_event, id: string, paused: boolean): Factory => deps.getService().setFactoryPaused(undefined, id, paused === true));
   // The user attaches: no caller session, so the manager-only rule for LLM callers does not apply.
   ipcMain.handle('factory:attach', (_event, sessionId: string, factoryId: string) => deps.getService().factoryAttach(undefined, sessionId, factoryId));
 }

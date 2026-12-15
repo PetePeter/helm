@@ -25,11 +25,11 @@ graph LR
 | Screen | `renderer/components/settings/SettingsScreen.vue` | Renders the grouped nav and owns gamepad input inside settings. |
 | Page frame | `primitives/SettingsPage.vue` | Header, body and footer. The footer carries the key hints and the save status. `flush` hands the body to a page that lays out its own panes. |
 | Primitives | `primitives/MasterDetail.vue`, `PillTabs.vue`, `SettingsCard.vue`, `FieldRow.vue` | Shared shells for list/detail pages, sub-tabs, cards and label/control rows. |
-| Tools | `tools/ToolsPage.vue`, `tools/ToolEditor.vue` | The CLI type list plus an inline editor. |
+| Tools, Roles | `tools/ToolsPage.vue`, `tools/ToolEditor.vue`, `tools/RolesPage.vue` | The tool list with its inline editor, and the roles page beside it. See [tools-and-roles.md](tools-and-roles.md). |
 | Pages | `pages/*.vue` | The other pages, unchanged in logic and restyled through shared CSS. |
 
 Nav groups:
-- **Sessions:** Tools, Session list, Bindings, Chip actions.
+- **Sessions:** Tools, Roles, Session list, Bindings, Chip actions.
 - **Knowledge:** Projects, Skills, Auto memory, Dreaming.
 - **Connections:** Mobile, Fleet, MCP server, CLI integrations.
 - **System:** Profiles, Operator, Voice, Updates, Scheduled tasks.

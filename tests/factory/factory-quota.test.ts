@@ -125,3 +125,31 @@ describe('an unknown reading does not lift the cap: one running worker per accou
     await expect(t.h.service.factorySpawn(sm2.sessionId, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' })).rejects.toThrow(/at most 1 worker/);
   });
 });
+
+describe('factory:accounts reports the same verdict the spawn cap acts on', () => {
+  it('per account: allowed under the caps, paused at one, limited with no or a stale reading', async () => {
+    const { h, clock, ledger, snapshot } = await setup();
+    const verdicts = () => Object.fromEntries(h.service.quotaAccounts().map(a => [a.cliTypes.join(','), a.cap]));
+    expect(verdicts()).toEqual({ 'claude-code': { state: 'limited', reason: 'missing' }, codex: { state: 'limited', reason: 'missing' } });
+    ledger.record('acct-1', snapshot(61, 42));
+    ledger.record('acct-2', snapshot(10, 92));
+    expect(verdicts()).toEqual({
+      'claude-code': { state: 'allowed', weekly: 61, fiveHour: 42 },
+      codex: { state: 'paused', window: 'fiveHour', usedPercent: 92, capPercent: 90 },
+    });
+    clock.now += 2 * HOUR;
+    expect(h.service.quotaAccounts().find(a => a.cliTypes.includes('claude-code'))).toMatchObject({
+      cap: { state: 'limited', reason: 'stale' },
+      reading: { fresh: false, weekly: { usedPercent: 61 } },
+    });
+  });
+});
+
+describe('factory:role-usage counts sessions per role', () => {
+  it('counts the manager, sequence manager and each worker', async () => {
+    const { h, worker } = await setup();
+    await worker();
+    await worker('codex');
+    expect(h.service.roleUsage()).toMatchObject({ 'factory-manager': 1, 'sequence-manager': 1, worker: 2 });
+  });
+});

@@ -29,12 +29,7 @@ import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
 import type { HelmSessionService } from './helm-session-service.js';
 
-/** Refuse to start more work on an account whose weekly quota is this used... */
-export const QUOTA_SPAWN_CAP_PERCENT = 85;
-/** ...or whose five-hour quota is this used. */
-export const QUOTA_FIVE_HOUR_CAP_PERCENT = 90;
-/** Workers allowed at once on an account whose quota reading is stale, invalid or missing: the cap cannot be checked, so it is not lifted. */
-export const QUOTA_UNKNOWN_MAX_WORKERS = 1;
+import { QUOTA_UNKNOWN_MAX_WORKERS, quotaCapVerdict } from '../../session/quota-cap.js';
 
 export interface FactorySpawnParams {
   /** Optional when the caller is itself in a factory; the new session joins that one. */
@@ -56,6 +51,8 @@ export interface FactorySpawnResult {
   roleId: string;
   planId?: string;
   worktree?: { path: string; branch: string; baseBranch: string };
+  /** Present when the tool enforces the role only partly or not at all; also posted to the caller's chat. */
+  roleWarning?: string;
 }
 
 export interface FactoryMergeStep {
@@ -146,12 +143,16 @@ export class HelmFactoryService {
     if (!callerRole?.canSpawn) throw new Error(`Your role "${caller.factoryRoleId}" may not create sessions. Ask your superior.`);
 
     const factory = this.factoryFor(caller, params.factoryId);
+    assertNotPaused(factory, 'spawned');
     // One spawn per factory at a time: the worker cap is read, then a worktree is made (async), then the
     // session exists. Two callers racing through that gap would both see room for the last worker.
-    return this.mutex.run(`factory:${factory.id}`, async () => {
+    const result = await this.mutex.run(`factory:${factory.id}`, async () => {
       await this.recordPushUrl(factory);
       return this.spawnLocked(caller, factory, params);
     });
+    // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
+    if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
+    return result;
   }
 
   /** Before any member can touch the repository: remember the URL the target branch pushes to. Best effort; push time compares. */
@@ -174,7 +175,8 @@ export class HelmFactoryService {
     this.requireChainOfCommand(caller, role);
     const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
     if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
-    const roleEnforcement = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
+    const weak = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
+    const roleEnforcement = weak?.level;
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
 
@@ -193,10 +195,11 @@ export class HelmFactoryService {
       // Nothing to merge, so no branch: it reads from the project directory.
       const created = this.deps.sessionService.spawnCli(cliTypeId, project.canonicalPath, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
-      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}) };
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
     const home = this.branchHome(caller, factory, project.canonicalPath);
-    return this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+    return weak ? { ...spawned, roleWarning: weak.warning } : spawned;
   }
 
   /** The org is FM -> SM -> worker/reviewer: the factory manager starts only sequence managers, and only a sequence manager starts the rest. */
@@ -225,13 +228,27 @@ export class HelmFactoryService {
     });
   }
 
-  /** What a session of `role` on `cliTypeId` should record (undefined = fully enforced), logging when it is not. */
-  async enforcementToRecord(cliTypeId: string, role: RoleDefinition, who: string): Promise<'partial' | 'none' | undefined> {
+  /**
+   * What a session of `role` on `cliTypeId` should record and the warning to show (undefined = fully
+   * enforced), logging when it is not. The session starts either way: a report, never a gate.
+   */
+  async enforcementToRecord(cliTypeId: string, role: RoleDefinition, who: string): Promise<{ level: 'partial' | 'none'; warning: string } | undefined> {
     if (role.id === ADHOC_ROLE_ID) return undefined;
     const enforcement = await this.enforcementFor(cliTypeId, role);
     const recorded = recordedEnforcement(enforcement);
-    if (recorded) logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
-    return recorded;
+    if (!recorded) return undefined;
+    logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
+    const tool = this.deps.listCliTypes().find(cli => cli.id === cliTypeId)?.name ?? cliTypeId;
+    return { level: recorded, warning: roleEnforcementWarning(tool, role.name, { level: recorded, reason: enforcement.reason }) };
+  }
+
+  /** Post a role warning into a session's Helm chat. Best effort: the warning is in the tool result regardless. */
+  async postWarning(sessionId: string, warning: string): Promise<void> {
+    try {
+      await this.deps.sendChat(sessionId, warning);
+    } catch (error) {
+      logger.warn(`[Factory] Could not post the role warning to ${sessionId}: ${error}`);
+    }
   }
 
   /** Every CLI type x every restricted role: the table the UI reads (factory:enforcement). */
@@ -366,6 +383,7 @@ export class HelmFactoryService {
       throw new Error(`Session "${child.name}" can only be merged by the session that spawned it${parent ? ` ("${parent}")` : ''}.`);
     }
     const factory = this.factories().mustGet(child.factoryId);
+    assertNotPaused(factory, 'merged');
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
     const projectDir = project.canonicalPath;
@@ -614,10 +632,13 @@ export class HelmFactoryService {
     return { ok: true, chatSent: chat.sent, ...(chat.reason ? { chatReason: chat.reason } : {}) };
   }
 
-  /** The manager decides when to fold back: clears its pending question and surfaced flag; the chat history stays. Answering never settles by itself. */
-  settle(callerSessionId: string | undefined): { ok: true; settled: boolean } {
+  /**
+   * The manager decides when to fold back: its ask moves to the factory's settled history (with its
+   * note of the answer, if given) and its surfaced flag clears; the chat history stays. Answering never settles by itself.
+   */
+  settle(callerSessionId: string | undefined, answer?: string): { ok: true; settled: boolean } {
     const caller = this.requireManager(callerSessionId, 'factory_settle');
-    const settled = this.factories().clearPending(caller.factoryId!, caller.id);
+    const settled = this.factories().clearPending(caller.factoryId!, caller.id, answer, (this.deps.now ?? Date.now)());
     this.deps.sessionManager.updateSession(caller.id, { surfaced: false });
     return { ok: true, settled };
   }
@@ -650,17 +671,14 @@ export class HelmFactoryService {
     const scope = ledger?.scopeForCliType(cliTypeId);
     if (!ledger || !scope) return; // no subscription quota to protect (an API key, a plain shell)
     const reading = ledger.get(scope);
-    if (reading?.fresh && reading.valid) {
-      const weekly = reading.weekly.usedPercent ?? 0;
-      const fiveHour = reading.fiveHour.usedPercent ?? 0;
-      if (weekly >= QUOTA_SPAWN_CAP_PERCENT) {
-        throw new Error(`The weekly quota of this CLI type's account is ${Math.round(weekly)}% used (cap ${QUOTA_SPAWN_CAP_PERCENT}%): not starting more work on it. Use an account with room or wait for the reset.`);
-      }
-      if (fiveHour >= QUOTA_FIVE_HOUR_CAP_PERCENT) {
-        throw new Error(`The five-hour quota of this CLI type's account is ${Math.round(fiveHour)}% used (cap ${QUOTA_FIVE_HOUR_CAP_PERCENT}%): not starting more work on it. Wait for the window to reset, or use another account.`);
-      }
-      return;
+    const verdict = quotaCapVerdict(reading);
+    if (verdict.state === 'paused') {
+      const used = Math.round(verdict.usedPercent);
+      throw new Error(verdict.window === 'weekly'
+        ? `The weekly quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Use an account with room or wait for the reset.`
+        : `The five-hour quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Wait for the window to reset, or use another account.`);
     }
+    if (verdict.state === 'allowed') return;
     if (role.write !== 'worktree') return;
     const running = this.deps.sessionManager.getAllSessions().filter(session =>
       session.factoryRoleId && this.roles().get(session.factoryRoleId)?.write === 'worktree' && ledger.scopeForSession(session) === scope).length;
@@ -680,6 +698,14 @@ export class HelmFactoryService {
     if (!factories) throw new Error('Factories are not available');
     return factories;
   }
+}
+
+/** The warning a restricted role on a weaker tool earns (docs/software-factory.md, "Enforcement levels"). */
+export function roleEnforcementWarning(toolName: string, roleName: string, enforcement: { level: 'partial' | 'none'; reason: string }): string {
+  const reason = enforcement.reason.trim().replace(/\.?$/, '.');
+  return enforcement.level === 'partial'
+    ? `${toolName} enforces the ${roleName} role only partly: ${reason} The session starts; only the lever in force stops writes outside the role's limit.`
+    : `${toolName} cannot enforce the ${roleName} role at all: ${reason} The session starts with the role's brief only; nothing stops it from writing.`;
 }
 
 /** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */
@@ -714,4 +740,11 @@ function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: st
   return plan
     ? `Your task concerns plan ${plan.humanId} "${plan.title}". Read it with plan_get, do your part, and report to the session that spawned you.`
     : 'Do your part and report to the session that spawned you.';
+}
+
+/** A paused factory starts and lands nothing; what is already running keeps running. */
+function assertNotPaused(factory: Factory, what: string): void {
+  if (factory.paused) {
+    throw new Error(`Factory "${factory.name}" is paused by the user: nothing is ${what} until the user resumes it. Running workers carry on; wait, or ask the user with factory_ask.`);
+  }
 }
