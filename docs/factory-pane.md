@@ -76,6 +76,25 @@ is hidden while nothing was ever asked.
 calls `factorySetPaused`; while paused the backend refuses `factory_spawn` and
 `factory_merge`, but running workers carry on. It is separate from the quota cap.
 
+**The quota cap is computed once, in main.** `FactoryNode.cap` comes from
+`session/quota-cap.ts`, the same verdict `factory_spawn` obeys, taken over every
+account the factory's members bill to; the most restrictive wins. The renderer
+only formats it (`factoryCapView`), never re-derives thresholds. There is no override.
+
+```mermaid
+graph LR
+    L[QuotaLedger<br/>reading per account] --> V[quotaCapVerdict]
+    V --> SP[factory_spawn refuses]
+    V --> C[factoryCapOf → worstFactoryCap<br/>FactoryNode.cap]
+    C --> P[header pill + cap banner]
+```
+
+| `cap.state` | Means | Shows |
+|---|---|---|
+| `ok` | current reading under both caps (or no subscription account) | nothing |
+| `winding` | an account is at weekly ≥ 85% or 5h ≥ 90%: no new spawns, running workers finish | error pill + banner with the reason and when the window resets (`resumesAt`) |
+| `stale` | no current reading (stale, reset, or never reported): 1 worker at a time | warn pill + banner with the reason |
+
 **The tab exists only while a factory does.** `useFactoryPane` registers the
 dynamic pane `factory:main` (titled `🏭 <name>`) when the backend reports a
 factory and unregisters it when none remain. Unregistering hides the tab without
@@ -95,7 +114,7 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused` |
+| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused`; a quota cap pill while `cap.state` is not `ok` |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
 | Body | The FM row, then the [board](#board); the asks rail on the right while any ask is open or settled |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
@@ -203,7 +222,7 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 |------|------|
 | `src/types/factory.ts` | The status contract shared with the backend |
 | `renderer/factory/factory-source.ts` | The one backend adapter over the factory preload domain |
-| `renderer/factory/factory-tree.ts` | Pure view-model: flatten + collapse, session join, banner, quota groups |
+| `renderer/factory/factory-tree.ts` | Pure view-model: flatten + collapse, session join, banner, quota groups, cap pill/banner |
 | `renderer/factory/factory-board.ts` | Pure board model: plan selection, stage rule, bands, preview rule, column minimums |
 | `renderer/stores/plans.ts` | `trackPlans` / `byDir`: the per-directory plan mirror the board reads |
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |

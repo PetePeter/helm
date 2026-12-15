@@ -29,7 +29,7 @@ import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
 import type { HelmSessionService } from './helm-session-service.js';
 
-import { QUOTA_UNKNOWN_MAX_WORKERS, quotaCapVerdict } from '../../session/quota-cap.js';
+import { factoryCapOf, QUOTA_UNKNOWN_MAX_WORKERS, quotaCapVerdict } from '../../session/quota-cap.js';
 
 export interface FactorySpawnParams {
   /** Optional when the caller is itself in a factory; the new session joins that one. */
@@ -85,7 +85,7 @@ export interface FactoryServiceDeps {
   /** The hook provider a CLI type maps to, or null for a tool with no hooks Helm drives (a plain shell, an API tool). */
   providerFor: (cliTypeId: string) => HookProvider | null;
   /** The profile's quota ledger: readings are per ACCOUNT (a CLI type's config home), not per CLI type. Null when none is wired. */
-  quotaLedger?: () => Pick<QuotaLedger, 'get' | 'scopeForCliType' | 'scopeForSession'> | null;
+  quotaLedger?: () => Pick<QuotaLedger, 'get' | 'scopeForCliType' | 'scopeForSession' | 'accounts'> | null;
   /** The command lines a CLI type starts with (spawn, resume, continue), for the sandbox-bypass check. */
   commandLinesFor: (cliTypeId: string) => Array<string | undefined>;
   /** Every CLI type: id and display name, for the enforcement table. */
@@ -668,6 +668,8 @@ export class HelmFactoryService {
   status(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
     const factories = this.deps.factories();
     const roles = this.deps.roles();
+    const ledger = this.deps.quotaLedger?.();
+    const providers = new Map(ledger?.accounts().map(account => [account.scope, account.provider]) ?? []);
     return buildFactoryStatus({
       factories: factories?.list() ?? [],
       sessions: this.deps.sessionManager.getAllSessions(),
@@ -676,6 +678,10 @@ export class HelmFactoryService {
       readyPlans: projectId => {
         const dir = this.deps.projectStore?.getById(projectId)?.canonicalPath;
         return dir ? this.deps.planManager.getStartableForDirectory(dir).length : 0;
+      },
+      accountCap: session => {
+        const scope = ledger?.scopeForSession(session);
+        return ledger && scope ? factoryCapOf(quotaCapVerdict(ledger.get(scope)), providers.get(scope)) : null;
       },
     }, filter);
   }
