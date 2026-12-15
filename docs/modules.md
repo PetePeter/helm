@@ -134,6 +134,7 @@ Reference table of all modules in the Helm application.
 | **MobileChatJournal** | `src/mobile/mobile-chat-journal.ts` | Persisted session-lifetime message sequence shared by phone and desktop; appends emit the renderer's live feed. |
 | — | — | **Vue Layer (renderer/stores/, composables/, components/)** |
 | **ChatPane / useChatStore / chat-view** | `renderer/components/dock/ChatPane.vue`, `renderer/stores/chat.ts`, `renderer/chat-view.ts` | Top-level session journal threads with origin labels, history/live merging, per-session drafts and unread counts, safe links, and attachment actions. See [chat-tab.md](chat-tab.md). |
+| **FactoryPane / useFactories / factory-tree** | `renderer/components/dock/FactoryPane.vue`, `renderer/stores/factories.ts`, `renderer/factory/*` | Dock pane for one factory: FM → SM → worker tree joined to the session store, pending-question banner, quota meters, settings, shared session menu. See [factory-pane.md](factory-pane.md). |
 | **AppStore** | `renderer/stores/app.ts` | Pinia store wrapping `state.ts` reactive singleton — currentScreen, gamepadCount, eventLog, activeProfile. |
 | **SessionsScreenStore** | `renderer/stores/sessions-screen.ts` | Pinia store wrapping `sessions-state.ts` — zone, focusIndex, cardColumn, plansFocusIndex. |
 | **ConfigStore** | `renderer/stores/config.ts` | Pinia store — CLI types, bindings, sequences, tools caches. |

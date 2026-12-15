@@ -179,6 +179,7 @@ renderer/
 │   │   └── pages/              # Every other page (*Tab.vue, SessionListSettings, McpCliSetup, FleetConfigPanel, QrCode)
 │   ├── dock/
 │   │   ├── ChatPane.vue        # Top-level session journal conversations, context header, origin tags, and desktop composer
+│   │   ├── FactoryPane.vue     # Factory pane: FM → SM → worker tree, pending banner, quota meters, settings (docs/factory-pane.md)
 │   │   ├── PeerSessionsPane.vue # Per-peer Sessions list reusing SessionList with stale/offline and attach state
 │   │   ├── MessPane.vue        # Read-only project Mess observer pane
 │   │   ├── MissionBar.vue      # Session mission TL;DR bar above the terminal (edit, resize, plain-text render)
@@ -223,6 +224,7 @@ renderer/
 │   ├── useTerminals.ts         # Terminal create/switch/destroy lifecycle
 │   ├── useMessPane.ts          # Project-following Mess history, filters, append subscription, labels, and bounded backscroll
 │   ├── usePeerSessionPanes.ts  # Dynamic per-peer Sessions pane registration and lifecycle
+│   ├── useFactoryPane.ts       # Registers/docks the Factory tab while the backend reports a factory
 │   └── useMobileDevices.ts     # Module-singleton mirror for Settings → Mobile (paired phones, pairing state, APK release). Displays SAS digits — a KDF output; no PSK ever reaches the renderer
 ├── plans/
 │   ├── plan-screen.ts          # SVG canvas screen — pan/zoom (viewBox-based), node rendering with status colors, quadratic bezier arrows, click-to-select, Add Node button. Renders inside #mainArea as .plan-screen overlay
