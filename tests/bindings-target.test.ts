@@ -39,6 +39,9 @@ const mockGamepadCli = {
 // Mock dependencies
 // ---------------------------------------------------------------------------
 
+const mockVoice = { startTalk: vi.fn(), stopTalk: vi.fn(), toggleCall: vi.fn().mockResolvedValue(undefined) };
+vi.mock('../renderer/composables/useVoiceCall', () => ({ useVoiceCall: () => mockVoice }));
+
 vi.mock('../renderer/runtime/terminal-provider', () => ({
   getTerminalManager: (...args: any[]) => mockGetTerminalManager(...args),
 }));
@@ -96,7 +99,9 @@ vi.mock('@xterm/addon-search', () => ({
 // Import after mocks are set up
 // ---------------------------------------------------------------------------
 
-import { processConfigBinding, processConfigRelease, releaseAllHeldKeys, initConfigCache } from '../renderer/bindings';
+import {
+  processConfigBinding, processConfigRelease, processBindingForSession, releaseAllHeldKeys, initConfigCache,
+} from '../renderer/bindings';
 import { state } from '../renderer/state';
 
 // ============================================================================
@@ -425,6 +430,100 @@ describe('binding action routing', () => {
       expect(mockGamepadCli.keyboardComboDown).toHaveBeenCalledWith(['Ctrl', 'Alt']);
       expect(mockGamepadCli.ptyWrite).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ============================================================================
+// processBindingForSession — a grid tile's session, not the main window's active one
+// ============================================================================
+
+describe('processBindingForSession (grid tiles)', () => {
+  const scroll = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    releaseAllHeldKeys();
+    vi.clearAllMocks();
+    (window as any).gamepadCli = mockGamepadCli;
+
+    // The main window has its own active session, a different tool, that must never be touched.
+    state.activeSessionId = 'main-active';
+    state.sessions = [
+      { id: 'main-active', cliType: 'claude-code', name: 'Main', processId: 1 },
+      { id: 'tile', cliType: 'codex', name: 'Tile', processId: 2 },
+    ];
+    state.cliBindingsCache = {
+      'claude-code': { A: { action: 'keyboard', sequence: 'from-main-tool' } },
+      codex: {
+        A: { action: 'keyboard', sequence: 'from-tile-tool' },
+        RightStickDown: { action: 'scroll', direction: 'down', lines: 7 },
+        LeftTrigger: { action: 'voice-talk' },
+        RightTrigger: { action: 'voice-call' },
+        Y: { action: 'context-menu' },
+        X: { action: 'voice', key: 'F1', mode: 'tap', target: 'terminal' },
+      },
+    };
+    mockTerminalManager.getActiveSessionId.mockReturnValue('main-active');
+    mockGetTerminalManager.mockReturnValue(mockTerminalManager);
+  });
+
+  it('resolves the binding from the tile session\'s own tool and writes to that session\'s PTY', async () => {
+    processBindingForSession('tile', 'A', scroll);
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockGamepadCli.ptyWrite).toHaveBeenCalledWith('tile', 'from-tile-tool');
+    // Every write (the text and its implied submit) lands on the tile, none on the main window's session.
+    expect(mockGamepadCli.ptyWrite.mock.calls.every(([id]) => id === 'tile')).toBe(true);
+  });
+
+  it('a terminal-targeted voice key goes to the tile\'s PTY too', async () => {
+    processBindingForSession('tile', 'X', scroll);
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockGamepadCli.ptyWrite).toHaveBeenCalledWith('tile', '\x1bOP');
+  });
+
+  it('scrolls through the caller\'s view, not the main terminal manager', async () => {
+    processBindingForSession('tile', 'RightStickDown', scroll);
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(scroll).toHaveBeenCalledWith('down', 7);
+  });
+
+  it('does nothing for a session it does not know or a button with no binding', async () => {
+    processBindingForSession('ghost', 'A', scroll);
+    processBindingForSession('tile', 'Back', scroll);
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockGamepadCli.ptyWrite).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it('leaves voice-to-Helm and the context menu to the main window', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    processBindingForSession('tile', 'LeftTrigger', scroll);
+    processBindingForSession('tile', 'RightTrigger', scroll);
+    processBindingForSession('tile', 'Y', scroll);
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockVoice.startTalk).not.toHaveBeenCalled();
+    expect(mockVoice.toggleCall).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('the main window still resolves from its own active session', async () => {
+    processConfigBinding('A');
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockGamepadCli.ptyWrite).toHaveBeenCalledWith('main-active', 'from-main-tool');
+  });
+
+  it('voice-talk in the main window is unchanged', async () => {
+    state.cliBindingsCache['claude-code'] = { LeftTrigger: { action: 'voice-talk' } };
+    processConfigBinding('LeftTrigger');
+    await new Promise(r => setTimeout(r, 10));
+
+    expect(mockVoice.startTalk).toHaveBeenCalledTimes(1);
   });
 });
 
