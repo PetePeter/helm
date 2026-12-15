@@ -40,6 +40,7 @@ class MockPtyManager extends EventEmitter {
   write = vi.fn();
   spawn = vi.fn().mockReturnValue({ pid: 1234 });
   kill = vi.fn();
+  interceptExit = vi.fn();
   killAll = vi.fn();
   resize = vi.fn();
   getPid = vi.fn();

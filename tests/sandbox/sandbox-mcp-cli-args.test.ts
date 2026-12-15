@@ -135,7 +135,7 @@ describe('the real spawn path', () => {
   function spawnFull(cliType: string, extra: Record<string, unknown> = {}) {
     const store = new ProjectStore();
     store.resolveForPath(process.cwd());
-    const ptyManager = { spawn: vi.fn().mockReturnValue({ pid: 77 }), write: vi.fn() };
+    const ptyManager = { spawn: vi.fn().mockReturnValue({ pid: 77 }), write: vi.fn(), interceptExit: vi.fn() };
     const configLoader = {
       resolveCliType: (ref: string) => (types[ref] ? { id: ref, config: types[ref] } : undefined),
       getMcpConfig: () => ({ enabled: true, port: PORT, authToken: 'sandbox-secret' }),

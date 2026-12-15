@@ -275,6 +275,15 @@ export function setupPtyHandlers(
   });
 
 
+  // A failed resume was replaced by a fresh conversation (see spawnConfiguredSession).
+  ptyManager.on('exit-recovered', (sessionId: string) => {
+    notificationManager?.notifyLlmDirected(
+      sessionId,
+      'Resume failed',
+      'The CLI could not resume this session, so Helm started a fresh conversation in its place.',
+    );
+  });
+
   // Forward activity change events to renderer
   stateDetector.on('activity-change', (event) => {
     const ownerManager = managerFor(event.sessionId);

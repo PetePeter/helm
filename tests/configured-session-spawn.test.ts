@@ -71,6 +71,7 @@ describe('spawnConfiguredSession', () => {
     const hasSession = vi.fn().mockReturnValue(true);
     const ptyManager = {
       spawn: vi.fn().mockReturnValue({ pid: 1234 }),
+      interceptExit: vi.fn(),
       write: vi.fn(),
     };
     const sessionManager = {

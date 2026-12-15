@@ -21,6 +21,9 @@ export { resolveInitialPromptConfig } from './session-reload-prompt.js';
 
 /** Nominal size for an adopted API session; it renders line output, so size is cosmetic. */
 const API_SESSION_SIZE = { cols: 120, rows: 30 };
+/** A resume that fails within this window never started a conversation
+ *  (e.g. claude's "No conversation found"); it is retried once as a fresh spawn. */
+export const RESUME_FAST_EXIT_MS = 5000;
 
 export interface SessionSpawnPreparation {
   /** Context fields needed by SessionStart, committed with the successor row. */
@@ -45,6 +48,8 @@ export interface ConfiguredSessionSpawnParams {
   /** The CLI's own thread id for `{cliThreadId}`, when the caller holds it and the
    *  session record does not (a recycle-bin restore). Defaults to the session's. */
   resumeThreadId?: string;
+  /** Fresh spawn under this existing cliSessionName (the resume fallback); updates the row in place. */
+  freshSessionName?: string;
   contextText?: string;
   /** contextText carries untrusted data: deliver every brace as text. */
   contextTextLiteral?: boolean;
@@ -100,7 +105,8 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       || params.cliType
       || 'unknown';
   const isResume = Boolean(params.resumeSessionName);
-  const cliSessionName = params.resumeSessionName || randomUUID();
+  const isFallback = !isResume && Boolean(params.freshSessionName);
+  const cliSessionName = params.resumeSessionName || params.freshSessionName || randomUUID();
   const cliThreadId = isResume
     ? params.resumeThreadId ?? params.sessionManager.getSession(sessionId)?.cliThreadId
     : undefined;
@@ -150,7 +156,8 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       processId: pty.pid,
       ...(normalizedCwd ? { workingDir: normalizedCwd } : {}),
       cliSessionName,
-      ...(cliThreadId ? { cliThreadId } : {}),
+      // A fallback starts a new conversation: the failed resume's thread id is stale.
+      ...(cliThreadId ? { cliThreadId } : isFallback ? { cliThreadId: undefined } : {}),
       lastOutputAt: now,
       ...(params.createdByPeerId ? { createdByPeerId: params.createdByPeerId } : {}),
       ...(params.createdByMobileDeviceId ? { createdByMobileDeviceId: params.createdByMobileDeviceId } : {}),
@@ -166,7 +173,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       ...(apiProcess && getApiSessionHost().parentOf(sessionId) ? { subagentOf: getApiSessionHost().parentOf(sessionId) } : {}),
     };
 
-    if (isResume && params.sessionManager.hasSession(sessionId)) {
+    if ((isResume || isFallback) && params.sessionManager.hasSession(sessionId)) {
       params.sessionManager.updateSession(sessionId, sessionInfo);
     } else {
       // addSession may throw after storing the row (for example, an event
@@ -197,8 +204,14 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   }
   const { pty, rawCommand, command, args } = launched;
 
+  let cancelPrompt: (() => void) | undefined;
+  if (isResume && !apiProcess && !comfyUiProcess && !isShellSession) {
+    armResumeFallback(params, sessionId, cliSessionName, () => cancelPrompt?.());
+  }
+
   scheduleSessionReloadPrompt({
     ...params,
+    onPromptCancel: (cancel) => { cancelPrompt = cancel; params.onPromptCancel?.(cancel); },
     sessionId,
     cliSessionName,
     isResume,
@@ -206,6 +219,34 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   });
 
   return { sessionId, cliSessionName, pty, rawCommand, command, args };
+}
+
+/**
+ * A resume that dies fast with an error is respawned once on the fresh chain
+ * under the same cliSessionName, so the row survives. Only the observed
+ * failure decides: prompt evidence cannot tell whether the CLI holds a
+ * conversation. The fresh spawn arms nothing, so there is exactly one retry.
+ */
+function armResumeFallback(
+  params: ConfiguredSessionSpawnParams,
+  sessionId: string,
+  cliSessionName: string,
+  cancelPendingPrompt: () => void,
+): void {
+  const startedAt = Date.now();
+  params.ptyManager.interceptExit(sessionId, (exitCode) => {
+    if (exitCode === 0 || Date.now() - startedAt > RESUME_FAST_EXIT_MS) return false;
+    logger.warn(`[ConfiguredSessionSpawn] Resume of ${sessionId} exited ${exitCode} after ${Date.now() - startedAt}ms — respawning fresh as ${cliSessionName}`);
+    cancelPendingPrompt();
+    spawnConfiguredSession({
+      ...params,
+      sessionId,
+      resumeSessionName: undefined,
+      resumeThreadId: undefined,
+      freshSessionName: cliSessionName,
+    });
+    return true;
+  });
 }
 
 function rollbackSessionPreparation(preparation: SessionSpawnPreparation | undefined, sessionId: string): void {
