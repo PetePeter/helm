@@ -3,7 +3,7 @@
  *
  * `sessionsState.groups` / `.navList` used to be plain fields rebuilt by hand
  * from three separate call sites. Any session mutation that did not go through
- * a full refresh (a lock toggle, a snap-out, an MCP/peer spawn) left the cards
+ * a full refresh (a lock toggle, a grid move, an MCP/peer spawn) left the cards
  * rendering a stale copy of the session — the lock button could set `locked`
  * but never clear it, because it read the pre-toggle value forever.
  *
