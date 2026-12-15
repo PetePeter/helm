@@ -73,7 +73,7 @@ export interface FactoryMerge {
   push: FactoryPushState;
   at: number;
   planId?: string;
-  /** Why the push failed (push === 'failed'). */
+  /** Why the push failed (failed), or why it was skipped (local). */
   error?: string;
 }
 
