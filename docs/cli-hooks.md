@@ -894,16 +894,18 @@ surgery automatically. IPC: `hooks:getStatus` / `hooks:install` /
 `hooksInstall` / `hooksUninstall`) — the snippet rides `hooks:getStatus`,
 no channel of its own.
 
-The **Tool mapping** section is where the user's own CLI types meet the
-providers: each configured tool carries a dropdown (Not mapped / Claude /
-Codex / Copilot). `CliTypeStore.load()` auto-migrates a provider onto every
+Provider mapping is where the user's own CLI types meet the providers. It
+lives per tool on **Settings → Tools → Basics** (Provider: Not mapped /
+Claude / Codex / Copilot), written at once on its own channel rather than the
+editor's autosave; the same tool's **Hooks & safety** tab shows that
+provider's deny rules read only. `CliTypeStore.load()` auto-migrates a provider onto every
 type once, inferred from its hooks block or name/commands — an explicit
 dropdown answer (including "Not mapped", persisted as `provider: null`) is
 never re-inferred. That top-level `provider` field is what
 `hook-capability.ts` resolves (legacy hooks blocks are the fallback); the
 shipped `cli-types.yaml` entries carry it up front so first load stays
 byte-pristine. IPC: `tools:setCliTypeProvider`.
-Below it: the **Reminder delivery** section (G9, above). **Hook injections**
+CLI integrations then has the **Reminder delivery** section (G9, above). **Hook injections**
 provides a master/detail editor for every hook-provided text, with autosave and
 reset to shipped defaults.
 

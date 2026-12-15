@@ -19,13 +19,12 @@
  * CODEX_HOME and reads hooks from THAT folder, so the "Login folders" section
  * lists each such folder (with the CLI types sharing it) and installs there.
  *
- * The Tool mapping section is where the user's own CLI types are mapped onto
- * a provider (auto-migrated on load, correctable here) — that mapping is what
- * hook capability resolves against.
+ * Which provider each tool speaks (what hook capability resolves against) is
+ * set per tool on Settings → Tools.
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import AppButton from '../../common/AppButton.vue';
-import { configClient, toolsClient } from '../../../ipc/clients.js';
+import { configClient } from '../../../ipc/clients.js';
 import { useActiveProfileRole } from '../../../composables/useActiveProfileRole.js';
 import { useHookLoginFolders } from '../../../composables/useHookLoginFolders.js';
 import AdminOnlyHint from '../primitives/AdminOnlyHint.vue';
@@ -85,15 +84,6 @@ const sandboxNote = ref('');
 /** Hook files may be written only by an admin, and never from a sandbox (it refuses anyway). */
 const hooksLocked = computed(() => !isAdmin.value || sandboxNote.value !== '');
 
-/** Tool mapping: which CLI family each configured tool speaks (drives capability). */
-interface ToolMappingEntry {
-  key: string;
-  label: string;
-  provider: string;
-}
-const toolMapping = ref<ToolMappingEntry[]>([]);
-const mappingBusy = ref(false);
-
 const STATUS_TEXT: Record<HookStatus, string> = {
   installed: 'Installed',
   outdated: 'Update available',
@@ -135,32 +125,6 @@ async function remove(item: HookIntegrationItem): Promise<void> {
     busyId.value = null;
   }
   await loadStatus();
-}
-
-async function loadToolMapping(): Promise<void> {
-  const result = await toolsClient.toolsGetAll();
-  toolMapping.value = Object.entries(result?.cliTypes ?? {}).map(([key, entry]) => ({
-    key,
-    label: (entry as { displayName?: string; name?: string }).displayName
-      ?? (entry as { displayName?: string; name?: string }).name
-      ?? key,
-    provider: (entry as { provider?: string }).provider ?? '',
-  }));
-}
-
-async function setToolProvider(entry: ToolMappingEntry, provider: string): Promise<void> {
-  mappingBusy.value = true;
-  try {
-    const result = await toolsClient.toolsSetCliTypeProvider(entry.key, provider === '' ? null : (provider as 'claude' | 'codex' | 'copilot'));
-    if (result.success) {
-      entry.provider = provider;
-      errorText.value = '';
-    } else {
-      errorText.value = result.error ?? 'Could not save the mapping';
-    }
-  } finally {
-    mappingBusy.value = false;
-  }
 }
 
 /** Same hand-off as the MCP setup snippets: clipboard, nothing else. */
@@ -319,7 +283,6 @@ onMounted(() => {
   void loginFolders.refresh();
   void loadReminderModes();
   void loadHookInjections();
-  void loadToolMapping();
 });
 
 onUnmounted(() => {
@@ -459,40 +422,6 @@ onUnmounted(() => {
             Remove
           </AppButton>
           <AdminOnlyHint :show="!isAdmin" />
-        </div>
-      </div>
-    </div>
-
-    <div class="tg-section">
-      <SectionHeader title="Tool mapping" />
-      <p class="settings-form__hint">
-        Which CLI family each of your tools actually speaks. Auto-filled from
-        names and commands where the answer is obvious — correct it here when
-        it guessed wrong. A tool mapped to Claude or Codex can take injected
-        reminders once that provider's hooks are installed; Copilot and
-        unmapped tools always get prepended text.
-      </p>
-      <div
-        v-for="entry in toolMapping"
-        :key="entry.key"
-        class="settings-list-item"
-      >
-        <div class="settings-list-item__info">
-          <span class="settings-list-item__name">{{ entry.label }}</span>
-        </div>
-        <div class="tg-btn-row">
-          <select
-            class="focusable"
-            :value="entry.provider"
-            :disabled="mappingBusy"
-            :aria-label="`Provider for ${entry.label}`"
-            @change="setToolProvider(entry, ($event.target as HTMLSelectElement).value)"
-          >
-            <option value="">Not mapped</option>
-            <option value="claude">Claude</option>
-            <option value="codex">Codex</option>
-            <option value="copilot">Copilot</option>
-          </select>
         </div>
       </div>
     </div>

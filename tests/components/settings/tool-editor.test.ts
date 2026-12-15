@@ -11,6 +11,7 @@ import ToolEditor, { type ToolEditorValues } from '../../../renderer/components/
 import { settingsSaveState } from '../../../renderer/composables/useAutosave.js';
 import { toolsClient } from '../../../renderer/ipc/clients.js';
 import { cloneDefaultComfyUiConfig } from '../../../src/session/comfyui/comfyui-config.js';
+import { resetToolEditorViewState, toolEditorViewState } from '../../../renderer/components/settings/tools/tool-editor-view-state.js';
 
 vi.mock('../../../renderer/ipc/clients.js', () => ({
   toolsClient: { toolsApiToolCatalog: vi.fn(async () => []) },
@@ -52,10 +53,13 @@ function factory(props: Record<string, unknown> = {}) {
 /** Let the autosave debounce elapse and the save settle. */
 const settle = () => vi.advanceTimersByTimeAsync(600);
 const lastSaved = () => saves[saves.length - 1]?.values;
+const openTab = (w: VueWrapper, label: string) => w.findAll('.pill-tabs__tab').find((p) => p.text() === label)!.trigger('click');
+const activeTab = (w: VueWrapper) => w.find('.pill-tabs__tab--active').text();
 const checkboxRow = (w: VueWrapper, text: string) => w.findAll('.toggle-row').find((r) => r.text().includes(text))!.find('input');
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetToolEditorViewState();
   saves = [];
   vi.mocked(toolsClient.toolsApiToolCatalog).mockResolvedValue([]);
   settingsSaveState.status = 'idle';
@@ -88,7 +92,6 @@ describe('ToolEditor', () => {
     await settle();
     expect(saves).toEqual([]);
 
-    await w.findAll('.pill-tabs__tab').find((pill) => pill.text() === 'API')!.trigger('click');
     await w.find('#te-api-model').setValue('edited-model');
     await settle();
 
@@ -98,6 +101,7 @@ describe('ToolEditor', () => {
 
   it('autosaves one debounced write per burst of typing, to the open tool', async () => {
     const w = factory();
+    await openTab(w, 'Launch & resume');
     const spawn = w.find('#te-spawn');
     await spawn.setValue('c');
     await spawn.setValue('cl');
@@ -111,11 +115,13 @@ describe('ToolEditor', () => {
 
   it('a pending edit is written to the tool it was made on when the selection changes', async () => {
     const w = factory();
+    await openTab(w, 'Launch & resume');
     await w.find('#te-spawn').setValue('first');
     await w.setProps({ toolKey: 'tool-2', initialData: { ...DEFAULT_DATA, name: 'Other' } });
     await settle();
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({ key: 'tool-1', values: { spawnCommand: 'first' } });
+    await openTab(w, 'Basics');
     expect((w.find('#te-name').element as HTMLInputElement).value).toBe('Other');
   });
 
@@ -127,6 +133,7 @@ describe('ToolEditor', () => {
       return Promise.resolve(true);
     });
     const w = factory({ save });
+    await openTab(w, 'Launch & resume');
 
     await w.find('#te-spawn').setValue('first');
     await vi.advanceTimersByTimeAsync(500);
@@ -141,6 +148,7 @@ describe('ToolEditor', () => {
 
     expect(saves).toHaveLength(2);
     expect(saves[1]).toMatchObject({ key: 'tool-1', values: { spawnCommand: 'last' } });
+    await openTab(w, 'Basics');
     expect((w.find('#te-name').element as HTMLInputElement).value).toBe('Other');
   });
 
@@ -148,7 +156,8 @@ describe('ToolEditor', () => {
     const w = factory({
       initialData: { ...DEFAULT_DATA, env: [{ name: 'COPILOT_MODEL', value: 'qwen' }], initialPrompt: [{ label: 'greet', sequence: 'hello' }] },
     });
-    await checkboxRow(w, 'temp file').setValue(true);
+    await openTab(w, 'Input');
+    await checkboxRow(w, 'file path').setValue(true);
     await w.findAll('button').find((b) => b.text() === '+ Helm session init')!.trigger('click');
     await settle();
     expect(lastSaved()).toMatchObject({
@@ -163,16 +172,17 @@ describe('ToolEditor', () => {
 
   it('omits Mess reminders while on (the default) and saves false when turned off', async () => {
     const w = factory();
-    await w.find('#te-spawn').setValue('x');
+    await w.find('#te-name').setValue('x');
     await settle();
     expect(lastSaved()).not.toHaveProperty('messReminders');
-    await checkboxRow(w, 'Mess reminders').setValue(false);
+    await checkboxRow(w, 'Mess posts').setValue(false);
     await settle();
     expect(lastSaved()?.messReminders).toBe(false);
   });
 
   it('manual context warnings: red <= amber is refused with an inline error, then saved once fixed', async () => {
     const w = factory();
+    await openTab(w, 'Context & cache');
     expect(w.find('#te-context-amber').exists()).toBe(false);
     await checkboxRow(w, 'Manual context warnings').setValue(true);
     await w.find('#te-context-amber').setValue(120_000);
@@ -203,81 +213,164 @@ describe('ToolEditor', () => {
     expect(lastSaved()?.name).toBe('Codex Next');
   });
 
-  it('section pills follow the type: Launch for CLI, API/ComfyUI for theirs', async () => {
-    const w = factory();
-    const pills = () => w.findAll('.pill-tabs__tab').map((p) => p.text());
-    expect(pills()).toContain('Launch');
-    await w.find('#te-kind').setValue('api');
-    expect(pills()).toContain('API');
-    expect(pills()).not.toContain('Launch');
+  it('tabs follow the kind, and there is no control to change it', () => {
+    const tabs = (w: VueWrapper) => w.findAll('.pill-tabs__tab').map((p) => p.text());
+    const cli = factory();
+    expect(tabs(cli)).toEqual(['Basics', 'Launch & resume', 'Input', 'Hooks & safety', 'Context & cache', 'Advanced']);
+    expect((cli.find('#te-kind').element as HTMLInputElement).disabled).toBe(true);
+    expect(cli.find('select#te-kind').exists()).toBe(false);
+    cli.unmount();
+    const api = factory({ initialData: { ...DEFAULT_DATA, api: { baseUrl: 'u', model: 'm', allowedTools: [] } } });
+    expect(tabs(api)).toEqual(['Basics', 'Tools', 'Input', 'Context & cache', 'Advanced']);
+    api.unmount();
+    const comfy = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()) } });
+    expect(tabs(comfy)).toEqual(['Basics', 'Workflows', 'Advanced']);
   });
 
-  it('switching to a section that the new type lacks falls back to General', async () => {
+  it('the rename command lives on Advanced, not with the launch commands', async () => {
     const w = factory();
-    await w.findAll('.pill-tabs__tab').find((p) => p.text() === 'Launch')!.trigger('click');
-    expect(w.find('#te-spawn').isVisible()).toBe(true);
-    await w.find('#te-kind').setValue('api');
-    expect(w.find('.pill-tabs__tab--active').text()).toBe('General');
+    await openTab(w, 'Launch & resume');
+    expect(w.find('#te-rename').exists()).toBe(false);
+    await openTab(w, 'Advanced');
+    await w.find('#te-rename').setValue('/rename {cliSessionName}');
+    await settle();
+    expect(lastSaved()?.renameCommand).toBe('/rename {cliSessionName}');
   });
 
-  it('keeps a shared section selected when switching tools', async () => {
+  it('switching tools keeps the tab and the open sections', async () => {
     const w = factory();
-    await w.findAll('.pill-tabs__tab').find((p) => p.text() === 'Behaviour')!.trigger('click');
+    await openTab(w, 'Hooks & safety');
+    const stop = () => w.findAll('.te-disclosure').find((b) => b.text().includes('Stop'))!;
+    await stop().trigger('click');
+    expect(stop().attributes('aria-expanded')).toBe('true');
 
-    await w.setProps({
-      toolKey: 'tool-2',
-      initialData: {
-        ...DEFAULT_DATA,
-        api: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'model', allowedTools: [] },
-      },
-    });
+    await w.setProps({ toolKey: 'tool-2', initialData: { ...DEFAULT_DATA, name: 'Other' } });
     await settle();
 
-    expect(w.find('.pill-tabs__tab--active').text()).toBe('Behaviour');
+    expect(activeTab(w)).toBe('Hooks & safety');
+    expect(stop().attributes('aria-expanded')).toBe('true');
   });
 
-  it('falls back to General when the switched tool lacks the selected section', async () => {
+  it('a tool without the remembered tab shows Basics, and the next tool that has it returns there', async () => {
     const w = factory();
-    await w.findAll('.pill-tabs__tab').find((p) => p.text() === 'Launch')!.trigger('click');
+    await openTab(w, 'Hooks & safety');
+    await w.setProps({ toolKey: 'api', initialData: { ...DEFAULT_DATA, api: { baseUrl: 'u', model: 'm', allowedTools: [] } } });
+    await settle();
+    expect(activeTab(w)).toBe('Basics');
+    await w.setProps({ toolKey: 'cli', initialData: { ...DEFAULT_DATA } });
+    await settle();
+    expect(activeTab(w)).toBe('Hooks & safety');
+  });
 
-    await w.setProps({
-      toolKey: 'tool-2',
+  it('remembers scroll per tab and restores it after a tool switch and a remount', async () => {
+    const w = factory();
+    await openTab(w, 'Hooks & safety');
+    const body = () => w.find('.tool-editor__body').element as HTMLElement;
+    body().scrollTop = 250;
+    await w.find('.tool-editor__body').trigger('scroll');
+    await openTab(w, 'Basics');
+    expect(body().scrollTop).toBe(0);
+    await openTab(w, 'Hooks & safety');
+    expect(body().scrollTop).toBe(250);
+
+    body().scrollTop = 0;
+    await w.setProps({ toolKey: 'tool-2', initialData: { ...DEFAULT_DATA, name: 'Other' } });
+    await settle();
+    expect(body().scrollTop).toBe(250);
+
+    w.unmount();
+    const again = factory();
+    await settle();
+    expect(activeTab(again)).toBe('Hooks & safety');
+    expect((again.find('.tool-editor__body').element as HTMLElement).scrollTop).toBe(250);
+    expect(toolEditorViewState.scroll.hooks).toBe(250);
+  });
+
+  it('a group switch turns every injection in it off, and back on', async () => {
+    const w = factory();
+    await openTab(w, 'Hooks & safety');
+    await w.find('input[aria-label="Stop injections"]').setValue(false);
+    await settle();
+    expect(lastSaved()?.disabledHookInjections?.length).toBeGreaterThan(0);
+    await w.find('input[aria-label="Stop injections"]').setValue(true);
+    await settle();
+    expect(lastSaved()?.disabledHookInjections).toEqual([]);
+  });
+
+  it('provider is written at once on its own channel, and reverts with an error when refused', async () => {
+    const calls: Array<[string, string | null]> = [];
+    let ok = true;
+    const w = factory({
+      initialData: { ...DEFAULT_DATA, provider: 'claude' },
+      setProvider: async (key: string, provider: string | null) => { calls.push([key, provider]); return ok; },
+    });
+    const select = () => w.find('#te-provider').element as HTMLSelectElement;
+    expect(select().value).toBe('claude');
+    await w.find('#te-provider').setValue('codex');
+    await settle();
+    expect(calls).toEqual([['tool-1', 'codex']]);
+    expect(saves).toEqual([]);
+
+    ok = false;
+    await w.find('#te-provider').setValue('');
+    await settle();
+    expect(calls[1]).toEqual(['tool-1', null]);
+    expect(select().value).toBe('codex');
+    expect(w.find('[role="alert"]').text()).toContain('Could not save the provider');
+  });
+
+  it('shows the deny rules of the mapped provider read only, following a provider change', async () => {
+    const w = factory({
       initialData: {
         ...DEFAULT_DATA,
-        api: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'model', allowedTools: [] },
+        provider: 'claude',
+        denyRulesByProvider: {
+          claude: [{ tools: ['AskUserQuestion'], onlyWhenAway: true, reason: 'Use chat_send.' }],
+          codex: [{ tools: ['shell'], commandPattern: 'git clean', reason: 'Ask the user.' }],
+        },
       },
+      setProvider: async () => true,
     });
+    await openTab(w, 'Hooks & safety');
+    const deny = () => w.find('.te-deny');
+    expect(deny().text()).toContain('AskUserQuestion');
+    expect(deny().text()).toContain('only while you are away');
+    expect(deny().text()).toContain('Use chat_send.');
+    expect(deny().find('input, select, textarea').exists()).toBe(false);
+
+    await openTab(w, 'Basics');
+    await w.find('#te-provider').setValue('codex');
     await settle();
-
-    expect(w.find('.pill-tabs__tab--active').text()).toBe('General');
+    await openTab(w, 'Hooks & safety');
+    expect(deny().text()).toContain('command matches git clean');
+    expect(deny().text()).not.toContain('AskUserQuestion');
   });
 
-  it('a new ComfyUI type defaults to no prompt cache; a CLI type does not inherit that', async () => {
-    const w = factory();
-    const kind = w.find('#te-kind');
-    await kind.setValue('comfyui');
-    expect((checkboxRow(w, 'No prompt cache').element as HTMLInputElement).checked).toBe(true);
-    await kind.setValue('cli');
-    expect((checkboxRow(w, 'No prompt cache').element as HTMLInputElement).checked).toBe(false);
+  it('a ComfyUI tool defaults to no prompt cache; a CLI tool does not', async () => {
+    const comfy = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()) } });
+    await comfy.find('#te-name').setValue('x');
+    await settle();
+    expect(lastSaved()?.noPromptCache).toBe(true);
+    comfy.unmount();
+    const cli = factory();
+    await cli.find('#te-name').setValue('y');
+    await settle();
+    expect(lastSaved()?.noPromptCache).toBe(false);
   });
 
-  it('keeps an existing CLI no-cache choice after a round trip through ComfyUI', async () => {
-    const w = factory({ initialData: { ...DEFAULT_DATA, noPromptCache: true } });
-    await w.find('#te-kind').setValue('comfyui');
-    await w.find('#te-kind').setValue('cli');
-    expect((checkboxRow(w, 'No prompt cache').element as HTMLInputElement).checked).toBe(true);
-  });
-
-  it('preserves an explicit no-cache opt-out on an existing ComfyUI type', () => {
+  it('preserves an explicit no-cache opt-out on an existing ComfyUI type', async () => {
     const w = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()), noPromptCache: false } });
-    expect((checkboxRow(w, 'No prompt cache').element as HTMLInputElement).checked).toBe(false);
+    await w.find('#te-name').setValue('x');
+    await settle();
+    expect(lastSaved()?.noPromptCache).toBe(false);
   });
 
   it('shows Helm-managed env vars read-only and never saves them', async () => {
     const w = factory();
+    await openTab(w, 'Launch & resume');
     const managed = w.findAll('.te-env-item--readonly input').map((i) => (i.element as HTMLInputElement).value);
     expect(managed).toEqual(expect.arrayContaining(['HELM_MCP_TOKEN', 'HELM_SESSION_ID', 'HELM_SESSION_NAME']));
-    await w.findAll('button').find((b) => b.text() === '+ Add Variable')!.trigger('click');
+    await w.findAll('button').find((b) => b.text() === '+ Add variable')!.trigger('click');
     await w.find('#te-env-name-0').setValue('A');
     await settle();
     expect(lastSaved()?.env).toEqual([{ name: 'A', value: '' }]);
@@ -285,13 +378,15 @@ describe('ToolEditor', () => {
 
   it('removing a prompt item saves the shorter list', async () => {
     const w = factory({ initialData: { ...DEFAULT_DATA, initialPrompt: [{ label: 'a', sequence: 's1' }, { label: 'b', sequence: 's2' }] } });
+    await openTab(w, 'Input');
     await w.find('.te-prompt-item button[title="Remove"]').trigger('click');
     await settle();
     expect(lastSaved()?._promptItems).toEqual([{ label: 'b', sequence: 's2' }]);
   });
 
-  it('shows the id as diagnostic detail only', () => {
+  it('shows the id as diagnostic detail only', async () => {
     const w = factory({ toolKey: '11111111-2222-4333-8444-555566667777' });
+    await openTab(w, 'Advanced');
     expect(w.find('.te-identity').text()).toContain('11111111-2222-4333-8444-555566667777');
   });
 });

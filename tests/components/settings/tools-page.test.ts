@@ -3,9 +3,10 @@
  *
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ToolsPage from '../../../renderer/components/settings/tools/ToolsPage.vue';
+import { resetToolEditorViewState } from '../../../renderer/components/settings/tools/tool-editor-view-state.js';
 
 vi.mock('../../../renderer/ipc/clients.js', () => ({
   toolsClient: { toolsApiToolCatalog: async () => [] },
@@ -26,7 +27,8 @@ function mountPage(overrides: Record<string, unknown> = {}) {
     validateName: () => null,
     load: async (key: string) => { calls.push(`load:${key}`); return data(tools.find((t) => t.key === key)?.name ?? key); },
     save: async () => true,
-    add: async () => 'new',
+    add: async (kind: string) => { calls.push(`add:${kind}`); return 'new'; },
+    setProvider: async () => true,
     clone: async () => 'copy',
     remove: async (key: string) => { calls.push(`remove:${key}`); },
     move: async () => {},
@@ -36,6 +38,8 @@ function mountPage(overrides: Record<string, unknown> = {}) {
 }
 
 describe('ToolsPage', () => {
+  beforeEach(resetToolEditorViewState);
+
   it('opens the first tool in the editor', async () => {
     const { w, calls } = mountPage();
     await flushPromises();
@@ -55,12 +59,12 @@ describe('ToolsPage', () => {
   it('keeps the open section tab when switching tools', async () => {
     const { w } = mountPage();
     await flushPromises();
-    await w.findAll('button').find((b) => b.text() === 'Behaviour')!.trigger('click');
+    await w.findAll('button').find((b) => b.text() === 'Input')!.trigger('click');
     await w.findAll('.master-detail__row')[1].trigger('click');
     await flushPromises();
-    expect((w.find('#te-name').element as HTMLInputElement).value).toBe('Codex');
-    const visible = w.findAll('fieldset.te-section').filter((f) => f.isVisible()).map((f) => f.find('legend').text());
-    expect(visible).toEqual(['Behavior']);
+    expect(w.find('.tools-page__title').text()).toBe('Codex');
+    expect(w.find('.pill-tabs__tab--active').text()).toBe('Input');
+    expect(w.find('#te-submit-suffix').exists()).toBe(true);
   });
 
   it('keeps the prior editor during a delayed selection and flushes edits to its tool', async () => {
@@ -100,11 +104,16 @@ describe('ToolsPage', () => {
     expect(w.get('[role="alert"]').text()).toBe("Unable to load this tool's settings.");
   });
 
-  it('Add selects the newly created type once it is in the list', async () => {
-    const { w } = mountPage();
+  it('Add asks for the kind, creates it, and selects it once it is in the list', async () => {
+    const { w, calls } = mountPage();
     await flushPromises();
     await w.find('.master-detail__list-head button').trigger('click');
+    const items = w.findAll('.tools-page__add-item');
+    expect(items.map((i) => i.text())).toEqual(['CLI tool', 'API tool (Helm runs the model)', 'ComfyUI (image and video)']);
+    await items[1].trigger('click');
     await flushPromises();
+    expect(calls).toContain('add:api');
+    expect(w.find('.tools-page__add-menu').exists()).toBe(false);
     await w.setProps({ tools: [tool('a', 'Claude'), tool('b', 'Codex'), tool('new', 'New CLI type')] });
     await flushPromises();
     expect(w.find('.master-detail__row--active').text()).toContain('New CLI type');

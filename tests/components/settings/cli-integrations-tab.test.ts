@@ -20,7 +20,6 @@ const setCalls: Array<Record<string, string>> = [];
 const injectionSetCalls: Array<Record<string, string>> = [];
 const resetInjectionCalls: number[] = [];
 let modes: Record<string, string> = {};
-const providerCalls: Array<{ key: string; provider: string }> = [];
 const role = vi.hoisted(() => ({ isAdmin: true }));
 const loginFolders = vi.hoisted(() => ({ folders: [] as unknown[] }));
 const hookStatus = vi.hoisted(() => ({ sandboxNote: '' }));
@@ -60,19 +59,6 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
       setCalls.push(updates);
       modes = { ...modes, ...updates };
       return { success: true, modes };
-    }),
-  },
-  toolsClient: {
-    toolsGetAll: vi.fn(async () => ({
-      cliTypes: {
-        'uuid-a': { name: 'My Claude Tool', displayName: 'My Claude Tool', provider: 'claude' },
-        'uuid-b': { name: 'Codex', displayName: 'Codex' },
-        'uuid-c': { name: 'cmd', displayName: 'cmd' },
-      },
-    })),
-    toolsSetCliTypeProvider: vi.fn(async (key: string, provider: string) => {
-      providerCalls.push({ key, provider });
-      return { success: true };
     }),
   },
 }));
@@ -223,30 +209,10 @@ describe('CliIntegrationsTab — copy-ready hook registration code', () => {
 });
 
 describe('CliIntegrationsTab — tool provider mapping', () => {
-  beforeEach(() => {
-    providerCalls.length = 0;
-  });
-
-  /** One row per configured CLI type, each carrying its provider dropdown. */
-  function mappingRows(wrapper: Awaited<ReturnType<typeof factory>>) {
-    return section(wrapper, 'Tool mapping').findAll('.settings-list-item');
-  }
-
-  it('lists every configured CLI type with its current provider', async () => {
+  it('is no longer shown here: it lives on the Tools page', async () => {
     const wrapper = await factory();
-    const rows = mappingRows(wrapper);
-    expect(rows).toHaveLength(3);
-    expect(rows[0].text()).toContain('My Claude Tool');
-    expect((rows[0].find('select').element as HTMLSelectElement).value).toBe('claude');
-    // Auto-migration fills what it can; a shell stays unset.
-    expect((rows[2].find('select').element as HTMLSelectElement).value).toBe('');
-  });
-
-  it('persists a provider choice through the tools channel', async () => {
-    const wrapper = await factory();
-    await mappingRows(wrapper)[1].find('select').setValue('copilot');
-    await flushPromises();
-    expect(providerCalls).toEqual([{ key: 'uuid-b', provider: 'copilot' }]);
+    expect(wrapper.text()).not.toContain('Tool mapping');
+    expect(wrapper.find('select[aria-label^="Provider for"]').exists()).toBe(false);
   });
 });
 
