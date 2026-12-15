@@ -165,6 +165,22 @@ describe('persistence', () => {
     expect(loadFactories(file).find(f => f.id === factory.id)?.asks?.[0].question).toBe('Q?');
   });
 
+  it('drops a malformed ask entry but keeps the factory and the good entries', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'helm-factory-badask-')), 'factories.yaml');
+    writeFileSync(file, [
+      'factories:',
+      '  - id: f1', '    projectId: p', '    name: Old', '    targetBranch: main', '    maxWorkers: 2', '    pushToRemote: false',
+      '    settledAsks:',
+      '      - { sessionId: s1, roleId: factory-manager, question: Good?, at: 1, settledAt: 2, answer: yes }',
+      '      - { sessionId: s2, question: no role or settledAt }',
+    ].join('\n'));
+    const [loaded] = loadFactories(file);
+    expect(loaded?.id).toBe('f1');
+    expect(loaded.settledAsks).toEqual([{ sessionId: 's1', roleId: 'factory-manager', question: 'Good?', at: 1, settledAt: 2, answer: 'yes' }]);
+    expect(loaded).not.toHaveProperty('asks');
+    rmSync(dirname(file), { recursive: true, force: true });
+  });
+
   it('migrates the legacy single pending question into the asks list', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'helm-factory-legacy-')), 'factories.yaml');
     writeFileSync(file, [
