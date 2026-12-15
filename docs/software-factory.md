@@ -120,8 +120,10 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     `Set-Item "$('Env:')X" 1`): the lexer marks a command whose argument holds `(`, `$(` or `${`, and
     the path/name cmdlets and directory changers refuse it (a plain `git commit -m "$(cat msg)"` is
     not one of them), as they refuse a VARIABLE in the path or name position (`Set-Item $_ 1` fed by
-    `'Env:X' | ForEach-Object { ... }`). A script block does not hide what is inside it: a command's
-    words are cut at every `{` and `}` and each piece is checked as a command of its own
+    `'Env:X' | ForEach-Object { ... }`). A script block does not hide what is inside it: the lexer gives
+    every script-block brace a word of its own, glued or not (`{git push}` is `{`, `git`, `push`, `}`;
+    `${var}`, `@{...}`, `{a,b}`, `x.{js,ts}` and `--opt={x}` stay inside their word), a command's
+    words are cut at those braces and each piece is checked as a command of its own, git rules included
     (`1 | ForEach-Object { Start-Process claude }`, `Measure-Command { gh pr create }`), except that
     a piece starting with `$_` / `$PSItem` is the pipeline item (`ForEach-Object { $_.Name }`).
     **Known over-blocks** of the computed-argument rule, accepted because the reader cannot tell the

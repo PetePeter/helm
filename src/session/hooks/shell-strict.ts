@@ -246,9 +246,9 @@ const DIRECTORY_CHANGERS = new Set(['cd', 'chdir', 'pushd', 'popd', 'set-locatio
 /**
  * A script block hides the commands inside it from the program-position checks: in
  * `1 | ForEach-Object { Start-Process claude }` the words are one command whose program is
- * ForEach-Object. So a command's words are cut at every `{` and `}` (a standalone brace, or one stuck
- * to a word that has no partner in it: `{Start-Process`, `claude}`; `{a,b}` and `${HOME}` keep both and
- * stay one word) and each piece is checked as a command of its own.
+ * ForEach-Object. The lexer gives every script-block brace a word of its own (glued or not: `{git push}`
+ * is `{`, `git`, `push`, `}`; `${var}`, `@{...}` and `{a,b}` stay inside their word), so a command's
+ * words are cut at those and each piece is checked as a command of its own.
  */
 export function scriptBlockSegments(words: readonly string[]): string[][] {
   const segments: string[][] = [];
@@ -256,12 +256,7 @@ export function scriptBlockSegments(words: readonly string[]): string[][] {
   const flush = () => { if (current.length > 0) segments.push(current); current = []; };
   for (const word of words) {
     if (word === '{' || word === '}') { flush(); continue; }
-    let text = word;
-    if (/^\{[^{}]+$/.test(text)) { flush(); text = text.slice(1); }
-    const closes = /^[^{}]+\}$/.test(text);
-    if (closes) text = text.slice(0, -1);
-    current.push(text);
-    if (closes) flush();
+    current.push(word);
   }
   flush();
   return segments;

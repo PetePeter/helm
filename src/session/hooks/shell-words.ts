@@ -37,6 +37,25 @@ function nextNonBlank(source: string, from: number): string {
   return source[i] ?? '';
 }
 
+/**
+ * Whether the `{` at `at` opens a brace EXPANSION (`{a,b}`, `{1..3}`, `x.{js,ts}`): a close brace before any
+ * blank, with a comma or `..` inside. Anything else at the start of a word is a script block or a group.
+ */
+function opensBraceExpansion(source: string, at: number): boolean {
+  let depth = 0;
+  let separated = false;
+  for (let i = at; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') return false;
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return separated;
+    } else if (depth === 1 && (ch === ',' || (ch === '.' && source[i + 1] === '.'))) separated = true;
+  }
+  return false;
+}
+
 /** A call operator (`&`) or dot-source (`.`) followed by an expression, a variable or a script block names the command by computing it. */
 const DYNAMIC_COMMAND_START = '($ {`';
 
@@ -54,11 +73,13 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
   let heredocSeen = false;
   let piped = false;
   let computedSeen = false;
+  let braceDepth = 0;
 
   const endWord = () => {
     if (inWord) words.push(word);
     word = '';
     inWord = false;
+    braceDepth = 0;
   };
   const endCommand = () => {
     endWord();
@@ -160,6 +181,22 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
         commands.push({ words: [OPAQUE], heredoc: false, pipedFrom: piped });
       }
       endWord();
+      i++;
+      continue;
+    }
+    if (ch === '{') {
+      // Mid-word (`${var}`, `@{...}`, `x.{js,ts}`, `--opt={x}`) or a brace expansion at a word start: part of the word.
+      if (inWord || opensBraceExpansion(source, i)) { braceDepth++; word += ch; inWord = true; i++; continue; }
+      // Otherwise a script block or a group opens here, glued or not: `{` is a word of its own, so `{git push}` is `{`, `git`, `push`, `}`.
+      endWord();
+      words.push('{');
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth > 0) { braceDepth--; word += ch; inWord = true; i++; continue; }
+      endWord();
+      words.push('}');
       i++;
       continue;
     }

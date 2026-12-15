@@ -1009,3 +1009,30 @@ describe('round 4: a script block does not hide the commands inside it', () => {
     expect(reason).toMatch(/write the path .* out|literally/i);
   });
 });
+
+describe('round 5: a brace glued to a word does not hide the word from any rule', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('reads git inside a glued script block exactly as it reads it with spaces', () => {
+    denied([
+      '1 | ForEach-Object {git push}', 'Measure-Command {git push}', 'try {git push} catch {}', '{git push}', '1 | foreach {git push origin HEAD}', '{git branch -D x}', '{git worktree add ../x}',
+      '{git -c core.hooksPath=x status}', '{git checkout -b x}', '{git config x y}', '{git rebase -x calc HEAD~1}', '{git clean -fdx}', '{git.exe push}', '1 | ForEach-Object {git branch -D x}',
+      'try {git push;} catch {git push}', '1 | % {git config alias.p push}', 'Measure-Command {git update-ref -d refs/heads/x}',
+    ], ['worker', 'reviewer', 'factory-manager']);
+    denied(['Measure-Command {gh pr create}', '1 | ForEach-Object {Start-Process claude}', '{claude -p x}', 'try {npm publish} catch {}', '{iex "x"}']);
+  });
+
+  it('keeps the commands that were fine with spaces fine when the braces are glued', () => {
+    allowed(['Measure-Command {git status}', 'ForEach-Object {$_.Name}', '1 | ForEach-Object {git log --oneline}', 'try {git status} catch {}', '{git diff}', 'Get-ChildItem | ForEach-Object {Remove-Item $_}', '{git.exe status}'], ['worker', 'reviewer']);
+  });
+
+  it('leaves what is not a script block alone: ${var}, @{...}, brace expansion, --opt={x}', () => {
+    allowed(['echo ${HOME}', 'cp x.{js,ts} dir/', 'git log --format={x}', 'ls {a,b}', 'echo {1..3}', 'echo @{a=1}', 'echo $HOME/{src,docs}', 'git log --format="{%h}"', 'echo x{y}z', 'npm test -- --reporter={json}'], ['worker']);
+  });
+});
