@@ -4,8 +4,8 @@
  * Ctrl jumps to the Nth visible session; Alt fires the Nth chip-bar action.
  * Digits 1–9 map to slots 1–9 and 0 maps to slot 0 (the tenth position).
  *
- * Main-window handlers only. A grid window has its own meaning for Ctrl+1..9
- * (toggle the chip bar), handled in `grid/grid-keyboard.ts`.
+ * Main-window handlers only. The grid window binds neither: Ctrl+digit goes
+ * to its terminal like any other chord, and the HUD's digits toggle its chips.
  */
 
 import { digitSlot } from '../key-combo.js';

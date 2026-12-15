@@ -45,7 +45,7 @@ flowchart LR
 | **Closing the grid window** | Every session in it returns to main. |
 | **A session closes** | Its tile and chip leave at once; the last one closes the window. |
 
-Ctrl+Tab, Ctrl+1..9, the D-pad and the list's mouse wheel in main **skip**
+Ctrl+Tab, Ctrl+1..9 (the session slots), the D-pad and the list's mouse wheel in main **skip**
 sessions that are currently in a grid (`getOrderedSessionIds`, `stepNavIndex`).
 A click on the card (or `navigateToSession`) is what pulls one back.
 
@@ -124,8 +124,8 @@ HUD's (Ctrl chords included) and nothing reaches a terminal:
 
 There are **no other action keys** (no Enter, Delete, Backspace, Home or End),
 and PageUp/PageDown are never bound: they are terminal input. Outside the HUD,
-Ctrl+key passes to the terminal as normal, except the zoom chords, Ctrl+1..9
-(chips) and Ctrl+Shift+W.
+Ctrl+key passes to the terminal as normal, Ctrl+digit included, except the zoom
+chords and Ctrl+Shift+W.
 
 ### Closing a session
 
@@ -143,7 +143,7 @@ same confirmation dialog.
 | `src/electron/ipc/grid-handlers.ts` | Creates the OS windows; `grid:*` IPC |
 | `renderer/grid/grid-layout.ts` | Cell estimate, tiles per page, pagination |
 | `renderer/grid/grid-hud-keys.ts` | Tile letters, HUD key resolution, Ctrl-tap tracker |
-| `renderer/grid/grid-keyboard.ts` | The capture-phase listeners (HUD, zoom, Ctrl+1..9) |
+| `renderer/grid/grid-keyboard.ts` | The capture-phase listeners (HUD, zoom chords) |
 | `renderer/grid/grid-model.ts` | Which tiles are on the page given hidden/page/zoom/maximised |
 | `renderer/grid/grid-terminal-host.ts` | One xterm per placed session, queued off-screen output |
 | `renderer/stores/grid.ts` | The window's reactive state |

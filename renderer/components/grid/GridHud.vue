@@ -79,7 +79,7 @@ const was = computed(() => {
 
     <div class="grid-hud__foot">
       While the HUD is up every key is the HUD's, Ctrl chords included. Close it and everything reaches the terminal again: Ctrl+C, D, Z, X, S, Q, W, E, R, A
-      pass straight through, except the zoom chords, Ctrl+1…9 for the chips and Ctrl+Shift+W to close the session.
+      pass straight through, except the zoom chords and Ctrl+Shift+W to close the session.
     </div>
   </div>
 </template>

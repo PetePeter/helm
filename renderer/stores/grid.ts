@@ -104,7 +104,7 @@ export const useGridStore = defineStore('grid', () => {
     afterVisibilityChange();
   }
 
-  /** Chip key 1..9 (Ctrl+n or the HUD): toggles the n-th chip in bar order. */
+  /** HUD digit 1..9: toggles the n-th chip in bar order. */
   function toggleChipAt(index: number): void {
     hidden.value = toggleChipByIndex(viewState.value, index);
     afterVisibilityChange();

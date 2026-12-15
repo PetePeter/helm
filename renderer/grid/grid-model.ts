@@ -95,7 +95,7 @@ export function hideAll(state: GridViewState): ReadonlySet<string> {
   return new Set(state.memberIds);
 }
 
-/** Ctrl+1..9 and HUD digits: toggle the n-th chip in bar order (not page order). */
+/** HUD digits: toggle the n-th chip in bar order (not page order). */
 export function toggleChipByIndex(state: GridViewState, index: number): ReadonlySet<string> {
   const id = state.memberIds[index];
   return id === undefined ? state.hidden : toggleChip(state, id);

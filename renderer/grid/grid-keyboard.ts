@@ -3,7 +3,7 @@
  *
  * Outside the HUD almost nothing is bound: every key, Ctrl chords included,
  * belongs to the focused terminal. The only exceptions are the zoom chords
- * (Ctrl+wheel, Ctrl+plus/minus/0), Ctrl+1..9 for the chips, and Ctrl+Shift+W
+ * (Ctrl+wheel, Ctrl+plus/minus/0) and Ctrl+Shift+W
  * (the router's session-close handler, shared with the main window). Tapping
  * Ctrl alone toggles the HUD; while it is up its keys are the HUD's and nothing
  * reaches the terminal.
@@ -18,8 +18,6 @@ export interface GridKeyboardDeps {
   closeHud(): void;
   /** `1`/`-1` step the font; `0` resets it. */
   zoom(delta: 1 | -1 | 0): void;
-  /** Ctrl+1..9 outside the HUD. */
-  toggleChip(index: number): void;
   /** A HUD key resolved to an action (focus a tile, toggle a chip, page, zoom). */
   onHudAction(action: HudAction): void;
 }
@@ -64,11 +62,7 @@ export function installGridKeyboard(deps: GridKeyboardDeps, target: Window = win
     }
 
     if (!deps.isHudOpen()) {
-      if (heldHudKeys.has(event.code)) { swallow(event); return; }
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
-        swallow(event);
-        deps.toggleChip(Number(event.key) - 1);
-      }
+      if (heldHudKeys.has(event.code)) swallow(event);
       return;
     }
 

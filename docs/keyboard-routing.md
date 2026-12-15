@@ -130,7 +130,7 @@ remain useful while typing. A modal always takes ownership before globals run.
 
 | Shortcut group | Terminal | Chat composer | Draft editor | Search fields | Modal fields | Artifact iframe | Mess / Memories / Plans | Grid window |
 |----------------|----------|---------------|--------------|---------------|--------------|-----------------|-------------------------|-------------|
-| `Ctrl+Shift+<pane>`, `Ctrl+G`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+digit`, `Alt+digit`, `Ctrl+Shift+N` | Yes | Yes | Yes | Yes | No | Yes, when the iframe is focused; matching handlers act | Yes | No pane, session-cycle or spawn shortcuts; `Ctrl+digit` toggles chips instead |
+| `Ctrl+Shift+<pane>`, `Ctrl+G`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+digit`, `Alt+digit`, `Ctrl+Shift+N` | Yes | Yes | Yes | Yes | No | Yes, when the iframe is focused; matching handlers act | Yes | No pane, session-cycle or spawn shortcuts; `Ctrl+digit` goes to the terminal |
 | `Ctrl+Shift+W` close session | Yes, with an active session | Yes, with an active session | Yes, with an active session | Yes, with an active session | No | Yes, when focused and an active session exists | Yes, with an active session | Yes, for the focused tile's session |
 | `Ctrl+Shift+R` rename, `Ctrl+Shift+B` clear notifications | Yes, with an active session | Yes, when the action is registered | Yes, when the action is registered | Yes, when the action is registered | No | Yes, when focused and an action is registered | Yes, with an active session | Not registered |
 | `Ctrl+Shift+Space` voice toggle | Yes | Yes | Yes | Yes | No | Yes, when focused and the voice handler is registered | Yes | Not registered |
@@ -153,7 +153,7 @@ still apply.
 
 The [grid window](grid-window.md) registers only the shared `session-close` handler
 (Ctrl+Shift+W, closing the focused tile's session) with the router; its HUD, zoom
-chords and Ctrl+1..9 chip keys run in their own capture listener
+chords run in their own capture listener
 (`renderer/grid/grid-keyboard.ts`), and every other key reaches the focused
 terminal.
 

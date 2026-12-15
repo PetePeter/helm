@@ -258,7 +258,6 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
       toggleHud: () => grid.toggleHud(),
       closeHud: () => grid.closeHud(),
       zoom: applyZoom,
-      toggleChip: (index) => grid.toggleChipAt(index),
       onHudAction: applyHudAction,
     });
 

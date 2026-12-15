@@ -82,8 +82,7 @@ owns keyboard input ahead of global shortcuts.
 The artifact iframe forwards Ctrl/Alt/Meta keydowns while focused, except
 Ctrl/Cmd+C, Ctrl/Cmd+A and Ctrl/Cmd+F, which stay in the artifact. The keyboard
 router handles only shortcuts with a registered action. The grid window
-registers only Ctrl+Shift+W (close the focused tile's session), its zoom chords
-and Ctrl+1..9; see [grid-window.md](grid-window.md). See the [focus-context matrix](keyboard-routing.md#shortcut-focus-context-matrix).
+registers only Ctrl+Shift+W (close the focused tile's session) and its zoom chords; see [grid-window.md](grid-window.md). See the [focus-context matrix](keyboard-routing.md#shortcut-focus-context-matrix).
 
 ## Android hardware keyboard
 

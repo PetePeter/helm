@@ -10,14 +10,13 @@ import { PANE_TERMINAL } from '../../renderer/dock-types';
 
 /** Real tap tracker, HUD resolution and listeners; the deps only record what the window would do. */
 function setup(hudContext = { cols: 3, tileCount: 4, chipCount: 5 }) {
-  const log = { hud: false, zooms: [] as number[], chips: [] as number[], actions: [] as HudAction[] };
+  const log = { hud: false, zooms: [] as number[], actions: [] as HudAction[] };
   const uninstall = installGridKeyboard({
     isHudOpen: () => log.hud,
     hudContext: () => hudContext,
     toggleHud: () => { log.hud = !log.hud; },
     closeHud: () => { log.hud = false; },
     zoom: (d) => log.zooms.push(d),
-    toggleChip: (i) => log.chips.push(i),
     onHudAction: (a) => log.actions.push(a),
   });
   return { log, uninstall };
@@ -170,15 +169,12 @@ describe('grid keyboard', () => {
     expect(t.log.zooms).toEqual([-1]);
   });
 
-  it('Ctrl+1..9 toggle chips outside the HUD', () => {
-    const event = press({ key: '3', code: 'Digit3', ctrlKey: true });
-    expect(event.defaultPrevented).toBe(true);
-    expect(t.log.chips).toEqual([2]);
-  });
-
-  it('Ctrl+Shift+digit and Alt chords are not chip keys', () => {
-    press({ key: '3', code: 'Digit3', ctrlKey: true, shiftKey: true });
-    expect(t.log.chips).toEqual([]);
+  it('Ctrl+digit is a plain terminal chord outside the HUD: nothing is bound and it is not eaten', () => {
+    for (const digit of '123456789') {
+      const event = press({ key: digit, code: `Digit${digit}`, ctrlKey: true });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(t.log.actions).toEqual([]);
   });
 });
 
