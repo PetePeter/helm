@@ -658,3 +658,41 @@ describe('git option clusters, abbreviations, checkout and branch cannot sneak p
       'git branch --no-merged main', 'git branch --sort=-committerdate', 'git branch --show-current', 'git branch -avv', 'git branch -r', 'git branch --points-at HEAD', 'git branch --format="%(refname:short)"'], everyRole);
   });
 });
+
+describe('shell holes that need no interpreter: env writes, a dynamic call operator, aliases, eval', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses a write to GIT_* or to any Env: drive path through a cmdlet, with no NAME= in sight', () => {
+    denied([
+      'Set-Item Env:GIT_CONFIG_COUNT 1', 'New-Item Env:GIT_DIR', 'sv GIT_DIR', 'Set-Item -Path "Env:GIT_DIR"', 'ni Env:GIT_WORK_TREE', 'si Env:GIT_DIR x', 'Set-Variable GIT_DIR x',
+      'New-Variable GIT_DIR x', 'nv GIT_CONFIG_KEY_0 x', 'setx GIT_DIR C:\\x', 'Set-Item Env:PATH x', 'New-Item -Path Env:FOO -Value 1', 'Set-Content Env:GIT_DIR x', "[Environment]::SetEnvironmentVariable('GIT_DIR','x')",
+      '${env:GIT_DIR} = "x"', 'Set-Item Alias:g git', 'Set-Item Function:git { }',
+    ]);
+    allowed(['Get-ChildItem Env:', 'echo $env:PATH', 'Set-Variable count 3', 'sv n 1', 'New-Item notes.txt', 'Set-Content notes.txt "GIT_DIR is a variable"', 'grep GIT_ src/a.ts']);
+  });
+
+  it('refuses a call operator or dot-source followed by a computed command name', () => {
+    denied([
+      "& ('gi'+'t') push", '& (Get-Command git) push', ". ('gi'+'t') push", '& $git push', '&$git push', '. $git push', '& { git push }', '&{git push}', '&(Get-Command git) push',
+      "& ('gi'+'t') status", 'cd sub; & ("g"+"it") status',
+    ]);
+    allowed(['& "git" status', "& 'C:\\Program Files\\Git\\bin\\git.exe' status", '. .\\env.ps1', './scripts/build.sh', 'git status && git log', 'sleep 1 & git status', 'git log || git status'], ['worker', 'reviewer']);
+  });
+
+  it('refuses defining an alias or a function: it can rename git, push or worktree to anything', () => {
+    denied([
+      'Set-Alias g git', 'sal p git', 'New-Alias p git', 'nal x git', 'Set-Alias -Name p -Value git', "alias p='git push'", 'alias gp="git push"', 'alias', 'function git { }', 'function gp { git push }',
+    ]);
+    allowed(['git status', 'echo alias'], ['worker']);
+  });
+
+  it('treats eval as a launcher: its argument is text to run, so it is refused, dynamic or not', () => {
+    denied(['eval "git push"', 'eval git push', 'eval $x', 'eval $(echo git push)', 'eval "$CMD"', 'EVAL "git push"']);
+  });
+});

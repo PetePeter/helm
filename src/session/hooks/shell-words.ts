@@ -28,6 +28,16 @@ export interface ShellCommand {
   pipedFrom: boolean;
 }
 
+/** The next character that is not blank, or ''. */
+function nextNonBlank(source: string, from: number): string {
+  let i = from;
+  while (i < source.length && (source[i] === ' ' || source[i] === '\t')) i++;
+  return source[i] ?? '';
+}
+
+/** A call operator (`&`) or dot-source (`.`) followed by an expression, a variable or a script block names the command by computing it. */
+const DYNAMIC_COMMAND_START = '($ {`';
+
 /** Interpreters whose string arguments are themselves command lines. */
 const INTERPRETER = /^(?:.*[\\/])?(?:eval|sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|xargs|start)(?:\.exe)?$/i;
 const MAX_DEPTH = 6;
@@ -118,12 +128,23 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
       piped = !either;
       continue;
     }
+    if (ch === '&' && source[i + 1] !== '&' && words.length === 0 && !inWord && DYNAMIC_COMMAND_START.includes(nextNonBlank(source, i + 1) || '\u0001')) {
+      // `& ('gi'+'t') push`, `& $git push`, `&{ git push }`: the command is computed, so it is opaque, not "git".
+      commands.push({ words: [OPAQUE], heredoc: false, pipedFrom: piped });
+      piped = false;
+      i++;
+      continue;
+    }
     if (ch === ';' || ch === '&' || ch === '(' || ch === ')') {
       endCommand();
       i++;
       continue;
     }
     if (ch === ' ' || ch === '\t' || ch === '\r') {
+      // `. ('gi'+'t') push`: dot-sourcing a computed name.
+      if (inWord && word === '.' && words.length === 0 && DYNAMIC_COMMAND_START.includes(nextNonBlank(source, i) || '\u0001')) {
+        commands.push({ words: [OPAQUE], heredoc: false, pipedFrom: piped });
+      }
       endWord();
       i++;
       continue;

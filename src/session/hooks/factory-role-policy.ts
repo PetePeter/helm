@@ -161,7 +161,7 @@ function decideShell(event: HookEvent, session: SessionInfo, scope: 'none' | 'wo
 }
 
 /** GIT_* environment variables reconfigure git without a flag: config keys, the git dir, the work tree, helper programs. */
-const GIT_ENVIRONMENT = /(?:^|[^A-Za-z0-9_])\$?(?:env:)?GIT_[A-Z0-9_]+\s*=/i;
+const GIT_ENVIRONMENT = /(?:^|[^A-Za-z0-9_])\$?(?:env:)?GIT_[A-Z0-9_]+\s*=|env:\s*GIT_/i;
 const GIT_ENVIRONMENT_NAME = /^\$env:GIT_[A-Z0-9_]+$/i;
 
 function gitEnvironmentVerdict(words: string[]): HookPolicyDecision | null {

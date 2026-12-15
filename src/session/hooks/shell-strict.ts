@@ -36,8 +36,16 @@ const REFUSED_LAUNCHERS = new Map<string, string>([
   ['start-process', 'Start-Process'], ['saps', 'Start-Process'], ['start', 'start'], ['iex', 'iex'], ['invoke-expression', 'Invoke-Expression'],
   ['invoke-command', 'Invoke-Command'], ['icm', 'Invoke-Command'], ['start-job', 'Start-Job'], ['timeout', 'timeout'], ['wsl', 'wsl'],
   ['xargs', 'xargs'], ['runas', 'runas'], ['setsid', 'setsid'], ['schtasks', 'schtasks'], ['at', 'at'], ['crontab', 'crontab'], ['watch', 'watch'],
-  ['parallel', 'parallel'],
+  ['parallel', 'parallel'], ['eval', 'eval'],
 ]);
+
+/** Defining an alias or a function can rename git, push or worktree to anything the policy never sees. */
+const NAME_BINDERS = new Set(['set-alias', 'sal', 'new-alias', 'nal', 'alias', 'function', 'filter']);
+
+/** Cmdlets and tools that set environment variables, variables or aliases by NAME, with no `NAME=` for a text match to find. */
+const ENV_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-variable', 'sv', 'new-variable', 'nv', 'setx', 'set-content', 'sc', 'add-content', 'ac', 'set-itemproperty', 'sp', 'new-itemproperty']);
+/** Cmdlets whose first words are a destination: for these only an Env:/Alias:/Function: PATH counts, not a mention of GIT_ in the content. */
+const CONTENT_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac']);
 
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash', 'csh', 'tcsh']);
 const POWERSHELLS = new Set(['pwsh', 'powershell', 'powershell_ise']);
@@ -143,6 +151,17 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   const launcher = REFUSED_LAUNCHERS.get(name);
   if (launcher) {
     return refuse(`\`${launcher}\` runs another command from somewhere Helm cannot read, so it is refused for your role. Run the command directly, one plain command at a time.`);
+  }
+  if (NAME_BINDERS.has(name)) {
+    return refuse(`\`${name}\` defines an alias or function, which can rename git, push or worktree to anything Helm never sees, so it is refused for your role. Write the command out.`);
+  }
+  if (ENV_WRITERS.has(name)) {
+    const drive = /^(?:-path:?\s*)?["']?(?:env|alias|function|variable):/i;
+    const touchesDrive = args.some(arg => drive.test(arg));
+    const touchesGit = !CONTENT_WRITERS.has(name) && args.some(arg => /git_[a-z0-9_]/i.test(arg));
+    if (touchesDrive || touchesGit) {
+      return refuse(`\`${name}\` would set an environment variable, alias or function (Env:/Alias:/Function: paths, or a GIT_* name): that reconfigures git and the shell behind the policy, so it is refused for your role.`);
+    }
   }
   const env = envRefusal(command);
   if (env) return env;
