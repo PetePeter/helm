@@ -123,6 +123,21 @@ export const useNavigationStore = defineStore('navigation', () => {
   }
 
   /**
+   * Bring a session's terminal back from the grid window holding it. The grid
+   * announces the move before it answers, so the return is already tracked and
+   * this resolves once the main xterm exists. False when main refuses.
+   */
+  async function returnFromGrid(sessionId: string): Promise<boolean> {
+    const pulled = await gridClient.gridPullToMain(sessionId);
+    if (!pulled?.success) {
+      console.warn(`[Navigation] Could not bring ${sessionId} back from its grid:`, pulled?.error);
+      return false;
+    }
+    await whenReturned(sessionId);
+    return true;
+  }
+
+  /**
    * Full UX transition — dismiss overlays, switch terminal, sync sidebar,
    * hide draft/editor, clear chip bar.
    *
@@ -153,12 +168,7 @@ export const useNavigationStore = defineStore('navigation', () => {
     // to the big main terminal (its grid keeps a placeholder tile). The grid
     // announces the move before it answers, so the return is already tracked.
     if (state.gridSessions.has(sessionId)) {
-      const pulled = await gridClient.gridPullToMain(sessionId);
-      if (!pulled?.success) {
-        console.warn(`[Navigation] Could not bring ${sessionId} back from its grid:`, pulled?.error);
-        return { kind: 'unavailable', sessionId };
-      }
-      await whenReturned(sessionId);
+      if (!await returnFromGrid(sessionId)) return { kind: 'unavailable', sessionId };
       if (!isLatestRequest()) return { kind: 'failed', sessionId, error: 'stale request' };
     }
 
@@ -352,6 +362,7 @@ export const useNavigationStore = defineStore('navigation', () => {
 
     // Navigation actions
     navigateToSession,
+    returnFromGrid,
     activateSession,
     reconcileTerminalSwitch,
 

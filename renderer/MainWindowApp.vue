@@ -185,6 +185,8 @@ const dockAwareNavigation = {
     activateSession: (id) => navStore.activateSession(id),
     syncSidebarToSession: (id) => navStore.syncSidebarToSession(id),
     navigateToSession: (id) => navStore.navigateToSession(id),
+    isInGrid: (id) => state.gridSessions.has(id),
+    returnFromGrid: (id) => navStore.returnFromGrid(id),
   }),
 };
 const inputNavigation = {
