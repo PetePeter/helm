@@ -35,7 +35,7 @@ export interface PaneCollapseDeps {
   now?: () => number;
 }
 
-/** Pane navigation shared by the main dock and the pop-out dock profile. */
+/** Pane navigation shared by every dock profile. */
 export function createDockShortcutKeyHandlers(
   activatePane: (pane: PaneId) => void,
   profile: DockProfileId = 'main',
@@ -114,18 +114,27 @@ export function createWorkspaceKeyHandlers(deps: WorkspaceKeyDeps): KeyHandler[]
       },
     },
 
-    {
-      // The active session is the target, regardless of the focused pane or
-      // which panes are currently visible. The caller opens the close dialog.
-      id: 'session-close',
-      scope: 'global',
-      allowInEditable: true,
-      claims: (ctx) => ctx.activeSessionId !== null,
-      handle: (ctx) => {
-        if (ctx.combo !== 'ctrl+shift+w') return false;
-        deps.closeActiveSession();
-        return true;
-      },
-    },
+    createSessionCloseKeyHandler(deps.closeActiveSession),
   ];
+}
+
+/**
+ * Ctrl+Shift+W closes the active session. One definition for every window that
+ * can close sessions: the main window registers it with the workspace keys, and
+ * a grid window registers just this one (it can close sessions but not spawn them).
+ */
+export function createSessionCloseKeyHandler(closeActiveSession: () => void): KeyHandler {
+  return {
+    // The active session is the target, regardless of the focused pane or
+    // which panes are currently visible. The caller opens the close dialog.
+    id: 'session-close',
+    scope: 'global',
+    allowInEditable: true,
+    claims: (ctx) => ctx.activeSessionId !== null,
+    handle: (ctx) => {
+      if (ctx.combo !== 'ctrl+shift+w') return false;
+      closeActiveSession();
+      return true;
+    },
+  };
 }

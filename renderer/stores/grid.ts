@@ -27,6 +27,10 @@ export interface ZoomToast {
   fromRows: number;
 }
 
+function pickShape(view: { layout: { perPage: number; cols: number; rows: number } }) {
+  return { perPage: view.layout.perPage, cols: view.layout.cols, rows: view.layout.rows };
+}
+
 export const useGridStore = defineStore('grid', () => {
   const info = ref<GridWindowInfo | null>(null);
   const snapshot = ref<GridSnapshot>(EMPTY_GRID_SNAPSHOT);
@@ -159,14 +163,17 @@ export const useGridStore = defineStore('grid', () => {
   function setFont(next: number): number | null {
     const before = viewState.value;
     if (next === before.font) return null;
-    const from = deriveGridView(before);
+    // A burst of zoom steps reports against where the burst started, not the last step.
+    const prior = zoomToast.value;
+    const from = prior
+      ? { font: prior.fromFont, perPage: prior.fromPerPage, cols: prior.fromCols, rows: prior.fromRows }
+      : { font: before.font, ...pickShape(deriveGridView(before)) };
     font.value = next;
     const to = view.value;
     zoomToast.value = {
       font: next,
       perPage: to.layout.perPage, cols: to.layout.cols, rows: to.layout.rows,
-      fromFont: before.font,
-      fromPerPage: from.layout.perPage, fromCols: from.layout.cols, fromRows: from.layout.rows,
+      fromFont: from.font, fromPerPage: from.perPage, fromCols: from.cols, fromRows: from.rows,
     };
     clampPage();
     return next;
