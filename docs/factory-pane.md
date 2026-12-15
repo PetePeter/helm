@@ -8,7 +8,8 @@ read and reached.
 
 The pane is a **view of backend state, not a second owner of it**. It reads one
 status object, joins it to the session store the rest of the app already uses,
-and renders a tree. Nothing about a member is stored or decided here.
+joins the plans of the factory's sequences, and renders the **board** (see
+[Board](#board)). Nothing about a member is stored or decided here.
 
 ```mermaid
 flowchart LR
@@ -16,7 +17,11 @@ flowchart LR
     SRC --> ST[useFactories store<br/>selected factory, collapse state]
     ST --> TREE[factory-tree<br/>flatten + join + banner + quota]
     SS[Session store<br/>activity, mission, ETA, quota] --> TREE
-    TREE --> PANE[FactoryPane.vue]
+    PL[Plan store<br/>plans + sequences] --> BSRC[factory-board-source]
+    BSRC --> BOARD[factory-board<br/>lanes + stages]
+    TREE --> BOARD
+    BOARD --> PANE[FactoryPane.vue]
+    TREE --> PANE
     PANE -->|⌨ / 💬 / row click| NAV[factory-navigator]
     PANE -->|⋮ / right-click| MENU[shared session menu]
     NAV --> SHELL[MainWindowApp<br/>activate session + dock pane]
@@ -79,12 +84,55 @@ Chat only needs the active session to change, so it never touches the terminal.
 |------|------|
 | Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
-| Tree | factory → FM → SMs → workers/reviewers, ad-hoc members beside; 12px indent per level |
-| Collapse | FM and SM rows with children only; keyed by session id so it survives status pushes; a collapsed row shows how many members it hides |
+| Body | The FM row, then the [board](#board) |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
 | Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
-| Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its twisty and ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a long tree is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
+| Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a full floor is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
+
+## Board
+
+The pane body is the factory floor: one **lane per sequence**, one **column per
+stage**, one **card per plan**. It is built from existing data only — the
+FactoryNode plus the plan store — by the pure `buildFactoryBoard`.
+
+**Which plans.** A factory is made of its sequences. The board shows every plan
+of a sequence that some member's plan belongs to (queued ones nobody holds yet
+included), plus plans a member holds directly that have no sequence (the
+*Unassigned* lane, last). Unrelated project plans never appear; suggestions never
+appear. Plans are stored per directory, so the members' held plans name the
+directories to read (`factory-board-source.ts`); a `plan:changed` for one of them
+reloads the board.
+
+**Stage** is derived from the Helm plan status plus who holds the plan:
+
+| Plan status | Holder | Stage |
+|-------------|--------|-------|
+| `done` | a worker still holds it | Ready to merge |
+| `done` | nobody | Merged |
+| `review`, or any | a reviewer | Review |
+| `coding`, or any | a worker | In progress |
+| `planning` / `ready` / `blocked` | nobody | Queued (blocked shows its flag and reason) |
+
+Ready and Merged have no backend record yet, so they are derived only where the
+data proves it: a finished worker holds its slot until merged. `TODO(S5)` in
+`boardStage` marks the seam where the merge log replaces this.
+
+```mermaid
+flowchart LR
+    Q[Queued] --> IP[In progress] --> R[Review] --> RM[Ready to merge] --> M[Merged]
+```
+
+| Area | Rule |
+|------|------|
+| Lane head | Sequence title, merged/total with a progress bar, and its SM row (the SM whose subtree holds a plan of the sequence). **Sticky** while the board scrolls sideways |
+| Card | Plan id, title, Blocked / Done flag, and the holder as an ordinary member row (ring, ETA, mission, ⌨ 💬 ⋮; FM/SM open Chat). A reviewer is shown over the worker in Review |
+| Preview | Hidden by default. The holder's terminal tail appears on hover, and while focus is inside the card so the gamepad gets it too (`cardPreviewVisible`). It is an overlay below the card, so the lane never reflows |
+| Width | Columns never squash below a readable minimum (`boardGridColumns`: 220px sequence, 200px per stage); a narrower or shorter pane scrolls both ways. There is no tree fallback |
+| Attached | Ad hoc roots, listed under the lanes |
+| Empty | "Nothing on the floor yet" when there are no plans and nothing attached |
+| All merged | A banner once there is work and every card has merged |
+| Pending ask | The single pending question banner above, unchanged |
 
 ## Opening a factory from elsewhere
 
@@ -103,6 +151,8 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `src/types/factory.ts` | The status contract shared with the backend |
 | `renderer/factory/factory-source.ts` | The one backend adapter over the factory preload domain |
 | `renderer/factory/factory-tree.ts` | Pure view-model: flatten + collapse, session join, banner, quota groups |
+| `renderer/factory/factory-board.ts` | Pure board model: plan selection, stage rule, lanes, preview rule, column minimums |
+| `renderer/factory/factory-board-source.ts` | Loads the board's plans and sequences through the `plans` preload domain |
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
 | `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
 | `renderer/factory/factory-navigator.ts` | Shell navigation seam and `openFactoryPane` |
@@ -110,7 +160,7 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `renderer/stores/factories.ts` | `useFactories`: mirror of backend status, selected factory, collapse state |
 | `renderer/composables/useFactoryPane.ts` | Registers and docks the tab |
 | `renderer/components/dock/FactoryPane.vue` | The pane |
-| `renderer/components/factory/` | `FactoryMemberRow.vue`, `FactorySettingsForm.vue` |
+| `renderer/components/factory/` | `FactoryMemberRow.vue`, `FactorySettingsForm.vue`, `FactoryBoard.vue`, `FactoryLane.vue`, `FactoryStageCell.vue` (the one place a cell's overflow is decided; uncapped for now), `FactoryCard.vue` |
 
 ## Session List tree
 

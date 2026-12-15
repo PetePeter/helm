@@ -1,23 +1,29 @@
 <script setup lang="ts">
 /**
- * Factory pane: one factory at a time, as a calm tree of its sessions.
+ * Factory pane: one factory at a time, as a board of its sequences' plans
+ * (see docs/factory-pane.md, Board).
  *
- * Presentation only. What a row shows and what collapses live in
- * factory-tree.ts; the data arrives through the factories store; opening a
+ * Presentation only. The board model lives in factory-board.ts, member rows in
+ * factory-tree.ts; the data arrives through the factories store and the plan
+ * store (factory-board-source.ts); opening a
  * session goes through the shell's navigator. The members are ordinary Helm
  * sessions, so their rows reuse the session menu rather than a factory one.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
 import EmptyState from '../common/EmptyState.vue';
+import FactoryBoard from '../factory/FactoryBoard.vue';
 import FactoryMemberRow from '../factory/FactoryMemberRow.vue';
 import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
+import { buildFactoryBoard, memberRow } from '../../factory/factory-board.js';
+import { loadFactoryPlans, type FactoryPlans } from '../../factory/factory-board-source.js';
+import { eventsClient } from '../../ipc/clients.js';
 import {
+  allMembers,
   factoryQuotaGroups,
-  flattenFactoryTree,
   indexSessions,
   joinMemberSession,
   selectPendingBanner,
@@ -35,17 +41,38 @@ const settingsOpen = ref(false);
 // without re-rendering the tree on every animation frame.
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
+let stopPlanWatch: (() => void) | undefined;
 onMounted(() => {
   store.start();
   clock = setInterval(() => { now.value = Date.now(); }, 30_000);
+  // A plan edit in one of the board's directories reloads the board's plans.
+  stopPlanWatch = eventsClient.onPlanChanged?.((dirPath: string) => {
+    if (plans.value.dirs.includes(dirPath)) void reloadPlans();
+  });
 });
-onBeforeUnmount(() => { if (clock) clearInterval(clock); });
+onBeforeUnmount(() => {
+  if (clock) clearInterval(clock);
+  stopPlanWatch?.();
+});
+
+const plans = ref<FactoryPlans>({ plans: [], sequences: [], dirs: [] });
+let planLoad = 0;
+async function reloadPlans(): Promise<void> {
+  const mine = ++planLoad;
+  const next = await loadFactoryPlans(factory.value?.members ?? []).catch(() => null);
+  if (next && mine === planLoad) plans.value = next;
+}
+// Members and their held plans change with every status push; reload only when they do.
+const heldKey = computed(() => allMembers(factory.value?.members ?? []).map(m => `${m.sessionId}:${m.planId ?? ''}`).join('|'));
+watch([() => factory.value?.id, heldKey], () => { void reloadPlans(); }, { immediate: true });
 
 const sessionIndex = computed(() => indexSessions(appStore.state.sessions));
-const rows = computed(() => flattenFactoryTree(factory.value?.members ?? [], store.collapsed));
-const views = computed(() => new Map(rows.value.map(row => [
-  row.member.sessionId,
-  joinMemberSession(row.member, sessionIndex.value, appStore.state.sessionActivityLevels, now.value),
+const board = computed(() => (factory.value ? buildFactoryBoard(factory.value, plans.value.plans, plans.value.sequences) : null));
+/** The factory manager heads the floor; its row opens Chat like everywhere else. */
+const managers = computed(() => (factory.value?.members ?? []).filter(m => m.roleId === 'factory-manager').map(memberRow));
+const views = computed(() => new Map(allMembers(factory.value?.members ?? []).map(member => [
+  member.sessionId,
+  joinMemberSession(member, sessionIndex.value, appStore.state.sessionActivityLevels, now.value),
 ])));
 const banner = computed(() => selectPendingBanner(factory.value, sessionIndex.value));
 /** Only a banner whose asker is running can take focus or be opened. */
@@ -131,19 +158,26 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-ask__open">{{ bannerOpenable ? 'open chat ›' : 'asker not running' }}</span>
       </button>
 
-      <div class="factory-tree" role="tree" aria-label="Factory members">
-        <FactoryMemberRow
-          v-for="(row, index) in rows"
-          :key="row.member.sessionId"
-          :row="row"
-          :view="views.get(row.member.sessionId)!"
-          :active="row.member.sessionId === appStore.state.activeSessionId"
-          :autofocus="!bannerOpenable && index === 0"
-          @open="open"
-          @toggle="store.toggleCollapsed"
-        />
-        <EmptyState v-if="!rows.length" compact title="No members yet" hint="Sessions join the factory as work is allocated." icon="🏭" />
+      <div v-if="managers.length" class="factory-managers">
+        <template v-for="(row, index) in managers" :key="row.member.sessionId">
+          <FactoryMemberRow
+            v-if="views.get(row.member.sessionId)"
+            :row="row"
+            :view="views.get(row.member.sessionId)!"
+            :active="row.member.sessionId === appStore.state.activeSessionId"
+            :autofocus="!bannerOpenable && index === 0"
+            @open="open"
+          />
+        </template>
       </div>
+
+      <FactoryBoard
+        v-if="board"
+        :board="board"
+        :views="views"
+        :active-session-id="appStore.state.activeSessionId"
+        @open="open"
+      />
     </template>
   </section>
 </template>
@@ -257,13 +291,10 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 }
 .factory-ask__open { flex: none; color: var(--text-secondary); font-size: var(--font-size-sm); }
 
-.factory-tree {
+.factory-managers {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md) 0;
 }
 </style>

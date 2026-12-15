@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   boardStage,
   buildFactoryBoard,
-  factoryPaneLayout,
+  boardGridColumns,
+  cardPreviewVisible,
   selectFactoryPlans,
   UNASSIGNED_LANE,
 } from '../renderer/factory/factory-board.js';
@@ -109,9 +110,46 @@ describe('buildFactoryBoard', () => {
   });
 });
 
-describe('factoryPaneLayout', () => {
-  it('shows the board from 900px and the tree below', () => {
-    expect(factoryPaneLayout(899)).toBe('tree');
-    expect(factoryPaneLayout(900)).toBe('board');
+describe('boardGridColumns', () => {
+  it('gives the sequence head and every stage column a fixed minimum, so a narrow pane scrolls instead of squashing', () => {
+    expect(boardGridColumns()).toBe('minmax(220px, 1.2fr) repeat(5, minmax(200px, 1fr))');
+  });
+});
+
+describe('loadFactoryPlans', () => {
+  it('reads the held plans\' directories and keeps only the factory\'s sequences', async () => {
+    const { loadFactoryPlans } = await import('../renderer/factory/factory-board-source.js');
+    const store = [
+      plan('a', { sequenceId: 's1' }), plan('q', { sequenceId: 's1' }),
+      plan('x', { sequenceId: 's2' }), plan('gone-dir', { dirPath: 'X:/other' }),
+    ];
+    const seqs = [sequence('s1', 0), sequence('s2', 1)];
+    const bridge = {
+      planGetItem: async (id: string) => store.find(p => p.id === id) ?? null,
+      planList: async (dir: string) => store.filter(p => p.dirPath === dir),
+      planSequenceList: async (dir: string) => seqs.filter(s => s.dirPath === dir),
+    };
+    const result = await loadFactoryPlans([worker('a'), worker('missing')], bridge);
+    expect(result.plans.map(p => p.id).sort()).toEqual(['a', 'q']);
+    expect(result.sequences.map(s => s.id)).toEqual(['s1']);
+    expect(result.dirs).toEqual(['X:/repo']);
+  });
+});
+
+describe('cardPreviewVisible', () => {
+  const card = buildFactoryBoard(factory('f', [worker('a')]), [plan('a', { sequenceId: 's1' })], []).lanes[0].columns.inProgress[0];
+  const queued = buildFactoryBoard(factory('f'), [plan('q', { sequenceId: 's1' })], []).lanes[0].columns.queued[0];
+
+  it.each([
+    [false, false, true, false],
+    [true, false, true, true],
+    [false, true, true, true],
+    [true, true, false, false],
+  ])('hovered=%s focused=%s ownerLive=%s -> %s', (hovered, focused, ownerLive, shown) => {
+    expect(cardPreviewVisible(card, { hovered, focused, ownerLive })).toBe(shown);
+  });
+
+  it('never shows on a card nobody is working', () => {
+    expect(cardPreviewVisible(queued, { hovered: true, focused: true, ownerLive: true })).toBe(false);
   });
 });

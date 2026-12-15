@@ -23,13 +23,16 @@ export const BOARD_STAGE_LABELS: Readonly<Record<BoardStage, string>> = {
   merged: 'Merged',
 };
 
-/** Below this pane width the board would not fit its columns, so the pane shows the tree. */
-export const BOARD_MIN_WIDTH = 900;
+/**
+ * Column widths never squash below a readable minimum: a pane narrower than the
+ * board scrolls instead. The sequence column is sticky while scrolling sideways.
+ */
+export const BOARD_SEQUENCE_MIN_PX = 220;
+export const BOARD_STAGE_MIN_PX = 200;
 
-export type FactoryPaneLayout = 'board' | 'tree';
-
-export function factoryPaneLayout(width: number): FactoryPaneLayout {
-  return width >= BOARD_MIN_WIDTH ? 'board' : 'tree';
+/** The board's `grid-template-columns`: the sequence head, then one column per stage. */
+export function boardGridColumns(): string {
+  return `minmax(${BOARD_SEQUENCE_MIN_PX}px, 1.2fr) repeat(${BOARD_STAGES.length}, minmax(${BOARD_STAGE_MIN_PX}px, 1fr))`;
 }
 
 export interface BoardCard {
@@ -166,4 +169,13 @@ export function buildFactoryBoard(
     isEmpty: total === 0 && attached.length === 0,
     allDone: total > 0 && merged === total,
   };
+}
+
+/**
+ * A card's terminal preview stays hidden so the floor reads at a glance. It
+ * shows while the pointer is over the card, or while focus is inside it (so the
+ * gamepad and keyboard reach it too), and only for a running owner.
+ */
+export function cardPreviewVisible(card: BoardCard, state: { hovered: boolean; focused: boolean; ownerLive: boolean }): boolean {
+  return !!card.owner && state.ownerLive && (state.hovered || state.focused);
 }
