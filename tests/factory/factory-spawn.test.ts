@@ -16,7 +16,7 @@ vi.mock('../../src/utils/logger.js', () => ({
 function setup(factoryOptions: { maxWorkers?: number } = {}) {
   const h = makeFactoryHarness({ git: true });
   const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false, ...factoryOptions });
-  const manager = h.service.spawnCli('claude-code', h.workDir, 'Manager', { roleId: 'manager', factoryId: factory.id });
+  const manager = h.service.spawnCli('claude-code', h.workDir, 'Manager', { roleId: 'factory-manager', factoryId: factory.id });
   const plan = h.planManager.create(h.workDir, 'Add the Feature!', 'do it');
   const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
   const call = (sessionId: string, args: Record<string, unknown>) => callMcpTool(deps, 'factory_spawn', args, { sessionId });
@@ -108,7 +108,7 @@ describe('factory_spawn: refusals leave nothing behind', () => {
     const { h, plan, spawnWorker } = setup();
     const first = await spawnWorker();
     const other = h.factories.create({ projectId: h.project.id, name: 'Beta', targetBranch: 'main' });
-    const otherManager = h.service.spawnCli('claude-code', h.workDir, 'Manager 2', { roleId: 'manager', factoryId: other.id });
+    const otherManager = h.service.spawnCli('claude-code', h.workDir, 'Manager 2', { roleId: 'factory-manager', factoryId: other.id });
     await expect(h.service.factorySpawn(otherManager.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/already exists/);
     expect(existsSync(first.worktree!.path)).toBe(true);
     expect([...h.sessions.values()].filter(s => s.factoryRoleId === 'worker')).toHaveLength(1);

@@ -1696,7 +1696,7 @@ export class HelmControlService extends EventEmitter {
     this.requireCallerMaySpawn(opts.creatorSessionId);
     if (opts.factoryId) {
       this.requireFactories().mustGet(opts.factoryId);
-      if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "manager"');
+      if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
     }
     // A worktree role writes only inside its own worktree, and only factory_spawn makes one.
     if (opts.roleId && opts.roleId !== ADHOC_ROLE_ID && this.requireRoles().resolve(opts.roleId).write === 'worktree') {

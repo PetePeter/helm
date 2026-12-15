@@ -2,8 +2,8 @@
 
 **Status: backend only, built in slices (roles, factory instances, enforcement, spawning so far). No UI yet.**
 
-A Factory lets one session (the *manager*) run a small team of other sessions
-(*workers*, *reviewers*) on a project without anyone being able to wreck the
+A Factory lets one session (the *factory manager*) run a small team of other sessions
+(*sequence managers*, *workers*, *reviewers*) on a project without anyone being able to wreck the
 checkout. The aim is not trust in the models but containment: what a session may
 change is decided by Helm, not by its prompt.
 
@@ -17,7 +17,8 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | Role | write | canSpawn | Job |
 |---|---|---|---|
 | `adhoc` (default) | any | yes | Exactly today's behaviour. Fixed: it cannot be edited. |
-| `manager` | none | yes | Plans, delegates, reviews, merges. |
+| `factory-manager` | none | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. |
+| `sequence-manager` | none | yes | Runs one stream of work for the factory manager; spawns workers and reviewers. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
 | `reviewer` | none | no | Reads and reports. |
 
@@ -41,7 +42,7 @@ graph LR
 
 ## A Factory is an instance
 
-A factory is one manager with its workers on one project, working toward a target
+A factory is one factory manager with its team on one project, working toward a target
 branch. A project can run **many at once** (say, one per feature line), so a factory
 has its own id rather than being a per-project setting: `id`, `projectId`, `name`,
 `targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true).
@@ -130,7 +131,7 @@ sequenceDiagram
   means no refusal.
 - **Rollback**: if the process cannot start or the plan cannot be claimed, the
   session, worktree, branch and project directory are removed again.
-- A reviewer or manager spawns in the project directory, with no worktree and no
+- A reviewer or either manager spawns in the project directory, with no worktree and no
   plan claim.
 
 ## Known limits

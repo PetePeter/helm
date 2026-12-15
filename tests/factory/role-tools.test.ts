@@ -23,7 +23,7 @@ describe('role_* MCP tools', () => {
   it('role_list shows the four built-ins; role_get fails clearly for an unknown id', async () => {
     const { call } = setup();
     const roles = await call('role_list') as Array<{ id: string }>;
-    expect(roles.map(r => r.id)).toEqual(['adhoc', 'manager', 'worker', 'reviewer']);
+    expect(roles.map(r => r.id)).toEqual(['adhoc', 'factory-manager', 'sequence-manager', 'worker', 'reviewer']);
     await expect(call('role_get', { id: 'nope' })).rejects.toThrow(/Role not found/);
   });
 

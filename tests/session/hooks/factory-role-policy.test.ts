@@ -62,10 +62,10 @@ describe('write:worktree (worker)', () => {
 describe('write:none (manager, reviewer)', () => {
   it('denies every write tool of every CLI, pointing at delegation', () => {
     for (const tool of ['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch', 'edit', 'create']) {
-      const d = decide(pre(tool, { file_path: join(WORKTREE, 'a.ts') }), 'manager');
+      const d = decide(pre(tool, { file_path: join(WORKTREE, 'a.ts') }), 'factory-manager');
       expect(d.decision, tool).toBe('deny');
     }
-    expect(decide(pre('Write', { file_path: 'a' }), 'manager').reason).toContain('factory_spawn');
+    expect(decide(pre('Write', { file_path: 'a' }), 'factory-manager').reason).toContain('factory_spawn');
     expect(decide(pre('Write', { file_path: 'a' }), 'reviewer').reason).toMatch(/report|session_send_text/);
   });
 });
@@ -84,7 +84,7 @@ describe('git guard (every factory role)', () => {
     ['echo hi; git push', 'push'],
   ];
   it.each(shellCases)('denies `%s`', (command) => {
-    for (const roleId of ['manager', 'worker', 'reviewer']) {
+    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
       expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
     }
   });
@@ -108,7 +108,7 @@ describe('git guard (every factory role)', () => {
 
   it('fails closed when a shell call has no readable command', () => {
     expect(decide(pre('Bash', {}), 'worker').decision).toBe('deny');
-    expect(decide(pre('Bash'), 'manager').decision).toBe('deny');
+    expect(decide(pre('Bash'), 'factory-manager').decision).toBe('deny');
   });
 });
 

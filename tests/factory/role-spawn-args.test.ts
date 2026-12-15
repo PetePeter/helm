@@ -7,12 +7,12 @@ const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
 describe('roleSpawnArgs', () => {
   it('sandboxes codex per write scope', () => {
     expect(roleSpawnArgs(role('reviewer'), 'codex')).toBe('--sandbox read-only');
-    expect(roleSpawnArgs(role('manager'), 'codex')).toBe('--sandbox read-only');
+    expect(roleSpawnArgs(role('factory-manager'), 'codex')).toBe('--sandbox read-only');
     expect(roleSpawnArgs(role('worker'), 'codex')).toBe('--sandbox workspace-write');
   });
 
   it('takes the file-writing tools away from a write:none claude, and leaves a worker to the hook policy', () => {
-    expect(roleSpawnArgs(role('manager'), 'claude')).toBe('--disallowedTools Edit,MultiEdit,Write,NotebookEdit');
+    expect(roleSpawnArgs(role('factory-manager'), 'claude')).toBe('--disallowedTools Edit,MultiEdit,Write,NotebookEdit');
     expect(roleSpawnArgs(role('worker'), 'claude')).toBe('');
   });
 
@@ -28,6 +28,6 @@ describe('roleSpawnArgs', () => {
 
   it('refuses a restricted role on a tool Helm cannot confine (no provider, no hooks)', () => {
     expect(() => roleSpawnArgs(role('worker'), null)).toThrow(/cannot confine/);
-    expect(() => roleSpawnArgs(role('manager'), null)).toThrow(/cannot confine/);
+    expect(() => roleSpawnArgs(role('factory-manager'), null)).toThrow(/cannot confine/);
   });
 });

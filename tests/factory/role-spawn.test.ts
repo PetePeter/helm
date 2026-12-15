@@ -47,7 +47,7 @@ describe('spawning a session with a role', () => {
   it('stops a role without canSpawn from creating sessions, but not adhoc or manager callers', () => {
     const h = makeFactoryHarness();
     h.sessions.set('reviewer-1', { id: 'reviewer-1', name: 'R', cliType: 'claude-code', factoryRoleId: 'reviewer' });
-    h.sessions.set('manager-1', { id: 'manager-1', name: 'B', cliType: 'claude-code', factoryRoleId: 'manager' });
+    h.sessions.set('manager-1', { id: 'manager-1', name: 'B', cliType: 'claude-code', factoryRoleId: 'factory-manager' });
     h.sessions.set('plain-1', { id: 'plain-1', name: 'P', cliType: 'claude-code' });
 
     expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'reviewer-1' })).toThrow(/may not create sessions/);
@@ -73,7 +73,7 @@ describe('role limits at spawn', () => {
     const h = makeFactoryHarness();
     h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
     expect(spawnedCommand(h)).toBe('codex --sandbox read-only');
-    h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'manager' });
+    h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
     expect(spawnedCommand(h)).toBe('claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit');
   });
 

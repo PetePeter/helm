@@ -24,7 +24,7 @@ describe('RoleManager', () => {
   it('ships adhoc as unrestricted and the factory roles with their enforcement shape', () => {
     const { roles } = manager();
     expect(roles.resolve(undefined)).toMatchObject({ id: 'adhoc', write: 'any', canSpawn: true });
-    expect(roles.get('manager')).toMatchObject({ write: 'none', canSpawn: true });
+    expect(roles.get('factory-manager')).toMatchObject({ write: 'none', canSpawn: true });
     expect(roles.get('worker')).toMatchObject({ write: 'worktree', canSpawn: false });
     expect(roles.get('reviewer')).toMatchObject({ write: 'none', canSpawn: false });
   });

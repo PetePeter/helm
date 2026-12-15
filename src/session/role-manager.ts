@@ -18,8 +18,12 @@ const MAX_BRIEF_CHARS = 4000;
 export const BUILTIN_ROLES: readonly RoleDefinition[] = [
   { id: ADHOC_ROLE_ID, name: 'Ad hoc', skills: [], write: 'any', canSpawn: true, brief: '' },
   {
-    id: 'manager', name: 'Manager', skills: [], write: 'none', canSpawn: true,
-    brief: 'You are a manager: you plan, delegate and review, you never write code yourself. Spawn workers and reviewers with factory_spawn, check progress with factory_status, and land finished work with factory_merge.',
+    id: 'factory-manager', name: 'Factory manager', skills: [], write: 'none', canSpawn: true,
+    brief: 'You are the manager of a factory: you plan, delegate and review, you never write code yourself. Spawn sequence managers with factory_spawn, check progress with factory_status, and land finished work with factory_merge.',
+  },
+  {
+    id: 'sequence-manager', name: 'Sequence manager', skills: [], write: 'none', canSpawn: true,
+    brief: 'You are a sequence manager: you run one stream of work for the factory manager that spawned you. You never write code yourself. Spawn workers and reviewers (only those) with factory_spawn, review what they report, and land finished work with factory_merge.',
   },
   {
     id: 'worker', name: 'Worker', skills: [], write: 'worktree', canSpawn: false,
