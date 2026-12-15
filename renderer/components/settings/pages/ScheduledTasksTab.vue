@@ -3,10 +3,10 @@ import { appClient, attachmentsClient, configClient, contextsClient, deliveryCli
 /**
  * ScheduledTasksTab.vue -- UI for creating and managing scheduled tasks.
  */
-import { ref, computed, onMounted, onUnmounted, watch, ref as templateRef } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import AppButton from '../../common/AppButton.vue';
 import type { ScheduledTask, ScheduledTaskFrozenPolicy, ScheduledTaskHistoryEntry, ScheduledTaskMode, ScheduledTaskScheduleSelection } from '../../../../src/types/scheduled-task.js';
-import { CronEngine } from '../../../../src/utils/cron-engine.js';
+import { CronEngine, type CronValidationResult } from '../../../../src/utils/cron-engine.js';
 import QuickSpawnModal from '../../modals/QuickSpawnModal.vue';
 import DirPickerModal from '../../modals/DirPickerModal.vue';
 import Badge from '../../common/Badge.vue';
@@ -66,7 +66,6 @@ const availableCliTypes = ref<string[]>([]);
 const availableDirs = ref<{ name: string; path: string }[]>([]);
 const availableSessions = ref<Array<{ id: string; name: string; cliType: string; workingDir?: string }>>([]);
 
-const popupRoot = templateRef<HTMLElement | null>('popupRoot');
 const { onKeydown: trapOnKeydown } = useFocusTrap('.scheduled-tasks-tab--popup');
 const modalStack = useModalStack();
 
@@ -96,7 +95,7 @@ const sortedTasks = computed(() => [...tasks.value].sort((a, b) => {
   return new Date(a.scheduledTime).getTime() - new Date(b.scheduledTime).getTime();
 }));
 const formVisible = computed(() => props.popup || showCreateForm.value);
-const cronValidation = computed(() => {
+const cronValidation = computed((): CronValidationResult & { nextRunAt?: Date } => {
   if (scheduleKind.value !== 'cron') return { valid: true };
   const validation = CronEngine.validate(cronExpression.value);
   if (!validation.valid || !formTime.value) return validation;
@@ -265,7 +264,8 @@ async function createTask(): Promise<void> {
         : await schedulerClient.scheduledTaskCreate({ ...common, ...schedule });
     }
     if (result) {
-      emit(editingTaskId.value ? 'task-updated' : 'task-created', result);
+      if (editingTaskId.value) emit('task-updated', result);
+      else emit('task-created', result);
       if (props.popup) emit('close');
       else { showCreateForm.value = false; resetForm(); await loadTasks(); }
     } else {
@@ -365,7 +365,7 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer); modalStack.po
 </script>
 
 <template>
-  <div ref="popupRoot" class="scheduled-tasks-tab" :class="{ 'scheduled-tasks-tab--popup': popup }" @keydown="popup ? trapOnKeydown($event) : undefined">
+  <div class="scheduled-tasks-tab" :class="{ 'scheduled-tasks-tab--popup': popup }" @keydown="popup ? trapOnKeydown($event) : undefined">
     <div v-if="!popup" class="st-header">
       <h2 class="st-title">Scheduled Tasks</h2>
       <span class="st-count">{{ tasks.length }} task{{ tasks.length !== 1 ? 's' : '' }}</span>

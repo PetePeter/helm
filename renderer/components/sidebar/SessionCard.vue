@@ -110,7 +110,7 @@ export interface SessionCardProps {
   selected?: boolean;
   /** Select mode: something is ticked, so every row shows a checkbox gutter. */
   selecting?: boolean;
-  llmNotifications?: Array<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>;
+  llmNotifications?: ReadonlyArray<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>;
   flashEntry?: { phase: 'pulse' | 'solid' } | null;
   shortcutKey?: number | null;
   /**

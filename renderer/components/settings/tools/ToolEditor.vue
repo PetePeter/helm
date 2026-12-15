@@ -34,7 +34,7 @@ const HELM_AUTOFILLED_ENV_ITEMS = [
   { name: 'HELM_SESSION_ID', value: '<autofilled by helm>' },
   { name: 'HELM_SESSION_NAME', value: '<autofilled by helm>' },
 ] as const;
-const HELM_AUTOFILLED_ENV_NAMES = new Set(HELM_AUTOFILLED_ENV_ITEMS.map((item) => item.name));
+const HELM_AUTOFILLED_ENV_NAMES: ReadonlySet<string> = new Set(HELM_AUTOFILLED_ENV_ITEMS.map((item) => item.name));
 const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8080/v1';
 const DEFAULT_MAX_TOOL_ROUNDS = 25;
 type ApiToolCatalogItem = { name: string; description: string; source: 'native' | 'helm' };
@@ -84,7 +84,7 @@ export interface ToolEditorData {
   /** The one cache timer: absent/null = Default, 0 = Off, N = custom minutes. */
   cacheExpireMinutes?: number | null;
   contextWindow?: number;
-  contextLimits?: ContextLimits;
+  contextLimits?: ContextLimits | null;
   keepWarmPrompt?: string;
   mouseTracking?: boolean;
   bindingProfileId?: string;
@@ -385,7 +385,7 @@ function initForm(): void {
   name.value = d.name ?? '';
   nameError.value = null;
   envItems.value = Array.isArray(d.env)
-    ? d.env.map(item => ({
+    ? d.env.map((item): EnvItem => ({
         id: nextEnvId++,
         name: typeof item?.name === 'string' ? item.name : '',
         value: typeof item?.value === 'string' ? item.value : '',
