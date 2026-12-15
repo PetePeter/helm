@@ -90,7 +90,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     deliverText: vi.fn((sessionId: string, text: string) => { delivered.push({ sessionId, text }); return Promise.resolve(); }),
   };
   const cliEntries: Record<string, Record<string, unknown>> = {
-    'claude-code': { name: 'Claude Code', spawnCommand: 'claude', provider: 'claude' },
+    'claude-code': { name: 'Claude Code', spawnCommand: 'claude', provider: 'claude', helmActions: { export: '/export {path}{Enter}', compact: '/compact {instruction}{Enter}', clear: '/clear{Enter}' } },
     'codex': { name: 'Codex', spawnCommand: 'codex', resumeCommand: 'codex resume {cliThreadId}', provider: 'codex' },
     'copilot': { name: 'Copilot', spawnCommand: 'copilot', provider: 'copilot' },
     'plain': { name: 'Plain tool', spawnCommand: 'plain.exe' },

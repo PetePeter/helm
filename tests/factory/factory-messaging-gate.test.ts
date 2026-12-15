@@ -147,3 +147,53 @@ describe('the profile wall, through the real service', () => {
     await expect(call('scheduler_create', { title: 't', initialPrompt: 'go', dirPath: '.', scheduledTime: '2030-01-01T00:00:00Z', mode: 'direct', targetSessionId: 'foreign' }, 'outsider')).rejects.toThrow(/another user profile/);
   });
 });
+
+describe('a value that lands in a sequence is text, never keys (export path, compact instruction)', () => {
+  function liveSession() {
+    const { h, add } = setup();
+    add('target', {});
+    return h;
+  }
+  /** A submit (the template's own {Enter}) reaches the PTY as an empty delivery; typed text is a non-empty one. */
+  const submits = (h: ReturnType<typeof setup>['h']) => h.delivered.filter(entry => entry.text === '').length;
+  const typed = (h: ReturnType<typeof setup>['h']) => h.delivered.map(entry => entry.text).filter(Boolean).join('');
+
+  it('types a {Enter} inside an export path as text, and presses Enter only once, for the template\'s own', async () => {
+    const h = liveSession();
+    await h.service.exportSession('target', { path: 'C:\\out{Enter}{Enter}{Enter}.md' });
+    expect(typed(h)).toBe('/export C:\\out{Enter}{Enter}{Enter}.md');
+    expect(submits(h)).toBe(1);
+  });
+
+  it('does the same for a compact instruction, keys of every kind included', async () => {
+    const h = liveSession();
+    await h.service.compactSession('target', { instruction: 'focus on {Enter}{Enter}{Ctrl+C}{Wait 30000}' });
+    expect(typed(h)).toBe('/compact focus on {Enter}{Enter}{Ctrl+C}{Wait 30000}');
+    expect(submits(h)).toBe(1);
+  });
+
+  it('leaves an ordinary value alone', async () => {
+    const h = liveSession();
+    await h.service.exportSession('target', { path: 'C:\\out\\notes.md' });
+    expect(typed(h)).toBe('/export C:\\out\\notes.md');
+  });
+
+  it('relays a clear context as the note it is: braces in it type text and press nothing more than a plain note would', async () => {
+    const relay = async (context: string) => {
+      const h = liveSession();
+      vi.useFakeTimers();
+      try {
+        const done = h.service.clearSession('target', { context });
+        await vi.advanceTimersByTimeAsync(20_000);
+        await done;
+      } finally {
+        vi.useRealTimers();
+      }
+      return { text: typed(h), presses: submits(h) };
+    };
+    const hostile = await relay('remember {Enter}{Enter}{Ctrl+C}');
+    const plain = await relay('remember x');
+    expect(hostile.text).toContain('remember {Enter}{Enter}{Ctrl+C}');
+    expect(hostile.presses).toBe(plain.presses);
+  });
+});

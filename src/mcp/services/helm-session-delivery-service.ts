@@ -624,6 +624,7 @@ export class HelmSessionDeliveryService {
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,
+      literal: true,
       verifyDelivery: {
         label: 'session_clear context',
         delayMs: getDeliveryVerifyDelayMs(),
@@ -775,7 +776,7 @@ export class HelmSessionDeliveryService {
       return { ok: true, action: 'compact', sessionId: session.id, handoverPending: false, note: ALREADY_COMPACTED_NOTE };
     }
     const template = this.requireActionTemplate(session.cliType, 'compact');
-    const sequence = fillTemplate(template, { instruction: options?.instruction?.trim() ?? '' });
+    const sequence = fillTemplate(template, { instruction: options?.instruction?.trim() ?? '' }, { sequence: true });
 
     const handoverText = options?.handover?.trim();
     const handover = this.handover;
@@ -845,7 +846,7 @@ export class HelmSessionDeliveryService {
     }
     const session = this.requireRunningSession(sessionRef);
     const template = this.requireActionTemplate(session.cliType, 'export');
-    const sequence = fillTemplate(template, { path: exportPath });
+    const sequence = fillTemplate(template, { path: exportPath }, { sequence: true });
 
     logger.info(`[HelmSessionDelivery] session_export for "${session.name}" (${session.id}) → ${exportPath}`);
     await this.deliverActionSequence(session.id, sequence);
@@ -902,6 +903,7 @@ export class HelmSessionDeliveryService {
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,
       impliedSubmit: true,
+      rawSequence: true,
     });
   }
 

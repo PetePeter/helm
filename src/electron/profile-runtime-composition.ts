@@ -664,6 +664,8 @@ export class ProfileRuntimeComposition {
           ptyManager: this.ptyManager,
           sessionManager,
           configLoader,
+          // A handover is a note for the session to READ: braces in it are text, never keys to press.
+          literal: true,
           verifyDelivery: { label: 'handover', delayMs: 4000, retrySubmit: true },
         });
       },
