@@ -51,6 +51,7 @@ Everything that could collide with the real instance, and how each is handled:
 | Ambient `HELM_*` env | A sandbox launched from a Helm session would inherit that session's token/URLs. They are scrubbed at boot, so no sandbox PTY ever sees the real session's credentials |
 | CLI hooks | See [Hooks](#hooks) |
 | Global CLI MCP registration (Settings → MCP → Global CLI Setup) | Those commands rewrite the user's real `~/.claude.json` / `~/.codex/config.toml` at this instance's port. In a sandbox the Run buttons are disabled and a warning shows |
+| CLI → Helm MCP (`401` in a sandbox) | Per-launch `--mcp-config` / `-c mcp_servers.helm.url=…`, see [Hooks](#hooks) |
 | Phone bridges | See [Disabled by default](#disabled-by-default) and [Phone bridge](#phone-bridge-for-an-android-emulator) |
 | Window marker | Title prefixed `[SANDBOX <name>]` (also on non-main windows and the document title) and a solid **magenta** badge bottom-right — `--sandbox` colour, used nowhere else, not a status colour or an activity dot |
 | Global shortcuts, tray, login item, OS protocol handlers | Helm registers none; the `helm-img`/`helm-artifact` schemes are in-process only |
@@ -109,10 +110,27 @@ The sandbox never installs, updates or removes the global hook files (`~/.claude
 is read **read-only against the real install's shim path**, so Settings → CLI Integrations reports truthfully and
 shows a sandbox note — including when hooks are missing.
 
-**MCP from sandbox CLIs.** Claude/Codex register Helm's MCP at a fixed URL in their user config. A sandbox CLI
-therefore dials the real port with a sandbox token and gets `401` — safe, but no Helm tools. Point it at the
-sandbox per run with the `HELM_MCP_URL` env every sandbox session has (e.g. `claude --strict-mcp-config
---mcp-config <json using $HELM_MCP_URL>`).
+**MCP from sandbox CLIs.** Claude and Codex register Helm's MCP once, **globally**, at the real instance's fixed URL
+(the token and session id come from the PTY env, the URL does not). Left alone, a sandbox CLI would dial the real
+port with a sandbox token and get a `401`. So in a sandbox the spawn path appends, to that one launch only:
+
+| CLI | Appended (last on the line) | Effect |
+|---|---|---|
+| Claude | `--mcp-config <sandbox>/mcp-claude.json` | The file's `helm` server points at the sandbox port and keeps `${HELM_MCP_TOKEN}` / `${HELM_SESSION_ID}` as per-launch placeholders, so each session authenticates as itself. It overrides the global `helm` entry; `--strict-mcp-config` is **not** used, so your other MCP servers still load |
+| Codex | `-c mcp_servers.helm.url=http://127.0.0.1:<port>/mcp` | Overrides only the URL; the `bearer_token_env_var` (`HELM_MCP_TOKEN`) from the global entry still supplies the session token |
+| Copilot, plain shells | nothing | |
+
+The family comes from the CLI type's `provider` (else the same name/command inference hooks use). Resume
+commands get it too. `~/.claude.json` and `~/.codex/config.toml` are never touched, and a non-sandbox launch is
+byte-for-byte what the CLI type says. Claude's `--mcp-config` is variadic, which is why the arguments go last.
+
+Verified end to end: a sandbox Claude session called `session_info`, the **sandbox** answered as that session, and
+the real Helm's log recorded nothing. (Claude shows its folder-trust prompt in a new workspace, with the cursor on
+*No, exit* — send `{Down}{Enter}`.)
+
+Two things a sandbox cannot isolate: your CLI types' own commands run as configured (for example a
+`codex-profiles load …` prefix switches the real Codex profile), and Claude itself records folder trust and
+transcripts for the workspace path under your real `~/.claude`.
 
 ## One at a time
 
