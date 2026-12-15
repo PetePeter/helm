@@ -145,11 +145,11 @@ describe('factory_spawn: refusals leave nothing behind', () => {
     expect([...h.sessions.values()].filter(s => s.factoryRoleId === 'worker')).toHaveLength(1);
   });
 
-  it('refuses another factory, a plan of another project, and a caller outside any factory without an id', async () => {
+  it('refuses another factory, a plan of another project, and an ad hoc caller', async () => {
     const { h, manager, plan } = setup();
     await expect(h.service.factorySpawn(manager.id, { factoryId: 'other', planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/cannot spawn into/);
     const loner = h.service.spawnCli('claude-code', h.workDir, 'Loner', {});
-    await expect(h.service.factorySpawn(loner.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/factoryId is required/);
+    await expect(h.service.factorySpawn(loner.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/Only a factory manager or sequence manager spawns/);
     await expect(h.service.factorySpawn(manager.id, { planId: 'P-9999', roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/Plan not found/);
     await expect(h.service.factorySpawn(undefined, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/from a session/);
   });

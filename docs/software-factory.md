@@ -180,6 +180,28 @@ user's branch or merges over their work).
   branch of their own; adhoc sessions, a factory manager and reviewers close as before.
   Helm's internal closes (merge, rollback) bypass it.
 
+## The messaging boundary and ad hoc members
+
+A factory is **sealed both ways**, by one function (`canDeliver`, in
+`factory-messaging.ts`) that every inter-session send asks: `session_send_text`,
+`session_send_input`, `session_clear` / `compact` / `quick_compact`, another
+session's draft, and a Mess poke to a named session.
+
+| Sender | Target | Result |
+|---|---|---|
+| the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
+| outside any factory (or another factory, or a Fleet peer) | a factory member | refused: *attach a session to factory X to talk to its factory manager* |
+| a factory member | a session outside its factory | refused |
+| role session | role session, same factory | allowed |
+| attached ad hoc member | factory manager / sequence manager | allowed |
+| attached ad hoc member | worker / reviewer | refused |
+
+An **attached ad hoc member** is a normal session with `factoryId` set (`factory_attach`,
+or the same service method from the UI): role `adhoc`, full write access, no worktree,
+no close gate, no role enforcement. It exists so the user can reach the managers from
+a normal session. It cannot spawn factory roles, and nothing can self-attach: only the
+user or a manager of that factory attaches one.
+
 ## Known limits
 
 - A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are

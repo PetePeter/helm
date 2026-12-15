@@ -30,8 +30,10 @@ import { HelmContextService } from './services/helm-context-service.js';
 import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
+import { isMobileSessionId } from '../mobile/mobile-identity.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
-import { ADHOC_ROLE_ID, type RoleManager } from '../session/role-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
+import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
 import type { Factory, RoleDefinition } from '../types/factory.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
@@ -1239,6 +1241,7 @@ export class HelmControlService extends EventEmitter {
   }
 
   postMess(sessionId: string, text: string, targetSessionId?: string): { ok: true } {
+    if (targetSessionId) this.assertMayDeliver(sessionId, targetSessionId);
     return this.requireMessService().post(sessionId, text, targetSessionId);
   }
 
@@ -1694,7 +1697,7 @@ export class HelmControlService extends EventEmitter {
     name: string | undefined,
     opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string; factoryId?: string } = {},
   ) {
-    this.requireCallerMaySpawn(opts.creatorSessionId);
+    this.requireCallerMaySpawn(opts.creatorSessionId, opts);
     if (opts.factoryId) {
       this.requireFactories().mustGet(opts.factoryId);
       if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
@@ -1714,13 +1717,58 @@ export class HelmControlService extends EventEmitter {
    * A role with canSpawn=false (worker, reviewer) never creates sessions: its
    * superior decides who works. Adhoc and role-less callers are unrestricted.
    */
-  private requireCallerMaySpawn(callerSessionId: string | undefined): void {
-    const roleId = callerSessionId ? this.sessionManager.getSession(callerSessionId)?.factoryRoleId : undefined;
-    if (!roleId || roleId === ADHOC_ROLE_ID) return;
+  private requireCallerMaySpawn(callerSessionId: string | undefined, opts: { roleId?: string } = {}): void {
+    const caller = callerSessionId ? this.sessionManager.getSession(callerSessionId) : undefined;
+    const roleId = caller?.factoryRoleId;
+    if (!roleId || roleId === ADHOC_ROLE_ID) {
+      if (caller?.factoryId && opts.roleId && opts.roleId !== ADHOC_ROLE_ID) {
+        throw new Error('An ad hoc session attached to a factory cannot spawn factory roles; ask the factory manager.');
+      }
+      return;
+    }
     const role = this.roleManager?.get(roleId);
     if (!role || !role.canSpawn) {
       throw new Error(`Your role "${roleId}" may not create sessions. Ask the session that spawned you (reportsTo / createdBySessionId) to do it.`);
     }
+  }
+
+  /**
+   * The factory messaging boundary (docs/software-factory.md) for every inter-session send.
+   * No sender, or a phone, is the user and is never restricted; a Fleet peer is an outsider.
+   * A target that does not exist is left to the caller's own "not found" error.
+   */
+  assertMayDeliver(senderSessionId: string | undefined, targetRef: string): void {
+    const target = this.sessionManager.getSession(targetRef)
+      ?? this.sessionManager.getAllSessions().find(session => session.name === targetRef);
+    if (!target) return;
+    const sender: MessagingParty | null = !senderSessionId || isMobileSessionId(senderSessionId)
+      ? null
+      : this.sessionManager.getSession(senderSessionId) ?? { id: senderSessionId, name: senderSessionId };
+    const verdict = canDeliver(sender, target, id => this.factoryManager?.get(id)?.name ?? id);
+    if (!verdict.allowed) throw new Error(verdict.reason);
+  }
+
+  /**
+   * Attach an ad hoc session to a factory so the user can talk to its managers from a
+   * normal session: factoryId only. It keeps full write access, gets no worktree and no
+   * close gate, and cannot spawn factory roles. `callerSessionId` is absent for the
+   * desktop UI; an LLM caller must be a manager of that same factory (never self-attach).
+   */
+  factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string } {
+    const factory = this.requireFactories().mustGet(factoryId);
+    const session = this.sessionManager.getSession(sessionRef)
+      ?? this.sessionManager.getAllSessions().find(s => s.name === sessionRef);
+    if (!session) throw new Error(`Session not found: ${sessionRef}`);
+    if (session.factoryId) throw new Error(`"${session.name}" already belongs to a factory`);
+    if (session.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) throw new Error(`"${session.name}" works under the role ${session.factoryRoleId}; only an ad hoc session can be attached`);
+    if (callerSessionId && !isMobileSessionId(callerSessionId)) {
+      const caller = this.sessionManager.getSession(callerSessionId);
+      const mayInvite = caller?.factoryId === factory.id
+        && (caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID || caller.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID);
+      if (!mayInvite) throw new Error('Only the user, or a manager of that factory, can attach a session to it');
+    }
+    this.sessionManager.updateSession(session.id, { factoryId: factory.id });
+    return { ok: true, sessionId: session.id, factoryId: factory.id };
   }
 
   listRoles(): RoleDefinition[] {
@@ -2112,6 +2160,7 @@ export class HelmControlService extends EventEmitter {
     text: string,
     options?: Parameters<HelmSessionDeliveryService['sendTextToSession']>[2],
   ) {
+    this.assertMayDeliver(options?.senderSessionId, sessionRef);
     return this.sessionDelivery.sendTextToSession(sessionRef, text, options);
   }
 
@@ -2124,6 +2173,7 @@ export class HelmControlService extends EventEmitter {
     sequence: string,
     options?: { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean },
   ) {
+    this.assertMayDeliver(options?.senderSessionId, sessionRef);
     return this.sessionDelivery.sendInputToSession(sessionRef, sequence, options);
   }
 
@@ -2131,10 +2181,12 @@ export class HelmControlService extends EventEmitter {
     sessionRef: string,
     options: { senderSessionId?: string; senderSessionName?: string; context?: string },
   ) {
+    this.assertMayDeliver(options.senderSessionId, sessionRef);
     return this.sessionDelivery.clearSession(sessionRef, options);
   }
 
-  async compactSession(sessionRef: string, options?: { instruction?: string; handover?: string }) {
+  async compactSession(sessionRef: string, options?: { instruction?: string; handover?: string; senderSessionId?: string }) {
+    this.assertMayDeliver(options?.senderSessionId, sessionRef);
     return this.sessionDelivery.compactSession(sessionRef, options);
   }
 
@@ -2142,6 +2194,7 @@ export class HelmControlService extends EventEmitter {
     sessionRef: string,
     options: { senderSessionId?: string; senderSessionName?: string; handover?: string },
   ) {
+    this.assertMayDeliver(options.senderSessionId, sessionRef);
     return this.sessionDelivery.quickCompactSession(sessionRef, options);
   }
 

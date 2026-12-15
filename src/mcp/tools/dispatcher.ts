@@ -179,6 +179,8 @@ function draftTarget(service: HelmControlService, authContext: AuthContext, args
   }
   const target = service.lookupSession(args.sessionId);
   if (!target) throw new Error(`Session not found: ${args.sessionId}`);
+  // A draft is a pad the target reads: the factory messaging boundary applies to writing and reading it.
+  if (target.id !== caller) service.assertMayDeliver(caller, target.id);
   return target.id;
 }
 
@@ -871,6 +873,7 @@ export async function callMcpTool(
         return service.compactSession(asString(args.sessionId, 'sessionId is required'), {
           ...(typeof args.instruction === 'string' ? { instruction: args.instruction } : {}),
           ...(typeof args.handover === 'string' ? { handover: args.handover } : {}),
+          ...(authContext.sessionId ? { senderSessionId: authContext.sessionId } : {}),
         });
       case 'session_quick_compact':
         return service.quickCompactSession(asString(args.sessionId, 'sessionId is required'), {
@@ -1170,6 +1173,8 @@ export async function callMcpTool(
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
         });
+      case 'factory_attach':
+        return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
       case 'factory_merge':
         return service.factoryMerge(requireCallerSession(authContext, 'factory_merge'), asString(args.sessionId ?? args.name, 'sessionId is required'));
       case 'mqtt_rule_create': {

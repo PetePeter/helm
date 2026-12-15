@@ -97,7 +97,10 @@ export class HelmFactoryService {
   async spawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
     const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
     if (!caller) throw new Error('factory_spawn must be called from a session: the caller becomes the new session\'s superior');
-    const callerRole = this.roles().get(caller.factoryRoleId ?? ADHOC_ROLE_ID);
+    if (!caller.factoryRoleId || caller.factoryRoleId === ADHOC_ROLE_ID) {
+      throw new Error('Only a factory manager or sequence manager spawns factory members; an ad hoc session attached to a factory cannot.');
+    }
+    const callerRole = this.roles().get(caller.factoryRoleId);
     if (!callerRole?.canSpawn) throw new Error(`Your role "${caller.factoryRoleId}" may not create sessions. Ask your superior.`);
 
     const factory = this.factoryFor(caller, params.factoryId);

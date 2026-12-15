@@ -13,6 +13,7 @@ import { ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
 export const ADHOC_ROLE_ID = 'adhoc';
 /** The root of a factory: its branch is the factory's target branch. */
 export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
+export const SEQUENCE_MANAGER_ROLE_ID = 'sequence-manager';
 const ROLE_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_BRIEF_CHARS = 4000;
 
