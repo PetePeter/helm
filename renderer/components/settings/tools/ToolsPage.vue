@@ -9,8 +9,8 @@ import { computed, ref, watch } from 'vue';
 import MasterDetail from '../primitives/MasterDetail.vue';
 import ToolEditor, { type ToolEditorValues, type ToolProvider } from './ToolEditor.vue';
 import type { ToolEditorBridgeData } from '../../../stores/modal-bridge.js';
+import type { NewToolKind } from '../../../composables/useSettingsController.js';
 
-export type NewToolKind = 'cli' | 'api' | 'comfyui';
 /** The kind is chosen here, once: a tool cannot change kind after creation. */
 const ADD_KINDS: Array<{ kind: NewToolKind; label: string }> = [
   { kind: 'cli', label: 'CLI tool' },
