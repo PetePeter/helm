@@ -542,6 +542,9 @@ export function sandboxHookShimPath(context: Pick<SandboxContext, 'realAppDataBa
   return path.join(context.realAppDataBase, APP_NAME, 'config', 'hooks', 'helm-hook-shim.py');
 }
 
+export const SANDBOX_EXTERNAL_SHELL_MESSAGE =
+  'Running MCP setup commands is disabled in sandbox mode: they re-register Helm in your REAL global CLI configs at this instance\'s port.';
+
 export const SANDBOX_HOOKS_MESSAGE =
   'Hook install/remove is disabled in sandbox mode: the CLIs\' global hook files (~/.claude, ~/.codex, ~/.copilot) belong to the real Helm.';
 

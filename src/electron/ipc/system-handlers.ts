@@ -10,7 +10,7 @@ import * as path from 'path';
 import { logger, logDir } from '../../utils/logger.js';
 import { getTempDir } from '../../utils/app-paths.js';
 import { getActiveSandbox } from '../../utils/sandbox-state.js';
-import { describeSandbox } from '../../utils/sandbox.js';
+import { SANDBOX_EXTERNAL_SHELL_MESSAGE, describeSandbox } from '../../utils/sandbox.js';
 import { forceDeleteTempFile } from '../../utils/temp-file-delete.js';
 import { spawn } from 'child_process';
 import { buildCmdScript, isAllowedSetupCommand } from '../../utils/external-shell-script.js';
@@ -49,6 +49,8 @@ export function setupSystemHandlers(dirname: string): void {
   });
   // system:runInExternalShell — run an MCP setup snippet in its own cmd.exe window.
   ipcMain.handle('system:runInExternalShell', async (_e, command: string) => {
+    // The renderer hides this in a sandbox, but the renderer is not the boundary: main refuses too.
+    if (getActiveSandbox()) return { success: false, error: SANDBOX_EXTERNAL_SHELL_MESSAGE };
     if (process.platform !== 'win32') return { success: false, error: 'Only supported on Windows' };
     if (typeof command !== 'string' || !isAllowedSetupCommand(command)) {
       logger.warn('[IPC] Refused to run a non-setup command in an external shell');
