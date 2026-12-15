@@ -4,8 +4,8 @@
  *
  * @vitest-environment jsdom
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { effectScope, type EffectScope } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { effectScope, watchEffect, type EffectScope } from 'vue';
 import { useSessionPreviews } from '../../renderer/composables/useSessionPreviews';
 import { PtyOutputBuffer } from '../../renderer/terminal/pty-output-buffer';
 import { setTerminalManager } from '../../renderer/runtime/terminal-provider';
@@ -68,5 +68,43 @@ describe('useSessionPreviews', () => {
     const { linesFor } = previews(buffer);
     expect(linesFor('a', 1)).toEqual(['line 10']);
     expect(linesFor('a', 2)).toEqual(['line 9', 'line 10']);
+  });
+});
+
+describe('useSessionPreviews change detection', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('returns the same array while a session tail is unchanged', () => {
+    const buffer = new PtyOutputBuffer();
+    buffer.append('a', lines(6));
+    const { linesFor } = previews(buffer);
+    const first = linesFor('a', 3);
+    expect(linesFor('a', 3)).toBe(first);
+
+    buffer.append('a', 'new line\n');
+    expect(linesFor('a', 3)).not.toBe(first);
+  });
+
+  it('does not make a row re-read when output leaves its tail unchanged, but does when it changes', async () => {
+    vi.useFakeTimers();
+    const buffer = new PtyOutputBuffer();
+    buffer.append('a', lines(6));
+    setTerminalManager({ getOutputBuffer: () => buffer } as never);
+    scope = effectScope();
+    let reads = 0;
+    scope.run(() => {
+      const { linesFor } = useSessionPreviews();
+      watchEffect(() => { linesFor('a', 3); reads++; });
+    });
+    expect(reads).toBe(1);
+
+    // Blank rows are skipped by the preview: the tail is the same three lines.
+    buffer.append('a', '\n\n   \n');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(reads).toBe(1);
+
+    buffer.append('a', 'fresh\n');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(reads).toBe(2);
   });
 });

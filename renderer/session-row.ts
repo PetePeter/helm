@@ -61,3 +61,24 @@ export function planRowChips(present: Partial<Record<RowChipKey, boolean>>, max 
   if (active.length <= max) return { shown: active, overflow: [] };
   return { shown: active.slice(0, max - 1), overflow: active.slice(max - 1) };
 }
+
+export interface DropdownAnchor { top: number; bottom: number; right: number }
+
+/**
+ * Where a fixed-position dropdown goes: under its anchor, right edges aligned,
+ * flipped above when it would run off the bottom of the viewport. Explicit
+ * coordinates, because a fixed box left at its static position sits where the
+ * row WOULD be unscrolled, and a list row is almost always scrolled.
+ */
+export function placeDropdown(
+  anchor: DropdownAnchor,
+  dropdownHeight: number,
+  viewport: { width: number; height: number },
+  gap = 2,
+): { top: number; right: number } {
+  const below = anchor.bottom + gap;
+  const top = below + dropdownHeight > viewport.height
+    ? Math.max(0, anchor.top - dropdownHeight - gap)
+    : below;
+  return { top, right: Math.max(0, viewport.width - anchor.right) };
+}

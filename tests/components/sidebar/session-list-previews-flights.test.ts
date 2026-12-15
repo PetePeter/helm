@@ -191,6 +191,62 @@ describe('Session List PTY previews', () => {
   });
 });
 
+describe('Session List preview width gate', () => {
+  let observers: Array<(entries: Array<{ contentRect: { width: number } }>) => void> = [];
+  let clientWidth = 0;
+
+  beforeEach(() => {
+    observers = [];
+    clientWidth = 0;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: (entries: Array<{ contentRect: { width: number } }>) => void) { observers.push(cb); }
+      observe() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => clientWidth);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reads no previews while the list is narrower than the preview breakpoint', async () => {
+    buffer.append('sA', 'out\n');
+    clientWidth = 419;
+    const list = mountList();
+    await nextTick();
+    expect(list.find('.preview').exists()).toBe(false);
+  });
+
+  it('starts reading them as soon as the list is wide enough, and stops when it narrows again', async () => {
+    buffer.append('sA', 'out\n');
+    clientWidth = 300;
+    const list = mountList();
+    await nextTick();
+    expect(list.find('.preview').exists()).toBe(false);
+
+    observers.forEach(cb => cb([{ contentRect: { width: 420 } }]));
+    await nextTick();
+    expect(list.get('[data-session-id="sA"] .preview').text()).toBe('out');
+
+    observers.forEach(cb => cb([{ contentRect: { width: 380 } }]));
+    await nextTick();
+    expect(list.find('.preview').exists()).toBe(false);
+  });
+
+  it('shows no placeholder either while narrow: the cell is not there at all', () => {
+    clientWidth = 300;
+    const list = mountList({
+      source: 'peer',
+      groups: [{ dirPath: 'peer:p1', displayName: 'Peer', kind: 'peer', collapsed: false, sessions: [
+        { id: 'sB', name: 'B', cliType: 'claude', peerAttached: false },
+      ] }],
+    });
+    expect(list.find('.placeholder').exists()).toBe(false);
+  });
+});
+
 describe('Session List Chat unread counts', () => {
   it('passes local per-session counts to cards and suppresses them for peer rows', () => {
     const local = mountList({ unreadChatCountFor: (sessionId: string) => sessionId === 'sA' ? 3 : 0 });

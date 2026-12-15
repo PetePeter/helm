@@ -1349,6 +1349,43 @@ describe('ConfigLoader', () => {
   });
 
   // =========================================================================
+  // Session group prefs
+  // =========================================================================
+
+  describe('session group prefs', () => {
+    it('keeps bookmarked directories when the renderer saves order, collapse and preview lines', () => {
+      loader.load();
+      loader.addBookmarkedDir('X:\\coding\\bookmarked');
+
+      // The renderer owns order / collapsed / preview lines and never sends
+      // `bookmarked`: main adds bookmarks itself when a session is cleaned up.
+      loader.setSessionGroupPrefs({ order: ['X:\\coding\\a'], collapsed: ['X:\\coding\\a'], sessionPreviewLines: 5 });
+
+      expect(loader.getSessionGroupPrefs()).toMatchObject({
+        order: ['X:\\coding\\a'],
+        collapsed: ['X:\\coding\\a'],
+        sessionPreviewLines: 5,
+        bookmarked: ['X:\\coding\\bookmarked'],
+      });
+      loader.load();
+      expect(loader.getSessionGroupPrefs().bookmarked).toEqual(['X:\\coding\\bookmarked']);
+    });
+
+    it('lets an explicit bookmarked list replace the stored one', () => {
+      loader.load();
+      loader.addBookmarkedDir('X:\\coding\\old');
+      loader.setSessionGroupPrefs({ order: [], collapsed: [], bookmarked: ['X:\\coding\\new'] });
+      expect(loader.getSessionGroupPrefs().bookmarked).toEqual(['X:\\coding\\new']);
+    });
+
+    it('does not invent a bookmarked list for a user with none', () => {
+      loader.load();
+      loader.setSessionGroupPrefs({ order: [], collapsed: [] });
+      expect(loader.getSessionGroupPrefs().bookmarked).toBeUndefined();
+    });
+  });
+
+  // =========================================================================
   // Dock workspace persistence
   // =========================================================================
 

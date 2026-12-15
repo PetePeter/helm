@@ -7,6 +7,14 @@
  * module wholesale, and bootstrap resolves this setting at load.
  */
 
+/**
+ * The list width (px) from which rows show a preview cell. The same number is
+ * the `@container session-list (min-width: 420px)` in SessionCard.vue, which
+ * lays the cell out; this copy lets SessionList stop reading previews at all
+ * while the CSS hides them (CSS cannot import a constant, hence the pair).
+ */
+export const SESSION_LIST_WIDE_MIN_PX = 420;
+
 /** 0 is "Off": rows stay compact at every width. */
 export const SESSION_PREVIEW_LINE_OPTIONS = [0, 1, 2, 3, 5, 8] as const;
 

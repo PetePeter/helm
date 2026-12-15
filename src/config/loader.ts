@@ -1205,9 +1205,15 @@ export class ConfigLoader {
     return this.settings!.sessionGroups ?? { order: [], collapsed: [] };
   }
 
+  /**
+   * Bookmarks are owned by add/removeBookmarkedDir (main adds one when a session
+   * is cleaned up), so a save that omits `bookmarked` leaves the stored list
+   * alone; the renderer saves order/collapse/preview lines without ever knowing it.
+   */
   setSessionGroupPrefs(prefs: SessionGroupPrefs): void {
     this.ensureLoaded();
-    this.settings!.sessionGroups = prefs;
+    const bookmarked = prefs.bookmarked ?? this.settings!.sessionGroups?.bookmarked;
+    this.settings!.sessionGroups = bookmarked === undefined ? prefs : { ...prefs, bookmarked };
     this.saveSettings();
   }
 

@@ -19,9 +19,9 @@ import ContextRing from './ContextRing.vue';
 import SessionRowChips from './SessionRowChips.vue';
 import type { SessionTodo } from '../../../src/types/todo.js';
 import Badge from '../common/Badge.vue';
-import { planRowChips, rowStatusIcons } from '../../session-row.js';
+import { placeDropdown, planRowChips, rowStatusIcons } from '../../session-row.js';
 import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-indicators.js';
-import { formatSessionEta } from '../../session-eta.js';
+import { describeEta, formatSessionEta } from '../../session-eta.js';
 import { sessionsState } from '../../stores/sessions-screen.js';
 import { VALID_SESSION_STATES } from '../../../src/types/session.js';
 
@@ -201,6 +201,11 @@ const fadeStyle = computed(() => {
 
 const renameInput = ref<HTMLInputElement | null>(null);
 const dropdownOptionRefs = ref<HTMLElement[]>([]);
+const stateBtnRef = ref<HTMLElement | null>(null);
+const dropdownRef = ref<HTMLElement | null>(null);
+const infoRef = ref<HTMLElement | null>(null);
+/** Viewport coordinates of the open state dropdown; null until measured. */
+const dropdownPos = ref<{ top: number; right: number } | null>(null);
 // Rename editing is exclusive, so the draft and caret belong to the one active card.
 const stateDropdownOpen = computed(() => sessionsState.stateDropdownSessionId === props.session.id);
 
@@ -246,6 +251,20 @@ watch(() => [sessionsState.renameSelectionStart, sessionsState.renameSelectionEn
   },
   { flush: 'post' },
 );
+
+// The dropdown is position:fixed. Left at its static position it would sit where the
+// row would be if the list were unscrolled, so it is placed from the button's rect.
+watch(stateDropdownOpen, async open => {
+  if (!open) { dropdownPos.value = null; return; }
+  await nextTick();
+  const anchor = (stateBtnRef.value ?? infoRef.value)?.getBoundingClientRect();
+  if (!anchor) return;
+  dropdownPos.value = placeDropdown(
+    anchor,
+    dropdownRef.value?.offsetHeight ?? 0,
+    { width: window.innerWidth, height: window.innerHeight },
+  );
+}, { immediate: true });
 
 watch(() => stateDropdownOpen.value ? sessionsState.stateDropdownFocusIndex : null,
   async index => {
@@ -326,8 +345,12 @@ const rowTooltip = computed(() => {
   for (const status of statusInfo.value.all) lines.push(`${status.icon} ${status.title}`);
   if (chipPlan.value.overflow.length) lines.push(overflowSummary.value);
   if (props.workingPlanLabel) lines.push(props.workingPlanTooltip || props.workingPlanLabel);
+  // The timer slot and the ^N hint hide when the info cell is squeezed, so the tooltip
+  // carries them. Nothing here ticks: the live ETA/age text lives in the timer itself.
+  if (props.session.eta) lines.push(describeEta(props.session.eta));
   lines.push(timerTooltip.value);
   if (props.userPromptElapsedText && props.session.lastUserPromptSource) lines.push(userPromptTimerTooltip.value);
+  if (props.shortcutKey != null) lines.push(`Jump to this session: ^${props.shortcutKey}`);
   return lines.join('\n');
 });
 
@@ -342,6 +365,20 @@ const showExtras = computed(() =>
 
 // A flash on a row with no other cue still has to read: the chips go outline-only while flashing.
 const isFlashing = computed(() => !!props.flashEntry);
+
+/**
+ * Keyboard focus inside the strip keeps it visible. :focus-within would also hold
+ * it open after a mouse click (the clicked button keeps focus until blur), so the
+ * browser's own :focus-visible heuristic decides: true for Tab, false for a click.
+ */
+const actionsKeyboardFocus = ref(false);
+function onActionsFocusIn(event: FocusEvent): void {
+  try {
+    actionsKeyboardFocus.value = (event.target as HTMLElement).matches(':focus-visible');
+  } catch {
+    actionsKeyboardFocus.value = false;
+  }
+}
 
 /** The state dropdown and the session menu pin the hover actions open while they are showing. */
 const actionsPinned = computed(() =>
@@ -461,11 +498,11 @@ function onCardClick(e: MouseEvent): void {
     @dragend="onDragEnd"
   >
     <!-- Info cell: the bordered, tinted card. Depth indents this cell and nothing else. -->
-    <div class="session-card__info" :title="rowTooltip">
+    <div ref="infoRef" class="session-card__info" :title="rowTooltip">
       <span v-if="fadeStyle" :key="session.lastPromptAt" class="session-prompt-fade" :style="fadeStyle" />
 
       <!-- Line 1: dot, name, at most two chips, one status icon, ETA or age. -->
-      <div class="session-name-line">
+      <div class="session-name-line" :class="{ 'session-name-line--busy': chipPlan.shown.length > 0 || !!statusInfo.primary }">
         <ContextRing
           :activity-level="activityLevel"
           :cli-type="session.cliType"
@@ -548,9 +585,15 @@ function onCardClick(e: MouseEvent): void {
           </span>
 
           <!-- Hover / keyboard / gamepad focus only; the row stays quiet otherwise. -->
-          <div class="session-actions" :class="{ 'session-actions--pinned': actionsPinned }">
+          <div
+            class="session-actions"
+            :class="{ 'session-actions--pinned': actionsPinned || actionsKeyboardFocus }"
+            @focusin="onActionsFocusIn"
+            @focusout="actionsKeyboardFocus = false"
+          >
             <button
               v-if="!readOnly && !stateReadOnly"
+              ref="stateBtnRef"
               class="session-state-btn"
               :class="colClass(1)"
               :title="stateLabel"
@@ -585,18 +628,21 @@ function onCardClick(e: MouseEvent): void {
         </template>
       </div>
 
-      <!-- The state dropdown opens just under line 1, at the row's right edge. -->
-      <div v-if="!readOnly && stateDropdownOpen" class="session-state-anchor">
-        <div class="session-state-dropdown">
-          <button
-            v-for="(s, i) in VALID_SESSION_STATES"
-            :key="s"
-            ref="dropdownOptionRefs"
-            class="session-state-option"
-            :class="{ active: s === sessionState, 'dropdown-focused': i === sessionsState.stateDropdownFocusIndex }"
-            @click.stop="selectState(s)"
-          >{{ STATE_LABELS[s] || s }}</button>
-        </div>
+      <!-- Fixed, placed from the state button's rect (see the watch above); hidden until measured. -->
+      <div
+        v-if="!readOnly && stateDropdownOpen"
+        ref="dropdownRef"
+        class="session-state-dropdown"
+        :style="dropdownPos ? { top: `${dropdownPos.top}px`, right: `${dropdownPos.right}px` } : { visibility: 'hidden' }"
+      >
+        <button
+          v-for="(s, i) in VALID_SESSION_STATES"
+          :key="s"
+          ref="dropdownOptionRefs"
+          class="session-state-option"
+          :class="{ active: s === sessionState, 'dropdown-focused': i === sessionsState.stateDropdownFocusIndex }"
+          @click.stop="selectState(s)"
+        >{{ STATE_LABELS[s] || s }}</button>
       </div>
 
       <!-- Line 2: mission, else the CLI's terminal title. One line, ellipsis, no scrolling. -->
@@ -692,8 +738,6 @@ function onCardClick(e: MouseEvent): void {
 .session-card.actions-pinned { z-index: 5; }
 
 .session-card__info {
-  /* What the hover actions fade into: the row's resting hover/focus background. */
-  --row-bg: var(--bg-tertiary);
   position: relative;
   isolation: isolate;
   display: flex;
@@ -714,7 +758,6 @@ function onCardClick(e: MouseEvent): void {
 .session-card:hover .session-card__info,
 .session-card.focused .session-card__info { background: var(--bg-tertiary); }
 .session-card.active .session-card__info {
-  --row-bg: var(--bg-hover);
   border-color: var(--accent);
   background: var(--bg-hover);
   /* 3px ring (1px border + 2px inset) plus an outer glow: selection must read at a glance. */
@@ -743,7 +786,6 @@ function onCardClick(e: MouseEvent): void {
 .session-card.peer-created:hover .session-card__info,
 .session-card.peer-created.focused .session-card__info,
 .session-card.peer-created.active .session-card__info {
-  --row-bg: var(--peer-session-bg-hover, #22374f);
   background: var(--peer-session-bg, #1b2b3f) !important;
 }
 .session-card.peer-created:hover .session-card__info,
@@ -753,7 +795,6 @@ function onCardClick(e: MouseEvent): void {
 .session-card.peer-created.active .session-card__info,
 .session-card.peer-created.active:hover .session-card__info,
 .session-card.peer-created.active.focused .session-card__info {
-  --row-bg: var(--bg-hover);
   background: var(--bg-hover) !important;
 }
 
@@ -771,11 +812,9 @@ function onCardClick(e: MouseEvent): void {
   50%, 100% { background-color: var(--accent);  color: var(--accent-contrast); }
 }
 .session-card.flash-pulse .session-card__info {
-  --row-bg: var(--bg-secondary);
   animation: flash-beat 1s infinite;
 }
 .session-card.flash-solid .session-card__info {
-  --row-bg: var(--accent);
   background-color: var(--accent) !important;
   color: var(--accent-contrast);
 }
@@ -866,19 +905,26 @@ function onCardClick(e: MouseEvent): void {
 }
 .session-attach-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 
-/* A squeezed info cell (wide list with a preview column, or deep nesting) drops
-   what the tooltip repeats, so the name never shrinks to a stub: first the
-   shortcut hint, then the time slot. */
-@container session-row (max-width: 290px) {
+/* A squeezed info cell (a wide list's preview column leaves ~210px at the 420px
+   breakpoint; nesting takes more) drops what the tooltip repeats, so the name
+   never shrinks to a stub. A plain row keeps its time; a row that already spends
+   line 1 on chips or a status icon gives the time up first. Each item is in the
+   row tooltip. */
+@container session-row (max-width: 230px) {
   .session-jump-key { display: none; }
+  .session-name-line--busy > .session-timer { display: none; }
+  .session-name-line .session-timer-icon { display: none; }
 }
-@container session-row (max-width: 250px) {
+@container session-row (max-width: 180px) {
   .session-name-line > .session-timer { display: none; }
 }
 
 /* ── Hover / focus actions ────────────────────────────────── */
 
-/* Floats over the right end of line 1 so revealing it never shifts the row. */
+/* A small toolbar floating over the right end of line 1, so revealing it never
+   shifts the row. It paints its own surface rather than fading into the row's:
+   the row can be tinted (noted, peer, frozen hatch, flashing) and no single fade
+   matches all of those. */
 .session-actions {
   position: absolute;
   right: 0;
@@ -887,18 +933,25 @@ function onCardClick(e: MouseEvent): void {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-left: var(--spacing-md);
-  background: linear-gradient(to right, transparent, var(--row-bg) var(--spacing-md));
+  padding: 0 2px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.1s;
 }
 .session-card:hover .session-actions,
 .session-card.focused .session-actions,
-.session-card:focus-within .session-actions,
 .session-actions--pinned {
   opacity: 1;
   pointer-events: auto;
+}
+/* A flash recolours every button to the flash text colour; the toolbar keeps its own surface. */
+.session-card.flash-pulse .session-card__info .session-actions button,
+.session-card.flash-solid .session-card__info .session-actions button {
+  color: var(--text-primary) !important;
 }
 
 .session-kebab,
@@ -936,12 +989,7 @@ function onCardClick(e: MouseEvent): void {
 }
 .session-close:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* State dropdown: opens under line 1; fixed so the list's scroll box cannot clip it. */
-.session-state-anchor {
-  display: flex;
-  justify-content: flex-end;
-  height: 0;
-}
+/* State dropdown: fixed (the list's scroll box cannot clip it), at coordinates from the script. */
 .session-state-dropdown {
   position: fixed;
   background: #2a2a2a;

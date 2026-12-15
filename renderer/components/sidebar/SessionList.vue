@@ -13,7 +13,7 @@ import SessionGroup from './SessionGroup.vue';
 import SessionCard from './SessionCard.vue';
 import EmptyState from '../common/EmptyState.vue';
 import { isNavItemFocused } from '../../session-groups.js';
-import { DEFAULT_SESSION_PREVIEW_LINES } from '../../session-preview-lines.js';
+import { DEFAULT_SESSION_PREVIEW_LINES, SESSION_LIST_WIDE_MIN_PX } from '../../session-preview-lines.js';
 import { hiddenFooterLabel } from '../../hidden-sessions.js';
 import { pickGroupFlashEntry } from '../../composables/useFlashAttention.js';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
@@ -147,10 +147,12 @@ watch(localTodoSessionIds, ids => { void todosStore.loadSessions(ids); }, { imme
 onMounted(() => {
   if (usesScheduledTaskIndicators) scheduledTaskIndicators.start();
   if (props.source !== 'peer') listEl.value?.addEventListener('wheel', onWheel, { passive: false });
+  observeListWidth();
 });
 
 onUnmounted(() => {
   listEl.value?.removeEventListener('wheel', onWheel);
+  widthObserver?.disconnect();
   wheelAccumulator.reset();
   if (usesScheduledTaskIndicators) scheduledTaskIndicators.stop();
 });
@@ -195,6 +197,30 @@ const { linesFor } = useSessionPreviews();
 const previewLineCount = computed(() => props.previewLines ?? DEFAULT_SESSION_PREVIEW_LINES);
 
 /**
+ * Whether the list is wide enough for the preview column. CSS decides what is
+ * SHOWN (a container query on this element); this decides what is READ, so a
+ * compact list does not build preview spans, or re-render them at 4 Hz per
+ * streaming session, for cells that are display:none. Without a
+ * ResizeObserver (tests) the list counts as wide.
+ */
+// Assume compact until measured: the first measurement lands before paint, and a compact
+// list (the common sidebar) then never builds preview spans at all.
+const listWide = ref(typeof ResizeObserver === 'undefined');
+let widthObserver: ResizeObserver | null = null;
+
+function observeListWidth(): void {
+  const el = listEl.value;
+  if (!el || typeof ResizeObserver === 'undefined') return;
+  // Content-box width, like the container query's.
+  listWide.value = el.clientWidth >= SESSION_LIST_WIDE_MIN_PX;
+  widthObserver = new ResizeObserver(entries => {
+    const width = entries[entries.length - 1]?.contentRect.width;
+    if (width !== undefined) listWide.value = width >= SESSION_LIST_WIDE_MIN_PX;
+  });
+  widthObserver.observe(el);
+}
+
+/**
  * Reads one row's tail, or null when previews are Off. The card calls it
  * during its own render, so a busy session re-renders only its own row, not
  * the whole list. A computed, so the function is stable until the setting
@@ -202,7 +228,7 @@ const previewLineCount = computed(() => props.previewLines ?? DEFAULT_SESSION_PR
  */
 const previewSource = computed<((sessionId: string) => string[]) | null>(() => {
   const count = previewLineCount.value;
-  return count > 0 ? (sessionId: string) => linesFor(sessionId, count) : null;
+  return count > 0 && listWide.value ? (sessionId: string) => linesFor(sessionId, count) : null;
 });
 
 /** Only a row with a local terminal has output to tail; a peer's unattached session does not. */

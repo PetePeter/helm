@@ -3,7 +3,7 @@
  * a row may show. Pure logic, so no component is mounted.
  */
 import { describe, it, expect } from 'vitest';
-import { planRowChips, rowStatusIcons, ROW_CHIP_MAX } from '../renderer/session-row';
+import { placeDropdown, planRowChips, rowStatusIcons, ROW_CHIP_MAX } from '../renderer/session-row';
 import { countHiddenSessions, hiddenFooterLabel } from '../renderer/hidden-sessions';
 import type { Session } from '../renderer/state';
 
@@ -80,5 +80,21 @@ describe('hidden-session footer', () => {
   it('offers the count to show them, and to hide them again', () => {
     expect(hiddenFooterLabel(3, false)).toBe('Show hidden (3)');
     expect(hiddenFooterLabel(3, true)).toBe('Hide hidden (3)');
+  });
+});
+
+describe('placeDropdown', () => {
+  const viewport = { width: 1000, height: 600 };
+
+  it('opens under the anchor with right edges aligned', () => {
+    expect(placeDropdown({ top: 100, bottom: 120, right: 900 }, 150, viewport)).toEqual({ top: 122, right: 100 });
+  });
+
+  it('flips above the anchor when the last row leaves no room below', () => {
+    expect(placeDropdown({ top: 560, bottom: 580, right: 900 }, 150, viewport)).toEqual({ top: 408, right: 100 });
+  });
+
+  it('never goes above or left of the viewport', () => {
+    expect(placeDropdown({ top: 20, bottom: 40, right: 1100 }, 590, viewport)).toEqual({ top: 0, right: 0 });
   });
 });

@@ -29,6 +29,15 @@ export function formatSessionEta(eta: SessionEta, now = Date.now()): SessionEtaD
   };
 }
 
+/**
+ * The ETA without anything that ticks: for a tooltip that must not re-render
+ * the row every second. The live relative text stays in the ETA timer itself.
+ */
+export function describeEta(eta: SessionEta): string {
+  const note = eta.note?.trim();
+  return `🏁 ETA ${formatLocalTime(eta.at)}${note ? ` · ${note}` : ''}`;
+}
+
 function formatLocalTime(at: number): string {
   return new Intl.DateTimeFormat(undefined, {
     hour: '2-digit',
