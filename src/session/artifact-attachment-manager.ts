@@ -388,9 +388,20 @@ export class ArtifactAttachmentManager {
     return owned.length;
   }
 
-  /** Remove attachment directories for artifacts that no longer exist. */
+  /**
+   * Remove attachment directories for artifacts that no longer exist. A startup
+   * housekeeping step: if the index cannot be read right now (a scanner holding
+   * it) the prune is skipped — it runs again next start — rather than failing the
+   * launch.
+   */
   pruneOrphans(liveArtifactIds: Set<string>): void {
-    const index = this.loadIndex();
+    let index: AttachmentIndex;
+    try {
+      index = this.loadIndex();
+    } catch (error) {
+      logger.warn(`[ArtifactAttachmentManager] Orphan prune skipped: ${String(error)}`);
+      return;
+    }
     const pruned = index.attachments.filter(a => liveArtifactIds.has(a.artifactId));
     const removed = index.attachments.length - pruned.length;
     if (removed === 0) return;
@@ -457,8 +468,8 @@ export class ArtifactAttachmentManager {
         return readFileSync(this.indexPath, 'utf8');
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? '';
-        if (attempt >= 2 || !['EBUSY', 'EPERM', 'EACCES', 'EMFILE'].includes(code)) throw error;
-        sleepSync(30 * (attempt + 1));
+        if (attempt >= 4 || !['EBUSY', 'EPERM', 'EACCES', 'EMFILE'].includes(code)) throw error;
+        sleepSync(100);
       }
     }
   }

@@ -199,6 +199,24 @@ describe('the attachment index when it cannot be read', () => {
   });
 });
 
+describe('the startup orphan prune when the index is locked or unreadable', () => {
+  it('is skipped, logged and does not throw (it must never fail the launch)', () => {
+    const base = join(root, 'artifact-attachments');
+    mkdirSync(join(base, 'index.json'), { recursive: true }); // cannot be read: not a file
+
+    expect(() => manager.pruneOrphans(new Set(['live']))).not.toThrow();
+    expect(existsSync(join(base, 'index.json'))).toBe(true); // and nothing was replaced
+
+    rmSync(join(base, 'index.json'), { recursive: true });
+    const kept = manager.add('live', { filename: 'k.bin', content: Buffer.from('k') });
+    const gone = manager.add('orphan', { filename: 'o.bin', content: Buffer.from('o') });
+    manager.pruneOrphans(new Set(['live'])); // the next start's prune works as before
+    expect(manager.list('live')).toEqual([kept]);
+    expect(manager.list('orphan')).toEqual([]);
+    expect(gone.artifactId).toBe('orphan');
+  });
+});
+
 function entriesOf(dir: string): string[] {
   return readdirSync(dir);
 }

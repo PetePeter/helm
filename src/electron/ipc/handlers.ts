@@ -314,7 +314,11 @@ export function registerIPCHandlers(
     );
     runtime.draftManager.pruneOrphans(new Set([...liveSessionIds, ...binSessionIds]));
     runtime.todoManager.pruneOrphans(new Set([...liveSessionIds, ...binSessionIds]));
-    runtime.artifactAttachmentManager.pruneOrphans(artifactIdsToKeep(runtime.artifactManager));
+    try {
+      runtime.artifactAttachmentManager.pruneOrphans(artifactIdsToKeep(runtime.artifactManager));
+    } catch (error) {
+      logger.error(`[IPC] Failed to prune orphaned attachments for profile ${runtime.userProfileId}: ${error}`);
+    }
   }
 
   // PlanManager loads from disk in its constructor — no explicit importAll needed
