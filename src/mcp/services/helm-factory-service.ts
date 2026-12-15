@@ -9,7 +9,7 @@
  */
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
-import type { Factory, FactoryMerge, FactoryStatus, RoleDefinition } from '../../types/factory.js';
+import type { Factory, FactoryMergeLanded, FactoryStatus, RoleDefinition } from '../../types/factory.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
@@ -56,7 +56,7 @@ export interface FactorySpawnResult {
 }
 
 export interface FactoryMergeStep {
-  step: 'merge' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze';
+  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze';
   ok: boolean;
   detail: string;
 }
@@ -447,9 +447,13 @@ export class HelmFactoryService {
         });
         if (!outcome.merged) {
           thaw();
+          this.factories().recordMerge(factory.id, {
+            state: 'conflict', from: recorded, into: home.branch, files: outcome.conflicts, at: Date.now(),
+            ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
+          });
           return {
             ok: false, merged: false, conflicts: outcome.conflicts,
-            steps: [{ step: 'merge', ok: false, detail: `Conflicts in ${outcome.conflicts.join(', ')}. The merge was aborted; the worker, its worktree and its branch are untouched. Resolve it in "${child.name}" (merge ${home.branch} into its branch) and try again.` }],
+            steps: [{ step: 'merge', ok: false, detail: `Conflicts in ${outcome.conflicts.join(', ')}. The merge was aborted; "${child.name}", its worktree and its branch are untouched. ${this.conflictFix(child, home.branch)}` }],
           };
         }
         commit = outcome.commit;
@@ -465,7 +469,7 @@ export class HelmFactoryService {
     steps.push(pushed.step);
     // Recorded before the cleanup closes the worker: the floor learns of the merge even if a later step fails.
     this.factories().recordMerge(factory.id, {
-      from: recorded, into: home.branch, sha: commit, at: Date.now(), ...pushed.push,
+      state: 'merged', from: recorded, into: home.branch, sha: commit, at: Date.now(), ...pushed.push,
       ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
     });
     steps.push(...await this.finishCleanup({ projectId, projectDir, dir: childDir, branch: recorded, into: home.branch, session: child }));
@@ -555,7 +559,7 @@ export class HelmFactoryService {
   }
 
   /** The push after a merge, as a step for the caller and as the merge log's push state: the one place the two are mapped. */
-  private async pushStep(factory: Factory, home: BranchHome): Promise<{ step: FactoryMergeStep; push: Pick<FactoryMerge, 'push' | 'error'> }> {
+  private async pushStep(factory: Factory, home: BranchHome): Promise<{ step: FactoryMergeStep; push: Pick<FactoryMergeLanded, 'push' | 'error'> }> {
     if (!home.isTarget) {
       return { step: { step: 'push', ok: true, detail: `${home.branch} is not the target branch "${factory.targetBranch}": nothing to push` }, push: { push: 'local' } };
     }
@@ -570,9 +574,58 @@ export class HelmFactoryService {
       return outcome.pushed ? `${factory.targetBranch} -> ${outcome.remote} ${outcome.ref}` : `skipped: ${outcome.reason}`;
     });
     // A skipped push left the merge on this machine only: local, with the reason.
-    const push: Pick<FactoryMerge, 'push' | 'error'> = !step.ok ? { push: 'failed', error: step.detail }
+    const push: Pick<FactoryMergeLanded, 'push' | 'error'> = !step.ok ? { push: 'failed', error: step.detail }
       : skipped ? { push: 'local', error: skipped } : { push: 'ok' };
-    return { step, push };
+    const hint = step.ok ? '' : ` The merge stays. Call factory_push: Helm fetches what the remote gained, merges it into ${factory.targetBranch} and pushes again.`;
+    return { step: { ...step, detail: step.detail + hint }, push };
+  }
+
+  /** The next step after a conflict, for whoever called factory_merge: a worker resolves in its own worktree; a manager, who never edits, has a worker do it. */
+  private conflictFix(child: SessionInfo, into: string): string {
+    if (child.factoryRoleId && this.roles().get(child.factoryRoleId)?.canSpawn) {
+      return `Message "${child.name}": it spawns a worker to merge ${into} into its branch and resolve the conflicts, lands that worker with factory_merge, then tells you. Then call factory_merge again.`;
+    }
+    return `Message "${child.name}": it merges ${into} into its branch, resolves the conflicts and commits. Then call factory_merge again.`;
+  }
+
+  /**
+   * factory_push, the factory manager's retry of a failed push: fetch the target branch's remote, merge
+   * what it gained (no-ff, never a rebase, in the main checkout under the repository mutex), then push.
+   * Every merge whose push failed takes the outcome. A conflict with the remote is aborted and left
+   * to the user: no role edits the main checkout.
+   */
+  async push(callerSessionId: string | undefined): Promise<FactoryMergeResult> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller?.factoryId || caller.factoryRoleId !== FACTORY_MANAGER_ROLE_ID) throw new Error('factory_push is for the factory manager of a factory');
+    const factory = this.factories().mustGet(caller.factoryId);
+    assertNotPaused(factory, 'pushed');
+    if (!factory.merges?.some(merge => merge.state === 'merged' && merge.push === 'failed')) {
+      throw new Error(`Factory "${factory.name}" has no failed push to retry: every landed merge is pushed or was never meant to be.`);
+    }
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const home = this.branchHome(caller, factory, project.canonicalPath);
+    return this.inRepo(home.dir, async () => {
+      const upstream = await factoryGit.mergeUpstream(home.dir, factory.targetBranch, this.factories().get(factory.id)?.pushUrl)
+        .catch((error: unknown) => {
+          if (error instanceof factoryGit.CheckoutNotReadyError) {
+            throw new Error(`${error.message} Nothing was fetched or pushed. Ask the user with factory_ask: "Please ${error.fix}, then tell me and I will push again."`);
+          }
+          return { merged: false as const, reason: error instanceof Error ? error.message : String(error) };
+        });
+      if (!upstream.merged) {
+        const detail = 'conflicts' in upstream
+          ? `What the remote gained conflicts with ${factory.targetBranch} in ${upstream.conflicts.join(', ')}. The merge was aborted; nothing changed and nothing was pushed. The conflict is in the user's own checkout, which no role edits: ask the user with factory_ask to resolve it (merge the remote into ${factory.targetBranch}), then call factory_push again.`
+          : `Could not bring in the remote: ${upstream.reason}. Nothing was pushed. Ask the user with factory_ask if it needs them.`;
+        this.factories().settleFailedPushes(factory.id, { push: 'failed', error: detail });
+        return { ok: false, merged: false, ...('conflicts' in upstream ? { conflicts: upstream.conflicts } : {}), steps: [{ step: 'fetch', ok: false, detail }] };
+      }
+      const fetched: FactoryMergeStep = { step: 'fetch', ok: true, detail: upstream.commit ? `remote merged into ${factory.targetBranch} (${upstream.commit.slice(0, 8)})` : `${factory.targetBranch} already has everything the remote has` };
+      const pushed = await this.pushStep(factory, home);
+      this.factories().settleFailedPushes(factory.id, pushed.push);
+      logger.info(`[Factory] ${factory.name}: push retry ${pushed.step.ok ? 'pushed' : 'failed'} (caller ${caller.name})`);
+      return { ok: pushed.step.ok, merged: !!upstream.commit, steps: [fetched, pushed.step] };
+    });
   }
 
   /**

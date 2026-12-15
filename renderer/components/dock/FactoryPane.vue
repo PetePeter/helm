@@ -19,7 +19,7 @@ import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
-import { buildFactoryBoard, heldPlanIds, memberRow, recentMerges, selectFactoryPlans, type BoardLane } from '../../factory/factory-board.js';
+import { buildFactoryBoard, heldPlanIds, memberRow, recentMerges, selectFactoryPlans, selectPushFailure, type BoardLane } from '../../factory/factory-board.js';
 import { usePlansStore } from '../../stores/plans.js';
 import {
   allMembers,
@@ -77,6 +77,8 @@ const banner = computed(() => selectPendingBanner(factory.value, sessionIndex.va
 const bannerOpenable = computed(() => banner.value?.askerLive === true);
 const rail = computed(() => selectAskRail(factory.value, sessionIndex.value));
 const merges = computed(() => recentMerges(factory.value));
+/** Shown only: retrying is the factory manager's job (factory_push), never a button here. */
+const pushFailure = computed(() => selectPushFailure(factory.value));
 const railVisible = computed(() => rail.value.open.length > 0 || rail.value.settled.length > 0 || merges.value.length > 0);
 const settledOpen = ref(false);
 const pausing = ref(false);
@@ -248,6 +250,12 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-ask__open">{{ bannerOpenable ? 'open chat ›' : 'asker not running' }}</span>
       </button>
 
+      <div v-if="pushFailure" class="factory-push-failed" role="status" :title="pushFailure.error">
+        <span class="factory-ask__icon" aria-hidden="true">⚠</span>
+        <span class="factory-ask__who">Push failed</span>
+        <span class="factory-ask__text">{{ pushFailure.count }} merge{{ pushFailure.count === 1 ? '' : 's' }} not on the remote yet: the factory manager brings in the remote and retries.</span>
+      </div>
+
       <div class="factory-body">
         <div class="factory-main">
           <div v-if="managers.length" class="factory-managers">
@@ -413,7 +421,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 .factory-quota__fill { display: block; height: 100%; background: var(--quota-color); }
 .factory-quota__pct { min-width: 3ch; text-align: right; }
 
-.factory-ask {
+.factory-ask, .factory-push-failed {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);

@@ -177,7 +177,12 @@ export type MergeOutcome =
  * merge is aborted so the checkout is exactly as it was.
  */
 export async function mergeBranch(options: { repoDir: string; targetBranch: string; branch: string; message: string }): Promise<MergeOutcome> {
-  const { repoDir, targetBranch, branch, message } = options;
+  // Fully qualified: a tag (or anything else) named like the branch must never be what `git merge <name>` picks.
+  return mergeInto(options.repoDir, options.targetBranch, `refs/heads/${options.branch}`, options.message);
+}
+
+/** Merge `rev` (a full ref or a commit) into the target branch, with mergeBranch's checks and its abort on a conflict. */
+async function mergeInto(repoDir: string, targetBranch: string, rev: string, message: string): Promise<MergeOutcome> {
   const onBranch = await currentBranch(repoDir);
   if (onBranch !== targetBranch) {
     throw new CheckoutNotReadyError(
@@ -192,8 +197,7 @@ export async function mergeBranch(options: { repoDir: string; targetBranch: stri
     );
   }
   try {
-    // Fully qualified: a tag (or anything else) named like the branch must never be what `git merge <name>` picks.
-    await git(repoDir, ['merge', '--no-ff', '-m', message, `refs/heads/${branch}`]);
+    await git(repoDir, ['merge', '--no-ff', '-m', message, rev]);
   } catch (error) {
     const conflicts = (await git(repoDir, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
     if (conflicts.length === 0) {
@@ -221,20 +225,44 @@ export async function pushTargetUrl(repoDir: string, targetBranch: string): Prom
 /** A "URL" that runs a command (ext::, fd::) or is not a plain remote location is never pushed to. */
 const COMMAND_TRANSPORT = /^(?:ext|fd)::/i;
 
+/** The remote `targetBranch` tracks, if Helm may talk to it: no upstream, a command transport or a repointed URL is a reason instead. */
+async function trustedTarget(repoDir: string, targetBranch: string, expectedUrl?: string): Promise<{ remote: string; mergeRef: string; url: string } | { reason: string }> {
+  const target = await pushTargetUrl(repoDir, targetBranch);
+  if (!target) return { reason: `"${targetBranch}" has no upstream branch configured` };
+  if (COMMAND_TRANSPORT.test(target.url)) return { reason: `remote "${target.remote}" is a command transport (${target.url.slice(0, 20)}...), which is never pushed to` };
+  if (expectedUrl && target.url !== expectedUrl) {
+    return { reason: `remote "${target.remote}" now points at ${target.url}, not the ${expectedUrl} Helm recorded for this factory: not pushing. Restore it, or save the factory again to accept the new URL.` };
+  }
+  return target;
+}
+
 /**
  * Push `targetBranch` to the branch it tracks. No upstream is a reported skip, not an error.
  * The push goes to the URL itself, and only if it is the URL Helm recorded (`expectedUrl`): a remote
  * whose URL was repointed since is not pushed to, whatever `branch.<x>.remote` now says.
  */
 export async function pushTargetBranch(repoDir: string, targetBranch: string, expectedUrl?: string): Promise<PushOutcome> {
-  const target = await pushTargetUrl(repoDir, targetBranch);
-  if (!target) return { pushed: false, reason: `"${targetBranch}" has no upstream branch configured` };
-  if (COMMAND_TRANSPORT.test(target.url)) return { pushed: false, reason: `remote "${target.remote}" is a command transport (${target.url.slice(0, 20)}...), which is never pushed to` };
-  if (expectedUrl && target.url !== expectedUrl) {
-    return { pushed: false, reason: `remote "${target.remote}" now points at ${target.url}, not the ${expectedUrl} Helm recorded for this factory: not pushing. Restore it, or save the factory again to accept the new URL.` };
-  }
+  const target = await trustedTarget(repoDir, targetBranch, expectedUrl);
+  if ('reason' in target) return { pushed: false, reason: target.reason };
   await git(repoDir, ['push', target.url, `refs/heads/${targetBranch}:${target.mergeRef}`]);
   return { pushed: true, remote: target.remote, ref: target.mergeRef, url: target.url };
+}
+
+export type UpstreamOutcome = MergeOutcome | { merged: false; reason: string };
+
+/**
+ * Bring what the remote gained since into `targetBranch`, before a retried push: fetch the tracked
+ * branch from the trusted URL and merge it (no-ff, never a rebase: landed merges are not rewritten).
+ * Up to date is a merge with no commit. A conflict is aborted and returned, as with mergeBranch.
+ */
+export async function mergeUpstream(repoDir: string, targetBranch: string, expectedUrl?: string): Promise<UpstreamOutcome> {
+  const target = await trustedTarget(repoDir, targetBranch, expectedUrl);
+  if ('reason' in target) return { merged: false, reason: target.reason };
+  await git(repoDir, ['fetch', '--no-tags', target.url, target.mergeRef]);
+  const fetched = (await git(repoDir, ['rev-parse', 'FETCH_HEAD'])).trim();
+  const missing = (await git(repoDir, ['rev-list', '--count', `refs/heads/${targetBranch}..${fetched}`])).trim();
+  if (missing === '0') return { merged: true, commit: '' };
+  return mergeInto(repoDir, targetBranch, fetched, `Merge ${target.remote} ${target.mergeRef} into ${targetBranch} before pushing`);
 }
 
 /** Same path, whatever its spelling: for comparing a session's workingDir with a worktree path. */

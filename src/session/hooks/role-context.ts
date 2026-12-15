@@ -35,7 +35,7 @@ const MESSAGING: Record<string, string> = {
 
 const FINISHING: Record<string, string> = {
   [FACTORY_MANAGER_ROLE_ID]:
-    'Land a finished sequence with factory_merge (Helm pushes the target branch for you). Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
+    'Land a finished sequence with factory_merge (Helm pushes the target branch for you; if that push fails, retry with factory_push). Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   [SEQUENCE_MANAGER_ROLE_ID]:
     'Land each finished worker with factory_merge, then tell your factory manager the sequence is done. Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:

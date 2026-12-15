@@ -8,7 +8,7 @@
  */
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryMerge, type FactoryPending } from '../types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
 
 /** How many settled asks a factory remembers. */
 export const SETTLED_ASKS_KEPT = 10;
@@ -125,10 +125,25 @@ export class FactoryManager extends EventEmitter {
     return true;
   }
 
-  /** Remember a merge factory_merge landed, for the floor's merge rail; the oldest drop past MERGES_KEPT. */
+  /**
+   * Log what factory_merge did, for the floor's merge rail; the oldest drop past MERGES_KEPT.
+   * A branch has at most one open conflict: any newer entry for it (landed or conflicting again) replaces it.
+   */
   recordMerge(id: string, merge: FactoryMerge): Factory {
     const factory = this.mustGet(id);
-    return this.put({ ...factory, merges: [...(factory.merges ?? []), { ...merge }].slice(-MERGES_KEPT) });
+    const kept = (factory.merges ?? []).filter(entry => !(entry.state === 'conflict' && entry.from === merge.from));
+    return this.put({ ...factory, merges: [...kept, { ...merge }].slice(-MERGES_KEPT) });
+  }
+
+  /** A retried push of the target branch carries every merge whose push failed: they all take its outcome. */
+  settleFailedPushes(id: string, push: Pick<FactoryMergeLanded, 'push' | 'error'>): Factory {
+    const factory = this.mustGet(id);
+    const merges = (factory.merges ?? []).map(entry => {
+      if (entry.state !== 'merged' || entry.push !== 'failed') return entry;
+      const { error: _error, ...rest } = entry;
+      return { ...rest, ...push };
+    });
+    return this.put({ ...factory, merges });
   }
 
   /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. */

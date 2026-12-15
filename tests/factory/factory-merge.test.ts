@@ -32,7 +32,7 @@ describe('factory_merge: a worker into its sequence manager', () => {
     expect(h.planManager.getItem(plan.id)?.status).toBe('done');
     expect(h.projectStore.getById(h.project.id)?.alternatePaths?.length).toBe(1); // only the SM's worktree is left
     expect(h.factories.list()[0].merges).toEqual([{
-      from: worker.worktree!.branch, into: sm.worktree!.branch, sha: sh(sm.worktree!.path, 'rev-parse', 'HEAD'), push: 'local', at: expect.any(Number), planId: plan.id,
+      state: 'merged', from: worker.worktree!.branch, into: sm.worktree!.branch, sha: sh(sm.worktree!.path, 'rev-parse', 'HEAD'), push: 'local', at: expect.any(Number), planId: plan.id,
     }]);
   });
 

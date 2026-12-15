@@ -50,7 +50,8 @@ function onFocusOut(event: FocusEvent): void {
     <div class="factory-card__head">
       <span v-if="card.ref" class="factory-card__id">{{ card.ref }}</span>
       <span class="factory-card__title" :title="card.title">{{ card.title }}</span>
-      <Badge v-if="card.blocked" tone="warn" :title="card.plan?.stateInfo">Blocked</Badge>
+      <Badge v-if="card.conflict" tone="error" :title="`Conflicts in ${card.conflict.join(', ')}`">Conflict</Badge>
+      <Badge v-else-if="card.blocked" tone="warn" :title="card.plan?.stateInfo">Blocked</Badge>
       <Badge v-else-if="card.stage === 'ready'" tone="ok">Done</Badge>
     </div>
     <FactoryMemberRow

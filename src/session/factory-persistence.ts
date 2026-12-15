@@ -18,7 +18,7 @@ export function loadFactories(filePath: string): Factory[] {
     if (!existsSync(filePath)) return [];
     const parsed = YAML.parse(readFileSync(filePath, 'utf8')) as unknown;
     if (!isRecord(parsed) || !Array.isArray(parsed.factories)) return [];
-    return parsed.factories.map(migrateLegacyPending).map(dropBadEntries).filter(isFactory);
+    return parsed.factories.map(migrateLegacyPending).map(migrateUnstatedMerges).map(dropBadEntries).filter(isFactory);
   } catch (err) {
     logger.error(`[Factory] Failed to load: ${err}`);
     return [];
@@ -53,6 +53,12 @@ function dropBadEntries(value: unknown): unknown {
   return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled), ...keep('merges', isMerge) };
 }
 
+/** Before conflicts were logged, every merge entry was a landed merge and carried no state. */
+function migrateUnstatedMerges(value: unknown): unknown {
+  if (!isRecord(value) || !Array.isArray(value.merges)) return value;
+  return { ...value, merges: value.merges.map(merge => isRecord(merge) && merge.state === undefined ? { ...merge, state: 'merged' } : merge) };
+}
+
 /** Before the asks list, a factory held one `pending` question: it becomes the only open ask. */
 function migrateLegacyPending(value: unknown): unknown {
   if (!isRecord(value) || value.pending === undefined) return value;
@@ -70,7 +76,11 @@ function isPending(value: unknown): boolean {
 }
 
 function isMerge(value: unknown): boolean {
-  return isRecord(value) && typeof value.from === 'string' && typeof value.into === 'string' && typeof value.sha === 'string'
-    && (FACTORY_PUSH_STATES as readonly unknown[]).includes(value.push) && typeof value.at === 'number'
-    && (value.planId === undefined || typeof value.planId === 'string') && (value.error === undefined || typeof value.error === 'string');
+  if (!isRecord(value) || typeof value.from !== 'string' || typeof value.into !== 'string' || typeof value.at !== 'number') return false;
+  if (value.planId !== undefined && typeof value.planId !== 'string') return false;
+  if (value.state === 'conflict') {
+    return Array.isArray(value.files) && value.files.every(file => typeof file === 'string') && value.sha === undefined && value.push === undefined;
+  }
+  return value.state === 'merged' && typeof value.sha === 'string' && (FACTORY_PUSH_STATES as readonly unknown[]).includes(value.push)
+    && (value.error === undefined || typeof value.error === 'string') && value.files === undefined;
 }

@@ -7,7 +7,7 @@
  * live here, testable against plain data, never in a template.
  */
 
-import type { FactoryMerge, FactoryNode, FactoryPushState, MemberNode } from '../../src/types/factory.js';
+import type { FactoryMerge, FactoryMergeConflict, FactoryMergeLanded, FactoryNode, FactoryPushState, MemberNode } from '../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
 import { allMembers, askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
 import { factoryRole } from './factory-roles.js';
@@ -49,6 +49,8 @@ export interface BoardCard {
   plan?: PlanItem;
   stage: PlanFloorStage;
   blocked: boolean;
+  /** Files of the plan's open merge conflict: its branch did not land on the parent's. */
+  conflict?: string[];
   /** The member working the plan (a reviewer wins over a worker in Review), as a row the card can render. */
   owner?: FactoryTreeRow;
 }
@@ -64,6 +66,8 @@ export interface BoardLane {
   manager: FactoryTreeRow;
   /** The lane's SM has an open ask: its head cell is highlighted. */
   asking: boolean;
+  /** Files of the open conflict that stopped the SM's branch landing on the target. */
+  conflict?: string[];
   columns: Record<BoardStage, BoardCard[]>;
   /** Not started yet; shown only as the head's "Queued n" button. */
   queued: BoardCard[];
@@ -130,7 +134,7 @@ function ownerOf(holders: readonly MemberNode[], stage: PlanFloorStage): MemberN
     ?? holders[0];
 }
 
-function planCard(plan: PlanItem, holders: readonly MemberNode[], merged: boolean): BoardCard {
+function planCard(plan: PlanItem, holders: readonly MemberNode[], merged: boolean, conflict: string[] | undefined): BoardCard {
   const stage = boardStage(plan, holders, merged);
   const owner = ownerOf(holders, stage);
   return {
@@ -141,6 +145,16 @@ function planCard(plan: PlanItem, holders: readonly MemberNode[], merged: boolea
     stage,
     blocked: plan.status === 'blocked',
     owner: owner && memberRow(owner),
+    ...(conflict ? { conflict } : {}),
+  };
+}
+
+/** Open conflicts by the branch and the plan that did not land. recordMerge keeps at most one per branch. */
+function openConflicts(merges: readonly FactoryMerge[]): { byBranch: Map<string, string[]>; byPlan: Map<string, string[]> } {
+  const conflicts = merges.filter((merge): merge is FactoryMergeConflict => merge.state === 'conflict');
+  return {
+    byBranch: new Map(conflicts.map(c => [c.from, c.files])),
+    byPlan: new Map(conflicts.filter(c => c.planId).map(c => [c.planId!, c.files])),
   };
 }
 
@@ -154,7 +168,8 @@ export function buildFactoryBoard(
   const planById = new Map(plans.map(plan => [plan.id, plan]));
   const sequenceById = new Map(sequences.map(seq => [seq.id, seq]));
   const asking = askingSessionIds(factory);
-  const mergedPlanIds = new Set(factory.merges.map(m => m.planId).filter((id): id is string => !!id));
+  const mergedPlanIds = new Set(factory.merges.filter(m => m.state === 'merged').map(m => m.planId).filter((id): id is string => !!id));
+  const conflicts = openConflicts(factory.merges);
 
   // A band is an SM, in tree order. Its sequence fills it once one of its plans
   // names it; an SM with no plan yet still gets its (empty) band. Sequences
@@ -167,7 +182,7 @@ export function buildFactoryBoard(
     const done: BoardCard[] = [];
     const lanePlans = sequenceId ? plans.filter(plan => plan.sequenceId === sequenceId) : [];
     for (const plan of lanePlans) {
-      const card = planCard(plan, holdersOf(plan.id), mergedPlanIds.has(plan.id));
+      const card = planCard(plan, holdersOf(plan.id), mergedPlanIds.has(plan.id), conflicts.byPlan.get(plan.id));
       const stage = card.stage;
       (stage === 'queued' ? queued : stage === 'done' ? done : columns[stage]).push(card);
     }
@@ -176,6 +191,7 @@ export function buildFactoryBoard(
       columns.inProgress.push({ key: `session:${worker.sessionId}`, title: worker.name, stage: 'inProgress', blocked: false, owner: memberRow(worker) });
     }
     const sequence = sequenceId ? sequenceById.get(sequenceId) : undefined;
+    const conflict = sm.branch ? conflicts.byBranch.get(sm.branch) : undefined;
     return {
       id: sm.sessionId,
       title: sequence?.title ?? sm.name,
@@ -183,6 +199,7 @@ export function buildFactoryBoard(
       dirPath: lanePlans[0]?.dirPath,
       manager: memberRow(sm),
       asking: asking.has(sm.sessionId),
+      ...(conflict ? { conflict } : {}),
       columns,
       queued,
       done,
@@ -201,31 +218,48 @@ export function buildFactoryBoard(
   };
 }
 
-/** A merge as the rail shows it: push state as a badge. A failed push is the factory manager's to fix, so no action. */
-export interface MergeRow extends FactoryMerge {
+/** A merge-log entry as the rail shows it: push state (or the conflict) as a badge. Fixing either is a manager's job, so no action. */
+export interface MergeRow {
   key: string;
+  from: string;
+  into: string;
+  at: number;
+  /** Empty for a conflict, or a merge that only finished its cleanup. */
   shortSha: string;
-  badge: { tone: 'neutral' | 'accent' | 'warn'; label: string; title: string };
+  badge: { tone: 'neutral' | 'accent' | 'warn' | 'error'; label: string; title: string };
 }
 
-const PUSH_BADGE: Record<FactoryPushState, { tone: MergeRow['badge']['tone']; label: string; title: string }> = {
+const PUSH_BADGE: Record<FactoryPushState, MergeRow['badge']> = {
   ok: { tone: 'neutral', label: 'pushed', title: 'Pushed to the remote' },
   off: { tone: 'neutral', label: 'push off', title: 'This factory does not push' },
   local: { tone: 'accent', label: 'local', title: 'Not pushed: merged below the target branch' },
-  failed: { tone: 'warn', label: 'push failed', title: 'Push failed: the factory manager rebases and retries' },
+  failed: { tone: 'warn', label: 'push failed', title: 'Push failed: the factory manager brings in the remote and retries' },
 };
+
+function mergeBadge(merge: FactoryMerge): MergeRow['badge'] {
+  if (merge.state === 'conflict') return { tone: 'error', label: 'conflict', title: `Conflicts in ${merge.files.join(', ')}: being resolved, then merged again` };
+  const badge = PUSH_BADGE[merge.push];
+  return { ...badge, title: merge.error ? `${badge.title}: ${merge.error}` : badge.title };
+}
 
 /** The rail's "Recent merges": newest first, at most `limit`. */
 export function recentMerges(factory: Pick<FactoryNode, 'merges'> | undefined, limit = 5): MergeRow[] {
-  return (factory?.merges ?? []).slice(-limit).reverse().map(merge => {
-    const badge = PUSH_BADGE[merge.push];
-    return {
-      ...merge,
-      key: `${merge.from}-${merge.at}`,
-      shortSha: merge.sha.slice(0, 8),
-      badge: { ...badge, title: merge.error ? `${badge.title}: ${merge.error}` : badge.title },
-    };
-  });
+  return (factory?.merges ?? []).slice(-limit).reverse().map(merge => ({
+    key: `${merge.from}-${merge.at}`,
+    from: merge.from,
+    into: merge.into,
+    at: merge.at,
+    shortSha: merge.state === 'merged' ? merge.sha.slice(0, 8) : '',
+    badge: mergeBadge(merge),
+  }));
+}
+
+/** The header's push-failure banner: how many landed merges are not on the remote, and the latest reason. Null when every push went through. */
+export function selectPushFailure(factory: Pick<FactoryNode, 'merges'> | undefined): { count: number; error?: string } | null {
+  const failed = (factory?.merges ?? []).filter((merge): merge is FactoryMergeLanded => merge.state === 'merged' && merge.push === 'failed');
+  if (!failed.length) return null;
+  const error = failed.at(-1)!.error;
+  return { count: failed.length, ...(error ? { error } : {}) };
 }
 
 /**

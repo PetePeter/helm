@@ -1953,6 +1953,12 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_push',
+    title: 'Retry Factory Push',
+    description: 'Factory manager only: retry a push that failed after factory_merge landed on the target branch. Helm fetches the branch the target tracks, merges what the remote gained into the target branch in the main checkout (a merge, never a rebase: landed merges are not rewritten), then pushes. Every merge whose push failed takes the outcome. On a conflict with the remote the merge is aborted, nothing changes, the conflicting files are returned and the push stays failed: ask the user with factory_ask. Refused while the factory is paused, or when no push has failed.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'factory_cleanup',
     title: 'Clean Up After a Factory Member',
     description: 'Finish a merge or spawn that stopped halfway and left a session, worktree or branch behind (the session may already be closed: Helm finds it in the recycle bin). Callable by the user or by the session that spawned it. Idempotent, and it never discards work: the branch is deleted only once it is part of its parent\'s branch, and git refuses a worktree with uncommitted changes. Each step is reported.',
