@@ -16,6 +16,9 @@ import { cliTypeWantsMouseTracking } from '../utils.js';
 import { useHandover } from '../composables/useHandover.js';
 import { HiddenOutputQueue, needsImmediateReply } from './hidden-output-queue.js';
 
+/** The replay tail fed to the list preview on adoption: enough for its last lines, never the whole scrollback. */
+const PREVIEW_SEED_CHARS = 32_768;
+
 export interface TerminalSession {
   sessionId: string;
   cliType: string;
@@ -266,6 +269,11 @@ export class TerminalManager {
       for (const chunk of buffered) view.writeReplay(chunk);
     }
     this.returnGapBuffer.delete(sessionId);
+    // The list preview reads the output buffer, not the view: seed it with what the
+    // view now shows, or a returned session previews "No output yet" until it prints.
+    this.outputBuffer.clear(sessionId);
+    if (replay) this.outputBuffer.append(sessionId, replay.slice(-PREVIEW_SEED_CHARS));
+    else for (const chunk of buffered ?? []) this.outputBuffer.append(sessionId, chunk);
 
     element.addEventListener('mousedown', (e) => {
       if (e.button === 2) {

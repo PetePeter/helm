@@ -63,6 +63,11 @@ describe('SessionCard row cells', () => {
     expect(w.get('.session-card__preview').text()).toBe('No output yet');
   });
 
+  it('names the grid instead of "No output yet" when a grid owns the output', () => {
+    const w = mount(SessionCard, { props: cardProps({ previewSource: () => [], isInGrid: true, gridNumber: 2 }) });
+    expect(w.get('.session-card__preview').text()).toBe('Shown in Grid 2');
+  });
+
   it('selects the row when the preview is clicked', async () => {
     const w = mount(SessionCard, { props: cardProps({ previewSource: () => ['out'] }) });
     await w.get('.session-card__preview').trigger('click');

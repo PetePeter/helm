@@ -636,6 +636,15 @@ describe('TerminalManager', () => {
       mgr.dispose();
     });
 
+    it('a session returned from a grid previews its replay at once, not "No output yet"', () => {
+      const mgr = new TerminalManager(container);
+      mgr.adoptTerminal('s1', 'codex');
+      mgr.detachTerminal('s1', true);
+      mgr.adoptTerminal('s1', 'codex', undefined, undefined, '\x1b[32mbuild ok\x1b[0m\r\nready> \r\n');
+      expect(mgr.getOutputBuffer().getLastLines('s1', 5).filter(line => line.trim())).toEqual(['build ok', 'ready> ']);
+      mgr.dispose();
+    });
+
     it('snap-back adoption falls back to the gap buffer without a replay', () => {
       const mgr = new TerminalManager(container);
       mgr.adoptTerminal('s1', 'codex');

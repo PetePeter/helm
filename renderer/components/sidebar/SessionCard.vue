@@ -294,6 +294,11 @@ watch(() => stateDropdownOpen.value ? sessionsState.stateDropdownFocusIndex : nu
 // Read inside the card so only this row re-renders when its session's output changes.
 const previewLines = computed(() => props.previewSource?.(props.session.id) ?? null);
 // Compact lists (previews Off) pass neither, and the row has no preview cell at all.
+/** A grid owns its sessions' output, so the main window has no tail to show for them. */
+const emptyPreviewText = computed(() => {
+  if (!props.isInGrid) return 'No output yet';
+  return props.gridNumber ? `Shown in Grid ${props.gridNumber}` : 'Shown in a grid window';
+});
 const showPreviewCell = computed(() => !!props.previewSource || !!props.previewPlaceholder);
 
 
@@ -749,7 +754,7 @@ function onCardClick(e: MouseEvent): void {
       <!-- Passive PTY tail: read-only, never focused, clicks select the row. -->
       <div v-if="previewLines" class="session-preview">
         <span v-for="(line, index) in previewLines" :key="index" class="session-preview__line">{{ line }}</span>
-        <span v-if="previewLines.length === 0" class="session-preview__line">No output yet</span>
+        <span v-if="previewLines.length === 0" class="session-preview__line">{{ emptyPreviewText }}</span>
       </div>
       <div v-else class="session-preview session-preview--none">{{ previewPlaceholder }}</div>
     </div>
