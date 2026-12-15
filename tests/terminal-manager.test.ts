@@ -1244,6 +1244,23 @@ describe('TerminalView — native wheel handling (v6)', () => {
     expect(wheelCalls.length).toBe(0);
   });
 
+  it('a terminal made non-interactive (a grid tile) stops hover and wheel reaching a mouse-tracking CLI; focusing it restores them', () => {
+    const view = new TerminalView({ sessionId: 'nwl-guard', container });
+    lastTerminal().modes = { mouseTrackingMode: 'any' };
+    const screen = document.createElement('div');
+    container.appendChild(screen);
+    const wheel = vi.fn();
+    screen.addEventListener('wheel', wheel);
+
+    view.setInteractive(false);
+    screen.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    expect(wheel).not.toHaveBeenCalled();
+
+    view.setInteractive(true);
+    screen.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    expect(wheel).toHaveBeenCalledTimes(1);
+  });
+
   it('gamepad scroll() sends PageDown to PTY in alternate buffer', () => {
     const onScrollInput = vi.fn();
     const view = new TerminalView({ sessionId: 'nwl-2', container, onScrollInput, onData: vi.fn() });

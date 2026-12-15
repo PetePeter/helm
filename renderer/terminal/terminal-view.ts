@@ -100,11 +100,6 @@ export class TerminalView {
     if (options.mouseTracking !== true) installMouseTrackingGuard(this.terminal);
 
     this.terminal.open(this.container);
-    // An unfocused grid tile must not talk to a mouse-tracking CLI on hover or wheel.
-    this.releaseMouseGuard = installUnfocusedMouseGuard(this.container, {
-      isInteractive: () => this.interactive,
-      mouseTrackingActive: () => this.terminal.modes?.mouseTrackingMode !== undefined && this.terminal.modes.mouseTrackingMode !== 'none',
-    });
 
     // Let Ctrl+Tab/Ctrl+Shift+Tab pass through to the global handler.
     // Ctrl+C with selection → copy to clipboard instead of sending SIGINT.
@@ -207,6 +202,14 @@ export class TerminalView {
   setInteractive(enabled: boolean): void {
     if (this.disposed) return;
     this.interactive = enabled;
+    // Only a terminal that can be unfocused (a grid tile) carries the guard: the main
+    // window's terminals keep xterm's native wheel handling with no listener of ours.
+    if (!enabled && !this.releaseMouseGuard) {
+      this.releaseMouseGuard = installUnfocusedMouseGuard(this.container, {
+        isInteractive: () => this.interactive,
+        mouseTrackingActive: () => (this.terminal.modes?.mouseTrackingMode ?? 'none') !== 'none',
+      });
+    }
     const textarea = this.terminal.textarea;
     if (!textarea) return;
     textarea.tabIndex = enabled ? 0 : -1;
