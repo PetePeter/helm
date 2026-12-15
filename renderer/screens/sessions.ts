@@ -283,7 +283,13 @@ function getDirPathForSession(sessionId: string): string | null {
 
 function getFocusedGroupDirPath(): string | null {
   const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
-  if (navItem?.type === 'group-header') return navItem.id;
+  if (navItem?.type === 'group-header') {
+    // A factory header's id is a nav key, not a folder: use its first member's folder.
+    const group = sessionsState.groups[navItem.groupIndex];
+    if (group?.kind !== 'factory') return navItem.id;
+    const first = group.sessions[0];
+    return first ? getDirPathForSession(first.id) : null;
+  }
   if (navItem?.type === 'session-card') {
     return getDirPathForSession(navItem.id) ?? sessionsState.groups[navItem.groupIndex]?.dirPath ?? null;
   }
