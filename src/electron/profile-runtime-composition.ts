@@ -49,6 +49,7 @@ import { createProfileRuntime } from './profile-runtime-factory.js';
 import { sweepEtaOverruns } from '../session/eta-overrun-watchdog.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import { initializeMainProcessAdminGuard } from './ipc/admin-guard.js';
+import { isServiceAllowed } from '../utils/sandbox-state.js';
 
 export interface ProfileRuntimeCompositionOptions {
   configLoader: ConfigLoader;
@@ -177,12 +178,7 @@ export class ProfileRuntimeComposition {
     if (this.profileServices) this.registerProfileServices(this.profileServices);
     if (this.autoMemoryHost) this.registerAutoMemoryServices(this.autoMemoryHost);
     if (this.sessionRemovedHandler) this.registerSessionRemovedHandler(this.sessionRemovedHandler);
-    if (this.scheduledTasksStarted) {
-      runtime.scheduledTaskManager.start();
-      runtime.mqttTriggerManager.start();
-      this.autoFreezers.get(profile.id)?.start();
-      this.keepWarmers.get(profile.id)?.start();
-    }
+    if (this.scheduledTasksStarted) this.startRuntimeTimers(runtime);
     return runtime;
   }
 
@@ -462,13 +458,20 @@ export class ProfileRuntimeComposition {
 
   startScheduledTasks(): void {
     if (this.scheduledTasksStarted) return;
-    for (const runtime of this.registry.all()) {
-      runtime.scheduledTaskManager.start();
-      runtime.mqttTriggerManager.start();
-      this.autoFreezers.get(runtime.userProfileId)?.start();
-      this.keepWarmers.get(runtime.userProfileId)?.start();
-    }
+    for (const runtime of this.registry.all()) this.startRuntimeTimers(runtime);
     this.scheduledTasksStarted = true;
+  }
+
+  /**
+   * One place for "which unattended timers run". A sandbox (docs/sandbox-mode.md)
+   * keeps the scheduler, MQTT and keep-warm pings off unless re-enabled by flag:
+   * they fire prompts and network traffic nobody is watching.
+   */
+  private startRuntimeTimers(runtime: ProfileRuntime): void {
+    if (isServiceAllowed('scheduler')) runtime.scheduledTaskManager.start();
+    if (isServiceAllowed('mqtt')) runtime.mqttTriggerManager.start();
+    this.autoFreezers.get(runtime.userProfileId)?.start();
+    if (isServiceAllowed('scheduler')) this.keepWarmers.get(runtime.userProfileId)?.start();
   }
 
   getRequiredRuntime(userProfileId: string): ProfileRuntime {

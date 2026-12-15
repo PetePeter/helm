@@ -39,6 +39,8 @@
   --danger: #ff5f5f;
   --danger-border: #663333;
   --info: #6c8cff;
+  /* Sandbox instance marker (docs/sandbox-mode.md): a solid magenta fill, used nowhere else, so it cannot be mistaken for the lime accent, a status colour, a quota hue or an activity dot. */
+  --sandbox: #ff2bd6;
   /* Quota windows: own hues so they never read as context (accent) or as warnings (amber/red). */
   --quota-5h: #ff6ec7;
   --quota-week: var(--info);

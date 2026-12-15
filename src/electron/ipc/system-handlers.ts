@@ -9,6 +9,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { logger, logDir } from '../../utils/logger.js';
 import { getTempDir } from '../../utils/app-paths.js';
+import { getActiveSandbox } from '../../utils/sandbox-state.js';
+import { describeSandbox } from '../../utils/sandbox.js';
 import { forceDeleteTempFile } from '../../utils/temp-file-delete.js';
 import { spawn } from 'child_process';
 import { buildCmdScript, isAllowedSetupCommand } from '../../utils/external-shell-script.js';
@@ -17,6 +19,8 @@ import { MEMORY_ATTACHMENT_TEMP_PREFIX } from '../../session/memory-attachment-m
 
 export function setupSystemHandlers(dirname: string): void {
   ipcMain.handle('app:getVersion', () => app.getVersion());
+  // The renderer badge: name and dir only — never the MCP token or the real data dir.
+  ipcMain.handle('app:getSandbox', () => describeSandbox(getActiveSandbox()));
   ipcMain.handle('help:open', async () => {
     try {
       const base = app.isPackaged ? (process.resourcesPath ?? '') : app.getAppPath();

@@ -1,0 +1,61 @@
+<script setup lang="ts">
+/**
+ * SandboxBadge.vue — the "this is NOT your real Helm" marker.
+ *
+ * Renders only in a sandbox build (docs/sandbox-mode.md). Its colour is the
+ * dedicated --sandbox token — deliberately none of the activity-dot colours
+ * (green/blue/grey, invariant 8), not the lime accent and not a tint like every
+ * other badge: a solid fill, so it can never be read as a session state or as the
+ * app's normal chrome.
+ */
+import { onMounted, ref } from 'vue';
+import { appClient } from '../../ipc/clients.js';
+
+const name = ref('');
+const dir = ref('');
+
+onMounted(async () => {
+  try {
+    const info = await appClient.appGetSandbox();
+    if (info?.active) {
+      name.value = info.name;
+      dir.value = info.dir;
+    }
+  } catch {
+    // An older main process without the channel: no badge, nothing to break.
+  }
+});
+</script>
+
+<template>
+  <div
+    v-if="name"
+    class="sandbox-badge"
+    data-testid="sandbox-badge"
+    role="status"
+    :title="`Sandbox instance — isolated from your real Helm. Data: ${dir}`"
+  >
+    SANDBOX {{ name }}
+  </div>
+</template>
+
+<style scoped>
+.sandbox-badge {
+  position: fixed;
+  right: var(--spacing-sm);
+  bottom: var(--spacing-sm);
+  z-index: 10000;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--sandbox);
+  border-radius: var(--radius-sm);
+  background: var(--sandbox);
+  color: var(--bg-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+}
+</style>

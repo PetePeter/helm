@@ -1,0 +1,531 @@
+/**
+ * Sandbox mode — a second, fully isolated Helm instance that runs from a build
+ * alongside the user's real install without touching it. See docs/sandbox-mode.md.
+ *
+ * LEAF-MODULE RULE: nothing here may import the logger (directly or through
+ * persistence-utils / project-store). The logger computes its directory at import
+ * time, and `sandbox-bootstrap.ts` must activate the sandbox before that happens.
+ * Node built-ins, `yaml`, `app-paths` (call-time only) and `sandbox-state` only.
+ */
+
+import * as fs from 'node:fs';
+import * as net from 'node:net';
+import * as path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import * as YAML from 'yaml';
+import { APP_NAME } from './app-paths.js';
+import {
+  SANDBOX_SERVICES,
+  getActiveSandbox,
+  type SandboxContext,
+  type SandboxService,
+} from './sandbox-state.js';
+
+export { SANDBOX_SERVICES };
+export type { SandboxContext, SandboxService };
+
+/** Ambient env a Helm-spawned shell carries; a sandbox launched from one must not inherit it. */
+export const AMBIENT_HELM_ENV = [
+  'HELM_MCP_TOKEN',
+  'HELM_MCP_URL',
+  'HELM_MCP_PORT',
+  'HELM_MCP_HOST',
+  'HELM_MCP_ENABLED',
+  'HELM_HOOK_URL',
+  'HELM_CONTEXT_USAGE_URL',
+  'HELM_SESSION_ID',
+  'HELM_SESSION_NAME',
+] as const;
+
+const SANDBOX_FLAG = /^--sandbox(?:=|$|-)/;
+const MCP_PORT_RANGE_START = 47600;
+const MCP_PORT_RANGE_SIZE = 100;
+
+export const SANDBOX_RUNTIME_FILE = 'sandbox.json';
+export const SANDBOX_SEED_MARKER = 'seed-manifest.json';
+
+// ---------------------------------------------------------------------------
+// Activation
+// ---------------------------------------------------------------------------
+
+export interface ResolveSandboxInput {
+  argv: readonly string[];
+  env: NodeJS.ProcessEnv;
+  /** The real app-data base, captured BEFORE the sandbox overrides it. */
+  realAppDataBase: string;
+  platform?: NodeJS.Platform;
+  cwd?: string;
+}
+
+function flagValue(argv: readonly string[], name: string): string | undefined {
+  const prefix = `${name}=`;
+  const hit = [...argv].reverse().find(arg => arg.startsWith(prefix));
+  return hit === undefined ? undefined : hit.slice(prefix.length);
+}
+
+function flagValues(argv: readonly string[], name: string): string[] {
+  const prefix = `${name}=`;
+  return argv.filter(arg => arg.startsWith(prefix)).map(arg => arg.slice(prefix.length)).filter(Boolean);
+}
+
+function parsePort(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const port = Number.parseInt(raw, 10);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+}
+
+export function sanitizeSandboxName(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+  return cleaned || 'default';
+}
+
+function defaultLocalAppData(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  const home = env.USERPROFILE || env.HOME || '.';
+  if (platform === 'win32') return env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support');
+  return env.XDG_DATA_HOME || path.join(home, '.local', 'share');
+}
+
+/** True when `candidate` is `root` itself or lies below it. Pure, no filesystem access. */
+export function isPathInside(root: string, candidate: string, caseInsensitive = process.platform === 'win32'): boolean {
+  const norm = (p: string) => (caseInsensitive ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const relative = path.relative(norm(root), norm(candidate));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * Decide whether this launch is a sandbox, and where it lives. Returns null for a
+ * normal launch. Throws on a sandbox dir that would overlap the real data dir —
+ * failing the launch is the only safe answer to "write into the real config".
+ *
+ * ANY `--sandbox…` flag activates it: a typo'd `--sandbox-seed` must fail safe
+ * into a sandbox, never silently start the real instance.
+ */
+export function resolveSandboxContext(input: ResolveSandboxInput): SandboxContext | null {
+  const { argv, env } = input;
+  const platform = input.platform ?? process.platform;
+  const cwd = input.cwd ?? process.cwd();
+  const flagged = argv.some(arg => SANDBOX_FLAG.test(arg));
+  const envDir = env.HELM_SANDBOX_DIR?.trim();
+  if (!flagged && !envDir) return null;
+
+  const dirArg = (flagValue(argv, '--sandbox') || envDir || '').trim();
+  const nameArg = flagValue(argv, '--sandbox-name') || env.HELM_SANDBOX_NAME;
+  const name = sanitizeSandboxName(nameArg || (dirArg ? path.basename(path.resolve(cwd, dirArg)) : 'default'));
+  const dir = dirArg
+    ? path.resolve(cwd, dirArg)
+    : path.join(defaultLocalAppData(env, platform), 'helm-sandbox', name);
+
+  assertSafeSandboxDir(dir, input.realAppDataBase);
+
+  const requested = new Set<string>(
+    flagValues(argv, '--sandbox-enable').flatMap(value => value.split(',')).map(value => value.trim().toLowerCase()),
+  );
+  const unknown = [...requested].filter(value => value && !(SANDBOX_SERVICES as readonly string[]).includes(value));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown --sandbox-enable service: ${unknown.join(', ')} (known: ${SANDBOX_SERVICES.join(', ')})`);
+  }
+
+  const allowDirs = [
+    ...flagValues(argv, '--sandbox-allow-dir'),
+    ...(env.HELM_SANDBOX_ALLOW_DIRS ?? '').split(path.delimiter).filter(Boolean),
+  ].map(entry => path.resolve(cwd, entry));
+
+  const reseed = argv.includes('--sandbox-reseed');
+  return {
+    name,
+    dir,
+    appDataBase: path.join(dir, 'appdata'),
+    tempDir: path.join(dir, 'tmp'),
+    workspaceDir: path.join(dir, 'workspace'),
+    realAppDataBase: input.realAppDataBase,
+    allowDirs,
+    enabledServices: new Set(SANDBOX_SERVICES.filter(service => requested.has(service))),
+    seed: reseed || argv.includes('--sandbox-seed'),
+    reseed,
+    port: parsePort(flagValue(argv, '--sandbox-port')),
+    debugPort: parsePort(flagValue(argv, '--sandbox-debug-port')),
+  };
+}
+
+/**
+ * The sandbox may never be, contain, or live inside the real Helm data dir, and
+ * may not be a drive root. Cheap, and it turns the worst misconfiguration
+ * (`--sandbox=%APPDATA%\Helm`) into a refused launch instead of a corrupted install.
+ */
+export function assertSafeSandboxDir(dir: string, realAppDataBase: string): void {
+  const resolved = path.resolve(dir);
+  if (path.parse(resolved).root === resolved) {
+    throw new Error(`Refusing sandbox dir "${dir}": it is a filesystem root`);
+  }
+  const realHelmDir = path.join(realAppDataBase, APP_NAME);
+  if (isPathInside(realHelmDir, resolved) || isPathInside(resolved, realHelmDir)) {
+    throw new Error(`Refusing sandbox dir "${dir}": it overlaps the real Helm data dir (${realHelmDir})`);
+  }
+}
+
+/** Drop the real Helm session's credentials from this process's environment. Returns what was removed. */
+export function scrubAmbientHelmEnv(env: NodeJS.ProcessEnv): string[] {
+  const removed: string[] = [];
+  for (const key of AMBIENT_HELM_ENV) {
+    if (env[key] === undefined) continue;
+    delete env[key];
+    removed.push(key);
+  }
+  return removed;
+}
+
+/** Create the sandbox skeleton and point the OS temp vars at it. */
+export function prepareSandboxEnvironment(context: SandboxContext, env: NodeJS.ProcessEnv): void {
+  for (const dir of [context.dir, context.appDataBase, context.tempDir, context.workspaceDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  env.TEMP = context.tempDir;
+  env.TMP = context.tempDir;
+  env.TMPDIR = context.tempDir;
+}
+
+// ---------------------------------------------------------------------------
+// Directory guard — sandbox sessions never run in, or write to, the real repos
+// ---------------------------------------------------------------------------
+
+/** Resolve symlinks/junctions on the part of the path that exists, so a link cannot smuggle a real repo in. */
+function resolveThroughLinks(target: string): string {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...tail.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(target);
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+export function isDirAllowedInSandbox(context: SandboxContext, dirPath: string): boolean {
+  const resolved = resolveThroughLinks(dirPath);
+  return [context.dir, ...context.allowDirs].some(root => isPathInside(resolveThroughLinks(root), resolved));
+}
+
+/**
+ * Throws when a sandbox is active and `dirPath` is outside the sandbox dir and
+ * every `--sandbox-allow-dir`. A no-op outside a sandbox. Called from
+ * `validateProjectDirectory`, which every project create and PTY spawn passes through.
+ */
+export function assertDirAllowedInSandbox(dirPath: string): void {
+  const sandbox = getActiveSandbox();
+  if (!sandbox || isDirAllowedInSandbox(sandbox, dirPath)) return;
+  throw new Error(
+    `Sandbox "${sandbox.name}" refuses "${dirPath}": it is outside the sandbox dir (${sandbox.dir}). `
+    + 'Pass --sandbox-allow-dir=<path> at launch to allow a real directory.',
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Seeding — copy SETTINGS only, never data
+// ---------------------------------------------------------------------------
+
+/** Settings keys that are machine state, identity or secrets — never carried into a sandbox. */
+export const SEED_DROPPED_SETTINGS_KEYS = [
+  'mcp', // port + shared bearer token: the sandbox mints its own
+  'mobileLan',
+  'fleet',
+  'federation',
+  'operator',
+  'telegram',
+  'sessionGroups', // reference the real instance's session ids
+  'workspaceLayout',
+  'popoutWorkspaceLayout',
+  'snapOutWindows',
+  'sidebar', // window bounds: a copy would sit exactly on top of the real window
+  'filterPreferences', // reference real project ids
+] as const;
+
+/**
+ * What a seed may copy. Anything not listed is not copied — projects, plans,
+ * sequences, contexts, memories, sessions, artifacts, attachments, logs and every
+ * secret/pairing store are absent by construction, not by a skip list.
+ */
+const SEED_GLOBAL_FILES = ['settings.yaml', 'input-config.yaml', 'bindings.yaml'] as const;
+const SEED_PROFILE_FILES = ['cli-types.yaml'] as const;
+const SEED_PROFILE_YAML_DIRS = ['profiles'] as const; // binding profiles
+
+export function sanitizeSeededSettings(raw: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...raw };
+  for (const key of SEED_DROPPED_SETTINGS_KEYS) delete copy[key];
+  return copy;
+}
+
+export interface SeedResult {
+  seeded: boolean;
+  copied: string[];
+  reason?: string;
+}
+
+function sandboxConfigRoots(appDataBase: string): { global: string; profile: string } {
+  const userData = path.join(appDataBase, APP_NAME);
+  return { global: path.join(userData, 'config'), profile: path.join(userData, 'profiles', '1', 'config') };
+}
+
+function writeSeedFile(target: string, content: string | Buffer): void {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content, { mode: 0o600 });
+}
+
+/**
+ * Copy the real instance's settings into the sandbox. Read-only on the source:
+ * every operation against `realAppDataBase` is a read, and the call refuses to
+ * run if source and target overlap. Idempotent — a marker records the first seed
+ * and later runs do nothing unless `force` (the `--sandbox-reseed` flag).
+ */
+export function seedSandboxSettings(
+  context: Pick<SandboxContext, 'dir' | 'appDataBase' | 'realAppDataBase'>,
+  options: { force?: boolean } = {},
+): SeedResult {
+  const marker = path.join(context.dir, SANDBOX_SEED_MARKER);
+  if (fs.existsSync(marker) && !options.force) return { seeded: false, copied: [], reason: 'already seeded' };
+
+  const source = sandboxConfigRoots(context.realAppDataBase);
+  const target = sandboxConfigRoots(context.appDataBase);
+  if (isPathInside(context.realAppDataBase, context.appDataBase) || isPathInside(context.appDataBase, context.realAppDataBase)) {
+    throw new Error('Refusing to seed: the sandbox app-data dir overlaps the real one');
+  }
+
+  const copied: string[] = [];
+  const copyFile = (from: string, to: string, label: string, transform?: (text: string) => string | null) => {
+    if (!fs.existsSync(from) || !fs.statSync(from).isFile()) return;
+    if (fs.existsSync(to) && !options.force) return;
+    const content = transform ? transform(fs.readFileSync(from, 'utf8')) : fs.readFileSync(from);
+    if (content === null) return;
+    writeSeedFile(to, content);
+    copied.push(label);
+  };
+
+  for (const file of SEED_GLOBAL_FILES) {
+    const transform = file === 'settings.yaml' ? seedSettingsTransform : undefined;
+    copyFile(path.join(source.global, file), path.join(target.global, file), `config/${file}`, transform);
+  }
+  for (const file of SEED_PROFILE_FILES) {
+    copyFile(path.join(source.profile, file), path.join(target.profile, file), `profiles/1/config/${file}`);
+  }
+  for (const dirName of SEED_PROFILE_YAML_DIRS) {
+    const from = path.join(source.profile, dirName);
+    if (!fs.existsSync(from) || !fs.statSync(from).isDirectory()) continue;
+    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+      if (!entry.isFile() || !/\.ya?ml$/i.test(entry.name)) continue;
+      copyFile(path.join(from, entry.name), path.join(target.profile, dirName, entry.name), `profiles/1/config/${dirName}/${entry.name}`);
+    }
+  }
+
+  fs.mkdirSync(context.dir, { recursive: true });
+  fs.writeFileSync(marker, JSON.stringify({ seededAt: new Date().toISOString(), copied }, null, 2));
+  return { seeded: true, copied };
+}
+
+/** A settings file that does not parse is skipped whole — copying raw text could carry secrets past the key filter. */
+function seedSettingsTransform(text: string): string | null {
+  try {
+    const parsed: unknown = YAML.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return YAML.stringify(sanitizeSeededSettings(parsed as Record<string, unknown>));
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Own MCP port + token, and the services that stay off
+// ---------------------------------------------------------------------------
+
+export interface RealMcpIdentity {
+  port?: number;
+  authToken?: string;
+}
+
+/** Read (never write) the real instance's MCP port and token so the sandbox can avoid both. */
+export function readRealMcpIdentity(realAppDataBase: string): RealMcpIdentity {
+  try {
+    const file = path.join(sandboxConfigRoots(realAppDataBase).global, 'settings.yaml');
+    const parsed = YAML.parse(fs.readFileSync(file, 'utf8')) as { mcp?: { port?: unknown; authToken?: unknown } } | null;
+    const port = typeof parsed?.mcp?.port === 'number' ? parsed.mcp.port : undefined;
+    const authToken = typeof parsed?.mcp?.authToken === 'string' && parsed.mcp.authToken ? parsed.mcp.authToken : undefined;
+    return { port, authToken };
+  } catch {
+    return {};
+  }
+}
+
+export function isPortFree(port: number, host = '127.0.0.1'): Promise<boolean> {
+  return new Promise(resolve => {
+    const probe = net.createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen(port, host, () => probe.close(() => resolve(true)));
+  });
+}
+
+/**
+ * Pick the sandbox MCP port: an explicit `--sandbox-port`, else a free port from a
+ * range reserved for sandboxes, starting at a name-derived offset so the same
+ * sandbox keeps the same port run to run. The real instance's port is skipped even
+ * when it is not currently bound.
+ */
+export async function pickSandboxPort(
+  context: Pick<SandboxContext, 'name' | 'port'>,
+  options: { realPort?: number; isFree?: (port: number) => Promise<boolean> } = {},
+): Promise<number> {
+  const isFree = options.isFree ?? isPortFree;
+  if (context.port) {
+    if (context.port === options.realPort) throw new Error(`--sandbox-port=${context.port} is the real Helm MCP port`);
+    return context.port;
+  }
+  const offset = createHash('sha256').update(context.name).digest().readUInt16BE(0) % MCP_PORT_RANGE_SIZE;
+  for (let i = 0; i < MCP_PORT_RANGE_SIZE; i++) {
+    const port = MCP_PORT_RANGE_START + ((offset + i) % MCP_PORT_RANGE_SIZE);
+    if (port !== options.realPort && await isFree(port)) return port;
+  }
+  throw new Error(`No free sandbox MCP port in ${MCP_PORT_RANGE_START}-${MCP_PORT_RANGE_START + MCP_PORT_RANGE_SIZE - 1}`);
+}
+
+export interface EnforcedSandboxSettings {
+  port: number;
+  token: string;
+  changed: boolean;
+}
+
+/**
+ * Force the sandbox's own settings.yaml to the isolation policy, every launch:
+ * its own MCP endpoint and token, and the opt-in services switched off. Runs after
+ * seeding so a seeded file can never re-introduce the real port or token, and
+ * again on every start so a UI toggle cannot outlive a restart.
+ */
+export function enforceSandboxSettings(
+  settingsFile: string,
+  context: Pick<SandboxContext, 'enabledServices'>,
+  options: { port: number; realToken?: string; newToken?: () => string },
+): EnforcedSandboxSettings {
+  let settings: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = YAML.parse(fs.readFileSync(settingsFile, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) settings = parsed as Record<string, unknown>;
+  } catch {
+    // No file yet (or unreadable): start from the policy alone.
+  }
+  const before = JSON.stringify(settings);
+
+  const mcp = (settings.mcp && typeof settings.mcp === 'object' ? settings.mcp : {}) as Record<string, unknown>;
+  const existing = typeof mcp.authToken === 'string' ? mcp.authToken : '';
+  const reusable = existing.length >= 32 && existing !== options.realToken;
+  const token = reusable ? existing : (options.newToken ?? (() => randomBytes(32).toString('hex')))();
+  settings.mcp = { ...mcp, enabled: true, port: options.port, authToken: token };
+
+  const off = (key: string, patch: Record<string, unknown>, service: SandboxService) => {
+    if (context.enabledServices.has(service)) return;
+    const section = settings[key] && typeof settings[key] === 'object' ? settings[key] as Record<string, unknown> : {};
+    settings[key] = { ...section, ...patch };
+  };
+  off('mobileLan', { enabled: false }, 'mobile');
+  off('fleet', { enabled: false }, 'fleet');
+  off('operator', { enabled: false }, 'voice');
+  if (!context.enabledServices.has('updater')) settings.updateCheck = 'manual';
+
+  const changed = JSON.stringify(settings) !== before;
+  if (changed) {
+    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+    const temp = `${settingsFile}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, YAML.stringify(settings), { mode: 0o600 });
+    fs.renameSync(temp, settingsFile);
+  }
+  return { port: options.port, token, changed };
+}
+
+// ---------------------------------------------------------------------------
+// Runtime info — how an agent finds a running sandbox
+// ---------------------------------------------------------------------------
+
+export interface SandboxRuntimeInfo {
+  name: string;
+  pid: number;
+  dir: string;
+  workspaceDir: string;
+  userData: string;
+  mcpUrl: string;
+  mcpPort: number;
+  /** The sandbox's own bearer token. Local file, same trust level as its settings.yaml. */
+  mcpToken: string;
+  debugPort?: number;
+  startedAt: string;
+}
+
+export function writeSandboxRuntimeInfo(context: Pick<SandboxContext, 'dir'>, info: SandboxRuntimeInfo): string {
+  const file = path.join(context.dir, SANDBOX_RUNTIME_FILE);
+  fs.writeFileSync(file, JSON.stringify(info, null, 2), { mode: 0o600 });
+  return file;
+}
+
+/** Remove the runtime file, but only if this process wrote it (a newer sandbox may own it now). */
+export function removeSandboxRuntimeInfo(context: Pick<SandboxContext, 'dir'>, pid: number): void {
+  const file = path.join(context.dir, SANDBOX_RUNTIME_FILE);
+  try {
+    const current = JSON.parse(fs.readFileSync(file, 'utf8')) as { pid?: number };
+    if (current.pid === pid) fs.unlinkSync(file);
+  } catch {
+    // Already gone.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Presentation
+// ---------------------------------------------------------------------------
+
+export function sandboxTitlePrefix(context: Pick<SandboxContext, 'name'>): string {
+  return `[SANDBOX ${context.name}]`;
+}
+
+/** What the renderer badge shows. Deliberately omits tokens and the real dir. */
+export interface SandboxPublicInfo {
+  active: boolean;
+  name: string;
+  dir: string;
+  disabledServices: SandboxService[];
+}
+
+export function describeSandbox(context: SandboxContext | null): SandboxPublicInfo {
+  if (!context) return { active: false, name: '', dir: '', disabledServices: [] };
+  return {
+    active: true,
+    name: context.name,
+    dir: context.dir,
+    disabledServices: SANDBOX_SERVICES.filter(service => !context.enabledServices.has(service)),
+  };
+}
+
+/**
+ * The hook shim path the sandbox checks hook status against: the REAL install's.
+ * The CLIs' global hook entries point there, so the sandbox reports "installed"
+ * truthfully while never writing those files (install/uninstall are refused).
+ */
+export function sandboxHookShimPath(context: Pick<SandboxContext, 'realAppDataBase'>): string {
+  return path.join(context.realAppDataBase, APP_NAME, 'config', 'hooks', 'helm-hook-shim.py');
+}
+
+export const SANDBOX_HOOKS_MESSAGE =
+  'Hook install/remove is disabled in sandbox mode: the CLIs\' global hook files (~/.claude, ~/.codex, ~/.copilot) belong to the real Helm.';
+
+/**
+ * The note the CLI Integrations pane shows in a sandbox. Empty object outside one.
+ * Hooks are read from the real install's global entries; a sandbox only ever reports.
+ */
+export function sandboxHookNote(statuses: readonly string[], context: SandboxContext | null = getActiveSandbox()): { sandboxNote?: string } {
+  if (!context) return {};
+  const missing = statuses.some(status => status !== 'installed');
+  return {
+    sandboxNote: missing
+      ? 'Sandbox: CLI hooks are not (fully) installed globally, so sandbox sessions fall back to activity timing. '
+        + 'Install them from the real Helm — this sandbox never writes ~/.claude, ~/.codex or ~/.copilot.'
+      : 'Sandbox: hooks are installed globally by the real Helm. Sandbox sessions report to THIS instance through '
+        + 'their environment; install and remove are disabled here.',
+  };
+}

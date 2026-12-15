@@ -18,6 +18,7 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import { getActiveSandbox } from './sandbox-state.js';
 
 export const APP_NAME = 'Helm';
 
@@ -41,6 +42,11 @@ export function defaultAppDataBase(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
+  // Sandbox mode (docs/sandbox-mode.md): the one chokepoint every no-arg path
+  // helper (config, logs, tmp, persistence constants) resolves through, so a
+  // sandbox cannot write to the real app-data dir however a caller got its path.
+  const sandbox = getActiveSandbox();
+  if (sandbox) return sandbox.appDataBase;
   const home = env.HOME || env.USERPROFILE || '.';
   switch (platform) {
     case 'win32':

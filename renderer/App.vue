@@ -8,6 +8,7 @@
 
 import { computed, defineAsyncComponent } from 'vue';
 import { currentWindowIdentity } from './window-identity.js';
+import SandboxBadge from './components/common/SandboxBadge.vue';
 
 const MainWindowApp = defineAsyncComponent(() => import('./MainWindowApp.vue'));
 const PlannerPopOutWindow = defineAsyncComponent(() => import('./components/PlannerPopOutWindow.vue'));
@@ -23,6 +24,7 @@ const plannerPopOutDirPath = computed(() => identity.value.kind === 'planner' ? 
 </script>
 
 <template>
+  <SandboxBadge />
   <SnapOutWindow
     v-if="isSessionSnapOut"
     :session-id="snapOutSessionId"

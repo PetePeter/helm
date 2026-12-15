@@ -140,6 +140,8 @@ import { SecretStore } from '../../mcp/peer/secret-store.js';
 import { loadPeerPins, savePeerPins, loadPeerSecrets, savePeerSecrets } from '../../mcp/peer/peer-secret-persistence.js';
 import { asRecord } from '../../mcp/tools/validation.js';
 import { getConfigDir, getTempDir } from '../../utils/app-paths.js';
+import { getActiveSandbox, isServiceAllowed } from '../../utils/sandbox-state.js';
+import { sandboxHookShimPath } from '../../utils/sandbox.js';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { HookReceiver } from '../../session/hooks/hook-receiver.js';
@@ -331,9 +333,15 @@ export function registerIPCHandlers(
   // The shim is seeded into the user config dir alongside the other shipped
   // defaults; the installer writes CLI configs that point HERE at it. Shared by
   // the settings handlers (below) and the G4 rules-via-hooks capability check.
+  // A sandbox reads hook status against the REAL install's shim: the CLIs' global
+  // hook entries point there, and the shim is env-driven, so it reports sandbox
+  // sessions to the sandbox. The install/uninstall handlers refuse in a sandbox.
+  const sandbox = getActiveSandbox();
   const hookDeps: HookInstallerDeps = {
     homeDir: () => homedir(),
-    shimPath: join(getGlobalPersistencePaths(getConfigDir(dirname ?? process.cwd())).hooksDir, 'helm-hook-shim.py'),
+    shimPath: sandbox
+      ? sandboxHookShimPath(sandbox)
+      : join(getGlobalPersistencePaths(getConfigDir(dirname ?? process.cwd())).hooksDir, 'helm-hook-shim.py'),
   };
   // G1 transport + G2 enforcement: receives CLI lifecycle hooks on POST /hooks,
   // correlates them by session token, logs them, and routes PreToolUse through
@@ -483,7 +491,12 @@ export function registerIPCHandlers(
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
   setupSystemHandlers(dirname ?? process.cwd());
-  setupUpdateHandlers({ tempDir: getTempDir(dirname ?? process.cwd()), modeStore: configLoader });
+  setupUpdateHandlers({
+    tempDir: getTempDir(dirname ?? process.cwd()),
+    modeStore: configLoader,
+    // A sandbox must never download or run an installer over the real install.
+    disabled: !isServiceAllowed('updater'),
+  });
 
   // Voice operator singleton (docs/voice-operator.md). Runs after
   // restoreSessions, so a persisted operator is found and left for the
@@ -511,7 +524,7 @@ export function registerIPCHandlers(
   });
   noteOperatorFlight = (flight) => operatorSessionManager.noteFlight(flight);
   try {
-    operatorSessionManager.ensure();
+    if (isServiceAllowed('voice')) operatorSessionManager.ensure();
   } catch (error) {
     logger.error(`[IPC] Operator ensure failed: ${error}`);
   }
@@ -1036,8 +1049,13 @@ export function registerIPCHandlers(
     pairing: mobilePairing,
     machineId: hostname(),
   });
-  void mobileLinkManager.start()
-    .catch((err) => logger.error(`[mobile] Failed to start the BLE link manager: ${err}`));
+  // BLE radio, LAN port and the machine id are the real Helm's; a sandbox leaves them alone.
+  if (isServiceAllowed('mobile')) {
+    void mobileLinkManager.start()
+      .catch((err) => logger.error(`[mobile] Failed to start the BLE link manager: ${err}`));
+  } else {
+    logger.info('[mobile] Sandbox: BLE/LAN phone transports not started');
+  }
   // mobile_* tools share the renderer's coordinator for headless pairing.
   helmControlService.setMobileDeps({
     pairing: mobilePairing,
@@ -1285,8 +1303,12 @@ export function registerIPCHandlers(
   });
 
   // Apply the persisted config now (starts the stack iff enabled).
-  void fleetController.start()
-    .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
+  if (isServiceAllowed('fleet')) {
+    void fleetController.start()
+      .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
+  } else {
+    logger.info('[fleet] Sandbox: peer transport not started');
+  }
 
   // Artifact and attachment-index writes are async: wait for the one in flight, write the rest.
   const drainArtifactStores = async (): Promise<void> => {

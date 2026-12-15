@@ -1,0 +1,79 @@
+/**
+ * Sandbox startup — the parts of sandbox mode that need the logger, the project
+ * store and the config tree, so they run from `whenReady` rather than from the
+ * import-time bootstrap. See docs/sandbox-mode.md.
+ */
+
+import { join } from 'node:path';
+import { ProjectStore } from '../session/project-store.js';
+import { getProfilePersistencePaths } from '../session/persistence-paths.js';
+import { logger } from '../utils/logger.js';
+import type { SandboxContext } from '../utils/sandbox-state.js';
+import {
+  enforceSandboxSettings,
+  pickSandboxPort,
+  readRealMcpIdentity,
+  seedSandboxSettings,
+  writeSandboxRuntimeInfo,
+  type SandboxRuntimeInfo,
+} from '../utils/sandbox.js';
+
+export const SANDBOX_WORKSPACE_PROJECT_NAME = 'Sandbox workspace';
+
+/** Register the scratch dir as the sandbox's only project. Idempotent. */
+export function ensureSandboxWorkspaceProject(context: Pick<SandboxContext, 'workspaceDir'>, profileConfigDir: string): void {
+  const store = new ProjectStore(getProfilePersistencePaths(profileConfigDir).projectsFile);
+  if (store.findByPath(context.workspaceDir)) return;
+  store.createProject(context.workspaceDir, SANDBOX_WORKSPACE_PROJECT_NAME);
+  store.save();
+}
+
+/** First step of whenReady: copy the real settings in, if asked. Must run before the bundled-default seeding. */
+export function seedSandboxIfRequested(context: SandboxContext): void {
+  if (!context.seed) return;
+  const result = seedSandboxSettings(context, { force: context.reseed });
+  if (result.seeded) logger.info(`[Sandbox] Seeded settings from the real install: ${result.copied.join(', ') || 'nothing to copy'}`);
+  else logger.info(`[Sandbox] Seed skipped (${result.reason ?? 'nothing to do'})`);
+}
+
+export interface SandboxStartupResult {
+  port: number;
+  token: string;
+}
+
+/**
+ * After the bundled defaults are seeded and before any config is read: enforce the
+ * isolation policy on the sandbox's own settings, make sure its one project
+ * exists, and publish where an agent can reach it.
+ */
+export async function finalizeSandboxStartup(
+  context: SandboxContext,
+  paths: { globalConfigDir: string; profileConfigDir: string; userData: string; appVersion: string },
+): Promise<SandboxStartupResult> {
+  const real = readRealMcpIdentity(context.realAppDataBase);
+  const port = await pickSandboxPort(context, { realPort: real.port });
+  const enforced = enforceSandboxSettings(join(paths.globalConfigDir, 'settings.yaml'), context, {
+    port,
+    realToken: real.authToken,
+  });
+  ensureSandboxWorkspaceProject(context, paths.profileConfigDir);
+
+  const info: SandboxRuntimeInfo = {
+    name: context.name,
+    pid: process.pid,
+    dir: context.dir,
+    workspaceDir: context.workspaceDir,
+    userData: paths.userData,
+    mcpUrl: `http://127.0.0.1:${enforced.port}/mcp`,
+    mcpPort: enforced.port,
+    mcpToken: enforced.token,
+    ...(context.debugPort ? { debugPort: context.debugPort } : {}),
+    startedAt: new Date().toISOString(),
+  };
+  writeSandboxRuntimeInfo(context, info);
+  logger.info(
+    `[Sandbox] "${context.name}" ready: dir=${context.dir} mcp=${info.mcpUrl} `
+    + `services-off=${['mobile', 'fleet', 'scheduler', 'mqtt', 'updater', 'voice', 'comfyui'].filter(s => !context.enabledServices.has(s as never)).join(',')}`,
+  );
+  return { port: enforced.port, token: enforced.token };
+}

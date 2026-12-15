@@ -23,6 +23,7 @@ import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-m
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
 import type { ChatUploadedAttachment } from '../../session/chat/chat-bridge.js';
 import type { ReleaseListResult } from '../../session/release-list.js';
+import type { SandboxPublicInfo } from '../../utils/sandbox.js';
 import {
   createPreloadDomains,
   type HelmPreloadApi,
@@ -918,6 +919,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
 
   /** Get app version from package.json via Electron */
   appGetVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
+  appGetSandbox: (): Promise<SandboxPublicInfo> => ipcRenderer.invoke('app:getSandbox'),
 
   /** Notify the main process that the renderer has finished startup. */
   appStartupReady: (): Promise<void> => {
