@@ -12,6 +12,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { systemClient } from '../ipc/clients.js';
 import { installMouseTrackingGuard } from './mouse-tracking-guard.js';
 import { createReplayGate } from './replay-gate.js';
+import { installUnfocusedMouseGuard } from './unfocused-mouse-guard.js';
 
 export interface TerminalViewOptions {
   sessionId: string;
@@ -44,6 +45,9 @@ export class TerminalView {
   private scrollCallback?: (data: string) => void;
   private disposed = false;
   private readonly replayGate = createReplayGate();
+  /** A grid tile without the keyboard is not interactive; every other terminal always is. */
+  private interactive = true;
+  private releaseMouseGuard?: () => void;
 
   constructor(options: TerminalViewOptions) {
     this.sessionId = options.sessionId;
@@ -96,6 +100,11 @@ export class TerminalView {
     if (options.mouseTracking !== true) installMouseTrackingGuard(this.terminal);
 
     this.terminal.open(this.container);
+    // An unfocused grid tile must not talk to a mouse-tracking CLI on hover or wheel.
+    this.releaseMouseGuard = installUnfocusedMouseGuard(this.container, {
+      isInteractive: () => this.interactive,
+      mouseTrackingActive: () => this.terminal.modes?.mouseTrackingMode !== undefined && this.terminal.modes.mouseTrackingMode !== 'none',
+    });
 
     // Let Ctrl+Tab/Ctrl+Shift+Tab pass through to the global handler.
     // Ctrl+C with selection → copy to clipboard instead of sending SIGINT.
@@ -188,14 +197,16 @@ export class TerminalView {
   }
 
   /**
-   * Allow or refuse keyboard focus. A grid tile is read-only until focused: its
-   * hidden textarea is taken out of the tab order and blurred, so no key can
-   * reach the PTY. xterm's own `disableStdin` is NOT used because it also drops
-   * the terminal's replies to the CLI's queries (cursor position, device
-   * attributes), which a CLI in an unfocused tile would then wait on forever.
+   * Allow or refuse input. A grid tile is read-only until focused: its hidden
+   * textarea is taken out of the tab order and blurred, so no key can reach the
+   * PTY, and its hover and wheel are not reported to a mouse-tracking CLI.
+   * xterm's own `disableStdin` is NOT used because it also drops the terminal's
+   * replies to the CLI's queries (cursor position, device attributes), which a
+   * CLI in an unfocused tile would then wait on forever.
    */
   setInteractive(enabled: boolean): void {
     if (this.disposed) return;
+    this.interactive = enabled;
     const textarea = this.terminal.textarea;
     if (!textarea) return;
     textarea.tabIndex = enabled ? 0 : -1;
@@ -352,6 +363,7 @@ export class TerminalView {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.releaseMouseGuard?.();
     this.terminal.dispose();
   }
 }
