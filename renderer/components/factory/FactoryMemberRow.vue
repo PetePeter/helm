@@ -8,6 +8,7 @@
 import { computed, ref } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
 import FactoryRoleTag from './FactoryRoleTag.vue';
+import { memberPrimaryView } from '../../factory/factory-roles.js';
 import { showSessionMenu } from '../../stores/modal-bridge.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
 import type { FactoryTreeRow, MemberSessionView } from '../../factory/factory-tree.js';
@@ -28,7 +29,7 @@ const emit = defineEmits<{
 
 const sessionId = computed(() => props.row.member.sessionId);
 /** Managers answer in Chat; everything else opens where its work happens. */
-const primaryView = computed<FactorySessionView>(() => (props.row.role.opensChat ? 'chat' : 'terminal'));
+const primaryView = computed<FactorySessionView>(() => memberPrimaryView(props.row.role));
 
 /**
  * The row is the D-pad stop. Its twisty and ⌨ 💬 ⋮ buttons join the focus order

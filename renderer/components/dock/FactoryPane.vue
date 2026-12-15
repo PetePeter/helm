@@ -4,8 +4,8 @@
  * (see docs/factory-pane.md, Board).
  *
  * Presentation only. The board model lives in factory-board.ts, member rows in
- * factory-tree.ts; the data arrives through the factories store and the plan
- * store (factory-board-source.ts); opening a
+ * factory-tree.ts; the data arrives through the factories store and the plans
+ * store's per-directory mirror; opening a
  * session goes through the shell's navigator. The members are ordinary Helm
  * sessions, so their rows reuse the session menu rather than a factory one.
  */
@@ -18,9 +18,8 @@ import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
-import { buildFactoryBoard, memberRow } from '../../factory/factory-board.js';
-import { loadFactoryPlans, type FactoryPlans } from '../../factory/factory-board-source.js';
-import { eventsClient } from '../../ipc/clients.js';
+import { buildFactoryBoard, heldPlanIds, memberRow, selectFactoryPlans, type BoardLane } from '../../factory/factory-board.js';
+import { usePlansStore } from '../../stores/plans.js';
 import {
   allMembers,
   factoryQuotaGroups,
@@ -33,6 +32,7 @@ import { getCliDisplayName } from '../../utils.js';
 
 const appStore = useAppStore();
 const store = useFactories();
+const plansStore = usePlansStore();
 
 const factory = computed(() => store.selected);
 const settingsOpen = ref(false);
@@ -41,33 +41,24 @@ const settingsOpen = ref(false);
 // without re-rendering the tree on every animation frame.
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | undefined;
-let stopPlanWatch: (() => void) | undefined;
 onMounted(() => {
   store.start();
   clock = setInterval(() => { now.value = Date.now(); }, 30_000);
-  // A plan edit in one of the board's directories reloads the board's plans.
-  stopPlanWatch = eventsClient.onPlanChanged?.((dirPath: string) => {
-    if (plans.value.dirs.includes(dirPath)) void reloadPlans();
-  });
 });
-onBeforeUnmount(() => {
-  if (clock) clearInterval(clock);
-  stopPlanWatch?.();
-});
+onBeforeUnmount(() => { if (clock) clearInterval(clock); });
 
-const plans = ref<FactoryPlans>({ plans: [], sequences: [], dirs: [] });
-let planLoad = 0;
-async function reloadPlans(): Promise<void> {
-  const mine = ++planLoad;
-  const next = await loadFactoryPlans(factory.value?.members ?? []).catch(() => null);
-  if (next && mine === planLoad) plans.value = next;
-}
-// Members and their held plans change with every status push; reload only when they do.
-const heldKey = computed(() => allMembers(factory.value?.members ?? []).map(m => `${m.sessionId}:${m.planId ?? ''}`).join('|'));
-watch([() => factory.value?.id, heldKey], () => { void reloadPlans(); }, { immediate: true });
+// The plans store mirrors the directories of the plans members hold (one
+// plan:changed subscription for the whole renderer mirror); the board only selects.
+const heldIds = computed(() => heldPlanIds(factory.value?.members ?? []));
+watch(() => heldIds.value.join('|'), () => { void plansStore.trackPlans(heldIds.value); }, { immediate: true });
+const mirrored = computed(() => [...plansStore.byDir.values()]);
 
 const sessionIndex = computed(() => indexSessions(appStore.state.sessions));
-const board = computed(() => (factory.value ? buildFactoryBoard(factory.value, plans.value.plans, plans.value.sequences) : null));
+const board = computed(() => {
+  if (!factory.value) return null;
+  const plans = selectFactoryPlans(factory.value.members, mirrored.value.flatMap(dir => dir.items));
+  return buildFactoryBoard(factory.value, plans, mirrored.value.flatMap(dir => dir.sequences));
+});
 /** The factory manager heads the floor; its row opens Chat like everywhere else. */
 const managers = computed(() => (factory.value?.members ?? []).filter(m => m.roleId === 'factory-manager').map(memberRow));
 const views = computed(() => new Map(allMembers(factory.value?.members ?? []).map(member => [
@@ -81,6 +72,13 @@ const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? 
 
 function open(sessionId: string, view: FactorySessionView): void {
   void getFactoryNavigator()?.openSession(sessionId, view);
+}
+
+/** Queued / Done counters open Helm's existing plan mode on the lane's plans directory. */
+async function openPlans(lane: BoardLane): Promise<void> {
+  if (!lane.dirPath) return;
+  const { showPlanScreen } = await import('../../plans/plan-screen.js');
+  await showPlanScreen(lane.dirPath);
 }
 
 function meterTitle(group: { cliType: string }, meter: { label: string; usedPercent: number; resetsAtEpochMs: number }): string {
@@ -177,6 +175,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         :views="views"
         :active-session-id="appStore.state.activeSessionId"
         @open="open"
+        @open-plans="openPlans"
       />
     </template>
   </section>

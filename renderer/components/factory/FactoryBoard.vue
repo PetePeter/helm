@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
- * The factory floor: column headers, one lane per sequence, attached ad hoc
- * sessions, and the empty / all-merged states. Layout only — the board model
- * comes from factory-board.ts.
+ * The factory floor: column headers, one band per SM, attached ad hoc sessions,
+ * and the empty / all-merged states. Layout only — the board model comes from
+ * factory-board.ts. One scroll panel for the whole board, both ways.
  */
 import { computed } from 'vue';
 import EmptyState from '../common/EmptyState.vue';
 import FactoryLane from './FactoryLane.vue';
 import FactoryMemberRow from './FactoryMemberRow.vue';
 import { useSessionPreviews } from '../../composables/useSessionPreviews.js';
-import { BOARD_STAGE_LABELS, BOARD_STAGES, boardGridColumns, type FactoryBoard } from '../../factory/factory-board.js';
+import { BOARD_STAGE_LABELS, BOARD_STAGES, boardGridColumns, type BoardLane, type FactoryBoard } from '../../factory/factory-board.js';
 import type { MemberSessionView } from '../../factory/factory-tree.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
 
@@ -19,7 +19,10 @@ const props = defineProps<{
   activeSessionId: string | null;
 }>();
 
-const emit = defineEmits<{ open: [sessionId: string, view: FactorySessionView] }>();
+const emit = defineEmits<{
+  open: [sessionId: string, view: FactorySessionView];
+  openPlans: [lane: BoardLane];
+}>();
 const forward = (id: string, view: FactorySessionView) => emit('open', id, view);
 
 const { linesFor } = useSessionPreviews();
@@ -37,7 +40,7 @@ const stageCounts = computed(() => Object.fromEntries(BOARD_STAGES.map(stage => 
     <EmptyState
       v-if="board.isEmpty"
       title="Nothing on the floor yet"
-      hint="Plans appear here once the factory manager allocates them to a sequence."
+      hint="A band appears here for each sequence manager the factory manager starts."
       icon="🏭"
     />
     <template v-else>
@@ -45,7 +48,7 @@ const stageCounts = computed(() => Object.fromEntries(BOARD_STAGES.map(stage => 
 
       <div v-if="board.lanes.length" class="factory-board__grid" role="table" aria-label="Factory floor">
         <div class="factory-board__columns" role="row">
-          <span role="columnheader" class="factory-board__sticky">Sequence</span>
+          <span role="columnheader" class="factory-board__sticky">Sequence manager</span>
           <span v-for="stage in BOARD_STAGES" :key="stage" role="columnheader">
             {{ BOARD_STAGE_LABELS[stage] }} <b>{{ stageCounts[stage] }}</b>
           </span>
@@ -58,6 +61,7 @@ const stageCounts = computed(() => Object.fromEntries(BOARD_STAGES.map(stage => 
           :active-session-id="activeSessionId"
           :preview-source="previewSource"
           @open="forward"
+          @open-plans="lane => emit('openPlans', lane)"
         />
       </div>
 

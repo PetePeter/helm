@@ -1,7 +1,12 @@
 <script setup lang="ts">
-/** One sequence across the board: its head (SM row or title) and a cell per stage. */
-import FactoryStageCell from './FactoryStageCell.vue';
+/**
+ * One SM's band across the board: its head cell (SM row, progress, ASK, the
+ * Queued / Done counters into plan mode) and a FactoryStageCell per stage.
+ */
+import AppButton from '../common/AppButton.vue';
+import Badge from '../common/Badge.vue';
 import FactoryMemberRow from './FactoryMemberRow.vue';
+import FactoryStageCell from './FactoryStageCell.vue';
 import { BOARD_STAGES, type BoardLane } from '../../factory/factory-board.js';
 import type { MemberSessionView } from '../../factory/factory-tree.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
@@ -13,27 +18,50 @@ defineProps<{
   previewSource?: (sessionId: string) => string[];
 }>();
 
-const emit = defineEmits<{ open: [sessionId: string, view: FactorySessionView] }>();
+const emit = defineEmits<{
+  open: [sessionId: string, view: FactorySessionView];
+  /** Show the lane's plans in plan mode (Queued / Done counters). */
+  openPlans: [lane: BoardLane];
+}>();
 const forward = (id: string, view: FactorySessionView) => emit('open', id, view);
 </script>
 
 <template>
   <div class="factory-lane" role="row" :aria-label="lane.title">
-    <div class="factory-lane__head" role="rowheader">
+    <div class="factory-lane__head" :class="{ 'factory-lane__head--asking': lane.asking }" role="rowheader">
       <div class="factory-lane__title">
         <span class="factory-lane__name">{{ lane.title }}</span>
-        <span class="factory-lane__count">{{ lane.merged }}/{{ lane.total }}</span>
+        <Badge v-if="lane.asking" tone="warn">ASK</Badge>
+        <span class="factory-lane__count">{{ lane.done.length }}/{{ lane.total }}</span>
       </div>
       <div class="factory-lane__progress" aria-hidden="true">
-        <span class="factory-lane__fill" :style="{ width: `${lane.total ? (lane.merged / lane.total) * 100 : 0}%` }" />
+        <span class="factory-lane__fill" :style="{ width: `${lane.total ? (lane.done.length / lane.total) * 100 : 0}%` }" />
       </div>
       <FactoryMemberRow
-        v-if="lane.manager && views.get(lane.manager.member.sessionId)"
+        v-if="views.get(lane.manager.member.sessionId)"
         :row="lane.manager"
         :view="views.get(lane.manager.member.sessionId)!"
         :active="lane.manager.member.sessionId === activeSessionId"
         @open="forward"
       />
+      <div class="factory-lane__counters">
+        <AppButton
+          variant="ghost"
+          size="sm"
+          class="focusable"
+          :data-focus-id="`lane:${lane.id}:queued`"
+          :disabled="!lane.dirPath"
+          @click="emit('openPlans', lane)"
+        >Queued {{ lane.queued.length }}</AppButton>
+        <AppButton
+          variant="ghost"
+          size="sm"
+          class="focusable"
+          :data-focus-id="`lane:${lane.id}:done`"
+          :disabled="!lane.dirPath"
+          @click="emit('openPlans', lane)"
+        >Done {{ lane.done.length }}</AppButton>
+      </div>
     </div>
     <FactoryStageCell
       v-for="stage in BOARD_STAGES"
@@ -62,19 +90,26 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
   position: sticky;
   left: 0;
   z-index: 2;
-  background: var(--bg-secondary);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
   min-width: 0;
+  padding: var(--spacing-xs);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+/* The ask highlights the SM's head cell only, never the whole band. */
+.factory-lane__head--asking {
+  border-color: var(--status-blocked);
+  background: color-mix(in srgb, var(--status-blocked) 9%, var(--bg-secondary));
 }
 .factory-lane__title {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--spacing-sm);
 }
-.factory-lane__name { font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
+.factory-lane__name { flex: 1; min-width: 0; font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
 .factory-lane__count { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .factory-lane__progress {
   height: 4px;
@@ -83,4 +118,5 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
   overflow: hidden;
 }
 .factory-lane__fill { display: block; height: 100%; background: var(--status-coding); }
+.factory-lane__counters { display: flex; gap: var(--spacing-xs); }
 </style>

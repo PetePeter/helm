@@ -2,7 +2,7 @@
 /**
  * One lane × stage cell. The only place that decides how a cell renders its
  * cards, so an overflow strategy for busy cells changes here alone.
- * For now every card renders, uncapped.
+ * For now every card renders, uncapped, and the cell grows to fit.
  */
 import FactoryCard from './FactoryCard.vue';
 import type { BoardCard } from '../../factory/factory-board.js';
@@ -23,7 +23,7 @@ const emit = defineEmits<{ open: [sessionId: string, view: FactorySessionView] }
   <div class="factory-stage-cell" role="cell">
     <FactoryCard
       v-for="card in cards"
-      :key="card.plan.id"
+      :key="card.key"
       :card="card"
       :view="card.owner && views.get(card.owner.member.sessionId)"
       :active="!!card.owner && card.owner.member.sessionId === activeSessionId"

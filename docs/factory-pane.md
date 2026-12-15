@@ -17,8 +17,7 @@ flowchart LR
     SRC --> ST[useFactories store<br/>selected factory, collapse state]
     ST --> TREE[factory-tree<br/>flatten + join + banner + quota]
     SS[Session store<br/>activity, mission, ETA, quota] --> TREE
-    PL[Plan store<br/>plans + sequences] --> BSRC[factory-board-source]
-    BSRC --> BOARD[factory-board<br/>lanes + stages]
+    PL[Plans store<br/>per-directory mirror] --> BOARD[factory-board<br/>bands + stages]
     TREE --> BOARD
     BOARD --> PANE[FactoryPane.vue]
     TREE --> PANE
@@ -92,47 +91,55 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 ## Board
 
-The pane body is the factory floor: one **lane per sequence**, one **column per
-stage**, one **card per plan**. It is built from existing data only — the
-FactoryNode plus the plan store — by the pure `buildFactoryBoard`.
+The pane body is the factory floor: one **band per sequence manager**, one
+**column per live stage**, one **card per piece of live work**. It is built from
+existing data only — the FactoryNode plus the plans store — by the pure
+`buildFactoryBoard`.
 
-**Which plans.** A factory is made of its sequences. The board shows every plan
-of a sequence that some member's plan belongs to (queued ones nobody holds yet
-included), plus plans a member holds directly that have no sequence (the
-*Unassigned* lane, last). Unrelated project plans never appear; suggestions never
-appear. Plans are stored per directory, so the members' held plans name the
-directories to read (`factory-board-source.ts`); a `plan:changed` for one of them
-reloads the board.
+**Bands.** A band is an SM, in tree order, keyed by its session id. Its sequence
+fills it once one of its subtree's plans names one; an SM with no plan yet still
+gets its band (head plus empty cells). A sequence with no SM gets no band:
+nobody is running it.
+
+**Which plans.** Every plan of a sequence that some member's plan belongs to
+(`selectFactoryPlans`); sequence-less plans, suggestions and unrelated project
+plans never appear. The renderer's plans store mirrors the directories of the
+plans members hold (`trackPlans`), with one `plan:changed` subscription for the
+whole mirror; the board only selects from it.
 
 **Stage** is derived from the Helm plan status plus who holds the plan:
 
-| Plan status | Holder | Stage |
-|-------------|--------|-------|
-| `done` | a worker still holds it | Ready to merge |
-| `done` | nobody | Merged |
-| `review`, or any | a reviewer | Review |
-| `coding`, or any | a worker | In progress |
-| `planning` / `ready` / `blocked` | nobody | Queued (blocked shows its flag and reason) |
+| Plan status | Holder | Where it shows |
+|-------------|--------|----------------|
+| `done` | a worker still holds it | Ready to merge column |
+| `done` | nobody | the head's **Done n** counter |
+| `review`, or any | a reviewer | Review column |
+| `coding`, or any | a worker | In progress column |
+| `planning` / `ready` / `blocked` | nobody | the head's **Queued n** counter |
+| — | a worker with no plan | In progress, titled by the session (live work is never hidden) |
 
-Ready and Merged have no backend record yet, so they are derived only where the
-data proves it: a finished worker holds its slot until merged. `TODO(S5)` in
+Ready and Done have no merge record yet, so they are derived only where the data
+proves it: a finished worker holds its slot until merged. `TODO(S5)` in
 `boardStage` marks the seam where the merge log replaces this.
 
 ```mermaid
 flowchart LR
-    Q[Queued] --> IP[In progress] --> R[Review] --> RM[Ready to merge] --> M[Merged]
+    Q[Queued n<br/>head counter] --> IP[In progress] --> R[Review] --> RM[Ready to merge] --> D[Done n<br/>head counter]
 ```
 
 | Area | Rule |
 |------|------|
-| Lane head | Sequence title, merged/total with a progress bar, and its SM row (the SM whose subtree holds a plan of the sequence). **Sticky** while the board scrolls sideways |
-| Card | Plan id, title, Blocked / Done flag, and the holder as an ordinary member row (ring, ETA, mission, ⌨ 💬 ⋮; FM/SM open Chat). A reviewer is shown over the worker in Review |
-| Preview | Hidden by default. The holder's terminal tail appears on hover, and while focus is inside the card so the gamepad gets it too (`cardPreviewVisible`). It is an overlay below the card, so the lane never reflows |
-| Width | Columns never squash below a readable minimum (`boardGridColumns`: 220px sequence, 200px per stage); a narrower or shorter pane scrolls both ways. There is no tree fallback |
-| Attached | Ad hoc roots, listed under the lanes |
-| Empty | "Nothing on the floor yet" when there are no plans and nothing attached |
-| All merged | A banner once there is work and every card has merged |
-| Pending ask | The single pending question banner above, unchanged |
+| Head cell | Sequence title (the SM's name until a sequence is known), done/total with a progress bar, the SM row, and the **Queued n** / **Done n** counters. **Sticky** while the board scrolls sideways |
+| Counters | Open Helm's existing plan mode (`showPlanScreen`) on the band's plans directory. Plan mode has no sequence filter, so it opens unfiltered; disabled until the band's directory is known |
+| Ask | The SM holding the factory's pending ask gets an amber border and tint on its **head cell only**, plus the ASK badge; the band itself is not highlighted |
+| Card | Plan id, title, Blocked / Done badge, and the holder as an ordinary member row (ring, ETA, mission, ⌨ 💬 ⋮). A reviewer is shown over the worker in Review |
+| Preview | Hidden by default. The holder's terminal tail (the shared `SessionPreview`) appears on hover, and while focus is inside the card so the gamepad gets it too (`cardPreviewVisible`). It is an overlay below the card, so the lane never reflows |
+| Cells | `FactoryStageCell` is the one place a lane × stage cell renders; every card shows, uncapped, and bands grow to fit |
+| Scrolling | One scroll panel for the whole board, both ways; no per-band or per-cell scrolling. Columns never squash below a readable minimum (`boardGridColumns`: 220px head, 200px per stage) |
+| Attached | Ad hoc roots, listed under the bands |
+| Empty | "Nothing on the floor yet" when there are no bands and nothing attached |
+| All merged | A banner once there is work and all of it is done |
+| Opening a member | `memberPrimaryView` (factory-roles) is the one rule — FM/SM → Chat, others → terminal — shared by the tree row, the board card and the Session List's `sessionPrimaryView` |
 
 ## Opening a factory from elsewhere
 
@@ -151,8 +158,8 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `src/types/factory.ts` | The status contract shared with the backend |
 | `renderer/factory/factory-source.ts` | The one backend adapter over the factory preload domain |
 | `renderer/factory/factory-tree.ts` | Pure view-model: flatten + collapse, session join, banner, quota groups |
-| `renderer/factory/factory-board.ts` | Pure board model: plan selection, stage rule, lanes, preview rule, column minimums |
-| `renderer/factory/factory-board-source.ts` | Loads the board's plans and sequences through the `plans` preload domain |
+| `renderer/factory/factory-board.ts` | Pure board model: plan selection, stage rule, bands, preview rule, column minimums |
+| `renderer/stores/plans.ts` | `trackPlans` / `byDir`: the per-directory plan mirror the board reads |
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
 | `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
 | `renderer/factory/factory-navigator.ts` | Shell navigation seam and `openFactoryPane` |

@@ -12,7 +12,7 @@ import { setFactorySource, useFactories } from '../../../renderer/stores/factori
 import { contextMenu } from '../../../renderer/stores/modal-bridge.js';
 import { installFactoryNavigator, type FactoryNavigator } from '../../../renderer/factory/factory-navigator.js';
 import { createFactorySource, type FactoryBridge } from '../../../renderer/factory/factory-source.js';
-import { setFactoryPlansBridge } from '../../../renderer/factory/factory-board-source.js';
+import { setPlanDataSource, usePlansStore } from '../../../renderer/stores/plans.js';
 import type { FactoryStatus, MemberNode } from '../../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../../src/types/plan.js';
 import { factory, member } from '../../factory-test-data.js';
@@ -65,11 +65,12 @@ function seedSessions(): void {
 
 beforeEach(() => {
   opened = [];
-  PLANS = [plan('p1', 's-a', 'coding'), plan('p2', 's-a', 'review'), plan('q1', 's-a'), plan('p3', 's-b', 'coding'), plan('pa', undefined), plan('pb', undefined)];
-  setFactoryPlansBridge({
+  PLANS = [plan('p1', 's-a', 'coding'), plan('p2', 's-a', 'review'), plan('q1', 's-a'), plan('d1', 's-a', 'done'), plan('p3', 's-b', 'coding'), plan('pa', 's-x', 'coding'), plan('pb', 's-y', 'coding')];
+  setPlanDataSource({
     planGetItem: async id => PLANS.find(p => p.id === id) ?? null,
     planList: async dir => PLANS.filter(p => p.dirPath === dir),
     planSequenceList: async dir => SEQUENCES.filter(s => s.dirPath === dir),
+    onPlanChanged: () => () => {},
   });
   update = vi.fn(async () => ({ ok: true }));
   bridge = { factoryStatus: async () => STATUS, factoryUpdate: update, onFactoryChanged: () => () => {} };
@@ -87,6 +88,7 @@ afterEach(() => {
   wrapper = undefined;
   uninstall();
   useFactories().stop();
+  usePlansStore().stopTracking();
   const { state } = useAppStore();
   state.sessions.splice(0, state.sessions.length);
   state.sessionActivityLevels.clear();
@@ -115,12 +117,23 @@ describe('FactoryPane', () => {
     expect(rowFor(w, 'w1').text()).toContain('live-w1');
   });
 
-  it('lays plans out by stage, including a queued plan nobody holds yet', async () => {
+  it('gives each SM a band with live work by stage, and Queued / Done counters instead of columns', async () => {
     const w = await mountPane();
     const lanes = w.findAll('.factory-lane');
     expect(lanes.map(l => l.attributes('aria-label'))).toEqual(['seq-s-a', 'seq-s-b']);
     const cells = lanes[0].findAll('[role="cell"]').map(c => c.findAll('.factory-card__id').map(id => id.text()));
-    expect(cells).toEqual([['P-q1'], ['P-p1'], ['P-p2'], [], []]);
+    expect(cells).toEqual([['P-p1'], ['P-p2'], []]);
+    expect(lanes[0].find('[data-focus-id="lane:sm-a:queued"]').text()).toBe('Queued 1');
+    expect(lanes[0].find('[data-focus-id="lane:sm-a:done"]').text()).toBe('Done 1');
+  });
+
+  it('highlights only the asking SM\'s head cell, with the ASK badge', async () => {
+    const w = await mountPane();
+    const [asking, quiet] = w.findAll('.factory-lane__head');
+    expect(asking.classes()).toContain('factory-lane__head--asking');
+    expect(asking.text()).toContain('ASK');
+    expect(quiet.classes()).not.toContain('factory-lane__head--asking');
+    expect(w.find('.factory-lane').classes()).not.toContain('factory-lane__head--asking');
   });
 
   it('opens Chat, never the terminal, when a manager row is clicked; workers open the terminal', async () => {
@@ -237,7 +250,7 @@ describe('FactoryPane', () => {
   });
 
   it('labels readyCount as plans ready to start and hides the intake chip while it is zero', async () => {
-    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('a', 'worker', [], { planId: 'pa' })], { readyCount: 3, intakeCount: 0 })] });
+    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('sm', 'sequence-manager', [member('a', 'worker', [], { planId: 'pa' })])], { readyCount: 3, intakeCount: 0 })] });
     const w = await mountPane();
     const header = w.find('.factory-head').text();
     expect(header).toContain('3 ready to start');
@@ -258,11 +271,11 @@ describe('FactoryPane', () => {
   });
 
   it('switches factories from the header when there are several', async () => {
-    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('a', 'worker', [], { planId: 'pa' })], { name: 'one' }), factory('f2', [member('b', 'worker', [], { planId: 'pb' })], { name: 'two' })] });
+    bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('sa', 'sequence-manager', [member('a', 'worker', [], { planId: 'pa' })])], { name: 'one' }), factory('f2', [member('sb', 'sequence-manager', [member('b', 'worker', [], { planId: 'pb' })])], { name: 'two' })] });
     const w = await mountPane();
-    expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:a']);
+    expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sa', 'member:a']);
     await w.find('select').setValue('f2');
     await flushPromises();
-    expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:b']);
+    expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sb', 'member:b']);
   });
 });

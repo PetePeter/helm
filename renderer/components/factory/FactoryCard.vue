@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /**
- * One plan on the floor. The card shows the plan; the member working it is the
- * ordinary FactoryMemberRow, so its ring, ETA, mission and actions (and the
- * FM/SM → Chat rule) are exactly the tree's. The terminal preview is an overlay
- * shown on hover or focus only (cardPreviewVisible), so the lane never reflows.
+ * One piece of live work on the floor. The card shows the plan; the member
+ * working it is the ordinary FactoryMemberRow, so its ring, ETA, mission and
+ * ⌨ 💬 ⋮ actions (and the one memberPrimaryView rule) are exactly the tree's.
+ * The terminal preview is the shared SessionPreview, overlaid on hover or focus
+ * only (cardPreviewVisible), so the lane never reflows.
  */
 import { computed, ref } from 'vue';
+import Badge from '../common/Badge.vue';
+import SessionPreview from '../sidebar/SessionPreview.vue';
 import FactoryMemberRow from './FactoryMemberRow.vue';
 import { cardPreviewVisible, type BoardCard } from '../../factory/factory-board.js';
 import type { MemberSessionView } from '../../factory/factory-tree.js';
@@ -26,7 +29,7 @@ const focused = ref(false);
 const showPreview = computed(() => !!props.previewSource
   && cardPreviewVisible(props.card, { hovered: hovered.value, focused: focused.value, ownerLive: !!props.view?.live }));
 const previewLines = computed(() => (showPreview.value && props.card.owner
-  ? props.previewSource!(props.card.owner.member.sessionId) : []));
+  ? props.previewSource!(props.card.owner.member.sessionId) : null));
 
 function onFocusOut(event: FocusEvent): void {
   const card = event.currentTarget as HTMLElement;
@@ -38,19 +41,18 @@ function onFocusOut(event: FocusEvent): void {
   <article
     class="factory-card"
     :class="[`factory-card--${card.stage}`, { 'factory-card--blocked': card.blocked }]"
+    :data-card="card.key"
     @mouseenter="hovered = true"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="onFocusOut"
   >
     <div class="factory-card__head">
-      <span class="factory-card__id">{{ card.plan.humanId ?? card.plan.id.slice(0, 8) }}</span>
-      <span class="factory-card__spacer" />
-      <span v-if="card.blocked" class="factory-card__flag" :title="card.plan.stateInfo">Blocked</span>
-      <span v-else-if="card.stage === 'ready'" class="factory-card__flag">Done</span>
+      <span v-if="card.ref" class="factory-card__id">{{ card.ref }}</span>
+      <span class="factory-card__title" :title="card.title">{{ card.title }}</span>
+      <Badge v-if="card.blocked" tone="warn" :title="card.plan?.stateInfo">Blocked</Badge>
+      <Badge v-else-if="card.stage === 'ready'" tone="ok">Done</Badge>
     </div>
-    <div class="factory-card__title" :title="card.plan.title">{{ card.plan.title }}</div>
-    <div v-if="card.blocked && card.plan.stateInfo" class="factory-card__why">⚠ {{ card.plan.stateInfo }}</div>
     <FactoryMemberRow
       v-if="card.owner && view"
       :row="card.owner"
@@ -58,16 +60,15 @@ function onFocusOut(event: FocusEvent): void {
       :active="active"
       @open="(id, target) => emit('open', id, target)"
     />
-    <div v-if="showPreview" class="factory-card__preview" aria-hidden="true">
-      <span v-for="(line, index) in previewLines" :key="index" class="factory-card__line">{{ line }}</span>
-      <span v-if="!previewLines.length" class="factory-card__line">No output yet</span>
+    <div v-if="showPreview" class="factory-card__preview">
+      <SessionPreview :lines="previewLines" />
     </div>
   </article>
 </template>
 
 <style scoped>
 .factory-card {
-  --stage-color: var(--status-planning);
+  --stage-color: var(--status-coding);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
@@ -79,36 +80,27 @@ function onFocusOut(event: FocusEvent): void {
   /* Anchors the preview overlay: it floats over the cards below, never pushing them. */
   position: relative;
 }
-.factory-card--inProgress { --stage-color: var(--status-coding); }
 .factory-card--review { --stage-color: var(--status-review); }
 .factory-card--ready { --stage-color: var(--status-ready); }
-.factory-card--merged { --stage-color: var(--status-done); }
 .factory-card--blocked { --stage-color: var(--status-blocked); }
 
 .factory-card__head {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  font-size: var(--font-size-sm);
+  min-width: 0;
 }
-.factory-card__id { font-family: var(--font-mono); color: var(--text-secondary); }
-.factory-card__spacer { flex: 1; }
-.factory-card__flag {
-  padding: 0 var(--spacing-sm);
-  border: 1px solid var(--stage-color);
-  border-radius: 9px;
-  color: var(--stage-color);
-  text-transform: uppercase;
-}
+.factory-card__id { flex: none; font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--text-secondary); }
 .factory-card__title {
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
 }
-.factory-card--merged .factory-card__title { color: var(--text-secondary); font-weight: 500; }
 .factory-card__preview {
   position: absolute;
   top: calc(100% + 2px);
@@ -116,21 +108,5 @@ function onFocusOut(event: FocusEvent): void {
   right: 0;
   z-index: 3;
   display: flex;
-  flex-direction: column;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  box-shadow: var(--shadow-md, 0 4px 12px rgb(0 0 0 / 35%));
-  pointer-events: none;
 }
-.factory-card__line {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-}
-.factory-card__why { font-size: var(--font-size-sm); color: var(--status-blocked); }
 </style>

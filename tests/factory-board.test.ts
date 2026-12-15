@@ -5,7 +5,6 @@ import {
   boardGridColumns,
   cardPreviewVisible,
   selectFactoryPlans,
-  UNASSIGNED_LANE,
 } from '../renderer/factory/factory-board.js';
 import type { PlanItem, PlanSequence } from '../src/types/plan.js';
 import { factory, member } from './factory-test-data.js';
@@ -31,7 +30,7 @@ describe('boardStage', () => {
     ['review', [], 'review'],
     ['coding', ['worker', 'reviewer'], 'review'],
     ['done', ['worker'], 'ready'],
-    ['done', [], 'merged'],
+    ['done', [], 'done'],
   ] as const)('%s held by %j -> %s', (status, roles, stage) => {
     const holders = roles.map(role => member(role, role, [], { planId: 'p' }));
     expect(boardStage(plan('p', { status }), holders)).toBe(stage);
@@ -39,7 +38,7 @@ describe('boardStage', () => {
 });
 
 describe('selectFactoryPlans', () => {
-  it('takes every plan of the members\' sequences, plus held plans with no sequence, and nothing else', () => {
+  it('takes every plan of the members\' sequences and nothing else (no sequence-less plans, no suggestions)', () => {
     const members = [member('fm', 'factory-manager', [member('sm', 'sequence-manager', [worker('a'), worker('loose')])])];
     const dir = [
       plan('a', { sequenceId: 's1' }),
@@ -49,41 +48,63 @@ describe('selectFactoryPlans', () => {
       plan('unrelated'),
       plan('idea', { sequenceId: 's1', status: 'suggested' }),
     ];
-    const held = dir.filter(p => p.id === 'a' || p.id === 'loose');
-    expect(selectFactoryPlans(members, held, dir).map(p => p.id).sort()).toEqual(['a', 'loose', 'queued']);
+    expect(selectFactoryPlans(members, dir).map(p => p.id).sort()).toEqual(['a', 'queued']);
   });
 });
 
 describe('buildFactoryBoard', () => {
-  const sequences = [sequence('s2', 1), sequence('s1', 0)];
+  const sequences = [sequence('s1', 0), sequence('s2', 1)];
+  const sm = (id: string, children: ReturnType<typeof member>[] = []) => member(id, 'sequence-manager', children);
 
-  it('lays out one lane per sequence in sequence order, headed by its SM, with unassigned last', () => {
+  it('makes one band per SM in tree order, filled from its sequence, with cards by stage', () => {
     const node = factory('f', [member('fm', 'factory-manager', [
-      member('sm1', 'sequence-manager', [worker('a')]),
-      member('sm2', 'sequence-manager', [reviewer('b')]),
-      worker('loose'),
+      sm('sm2', [reviewer('b')]),
+      sm('sm1', [worker('a')]),
     ])]);
     const plans = [
-      plan('loose'),
       plan('b', { sequenceId: 's2', status: 'review' }),
       plan('a', { sequenceId: 's1', status: 'coding' }),
       plan('q', { sequenceId: 's1' }),
     ];
     const board = buildFactoryBoard(node, plans, sequences);
-    expect(board.lanes.map(l => [l.id, l.title, l.manager?.member.sessionId])).toEqual([
-      ['s1', 'seq-s1', 'sm1'], ['s2', 'seq-s2', 'sm2'], [UNASSIGNED_LANE, 'Unassigned', undefined],
+    expect(board.lanes.map(l => [l.id, l.title, l.sequenceId, l.manager.member.sessionId])).toEqual([
+      ['sm2', 'seq-s2', 's2', 'sm2'], ['sm1', 'seq-s1', 's1', 'sm1'],
     ]);
-    const s1 = board.lanes[0];
-    expect(s1.columns.inProgress.map(c => [c.plan.id, c.owner?.member.sessionId])).toEqual([['a', 'w-a']]);
-    expect(s1.columns.queued.map(c => [c.plan.id, c.owner])).toEqual([['q', undefined]]);
-    expect(board.lanes[1].columns.review[0].owner?.member.sessionId).toBe('r-b');
+    const s1 = board.lanes[1];
+    expect(s1.columns.inProgress.map(c => [c.ref, c.owner?.member.sessionId])).toEqual([['a', 'w-a']]);
+    expect(s1.queued.map(c => [c.ref, c.owner])).toEqual([['q', undefined]]);
+    expect(board.lanes[0].columns.review[0].owner?.member.sessionId).toBe('r-b');
     expect(board.isEmpty).toBe(false);
     expect(board.allDone).toBe(false);
   });
 
+  it('gives an SM with no plan yet its own empty band, titled by the SM', () => {
+    const board = buildFactoryBoard(factory('f', [sm('lonely')]), [], sequences);
+    expect(board.lanes).toHaveLength(1);
+    expect(board.lanes[0]).toMatchObject({ id: 'lonely', title: 'name-lonely', sequenceId: undefined, total: 0 });
+    expect(board.isEmpty).toBe(false);
+  });
+
+  it('shows a worker with no plan as an in-progress card under its SM, titled by the session', () => {
+    const board = buildFactoryBoard(factory('f', [sm('sm1', [member('free', 'worker')])]), [], sequences);
+    expect(board.lanes[0].columns.inProgress.map(c => [c.key, c.title, c.plan, c.owner?.member.sessionId]))
+      .toEqual([['session:free', 'name-free', undefined, 'free']]);
+  });
+
+  it('gives no band to a sequence without an SM', () => {
+    const board = buildFactoryBoard(factory('f', [worker('a')]), [plan('a', { sequenceId: 's1', status: 'coding' })], sequences);
+    expect(board.lanes).toEqual([]);
+  });
+
+  it('highlights only the band whose SM holds the pending ask', () => {
+    const node = factory('f', [sm('sm1'), sm('sm2')], { pending: { sessionId: 'sm2', roleId: 'sequence-manager', question: '?', at: 1 } });
+    expect(buildFactoryBoard(node, [], sequences).lanes.map(l => l.asking)).toEqual([false, true]);
+  });
+
   it('flags a blocked plan and keeps it queued', () => {
-    const board = buildFactoryBoard(factory('f'), [plan('x', { sequenceId: 's1', status: 'blocked' })], sequences);
-    expect(board.lanes[0].columns.queued[0]).toMatchObject({ blocked: true, stage: 'queued' });
+    const plans = [plan('a', { sequenceId: 's1' }), plan('x', { sequenceId: 's1', status: 'blocked' })];
+    const board = buildFactoryBoard(factory('f', [sm('sm1', [worker('a')])]), plans, sequences);
+    expect(board.lanes[0].queued[0]).toMatchObject({ key: 'x', blocked: true, stage: 'queued' });
   });
 
   it('puts ad hoc roots in attached, not on a lane', () => {
@@ -93,52 +114,38 @@ describe('buildFactoryBoard', () => {
     expect(board.isEmpty).toBe(false);
   });
 
-  it('is empty with no plans and no attached sessions', () => {
+  it('is empty with no bands and no attached sessions', () => {
     const board = buildFactoryBoard(factory('f', [member('fm', 'factory-manager')]), [], sequences);
     expect(board).toMatchObject({ lanes: [], attached: [], isEmpty: true, allDone: false });
   });
 
   it('is all done only once every card has merged; a worker still holding a done plan is ready to merge', () => {
     const plans = [plan('a', { sequenceId: 's1', status: 'done' }), plan('b', { sequenceId: 's1', status: 'done' })];
-    const holding = buildFactoryBoard(factory('f', [worker('b')]), plans, sequences);
-    expect(holding.lanes[0].columns.ready.map(c => c.plan.id)).toEqual(['b']);
+    const holding = buildFactoryBoard(factory('f', [sm('sm1', [worker('a'), worker('b')])]), plans, sequences);
+    expect(holding.lanes[0].columns.ready.map(c => c.key)).toEqual(['a', 'b']);
     expect(holding.allDone).toBe(false);
 
-    const finished = buildFactoryBoard(factory('f'), plans, sequences);
-    expect(finished.lanes[0]).toMatchObject({ total: 2, merged: 2 });
+    // Workers released after merge; the SM still reaches the sequence through a reviewer's last plan.
+    const finished = buildFactoryBoard(factory('f', [sm('sm1', [member('r', 'adhoc', [], { planId: 'a' })])]), plans, sequences);
+    expect(finished.lanes[0].done.map(c => c.key)).toEqual(['a', 'b']);
     expect(finished.allDone).toBe(true);
   });
 });
 
 describe('boardGridColumns', () => {
   it('gives the sequence head and every stage column a fixed minimum, so a narrow pane scrolls instead of squashing', () => {
-    expect(boardGridColumns()).toBe('minmax(220px, 1.2fr) repeat(5, minmax(200px, 1fr))');
-  });
-});
-
-describe('loadFactoryPlans', () => {
-  it('reads the held plans\' directories and keeps only the factory\'s sequences', async () => {
-    const { loadFactoryPlans } = await import('../renderer/factory/factory-board-source.js');
-    const store = [
-      plan('a', { sequenceId: 's1' }), plan('q', { sequenceId: 's1' }),
-      plan('x', { sequenceId: 's2' }), plan('gone-dir', { dirPath: 'X:/other' }),
-    ];
-    const seqs = [sequence('s1', 0), sequence('s2', 1)];
-    const bridge = {
-      planGetItem: async (id: string) => store.find(p => p.id === id) ?? null,
-      planList: async (dir: string) => store.filter(p => p.dirPath === dir),
-      planSequenceList: async (dir: string) => seqs.filter(s => s.dirPath === dir),
-    };
-    const result = await loadFactoryPlans([worker('a'), worker('missing')], bridge);
-    expect(result.plans.map(p => p.id).sort()).toEqual(['a', 'q']);
-    expect(result.sequences.map(s => s.id)).toEqual(['s1']);
-    expect(result.dirs).toEqual(['X:/repo']);
+    expect(boardGridColumns()).toBe('minmax(220px, 1.2fr) repeat(3, minmax(200px, 1fr))');
   });
 });
 
 describe('cardPreviewVisible', () => {
-  const card = buildFactoryBoard(factory('f', [worker('a')]), [plan('a', { sequenceId: 's1' })], []).lanes[0].columns.inProgress[0];
-  const queued = buildFactoryBoard(factory('f'), [plan('q', { sequenceId: 's1' })], []).lanes[0].columns.queued[0];
+  const lane = buildFactoryBoard(
+    factory('f', [member('sm', 'sequence-manager', [worker('a')])]),
+    [plan('a', { sequenceId: 's1' }), plan('q', { sequenceId: 's1' })],
+    [],
+  ).lanes[0];
+  const card = lane.columns.inProgress[0];
+  const queued = lane.queued[0];
 
   it.each([
     [false, false, true, false],

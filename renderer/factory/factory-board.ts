@@ -12,15 +12,19 @@ import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
 import { allMembers, type FactoryTreeRow } from './factory-tree.js';
 import { factoryRole } from './factory-roles.js';
 
-export const BOARD_STAGES = ['queued', 'inProgress', 'review', 'ready', 'merged'] as const;
+/**
+ * The board's columns: live work only. Queued and done plans have no column;
+ * they are the SM head's "Queued n" / "Done n" buttons, which open plan mode.
+ */
+export const BOARD_STAGES = ['inProgress', 'review', 'ready'] as const;
 export type BoardStage = typeof BOARD_STAGES[number];
+/** Where a plan stands: a board column, not started yet, or merged. */
+export type PlanFloorStage = BoardStage | 'queued' | 'done';
 
 export const BOARD_STAGE_LABELS: Readonly<Record<BoardStage, string>> = {
-  queued: 'Queued',
   inProgress: 'In progress',
   review: 'Review',
   ready: 'Ready to merge',
-  merged: 'Merged',
 };
 
 /**
@@ -36,21 +40,36 @@ export function boardGridColumns(): string {
 }
 
 export interface BoardCard {
-  plan: PlanItem;
-  stage: BoardStage;
+  /** Stable key: the plan id, or `session:<id>` for a worker with no plan. */
+  key: string;
+  /** Short label: the plan's P-id; absent for a worker with no plan. */
+  ref?: string;
+  title: string;
+  /** Absent for a worker with no plan yet: live work is shown rather than hidden. */
+  plan?: PlanItem;
+  stage: PlanFloorStage;
   blocked: boolean;
   /** The member working the plan (a reviewer wins over a worker in Review), as a row the card can render. */
   owner?: FactoryTreeRow;
 }
 
 export interface BoardLane {
-  /** The sequence id, or UNASSIGNED_LANE for plans a member holds outside any sequence. */
+  /** A band is an SM: keyed by its session id. */
   id: string;
   title: string;
-  manager?: FactoryTreeRow;
+  /** The SM's sequence, once one of its plans names it. */
+  sequenceId?: string;
+  /** Plans directory of the sequence, for "+N earlier" → Plans view. */
+  dirPath?: string;
+  manager: FactoryTreeRow;
+  /** The lane's SM holds the factory's pending ask: its head cell is highlighted. */
+  asking: boolean;
   columns: Record<BoardStage, BoardCard[]>;
+  /** Not started yet; shown only as the head's "Queued n" button. */
+  queued: BoardCard[];
+  /** Merged; shown only as the head's "Done n" button. */
+  done: BoardCard[];
   total: number;
-  merged: number;
 }
 
 export interface FactoryBoard {
@@ -58,11 +77,9 @@ export interface FactoryBoard {
   /** Ad hoc sessions attached to the factory (roots that are not the manager). */
   attached: FactoryTreeRow[];
   isEmpty: boolean;
-  /** There is work on the floor and every card of it has merged. */
+  /** There is work on the floor and all of it has merged. */
   allDone: boolean;
 }
-
-export const UNASSIGNED_LANE = 'unassigned';
 
 /** A standalone row for a member shown outside the tree: no nesting, nothing to collapse. */
 export function memberRow(member: MemberNode): FactoryTreeRow {
@@ -71,54 +88,61 @@ export function memberRow(member: MemberNode): FactoryTreeRow {
 
 /**
  * The plans the board shows. A factory is made of its sequences: every plan in a
- * sequence that some member's plan belongs to (queued ones included), plus plans a
- * member holds directly that have no sequence. Unrelated project plans never appear.
+ * sequence that some member's plan belongs to (queued ones included). Plans with no
+ * sequence and unrelated project plans never appear.
  */
-export function selectFactoryPlans(members: readonly MemberNode[], held: readonly PlanItem[], dirPlans: readonly PlanItem[]): PlanItem[] {
-  const heldIds = new Set(allMembers(members).map(m => m.planId).filter((id): id is string => !!id));
-  const mine = held.filter(plan => heldIds.has(plan.id));
-  const sequenceIds = new Set(mine.map(plan => plan.sequenceId).filter((id): id is string => !!id));
-  const byId = new Map<string, PlanItem>();
-  for (const plan of [...dirPlans, ...mine]) {
-    if (plan.status === 'suggested') continue;
-    if (plan.sequenceId ? sequenceIds.has(plan.sequenceId) : heldIds.has(plan.id)) byId.set(plan.id, plan);
-  }
-  return [...byId.values()];
+export function selectFactoryPlans(members: readonly MemberNode[], plans: readonly PlanItem[]): PlanItem[] {
+  const heldIds = new Set(heldPlanIds(members));
+  const sequenceIds = new Set(plans.filter(plan => heldIds.has(plan.id)).map(plan => plan.sequenceId).filter((id): id is string => !!id));
+  return plans.filter(plan => plan.status !== 'suggested' && !!plan.sequenceId && sequenceIds.has(plan.sequenceId));
+}
+
+/** Plan ids the factory's members hold: what the plans store must mirror for the board. */
+export function heldPlanIds(members: readonly MemberNode[]): string[] {
+  return [...new Set(allMembers(members).map(m => m.planId).filter((id): id is string => !!id))];
 }
 
 /**
  * Where a plan stands on the floor.
  *
  * - done: a worker still holding the plan means its branch has not merged yet → Ready to merge;
- *   otherwise Merged.
+ *   otherwise done (merged).
  *   TODO(S5): replace both with the merge-log state; Helm has no merge record yet.
  * - review status, or a reviewer on the plan → Review
  * - coding status, or a worker on the plan → In progress
  * - anything else (planning / ready / blocked) → Queued
  */
-export function boardStage(plan: PlanItem, holders: readonly MemberNode[]): BoardStage {
+export function boardStage(plan: PlanItem, holders: readonly MemberNode[]): PlanFloorStage {
   const roles = new Set(holders.map(m => factoryRole(m.roleId).tone));
-  if (plan.status === 'done') return roles.has('worker') ? 'ready' : 'merged';
+  if (plan.status === 'done') return roles.has('worker') ? 'ready' : 'done';
   if (plan.status === 'review' || roles.has('reviewer')) return 'review';
   if (plan.status === 'coding' || roles.has('worker')) return 'inProgress';
   return 'queued';
 }
 
 function emptyColumns(): Record<BoardStage, BoardCard[]> {
-  return { queued: [], inProgress: [], review: [], ready: [], merged: [] };
+  return { inProgress: [], review: [], ready: [] };
 }
 
-function ownerOf(holders: readonly MemberNode[], stage: BoardStage): MemberNode | undefined {
+function ownerOf(holders: readonly MemberNode[], stage: PlanFloorStage): MemberNode | undefined {
   const tone = (m: MemberNode) => factoryRole(m.roleId).tone;
   return (stage === 'review' ? holders.find(m => tone(m) === 'reviewer') : undefined)
     ?? holders.find(m => tone(m) === 'worker')
     ?? holders[0];
 }
 
-/** The SM whose subtree holds a plan of the sequence: the lane's head. */
-function managerOf(members: readonly MemberNode[], planIds: ReadonlySet<string>): MemberNode | undefined {
-  return allMembers(members).find(m =>
-    factoryRole(m.roleId).tone === 'sm' && allMembers([m]).some(d => d.planId && planIds.has(d.planId)));
+function planCard(plan: PlanItem, holders: readonly MemberNode[]): BoardCard {
+  const stage = boardStage(plan, holders);
+  const owner = ownerOf(holders, stage);
+  return {
+    key: plan.id,
+    ref: plan.humanId ?? plan.id.slice(0, 8),
+    title: plan.title,
+    plan,
+    stage,
+    blocked: plan.status === 'blocked',
+    owner: owner && memberRow(owner),
+  };
 }
 
 export function buildFactoryBoard(
@@ -128,45 +152,50 @@ export function buildFactoryBoard(
 ): FactoryBoard {
   const members = allMembers(factory.members);
   const holdersOf = (planId: string) => members.filter(m => m.planId === planId);
+  const planById = new Map(plans.map(plan => [plan.id, plan]));
+  const sequenceById = new Map(sequences.map(seq => [seq.id, seq]));
 
-  const grouped = new Map<string, PlanItem[]>();
-  for (const plan of plans) {
-    const key = plan.sequenceId ?? UNASSIGNED_LANE;
-    grouped.set(key, [...grouped.get(key) ?? [], plan]);
-  }
-
-  const order = new Map(sequences.map(seq => [seq.id, seq]));
-  const keys = [...grouped.keys()].sort((a, b) =>
-    (a === UNASSIGNED_LANE ? 1 : 0) - (b === UNASSIGNED_LANE ? 1 : 0)
-    || (order.get(a)?.order ?? Infinity) - (order.get(b)?.order ?? Infinity));
-
-  const lanes = keys.map((key): BoardLane => {
-    const lanePlans = grouped.get(key)!;
+  // A band is an SM, in tree order. Its sequence fills it once one of its plans
+  // names it; an SM with no plan yet still gets its (empty) band. Sequences
+  // without an SM get no band: nobody is running them.
+  const lanes = members.filter(m => factoryRole(m.roleId).tone === 'sm').map((sm): BoardLane => {
+    const subtree = allMembers(sm.children);
+    const sequenceId = subtree.map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
     const columns = emptyColumns();
+    const queued: BoardCard[] = [];
+    const done: BoardCard[] = [];
+    const lanePlans = sequenceId ? plans.filter(plan => plan.sequenceId === sequenceId) : [];
     for (const plan of lanePlans) {
-      const holders = holdersOf(plan.id);
-      const stage = boardStage(plan, holders);
-      const owner = ownerOf(holders, stage);
-      columns[stage].push({ plan, stage, blocked: plan.status === 'blocked', owner: owner && memberRow(owner) });
+      const card = planCard(plan, holdersOf(plan.id));
+      const stage = card.stage;
+      (stage === 'queued' ? queued : stage === 'done' ? done : columns[stage]).push(card);
     }
-    const manager = key === UNASSIGNED_LANE ? undefined : managerOf(factory.members, new Set(lanePlans.map(p => p.id)));
+    // Live work with no plan yet is shown, never hidden.
+    for (const worker of subtree.filter(m => factoryRole(m.roleId).tone === 'worker' && !m.planId)) {
+      columns.inProgress.push({ key: `session:${worker.sessionId}`, title: worker.name, stage: 'inProgress', blocked: false, owner: memberRow(worker) });
+    }
+    const sequence = sequenceId ? sequenceById.get(sequenceId) : undefined;
     return {
-      id: key,
-      title: key === UNASSIGNED_LANE ? 'Unassigned' : order.get(key)?.title ?? 'Sequence',
-      manager: manager && memberRow(manager),
+      id: sm.sessionId,
+      title: sequence?.title ?? sm.name,
+      sequenceId,
+      dirPath: lanePlans[0]?.dirPath,
+      manager: memberRow(sm),
+      asking: factory.pending?.sessionId === sm.sessionId,
       columns,
-      total: lanePlans.length,
-      merged: columns.merged.length,
+      queued,
+      done,
+      total: queued.length + done.length + BOARD_STAGES.reduce((sum, stage) => sum + columns[stage].length, 0),
     };
   });
 
   const attached = factory.members.filter(m => factoryRole(m.roleId).tone === 'adhoc').map(memberRow);
   const total = lanes.reduce((sum, lane) => sum + lane.total, 0);
-  const merged = lanes.reduce((sum, lane) => sum + lane.merged, 0);
+  const merged = lanes.reduce((sum, lane) => sum + lane.done.length, 0);
   return {
     lanes,
     attached,
-    isEmpty: total === 0 && attached.length === 0,
+    isEmpty: lanes.length === 0 && attached.length === 0,
     allDone: total > 0 && merged === total,
   };
 }
@@ -179,3 +208,4 @@ export function buildFactoryBoard(
 export function cardPreviewVisible(card: BoardCard, state: { hovered: boolean; focused: boolean; ownerLive: boolean }): boolean {
   return !!card.owner && state.ownerLive && (state.hovered || state.focused);
 }
+
