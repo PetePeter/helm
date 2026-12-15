@@ -1,3 +1,5 @@
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnConfiguredSession } from '../src/session/configured-session-spawn.js';
 import { SessionManager } from '../src/session/manager.js';
@@ -46,7 +48,7 @@ describe('resume fallback to a fresh spawn', () => {
     ptyManager.on('exit-recovered', (id: string) => recovered.push(id));
     const projectStore = new ProjectStore();
     projectStore.resolveForPath(process.cwd());
-    sessionManager = new SessionManager({ userProfileId: '1', sessionsFile: 'unused-in-memory-sessions.yaml', projectStore });
+    sessionManager = new SessionManager({ userProfileId: '1', sessionsFile: join(tmpdir(), `helm-resume-fallback-${process.pid}.yaml`), projectStore });
   });
 
   afterEach(() => { vi.useRealTimers(); });
