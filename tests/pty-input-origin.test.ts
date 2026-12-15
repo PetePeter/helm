@@ -29,7 +29,7 @@ class MockPtyManager extends EventEmitter {
   setWriteGate = vi.fn();
   kill = vi.fn();
   resize = vi.fn();
-  getTerminalTail = vi.fn(() => ({ raw: ['first line', 'second line'] }));
+  getReplay = vi.fn(() => 'first line\r\nsecond line');
   on = vi.fn((event: string, listener: Function) => {
     super.on(event, listener);
     return this;
@@ -226,7 +226,7 @@ describe('pty:write input origin', () => {
       success: false,
       error: 'Renderer does not own session',
     });
-    expect(ptyManager.getTerminalTail).toHaveBeenCalledTimes(1);
+    expect(ptyManager.getReplay).toHaveBeenCalledTimes(1);
   });
 
   it('denies old-profile terminal access and output after a profile switch', async () => {

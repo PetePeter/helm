@@ -178,6 +178,25 @@ describe('PtyManager', () => {
     });
   });
 
+  describe('replay for moving a terminal between windows', () => {
+    it('keeps the raw stream, unlike the 500-line text tail', () => {
+      manager.spawn({ sessionId: 's1', command: 'test' });
+      for (let i = 0; i < 2_000; i++) mock.triggerData(`\x1b[32mline ${i}\x1b[0m\r\n`);
+
+      const replay = manager.getReplay('s1');
+      expect(replay.startsWith('\x1b[32mline 0\x1b[0m\r\n')).toBe(true);
+      expect(replay.endsWith('\x1b[32mline 1999\x1b[0m\r\n')).toBe(true);
+      expect(manager.getTerminalTail('s1', 5000, 'raw').raw!.length).toBeLessThanOrEqual(500);
+    });
+
+    it('is dropped when the PTY exits', () => {
+      manager.spawn({ sessionId: 's1', command: 'test' });
+      mock.triggerData('output\r\n');
+      mock.triggerExit(0);
+      expect(manager.getReplay('s1')).toBe('');
+    });
+  });
+
   describe('exit events', () => {
     it('emits exit event and removes PTY on exit', () => {
       const handler = vi.fn();

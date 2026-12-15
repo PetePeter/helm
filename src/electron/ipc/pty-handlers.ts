@@ -71,8 +71,7 @@ export function setupPtyHandlers(
     if (!isRendererOwner(event, sessionId)) {
       return { success: false, error: 'Renderer does not own session' };
     }
-    const tail = ptyManager.getTerminalTail(sessionId, 500, 'raw');
-    return { success: true, replay: tail.raw?.join('\r\n') ?? '' };
+    return { success: true, replay: ptyManager.getReplay(sessionId) };
   });
 
   // pty:spawn - Spawn a new PTY process and register as session

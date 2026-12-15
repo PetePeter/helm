@@ -14,6 +14,7 @@ import {
   type TextDeliveryOptions,
 } from './delivery-context.js';
 import { BracketedPasteTracker } from './bracketed-paste-tracker.js';
+import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
 import { TerminalScreenBuffer } from './terminal-screen-buffer.js';
 
@@ -124,6 +125,8 @@ export class PtyManager extends EventEmitter {
   /** False for a session that may not receive stdin (frozen). Injected so PtyManager stays free of SessionManager. */
   private writeGate?: (sessionId: string) => boolean;
   private terminalOutputBuffer = new TerminalOutputBuffer();
+  /** The raw stream, deep enough to rebuild a terminal elsewhere with its scrollback. */
+  private terminalReplayBuffer = new TerminalReplayBuffer();
   private terminalScreenBuffer = new TerminalScreenBuffer();
   /** Main-process view of each CLI's DEC 2004 state, for sessions with no renderer. */
   private bracketedPaste = new BracketedPasteTracker();
@@ -243,6 +246,7 @@ export class PtyManager extends EventEmitter {
 
     ptyProcess.onData((data: string) => {
       this.terminalOutputBuffer.append(sessionId, data);
+      this.terminalReplayBuffer.append(sessionId, data);
       this.terminalScreenBuffer.append(sessionId, data);
       this.bracketedPaste.observe(sessionId, data);
       this.lastOutputAt.set(sessionId, Date.now());
@@ -252,6 +256,7 @@ export class PtyManager extends EventEmitter {
     ptyProcess.onExit(({ exitCode }: { exitCode: number }) => {
       this.ptys.delete(sessionId);
       this.terminalOutputBuffer.clear(sessionId);
+      this.terminalReplayBuffer.clear(sessionId);
       this.terminalScreenBuffer.clear(sessionId);
       this.bracketedPaste.clear(sessionId);
       this.writeCounts.delete(sessionId);
@@ -433,6 +438,7 @@ export class PtyManager extends EventEmitter {
     }
     this.ptys.delete(sessionId);
     this.terminalOutputBuffer.clear(sessionId);
+    this.terminalReplayBuffer.clear(sessionId);
     this.terminalScreenBuffer.clear(sessionId);
     this.bracketedPaste.clear(sessionId);
     this.writeCounts.delete(sessionId);
@@ -465,6 +471,7 @@ export class PtyManager extends EventEmitter {
     }
     this.ptys.clear();
     this.terminalOutputBuffer.clearAll();
+    this.terminalReplayBuffer.clearAll();
     this.terminalScreenBuffer.clearAll();
     this.bracketedPaste.clearAll();
     this.writeCounts.clear();
@@ -486,6 +493,14 @@ export class PtyManager extends EventEmitter {
   /** Get all active session IDs. */
   getSessionIds(): string[] {
     return Array.from(this.ptys.keys());
+  }
+
+  /**
+   * The raw PTY stream to rebuild a terminal in another window with its scrollback
+   * (bounded; see TerminalReplayBuffer). Not for reading text: use getTerminalTail.
+   */
+  getReplay(sessionId: string): string {
+    return this.terminalReplayBuffer.replay(sessionId);
   }
 
   /** Read recent terminal output captured from PTY stdout. */
