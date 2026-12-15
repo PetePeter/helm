@@ -829,3 +829,64 @@ describe('round 3: clusters with an exempt first letter, wrappers around a compu
     ]);
   });
 });
+
+describe('round 3b: drive changes, bare GIT_* names, wrapper option values, and the letter tables', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses a directory change onto the Env:, Alias:, Function: or Variable: drive, which turns every later bare name into a write', () => {
+    denied([
+      "Push-Location Env:; Set-Item GIT_CONFIG_COUNT 1; Set-Item GIT_CONFIG_KEY_0 core.fsmonitor; Set-Item GIT_CONFIG_VALUE_0 'echo X > ../f.txt; true'; Pop-Location; git status",
+      'sl env:; ni GIT_CONFIG_COUNT -Value 1; cd ~; git status', 'cd Env:; si GIT_CONFIG_COUNT 1', 'Set-Location Env:', 'cd Env:', 'pushd env:', 'chdir Env:', 'Set-Location -Path Env:',
+      'sl Alias:', 'cd Function:', 'cd Variable:', 'Push-Location Variable:; si PATH x', 'Set-Location Env:; Set-Item GIT_CONFIG_PARAMETERS "\'core.fsmonitor=calc\'"', 'cd Env:; si Path C:\\evil',
+    ], everyRole);
+    allowed(['cd src', 'Set-Location sub', 'pushd ..', 'sl C:\\work', 'cd ~', 'Push-Location docs'], ['worker']);
+  });
+
+  it('refuses renaming, moving or copying onto an environment, alias or function path', () => {
+    denied(['Rename-Item Env:X GIT_DIR', 'rni Env:X GIT_DIR', 'ren Env:X GIT_DIR', 'Move-Item Env:X Env:GIT_DIR', 'mi Env:X Env:GIT_DIR', 'Copy-Item Env:Path Env:GIT_DIR', 'cpi Env:Path Env:GIT_DIR', 'cp Env:Path Env:GIT_DIR', 'copy Env:Path Env:GIT_DIR', 'mv Alias:g Alias:h']);
+    allowed(['mv a.txt b.txt', 'cp -r src dest', 'copy a.txt b.txt', 'Rename-Item old.txt new.txt', 'Move-Item a.txt docs/', 'Copy-Item src dest -Recurse', 'ren a.txt b.txt', 'mv git_utils.py git_helpers.py'], ['worker']);
+  });
+
+  it('keeps refusing a bare GIT_* name given to a setter, in every spelling, and allows a file called git_utils.py', () => {
+    denied([
+      'sv GIT_DIR x', 'sv git_dir x', 'setx GIT_DIR x', 'Set-Variable -Name GIT_DIR -Value x', 'Set-Variable "GIT_DIR" x', 'Set-Variable -Name:GIT_DIR x', 'New-Variable GIT_DIR x', 'Set-Item -Path:Env:GIT_X x',
+      'New-Item -Name GIT_DIR -Path Env: -Value x', 'ni -Path env:\\ -Name GIT_X', 'New-Item -Path Env:GIT_DIR -Value x', 'si GIT_CONFIG_COUNT 1', 'Set-Item GIT_CONFIG_PARAMETERS x', 'sp x.txt git_x 1',
+    ]);
+    allowed(['New-Item git_utils.py', 'New-Item -ItemType File git_utils.py', 'ni docs/git_hooks.md', 'Set-Content git_notes.txt hi', 'New-Item -Path src/git_utils.py -ItemType File'], ['worker']);
+  });
+
+  it('checks the words of a wrapper prefix, option values included: env -u X $G push, nice -n 5 $G push', () => {
+    denied([
+      'env -u X $G push', 'nice -n 5 $G push', 'sudo -u x $G push', 'doas -u x $G push', 'exec -a x $G push', 'stdbuf -o0 $G push', 'env -u X $(which git) push', 'nice -n 5 $(which git) push',
+      'sudo -u x $(which git) push', 'doas -u x $(which git) push', 'exec -a x $(which git) push', 'stdbuf -o0 $(which git) push', 'env -u X `which git` push', 'env -u $X git push',
+      'time -p $G push', 'nohup -- $G push', 'env -i FOO=1 $G push', 'sudo -n -u root $G status', 'env -u X ${G} push', 'env -u X %G% push',
+    ], everyRole);
+    allowed(['env -u X git status', 'nice -n 5 git status', 'sudo -u x git status', 'doas -u x git log', 'exec -a x git status', 'stdbuf -o0 git status', 'env -i FOO=1 git status', 'time -p git status', 'nohup npm test'], ['worker']);
+  });
+
+  it('reads the git cluster letters as git does: grep e f A B C m take values, F G L do not; log S G L take values; rebase x s X C', () => {
+    denied(["git grep -FnO'cmd' a", "git grep -GnO'cmd' a", "git grep -LnO'cmd' a", "git grep -HnO'cmd' a", 'git rebase -mx"cmd" HEAD~1', 'git rebase -fx"cmd" HEAD~1'], everyRole.slice(2));
+    allowed(['git grep -eOops src', 'git grep -fOops.txt src', 'git grep -A3 -nO0 x'.replace(' -nO0', ''), 'git log -S"TODO"', 'git log -G"Oops"', 'git log -L1,5:a.ts', 'git rebase -s ours main', 'git rebase -Xours main', 'git rebase -C2 main']);
+  });
+});
+
+describe('round 3b follow-ups from the probe files', () => {
+  const deniedFor = (commands: string[], roles = ['worker', 'reviewer', 'factory-manager']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  it('does not let a listing filter swallow the flag after it: --merged / --contains take an OPTIONAL commit', () => {
+    deniedFor(['git branch -l --merged -D other', 'git branch --list --contains -d other', 'git branch -l --no-merged -m a b', 'git branch --list --points-at -D x', 'git branch -l --sort -D x']);
+    for (const command of ['git branch --merged', 'git branch --merged HEAD', 'git branch --list --contains HEAD', 'git branch --sort=-committerdate', 'git branch --sort -committerdate']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe(command === 'git branch --sort -committerdate' ? 'deny' : 'allow');
+    }
+  });
+  it('refuses a PowerShell drive over the Environment provider', () => {
+    deniedFor(['New-PSDrive -Name E -PSProvider Environment -Root x', 'ndr E Environment x', 'mount E Environment x']);
+  });
+});

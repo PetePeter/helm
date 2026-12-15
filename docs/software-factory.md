@@ -100,7 +100,8 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     PowerShell backtick escapes, cmd carets, script blocks, and a call operator or dot-source
     followed by a computed name, at the start of a command or inside a script block (`& ('gi'+'t') push`,
     `1 | ForEach-Object { & $git push }`, `. (...)`), and a program a wrapper runs that is not plain text
-    (`env $G push`, `time $(which git) push`); an interpreter on
+    (`env $G push`, `time $(which git) push`, and the words of a wrapper prefix with their option
+    values: `env -u X $G push`, `nice -n 5 $G push`); an interpreter on
     inline text, wherever its flag sits among the options and however it is glued or clustered
     (`sh -c`, `bash -o pipefail -c`, `bash -lc`, `pwsh -ExecutionPolicy Bypass -Command` / `-wd . -c`
     / `-enc`, `cmd /c` and `cmd /cgit push`, `python -W error -c` / `-c"x"`, `node -r x.js -e` /
@@ -108,8 +109,10 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     by a pipe, heredoc or here-string (`echo ... | sh`, `sh <<EOF`); `eval`, `iex`,
     `Invoke-Expression`, defining an alias or function (`Set-Alias`, `sal`, `alias`, `function`),
     and setting an environment variable by cmdlet with no `NAME=` to match (`Set-Item Env:GIT_DIR`,
-    `New-Item Env:...`, `sv GIT_DIR`, `setx`); the **known** launchers `Invoke-Command`,
-    `Start-Process`, `start`, `Invoke-Item`/`ii`, `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
+    `New-Item Env:...`, `sv GIT_DIR`, `setx`, a bare `GIT_*` name given to a setter), moving or
+    copying onto an Env:/Alias:/Function:/Variable: path, and a directory change (`cd`, `sl`,
+    `pushd`, `Push-Location`) onto one of those drives, where every later bare name is a write; the **known** launchers `Invoke-Command`,
+    `Start-Process`, `start`, `Invoke-Item`/`ii`, `New-PSDrive` (an Environment drive), `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
     `forfiles`, `ssh`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
     `runas`, scheduled-task makers (a list, not "any launcher": a program that launches
     programs and is not on it is a residual); remote actions an agent never takes (`gh` entirely,
@@ -516,9 +519,21 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
 - A worker can rewrite its own `role-settings` file with a shell write (the docs do not say whether
   Claude Code re-reads it mid-session; it is read at launch). It cannot reach the main checkout or
   `.git` by the routes Claude Code checks.
-- **Filesystem confinement residual**: `rm -r ../x`, a junction or symlink made by a shell command
-  and similar filesystem moves are not parsed; the write limit of a role rests on the sandbox
-  (codex), the settings file (claude) and the file-tool policy, not on reading shell commands.
+- **Accepted residuals of the shell check** (the user chose no OS-level isolation, so these are
+  documented, not closed). The check reads a command line against lists; whatever is not on a list,
+  and whatever a program does after it starts, is out of reach:
+  - launchers and wrappers that are not on the lists: `busybox`, `flock`, `stdbuf`-like tools beyond
+    the transparent ones, `mshta`, `cscript`, `wscript`, `rundll32`, `Start-ThreadJob`,
+    `Register-ScheduledTask`;
+  - an AI CLI started inside a cmdlet or script block (`ForEach-Object { claude -p x }`,
+    `Measure-Command { claude }`);
+  - egress outside the lists: `npx npm publish`, `cargo publish`, `docker push`, `twine upload`,
+    `curl -X POST`, `rsync`, any program that talks to the network;
+  - renamed binaries and script files (`./g.exe push`, `node node_modules/.bin/claude`, a copied
+    `git`), and what any script, Makefile or package script runs;
+  - **filesystem moves**: `rm -r ../x`, a junction or symlink made by a shell command and similar
+    are not parsed. The write limit of a role rests on the sandbox (codex), the settings file (claude) and the
+    file-tool policy, not on reading shell commands.
 - **Script residual**: a script FILE the role is allowed to run (`bash build.sh`, `node tool.js`,
   `python -m pytest`, `npm test`, a Makefile) can do anything its author wrote, git and agents
   included. The fail-closed reading covers the command line, not the program. Likewise a

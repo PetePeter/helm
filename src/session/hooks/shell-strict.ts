@@ -27,7 +27,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const AI_CLIS = new Set(['claude', 'codex', 'copilot', 'gemini', 'opencode', 'aider', 'cursor-agent', 'amp', 'goose', 'qwen', 'crush', 'cline', 'droid', 'kiro', 'kiro-cli', 'kimi', 'auggie', 'openhands', 'qodercli']);
 
 /** Run the next word as a program and change nothing else that matters here. They are looked through, not refused. */
-const TRANSPARENT = new Set(['env', 'sudo', 'doas', 'command', 'exec', 'nohup', 'time', 'nice', 'call', 'builtin']);
+const TRANSPARENT = new Set(['env', 'sudo', 'doas', 'command', 'exec', 'nohup', 'time', 'nice', 'call', 'builtin', 'stdbuf', 'ionice', 'unbuffer']);
 const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const RUNNER_VERBS = new Set(['exec', 'dlx', 'x']);
 
@@ -52,14 +52,22 @@ const REMOTE_ACTIONS = new Map<string, string>([
 const NAME_BINDERS = new Set(['set-alias', 'sal', 'new-alias', 'nal', 'alias', 'function', 'filter', 'import-alias', 'ipal']);
 
 /**
- * Cmdlets that write to a PATH: only the Env:, Alias: and Function: drives are an environment, alias or
- * function write (`Set-Item Env:GIT_DIR`), so only those targets count; a file called git_utils.py is just a file.
+ * Cmdlets that write to a PATH or by NAME. The Env:, Alias:, Function: and Variable: drives are an
+ * environment, alias or function write (`Set-Item Env:GIT_DIR`); only those targets count for a path
+ * (a file called git_utils.py is just a file). A BARE name is an environment write too once the shell
+ * stands on one of those drives (`cd Env:; si GIT_CONFIG_COUNT 1`), so a GIT_* name given to a setter is
+ * refused as well, and a directory change onto one of the drives is refused outright.
  */
-const DRIVE_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-content', 'sc', 'add-content', 'ac', 'set-itemproperty', 'sp', 'new-itemproperty']);
-/** Cmdlets and tools that set a variable or an environment variable by NAME: a GIT_* name is git's configuration. */
-const NAME_WRITERS = new Set(['set-variable', 'sv', 'new-variable', 'nv', 'setx']);
-const DRIVE_TARGET = /^(?:-\w+:)?["']?(?:env|alias|function):/i;
-const GIT_VARIABLE_NAME = /^["']?git_[a-z0-9_]+["']?$/i;
+const ITEM_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-itemproperty', 'sp', 'new-itemproperty', 'set-variable', 'sv', 'new-variable', 'nv', 'setx']);
+/** Their text is content, not a name: only a drive PATH counts. */
+const CONTENT_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac']);
+/** Moving, renaming or copying onto a drive path creates the variable, alias or function there. */
+const FILE_MOVERS = new Set(['rename-item', 'rni', 'ren', 'move-item', 'mi', 'mv', 'copy-item', 'cpi', 'cp', 'copy']);
+const DRIVE_TARGET = /^(?:-\w+:)?["']?(?:env|alias|function|variable):/i;
+const GIT_NAME_ARG = /^(?:-[a-z]+:?)?["']?git_[a-z0-9_*?]+["']?$/i;
+/** A PowerShell drive over the Environment provider (`New-PSDrive -PSProvider Environment`) would stand for Env: under another letter. */
+const DRIVE_MAKERS = new Set(['new-psdrive', 'ndr', 'mount']);
+const DIRECTORY_CHANGER_NAMES = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location']);
 
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash', 'csh', 'tcsh']);
 const POWERSHELLS = new Set(['pwsh', 'powershell', 'powershell_ise']);
@@ -150,6 +158,33 @@ export function effectiveProgram(command: ShellCommand): { name: string; word: s
   return null;
 }
 
+/**
+ * The words of a wrapper prefix, option values included. `env -u X $G push` and `nice -n 5 $G push` read
+ * as "the program is X / 5" to anything that skips the options, so every word up to and including the
+ * second literal word (a value, then the program) must be plain text: no substitution, no variable, no
+ * backtick, no percent sign.
+ */
+function wrapperPrefixRefusal(command: ShellCommand): ShellRefusal | null {
+  const words = command.words;
+  let index = firstProgramIndex(words);
+  if (index >= words.length || !TRANSPARENT.has(programNames(words[index])[0])) return null;
+  let literals = 0;
+  for (; index < words.length && literals < 2; index++) {
+    const word = words[index];
+    if (ASSIGNMENT.test(word)) continue; // FOO=1 is an assignment, not a program word
+    const flag = word.startsWith('-');
+    const plain = !word.includes(OPAQUE) && (flag ? !/[$%`]/.test(word) : PLAIN_PROGRAM.test(word));
+    if (!plain) {
+      return refuse(
+        `Helm cannot tell what "${word.replace(OPAQUE, '$(...)')}" is: the words after a wrapper (env, time, command, nohup, sudo, doas, exec, nice, stdbuf), its option values included, must be plain text, not a substitution, a variable or a backtick. ` +
+        'Write the command out as plain text.',
+      );
+    }
+    if (!flag && !ASSIGNMENT.test(word) && !TRANSPARENT.has(programNames(word)[0])) literals++;
+  }
+  return null;
+}
+
 /** `env -S` runs a string as a command line and `env -C` changes directory: neither can be followed. */
 function envRefusal(command: ShellCommand): ShellRefusal | null {
   let index = firstProgramIndex(command.words);
@@ -199,6 +234,8 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
       'Write the command out as plain text.',
     );
   }
+  const prefix = wrapperPrefixRefusal(command);
+  if (prefix) return prefix;
   const program = effectiveProgram(command);
   if (!program) return null;
   // The same plain-word rule for the program a WRAPPER runs: `env $G push`, `time $(which git) push`, `sudo `git` push`.
@@ -222,10 +259,17 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   if (NAME_BINDERS.has(name)) {
     return refuse(`\`${name}\` defines an alias or function, which can rename git, push or worktree to anything Helm never sees, so it is refused for your role. Write the command out.`);
   }
-  const writesDrive = DRIVE_WRITERS.has(name) && args.some(arg => DRIVE_TARGET.test(arg));
-  const writesGitName = NAME_WRITERS.has(name) && args.some(arg => GIT_VARIABLE_NAME.test(arg) || DRIVE_TARGET.test(arg));
-  if (writesDrive || writesGitName) {
-    return refuse(`\`${name}\` would set an environment variable, alias or function (an Env:/Alias:/Function: path, or a GIT_* name): that reconfigures git and the shell behind the policy, so it is refused for your role.`);
+  const onDrive = args.some(arg => DRIVE_TARGET.test(arg));
+  const writesDrive = (ITEM_WRITERS.has(name) || CONTENT_WRITERS.has(name) || FILE_MOVERS.has(name)) && onDrive;
+  const namesGit = ITEM_WRITERS.has(name) && args.some(arg => GIT_NAME_ARG.test(arg));
+  if (writesDrive || namesGit) {
+    return refuse(`\`${name}\` would set an environment variable, alias or function (an Env:/Alias:/Function:/Variable: path, or a GIT_* name): that reconfigures git and the shell behind the policy, so it is refused for your role.`);
+  }
+  if (DRIVE_MAKERS.has(name)) {
+    return refuse(`\`${name}\` makes a drive that can stand for Env: (the Environment provider) under another letter, so it is refused for your role.`);
+  }
+  if (DIRECTORY_CHANGER_NAMES.has(name) && onDrive) {
+    return refuse(`\`${name}\` onto the Env:, Alias:, Function: or Variable: drive is refused for your role: from there a bare name (\`si GIT_CONFIG_COUNT 1\`) sets an environment variable behind the policy.`);
   }
   const env = envRefusal(command);
   if (env) return env;

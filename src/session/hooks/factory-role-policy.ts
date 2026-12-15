@@ -199,11 +199,11 @@ const GIT_ESCAPE_LONG_OPTIONS = ['open-files-in-pager', 'exec', 'output', 'unsaf
 /** Per subcommand: which short letters take a value, and which letter is an escape. Only these subcommands have one (`commit -m"Oops"` has none). */
 const GIT_SHORT_CLUSTERS: Record<string, { valueLetters: string; escapeLetters: string }> = {
   grep: { valueLetters: 'ABCefm', escapeLetters: 'O' },
-  rebase: { valueLetters: 'sXCS', escapeLetters: 'x' },
+  rebase: { valueLetters: 'sXC', escapeLetters: 'x' },
 };
-/** The diff family: -O is an order file (read-only there, refused anyway); -S/-G/-L/-n/-U/-M/-C/-B/-I/-l take a glued value. */
+/** The diff family: -O is an order file (read-only there, refused anyway); -S, -G and -L take a glued value. */
 for (const diffLike of ['diff', 'log', 'show', 'diff-tree', 'diff-index', 'diff-files', 'whatchanged', 'range-diff', 'shortlog', 'blame']) {
-  GIT_SHORT_CLUSTERS[diffLike] = { valueLetters: 'SGLnUMCBIl', escapeLetters: 'O' };
+  GIT_SHORT_CLUSTERS[diffLike] = { valueLetters: 'SGL', escapeLetters: 'O' };
 }
 
 function isEscapeFlag(arg: string, subcommand: string): boolean {
@@ -294,7 +294,8 @@ function branchVerdict(args: string[]): HookPolicyDecision | null {
     const arg = args[i];
     const name = arg.split('=')[0];
     if (arg === '--list' || arg === '-l') { list = true; continue; }
-    if (GIT_BRANCH_VALUE_FILTERS.has(name)) { if (!arg.includes('=')) i++; continue; } // the commit or format it takes is its value, not a name
+    // The commit or format it takes is its value, not a name; but the value is optional, so a following flag (-D) is a flag, not a value.
+    if (GIT_BRANCH_VALUE_FILTERS.has(name)) { if (!arg.includes('=') && i + 1 < args.length && !args[i + 1].startsWith('-')) i++; continue; }
     if (GIT_BRANCH_SHOW_FLAGS.has(name) || /^--(?:color|abbrev)=/.test(arg)) continue;
     if (/^-[^-]/.test(arg)) {
       // A cluster (-vv, -av, -vl): every letter must be a listing flag.
