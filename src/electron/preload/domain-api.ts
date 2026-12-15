@@ -22,6 +22,7 @@ import type { VoiceConfig } from '../../config/loader.js';
 import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-manager.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
 import type { ChatUploadedAttachment } from '../../session/chat/chat-bridge.js';
+import type { ReleaseListResult } from '../../session/release-list.js';
 import {
   createPreloadDomains,
   type HelmPreloadApi,
@@ -889,6 +890,15 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       installerSize?: number;
     } | null;
   }> => ipcRenderer.invoke('update:check'),
+
+  /**
+   * Every published GitHub release for the Settings version picker, newest
+   * first (drafts dropped, prereleases marked, current version flagged).
+   * Never rejects — a dead network or rate limit answers with `error` beside
+   * whatever cached list is still known. `force` skips the short cache.
+   */
+  updateListReleases: (options?: { force?: boolean }): Promise<ReleaseListResult> =>
+    ipcRenderer.invoke('update:listReleases', options),
 
   /**
    * Download the installer, silent-install, and restart Helm. Progress

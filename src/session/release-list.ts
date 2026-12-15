@@ -16,7 +16,7 @@
  * this class only moves the raw array. fetch and the clock are injected.
  */
 
-import { RELEASES_LIST_API_URL } from './update-checker.js';
+import { RELEASES_LIST_API_URL, type ReleaseListItem } from './update-checker.js';
 
 export type ReleaseListErrorKind = 'offline' | 'rate-limited' | 'http' | 'malformed';
 
@@ -32,6 +32,18 @@ export interface ReleaseListFetch {
   payload: unknown[] | null;
   /** False when `payload` is a cached copy because the refresh failed. */
   fresh: boolean;
+  error?: ReleaseListError;
+}
+
+export interface ReleaseListResult {
+  packaged: boolean;
+  current: string;
+  /** Newest first. Empty when nothing was ever fetched (see `error`). */
+  releases: ReleaseListItem[];
+  /** Latest stable release that has a Windows installer — what the picker preselects. */
+  defaultVersion: string | null;
+  /** True when `releases` is a cached copy because the refresh failed. */
+  stale: boolean;
   error?: ReleaseListError;
 }
 

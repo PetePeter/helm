@@ -5,6 +5,11 @@
  * build exists. Never throws: a failed fetch answers `{ update: null }` so a
  * dead network can never look like "update available" either.
  *
+ * `update:listReleases` — every published release (drafts dropped, prereleases
+ * marked) for the Settings version picker. Cached, ETag-revalidated and
+ * rate-limit aware via ReleaseListCache; never throws — failures come back as
+ * `error` next to whatever list is still known.
+ *
  * `update:install` — download the installer into the Helm temp dir (streamed,
  * with `update:progress` pushed to every window), write the detached update
  * script, spawn it, and quit. The script waits for the app to exit, runs the
@@ -25,10 +30,13 @@ import { logger } from '../../utils/logger.js';
 import {
   LATEST_RELEASE_API_URL,
   buildUpdateScript,
+  defaultReleaseVersion,
   isRepoDownloadUrl,
   parseLatestRelease,
+  parseReleaseList,
   type UpdateInfo,
 } from '../../session/update-checker.js';
+import { ReleaseListCache, type ReleaseListResult } from '../../session/release-list.js';
 import type { UpdateCheckMode } from '../../config/loader.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 
@@ -108,6 +116,22 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
     }
   });
 
+  ipcMain.handle('update:listReleases', async (_event, options?: unknown): Promise<ReleaseListResult> => {
+    const current = app.getVersion();
+    const force = typeof options === 'object' && options !== null && (options as { force?: unknown }).force === true;
+    const fetched = await releaseCache.get({ force });
+    if (fetched.error) logger.warn(`[Update] Release list: ${fetched.error.kind} — ${fetched.error.message}`);
+    const releases = fetched.payload ? parseReleaseList(fetched.payload, current) : [];
+    return {
+      packaged: app.isPackaged,
+      current,
+      releases,
+      defaultVersion: defaultReleaseVersion(releases),
+      stale: fetched.payload !== null && !fetched.fresh,
+      ...(fetched.error ? { error: fetched.error } : {}),
+    };
+  });
+
   ipcMain.handle('update:getMode', (): UpdateCheckMode => overrides.modeStore.getUpdateCheckMode());
 
   ipcMain.handle('update:setMode', (_event, mode: unknown): { success: boolean; error?: string } => {
@@ -169,6 +193,8 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
   });
 
   const fetchRelease = overrides.fetchFn ?? ((url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => net.fetch(url, init));
+
+  const releaseCache = new ReleaseListCache({ fetchFn: fetchRelease });
 
   async function download(url: string, destPath: string): Promise<void> {
     const response = await fetchRelease(url, { signal: AbortSignal.timeout(300_000) });

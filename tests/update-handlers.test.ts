@@ -35,7 +35,7 @@ vi.mock('../src/utils/logger.js', () => ({
 }));
 
 import { setupUpdateHandlers } from '../src/electron/ipc/update-handlers.js';
-import { buildUpdateScript } from '../src/session/update-checker.js';
+import { buildUpdateScript, RELEASES_LIST_API_URL } from '../src/session/update-checker.js';
 
 const testAdminGuard = {
   isAdmin: (profileId: string) => profileId === '1',
@@ -218,6 +218,127 @@ describe('update:install', () => {
     const again = await handlers.get('update:install')!({}, INSTALLER_URL);
     expect(again).toEqual({ success: true });
     expect(spawnCalls).toHaveLength(1);
+  });
+});
+
+describe('update:listReleases + installing a chosen version', () => {
+  const dl = (v: string) => `https://github.com/PetePeter/helm/releases/download/v${v}/Helm-Setup-${v}.exe`;
+  const bytesFor = (v: string) => Buffer.from(`installer-bytes-of-${v}`);
+  const rel = (v: string, extra: Record<string, unknown> = {}) => ({
+    tag_name: `v${v}`,
+    html_url: `https://github.com/PetePeter/helm/releases/tag/v${v}`,
+    draft: false,
+    prerelease: false,
+    published_at: '2026-12-01T00:00:00Z',
+    body: `notes ${v}`,
+    assets: [{ name: `Helm-Setup-${v}.exe`, browser_download_url: dl(v), size: bytesFor(v).length }],
+    ...extra,
+  });
+  // Running version is 3.11.1 (see the electron mock above).
+  const RELEASES = [
+    rel('3.12.0'),
+    rel('3.13.0-beta.1', { prerelease: true }),
+    rel('3.11.1'),
+    rel('3.10.0'),
+    rel('3.9.0', { assets: [] }),
+    rel('3.14.0', { draft: true }),
+  ];
+
+  let fetched: string[];
+
+  function boot(listResponse: () => Response): void {
+    handlers.clear();
+    fetched = [];
+    const fetchFn = vi.fn(async (url: string) => {
+      fetched.push(url);
+      if (url === RELEASES_LIST_API_URL) return listResponse();
+      const version = url.match(/Helm-Setup-(.+)\.exe$/)?.[1];
+      if (!version) return new Response('nope', { status: 404 });
+      const bytes = bytesFor(version);
+      return new Response(new Uint8Array(bytes), { status: 200, headers: { 'Content-Length': String(bytes.length) } });
+    });
+    setupUpdateHandlers({
+      adminGuard: testAdminGuard,
+      tempDir: testDir,
+      modeStore,
+      execPath: 'C:\\Program Files\\Helm\\Helm.exe',
+      fetchFn: fetchFn as unknown as typeof fetch,
+      spawnFn: ((command: string, args: string[]) => { spawnCalls.push({ command, args }); return { unref: vi.fn() }; }) as never,
+      sendProgress: (p: unknown) => progress.push(p),
+      quit,
+    });
+  }
+  const listOk = () => new Response(JSON.stringify(RELEASES), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  it('lists releases newest first with drafts dropped and the running version marked', async () => {
+    boot(listOk);
+    const result = await handlers.get('update:listReleases')!({}, undefined);
+    expect(result).toMatchObject({ packaged: true, current: '3.11.1', stale: false });
+    expect(result.error).toBeUndefined();
+    expect(result.releases.map((r: any) => [r.version, r.prerelease, r.relation, r.hasInstaller])).toEqual([
+      ['3.13.0-beta.1', true, 'newer', true],
+      ['3.12.0', false, 'newer', true],
+      ['3.11.1', false, 'current', true],
+      ['3.10.0', false, 'older', true],
+      ['3.9.0', false, 'older', false],
+    ]);
+    expect(result.defaultVersion).toBe('3.12.0');
+    expect(fetched).toEqual([RELEASES_LIST_API_URL]);
+  });
+
+  it('reuses the list inside the cache window and refetches on force', async () => {
+    boot(listOk);
+    const list = handlers.get('update:listReleases')!;
+    await list({}, undefined);
+    await list({}, undefined);
+    expect(fetched).toHaveLength(1);
+    await list({}, { force: true });
+    expect(fetched).toHaveLength(2);
+  });
+
+  it('answers an empty list with an offline error instead of throwing', async () => {
+    boot(() => { throw new TypeError('fetch failed'); });
+    const result = await handlers.get('update:listReleases')!({}, undefined);
+    expect(result).toMatchObject({ packaged: true, current: '3.11.1', releases: [], defaultVersion: null, stale: false });
+    expect(result.error).toMatchObject({ kind: 'offline' });
+  });
+
+  it('surfaces a rate limit with the time to retry', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    boot(() => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }));
+    const result = await handlers.get('update:listReleases')!({}, undefined);
+    expect(result.releases).toEqual([]);
+    expect(result.error).toMatchObject({ kind: 'rate-limited', retryAt: reset * 1000 });
+  });
+
+  it('installs the asset of the version the user picked — an older one, not the latest', async () => {
+    boot(listOk);
+    const { releases } = await handlers.get('update:listReleases')!({}, undefined);
+    const picked = releases.find((r: any) => r.version === '3.10.0');
+    expect(picked.relation).toBe('older');
+
+    const result = await handlers.get('update:install')!({}, picked.installerUrl);
+    expect(result).toEqual({ success: true });
+
+    const installerPath = join(testDir, 'helm-update-Helm-Setup-3.10.0.exe');
+    expect(readFileSync(installerPath)).toEqual(bytesFor('3.10.0'));
+    expect(fetched).toContain(dl('3.10.0'));
+    expect(fetched).not.toContain(dl('3.12.0'));
+    const scriptPath = join(testDir, 'helm-update-run.cmd');
+    expect(readFileSync(scriptPath, 'utf-8')).toBe(buildUpdateScript(installerPath, 'C:\\Program Files\\Helm\\Helm.exe'));
+    expect(spawnCalls).toEqual([{ command: 'cmd.exe', args: ['/c', scriptPath] }]);
+  });
+
+  it('has nothing to install for a release without a Windows installer', async () => {
+    boot(listOk);
+    const { releases } = await handlers.get('update:listReleases')!({}, undefined);
+    const bare = releases.find((r: any) => r.version === '3.9.0');
+    expect(bare.installerUrl).toBeNull();
+
+    const result = await handlers.get('update:install')!({}, bare.installerUrl);
+    expect(result).toMatchObject({ success: false });
+    expect(fetched).toEqual([RELEASES_LIST_API_URL]);
+    expect(spawnCalls).toEqual([]);
   });
 });
 
