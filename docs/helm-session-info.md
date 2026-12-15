@@ -33,6 +33,10 @@ Context comes from a CLI's transcript tail (up to 1 MB), and `session_list` is p
 - `session_info` and `session_get` are exact. They `stat` the transcript and re-read its tail only when its size or modification time changed (`TranscriptUsageCache.read`).
 - `session_list` and the session feed carry a compact `context` (tokens, window, level) per row and do **no file I/O on the call**. `TranscriptUsageCache.latest` answers from memory and, when an entry is missing or older than 2 s, refreshes it in the background with an async `stat` plus an async tail read only if the file changed. A row can therefore lag the transcript by a couple of seconds. Before an entry exists, the row shows the snapshot the hook-driven `SessionContextUsageTracker` persisted on the session (`contextUsage`), or no `context` at all.
 
+- A file that exists but cannot be read (a sharing violation, an antivirus scan) is not remembered as the file's state: the last good reading keeps being served, and the file is left alone for a short backoff (1 s) before it is read again.
+- When a background read changes what a row says, the row is touched in the `SessionChangeFeed` (`HelmControlService.watchSessionContext`), so a `since=` caller is sent it even for a CLI whose transcript moves but whose hooks do not. A closed session's transcript, and the old path of one whose transcript moved, are forgotten; the cache evicts by last use.
+- Callers that only need to resolve a reference (the MCP dispatcher's target and remote-row checks) use `lookupSession`, which builds no row and so never touches a transcript.
+
 The tracker's hook refreshes go through the same shared cache (`sharedTranscriptUsageCache`), so a transcript read by either is not read again by the other.
 
 ### Session Identity (Optional)

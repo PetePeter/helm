@@ -1,5 +1,6 @@
 import { stripAnsi } from '../utils/strip-ansi.js';
-import { capPartialLine } from '../utils/partial-line.js';
+import { splitPartialLine } from '../utils/partial-line.js';
+import { PrivateModeTracker } from '../utils/terminal-modes.js';
 
 export type TerminalOutputMode = 'raw' | 'stripped' | 'both';
 export type TerminalReadMode = TerminalOutputMode | 'screen';
@@ -7,6 +8,11 @@ export type TerminalReadMode = TerminalOutputMode | 'screen';
 interface LineBuffer {
   lines: string[];
   partial: string;
+  /**
+   * Modes set in partial-line text the cap dropped. Raw buffer only: it is
+   * replayed to a terminal, while the stripped one is read as text.
+   */
+  modes?: PrivateModeTracker;
 }
 
 interface SessionTerminalBuffer {
@@ -76,7 +82,7 @@ export class TerminalOutputBuffer {
     let buffer = this.buffers.get(sessionId);
     if (!buffer) {
       buffer = {
-        raw: { lines: [], partial: '' },
+        raw: { lines: [], partial: '', modes: new PrivateModeTracker() },
         stripped: { lines: [], partial: '' },
       };
       this.buffers.set(sessionId, buffer);
@@ -93,14 +99,15 @@ export class TerminalOutputBuffer {
     // in the new data alone decides what survives the collapse.
     if (!normalized.includes('\n')) {
       const carriageReturn = normalized.lastIndexOf('\r');
-      buffer.partial = capPartialLine(
+      buffer.partial = this.capPartial(
+        buffer,
         carriageReturn >= 0 ? normalized.slice(carriageReturn + 1) : buffer.partial + normalized,
       );
       return;
     }
 
     const parts = (buffer.partial + normalized).split('\n');
-    buffer.partial = capPartialLine(this.collapseCarriageReturn(parts.pop() ?? ''));
+    buffer.partial = this.capPartial(buffer, this.collapseCarriageReturn(parts.pop() ?? ''));
 
     for (const part of parts) {
       buffer.lines.push(this.collapseCarriageReturn(part));
@@ -109,6 +116,18 @@ export class TerminalOutputBuffer {
     if (buffer.lines.length > this.maxLines) {
       buffer.lines = buffer.lines.slice(-this.maxLines);
     }
+  }
+
+  /**
+   * Cap the partial, and carry what its dropped head did to the terminal modes
+   * in front of what is kept, so a replay of the tail still enters the alternate
+   * screen. The prefix is rebuilt from tracked state each time, so it never accumulates.
+   */
+  private capPartial(buffer: LineBuffer, partial: string): string {
+    const { kept, dropped } = splitPartialLine(partial);
+    if (!dropped || !buffer.modes) return kept;
+    buffer.modes.observe(dropped);
+    return buffer.modes.prefix() + kept;
   }
 
   private getLines(buffer: LineBuffer, count: number): string[] {

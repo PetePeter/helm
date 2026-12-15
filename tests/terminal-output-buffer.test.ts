@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TerminalOutputBuffer } from '../src/session/terminal-output-buffer.js';
 import { PARTIAL_LINE_MAX_CHARS } from '../src/utils/partial-line.js';
+import { stripAnsi } from '../src/utils/strip-ansi.js';
 
 describe('TerminalOutputBuffer', () => {
   it('keeps raw and stripped tails with partial lines', () => {
@@ -102,12 +103,16 @@ describe('TerminalOutputBuffer', () => {
       expect(stripped![0].endsWith(`Working ${chunks - 1}s`)).toBe(true);
     });
 
-    it('opens the raw tail on a whole escape sequence so a replay does not print a fragment', () => {
+    it('never opens the raw tail on the stub of an escape sequence it cut through', () => {
       const buffer = new TerminalOutputBuffer(10);
-      const chunks = Math.ceil((PARTIAL_LINE_MAX_CHARS * 2) / 'Working 0s'.length);
-      for (let i = 0; i < chunks; i++) buffer.append('s1', repaint(i));
-
-      expect(buffer.tail('s1', 1, 'raw').raw![0].startsWith('\x1b[')).toBe(true);
+      // Try many alignments: wherever the cut lands, no CSI stub such as "[112;274H" may survive.
+      for (let pad = 0; pad < 40; pad++) {
+        buffer.clear('s1');
+        buffer.append('s1', 'p'.repeat(pad));
+        const chunks = Math.ceil((PARTIAL_LINE_MAX_CHARS * 2) / 'Working 0s'.length);
+        for (let i = 0; i < chunks; i++) buffer.append('s1', repaint(i));
+        expect(stripAnsi(buffer.tail('s1', 1, 'raw').raw![0])).not.toContain('[');
+      }
     });
 
     it('still sees a state keyword that arrives after a huge newline-free stream', () => {
@@ -140,6 +145,60 @@ describe('TerminalOutputBuffer', () => {
       expect(buffer.tail('s1', 1, 'stripped').stripped).toEqual(['defghi']);
       buffer.append('s1', 'jk\rlm');
       expect(buffer.tail('s1', 1, 'stripped').stripped).toEqual(['lm']);
+    });
+  });
+
+  describe('modes set in the dropped head of a never-newline TUI', () => {
+    const redrawPastTheCap = (buffer: TerminalOutputBuffer, rounds = 2) => {
+      const chunks = Math.ceil((PARTIAL_LINE_MAX_CHARS * rounds) / 'Working 0s'.length);
+      for (let i = 0; i < chunks; i++) buffer.append('s1', `\x1b[${i % 100};${i % 200}HWorking ${i}s`);
+    };
+    const replay = (buffer: TerminalOutputBuffer) => buffer.tail('s1', 500, 'raw').raw!.join('\r\n');
+
+    it('an attach replay still enters the alternate screen the TUI entered before the cap cut it away', () => {
+      const buffer = new TerminalOutputBuffer(500);
+      buffer.append('s1', '\x1b[?1049h\x1b[?25l\x1b[?2004h');
+      redrawPastTheCap(buffer);
+
+      const raw = replay(buffer);
+      expect(raw.startsWith('\x1b[?1049h\x1b[?25l\x1b[?2004h')).toBe(true);
+      expect(raw.length).toBeLessThanOrEqual(PARTIAL_LINE_MAX_CHARS);
+      // Only the raw replay needs them: the stripped tail is text.
+      expect(buffer.tail('s1', 1, 'stripped').stripped![0]).not.toContain('?1049');
+    });
+
+    it('sits at the start of the partial, after the lines that came before it', () => {
+      const buffer = new TerminalOutputBuffer(500);
+      buffer.append('s1', 'shell prompt\n\x1b[?1049h');
+      redrawPastTheCap(buffer);
+
+      const lines = buffer.tail('s1', 500, 'raw').raw!;
+      expect(lines[0]).toBe('shell prompt');
+      expect(lines[1].startsWith('\x1b[?1049h')).toBe(true);
+    });
+
+    it('does not re-enter a screen the TUI left, and does not pile up copies across many cuts', () => {
+      const left = new TerminalOutputBuffer(500);
+      left.append('s1', '\x1b[?1049h');
+      redrawPastTheCap(left, 1);
+      left.append('s1', '\x1b[?1049l');
+      redrawPastTheCap(left, 2);
+      expect(replay(left)).not.toContain('\x1b[?1049');
+
+      const inside = new TerminalOutputBuffer(500);
+      inside.append('s1', '\x1b[?1049h');
+      redrawPastTheCap(inside, 8);
+      expect(replay(inside).split('\x1b[?1049h')).toHaveLength(2);
+    });
+
+    it('lets the retained text have the last word', () => {
+      const buffer = new TerminalOutputBuffer(500);
+      buffer.append('s1', '\x1b[?1049h');
+      redrawPastTheCap(buffer);
+      buffer.append('s1', '\x1b[?1049l');
+      // The leave is in the retained tail after the prefix, so a replay ends outside the alt screen.
+      const raw = replay(buffer);
+      expect(raw.lastIndexOf('\x1b[?1049l')).toBeGreaterThan(raw.lastIndexOf('\x1b[?1049h'));
     });
   });
 });
