@@ -144,8 +144,12 @@ export interface SessionSummary {
   workingDir?: string;
   /** Compact current context for mobile rows; omitted when usage is unknown. */
   context?: SessionContextSummary;
-  /** Complete live subscription quota for the session's matching auth scope. */
-  quotaUsage?: SessionQuotaUsageSnapshot | null;
+  /**
+   * Last known subscription quota for the session's account. `stale` marks a
+   * reading older than the freshness limit (still the best value known); null
+   * once either window has reset, since the old percent would then be wrong.
+   */
+  quotaUsage?: (SessionQuotaUsageSnapshot & { stale?: true }) | null;
   /** Current local git branch; omitted for main/master and non-repositories. */
   gitBranch?: string;
   projectId?: string;

@@ -58,14 +58,56 @@ describe('ContextRing hover card quota rows', () => {
     wrapper.unmount();
   });
 
-  it('hides quota rows without fresh quota data', async () => {
-    const quotaRows = () => document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
+  it('hides quota rows when no quota has ever been read', async () => {
     const none = await hoverCard(null);
-    expect(quotaRows()).toHaveLength(0);
+    expect(document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly')).toHaveLength(0);
+    expect(document.querySelector('.usage-asof')).toBeNull();
     none.unmount();
-    const stale = await hoverCard(quota(10, 10, now - 60 * MIN));
-    expect(quotaRows()).toHaveLength(0);
-    stale.unmount();
+  });
+
+  it('keeps showing an old reading, marked as of its time, without a burn rate', async () => {
+    const old = { ...quota(10, 20, now - 60 * MIN), history: [{ at: now - 90 * MIN, fiveHour: 5, weekly: 20 }] };
+    const wrapper = await hoverCard(old);
+    const rows = document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('10%');
+    expect(rows[0].querySelector('.usage-row__burn--hot')).toBeNull();
+    expect(rows[0].textContent).not.toContain('before reset');
+    expect(document.querySelector('.usage-asof')?.textContent).toMatch(/as of \d{1,2}[:.]\d{2}/i);
+    expect(wrapper.classes()).toContain('is-stale');
+    wrapper.unmount();
+  });
+
+  it('does not mark a recent reading stale', async () => {
+    const wrapper = await hoverCard(quota(10, 20, now - MIN));
+    expect(document.querySelector('.usage-asof')).toBeNull();
+    expect(wrapper.classes()).not.toContain('is-stale');
+    wrapper.unmount();
+  });
+
+  it('shows a window that has reset as unknown while the other stays', async () => {
+    const usage = quota(10, 20, now - 6 * 60 * MIN);
+    usage.fiveHour.resetsAtEpochMs = now - MIN; // the 5h window ended after this reading
+    const wrapper = await hoverCard(usage);
+    const rows = document.querySelectorAll('.usage-row--fiveHour, .usage-row--weekly');
+    expect(rows[0].textContent).toContain('5h');
+    expect(rows[0].textContent).toContain('unknown');
+    expect(rows[0].textContent).not.toContain('10%');
+    expect((rows[0].querySelector('.usage-row__fill') as HTMLElement).style.width).toBe('0%');
+    expect(rows[1].textContent).toContain('20%');
+    const arcs = wrapper.findAll('.quota-ring__arc');
+    expect(arcs).toHaveLength(1);
+    expect(wrapper.findAll('.quota-ring__track--unknown')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it('ages a shown reading into stale as the clock moves, with no new data', async () => {
+    const wrapper = await hoverCard(quota(10, 20, now));
+    expect(wrapper.classes()).not.toContain('is-stale');
+    vi.advanceTimersByTime(20 * MIN);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.classes()).toContain('is-stale');
+    wrapper.unmount();
   });
 
   it('keeps a whole-pixel gap between the quota ring and the context ring', () => {

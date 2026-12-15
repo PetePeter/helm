@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SessionInfo } from '../../src/types/session.js';
 import {
   isClaudeSubscriptionQuotaEnvironment,
@@ -8,6 +8,7 @@ import {
   type SessionQuotaUsageSnapshot,
 } from '../../src/session/quota-usage.js';
 import { SessionQuotaUsageTracker } from '../../src/session/session-quota-usage-tracker.js';
+import { QuotaLedger, type QuotaAccountRef } from '../../src/session/quota-ledger.js';
 
 const FIVE_HOURS = 5 * 60 * 60_000;
 const WEEK = 7 * 24 * 60 * 60_000;
@@ -100,14 +101,24 @@ function snapshot(now = Date.now()): SessionQuotaUsageSnapshot {
   return parseClaudeStatuslineQuota(statusline(now), now)!;
 }
 
-describe('SessionQuotaUsageTracker', () => {
-  afterEach(() => vi.useRealTimers());
+/** Claude CLI types resolve to the given scope; everything else has no subscription quota. */
+function ledger(scopeOf: (cliType: string) => string | null, now?: () => number): QuotaLedger {
+  return new QuotaLedger({
+    cliTypes: () => ['claude-main', 'claude-other', 'claude-second', 'claude-api', 'codex-main'],
+    accountOf: (cliType): QuotaAccountRef | null => {
+      const scope = scopeOf(cliType);
+      return scope ? { scope, provider: 'claude' } : null;
+    },
+    now,
+  });
+}
 
+describe('SessionQuotaUsageTracker', () => {
   it('keeps a coarse reading history on the shared snapshot for the burn rate', () => {
     const store = new SessionStore();
     store.add(session('a'));
     let now = Date.now();
-    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, scopeFor: () => 'one', now: () => now });
+    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, ledger: ledger(() => 'one', () => now), now: () => now });
     tracker.start();
 
     tracker.report('a', snapshot(now));
@@ -125,13 +136,11 @@ describe('SessionQuotaUsageTracker', () => {
     store.add(session('a'));
     store.add(session('b'));
     store.add(session('different-type', 'claude-other'));
-    store.add(session('other-account', 'claude-main'));
+    store.add(session('other-account', 'claude-second'));
     store.add(session('codex', 'codex-main'));
     const tracker = new SessionQuotaUsageTracker({
       sessionManager: store,
-      scopeFor: value => value.cliType.startsWith('claude')
-        ? `profile-${value.id === 'other-account' ? '2' : '1'}`
-        : null,
+      ledger: ledger(cliType => cliType === 'claude-second' ? 'profile-2' : cliType.startsWith('claude') ? 'profile-1' : null),
     });
     tracker.start();
 
@@ -143,55 +152,31 @@ describe('SessionQuotaUsageTracker', () => {
     tracker.stop();
   });
 
-  it('shares to later sessions and clears the scope when a partial snapshot arrives', () => {
+  it('shares to later sessions, and a partial snapshot leaves the account reading in place', () => {
     const store = new SessionStore();
     store.add(session('a'));
-    const tracker = new SessionQuotaUsageTracker({
-      sessionManager: store,
-      scopeFor: value => value.cliType.startsWith('claude') ? `profile-1:${value.cliType}` : null,
-    });
+    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, ledger: ledger(() => 'profile-1') });
     tracker.start();
     tracker.report('a', snapshot());
     store.add(session('later'));
     expect(store.getSession('later')?.quotaUsage).toEqual(store.getSession('a')?.quotaUsage);
 
     tracker.report('a', null);
-    expect(store.getSession('a')?.quotaUsage).toBeNull();
-    expect(store.getSession('later')?.quotaUsage).toBeNull();
-    tracker.stop();
-  });
-
-  it('removes snapshots at the earlier reset or freshness deadline', () => {
-    vi.useFakeTimers();
-    const now = Date.now();
-    const store = new SessionStore();
-    store.add(session('a'));
-    const tracker = new SessionQuotaUsageTracker({
-      sessionManager: store,
-      scopeFor: value => value.cliType.startsWith('claude') ? `profile-1:${value.cliType}` : null,
-      maxAgeMs: 60_000,
-    });
-    tracker.start();
-    tracker.report('a', snapshot(now));
-    vi.advanceTimersByTime(59_999);
     expect(store.getSession('a')?.quotaUsage).not.toBeNull();
-    vi.advanceTimersByTime(1);
-    expect(store.getSession('a')?.quotaUsage).toBeNull();
+    expect(store.getSession('later')?.quotaUsage).toEqual(store.getSession('a')?.quotaUsage);
     tracker.stop();
   });
 
-  it('clears rather than sharing an expired or malformed snapshot', () => {
+  it('does not replace a good reading with an expired or malformed one', () => {
     const store = new SessionStore();
     store.add(session('a'));
-    store.getSession('a')!.quotaUsage = snapshot(Date.now() - 120_000);
-    const tracker = new SessionQuotaUsageTracker({
-      sessionManager: store,
-      scopeFor: value => value.cliType.startsWith('claude') ? `profile-1:${value.cliType}` : null,
-      maxAgeMs: 60_000,
-    });
+    const tracker = new SessionQuotaUsageTracker({ sessionManager: store, ledger: ledger(() => 'profile-1') });
     tracker.start();
-    tracker.report('a', snapshot(Date.now() - 120_000));
-    expect(store.getSession('a')?.quotaUsage).toBeNull();
+    tracker.report('a', snapshot());
+    const held = store.getSession('a')?.quotaUsage;
+
+    tracker.report('a', snapshot(Date.now() - 6 * 60 * 60_000)); // its 5h window ended long ago
+    expect(store.getSession('a')?.quotaUsage).toEqual(held);
     tracker.stop();
   });
 
@@ -201,7 +186,7 @@ describe('SessionQuotaUsageTracker', () => {
     store.add(session('api-mode', 'claude-api'));
     const tracker = new SessionQuotaUsageTracker({
       sessionManager: store,
-      scopeFor: value => value.cliType === 'claude-main' ? 'shared-subscription' : null,
+      ledger: ledger(cliType => cliType === 'claude-main' ? 'shared-subscription' : null),
     });
     store.getSession('api-mode')!.quotaUsage = snapshot();
     tracker.start();

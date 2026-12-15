@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  isFreshQuotaUsageSnapshot,
+  describeQuotaUsage,
   parseCodexRateLimits,
-  quotaScope,
   readCodexTranscriptQuota,
   SESSION_QUOTA_USAGE_MAX_AGE_MS,
 } from '../../src/session/quota-usage.js';
+import { quotaScope } from '../../src/session/quota-scope.js';
 
 const FIVE_HOURS_S = 5 * 60 * 60;
 const WEEK_S = 7 * 24 * 60 * 60;
@@ -79,12 +79,12 @@ describe('readCodexTranscriptQuota', () => {
     expect(quota?.weekly.usedPercent).toBe(70);
   });
 
-  it('stamps the log line time so an old log is never fresh', () => {
+  it('stamps the log line time so an old log reads as stale, not fresh', () => {
     const now = Date.now();
     const old = now - SESSION_QUOTA_USAGE_MAX_AGE_MS - 1;
     const quota = readCodexTranscriptQuota(transcript([JSON.stringify(tokenCount(old))]), now);
     expect(quota?.measuredAtEpochMs).toBe(old);
-    expect(isFreshQuotaUsageSnapshot(quota!, now, SESSION_QUOTA_USAGE_MAX_AGE_MS)).toBe(false);
+    expect(describeQuotaUsage(quota!, now).fresh).toBe(false);
   });
 
   it('is undefined for an unreadable path or a log without limits', () => {

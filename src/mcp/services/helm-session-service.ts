@@ -25,11 +25,22 @@ import { deviceIdFromMobileSessionId } from '../../mobile/mobile-identity.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
-import { isFreshQuotaUsageSnapshot, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../session/quota-usage.js';
+import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
 import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
+
+/**
+ * The phone cannot draw an unknown window, so a row whose window has reset
+ * carries no quota; an old but still-open reading is kept and flagged.
+ */
+function summarizeQuotaUsage(quota: SessionQuotaUsageSnapshot | null | undefined): SessionSummary['quotaUsage'] {
+  if (!quota) return null;
+  const reading = describeQuotaUsage(quota, Date.now());
+  if (!reading.valid) return null;
+  return reading.fresh ? quota : { ...quota, stale: true };
+}
 
 /**
  * Session lifecycle: list, get, spawn, close, read terminal.
@@ -538,9 +549,7 @@ export class HelmSessionService {
         ...(context.window !== undefined ? { window: context.window } : {}),
         ...(context.level ? { level: context.level } : {}),
       } } : {}),
-      // Stale readings are dropped here so every consumer (phone, MCP) gets the desktop's freshness rule.
-      quotaUsage: session.quotaUsage && isFreshQuotaUsageSnapshot(session.quotaUsage, Date.now(), SESSION_QUOTA_USAGE_MAX_AGE_MS)
-        ? session.quotaUsage : null,
+      quotaUsage: summarizeQuotaUsage(session.quotaUsage),
       ...(cliEntry?.noPromptCache ? { noPromptCache: true } : {}),
       ...(session.mission ? { mission: { ...session.mission } } : {}),
       ...(session.eta ? { eta: { ...session.eta } } : {}),

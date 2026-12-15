@@ -1,9 +1,6 @@
 import type { SessionInfo } from '../types/session.js';
-import {
-  isFreshQuotaUsageSnapshot,
-  SESSION_QUOTA_USAGE_MAX_AGE_MS,
-  type SessionQuotaUsageSnapshot,
-} from './quota-usage.js';
+import type { SessionQuotaUsageSnapshot } from './quota-usage.js';
+import type { QuotaLedger } from './quota-ledger.js';
 import type { QuotaHistoryPoint } from './quota-burn.js';
 import { appendQuotaHistory, QUOTA_HISTORY_SPAN_MS } from './quota-burn.js';
 import type { QuotaHistoryStore } from './quota-history-persistence.js';
@@ -18,46 +15,39 @@ interface SessionQuotaUsageStore {
 
 export interface SessionQuotaUsageTrackerOptions {
   sessionManager: SessionQuotaUsageStore;
-  /** One opaque, runtime-local key per provider/account configuration. */
-  scopeFor: (session: SessionInfo) => string | null;
+  /** Holds the account readings; this tracker only routes them to session rows. */
+  ledger: QuotaLedger;
   now?: () => number;
-  maxAgeMs?: number;
-  /** Keeps the coarse history across restarts; snapshots themselves stay in memory. */
+  /** Keeps the coarse history across restarts. */
   historyStore?: QuotaHistoryStore;
 }
 
 /**
- * Holds fresh subscription quota snapshots in memory and fans them out only to
- * sessions with the same provider/account scope. Snapshots are never persisted;
- * only the coarse burn history is, so the graph survives a restart.
+ * Projects the ledger's account readings onto session rows: every session of an
+ * account shows that account's last known reading, however old. The ledger
+ * decides what is true and what is durable; a row never loses its quota to age
+ * or to another session's empty report (the cause of the random dropouts), and
+ * stale/reset state is derived from the clock where it is displayed.
  */
 export class SessionQuotaUsageTracker {
   private readonly sessionManager: SessionQuotaUsageStore;
-  private readonly scopeFor: SessionQuotaUsageTrackerOptions['scopeFor'];
+  private readonly ledger: QuotaLedger;
   private readonly now: () => number;
-  private readonly maxAgeMs: number;
-  private readonly snapshots = new Map<string, SessionQuotaUsageSnapshot>();
   /** Survives a stale gap so the graph does not restart on every quiet spell. */
   private readonly histories: Map<string, QuotaHistoryPoint[]>;
   private readonly historyStore?: QuotaHistoryStore;
-  private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private started = false;
 
   private readonly onSessionAdded = (event: { id?: string }): void => {
     if (typeof event?.id !== 'string') return;
     const session = this.sessionManager.getSession(event.id);
-    const scope = session ? this.scopeFor(session) : null;
-    const snapshot = scope ? this.snapshots.get(scope) : undefined;
-    if (session && scope && snapshot && isFreshQuotaUsageSnapshot(snapshot, this.now(), this.maxAgeMs)) {
-      this.apply(session, snapshot);
-    }
+    if (session) this.applyHeld(session);
   };
 
   constructor(options: SessionQuotaUsageTrackerOptions) {
     this.sessionManager = options.sessionManager;
-    this.scopeFor = options.scopeFor;
+    this.ledger = options.ledger;
     this.now = options.now ?? Date.now;
-    this.maxAgeMs = Math.max(0, options.maxAgeMs ?? SESSION_QUOTA_USAGE_MAX_AGE_MS);
     this.historyStore = options.historyStore;
     const now = this.now();
     this.histories = new Map();
@@ -71,27 +61,32 @@ export class SessionQuotaUsageTracker {
     if (this.started) return;
     this.started = true;
     this.sessionManager.on('session:added', this.onSessionAdded);
+    // Sessions restored from disk were added before this tracker existed and
+    // their rows carry no quota; the ledger still holds the last known reading.
+    for (const session of this.sessionManager.getAllSessions()) this.applyHeld(session);
   }
 
-  /** Report one source reading. null means the provider has no complete subscription data. */
+  /**
+   * Report one source reading. null means this session has no complete
+   * subscription data right now, which says nothing about the account: it
+   * never clears what other sessions know. An older or already-reset reading
+   * is likewise ignored by the ledger.
+   */
   report(sessionId: string, snapshot: SessionQuotaUsageSnapshot | null): boolean {
     const session = this.sessionManager.getSession(sessionId);
-    const scope = session ? this.scopeFor(session) : null;
+    const scope = session ? this.ledger.scopeForSession(session) : null;
     if (!session || !scope) return false;
 
-    if (!snapshot || !isFreshQuotaUsageSnapshot(snapshot, this.now(), this.maxAgeMs)) {
-      this.clearScope(scope);
+    if (snapshot && this.ledger.record(scope, snapshot)) {
+      const previous = this.histories.get(scope);
+      const history = appendQuotaHistory(previous ?? [], snapshot, this.now());
+      this.histories.set(scope, history);
+      if (history.at(-1) !== previous?.at(-1)) this.historyStore?.save(this.histories);
+      this.applyToScope(scope);
       return true;
     }
-
-    const previous = this.histories.get(scope);
-    const history = appendQuotaHistory(previous ?? [], snapshot, this.now());
-    this.histories.set(scope, history);
-    if (history.at(-1) !== previous?.at(-1)) this.historyStore?.save(this.histories);
-    const current = { ...snapshot, fiveHour: { ...snapshot.fiveHour }, weekly: { ...snapshot.weekly }, history };
-    this.snapshots.set(scope, current);
-    this.applyToScope(scope, current);
-    this.scheduleExpiry(scope, current);
+    // A session that has no reading of its own still shows the account's.
+    if (session.quotaUsage == null) this.applyHeld(session);
     return true;
   }
 
@@ -107,49 +102,28 @@ export class SessionQuotaUsageTracker {
     if (!this.started) return;
     this.started = false;
     this.sessionManager.off('session:added', this.onSessionAdded);
-    for (const timer of this.expiryTimers.values()) clearTimeout(timer);
-    this.expiryTimers.clear();
-    this.snapshots.clear();
     this.histories.clear();
   }
 
-  private scheduleExpiry(scope: string, snapshot: SessionQuotaUsageSnapshot): void {
-    const old = this.expiryTimers.get(scope);
-    if (old) clearTimeout(old);
-    const expiresAt = Math.min(
-      snapshot.measuredAtEpochMs + this.maxAgeMs,
-      snapshot.fiveHour.resetsAtEpochMs,
-      snapshot.weekly.resetsAtEpochMs,
-    );
-    const delay = expiresAt - this.now();
-    if (delay <= 0) {
-      this.clearScope(scope);
-      return;
-    }
-    const timer = setTimeout(() => this.clearScope(scope), delay);
-    timer.unref?.();
-    this.expiryTimers.set(scope, timer);
+  /** The ledger's reading for a scope with this tracker's history attached. */
+  private held(scope: string): SessionQuotaUsageSnapshot | undefined {
+    const snapshot = this.ledger.latest(scope);
+    if (!snapshot) return undefined;
+    const history = this.histories.get(scope);
+    return history?.length ? { ...snapshot, history } : snapshot;
   }
 
-  private clearScope(scope: string): void {
-    const timer = this.expiryTimers.get(scope);
-    if (timer) clearTimeout(timer);
-    this.expiryTimers.delete(scope);
-    this.snapshots.delete(scope);
+  private applyHeld(session: SessionInfo): void {
+    const scope = this.ledger.scopeForSession(session);
+    const snapshot = scope ? this.held(scope) : undefined;
+    if (snapshot) this.sessionManager.updateSession(session.id, { quotaUsage: snapshot });
+  }
+
+  private applyToScope(scope: string): void {
+    const snapshot = this.held(scope);
+    if (!snapshot) return;
     for (const session of this.sessionManager.getAllSessions()) {
-      if (this.scopeFor(session) === scope && session.quotaUsage != null) {
-        this.sessionManager.updateSession(session.id, { quotaUsage: null });
-      }
+      if (this.ledger.scopeForSession(session) === scope) this.sessionManager.updateSession(session.id, { quotaUsage: snapshot });
     }
-  }
-
-  private applyToScope(scope: string, snapshot: SessionQuotaUsageSnapshot): void {
-    for (const session of this.sessionManager.getAllSessions()) {
-      if (this.scopeFor(session) === scope) this.apply(session, snapshot);
-    }
-  }
-
-  private apply(session: SessionInfo, snapshot: SessionQuotaUsageSnapshot): void {
-    this.sessionManager.updateSession(session.id, { quotaUsage: snapshot });
   }
 }

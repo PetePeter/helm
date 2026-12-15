@@ -13,9 +13,11 @@ import { MessNotifier } from '../session/mess-notifier.js';
 import { SessionContextUsageTracker } from '../session/session-context-usage-tracker.js';
 import { SessionQuotaUsageTracker } from '../session/session-quota-usage-tracker.js';
 import { createQuotaHistoryStore } from '../session/quota-history-persistence.js';
+import { QuotaLedger } from '../session/quota-ledger.js';
+import { createQuotaSnapshotStore } from '../session/quota-snapshot-persistence.js';
+import { quotaScope } from '../session/quota-scope.js';
 import {
   isClaudeSubscriptionQuotaEnvironment,
-  quotaScope,
   readCodexTranscriptQuota,
   type SessionQuotaUsageSnapshot,
 } from '../session/quota-usage.js';
@@ -77,6 +79,8 @@ export class ProfileRuntimeComposition {
   readonly chatServices = new Map<string, HelmChatService>();
   readonly contextUsageTrackers = new Map<string, SessionContextUsageTracker>();
   readonly quotaUsageTrackers = new Map<string, SessionQuotaUsageTracker>();
+  /** Per profile: the one place to ask how much of each subscription account is used. */
+  readonly quotaLedgers = new Map<string, QuotaLedger>();
   readonly autoFreezers = new Map<string, AutoFreezer>();
   readonly keepWarmers = new Map<string, KeepWarmer>();
   readonly messNotifiers = new Map<string, MessNotifier>();
@@ -304,16 +308,25 @@ export class ProfileRuntimeComposition {
       chatService.setChatBroker(chatBroker);
       this.chatServices.set(userProfileId, chatService);
 
+      const quotaLedger = new QuotaLedger({
+        store: createQuotaSnapshotStore(join(runtime.configDir, 'quota-snapshots.json')),
+        cliTypes: () => runtime.configLoader.getCliTypes(),
+        accountOf: cliType => {
+          const cli = runtime.configLoader.getCliTypeEntry(cliType);
+          if (!cli || cli.api || cli.comfyUi) return null;
+          const provider = inferCliProvider(cli);
+          if (provider !== 'claude' && provider !== 'codex') return null;
+          const scope = quotaScope(userProfileId, provider, {
+            ...(process.env as Record<string, string | undefined>),
+            ...(resolveConfiguredSpawnEnv(runtime.configLoader, cliType) ?? {}),
+          });
+          return scope ? { scope, provider } : null;
+        },
+      });
+      this.quotaLedgers.set(userProfileId, quotaLedger);
       const quotaUsageTracker = new SessionQuotaUsageTracker({
         sessionManager: runtime.sessionManager,
-        scopeFor: session => {
-          const cli = runtime.configLoader.getCliTypeEntry(session.cliType);
-          if (session.remote || session.apiTool || session.comfyUiTool || !cli) return null;
-          return quotaScope(userProfileId, inferCliProvider(cli) ?? undefined, {
-            ...(process.env as Record<string, string | undefined>),
-            ...(resolveConfiguredSpawnEnv(runtime.configLoader, session.cliType) ?? {}),
-          });
-        },
+        ledger: quotaLedger,
         historyStore: createQuotaHistoryStore(join(runtime.configDir, 'quota-history.json')),
       });
       quotaUsageTracker.start();
@@ -598,6 +611,7 @@ export class ProfileRuntimeComposition {
     this.loopDrivers.delete(userProfileId);
     this.contextUsageTrackers.delete(userProfileId);
     this.quotaUsageTrackers.delete(userProfileId);
+    this.quotaLedgers.delete(userProfileId);
     this.autoFreezers.delete(userProfileId);
     this.keepWarmers.delete(userProfileId);
     this.messNotifiers.delete(userProfileId);
