@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useGridStore } from '../../renderer/stores/grid';
+import { setPadFocusedGridId } from '../../renderer/grid/pad-focus';
 import type { GridSnapshot } from '../../src/types/grid';
 
 const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -150,5 +151,174 @@ describe('grid store', () => {
     grid.setSnapshot({ grids: [] });
     expect(grid.grid).toBeNull();
     expect(grid.memberIds).toEqual([]);
+  });
+});
+
+describe('grid store: gamepad', () => {
+  beforeEach(() => { setActivePinia(createPinia()); setPadFocusedGridId(null); });
+
+  it('starts with no cursor, in cursor mode, and a window that does not own the pad', () => {
+    const grid = openGrid();
+    expect(grid.padCursor).toBeNull();
+    expect(grid.padMode).toBe('cursor');
+    expect(grid.padActive).toBe(false);
+  });
+
+  it('owns the pad only while this grid is the focused one', () => {
+    const grid = openGrid();
+    setPadFocusedGridId(1);
+    expect(grid.padActive).toBe(true);
+    setPadFocusedGridId(2);
+    expect(grid.padActive).toBe(false);
+    setPadFocusedGridId(null);
+    expect(grid.padActive).toBe(false);
+  });
+
+  it('the first press places the cursor on the first tile, later ones walk the 2x2 page', () => {
+    const grid = openGrid();
+    grid.padMove('right');
+    expect(grid.padCursor).toBe('a');
+    grid.padMove('right');
+    expect(grid.padCursor).toBe('b');
+    grid.padMove('down');
+    expect(grid.padCursor).toBe('d');
+    grid.padMove('down');
+    expect(grid.padCursor).toBe('d');
+  });
+
+  it('LB/RB page without wrapping and keep the cursor in its slot', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padMove('right');
+    grid.padMove('down');
+    expect(grid.padCursor).toBe('d');
+
+    grid.padPage(1);
+    expect(grid.view.page).toBe(1);
+    expect(grid.padCursor).toBe('h');
+
+    grid.padPage(1);
+    expect(grid.view.page).toBe(1);
+    grid.padPage(-1);
+    expect(grid.view.page).toBe(0);
+    expect(grid.padCursor).toBe('d');
+    grid.padPage(-1);
+    expect(grid.view.page).toBe(0);
+  });
+
+  it('paging with the pad before a cursor exists does not invent one', () => {
+    const grid = openGrid();
+    grid.padPage(1);
+    expect(grid.view.page).toBe(1);
+    expect(grid.padCursor).toBeNull();
+  });
+
+  it('does not page while a tile is maximised', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padMaximise();
+    grid.padPage(1);
+    expect(grid.view.page).toBe(0);
+  });
+
+  it('A on a tile gives it the keyboard like a click, and B hands the cursor back where it was', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padMove('right');
+    grid.padFocus();
+    expect(grid.ownerId).toBe('b');
+    expect(grid.padMode).toBe('focused');
+
+    grid.padUnfocus();
+    expect(grid.ownerId).toBeNull();
+    expect(grid.padMode).toBe('cursor');
+    expect(grid.padCursor).toBe('b');
+  });
+
+  it('A with no cursor does nothing, and A on a placeholder does not take the keyboard', () => {
+    const grid = openGrid();
+    grid.padFocus();
+    expect(grid.ownerId).toBeNull();
+
+    grid.setSnapshot(snapshot(ids, ['b']));
+    grid.padMove('down');
+    grid.padMove('right');
+    expect(grid.padCursor).toBe('b');
+    grid.padFocus();
+    expect(grid.ownerId).toBeNull();
+  });
+
+  it('a tile focused with the mouse is the pad target, and the cursor follows it', () => {
+    const grid = openGrid();
+    grid.focusTile('c');
+    expect(grid.padMode).toBe('focused');
+    expect(grid.padCursor).toBe('c');
+    grid.padUnfocus();
+    expect(grid.padCursor).toBe('c');
+  });
+
+  it('B with nothing focused does nothing', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padUnfocus();
+    expect(grid.padCursor).toBe('a');
+    expect(grid.ownerId).toBeNull();
+  });
+
+  it('Y maximises the cursor tile without taking the keyboard, and Y again restores', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padMove('right');
+    grid.padMaximise();
+    expect(grid.view.tileIds).toEqual(['b']);
+    expect(grid.ownerId).toBeNull();
+    expect(grid.padMode).toBe('cursor');
+    expect(grid.padCursor).toBe('b');
+
+    grid.padMaximise();
+    expect(grid.view.tileIds).toEqual(['a', 'b', 'c', 'd']);
+    expect(grid.padCursor).toBe('b');
+  });
+
+  it('X hides the cursor tile and moves the cursor to the tile that took its place', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padMove('right');
+    grid.padHide();
+    expect(grid.hidden.has('b')).toBe(true);
+    expect(grid.view.tileIds).toEqual(['a', 'c', 'd', 'e']);
+    expect(grid.padCursor).toBe('c');
+  });
+
+  it('X never hides the last shown tile, so the pad cannot empty the grid', () => {
+    const grid = useGridStore();
+    grid.setInfo({ id: 1, name: 'Grid 1', font: null });
+    grid.setArea(1904, 960);
+    grid.setSnapshot(snapshot(['a', 'b']));
+    grid.padMove('down');
+    grid.padHide();
+    expect(grid.view.tileIds).toEqual(['b']);
+    grid.padHide();
+    expect(grid.view.tileIds).toEqual(['b']);
+    expect(grid.padCursor).toBe('b');
+  });
+
+  it('X on a placeholder changes nothing', () => {
+    const grid = openGrid();
+    grid.setSnapshot(snapshot(ids, ['a']));
+    grid.padMove('down');
+    expect(grid.padCursor).toBe('a');
+    grid.padHide();
+    expect(grid.hidden.size).toBe(0);
+  });
+
+  it('the cursor is gone when its tile leaves the page, and the next press re-places it', () => {
+    const grid = openGrid();
+    grid.padMove('down');
+    grid.padMove('right');
+    grid.setPage(1);
+    expect(grid.padCursor).toBeNull();
+    grid.padMove('left');
+    expect(grid.padCursor).toBe('e');
   });
 });

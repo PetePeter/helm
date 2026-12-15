@@ -14,6 +14,10 @@ import {
   type GridViewState,
 } from '../grid/grid-model.js';
 import { DEFAULT_GRID_FONT } from '../grid/grid-layout.js';
+import {
+  cursorAfterHide, cursorAfterPage, moveCursor, ownsPad, type PadDirection, type PadMode,
+} from '../grid/grid-pad.js';
+import { padFocusedGridId } from '../grid/pad-focus.js';
 import { EMPTY_GRID_SNAPSHOT, type GridInfo, type GridSnapshot, type GridWindowInfo } from '../../src/types/grid.js';
 
 export interface ZoomToast {
@@ -42,6 +46,8 @@ export const useGridStore = defineStore('grid', () => {
   const font = ref(DEFAULT_GRID_FONT);
   const area = ref({ width: 0, height: 0 });
   const hudOpen = ref(false);
+  /** Where the pad's cursor was last put. Read it through `padCursor`, which drops a tile that left the page. */
+  const padCursorId = ref<string | null>(null);
   const zoomToast = ref<ZoomToast | null>(null);
 
   /** This window's own grid out of the whole snapshot; null once it was removed. */
@@ -64,6 +70,15 @@ export const useGridStore = defineStore('grid', () => {
     areaHeight: area.value.height,
   }));
   const view = computed(() => deriveGridView(viewState.value));
+
+  // ── Gamepad ───────────────────────────────────────────────────────────────
+
+  /** The cursor tile, when it is on the page now; null until the pad first moves it. */
+  const padCursor = computed(() => (padCursorId.value !== null && view.value.tileIds.includes(padCursorId.value) ? padCursorId.value : null));
+  /** Focused when a tile holds the keyboard (however it got it): the pad then drives that session. */
+  const padMode = computed<PadMode>(() => (ownerId.value === null ? 'cursor' : 'focused'));
+  /** This window is the one the pad drives (it has OS focus). Otherwise the cursor stays but greys out. */
+  const padActive = computed(() => info.value !== null && ownsPad(padFocusedGridId.value, info.value.id));
 
   function setInfo(next: GridWindowInfo): void {
     info.value = next;
@@ -140,6 +155,7 @@ export const useGridStore = defineStore('grid', () => {
   function focusTile(id: string): void {
     if (!memberIds.value.includes(id) || inMain.value.has(id) || hidden.value.has(id)) return;
     ownerId.value = id;
+    padCursorId.value = id;
     if (maximisedId.value === null) {
       const target = pageOfTile(viewState.value, id);
       if (target !== null) page.value = target;
@@ -150,10 +166,61 @@ export const useGridStore = defineStore('grid', () => {
     ownerId.value = null;
   }
 
-  function toggleMaximise(id: string): void {
+  /** Maximise or restore a tile. A click takes the keyboard with it; the pad (`focus: false`) does not. */
+  function toggleMaximise(id: string, options: { focus?: boolean } = {}): void {
     if (!memberIds.value.includes(id) || inMain.value.has(id) || hidden.value.has(id)) return;
     maximisedId.value = maximisedId.value === id ? null : id;
-    ownerId.value = id;
+    if (options.focus ?? true) {
+      ownerId.value = id;
+      padCursorId.value = id;
+    }
+  }
+
+  // ── Pad actions: what each button does once `grid-pad.ts` has resolved it ──
+
+  function padMove(direction: PadDirection): void {
+    padCursorId.value = moveCursor(view.value.tileIds, view.value.cols, padCursor.value, direction);
+  }
+
+  /** LB/RB. The cursor keeps its slot on the new page; nothing to page while one tile fills the window. */
+  function padPage(delta: 1 | -1): void {
+    if (maximisedId.value !== null) return;
+    const before = view.value.tileIds;
+    const cursor = padCursor.value;
+    setPageBy(delta);
+    padCursorId.value = cursorAfterPage(before, cursor, view.value.tileIds);
+  }
+
+  /** A: the cursor tile takes the keyboard, as a click does. A placeholder is the caller's to take back. */
+  function padFocus(): void {
+    const id = padCursor.value;
+    if (id !== null) focusTile(id);
+  }
+
+  /** B: give the keyboard up and leave the cursor on the tile that had it. */
+  function padUnfocus(): void {
+    const id = ownerId.value;
+    if (id === null) return;
+    ownerId.value = null;
+    padCursorId.value = id;
+  }
+
+  /** Y: maximise or restore the cursor tile, leaving the keyboard alone. */
+  function padMaximise(): void {
+    const id = padCursor.value;
+    if (id !== null) toggleMaximise(id, { focus: false });
+  }
+
+  /**
+   * X: hide the cursor tile. The last shown tile stays, so the pad can never
+   * empty the grid (the chips that bring tiles back are mouse and HUD only).
+   */
+  function padHide(): void {
+    const id = padCursor.value;
+    if (id === null || inMain.value.has(id) || view.value.visibleIds.length <= 1) return;
+    const next = cursorAfterHide(view.value.tileIds, id);
+    toggleChipById(id);
+    padCursorId.value = next;
   }
 
   /** Zoom by `delta` px (negative = out). Returns the new font, or null when already at a limit. */
@@ -195,9 +262,11 @@ export const useGridStore = defineStore('grid', () => {
   return {
     info, snapshot, hidden, page, maximisedId, ownerId, font, area, hudOpen, zoomToast,
     grid, memberIds, inMain, placedIds, view,
+    padCursor, padMode, padActive,
     setInfo, setSnapshot, setArea,
     toggleChipById, soloChipById, toggleChipAt, showAllChips, hideAllChips,
     setPageBy, setPage, focusTile, clearOwner, toggleMaximise,
+    padMove, padPage, padFocus, padUnfocus, padMaximise, padHide,
     zoom, resetZoom, setFont, dismissZoomToast,
     openHud, closeHud, toggleHud,
   };

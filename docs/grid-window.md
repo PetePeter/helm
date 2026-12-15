@@ -156,14 +156,88 @@ same confirmation dialog.
 | `renderer/grid/grid-layout.ts` | Cell estimate, tiles per page, pagination |
 | `renderer/grid/grid-hud-keys.ts` | Tile letters, HUD key resolution, Ctrl-tap tracker |
 | `renderer/grid/grid-keyboard.ts` | The capture-phase listeners (HUD, zoom chords) |
+| `renderer/grid/grid-pad.ts` | Pad rules: cursor movement, paging, button to action, `ownsPad`. Pure. |
+| `renderer/grid/grid-pad-handler.ts` | Gates a press by window focus and applies it to the store or the session's bindings |
+| `renderer/grid/pad-focus.ts` | The focused grid id main reports, and the main window's gate |
+| `src/electron/grid-pad-focus.ts` | `GridPadFocusTracker`: which grid window has OS focus. Pure. |
 | `renderer/grid/grid-model.ts` | Which tiles are on the page given hidden/page/zoom/maximised |
 | `renderer/grid/grid-terminal-host.ts` | One xterm per placed session, queued off-screen output |
 | `renderer/stores/grid.ts` | The window's reactive state |
-| `renderer/composables/useGridWindow.ts` | IPC and lifecycle wiring |
-| `renderer/components/grid/` | `GridWindow`, `GridChipBar`, `GridTile`, `GridFooter`, `GridHud` |
+| `renderer/composables/useGridWindow.ts` | IPC and lifecycle wiring, including the pad poll |
+| `renderer/components/grid/` | `GridWindow`, `GridChipBar`, `GridTile`, `GridFooter`, `GridHud`, `GridPadKey` |
 | `renderer/stores/session-selection.ts`, `components/sidebar/SessionSelectionBar.vue` | Multi-select in the session list |
 
-## Not in the grid window
+## Gamepad
 
-Gamepad navigation (pad cursor, LB/RB paging) is not wired: the Browser Gamepad
-API runs in the main renderer only. See the open questions in the change notes.
+The pad drives the grid when the grid is the focused OS window, and the main
+window otherwise. It is the one Browser Gamepad API input source of
+invariant 1, polled by each window's own renderer; nothing new reads hardware.
+
+### Which window acts
+
+Chromium deliberately exposes `navigator.getGamepads()` to every visible window,
+focused or not (a page only has to be visible; on some platform and controller
+combinations the OS API itself needs focus, which is why behaviour can differ
+per pad). Two windows therefore both see each press, so the renderers cannot
+decide alone. Main is the single source of who has focus:
+
+```mermaid
+flowchart LR
+    BW["Grid BrowserWindow<br/>focus / blur / closed"] --> T["GridPadFocusTracker<br/>(main process)"]
+    T -->|"grid:pad-owner gridId or null"| M["Main renderer<br/>acts when null"]
+    T -->|"grid:pad-owner"| G["Grid renderer N<br/>acts when id == N"]
+```
+
+| Focused window | Main window | Grid N |
+|----------------|-------------|--------|
+| a grid window, N | ignores the pad | acts |
+| the main window, or another application | acts (unchanged) | ignores the pad |
+
+`ownsPad(focusedGridId, windowGridId)` in `renderer/grid/grid-pad.ts` is the whole
+rule, so exactly one window says yes. Only presses are gated: a release is
+always processed, so a held binding ends even if focus moved while it was down.
+Every window keeps polling regardless, so its edge state stays right and gaining
+focus never produces a phantom press. A blur that arrives after the next grid's
+focus is ignored (`GridPadFocusTracker.onBlur`), and a window that loads late
+asks `grid:getPadOwner`.
+
+The 250 ms debounce and the D-pad / stick repeat are the same poller class, and
+each window loads the same repeat settings into its own copy.
+
+### Two modes
+
+A tile "holds the keyboard" (the *typing* owner) or none does. That decides what
+the pad means.
+
+| Mode | When | Buttons |
+|------|------|---------|
+| **cursor** | no tile has the keyboard | D-pad / left stick move the cursor between the tiles on the page (no wrap, stops at the edges, lands on the last tile of a short final row). **A** gives the cursor tile the keyboard, exactly as a click does (on a placeholder it takes the session back, like clicking it). **LB / RB** previous / next page, no wrap; the cursor keeps its slot. **Y** maximise / restore the cursor tile without taking the keyboard. **X** hide the cursor tile (never the last shown one, so the pad cannot empty the grid; chips and the HUD bring tiles back). Everything else does nothing. |
+| **focused** | a tile has the keyboard (A, a click or the HUD) | **B** gives the keyboard up and puts the cursor back on that tile. Every other button, D-pad, sticks, triggers and LB/RB included, goes through that session's CLI-type bindings. |
+
+The grid never creates a session: LB / RB are paging keys here, and the
+triggers (spawn in main) and Back / Sandwich do nothing. While the HUD is up the
+cursor controls keep working and **A** closes it as a letter does, but a focused
+tile's bindings are held back so nothing reaches a terminal. While a dialog
+(close confirmation, context menu) is open the pad is ignored.
+
+### A focused tile's bindings
+
+`processBindingForSession(sessionId, button, scroll)` in `renderer/bindings.ts`
+is the main window's resolver and action switch aimed at a given session instead
+of the main terminal manager's active one (`BindingTarget`). Keyboard sequences,
+terminal-targeted `voice` keys and `scroll` therefore work on the tile; `scroll`
+moves that tile's own xterm. `voice-talk`, `voice-call` and `context-menu` are
+main-window UI (microphone, call, menu overlay) and are skipped with a warning
+in a grid. A grid window loads the CLI-type list and the binding cache itself,
+and re-reads the cache each time the pad comes to it, because bindings are edited
+in the main window.
+
+### Indicators
+
+Per the approved mock: the cursor tile has a soft ring (accent at 40%, no glow)
+and a grey `pad` badge, the keyboard owner keeps the solid ring and the accent
+`typing` badge (the owner never also shows the pad badge). The footer names the
+pad's target next to the keyboard owner (`Pad cursor → name`, or `Pad → name`
+for a focused tile) and the HUD repeats the button map. When the grid is not the
+window the pad drives, the cursor greys out and is remembered.
+

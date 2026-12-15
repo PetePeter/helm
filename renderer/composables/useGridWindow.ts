@@ -18,7 +18,10 @@ import { TerminalView } from '../terminal/terminal-view.js';
 import { fitAndSyncPty } from '../terminal/fit-and-sync-pty.js';
 import { configClient, eventsClient, gridClient, sessionsClient, terminalClient } from '../ipc/clients.js';
 import { loadStoredSessions } from '../session-store.js';
-import { initConfigCache } from '../bindings.js';
+import { state } from '../state.js';
+import { initConfigCache, processBindingForSession, processConfigRelease } from '../bindings.js';
+import { createGridPadHandler } from '../grid/grid-pad-handler.js';
+import { setPadFocusedGridId } from '../grid/pad-focus.js';
 import { cliTypeWantsMouseTracking } from '../utils.js';
 import { installKeyRouter, registerKeyHandler } from '../keyboard/router.js';
 import { createSessionCloseKeyHandler } from '../keyboard/handlers/workspace-keys.js';
@@ -26,6 +29,8 @@ import { isKeyboardModalOpen } from '../keyboard/install.js';
 import { PANE_TERMINAL } from '../dock-types.js';
 import { confirmCloseSessionById } from '../screens/sessions.js';
 import { useTerminalKeys } from './useTerminalKeys.js';
+import { setupGamepad, teardownGamepad } from './useGamepadBootstrap.js';
+import { loadRepeatConfig } from './useGamepadRepeatConfig.js';
 import { useModalKeyboardBridge } from './useModalKeyboardBridge.js';
 
 const ZOOM_TOAST_MS = 1600;
@@ -188,6 +193,32 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
     }
   }
 
+  // ── Gamepad ─────────────────────────────────────────────────────────────
+
+  // The pad is the same Browser Gamepad API poll the main window runs; this window
+  // polls it too and acts only while main reports this grid as the focused window.
+  const pad = createGridPadHandler({
+    grid,
+    takeBack: (id) => { void takeBack(id); },
+    runBinding: processBindingForSession,
+    scroll: (id, direction, lines) => host.scroll(id, direction, lines),
+    releaseBinding: processConfigRelease,
+    modalOpen: () => isKeyboardModalOpen(),
+  });
+
+  const sessionsById = computed(() => new Map(appStore.state.sessions.map(session => [session.id, session])));
+
+  /** Where the pad points: the focused tile (its bindings), else the cursor. Nothing until the pad has been used. */
+  const padTarget = computed(() => {
+    const focused = grid.ownerId ? sessionsById.value.get(grid.ownerId) : undefined;
+    if (focused) return { prefix: 'Pad', name: focused.name };
+    const cursor = grid.padCursor ? sessionsById.value.get(grid.padCursor) : undefined;
+    return cursor ? { prefix: 'Pad cursor', name: cursor.name } : null;
+  });
+
+  // Bindings are edited in the main window, so re-read them whenever the pad comes to this one.
+  watch(() => grid.padActive, (active) => { if (active) void initConfigCache(); });
+
   /** Letter shown on a tile while the HUD is up (null past row 3 or column 10). */
   const layoutMap = ref<ReadonlyMap<string, string> | undefined>(undefined);
   function tileLetter(index: number): string | null {
@@ -222,6 +253,9 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
   onMounted(async () => {
     const info = await gridClient.gridGetWindowInfo();
     if (info) grid.setInfo(info);
+    // The cache is keyed by CLI type, and a grid window has not loaded the list the main window did.
+    try { state.cliTypes = (await configClient.configGetCliTypes()) ?? []; }
+    catch (error) { console.error('[Grid] Failed to load CLI types:', error); }
     await initConfigCache();
     try {
       appStore.setSessions(await loadStoredSessions());
@@ -233,6 +267,7 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
       eventsClient.onPtyData((sessionId: string, data: string) => host.write(sessionId, data)),
       eventsClient.onPtyExit((sessionId: string) => host.write(sessionId, '\r\n\x1b[33m[Process exited]\x1b[0m\r\n')),
       gridClient.onGridChanged((snapshot: GridSnapshot) => grid.setSnapshot(snapshot)),
+      gridClient.onGridPadOwner?.((gridId: number | null) => setPadFocusedGridId(gridId)) ?? (() => {}),
       gridClient.onGridFocusTile((sessionId: string) => {
         if (grid.hidden.has(sessionId)) grid.toggleChipById(sessionId);
         focusTile(sessionId);
@@ -240,6 +275,10 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
       eventsClient.onSessionUpdated?.((updated: any) => { if (updated?.id) appStore.upsertSession(updated); }) ?? (() => {}),
     );
     grid.setSnapshot(await gridClient.gridGetSnapshot());
+    // This window may have taken focus before it could listen; ask rather than wait for the next change.
+    setPadFocusedGridId((await gridClient.gridGetPadOwner?.()) ?? null);
+    await loadRepeatConfig();
+    setupGamepad(pad.handleButton, pad.handleRelease);
 
     const area = areaRef.value;
     if (area && typeof ResizeObserver !== 'undefined') {
@@ -288,6 +327,8 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
   }
 
   onBeforeUnmount(() => {
+    teardownGamepad();
+    setPadFocusedGridId(null);
     for (const unsub of unsubs.splice(0)) unsub();
     for (const cleanup of routerCleanups.splice(0)) cleanup();
     uninstallKeyboard?.();
@@ -303,7 +344,8 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
     grid,
     host,
     dimensions,
-    sessionsById: computed(() => new Map(appStore.state.sessions.map(session => [session.id, session]))),
+    sessionsById,
+    padTarget,
     registerBody,
     scheduleTileFit: (sessionId: string) => host.scheduleFit(sessionId),
     sendBack, takeBack, removeTile, focusTile, closeSession,

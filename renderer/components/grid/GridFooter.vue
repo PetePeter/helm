@@ -2,7 +2,8 @@
 /**
  * GridFooter — who has the keyboard, the pager, and how the page was computed.
  *
- * Left: the keyboard owner (or that nobody has it yet) and the "Tap Ctrl" hint,
+ * Left: the keyboard owner (or that nobody has it yet), the gamepad's target when
+ * the pad has been used, and the "Tap Ctrl" hint,
  * which becomes the accent HUD pill while the HUD is up. Centre: the pager, only
  * when the shown tiles exceed one page. Right: tiles per page, or a warning when
  * the window is smaller than one minimum tile.
@@ -11,6 +12,7 @@ import { computed } from 'vue';
 import { getCliDisplayName } from '../../utils.js';
 import { DEFAULT_GRID_FONT } from '../../grid/grid-layout.js';
 import { GRID_ICONS } from './grid-icons.js';
+import GridPadKey from './GridPadKey.vue';
 import { useGridContext } from './grid-context.js';
 
 const ctx = useGridContext();
@@ -36,6 +38,10 @@ const narrower = computed(() => grid.area.width < view.value.layout.tileMinWidth
       <span v-else class="grid-owner grid-owner--off">
         <svg class="grid-ic" viewBox="0 0 14 12"><rect x="1" y="2.5" width="12" height="7" rx="1.2" /><path d="M3.5 5h.01M6 5h.01M8.5 5h.01M10.5 5h.01M4 7.4h6" /></svg>
         No tile has keyboard input
+      </span>
+      <span v-if="ctx.padTarget.value" class="grid-owner grid-owner--off" :class="{ 'grid-owner--idle': !grid.padActive }" title="Gamepad">
+        <svg class="grid-ic" viewBox="0 0 14 12"><path :d="GRID_ICONS.pad" /></svg>
+        {{ ctx.padTarget.value.prefix }} → <b>{{ ctx.padTarget.value.name }}</b>
       </span>
       <template v-if="grid.hudOpen">
         <span class="grid-hudpill">HUD</span>
@@ -65,7 +71,7 @@ const narrower = computed(() => grid.area.width < view.value.layout.tileMinWidth
         <button type="button" class="grid-pager__btn" :disabled="view.page === view.pages - 1" title="Next page" @click="grid.setPageBy(1)">
           <svg class="grid-ic" viewBox="0 0 12 12"><path :d="GRID_ICONS.right" /></svg>
         </button>
-        <span class="grid-hint">HUD <kbd>←</kbd><kbd>→</kbd></span>
+        <span class="grid-hint">HUD <kbd>←</kbd><kbd>→</kbd> <GridPadKey label="LB" /><GridPadKey label="RB" /></span>
       </template>
       <span v-else class="grid-hint">1 page</span>
     </div>
@@ -96,6 +102,7 @@ const narrower = computed(() => grid.area.width < view.value.layout.tileMinWidth
 }
 .grid-owner b { color: var(--text-primary); font-weight: 600; }
 .grid-owner--off { border-color: var(--border); background: var(--bg-tertiary); color: var(--text-secondary); }
+.grid-owner--idle { opacity: 0.55; }
 .grid-owner__cli {
   font-size: 10px; padding: 0 6px; border-radius: 9px; line-height: 14px; flex: none;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent);

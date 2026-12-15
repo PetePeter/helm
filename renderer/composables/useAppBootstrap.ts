@@ -11,8 +11,9 @@ import { state, type Session } from '../state.js';
 import { sessionsState } from '../screens/sessions-state.js';
 import { setSessionCwdResolver } from '../stores/sessions-screen.js';
 import { initConfigCache } from '../bindings.js';
-import { browserGamepad } from '../gamepad.js';
 import { setupGamepad, teardownGamepad } from './useGamepadBootstrap.js';
+import { loadRepeatConfig } from './useGamepadRepeatConfig.js';
+import { gatePadForMain, setPadFocusedGridId } from '../grid/pad-focus.js';
 import { startTimerRefresh, stopTimerRefresh } from './useTimerRefresh.js';
 import { useFlashAttention } from './useFlashAttention.js';
 import { checkForAppUpdate } from './useUpdateCheck.js';
@@ -572,6 +573,10 @@ function setupIpcListeners(): void {
   gridClient.onGridChanged?.(applyGridSnapshot);
   void gridClient.gridGetSnapshot?.().then(applyGridSnapshot).catch(() => undefined);
 
+  // The pad reaches every visible window; while a grid window has OS focus it is the grid's, not ours.
+  gridClient.onGridPadOwner?.(setPadFocusedGridId);
+  void gridClient.gridGetPadOwner?.().then(gridId => setPadFocusedGridId(gridId ?? null)).catch(() => undefined);
+
   // A session leaves through its PTY exiting, or through main removing it
   // first (an MCP close), in which case no pty:exit reaches us. Both are idempotent.
   const dropSession = (sessionId: string): void => {
@@ -671,28 +676,6 @@ function setupIpcListeners(): void {
     eventsClient.onPatternScheduleCancelled(({ sessionId }) => {
       state.pendingSchedules.delete(sessionId);
     });
-  }
-}
-
-async function loadRepeatConfig(): Promise<void> {
-  try {
-    if (!configClient.configGetDpadConfig || !configClient.configGetStickConfig) return;
-    const dpadConfig = await configClient.configGetDpadConfig();
-    const leftStick = await configClient.configGetStickConfig('left');
-    const rightStick = await configClient.configGetStickConfig('right');
-
-    browserGamepad.setRepeatConfig({
-      dpad: {
-        initialDelay: dpadConfig?.initialDelay ?? 400,
-        repeatRate: dpadConfig?.repeatRate ?? 120,
-      },
-      sticks: {
-        left: { deadzone: leftStick?.deadzone ?? 0.25, repeatRate: leftStick?.repeatRate ?? 100 },
-        right: { deadzone: rightStick?.deadzone ?? 0.25, repeatRate: rightStick?.repeatRate ?? 150 },
-      },
-    });
-  } catch (error) {
-    console.error('[Bootstrap] Failed to load repeat config:', error);
   }
 }
 
@@ -808,7 +791,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<void> {
   setupIpcListeners();
 
   // Gamepad
-  setupGamepad(handleButton, handleRelease);
+  setupGamepad(gatePadForMain(handleButton), handleRelease);
 
   // Auto-resume
   await autoResumeSessions(tm);

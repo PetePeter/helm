@@ -17,7 +17,7 @@
 | [settings.md](settings.md) | Full-screen settings — page registry, grouped nav, gamepad pane model, autosave, tinted-fill selection |
 | [onboarding.md](onboarding.md) | First-run flow, Configure hub, completion persistence, and extension points |
 | [docking.md](docking.md) | Dock workspace — pane registry, tabs/splits/edge docks, rails, close & restore, chips-in-pane |
-| [grid-window.md](grid-window.md) | Multi-session grid window — select rows, Open grid, one place per session, tiles per page, tap-Ctrl HUD, zoom, per-monitor bounds |
+| [grid-window.md](grid-window.md) | Multi-session grid window — select rows, Open grid, one place per session, tiles per page, tap-Ctrl HUD, zoom, per-monitor bounds, gamepad (pad cursor, A/B focus, LB/RB paging, which window gets the pad) |
 | [android/README.md](../android/README.md) | Android companion app — Gradle build, permanent applicationId/keystore rules, derived versionCode, Node↔JVM toolchain boundary |
 
 **Input & terminals**

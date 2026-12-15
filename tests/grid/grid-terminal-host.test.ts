@@ -13,6 +13,7 @@ class FakeView implements GridTerminalViewLike {
   disposed = false;
   interactive = false;
   focused = 0;
+  scrolled: Array<[string, number]> = [];
   fontSize = 14;
   constructor(readonly options: GridViewOptions) {}
   write(data: string): void { this.written.push(data); }
@@ -26,6 +27,7 @@ class FakeView implements GridTerminalViewLike {
   reveal(): void {}
   getSelection(): string { return ''; }
   hasSelection(): boolean { return false; }
+  scroll(direction: 'up' | 'down', lines: number): void { this.scrolled.push([direction, lines]); }
 }
 
 function setup(attachReply: (id: string) => Promise<any> = async () => ({ success: true, replay: '' })) {
@@ -125,6 +127,20 @@ describe('GridTerminalHost output routing', () => {
     await t.host.adopt('a');
     t.host.mount('a', document.createElement('div'));
     expect(t.fitAndSync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GridTerminalHost scrolling', () => {
+  it('scrolls one session\'s xterm and no other, and ignores a session it does not hold', async () => {
+    const t = setup();
+    await t.host.adopt('a');
+    await t.host.adopt('b');
+
+    t.host.scroll('b', 'up', 5);
+    t.host.scroll('ghost', 'down', 1);
+
+    expect(t.views.get('b')!.scrolled).toEqual([['up', 5]]);
+    expect(t.views.get('a')!.scrolled).toEqual([]);
   });
 });
 

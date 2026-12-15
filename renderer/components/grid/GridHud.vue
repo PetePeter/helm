@@ -6,12 +6,14 @@
  * are deliberately few: letters focus a tile (drawn in the grid's own keyboard
  * shape), 1-9 toggle chips, the arrows page, + and - zoom, Esc or Ctrl closes.
  * There are no action keys here (no Enter, Delete, Backspace, Home or End): those
- * belong to the terminals.
+ * belong to the terminals. Each column ends with the gamepad's version of the
+ * same thing; the pad keeps working while the HUD is up.
  */
 import { computed } from 'vue';
 import { getCliDisplayName } from '../../utils.js';
 import { computeLayout, DEFAULT_GRID_FONT, MAX_GRID_FONT, MIN_GRID_FONT } from '../../grid/grid-layout.js';
 import { hudKeyMap } from '../../grid/grid-hud-keys.js';
+import GridPadKey from './GridPadKey.vue';
 import { useGridContext } from './grid-context.js';
 
 const ctx = useGridContext();
@@ -47,6 +49,9 @@ const was = computed(() => {
         <span class="grid-owner__cli">{{ getCliDisplayName(owner.cliType) }}</span>
       </span>
       <span v-else class="grid-owner grid-owner--off">Keyboard → nobody yet</span>
+      <span v-if="ctx.padTarget.value" class="grid-owner grid-owner--off" :class="{ 'grid-owner--idle': !grid.padActive }">
+        {{ ctx.padTarget.value.prefix }} → <b>{{ ctx.padTarget.value.name }}</b>
+      </span>
     </div>
 
     <div class="grid-hud__cols">
@@ -58,12 +63,15 @@ const was = computed(() => {
           </div>
         </div>
         <div class="grid-hud__what">press the letter on the tile; the HUD closes and that tile has the keyboard</div>
+        <div class="grid-hud__pad"><GridPadKey label="D-pad" /> cursor <GridPadKey label="A" /> take input <GridPadKey label="B" /> back</div>
       </div>
 
       <div>
         <h5>Chips and pages</h5>
         <div class="grid-hud__row"><div class="grid-hud__keys"><kbd>1</kbd> … <kbd>9</kbd></div><div class="grid-hud__what">toggle chip 1 – 9 (numbers on the chips)</div></div>
         <div class="grid-hud__row"><div class="grid-hud__keys"><kbd>←</kbd> <kbd>→</kbd></div><div class="grid-hud__what">previous / next page</div></div>
+        <div class="grid-hud__pad"><GridPadKey label="LB" /> previous <GridPadKey label="RB" /> next</div>
+        <div class="grid-hud__pad"><GridPadKey label="Y" /> maximise <GridPadKey label="X" /> hide</div>
       </div>
 
       <div>
@@ -105,6 +113,10 @@ const was = computed(() => {
 .grid-hud__row { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .grid-hud__keys { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
 .grid-hud__what { color: var(--text-secondary); font-size: 12px; }
+.grid-hud__pad {
+  display: flex; gap: 5px; align-items: center; flex-wrap: wrap; color: var(--text-secondary); font-size: 12px;
+  margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--border);
+}
 .grid-hud__zline { font-size: 12px; margin-bottom: 2px; }
 .grid-hud__zline b { color: var(--accent); }
 .grid-hud__was { color: var(--text-secondary); }
@@ -120,6 +132,7 @@ const was = computed(() => {
 }
 .grid-owner b { color: var(--text-primary); font-weight: 600; }
 .grid-owner--off { border-color: var(--border); background: var(--bg-tertiary); color: var(--text-secondary); }
+.grid-owner--idle { opacity: 0.55; }
 .grid-owner__cli {
   font-size: 10px; padding: 0 6px; border-radius: 9px; line-height: 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent);
