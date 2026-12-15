@@ -282,7 +282,7 @@ describe('SessionCard', () => {
 
     const other = mount(SessionCard, { props: makeCardProps(plan) });
     expect(other.find('.session-working-plan').exists()).toBe(false);
-    expect(other.get('.session-card').attributes('title')).toContain('Auth refactor\nIn progress');
+    expect(other.get('.session-card__info').attributes('title')).toContain('Auth refactor\nIn progress');
   });
 
   it('closes state dropdown when shared screen state is cleared', async () => {
@@ -316,7 +316,7 @@ describe('SessionCard', () => {
   it('shows snapped-out state on the row root', () => {
     const w = mount(SessionCard, { props: makeCardProps({ isSnappedOut: true }) });
     expect(w.find('.session-card').classes()).toContain('snapped-out');
-    expect(w.get('.session-card').attributes('title')).toContain('Snapped out');
+    expect(w.get('.session-card__info').attributes('title')).toContain('Snapped out');
   });
 
   it('shows notifications as a 🔔N chip; the carousel opens on the chip, not inline', async () => {

@@ -1,9 +1,7 @@
 import { onScopeDispose, ref, shallowReactive } from 'vue';
 import { getTerminalManager, onTerminalManagerChanged } from '../runtime/terminal-provider.js';
 import type { PtyOutputBuffer } from '../terminal/pty-output-buffer.js';
-
-/** Lines shown in a Session List row preview. */
-export const SESSION_PREVIEW_LINES = 5;
+import { DEFAULT_SESSION_PREVIEW_LINES } from '../session-preview-lines.js';
 
 /** PTY chunks arrive in bursts; previews refresh at most this often. */
 const PREVIEW_THROTTLE_MS = 250;
@@ -18,8 +16,11 @@ const PREVIEW_SCAN_LINES = 40;
  * Passive PTY tails for Session List rows. Reads the renderer's existing
  * output buffer (already ANSI-stripped). It never copies PTY data into a
  * store, takes focus, or writes a terminal.
+ *
+ * The line count is asked per read, not fixed at setup: it is a user setting
+ * that changes while rows are mounted, and the same buffer serves every count.
  */
-export function useSessionPreviews(lineCount = SESSION_PREVIEW_LINES): { linesFor: (sessionId: string) => string[] } {
+export function useSessionPreviews(): { linesFor: (sessionId: string, lineCount?: number) => string[] } {
   /** Bumped when the buffer itself is replaced: every row re-reads. */
   const bufferVersion = ref(0);
   /** Per-session versions, so one busy session re-renders only its own row. */
@@ -62,11 +63,12 @@ export function useSessionPreviews(lineCount = SESSION_PREVIEW_LINES): { linesFo
     if (throttleTimer !== null) clearTimeout(throttleTimer);
   });
 
-  function linesFor(sessionId: string): string[] {
+  function linesFor(sessionId: string, lineCount: number = DEFAULT_SESSION_PREVIEW_LINES): string[] {
     // Reading the versions makes buffer updates a render dependency.
     void bufferVersion.value;
     void sessionVersions.get(sessionId);
-    if (!outputBuffer) return [];
+    // slice(-0) would return everything, so "no lines" is answered before slicing.
+    if (!outputBuffer || lineCount <= 0) return [];
     return outputBuffer.getLastLines(sessionId, PREVIEW_SCAN_LINES)
       .filter(line => line.trim() !== '')
       .slice(-lineCount);

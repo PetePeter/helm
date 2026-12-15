@@ -54,3 +54,58 @@ graph TB
   under the list, not a toolbar button. `N` counts every hidden local session,
   the active one included, because excluding it made "my only hidden session is
   active" read as nothing hidden and the link vanished with no way back.
+
+## Responsive preview column
+
+A row is two cells: the **info cell** (everything above) and a **preview cell**
+(the PTY tail, see [session-list-previews.md](session-list-previews.md)).
+
+```mermaid
+graph LR
+  subgraph "Wide list (>= 420px): the row is the full list width"
+    I["info cell<br/>margin-left = depth x 12px"] --- P["preview cell<br/>46% of the row, same left edge on every row"]
+  end
+  subgraph "Compact list (< 420px)"
+    I2["info cell only"]
+  end
+```
+
+- **The list's own width decides, not the window's.** `.sessions-list` is a named
+  CSS container (`session-list`), and the preview cell appears under
+  `@container session-list (min-width: 420px)`. The same list lives in a dock
+  pane, a pop-out and a phone-width peer view, and each resizes independently of
+  the window, so a window breakpoint would be wrong in all of them. Below the
+  breakpoint rows are compact, with no preview cell at all.
+- **Previews are aligned on purpose.** Every row's preview cell has the same left
+  edge and the same width, whatever the row's nesting. The cell is a *sibling* of
+  the info cell, sized as a share of the **row** (`--session-preview-width`,
+  46%), and the row is the same width everywhere; indentation is a margin on the
+  info cell alone, so it can only shrink the info side. A column of
+  previews that wanders with the indent cannot be scanned.
+- **Height.** The cell is at least N lines tall (the *Preview lines* setting,
+  default 3) and stretches to the info cell when that is taller. Off (0) renders
+  no cell, so the list stays compact at any width.
+- **A squeezed info cell sheds, it does not shrink the name.** The info cell is
+  itself a container (`session-row`): below 290px the `^N` shortcut hint hides,
+  below 250px the time slot hides too (its times stay in the row tooltip).
+- **Rows with nothing to tail keep their cell.** A row with no terminal (a
+  peer's unattached session; later a factory manager) passes `previewPlaceholder`
+  and gets a quiet dashed cell with that text, so the column stays unbroken.
+
+## Nested rows (`depth`)
+
+`SessionCard` takes `depth` (default 0). It sets `--row-depth` on the row, and
+the info cell indents by `depth x --session-row-indent` (12px). `SessionList`
+forwards `session.depth` from its group data, so a tree renders by listing rows
+in order with their depth, with no change to the preview geometry:
+
+```vue
+<SessionCard :depth="2" :preview-source="source" ... />
+<SessionCard :depth="3" preview-placeholder="select to preview" ... />
+```
+
+`preview-source` reads a row's tail; `preview-placeholder` holds the column for a
+row with none. Gamepad and keyboard navigation are unaffected: the row root is
+still the single element carrying `data-session-id` and `data-nav-index`, which
+focus scrolling and message flights look up.
+

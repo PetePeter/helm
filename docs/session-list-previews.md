@@ -1,6 +1,7 @@
 # Session List previews and message flights
 
-Each Session List row shows a live tail of its session's terminal, and the list
+Each Session List row shows a live tail of its session's terminal (when the list
+is wide enough, see [session-list-rows.md](session-list-rows.md)), and the list
 animates messages sent from one session to another. The preview tail is passive:
 it does not change the active terminal or receive input.
 
@@ -24,16 +25,24 @@ graph LR
 - **Source:** the renderer's existing `PtyOutputBuffer`, which is already
   ANSI-stripped. The preview never copies PTY data into a store, takes focus,
   or writes a terminal. Clicking the row selects the session as before.
-- **Lines:** the last 5 *non-blank* lines. TUIs pad their output with empty
-  rows, so the raw last 5 lines are often blank.
+- **Lines:** the last N *non-blank* lines, N from the setting below. TUIs pad
+  their output with empty rows, so the raw last N lines are often blank. N is
+  asked per read (`linesFor(sessionId, n)`) rather than fixed when the composable
+  is created, because the user changes it while rows are mounted.
 - **Throttle:** buffer updates bump one version counter at most every 250 ms, so
   a burst of `pty:data` re-renders once rather than per chunk.
 - **Late manager:** dock panes mount before `useAppBootstrap` builds the
   `TerminalManager`, so the composable subscribes to `onTerminalManagerChanged`
   instead of reading the buffer once at setup.
-- **Setting:** Settings → Tools → *Output preview*: `on` (default),
-  `selected-only` (one preview, for gamepad density) or `off` (compact rows).
-  Persisted as `sessionPreviewMode` with the session-group prefs.
+- **Setting:** Settings → Sessions → Session list → *Preview lines*: Off, 1, 2, 3 (default),
+  5 or 8. Persisted as `sessionPreviewLines` with the session-group prefs. Off
+  keeps rows compact at every width. Every row previews, not only the selected
+  one: the old "selected only" mode existed to save height, and a column beside
+  the row costs none.
+- **Migration:** settings files written before the line count carry
+  `sessionPreviewMode`. `off` becomes Off; `on` and `selected-only` become 3
+  (`resolveSessionPreviewLines`). A stored line count always wins, and the old
+  key is not written back, so the first save completes the migration.
 
 ## Scheduled-task indicator
 

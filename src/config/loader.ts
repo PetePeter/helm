@@ -536,7 +536,9 @@ export interface SessionGroupPrefs {
   collapsed: string[];
   /** Bookmarked directory paths — persist as empty groups even with no sessions. */
   bookmarked?: string[];
-  /** Session List PTY preview density. Absent = 'on'. */
+  /** Lines of PTY tail each Session List row previews when wide (0 = Off). Absent = the renderer's default. */
+  sessionPreviewLines?: number;
+  /** Legacy density setting; the renderer migrates it to sessionPreviewLines and stops writing it. */
   sessionPreviewMode?: 'on' | 'off' | 'selected-only';
 }
 

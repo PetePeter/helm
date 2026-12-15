@@ -108,7 +108,7 @@ function userPromptElapsedText(sessionId: string): string {
       :session-elapsed-text="sessionElapsedText"
       :user-prompt-elapsed-text="userPromptElapsedText"
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
-      :preview-mode="sessionsState.groupPrefs.sessionPreviewMode"
+      :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
       @new-group="pane.groups.newGroup"
       @new-group-with-session="pane.groups.newGroupWithSession"
       @group-rename="pane.groups.rename"

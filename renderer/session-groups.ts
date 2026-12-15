@@ -7,6 +7,7 @@ import type { Session } from './state.js';
 import { RUNTIME_GROUP_COLORS, type RuntimeGroup } from '../src/types/runtime-group.js';
 import { hasCaseInsensitivePaths } from './utils/platform.js';
 import { withoutOperator } from './operator-summary.js';
+import type { LegacySessionPreviewMode, SessionPreviewLines } from './session-preview-lines.js';
 
 // ============================================================================
 // Types
@@ -46,9 +47,6 @@ export interface NavItem {
   groupIndex: number;
 }
 
-export type SessionPreviewMode = 'on' | 'off' | 'selected-only';
-export const SESSION_PREVIEW_MODES: readonly SessionPreviewMode[] = ['on', 'selected-only', 'off'];
-
 /** Keep the active row reachable even when its stored session is hidden. */
 export function filterVisibleSessions(
   sessions: Session[],
@@ -67,8 +65,10 @@ export interface SessionGroupPrefs {
   collapsed: string[];
   /** Bookmarked directory paths — persist as empty groups even with no sessions. */
   bookmarked?: string[];
-  /** Session List PTY preview density. Absent = 'on'. */
-  sessionPreviewMode?: SessionPreviewMode;
+  /** Lines of PTY tail each row previews when the list is wide; 0 = Off. Absent = the default. */
+  sessionPreviewLines?: SessionPreviewLines;
+  /** Pre-line-count setting, read only to migrate old settings files; never written. */
+  sessionPreviewMode?: LegacySessionPreviewMode;
 }
 
 // ============================================================================

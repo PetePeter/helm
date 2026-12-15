@@ -53,6 +53,7 @@ import { refreshProjects, type RendererProjectRecord } from '../projects-sync.js
 import { normalizeCmdInput } from '../utils/shell-command.js';
 import { hasCaseInsensitivePaths } from '../utils/platform.js';
 import { createKeyedBatcher } from '../utils/keyed-batcher.js';
+import { resolveSessionPreviewLines } from '../session-preview-lines.js';
 
 /** Window over which session:updated row replacements are coalesced. */
 const SESSION_UPDATE_BATCH_MS = 50;
@@ -313,7 +314,7 @@ async function initGroupPrefs(): Promise<void> {
         order: prefs.order ?? [],
         collapsed: prefs.collapsed ?? [],
         bookmarked: prefs.bookmarked ?? [],
-        sessionPreviewMode: prefs.sessionPreviewMode ?? 'on',
+        sessionPreviewLines: resolveSessionPreviewLines(prefs),
       };
     }
   } catch (e) {

@@ -105,6 +105,7 @@ function sessionClick(sessionId: string): void {
       :resolve-group-display-name="resolveGroupDisplayName"
       :session-elapsed-text="() => ''"
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
+      :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
       source="peer"
       :list-id="`sessionsList-${peerId}`"
       :peer-offline="!online"

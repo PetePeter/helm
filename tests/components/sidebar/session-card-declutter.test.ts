@@ -55,7 +55,7 @@ describe('SessionCard chip budget', () => {
     expect(folded).toContain('3 new Chat messages');
     expect(folded).toContain('1 subagent working');
     expect(folded).toContain('2 artifacts');
-    expect(w.get('.session-card').attributes('title')).toContain('2 artifacts');
+    expect(w.get('.session-card__info').attributes('title')).toContain('2 artifacts');
   });
 
   it('puts the folded chips on the selected row, still clickable', async () => {

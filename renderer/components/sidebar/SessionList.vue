@@ -12,7 +12,8 @@ import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-ind
 import SessionGroup from './SessionGroup.vue';
 import SessionCard from './SessionCard.vue';
 import EmptyState from '../common/EmptyState.vue';
-import { isNavItemFocused, type SessionPreviewMode } from '../../session-groups.js';
+import { isNavItemFocused } from '../../session-groups.js';
+import { DEFAULT_SESSION_PREVIEW_LINES } from '../../session-preview-lines.js';
 import { hiddenFooterLabel } from '../../hidden-sessions.js';
 import { pickGroupFlashEntry } from '../../composables/useFlashAttention.js';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
@@ -63,6 +64,8 @@ interface SessionListGroupSession {
   remote?: { peerId: string; sessionId: string };
   activityLevel?: string;
   state?: string;
+  /** Nesting level: indents the row's info cell by depth × 12px; its preview cell never moves. Default 0. */
+  depth?: number;
 }
 
 type SessionListFocusColumn = 0 | 1 | 2 | 3 | 4 | 5;
@@ -104,8 +107,8 @@ const props = defineProps<{
   sessionElapsedText: (sessionId: string) => string;
   userPromptElapsedText?: (sessionId: string) => string;
   sessionShortcutMap: Map<string, number>;
-  /** PTY preview density. Absent = 'on'. */
-  previewMode?: SessionPreviewMode;
+  /** PTY tail lines per row when the list is wide; 0 = Off (always compact). Absent = the default. */
+  previewLines?: number;
   source?: 'local' | 'peer';
   listId?: string;
   peerOffline?: boolean;
@@ -189,16 +192,22 @@ const hiddenLabel = computed(() => props.source === 'peer'
 
 const { linesFor } = useSessionPreviews();
 
+const previewLineCount = computed(() => props.previewLines ?? DEFAULT_SESSION_PREVIEW_LINES);
+
 /**
- * The preview source for a row, or null when the row shows no preview. The
- * card calls it during its own render, so a busy session re-renders only its
- * own row, not the whole list.
+ * Reads one row's tail, or null when previews are Off. The card calls it
+ * during its own render, so a busy session re-renders only its own row, not
+ * the whole list. A computed, so the function is stable until the setting
+ * changes and no card re-renders for nothing.
  */
-function previewSourceFor(sessionId: string): ((id: string) => string[]) | null {
-  const mode = props.previewMode ?? 'on';
-  if (mode === 'off') return null;
-  if (mode === 'selected-only' && sessionId !== props.activeSessionId) return null;
-  return linesFor;
+const previewSource = computed<((sessionId: string) => string[]) | null>(() => {
+  const count = previewLineCount.value;
+  return count > 0 ? (sessionId: string) => linesFor(sessionId, count) : null;
+});
+
+/** Only a row with a local terminal has output to tail; a peer's unattached session does not. */
+function hasLocalTerminal(session: SessionListGroupSession): boolean {
+  return props.source !== 'peer' || !!session.peerAttached;
 }
 
 // --- Message flights -------------------------------------------------------
@@ -311,7 +320,13 @@ function onNewGroupDrop(e: DragEvent): void {
       >＋ New Group</button>
     </div>
 
-    <div ref="listEl" class="sessions-list" :id="listId ?? 'sessionsList'" :class="{ 'sessions-list--stale': peerStale }">
+    <div
+      ref="listEl"
+      class="sessions-list"
+      :id="listId ?? 'sessionsList'"
+      :class="{ 'sessions-list--stale': peerStale }"
+      :style="{ '--session-preview-lines': previewLineCount }"
+    >
       <template v-for="group in groups" :key="group.dirPath">
         <!-- Runtime groups always render (even empty); directory groups only when non-empty. -->
         <template v-if="group.sessions.length > 0 || group.kind === 'runtime' || group.totalSessionCount">
@@ -384,7 +399,9 @@ function onNewGroupDrop(e: DragEvent): void {
               :llm-notifications="llmNotifications.get(session.id) ?? []"
               :flash-entry="flashEntries?.get(session.id) ?? null"
               :shortcut-key="sessionShortcutMap.get(session.id) ?? null"
-              :preview-source="previewSourceFor(session.id)"
+              :depth="session.depth ?? 0"
+              :preview-source="hasLocalTerminal(session) ? previewSource : null"
+              :preview-placeholder="previewSource && !hasLocalTerminal(session) ? 'Attach to preview' : undefined"
               :message-landed="landedSessionIds.has(session.id)"
               :read-only="source === 'peer' && !session.peerAttached"
               :state-read-only="source === 'peer'"
@@ -450,6 +467,11 @@ function onNewGroupDrop(e: DragEvent): void {
 }
 
 .sessions-list {
+  /* The rows' preview column switches on by THIS box's width, not the window's:
+     the list sits in a dock pane, a pop-out, or a phone-width peer view, and all
+     of them resize independently of the window. The 420px breakpoint lives in
+     SessionCard.vue, which owns the row layout. */
+  container: session-list / inline-size;
   display: flex;
   flex-direction: column;
   gap: 2px;

@@ -16,9 +16,10 @@ import { FLIGHT_LANDING_FLASH_MS } from '../../../renderer/composables/useMessag
 import type { SessionMessageFlight } from '../../../src/session/message-flight.js';
 
 const CardStub = {
-  props: ['session', 'previewSource', 'messageLanded', 'unreadChatCount'],
-  template: `<div class="card" :data-session-id="session.id" :data-unread-chat-count="unreadChatCount" :class="{ landed: messageLanded }">
+  props: ['session', 'previewSource', 'previewPlaceholder', 'depth', 'messageLanded', 'unreadChatCount'],
+  template: `<div class="card" :data-session-id="session.id" :data-depth="depth" :data-unread-chat-count="unreadChatCount" :class="{ landed: messageLanded }">
     <span v-if="previewSource" class="preview">{{ previewSource(session.id).join('|') }}</span>
+    <span v-else-if="previewPlaceholder" class="placeholder">{{ previewPlaceholder }}</span>
   </div>`,
 };
 const GroupStub = {
@@ -110,11 +111,19 @@ afterEach(() => {
 });
 
 describe('Session List PTY previews', () => {
-  it('shows the last five non-blank lines of each session', () => {
+  it('shows the last 3 non-blank lines of each session by default', () => {
     buffer.append('sA', 'l1\nl2\n\n   \nl3\nl4\nl5\nl6\n');
     const list = mountList();
     const preview = list.get('[data-session-id="sA"] .preview');
-    expect(preview.text()).toBe('l2|l3|l4|l5|l6');
+    expect(preview.text()).toBe('l4|l5|l6');
+  });
+
+  it.each([1, 2, 5, 8])('serves the configured %i lines', (count) => {
+    buffer.append('sA', Array.from({ length: 12 }, (_, i) => `l${i + 1}`).join('\n') + '\n');
+    const list = mountList({ previewLines: count });
+    const shown = list.get('[data-session-id="sA"] .preview').text().split('|');
+    expect(shown).toHaveLength(count);
+    expect(shown.at(-1)).toBe('l12');
   });
 
   it('refreshes after new output, throttled rather than per chunk', async () => {
@@ -140,16 +149,45 @@ describe('Session List PTY previews', () => {
     expect(list.get('[data-session-id="sA"] .preview').text()).toBe('late');
   });
 
-  it("renders no preview in 'off' mode", () => {
+  it('renders no preview, and no placeholder, when previews are Off', () => {
     buffer.append('sA', 'x\n');
-    const list = mountList({ previewMode: 'off' });
+    const list = mountList({ previewLines: 0 });
     expect(list.find('.preview').exists()).toBe(false);
+    expect(list.find('.placeholder').exists()).toBe(false);
   });
 
-  it("renders only the selected row's preview in 'selected-only' mode", () => {
-    const list = mountList({ previewMode: 'selected-only' });
-    expect(list.findAll('.preview')).toHaveLength(1);
+  it('previews every visible row, not only the selected one', () => {
+    const list = mountList();
+    // sC sits in a collapsed group, so it has no row.
+    expect(list.findAll('.preview')).toHaveLength(2);
     expect(list.find('[data-session-id="sA"] .preview').exists()).toBe(true);
+    const mobileRow = list.findAll('.card').find(card => card.attributes('data-session-id') === MOBILE_ID)!;
+    expect(mobileRow.find('.preview').exists()).toBe(true);
+  });
+
+  it("keeps a peer's unattached row in the preview column with a placeholder, and previews attached ones", () => {
+    buffer.append('sA', 'attached output\n');
+    const list = mountList({
+      source: 'peer',
+      groups: [{ dirPath: 'peer:p1', displayName: 'Peer', kind: 'peer', collapsed: false, sessions: [
+        { id: 'sA', name: 'A', cliType: 'claude', peerAttached: true },
+        { id: 'sB', name: 'B', cliType: 'claude', peerAttached: false },
+      ] }],
+    });
+    expect(list.get('[data-session-id="sA"] .preview').text()).toBe('attached output');
+    expect(list.find('[data-session-id="sB"] .preview').exists()).toBe(false);
+    expect(list.get('[data-session-id="sB"] .placeholder').text()).toBe('Attach to preview');
+  });
+
+  it('passes a row\'s depth to its card, defaulting to 0', () => {
+    const list = mountList({
+      groups: [{ dirPath: 'X:\\repo', displayName: 'repo', collapsed: false, sessions: [
+        { id: 'sA', name: 'A', cliType: 'claude' },
+        { id: 'sB', name: 'B', cliType: 'claude', depth: 2 },
+      ] }],
+    });
+    expect(list.get('[data-session-id="sA"]').attributes('data-depth')).toBe('0');
+    expect(list.get('[data-session-id="sB"]').attributes('data-depth')).toBe('2');
   });
 });
 

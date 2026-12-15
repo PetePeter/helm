@@ -99,8 +99,20 @@ export interface SessionCardProps {
   llmNotifications?: Array<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>;
   flashEntry?: { phase: 'pulse' | 'solid' } | null;
   shortcutKey?: number | null;
+  /**
+   * Nesting level of the row. Indents the info cell by `depth` × 12px
+   * (`--session-row-indent`); the preview cell never moves, so previews stay
+   * left- and width-aligned down the whole list. Default 0.
+   */
+  depth?: number;
   /** Reads this row's passive PTY tail; null/absent = no preview. */
   previewSource?: ((sessionId: string) => string[]) | null;
+  /**
+   * For a row that has no terminal to tail (a peer's unattached session, a
+   * factory manager) while the list previews: the preview cell stays, holding
+   * this text, so the column keeps its edge on every row.
+   */
+  previewPlaceholder?: string;
   /** True briefly after a message envelope lands on this row. */
   messageLanded?: boolean;
   readOnly?: boolean;
@@ -248,6 +260,8 @@ watch(() => stateDropdownOpen.value ? sessionsState.stateDropdownFocusIndex : nu
 
 // Read inside the card so only this row re-renders when its session's output changes.
 const previewLines = computed(() => props.previewSource?.(props.session.id) ?? null);
+// Compact lists (previews Off) pass neither, and the row has no preview cell at all.
+const showPreviewCell = computed(() => !!props.previewSource || !!props.previewPlaceholder);
 
 
 // Flash-attention: pulse (beating) or solid (steady accent) until focused.
@@ -437,7 +451,7 @@ function onCardClick(e: MouseEvent): void {
   <div
     class="session-card"
     :class="[{ active: isActive, focused: isFocused, 'snapped-out': isSnappedOut, dragging: isDragging, grouped: !!runtimeGroup, 'peer-created': isPeerCreated, 'message-landed': messageLanded, 'user-noted': hasUserNote, frozen: session.frozen, retiring: session.retiringAt !== undefined, 'peer-stale': stale, 'interaction-disabled': interactionDisabled, 'actions-pinned': actionsPinned }, flashClass]"
-    :title="rowTooltip"
+    :style="{ '--row-depth': depth ?? 0 }"
     :data-session-id="session.id"
     :data-nav-index="navIndex"
     :draggable="!isEditing && !readOnly && !interactionDisabled"
@@ -446,39 +460,161 @@ function onCardClick(e: MouseEvent): void {
     @dragstart="onDragStart"
     @dragend="onDragEnd"
   >
-    <span v-if="fadeStyle" :key="session.lastPromptAt" class="session-prompt-fade" :style="fadeStyle" />
+    <!-- Info cell: the bordered, tinted card. Depth indents this cell and nothing else. -->
+    <div class="session-card__info" :title="rowTooltip">
+      <span v-if="fadeStyle" :key="session.lastPromptAt" class="session-prompt-fade" :style="fadeStyle" />
 
-    <!-- Line 1: dot, name, at most two chips, one status icon, ETA or age. -->
-    <div class="session-name-line">
-      <ContextRing
-        :activity-level="activityLevel"
-        :cli-type="session.cliType"
-        :context-usage="session.contextUsage"
-        :quota-usage="session.quotaUsage"
-        :context-history="session.contextHistory"
-      />
-
-      <template v-if="isEditing">
-        <input
-          ref="renameInput"
-          v-model="sessionsState.renameDraft"
-          class="session-rename-input"
-          type="text"
-          maxlength="50"
-          placeholder="Enter name..."
-          @input="syncRenameSelection"
-          @select="syncRenameSelection"
-          @keydown="onRenameKeydown"
+      <!-- Line 1: dot, name, at most two chips, one status icon, ETA or age. -->
+      <div class="session-name-line">
+        <ContextRing
+          :activity-level="activityLevel"
+          :cli-type="session.cliType"
+          :context-usage="session.contextUsage"
+          :quota-usage="session.quotaUsage"
+          :context-history="session.contextHistory"
         />
-        <button class="session-rename-save" title="Save (Enter)" @click.stop="emit('commitRename', session.id, sessionsState.renameDraft)">✓</button>
-        <button class="session-rename-cancel" title="Cancel (Escape)" @click.stop="emit('cancelRename')">×</button>
-      </template>
-      <template v-else>
-        <span v-if="shortcutKey != null" class="session-jump-key">^{{ shortcutKey }}</span>
-        <span class="session-name">{{ displayName }}</span>
 
+        <template v-if="isEditing">
+          <input
+            ref="renameInput"
+            v-model="sessionsState.renameDraft"
+            class="session-rename-input"
+            type="text"
+            maxlength="50"
+            placeholder="Enter name..."
+            @input="syncRenameSelection"
+            @select="syncRenameSelection"
+            @keydown="onRenameKeydown"
+          />
+          <button class="session-rename-save" title="Save (Enter)" @click.stop="emit('commitRename', session.id, sessionsState.renameDraft)">✓</button>
+          <button class="session-rename-cancel" title="Cancel (Escape)" @click.stop="emit('cancelRename')">×</button>
+        </template>
+        <template v-else>
+          <span v-if="shortcutKey != null" class="session-jump-key">^{{ shortcutKey }}</span>
+          <span class="session-name">{{ displayName }}</span>
+
+          <SessionRowChips
+            :keys="chipPlan.shown"
+            :notification-count="notificationCount"
+            :notifications-open="notificationsOpen"
+            :unread-chat-count="unreadChatCount"
+            :scheduled-at="scheduledAt"
+            :todos="todos ?? []"
+            :pending-subagents="pendingSubagents"
+            :loop-continues="loopContinues"
+            :artifact-count="artifactCount"
+            :flashing="isFlashing"
+            @toggle-notifications="notificationsOpen = !notificationsOpen"
+            @show-artifacts="emit('showArtifacts', session.id)"
+            @cancel-schedule="emit('cancelSchedule', session.id)"
+          />
+          <Badge
+            v-if="chipPlan.overflow.length"
+            size="count"
+            class="session-chip-more"
+            tone="neutral"
+            :title="overflowSummary"
+          >+{{ chipPlan.overflow.length }}</Badge>
+
+          <span
+            v-if="statusInfo.primary"
+            class="session-status-icon"
+            :class="{ 'session-status-scheduled-task': statusInfo.primary.key === 'scheduled' }"
+            :title="statusTitle"
+          >{{ statusInfo.primary.icon }}</span>
+
+          <button
+            v-if="readOnly"
+            class="session-attach-btn"
+            type="button"
+            :disabled="interactionDisabled"
+            :title="stale ? 'Peer offline — this snapshot is stale' : 'Attach this session'"
+            @click.stop="emit('click', session.id)"
+          >{{ interactionDisabled ? 'Offline' : 'Attach' }}</button>
+
+          <!-- One time slot: the ETA when one is set, else the time since the last prompt. -->
+          <span
+            v-if="etaTimer"
+            class="session-timer session-eta-timer"
+            :class="{ 'session-eta-timer--late': etaTimer.isLate }"
+            :title="etaTimer.title"
+          >{{ etaTimer.text }}</span>
+          <span v-else class="session-timer session-timer-with-icon" :title="timerTooltip">
+            <svg class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.25" />
+              <path d="M10 5.5v4.7l3 1.8" />
+            </svg>
+            <span>{{ elapsedText }}</span>
+          </span>
+
+          <!-- Hover / keyboard / gamepad focus only; the row stays quiet otherwise. -->
+          <div class="session-actions" :class="{ 'session-actions--pinned': actionsPinned }">
+            <button
+              v-if="!readOnly && !stateReadOnly"
+              class="session-state-btn"
+              :class="colClass(1)"
+              :title="stateLabel"
+              :aria-label="stateLabel"
+              @click.stop="toggleStateDropdown"
+            >{{ stateIcon }}</button>
+            <button
+              class="session-copy-id"
+              :title="copied ? 'Copied!' : 'Copy session id'"
+              @click.stop="copyId"
+            >{{ copied ? '✓' : '🔗' }}</button>
+            <button class="session-note" title="Add a note to this session" aria-label="Add a note" @click.stop="addNote">📝</button>
+            <!-- Kebab: the session's own actions (rename, lock, freeze, keep warm, compact, clone, switch). -->
+            <button
+              v-if="canOpenSessionMenu"
+              class="session-kebab"
+              :class="colClass(2)"
+              :title="`Actions for ${displayName}`"
+              aria-haspopup="menu"
+              :aria-expanded="contextMenu.visible && contextMenu.mode === 'session' && contextMenu.sourceSessionId === props.session.id"
+              @click.stop="openSessionMenu"
+            >⋮</button>
+            <button
+              v-if="!readOnly"
+              class="session-close"
+              :class="colClass(3)"
+              :title="session.locked ? `${displayName} is locked` : `Close ${displayName}`"
+              :disabled="session.locked"
+              @click.stop="emit('close', session.id, displayName)"
+            >✕</button>
+          </div>
+        </template>
+      </div>
+
+      <!-- The state dropdown opens just under line 1, at the row's right edge. -->
+      <div v-if="!readOnly && stateDropdownOpen" class="session-state-anchor">
+        <div class="session-state-dropdown">
+          <button
+            v-for="(s, i) in VALID_SESSION_STATES"
+            :key="s"
+            ref="dropdownOptionRefs"
+            class="session-state-option"
+            :class="{ active: s === sessionState, 'dropdown-focused': i === sessionsState.stateDropdownFocusIndex }"
+            @click.stop="selectState(s)"
+          >{{ STATE_LABELS[s] || s }}</button>
+        </div>
+      </div>
+
+      <!-- Line 2: mission, else the CLI's terminal title. One line, ellipsis, no scrolling. -->
+      <div v-if="metaText || stateFlag" class="session-meta-line">
+        <span
+          v-if="stateFlag"
+          class="session-state-flag"
+          :class="{ 'session-state-btn--readonly': stateReadOnly }"
+          :title="stateFlag"
+          :aria-label="stateFlag"
+        >{{ stateIcon }}</span>
+        <span v-if="metaText" class="session-meta" :title="metaText">{{ metaText }}</span>
+      </div>
+
+      <!-- Line 3, selected row only: what did not fit above. -->
+      <div v-if="showExtras" class="session-extras">
         <SessionRowChips
-          :keys="chipPlan.shown"
+          :keys="chipPlan.overflow"
           :notification-count="notificationCount"
           :notifications-open="notificationsOpen"
           :unread-chat-count="unreadChatCount"
@@ -492,161 +628,48 @@ function onCardClick(e: MouseEvent): void {
           @show-artifacts="emit('showArtifacts', session.id)"
           @cancel-schedule="emit('cancelSchedule', session.id)"
         />
-        <Badge
-          v-if="chipPlan.overflow.length"
-          size="count"
-          class="session-chip-more"
-          tone="neutral"
-          :title="overflowSummary"
-        >+{{ chipPlan.overflow.length }}</Badge>
-
+        <span v-if="workingPlanLabel" class="session-working-plan" :title="workingPlanTooltip">{{ workingPlanLabel }}</span>
         <span
-          v-if="statusInfo.primary"
-          class="session-status-icon"
-          :class="{ 'session-status-scheduled-task': statusInfo.primary.key === 'scheduled' }"
-          :title="statusTitle"
-        >{{ statusInfo.primary.icon }}</span>
-
-        <button
-          v-if="readOnly"
-          class="session-attach-btn"
-          type="button"
-          :disabled="interactionDisabled"
-          :title="stale ? 'Peer offline — this snapshot is stale' : 'Attach this session'"
-          @click.stop="emit('click', session.id)"
-        >{{ interactionDisabled ? 'Offline' : 'Attach' }}</button>
-
-        <!-- One time slot: the ETA when one is set, else the time since the last prompt. -->
-        <span
-          v-if="etaTimer"
-          class="session-timer session-eta-timer"
-          :class="{ 'session-eta-timer--late': etaTimer.isLate }"
-          :title="etaTimer.title"
-        >{{ etaTimer.text }}</span>
-        <span v-else class="session-timer session-timer-with-icon" :title="timerTooltip">
-          <svg class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-            <circle cx="10" cy="10" r="7.25" />
-            <path d="M10 5.5v4.7l3 1.8" />
+          v-if="userPromptElapsedText && session.lastUserPromptSource"
+          class="session-timer session-timer-with-icon session-user-prompt-timer"
+          :class="`source-${session.lastUserPromptSource}`"
+          :title="userPromptTimerTooltip"
+        >
+          <svg v-if="session.lastUserPromptSource === 'phone'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="5" y="2.5" width="10" height="15" rx="2" />
+            <path d="M8 5h4M9 14.5h2" />
           </svg>
-          <span>{{ elapsedText }}</span>
+          <svg v-else-if="session.lastUserPromptSource === 'chat'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3 4.5h14v10H9l-4 3v-3H3z" />
+          </svg>
+          <svg v-else class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="15" height="13" rx="1.8" />
+            <path d="m5.5 7 2.2 2-2.2 2M9.5 11h4" />
+          </svg>
+          <span>{{ userPromptElapsedText }}</span>
         </span>
-
-        <!-- Hover / keyboard / gamepad focus only; the row stays quiet otherwise. -->
-        <div class="session-actions" :class="{ 'session-actions--pinned': actionsPinned }">
-          <button
-            v-if="!readOnly && !stateReadOnly"
-            class="session-state-btn"
-            :class="colClass(1)"
-            :title="stateLabel"
-            :aria-label="stateLabel"
-            @click.stop="toggleStateDropdown"
-          >{{ stateIcon }}</button>
-          <button
-            class="session-copy-id"
-            :title="copied ? 'Copied!' : 'Copy session id'"
-            @click.stop="copyId"
-          >{{ copied ? '✓' : '🔗' }}</button>
-          <button class="session-note" title="Add a note to this session" aria-label="Add a note" @click.stop="addNote">📝</button>
-          <!-- Kebab: the session's own actions (rename, lock, freeze, keep warm, compact, clone, switch). -->
-          <button
-            v-if="canOpenSessionMenu"
-            class="session-kebab"
-            :class="colClass(2)"
-            :title="`Actions for ${displayName}`"
-            aria-haspopup="menu"
-            :aria-expanded="contextMenu.visible && contextMenu.mode === 'session' && contextMenu.sourceSessionId === props.session.id"
-            @click.stop="openSessionMenu"
-          >⋮</button>
-          <button
-            v-if="!readOnly"
-            class="session-close"
-            :class="colClass(3)"
-            :title="session.locked ? `${displayName} is locked` : `Close ${displayName}`"
-            :disabled="session.locked"
-            @click.stop="emit('close', session.id, displayName)"
-          >✕</button>
-        </div>
-      </template>
-    </div>
-
-    <!-- The state dropdown opens just under line 1, at the row's right edge. -->
-    <div v-if="!readOnly && stateDropdownOpen" class="session-state-anchor">
-      <div class="session-state-dropdown">
-        <button
-          v-for="(s, i) in VALID_SESSION_STATES"
-          :key="s"
-          ref="dropdownOptionRefs"
-          class="session-state-option"
-          :class="{ active: s === sessionState, 'dropdown-focused': i === sessionsState.stateDropdownFocusIndex }"
-          @click.stop="selectState(s)"
-        >{{ STATE_LABELS[s] || s }}</button>
       </div>
-    </div>
 
-    <!-- Line 2: mission, else the CLI's terminal title. One line, ellipsis, no scrolling. -->
-    <div v-if="metaText || stateFlag" class="session-meta-line">
-      <span
-        v-if="stateFlag"
-        class="session-state-flag"
-        :class="{ 'session-state-btn--readonly': stateReadOnly }"
-        :title="stateFlag"
-        :aria-label="stateFlag"
-      >{{ stateIcon }}</span>
-      <span v-if="metaText" class="session-meta" :title="metaText">{{ metaText }}</span>
-    </div>
-
-    <!-- Line 3, selected row only: what did not fit above. -->
-    <div v-if="showExtras" class="session-extras">
-      <SessionRowChips
-        :keys="chipPlan.overflow"
-        :notification-count="notificationCount"
-        :notifications-open="notificationsOpen"
-        :unread-chat-count="unreadChatCount"
-        :scheduled-at="scheduledAt"
-        :todos="todos ?? []"
-        :pending-subagents="pendingSubagents"
-        :loop-continues="loopContinues"
-        :artifact-count="artifactCount"
-        :flashing="isFlashing"
-        @toggle-notifications="notificationsOpen = !notificationsOpen"
-        @show-artifacts="emit('showArtifacts', session.id)"
-        @cancel-schedule="emit('cancelSchedule', session.id)"
+      <!-- Opened from the 🔔 chip; closed by the chip or once the last notification is dismissed. -->
+      <NotificationCarousel
+        v-if="notificationsOpen && notificationCount > 0"
+        :notifications="llmNotifications ?? []"
+        :session-id="session.id"
+        @dismiss="emit('dismissNotification', $event)"
+        @dismiss-all="emit('dismissSessionNotifications', session.id)"
       />
-      <span v-if="workingPlanLabel" class="session-working-plan" :title="workingPlanTooltip">{{ workingPlanLabel }}</span>
-      <span
-        v-if="userPromptElapsedText && session.lastUserPromptSource"
-        class="session-timer session-timer-with-icon session-user-prompt-timer"
-        :class="`source-${session.lastUserPromptSource}`"
-        :title="userPromptTimerTooltip"
-      >
-        <svg v-if="session.lastUserPromptSource === 'phone'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="5" y="2.5" width="10" height="15" rx="2" />
-          <path d="M8 5h4M9 14.5h2" />
-        </svg>
-        <svg v-else-if="session.lastUserPromptSource === 'chat'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M3 4.5h14v10H9l-4 3v-3H3z" />
-        </svg>
-        <svg v-else class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="2.5" y="3.5" width="15" height="13" rx="1.8" />
-          <path d="m5.5 7 2.2 2-2.2 2M9.5 11h4" />
-        </svg>
-        <span>{{ userPromptElapsedText }}</span>
-      </span>
+
     </div>
 
-    <!-- Opened from the 🔔 chip; closed by the chip or once the last notification is dismissed. -->
-    <NotificationCarousel
-      v-if="notificationsOpen && notificationCount > 0"
-      :notifications="llmNotifications ?? []"
-      :session-id="session.id"
-      @dismiss="emit('dismissNotification', $event)"
-      @dismiss-all="emit('dismissSessionNotifications', session.id)"
-    />
-
-    <!-- Passive PTY tail: read-only, never focused, clicks select the row. -->
-    <div v-if="previewLines" class="session-preview" aria-hidden="true">
-      <span v-for="(line, index) in previewLines" :key="index" class="session-preview__line">{{ line }}</span>
-      <span v-if="previewLines.length === 0" class="session-preview__line">No output yet</span>
+    <!-- Preview cell: same left edge and width on every row (CSS gives it a fixed
+         share of the ROW, which depth never changes). Wide lists only. -->
+    <div v-if="showPreviewCell" class="session-card__preview" aria-hidden="true">
+      <!-- Passive PTY tail: read-only, never focused, clicks select the row. -->
+      <div v-if="previewLines" class="session-preview">
+        <span v-for="(line, index) in previewLines" :key="index" class="session-preview__line">{{ line }}</span>
+        <span v-if="previewLines.length === 0" class="session-preview__line">No output yet</span>
+      </div>
+      <div v-else class="session-preview session-preview--none">{{ previewPlaceholder }}</div>
     </div>
   </div>
 </template>
@@ -654,7 +677,21 @@ function onCardClick(e: MouseEvent): void {
 <style scoped>
 /* ── Session cards ────────────────────────────────────────── */
 
+/* A row is two cells: the info card, and a preview column. The row — not the
+   card — is the full list width, so the preview's share of it is the same on
+   every row whatever the card's indent. */
 .session-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: var(--spacing-sm);
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+/* An open state dropdown or session menu must stay above the rows painted after it. */
+.session-card.actions-pinned { z-index: 5; }
+
+.session-card__info {
   /* What the hover actions fade into: the row's resting hover/focus background. */
   --row-bg: var(--bg-tertiary);
   position: relative;
@@ -662,35 +699,38 @@ function onCardClick(e: MouseEvent): void {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
+  /* Depth shrinks this cell from the left; the preview cell is untouched. */
+  margin-left: calc(var(--row-depth, 0) * var(--session-row-indent, 12px));
+  /* The cell can be squeezed (preview column, depth) with chips on line 1; it
+     sheds the least valuable items by ITS width, below. */
+  container: session-row / inline-size;
   padding: var(--spacing-xs) var(--spacing-sm);
   border-radius: var(--radius-md, 8px);
   border: 1px solid transparent;
-  cursor: pointer;
   transition: all 0.15s;
 }
-.session-card:hover,
-.session-card.focused { background: var(--bg-tertiary); }
-/* An open state dropdown or session menu must stay above the rows painted after it. */
-.session-card.actions-pinned { z-index: 5; }
-.session-card.active {
+.session-card:hover .session-card__info,
+.session-card.focused .session-card__info { background: var(--bg-tertiary); }
+.session-card.active .session-card__info {
   --row-bg: var(--bg-hover);
   border-color: var(--accent);
   background: var(--bg-hover);
   /* 3px ring (1px border + 2px inset) plus an outer glow: selection must read at a glance. */
   box-shadow: inset 0 0 0 2px var(--accent), 0 0 12px 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.session-card.snapped-out {
+.session-card.snapped-out .session-card__info {
   border-style: dashed;
   border-color: #555;
 }
-.session-card.snapped-out:hover,
-.session-card.snapped-out.focused {
+.session-card.snapped-out:hover .session-card__info,
+.session-card.snapped-out.focused .session-card__info {
   background: var(--bg-tertiary);
 }
-.session-card.snapped-out.active,
-.session-card.snapped-out.active:hover,
-.session-card.snapped-out.active.focused {
+.session-card.snapped-out.active .session-card__info,
+.session-card.snapped-out.active:hover .session-card__info,
+.session-card.snapped-out.active.focused .session-card__info {
   border-color: var(--accent);
   background: var(--bg-hover);
 }
@@ -699,20 +739,20 @@ function onCardClick(e: MouseEvent): void {
    hover/focus/active so the remote origin is never ambiguous — active keeps its
    accent BORDER as the selection cue. Declared before the flash-attention block
    so a flash (a deliberate grab-the-user signal) still wins while it runs. */
-.session-card.peer-created,
-.session-card.peer-created:hover,
-.session-card.peer-created.focused,
-.session-card.peer-created.active {
+.session-card.peer-created .session-card__info,
+.session-card.peer-created:hover .session-card__info,
+.session-card.peer-created.focused .session-card__info,
+.session-card.peer-created.active .session-card__info {
   --row-bg: var(--peer-session-bg-hover, #22374f);
   background: var(--peer-session-bg, #1b2b3f) !important;
 }
-.session-card.peer-created:hover,
-.session-card.peer-created.focused {
+.session-card.peer-created:hover .session-card__info,
+.session-card.peer-created.focused .session-card__info {
   background: var(--peer-session-bg-hover, #22374f) !important;
 }
-.session-card.peer-created.active,
-.session-card.peer-created.active:hover,
-.session-card.peer-created.active.focused {
+.session-card.peer-created.active .session-card__info,
+.session-card.peer-created.active:hover .session-card__info,
+.session-card.peer-created.active.focused .session-card__info {
   --row-bg: var(--bg-hover);
   background: var(--bg-hover) !important;
 }
@@ -730,25 +770,25 @@ function onCardClick(e: MouseEvent): void {
   0%,   49% { background-color: var(--bg-secondary); color: var(--text-primary); }
   50%, 100% { background-color: var(--accent);  color: var(--accent-contrast); }
 }
-.session-card.flash-pulse {
+.session-card.flash-pulse .session-card__info {
   --row-bg: var(--bg-secondary);
   animation: flash-beat 1s infinite;
 }
-.session-card.flash-solid {
+.session-card.flash-solid .session-card__info {
   --row-bg: var(--accent);
   background-color: var(--accent) !important;
   color: var(--accent-contrast);
 }
 /* Force textual and icon descendants onto the flash colour. Badge, TodoBadge, ContextRing,
    and NotificationCarousel render their own scoped DOM, so deep is required. */
-.session-card.flash-pulse :deep(:where(span, button, input, .session-name)),
-.session-card.flash-solid :deep(:where(span, button, input, .session-name)) {
+.session-card.flash-pulse .session-card__info :deep(:where(span, button, input, .session-name)),
+.session-card.flash-solid .session-card__info :deep(:where(span, button, input, .session-name)) {
   color: inherit !important;
 }
 /* Keep ContextRing’s inline-coloured activity dot readable during a flash. Its inner DOM
    has a child scope id, so deep reaches only that dot. */
-.session-card.flash-pulse :deep(.context-ring__dot),
-.session-card.flash-solid :deep(.context-ring__dot) {
+.session-card.flash-pulse .session-card__info :deep(.context-ring__dot),
+.session-card.flash-solid .session-card__info :deep(.context-ring__dot) {
   box-shadow: 0 0 0 1px var(--accent-contrast);
 }
 
@@ -825,6 +865,16 @@ function onCardClick(e: MouseEvent): void {
   border-radius: var(--radius-sm);
 }
 .session-attach-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+
+/* A squeezed info cell (wide list with a preview column, or deep nesting) drops
+   what the tooltip repeats, so the name never shrinks to a stub: first the
+   shortcut hint, then the time slot. */
+@container session-row (max-width: 290px) {
+  .session-jump-key { display: none; }
+}
+@container session-row (max-width: 250px) {
+  .session-name-line > .session-timer { display: none; }
+}
 
 /* ── Hover / focus actions ────────────────────────────────── */
 
@@ -1003,7 +1053,7 @@ function onCardClick(e: MouseEvent): void {
    window (cacheWarnMinutes). Behind the content, never catching clicks. */
 .session-card.interaction-disabled { cursor: default; }
 /* A user note holds the row in a solid, steady blue until it is dismissed. */
-.session-card.user-noted {
+.session-card.user-noted .session-card__info {
   background: color-mix(in srgb, var(--info) 22%, var(--bg-secondary));
   border-color: var(--info);
 }
@@ -1020,12 +1070,12 @@ function onCardClick(e: MouseEvent): void {
 }
 @keyframes session-prompt-fade { to { opacity: 0; } }
 /* Frozen — cross-hatched: no input reaches this session. */
-.session-card.frozen,
-.session-card.retiring {
+.session-card.frozen .session-card__info,
+.session-card.retiring .session-card__info {
   background-image: repeating-linear-gradient(45deg, rgba(140, 190, 255, 0.18) 0 6px, transparent 6px 12px);
 }
 /* Closing — saving its memories first: a big X across the row until it goes. */
-.session-card.retiring::after {
+.session-card.retiring .session-card__info::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -1037,19 +1087,39 @@ function onCardClick(e: MouseEvent): void {
   opacity: 0.7;
 }
 
-/* Five clipped lines, constant mid grey — no fade, no brighter last line. */
+/* ── Preview column ───────────────────────────────────────── */
+
+/* Compact by default. The cell appears once the LIST (the named container on
+   .sessions-list, not the window) is wide enough to give it a useful width. */
+.session-card__preview {
+  display: none;
+}
+@container session-list (min-width: 420px) {
+  .session-card__preview {
+    display: flex;
+    /* A share of the ROW, identical for every row: the one fixed geometry. */
+    flex: 0 0 var(--session-preview-width, 46%);
+    width: var(--session-preview-width, 46%);
+    min-width: 0;
+  }
+}
+
+/* Constant mid grey — no fade, no brighter last line. The
+   box is at least the configured number of lines tall and stretches to the
+   info cell when that is taller. */
 .session-preview {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  justify-content: flex-end;
-  height: calc(5 * 12px + 8px);
-  margin-top: 4px;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: calc(var(--session-preview-lines, 3) * 12px + 8px);
   padding: 4px 6px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-primary);
-  font: 10px/12px var(--font-mono);
+  font: var(--font-size-xs)/12px var(--font-mono);
   color: var(--text-secondary);
   pointer-events: none;
   user-select: none;
@@ -1060,9 +1130,17 @@ function onCardClick(e: MouseEvent): void {
   overflow: hidden;
   text-overflow: clip;
 }
+/* A row with nothing to tail still holds the column, quietly. */
+.session-preview--none {
+  justify-content: center;
+  background: none;
+  border-style: dashed;
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+}
 
 /* An envelope just landed here: a short accent flash before the paste shows. */
-.session-card.message-landed { animation: session-message-landed 0.6s ease-out; }
+.session-card.message-landed .session-card__info { animation: session-message-landed 0.6s ease-out; }
 @keyframes session-message-landed {
   from { box-shadow: inset 0 0 0 2px var(--accent); }
   to { box-shadow: inset 0 0 0 2px transparent; }

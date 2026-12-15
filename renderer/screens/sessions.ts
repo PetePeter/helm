@@ -18,8 +18,8 @@ import { getOrderedSessionIds } from '../utils/session-shortcut-map.js';
 import {
   toggleCollapse,
   findNavIndexBySessionId,
-  type SessionPreviewMode,
 } from '../session-groups.js';
+import { resolveSessionPreviewLines, type SessionPreviewLines } from '../session-preview-lines.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import { useNavigationStore } from '../stores/navigation.js';
 import { isPlanScreenVisible, hidePlanScreen } from '../plans/plan-screen.js';
@@ -145,7 +145,8 @@ function normalizeGroupPrefs(prefs: Partial<typeof sessionsState.groupPrefs>): t
     order: prefs.order ?? [],
     collapsed: prefs.collapsed ?? [],
     bookmarked: prefs.bookmarked ?? [],
-    sessionPreviewMode: prefs.sessionPreviewMode ?? 'on',
+    // Settings files from before the line count carry only the old mode; migrate on load.
+    sessionPreviewLines: resolveSessionPreviewLines(prefs),
   };
 }
 
@@ -155,7 +156,7 @@ async function saveGroupPrefs(): Promise<void> {
         await configClient.configSetSessionGroupPrefs({
       order: [...sessionsState.groupPrefs.order],
       collapsed: [...sessionsState.groupPrefs.collapsed],
-      sessionPreviewMode: sessionsState.groupPrefs.sessionPreviewMode ?? 'on',
+      sessionPreviewLines: resolveSessionPreviewLines(sessionsState.groupPrefs),
     });
   } catch (e) {
     console.error('[Sessions] Failed to save group prefs:', e);
@@ -219,9 +220,9 @@ export async function toggleGroupCollapse(dirPath: string): Promise<void> {
   await loadSessions();
 }
 
-/** Persist the Session List PTY preview density. */
-export async function setSessionPreviewMode(mode: SessionPreviewMode): Promise<void> {
-  sessionsState.groupPrefs = { ...sessionsState.groupPrefs, sessionPreviewMode: mode };
+/** Persist how many PTY lines each wide Session List row previews (0 = Off). */
+export async function setSessionPreviewLines(lines: SessionPreviewLines): Promise<void> {
+  sessionsState.groupPrefs = { ...sessionsState.groupPrefs, sessionPreviewLines: lines };
   await saveGroupPrefs();
 }
 
