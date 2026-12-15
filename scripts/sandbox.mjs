@@ -168,10 +168,25 @@ function commandLineOf(pid) {
 
 const normalizePath = (value) => String(value).replace(/\//g, '\\').replace(/^"|"$/g, '').toLowerCase();
 
+/**
+ * The `--sandbox=<dir>` a command line carries, or null. A dir with a space reaches the command line in
+ * three shapes: the whole argument quoted (`"--sandbox=C:\a b"`, what Node/Windows produce), only the value
+ * quoted (`--sandbox="C:\a b"`), or bare. Keyed on the exact flag, never on the word "sandbox".
+ */
+export function extractSandboxDir(commandLine) {
+  const text = String(commandLine ?? '');
+  const wholeArgument = /(?:^|\s)"--sandbox=([^"]*)"/.exec(text);
+  if (wholeArgument) return wholeArgument[1];
+  const quotedValue = /(?:^|\s)--sandbox="([^"]*)"/.exec(text);
+  if (quotedValue) return quotedValue[1];
+  const bare = /(?:^|\s)--sandbox=(\S+)/.exec(text);
+  return bare ? bare[1] : null;
+}
+
 /** True only for a process launched as THIS sandbox: its command line carries --sandbox=<this dir>. */
 export function commandLineMatchesSandbox(commandLine, dir) {
-  const match = /--sandbox=("[^"]+"|\S+)/.exec(commandLine ?? '');
-  return Boolean(match) && normalizePath(match[1]) === normalizePath(dir);
+  const found = extractSandboxDir(commandLine);
+  return found !== null && normalizePath(found) === normalizePath(dir);
 }
 
 /**
@@ -187,8 +202,8 @@ export function parseSandboxProcesses(rows, names = DEFAULT_PROCESS_NAMES) {
     const commandLine = rest.join('\t');
     const pid = Number(pidText);
     if (!Number.isInteger(pid) || !wanted.some((base) => name.toLowerCase().replace(/\.exe$/, '') === base)) continue;
-    const match = /(?:^|\s)--sandbox=("[^"]+"|\S+)/.exec(commandLine);
-    if (match) found.push({ pid, dir: match[1].replace(/^"|"$/g, '') });
+    const dir = extractSandboxDir(commandLine);
+    if (dir !== null) found.push({ pid, dir });
   }
   return found;
 }
@@ -229,11 +244,27 @@ export function decideLaunch(running, dir) {
   return { action: 'start' };
 }
 
+/**
+ * What the recorded pid of this sandbox is RIGHT NOW. Three answers must never be conflated:
+ *   none    - nothing recorded
+ *   gone    - recorded, but no such process
+ *   ours    - alive and its command line carries --sandbox=<this dir>
+ *   other   - alive, command line readable, and it is NOT this sandbox (a recycled pid, the real Helm)
+ *   unknown - alive, but the OS gave no command line: not provably ours, not provably someone else's
+ */
+export function inspectSandbox(dir, deps = {}) {
+  const pid = recordedPid(dir);
+  if (!pid) return { state: 'none', pid: null };
+  if (!pidAlive(pid)) return { state: 'gone', pid };
+  const commandLine = (deps.commandLineOf ?? commandLineOf)(pid);
+  if (!commandLine) return { state: 'unknown', pid };
+  return { state: commandLineMatchesSandbox(commandLine, dir) ? 'ours' : 'other', pid };
+}
+
 /** The recorded pid, but only if it is alive AND still this sandbox (a recycled pid must never be signalled). */
 export function liveSandboxPid(dir) {
-  const pid = recordedPid(dir);
-  if (!pid || !pidAlive(pid)) return null;
-  return commandLineMatchesSandbox(commandLineOf(pid), dir) ? pid : null;
+  const inspected = inspectSandbox(dir);
+  return inspected.state === 'ours' ? inspected.pid : null;
 }
 
 function clearRecords(dir) {
@@ -253,6 +284,14 @@ export async function start({ flags, allowDirs = [] }) {
   if (decision.action === 'refuse') {
     log(decision.error);
     process.stdout.write(`${JSON.stringify({ ok: false, error: decision.error, pid: decision.pid, dir: decision.dir })}\n`);
+    return 1;
+  }
+  const recorded = inspectSandbox(dir);
+  if (recorded.state === 'unknown') {
+    // A live process we cannot identify owns the records: do not start over them (clearRecords would erase them).
+    const error = `pid ${recorded.pid} recorded for ${dir} is alive but unverifiable; refusing to start over it (stop it first)`;
+    log(error);
+    process.stdout.write(`${JSON.stringify({ ok: false, error, pid: recorded.pid, dir })}\n`);
     return 1;
   }
   if (flags['no-build'] !== true) build();
@@ -326,22 +365,35 @@ export async function call({ flags, positional }) {
  * this sandbox. A pid that is alive but no longer matches (recycled, or not ours) is never signalled:
  * the stale records are dropped instead.
  */
-export async function stop({ flags }) {
+export async function stop({ flags }, deps = {}) {
   if (flags.all === true) return stopAll();
   const dir = resolveDir(flags);
-  const recorded = recordedPid(dir);
-  if (!recorded) { log('nothing to stop (no sandbox.json / sandbox.pid)'); return 0; }
-  const pid = liveSandboxPid(dir);
-  if (!pid) {
+  const inspected = inspectSandbox(dir, deps);
+  const emit = (payload) => process.stdout.write(`${JSON.stringify(payload)}\n`);
+
+  if (inspected.state === 'none') { log('nothing to stop (no sandbox.json / sandbox.pid)'); return 0; }
+  if (inspected.state === 'gone' || inspected.state === 'other') {
+    // Provably not a running sandbox: only now are the records stale.
     clearRecords(dir);
-    log(`recorded pid ${recorded} is gone or is not this sandbox; signalled nothing, removed the stale records`);
-    process.stdout.write(`${JSON.stringify({ stopped: false, pid: recorded })}\n`);
+    log(`recorded pid ${inspected.pid} is ${inspected.state === 'gone' ? 'gone' : 'not this sandbox'}; signalled nothing, removed the stale records`);
+    emit({ stopped: false, pid: inspected.pid });
     return 0;
   }
-  await killTree(pid);
+  if (inspected.state === 'unknown') {
+    // Records of a possibly live sandbox are the only way back to it. Keep them.
+    log(`pid ${inspected.pid} is alive but its command line could not be read; refusing to signal it or touch its records`);
+    emit({ stopped: false, pid: inspected.pid, error: 'unverifiable-process' });
+    return 1;
+  }
+  await (deps.kill ?? killTree)(inspected.pid);
+  if (pidAlive(inspected.pid)) {
+    log(`pid ${inspected.pid} survived the stop; keeping its records`);
+    emit({ stopped: false, pid: inspected.pid, error: 'still-running' });
+    return 1;
+  }
   clearRecords(dir);
-  log(`stopped sandbox pid ${pid}`);
-  process.stdout.write(`${JSON.stringify({ stopped: true, pid })}\n`);
+  log(`stopped sandbox pid ${inspected.pid}`);
+  emit({ stopped: true, pid: inspected.pid });
   return 0;
 }
 
@@ -354,13 +406,16 @@ async function killTree(pid) {
 /** Stop every sandbox found by command line (each one matched on its own --sandbox=<dir>), and nothing else. */
 async function stopAll() {
   const stopped = [];
+  const survivors = [];
   for (const entry of findRunningSandboxes()) {
     await killTree(entry.pid);
+    // Records go only once the process is confirmed gone.
+    if (pidAlive(entry.pid)) { survivors.push(entry); continue; }
     clearRecords(entry.dir);
     stopped.push(entry);
   }
-  process.stdout.write(`${JSON.stringify({ stopped: stopped.length > 0, sandboxes: stopped })}\n`);
-  return 0;
+  process.stdout.write(`${JSON.stringify({ stopped: stopped.length > 0, sandboxes: stopped, ...(survivors.length ? { survivors } : {}) })}\n`);
+  return survivors.length > 0 ? 1 : 0;
 }
 
 /** `list`: the running sandboxes, one JSON line each — `[]` semantics: no output, exit 1, when none. */
