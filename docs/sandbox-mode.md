@@ -50,6 +50,7 @@ Everything that could collide with the real instance, and how each is handled:
 | Session tokens | Signed with the sandbox's own secret: valid against the sandbox, rejected by the real Helm and vice versa |
 | Ambient `HELM_*` env | A sandbox launched from a Helm session would inherit that session's token/URLs. They are scrubbed at boot, so no sandbox PTY ever sees the real session's credentials |
 | CLI hooks | See [Hooks](#hooks) |
+| Global CLI MCP registration (Settings → MCP → Global CLI Setup) | Those commands rewrite the user's real `~/.claude.json` / `~/.codex/config.toml` at this instance's port. In a sandbox the Run buttons are disabled and a warning shows |
 | Phone bridges | See [Disabled by default](#disabled-by-default) and [Phone bridge](#phone-bridge-for-an-android-emulator) |
 | Window marker | Title prefixed `[SANDBOX <name>]` (also on non-main windows and the document title) and a solid **magenta** badge bottom-right — `--sandbox` colour, used nowhere else, not a status colour or an activity dot |
 | Global shortcuts, tray, login item, OS protocol handlers | Helm registers none; the `helm-img`/`helm-artifact` schemes are in-process only |
@@ -145,6 +146,9 @@ a file and reported by path. Exit code 0/1. Add `--name=<n>` (or `--dir=<path>`)
 | `text <css>` | `innerText` — read the DOM without a screenshot (`text .xterm-rows` is the terminal) |
 | `eval <js>` | Evaluate in the renderer, return JSON |
 | `mcp <tool> [jsonArgs] [--as=<sessionId>]` | Call a tool on the **sandbox's** MCP server. `--as` signs a session token with the sandbox's own secret, for tools that need a caller identity (`session_send_input` needs a *different* live session as the caller) |
+
+The debug port is loopback-only and exists only in a sandbox, but any process of the same user can drive a window
+through it — treat it like the sandbox's MCP token.
 
 The window is driven with **emulated focus**: it does not need to be in front, and the driver never raises it or
 takes your keyboard focus.

@@ -88,7 +88,9 @@ export function parseKey(spec) {
   return {
     key: isLetter && shifted ? upper : keyName,
     code: isLetter ? `Key${upper}` : isDigit ? `Digit${keyName}` : '',
-    windowsVirtualKeyCode: isLetter || isDigit ? upper.charCodeAt(0) : keyName.charCodeAt(0),
+    // Punctuation has no portable virtual-key code, and its char code is NOT one: '%' is 37 — ArrowLeft.
+    // Send those as text-bearing key events with no virtual key, so they type themselves.
+    windowsVirtualKeyCode: isLetter || isDigit ? upper.charCodeAt(0) : keyName === ' ' ? 32 : 0,
     // A chord with Control/Alt/Meta produces no text, only the key events.
     text: modifiers & (MODIFIER_BITS.Control | MODIFIER_BITS.Alt | MODIFIER_BITS.Meta) ? undefined : (isLetter && shifted ? upper : keyName),
     modifiers,

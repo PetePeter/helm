@@ -95,7 +95,6 @@ app.on('child-process-gone', (_event, details) => {
   logger.error(`[Main] Child process gone: type=${details.type}, reason=${details.reason}, exitCode=${details.exitCode}`);
 });
 
-// Set app identity so Windows toast notifications show our name, not "Electron"
 if (sandbox) {
   // A second launch of this sandbox dir asked us to focus rather than start twice.
   app.on('second-instance', () => {
@@ -114,6 +113,7 @@ if (sandbox) {
   });
 }
 
+// Set app identity so Windows toast notifications show our name, not "Electron".
 // A sandbox gets its own id so Windows does not group its taskbar button and toasts with the real Helm.
 app.setAppUserModelId(sandbox ? `com.helm.desktop.sandbox.${sandbox.name}` : 'com.helm.desktop');
 

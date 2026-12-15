@@ -26,6 +26,13 @@ describe('press <key>', () => {
     expect(parseKey('7')).toMatchObject({ code: 'Digit7', text: '7' });
   });
 
+  it('punctuation types itself and is never mistaken for a navigation key (\'%\' charCode is 37 = ArrowLeft)', () => {
+    for (const char of ['%', '=', '_', '.', '"', '\\', '&']) {
+      expect(parseKey(char), char).toMatchObject({ key: char, text: char, windowsVirtualKeyCode: 0 });
+    }
+    expect(parseKey(' ')).toMatchObject({ text: ' ', windowsVirtualKeyCode: 32 });
+  });
+
   it('rejects what it cannot send instead of silently pressing something else', () => {
     expect(() => parseKey('Hyper+K')).toThrow(/unknown modifier/);
     expect(() => parseKey('Nonsense')).toThrow(/unknown key/);

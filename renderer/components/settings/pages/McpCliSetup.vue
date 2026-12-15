@@ -160,7 +160,23 @@ function copySnippet(text: string): void {
   navigator.clipboard.writeText(text);
 }
 
+/**
+ * Sandbox mode: these commands re-register Helm in the user's REAL global CLI configs
+ * (~/.claude.json, ~/.codex/config.toml, …) at THIS instance's port. Running them from a sandbox
+ * would silently re-point the real Helm's CLIs at a throwaway instance, so Run is disabled there.
+ */
+const sandboxName = ref('');
+onMounted(async () => {
+  try {
+    const info = await appClient.appGetSandbox();
+    if (info?.active) sandboxName.value = info.name;
+  } catch {
+    // An older main process without the channel: not a sandbox.
+  }
+});
+
 function onRunInShell(command: string): void {
+  if (sandboxName.value) return;
   emit('run-in-shell', command);
 }
 </script>
@@ -168,6 +184,10 @@ function onRunInShell(command: string): void {
 <template>
   <div class="tg-section">
     <SectionHeader title="Global CLI Setup" />
+    <p v-if="sandboxName" class="settings-form__hint" data-testid="sandbox-mcp-setup-warning">
+      Sandbox "{{ sandboxName }}": these commands would re-register Helm in your REAL global CLI configs at
+      this sandbox's port. Run is disabled; do not paste them into a normal terminal.
+    </p>
     <ToggleRow v-model="useEnvVar" label="Codex: use env var" />
     <p class="settings-form__hint">
       All commands use {{ shellName }} syntax. Run them in your terminal to register Helm as an MCP.
@@ -182,7 +202,7 @@ function onRunInShell(command: string): void {
           <AppButton variant="secondary" size="sm" class="focusable" @click="copySnippet(codexSetup)">
             Copy
           </AppButton>
-          <AppButton variant="secondary" size="sm" class="focusable" @click="onRunInShell(codexSetup)">
+          <AppButton variant="secondary" size="sm" class="focusable" :disabled="!!sandboxName" @click="onRunInShell(codexSetup)">
             {{ runLabel }}
           </AppButton>
         </div>
@@ -197,7 +217,7 @@ function onRunInShell(command: string): void {
           <AppButton variant="secondary" size="sm" class="focusable" @click="copySnippet(claudeSetup)">
             Copy
           </AppButton>
-          <AppButton variant="secondary" size="sm" class="focusable" @click="onRunInShell(claudeSetup)">
+          <AppButton variant="secondary" size="sm" class="focusable" :disabled="!!sandboxName" @click="onRunInShell(claudeSetup)">
             {{ runLabel }}
           </AppButton>
         </div>
@@ -212,7 +232,7 @@ function onRunInShell(command: string): void {
           <AppButton variant="secondary" size="sm" class="focusable" @click="copySnippet(copilotSetup)">
             Copy
           </AppButton>
-          <AppButton variant="secondary" size="sm" class="focusable" @click="onRunInShell(copilotSetup)">
+          <AppButton variant="secondary" size="sm" class="focusable" :disabled="!!sandboxName" @click="onRunInShell(copilotSetup)">
             {{ runLabel }}
           </AppButton>
         </div>
@@ -227,7 +247,7 @@ function onRunInShell(command: string): void {
           <AppButton variant="secondary" size="sm" class="focusable" @click="copySnippet(opencodeSetup)">
             Copy
           </AppButton>
-          <AppButton variant="secondary" size="sm" class="focusable" @click="onRunInShell(opencodeSetup)">
+          <AppButton variant="secondary" size="sm" class="focusable" :disabled="!!sandboxName" @click="onRunInShell(opencodeSetup)">
             {{ runLabel }}
           </AppButton>
         </div>

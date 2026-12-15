@@ -167,3 +167,7 @@ graph TD
   file and start empty.
 - **`config/` in the repo is not the app's config.** It is untracked scratch at most;
   the shipped defaults are `src/config/`.
+
+## Sandbox mode
+
+`defaultAppDataBase()` is also the switch for [sandbox mode](sandbox-mode.md): with `--sandbox` active it answers with `<sandbox>/appdata`, so every path above resolves under the sandbox dir instead — config, logs, tmp, session-data, profiles. Nothing else needs to know.
