@@ -7,7 +7,7 @@
  * live here, testable against plain data, never in a template.
  */
 
-import type { FactoryMerge, FactoryNode, MemberNode } from '../../src/types/factory.js';
+import type { FactoryMerge, FactoryNode, FactoryPushState, MemberNode } from '../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
 import { allMembers, askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
 import { factoryRole } from './factory-roles.js';
@@ -201,9 +201,31 @@ export function buildFactoryBoard(
   };
 }
 
-/** The rail's "Recent merges": newest first, at most `limit`, each with its push state. */
-export function recentMerges(factory: Pick<FactoryNode, 'merges'>, limit = 5): FactoryMerge[] {
-  return factory.merges.slice(-limit).reverse();
+/** A merge as the rail shows it: push state as a badge. A failed push is the factory manager's to fix, so no action. */
+export interface MergeRow extends FactoryMerge {
+  key: string;
+  shortSha: string;
+  badge: { tone: 'neutral' | 'accent' | 'warn'; label: string; title: string };
+}
+
+const PUSH_BADGE: Record<FactoryPushState, { tone: MergeRow['badge']['tone']; label: string; title: string }> = {
+  ok: { tone: 'neutral', label: 'pushed', title: 'Pushed to the remote' },
+  off: { tone: 'neutral', label: 'push off', title: 'This factory does not push' },
+  local: { tone: 'accent', label: 'local', title: 'Not pushed: merged below the target branch' },
+  failed: { tone: 'warn', label: 'push failed', title: 'Push failed: the factory manager rebases and retries' },
+};
+
+/** The rail's "Recent merges": newest first, at most `limit`. */
+export function recentMerges(factory: Pick<FactoryNode, 'merges'> | undefined, limit = 5): MergeRow[] {
+  return (factory?.merges ?? []).slice(-limit).reverse().map(merge => {
+    const badge = PUSH_BADGE[merge.push];
+    return {
+      ...merge,
+      key: `${merge.from}-${merge.at}`,
+      shortSha: merge.sha.slice(0, 8),
+      badge: { ...badge, title: merge.error ? `${badge.title}: ${merge.error}` : badge.title },
+    };
+  });
 }
 
 /**

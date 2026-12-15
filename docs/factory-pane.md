@@ -135,9 +135,11 @@ whole mirror; the board only selects from it.
 A finished worker holds its slot until merged. The factory's merge log
 (`FactoryNode.merges`, written by `factory_merge`, see
 [software-factory.md](software-factory.md)) moves a plan from Ready to merge to Done.
-`recentMerges(factory, limit)` is the pure read for the "Recent merges" rail:
-newest first, each with its push state (`ok` / `failed` / `local` / `off`). The
-floor only shows push state; a failed push is the factory manager's to fix.
+`recentMerges(factory, limit)` is the pure read for the rail's **Recent merges**
+section (below the asks; the rail shows when there are asks or merges): newest
+first, `from → into`, short sha, age, and the push state as a badge: `pushed` /
+`push off` neutral, `local` accent, `push failed` warn with the error in its title.
+There is no Retry: a failed push is the factory manager's to fix.
 
 ```mermaid
 flowchart LR

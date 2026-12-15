@@ -50,10 +50,13 @@ describe('merge log on the board', () => {
     expect(lane.columns.ready.map(c => c.key)).toEqual(['b']);
   });
 
-  it('recentMerges lists newest first, capped, with push state', () => {
-    const merges = [merge('a', 1), merge(undefined, 2, 'failed'), merge('c', 3)];
-    expect(recentMerges({ merges }, 2).map(m => [m.at, m.push])).toEqual([[3, 'ok'], [2, 'failed']]);
-    expect(recentMerges({ merges: [] })).toEqual([]);
+  it('recentMerges lists newest first, capped, with the push state as a badge', () => {
+    const merges = [merge('a', 1), { ...merge(undefined, 2, 'failed'), error: 'rejected (non-fast-forward)' }, merge('c', 3)];
+    const rows = recentMerges({ merges }, 2);
+    expect(rows.map(m => [m.at, m.shortSha, m.badge.tone])).toEqual([[3, 'sha3', 'neutral'], [2, 'sha2', 'warn']]);
+    expect(rows[1].badge.title).toContain('rejected (non-fast-forward)');
+    expect(recentMerges({ merges: [{ ...merge('l', 4), push: 'local', error: 'no upstream' }] })[0].badge).toMatchObject({ tone: 'accent', title: expect.stringContaining('no upstream') });
+    expect(recentMerges(undefined)).toEqual([]);
   });
 });
 
