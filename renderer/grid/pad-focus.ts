@@ -23,3 +23,15 @@ export function setPadFocusedGridId(gridId: number | null): void {
 export function mainOwnsPad(): boolean {
   return ownsPad(padFocusedGridId.value, null);
 }
+
+/**
+ * The main window's pad handler, gated: presses while a grid window has focus
+ * belong to that grid. Only the pad path is gated; the keyboard's arrow/Enter
+ * mapping reaches `handleButton` directly and needs no gate (key events go only
+ * to the focused window).
+ */
+export function gatePadForMain(handleButton: (button: string) => void): (button: string) => void {
+  return (button) => {
+    if (mainOwnsPad()) handleButton(button);
+  };
+}

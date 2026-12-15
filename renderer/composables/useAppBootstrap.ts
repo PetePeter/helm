@@ -13,6 +13,7 @@ import { setSessionCwdResolver } from '../stores/sessions-screen.js';
 import { initConfigCache } from '../bindings.js';
 import { setupGamepad, teardownGamepad } from './useGamepadBootstrap.js';
 import { loadRepeatConfig } from './useGamepadRepeatConfig.js';
+import { gatePadForMain, setPadFocusedGridId } from '../grid/pad-focus.js';
 import { startTimerRefresh, stopTimerRefresh } from './useTimerRefresh.js';
 import { useFlashAttention } from './useFlashAttention.js';
 import { checkForAppUpdate } from './useUpdateCheck.js';
@@ -572,6 +573,10 @@ function setupIpcListeners(): void {
   gridClient.onGridChanged?.(applyGridSnapshot);
   void gridClient.gridGetSnapshot?.().then(applyGridSnapshot).catch(() => undefined);
 
+  // The pad reaches every visible window; while a grid window has OS focus it is the grid's, not ours.
+  gridClient.onGridPadOwner?.(setPadFocusedGridId);
+  void gridClient.gridGetPadOwner?.().then(gridId => setPadFocusedGridId(gridId ?? null)).catch(() => undefined);
+
   // A session leaves through its PTY exiting, or through main removing it
   // first (an MCP close), in which case no pty:exit reaches us. Both are idempotent.
   const dropSession = (sessionId: string): void => {
@@ -786,7 +791,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<void> {
   setupIpcListeners();
 
   // Gamepad
-  setupGamepad(handleButton, handleRelease);
+  setupGamepad(gatePadForMain(handleButton), handleRelease);
 
   // Auto-resume
   await autoResumeSessions(tm);

@@ -23,6 +23,23 @@ Gamepad button and keyboard shortcut mappings.
 | Any button bound to `voice-talk` | Hold to talk to Helm (the operator); release sends. The release is honoured from any pane |
 | Any button bound to `voice-call` | Start / hang up a hands-free call with Helm (voice-activity detection sends each pause). A press while the mic is still opening cancels. Starting a call brings the Sessions pane (and its Helm section) into view |
 
+### Grid window
+
+The grid window has its own pad controls; which window gets the pad is decided by
+OS focus. A focused grid takes every press and the main window ignores the pad
+until focus leaves it; with the main window (or another application) focused,
+the table above applies unchanged. Full rules: [grid-window.md](grid-window.md#gamepad).
+
+| Input | Tile cursor (no tile has the keyboard) | Focused tile (it has the keyboard) |
+|-------|----------------------------------------|------------------------------------|
+| D-Pad / Left Stick | Move the cursor between tiles on the page | The session's CLI-type binding |
+| A | Give the cursor tile the keyboard (a placeholder takes its session back) | The session's binding |
+| B | Nothing | Give the keyboard up, cursor back on that tile |
+| LB / RB | Previous / next page | The session's binding |
+| Y | Maximise / restore the cursor tile | The session's binding |
+| X | Hide the cursor tile (never the last shown one) | The session's binding |
+| Triggers, Back, Sandwich | Nothing (no spawning from a grid) | The session's binding |
+
 ### Session card columns
 
 D-pad Right walks a focused session card's buttons; **A** activates the one you
