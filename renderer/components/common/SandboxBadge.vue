@@ -20,6 +20,9 @@ onMounted(async () => {
     if (info?.active) {
       name.value = info.name;
       dir.value = info.dir;
+      // The OS title already carries the prefix; the document title (what a debugger or a
+      // window list reports) should too.
+      document.title = `[SANDBOX ${info.name}] ${document.title}`;
     }
   } catch {
     // An older main process without the channel: no badge, nothing to break.

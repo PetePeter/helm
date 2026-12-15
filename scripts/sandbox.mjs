@@ -11,10 +11,14 @@
 //   call <tool> [jsonArgs]   invoke a Helm MCP tool on the sandbox (shared bearer). Tools that need a
 //                caller identity (session_send_text, session_send_input, …) take --as=<sessionId>,
 //                which signs a session token with the SANDBOX's own secret.
-//   stop         kill ONLY the process tree this sandbox recorded (sandbox.json / sandbox.pid), after
+//   list         the running sandboxes (pid + dir), found from live `--sandbox=<dir>` command lines.
+//   stop         (--all: every running sandbox) kill ONLY the process tree this sandbox recorded (sandbox.json / sandbox.pid), after
 //                checking its command line still carries this sandbox's --sandbox=<dir>.
 //
 // Driving the UI (screenshots, clicks, DOM text) lives in scripts/sandbox-drive.mjs.
+//
+// ONE sandbox at a time: start/launch reuses a sandbox already running in the same dir and REFUSES while a
+// different one is up. Matching keys on the exact `--sandbox=<dir>` flag, never on the word "sandbox".
 //
 // Options: --as=<sessionId> (call) --name=<n> --dir=<path> --no-build --no-seed --detach --wait --debug-port=<n>
 //          --port=<n> --allow-dir=<path> (repeatable) --enable=<svc,svc> --reseed
@@ -170,6 +174,61 @@ export function commandLineMatchesSandbox(commandLine, dir) {
   return Boolean(match) && normalizePath(match[1]) === normalizePath(dir);
 }
 
+/**
+ * Parse `pid<TAB>name<TAB>commandLine` rows into the sandboxes they describe. Keyed on the exact
+ * `--sandbox=<dir>` flag, never on the word "sandbox": the real Helm also carries Chromium's
+ * `--disable-gpu-sandbox`, and must never be mistaken for one.
+ */
+export function parseSandboxProcesses(rows, names = DEFAULT_PROCESS_NAMES) {
+  const wanted = names.map((name) => name.toLowerCase());
+  const found = [];
+  for (const row of rows) {
+    const [pidText, name = '', ...rest] = row.split('\t');
+    const commandLine = rest.join('\t');
+    const pid = Number(pidText);
+    if (!Number.isInteger(pid) || !wanted.some((base) => name.toLowerCase().replace(/\.exe$/, '') === base)) continue;
+    const match = /(?:^|\s)--sandbox=("[^"]+"|\S+)/.exec(commandLine);
+    if (match) found.push({ pid, dir: match[1].replace(/^"|"$/g, '') });
+  }
+  return found;
+}
+
+const DEFAULT_PROCESS_NAMES = ['electron', 'Helm'];
+
+/** Every running sandbox on this machine (any worktree, any dir), found from live command lines. */
+export function findRunningSandboxes({ names = DEFAULT_PROCESS_NAMES } = {}) {
+  let rows;
+  if (process.platform === 'win32') {
+    const filter = names.map((name) => `$_.Name -ieq '${name}.exe'`).join(' -or ');
+    const probe = spawnSync('powershell.exe', ['-NoProfile', '-Command',
+      `Get-CimInstance Win32_Process | Where-Object { (${filter}) -and $_.CommandLine -match '--sandbox=' } | `
+      + 'ForEach-Object { "{0}`t{1}`t{2}" -f $_.ProcessId, $_.Name, $_.CommandLine }'], { encoding: 'utf8' });
+    rows = (probe.stdout ?? '').split(/\r?\n/).filter(Boolean);
+  } else {
+    const probe = spawnSync('ps', ['-eo', 'pid=,comm=,args='], { encoding: 'utf8' });
+    rows = (probe.stdout ?? '').split('\n').map((line) => {
+      const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+      return m ? `${m[1]}\t${m[2]}\t${m[3]}` : '';
+    }).filter(Boolean);
+  }
+  return parseSandboxProcesses(rows, names).filter((entry) => entry.pid !== process.pid);
+}
+
+/**
+ * ONE sandbox at a time, machine-wide. The same dir already running is reused (never started twice);
+ * a different sandbox running is a refusal that names it, so the caller stops it first.
+ */
+export function decideLaunch(running, dir) {
+  const same = running.find((entry) => normalizePath(entry.dir) === normalizePath(dir));
+  if (same) return { action: 'reuse', pid: same.pid };
+  if (running.length > 0) {
+    const other = running[0];
+    return { action: 'refuse', pid: other.pid, dir: other.dir,
+      error: `already running: a sandbox is up (pid ${other.pid}, ${other.dir}); use stop first (stop --dir=${other.dir})` };
+  }
+  return { action: 'start' };
+}
+
 /** The recorded pid, but only if it is alive AND still this sandbox (a recycled pid must never be signalled). */
 export function liveSandboxPid(dir) {
   const pid = recordedPid(dir);
@@ -185,11 +244,16 @@ function clearRecords(dir) {
 
 export async function start({ flags, allowDirs = [] }) {
   const dir = resolveDir(flags);
-  const running = liveSandboxPid(dir);
-  if (running) {
-    log(`already running (pid ${running}); not starting a second copy`);
-    process.stdout.write(`${JSON.stringify(readRuntime(dir) ?? { pid: running, dir })}\n`);
+  const decision = decideLaunch(findRunningSandboxes(), dir);
+  if (decision.action === 'reuse') {
+    log(`already running (pid ${decision.pid}); reusing it, not starting a second copy`);
+    process.stdout.write(`${JSON.stringify({ ...(readRuntime(dir) ?? { dir }), pid: decision.pid, reused: true })}\n`);
     return 0;
+  }
+  if (decision.action === 'refuse') {
+    log(decision.error);
+    process.stdout.write(`${JSON.stringify({ ok: false, error: decision.error, pid: decision.pid, dir: decision.dir })}\n`);
+    return 1;
   }
   if (flags['no-build'] !== true) build();
 
@@ -263,6 +327,7 @@ export async function call({ flags, positional }) {
  * the stale records are dropped instead.
  */
 export async function stop({ flags }) {
+  if (flags.all === true) return stopAll();
   const dir = resolveDir(flags);
   const recorded = recordedPid(dir);
   if (!recorded) { log('nothing to stop (no sandbox.json / sandbox.pid)'); return 0; }
@@ -273,16 +338,39 @@ export async function stop({ flags }) {
     process.stdout.write(`${JSON.stringify({ stopped: false, pid: recorded })}\n`);
     return 0;
   }
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
-  else process.kill(pid, 'SIGTERM');
-  for (let i = 0; i < 20 && pidAlive(pid); i++) await sleep(250);
+  await killTree(pid);
   clearRecords(dir);
   log(`stopped sandbox pid ${pid}`);
   process.stdout.write(`${JSON.stringify({ stopped: true, pid })}\n`);
   return 0;
 }
 
-const COMMANDS = { start, status, call, stop };
+async function killTree(pid) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+  else process.kill(pid, 'SIGTERM');
+  for (let i = 0; i < 20 && pidAlive(pid); i++) await sleep(250);
+}
+
+/** Stop every sandbox found by command line (each one matched on its own --sandbox=<dir>), and nothing else. */
+async function stopAll() {
+  const stopped = [];
+  for (const entry of findRunningSandboxes()) {
+    await killTree(entry.pid);
+    clearRecords(entry.dir);
+    stopped.push(entry);
+  }
+  process.stdout.write(`${JSON.stringify({ stopped: stopped.length > 0, sandboxes: stopped })}\n`);
+  return 0;
+}
+
+/** `list`: the running sandboxes, one JSON line each — `[]` semantics: no output, exit 1, when none. */
+export async function list() {
+  const running = findRunningSandboxes();
+  for (const entry of running) process.stdout.write(`${JSON.stringify(entry)}\n`);
+  return running.length > 0 ? 0 : 1;
+}
+
+const COMMANDS = { start, status, call, stop, list };
 
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));

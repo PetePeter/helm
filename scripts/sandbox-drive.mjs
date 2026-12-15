@@ -13,7 +13,11 @@
 //          [--mobile [--mobile-host=IP] [--mobile-port=N]]   also run the sandbox's own LAN phone bridge (loopback
 //          only; an Android emulator dials 10.0.2.2) — pair it with: mcp mobile_pair_start / _status / _confirm
 //   status                      pid / MCP / debug-port liveness
-//   stop                        stop this sandbox only
+//   list                        every running sandbox on the machine (pid, dir)
+//   stop [--all]                stop this sandbox only (--all: every running sandbox, matched by its own --sandbox=<dir>)
+//
+// ONE sandbox at a time: launch reuses the one already running in the same dir and refuses while a
+// different one is up ("already running … use stop first").
 //
 // UI (over the sandbox window's remote-debugging port, bound to 127.0.0.1; default 9333):
 //   windows                     list windows: index, title, url
@@ -41,7 +45,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import {
-  liveSandboxPid, mcp, parseArgs, readRuntime, resolveDir, start, status, stop,
+  list, liveSandboxPid, mcp, parseArgs, readRuntime, resolveDir, start, status, stop,
 } from './sandbox.mjs';
 
 export const DEFAULT_DEBUG_PORT = 9333;
@@ -168,7 +172,11 @@ async function attach(runtime, flags) {
   if (windows.length === 0) throw new Error('no windows on the sandbox debug port yet');
   const wanted = flags.window === undefined ? windows.find((w) => w.title.startsWith('[SANDBOX')) ?? windows[0] : windows[Number(flags.window)];
   if (!wanted) throw new Error(`no window ${flags.window} (have ${windows.length})`);
-  return new CdpSession(wanted.ws).open();
+  const cdp = await new CdpSession(wanted.ws).open();
+  // The sandbox window is usually behind the user's own windows. Emulated focus makes the page behave
+  // as focused (key events, :focus, xterm's textarea) WITHOUT raising it or taking the real keyboard focus.
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  return cdp;
 }
 
 async function evaluate(cdp, expression) {
@@ -249,6 +257,10 @@ const COMMANDS = {
 
   async stop({ flags }) {
     return stop({ flags });
+  },
+
+  async list() {
+    return list();
   },
 
   async windows({ flags }) {
