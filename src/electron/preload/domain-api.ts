@@ -1,7 +1,7 @@
 import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
-import type { SessionMission } from '../../types/session.js';
+import type { SessionMission, SessionUpdatedEvent } from '../../types/session.js';
 import type { PlanItem } from '../../types/plan.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
@@ -594,8 +594,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   },
 
   /** Subscribe to session metadata updates such as renames. */
-  onSessionUpdated: (callback: (session: { id: string; name: string; cliType: string; workingDir?: string; title?: string; windowId?: number; state?: string; lastOutputAt?: number; frozen?: boolean; hidden?: boolean }) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: any) => { callback(data); };
+  onSessionUpdated: (callback: (session: SessionUpdatedEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: SessionUpdatedEvent) => { callback(data); };
     ipcRenderer.on('session:updated', listener);
     return () => ipcRenderer.removeListener('session:updated', listener);
   },
@@ -1031,11 +1031,11 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   planRejectSuggestion: (id: string) => ipcRenderer.invoke('plan:rejectSuggestion', id),
 
   /** Get ready plans for a directory */
-  planStartableForDir: (dirPath: string) =>
+  planStartableForDir: (dirPath: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:startableForDir', dirPath),
 
   /** Get plans claimed by a specific session */
-  planDoingForSession: (sessionId: string) =>
+  planDoingForSession: (sessionId: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:doingForSession', sessionId),
 
   /** Get all active plans for a directory across sessions */
@@ -1502,8 +1502,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   },
 
   /** Subscribe to durable-memory invalidation for the owning session. */
-  onMemoryChanged: (callback: (event: { sessionId?: string }) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: { sessionId?: string }) => { callback(data); };
+  onMemoryChanged: (callback: (event: { type?: string; sessionId?: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: { type?: string; sessionId?: string }) => { callback(data); };
     ipcRenderer.on('memory:changed', listener);
     return () => ipcRenderer.removeListener('memory:changed', listener);
   },

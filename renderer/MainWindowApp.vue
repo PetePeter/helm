@@ -1010,7 +1010,7 @@ onMounted(async () => {
 
     unsubContextMenuAction = eventsClient.onContextMenuAction
       ? eventsClient.onContextMenuAction((action: ContextMenuAction) => {
-          contextMenu.sourceSessionId = action.targetSessionId;
+          contextMenu.sourceSessionId = action.targetSessionId ?? '';
           contextMenu.selectedText = action.selectedText;
           contextMenu.hasSelection = !!action.selectedText;
           onContextMenuAction(action);

@@ -22,8 +22,8 @@ interface NavigationController {
 export interface SidebarControllerDeps {
   navStore: NavigationController;
   refreshProjects: () => Promise<void>;
-  doSpawn: (cliType: string, dirPath?: string) => void | Promise<void>;
-  doCloseSession: (sessionId: string) => void | Promise<void>;
+  doSpawn: (cliType: string, dirPath?: string) => Promise<unknown>;
+  doCloseSession: (sessionId: string) => Promise<unknown>;
 }
 
 
