@@ -23,7 +23,7 @@ const CHECK_DELAY_MS = 5_000;
 /** Set while an install is in flight so repeated toast clicks are no-ops. */
 let installing = false;
 /** The current offer: drives the Updates tab's button and a failed install's retry. */
-export const updateOffer = ref<{ version: string; installerUrl: string } | null>(null);
+export const updateOffer = ref<{ version: string } | null>(null);
 /** Install progress for the Updates tab ('' when idle). */
 export const installStatus = ref('');
 /** Whether the offer is on a toast (launch check) — progress then mirrors to it. */
@@ -48,7 +48,7 @@ async function runLaunchCheck(): Promise<void> {
     return; // can't read the setting — respect a possible 'manual' by not checking
   }
   const result = await fetchUpdate();
-  if (result?.update && result.packaged) offerByToast(result.update.version, result.update.installerUrl);
+  if (result?.update && result.packaged) offerByToast(result.update.version);
 }
 
 /**
@@ -68,27 +68,28 @@ export async function checkForAppUpdateNow(): Promise<string> {
     if (toast) removeToast(toast.id);
     offeredByToast = false;
   }
-  updateOffer.value = { version: result.update.version, installerUrl: result.update.installerUrl };
+  updateOffer.value = { version: result.update.version };
   return `Helm v${result.update.version} is available`;
 }
 
 /** Accept the current offer. Repeated calls while installing are no-ops. */
 export function installUpdate(): void {
-  if (updateOffer.value) void runInstall(updateOffer.value.installerUrl);
+  if (updateOffer.value) void runInstall(updateOffer.value.version);
 }
 
 /**
  * Install a release the user picked from the version list (Settings → Updates).
- * Same download → silent install → restart path as the update offer, just fed
- * that release's own installer asset — which may be older than the running
- * version (the caller owns the downgrade confirm). No-op without an installer.
+ * Same path as the update offer: every install, launch toast included, names a
+ * VERSION and main resolves that to GitHub's installer asset itself. The
+ * version may be older than the running one (the caller owns the downgrade
+ * confirm).
  */
-export async function installRelease(release: { installerUrl: string | null }): Promise<void> {
-  if (release.installerUrl) await runInstall(release.installerUrl);
+export async function installRelease(release: { version: string }): Promise<void> {
+  await runInstall(release.version);
 }
 
-function offerByToast(version: string, installerUrl: string): void {
-  updateOffer.value = { version, installerUrl };
+function offerByToast(version: string): void {
+  updateOffer.value = { version };
   offeredByToast = true;
   const { addToast } = useToast();
   addToast({
@@ -96,7 +97,7 @@ function offerByToast(version: string, installerUrl: string): void {
     message: `Helm v${version} available — click to update`,
     type: 'info',
     persistent: true,
-    onClick: () => void runInstall(installerUrl),
+    onClick: () => void runInstall(version),
   });
 }
 
@@ -114,7 +115,7 @@ function showProgress(message: string): void {
   if (offeredByToast) useToast().addToast({ key: UPDATE_TOAST_KEY, message, type: 'info', persistent: true });
 }
 
-async function runInstall(installerUrl: string): Promise<void> {
+async function runInstall(version: string): Promise<void> {
   if (installing) return; // second click while already in flight
   installing = true;
   showProgress('Downloading update…');
@@ -134,7 +135,7 @@ async function runInstall(installerUrl: string): Promise<void> {
   });
 
   try {
-    const result = await updateClient.updateInstall(installerUrl);
+    const result = await updateClient.updateInstall(version);
     if (!result.success) {
       reportFailure(result.error ?? 'unknown error');
       return;
@@ -152,5 +153,5 @@ function reportFailure(reason: string): void {
   installing = false;
   installStatus.value = `Update failed: ${reason}`;
   useToast().addToast({ key: UPDATE_ERROR_TOAST_KEY, message: `Update failed: ${reason}`, type: 'error', duration: 8000 });
-  if (offeredByToast && updateOffer.value) offerByToast(updateOffer.value.version, updateOffer.value.installerUrl);
+  if (offeredByToast && updateOffer.value) offerByToast(updateOffer.value.version);
 }

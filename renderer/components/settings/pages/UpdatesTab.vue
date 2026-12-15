@@ -112,7 +112,7 @@ async function onCheckNow(): Promise<void> {
           aria-label="Helm version"
           :disabled="loading || releases.length === 0"
         >
-          <option v-for="release in releases" :key="release.version" :value="release.version" :disabled="!release.hasInstaller">{{ releaseOptionLabel(release) }}</option>
+          <option v-for="release in releases" :key="release.version" :value="release.version">{{ releaseOptionLabel(release) }}</option>
         </select>
         <AppButton variant="primary" size="sm"
           class="focusable updates-version-install"

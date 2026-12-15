@@ -53,7 +53,7 @@ const RAW = [
   gh('3.12.0', { body: '- faster things\n<img src=x onerror=alert(1)>' }),
   gh('3.11.1'),
   gh('3.10.0'),
-  gh('3.9.0', { assets: [] }),
+  gh('3.9.0', { assets: [] }),   // no Windows installer: not offered at all
 ];
 
 function answer(over: Record<string, unknown> = {}) {
@@ -93,14 +93,14 @@ describe('version dropdown', () => {
       'v3.12.0 — 2026/11/05',
       'v3.11.1 — 2026/11/05 (current)',
       'v3.10.0 — 2026/11/05',
-      'v3.9.0 — 2026/11/05 (no Windows installer)',
     ]);
   });
 
-  it('makes a release with no Windows installer unselectable', async () => {
+  it('offers no entry for a release without a Windows installer', async () => {
     await open();
-    const bare = Array.from((picker().element as HTMLSelectElement).options).find(o => o.value === '3.9.0')!;
-    expect(bare.disabled).toBe(true);
+    const options = Array.from((picker().element as HTMLSelectElement).options);
+    expect(options.map(o => o.value)).toEqual(['3.12.0', '3.11.1', '3.10.0']);
+    expect(options.every(o => !o.disabled)).toBe(true);
   });
 
   it('shows the selected release\'s notes as plain text, never as markup', async () => {
@@ -139,7 +139,7 @@ describe('installing a chosen version', () => {
     await installButton().trigger('click');
     await flushPromises();
     expect(dialog()).toBeNull();
-    expect(ipc.updateInstall).toHaveBeenCalledWith(dl('3.12.0'));
+    expect(ipc.updateInstall).toHaveBeenCalledWith('3.12.0');
   });
 
   it('is disabled while the running version is selected', async () => {
@@ -162,7 +162,7 @@ describe('installing a chosen version', () => {
     confirm.click();
     await flushPromises();
     expect(ipc.updateInstall).toHaveBeenCalledTimes(1);
-    expect(ipc.updateInstall).toHaveBeenCalledWith(dl('3.10.0'));
+    expect(ipc.updateInstall).toHaveBeenCalledWith('3.10.0');
   });
 
   it('installs nothing when the downgrade is cancelled', async () => {

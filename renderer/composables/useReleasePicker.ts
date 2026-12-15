@@ -3,10 +3,11 @@
  * version". One instance per Updates tab; the list lives in main (cached,
  * ETag-revalidated), so this only mirrors the last answer.
  *
- * Which versions are installable, which need a downgrade confirm and what the
- * dropdown says are decided here, not in the template, so they are testable.
- * Installing hands the chosen release's own asset to the shared install path
- * in useUpdateCheck — one downloader, one restart flow.
+ * Every listed release is installable (main drops the ones without a Windows
+ * installer); the exceptions are the running version and dev builds. Which
+ * need a downgrade confirm and what the dropdown says are decided here, not in
+ * the template, so they are testable. Installing hands the chosen VERSION to
+ * the shared install path in useUpdateCheck — one downloader, one restart flow.
  */
 
 import { computed, ref } from 'vue';
@@ -23,11 +24,7 @@ export function formatReleaseDate(iso: string): string {
 /** One dropdown row: `v3.10.0 — 2026/11/05 (current)`. */
 export function releaseOptionLabel(release: ReleaseListItem): string {
   const date = formatReleaseDate(release.publishedAt);
-  const flags = [
-    release.isCurrent ? 'current' : '',
-    release.hasInstaller ? '' : 'no Windows installer',
-  ].filter(Boolean);
-  return `v${release.version}${date ? ` — ${date}` : ''}${flags.length ? ` (${flags.join(', ')})` : ''}`;
+  return `v${release.version}${date ? ` — ${date}` : ''}${release.isCurrent ? ' (current)' : ''}`;
 }
 
 function describeProblem(result: ReleaseListResult): string {
@@ -61,7 +58,7 @@ export function useReleasePicker() {
   const selected = computed(() => releases.value.find(r => r.version === selectedVersion.value) ?? null);
   const isDowngrade = computed(() => selected.value?.relation === 'older');
   const canInstall = computed(() =>
-    packaged.value && selected.value !== null && selected.value.hasInstaller && selected.value.relation !== 'current');
+    packaged.value && selected.value !== null && selected.value.relation !== 'current');
   const downgradeMessage = computed(() => (selected.value ? downgradeConfirmMessage(selected.value.version) : ''));
 
   /** `force` is the Refresh button: skip main's short cache (it still honours rate limits). */

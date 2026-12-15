@@ -26,7 +26,6 @@ const row = (version: string, relation: 'newer' | 'current' | 'older', over: Rec
   releaseUrl: `https://github.com/PetePeter/helm/releases/tag/v${version}`,
   notes: `notes ${version}`,
   installerUrl: dl(version),
-  hasInstaller: true,
   isCurrent: relation === 'current',
   relation,
   ...over,
@@ -42,7 +41,7 @@ const LIST = {
     row('3.12.0', 'newer'),
     row('3.11.1', 'current'),
     row('3.10.0', 'older'),
-    row('3.9.0', 'older', { hasInstaller: false, installerUrl: null }),
+    row('3.9.0', 'older'),
   ],
 };
 
@@ -123,11 +122,9 @@ describe('what can be installed', () => {
     }
   });
 
-  it('refuses the running version and releases with no Windows installer', async () => {
+  it('refuses the running version', async () => {
     const { picker } = await mountPicker();
     picker.selectedVersion.value = '3.11.1';
-    expect(picker.canInstall.value).toBe(false);
-    picker.selectedVersion.value = '3.9.0';
     expect(picker.canInstall.value).toBe(false);
   });
 
@@ -144,7 +141,7 @@ describe('installing a chosen version', () => {
     await picker.requestInstall();
     expect(picker.confirmingDowngrade.value).toBe(false);
     expect(update.updateInstall).toHaveBeenCalledTimes(1);
-    expect(update.updateInstall).toHaveBeenCalledWith(dl('3.12.0'));
+    expect(update.updateInstall).toHaveBeenCalledWith('3.12.0');
   });
 
   it('asks before downgrading and installs nothing until confirmed', async () => {
@@ -158,7 +155,7 @@ describe('installing a chosen version', () => {
 
     await picker.confirmDowngrade();
     expect(picker.confirmingDowngrade.value).toBe(false);
-    expect(update.updateInstall).toHaveBeenCalledWith(dl('3.10.0'));
+    expect(update.updateInstall).toHaveBeenCalledWith('3.10.0');
   });
 
   it('cancelling the downgrade installs nothing', async () => {
@@ -170,9 +167,9 @@ describe('installing a chosen version', () => {
     expect(update.updateInstall).not.toHaveBeenCalled();
   });
 
-  it('does nothing for a version that cannot be installed', async () => {
+  it('does nothing for the running version', async () => {
     const { picker } = await mountPicker();
-    picker.selectedVersion.value = '3.9.0';
+    picker.selectedVersion.value = '3.11.1';
     await picker.requestInstall();
     await picker.confirmDowngrade();
     expect(update.updateInstall).not.toHaveBeenCalled();
@@ -180,11 +177,10 @@ describe('installing a chosen version', () => {
 });
 
 describe('releaseOptionLabel', () => {
-  it('labels the running version and installer-less releases, with a yyyy/mm/dd date', async () => {
+  it('labels the running version, with a yyyy/mm/dd date', async () => {
     const { mod } = await mountPicker();
     const { releaseOptionLabel } = mod;
     expect(releaseOptionLabel(row('3.11.1', 'current'))).toBe('v3.11.1 — 2026/11/05 (current)');
-    expect(releaseOptionLabel(row('3.9.0', 'older', { hasInstaller: false, installerUrl: null }))).toBe('v3.9.0 — 2026/11/05 (no Windows installer)');
     expect(releaseOptionLabel(row('3.8.0', 'older', { publishedAt: '' }))).toBe('v3.8.0');
   });
 });
