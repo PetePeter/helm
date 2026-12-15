@@ -65,7 +65,9 @@ export interface TranscriptUsageCacheOptions {
   io?: TranscriptUsageIo;
   /** How old an entry may be before `latest()` re-checks the file in the background. */
   revalidateAfterMs?: number;
-  /** Paths remembered at once; the oldest is forgotten first. Sessions come and go, paths pile up. */
+  /** How long to leave a file alone after it existed but could not be read (a lock, an antivirus scan). */
+  retryBackoffMs?: number;
+  /** Paths remembered at once; the one used longest ago is forgotten first. Sessions come and go, paths pile up. */
   maxEntries?: number;
   /** Defaults to the transcript reader's own bound. */
   tailBytes?: number;
@@ -77,7 +79,15 @@ interface Entry {
   result: TranscriptUsageResult;
   /** When the file was last compared with this entry. */
   checkedAt: number;
+  /**
+   * Set when the file was there but could not be read. Such an entry says
+   * nothing about the file's contents, so it is never a hit: it only holds the
+   * last good result to serve, and the time before which to leave the file alone.
+   */
+  retryAt?: number;
 }
+
+export type TranscriptUsageChangeListener = (path: string, result: TranscriptUsageResult) => void;
 
 const UNAVAILABLE: TranscriptUsageResult = { status: 'unavailable' };
 
@@ -86,11 +96,22 @@ function sameStamp(a: TranscriptFileStamp | undefined, b: TranscriptFileStamp | 
   return a.size === b.size && a.mtimeMs === b.mtimeMs;
 }
 
+/** Whether two readings say the same thing about context (what a row shows). */
+function sameReading(a: TranscriptUsageResult, b: TranscriptUsageResult): boolean {
+  if (a.status !== b.status) return false;
+  if (a.status !== 'usage' || b.status !== 'usage') return true;
+  return a.usage.contextTokens === b.usage.contextTokens
+    && a.usage.contextWindow === b.usage.contextWindow
+    && a.measuredAtIso === b.measuredAtIso;
+}
+
 export class TranscriptUsageCache {
   private readonly entries = new Map<string, Entry>();
   private readonly inflight = new Map<string, Promise<TranscriptUsageResult>>();
+  private readonly listeners = new Set<TranscriptUsageChangeListener>();
   private readonly io: TranscriptUsageIo;
   private readonly revalidateAfterMs: number;
+  private readonly retryBackoffMs: number;
   private readonly maxEntries: number;
   private readonly tailBytes: number | undefined;
   private readonly now: () => number;
@@ -98,6 +119,7 @@ export class TranscriptUsageCache {
   constructor(options: TranscriptUsageCacheOptions = {}) {
     this.io = options.io ?? fsTranscriptIo;
     this.revalidateAfterMs = options.revalidateAfterMs ?? 2_000;
+    this.retryBackoffMs = options.retryBackoffMs ?? 1_000;
     this.maxEntries = options.maxEntries ?? 512;
     this.tailBytes = options.tailBytes;
     this.now = options.now ?? Date.now;
@@ -108,15 +130,16 @@ export class TranscriptUsageCache {
    * and a tail read only if the transcript changed since the last look.
    */
   read(path: string): TranscriptUsageResult {
-    const stamp = this.io.statSync(path);
     const entry = this.entries.get(path);
-    if (entry && sameStamp(entry.stamp, stamp)) {
+    if (entry && this.backingOff(entry)) return this.touch(path, entry).result;
+
+    const stamp = this.io.statSync(path);
+    if (entry && entry.retryAt === undefined && sameStamp(entry.stamp, stamp)) {
       entry.checkedAt = this.now();
-      return entry.result;
+      return this.touch(path, entry).result;
     }
     const result = stamp ? this.io.readSync(path, this.tailBytes) : UNAVAILABLE;
-    this.store(path, stamp, result);
-    return result;
+    return this.settle(path, entry, stamp, result);
   }
 
   /**
@@ -127,7 +150,7 @@ export class TranscriptUsageCache {
   latest(path: string): TranscriptUsageResult | undefined {
     const entry = this.entries.get(path);
     if (!entry || this.now() - entry.checkedAt >= this.revalidateAfterMs) void this.refresh(path);
-    return entry?.result;
+    return entry ? this.touch(path, entry).result : undefined;
   }
 
   /** Bring one path up to date without blocking: a stat, then a tail read only if it changed. */
@@ -144,15 +167,26 @@ export class TranscriptUsageCache {
     while (this.inflight.size > 0) await Promise.allSettled([...this.inflight.values()]);
   }
 
+  /** Called with a path whenever a read changes what it says about context. Returns the unsubscribe. */
+  onChange(listener: TranscriptUsageChangeListener): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
   forget(path: string): void {
     this.entries.delete(path);
   }
 
   private async revalidate(path: string): Promise<TranscriptUsageResult> {
     try {
+      const prior = this.entries.get(path);
+      if (prior && this.backingOff(prior)) {
+        prior.checkedAt = this.now(); // so `latest()` is not asking again on every call
+        return prior.result;
+      }
       const stamp = await this.io.stat(path);
       const entry = this.entries.get(path);
-      if (entry && sameStamp(entry.stamp, stamp)) {
+      if (entry && entry.retryAt === undefined && sameStamp(entry.stamp, stamp)) {
         entry.checkedAt = this.now();
         return entry.result;
       }
@@ -160,21 +194,64 @@ export class TranscriptUsageCache {
       // A synchronous read may have stored a newer look while this one was in flight.
       const current = this.entries.get(path);
       if (current?.stamp && stamp && current.stamp.mtimeMs > stamp.mtimeMs) return current.result;
-      this.store(path, stamp, result);
-      return result;
+      return this.settle(path, current, stamp, result);
     } catch {
       // The cache must never throw into a list call: keep what is known.
       return this.entries.get(path)?.result ?? UNAVAILABLE;
     }
   }
 
-  private store(path: string, stamp: TranscriptFileStamp | undefined, result: TranscriptUsageResult): void {
-    this.entries.delete(path); // re-insert last, so eviction takes the longest-untouched path
-    this.entries.set(path, { stamp, result, checkedAt: this.now() });
+  private backingOff(entry: Entry): boolean {
+    return entry.retryAt !== undefined && this.now() < entry.retryAt;
+  }
+
+  /**
+   * Record a look at the file. A file that is there but would not read is not
+   * the same as a file with nothing in it: remember the last good reading (a
+   * locked transcript must not blank a row or let the tracker clear its
+   * snapshot), and try again after a backoff rather than treating the failure
+   * as the file's state.
+   */
+  private settle(
+    path: string,
+    prior: Entry | undefined,
+    stamp: TranscriptFileStamp | undefined,
+    result: TranscriptUsageResult,
+  ): TranscriptUsageResult {
+    const now = this.now();
+    if (stamp && result.status === 'unavailable') {
+      const held = prior?.result ?? UNAVAILABLE;
+      this.put(path, { stamp, result: held, checkedAt: now, retryAt: now + this.retryBackoffMs });
+      return held;
+    }
+    this.put(path, { stamp, result, checkedAt: now });
+    if (!prior || !sameReading(prior.result, result)) this.notify(path, result);
+    return result;
+  }
+
+  /** Mark as just used, so eviction takes the path nobody has asked about for longest. */
+  private touch(path: string, entry: Entry): Entry {
+    this.entries.delete(path);
+    this.entries.set(path, entry);
+    return entry;
+  }
+
+  private put(path: string, entry: Entry): void {
+    this.touch(path, entry);
     while (this.entries.size > this.maxEntries) {
       const oldest = this.entries.keys().next().value;
       if (oldest === undefined) break;
       this.entries.delete(oldest);
+    }
+  }
+
+  private notify(path: string, result: TranscriptUsageResult): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(path, result);
+      } catch {
+        // A broken observer must not break a read.
+      }
     }
   }
 }

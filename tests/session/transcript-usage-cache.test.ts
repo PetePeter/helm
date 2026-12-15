@@ -195,3 +195,152 @@ describe('TranscriptUsageCache.latest (no I/O on the call path)', () => {
     expect(tokensOf(cache.latest(c))).toBe(300);
   });
 });
+
+/** Real filesystem whose tail reads fail (a sharing violation, AV scan) until `recover()`. */
+function flakyIo() {
+  const real = countingIo();
+  let failing = true;
+  let failedReads = 0;
+  const io: TranscriptUsageIo = {
+    ...real.io,
+    readSync: (path, tailBytes) => {
+      if (!failing) return real.io.readSync(path, tailBytes);
+      failedReads++;
+      return { status: 'unavailable' };
+    },
+    read: async (path, tailBytes) => {
+      if (!failing) return real.io.read(path, tailBytes);
+      failedReads++;
+      return { status: 'unavailable' };
+    },
+  };
+  return { io, recover: () => { failing = false; }, fail: () => { failing = true; }, failedReads: () => failedReads };
+}
+
+describe('TranscriptUsageCache when a read fails but the file is there', () => {
+  it('does not remember the failure as the file\'s state: it is retried after a short backoff and recovers', () => {
+    const path = transcript('t.jsonl', 1_000);
+    const flaky = flakyIo();
+    let now = 10_000;
+    const cache = new TranscriptUsageCache({ io: flaky.io, now: () => now, retryBackoffMs: 1_000 });
+
+    expect(cache.read(path)).toEqual({ status: 'unavailable' });
+    flaky.recover();
+
+    // Inside the backoff nothing is hammered, even though the file would now read.
+    now += 500;
+    expect(cache.read(path)).toEqual({ status: 'unavailable' });
+    expect(flaky.failedReads()).toBe(1);
+
+    // The file never changed, yet the next look after the backoff reads it again.
+    now += 500;
+    expect(tokensOf(cache.read(path))).toBe(1_000);
+    expect(tokensOf(cache.read(path))).toBe(1_000);
+  });
+
+  it('keeps serving the last good reading while a re-read of a grown transcript keeps failing', () => {
+    const path = transcript('t.jsonl', 1_000);
+    const flaky = flakyIo();
+    flaky.recover();
+    let now = 10_000;
+    const cache = new TranscriptUsageCache({ io: flaky.io, now: () => now, retryBackoffMs: 1_000 });
+    expect(tokensOf(cache.read(path))).toBe(1_000);
+
+    flaky.fail();
+    appendFileSync(path, reply(2_000));
+    expect(tokensOf(cache.read(path))).toBe(1_000); // not "unavailable": a locked file is not an empty one
+
+    flaky.recover();
+    now += 1_000;
+    expect(tokensOf(cache.read(path))).toBe(2_000);
+  });
+
+  it('retries a failed background refresh instead of treating the transcript as settled', async () => {
+    const path = transcript('t.jsonl', 1_000);
+    const flaky = flakyIo();
+    let now = 10_000;
+    const cache = new TranscriptUsageCache({ io: flaky.io, now: () => now, revalidateAfterMs: 2_000, retryBackoffMs: 1_000 });
+
+    expect(cache.latest(path)).toBeUndefined();
+    await cache.whenIdle();
+    expect(flaky.failedReads()).toBe(1);
+
+    flaky.recover();
+    now += 2_000;
+    cache.latest(path);
+    await cache.whenIdle();
+    expect(tokensOf(cache.latest(path))).toBe(1_000);
+  });
+
+  it('does not hammer a locked file from the background either', async () => {
+    const path = transcript('t.jsonl', 1_000);
+    const flaky = flakyIo();
+    let now = 10_000;
+    // Revalidating sooner than the backoff would otherwise re-read on every call.
+    const cache = new TranscriptUsageCache({ io: flaky.io, now: () => now, revalidateAfterMs: 100, retryBackoffMs: 5_000 });
+    cache.latest(path);
+    await cache.whenIdle();
+
+    for (let i = 0; i < 20; i++) {
+      now += 200;
+      cache.latest(path);
+      await cache.whenIdle();
+    }
+    expect(flaky.failedReads()).toBe(1);
+  });
+});
+
+describe('TranscriptUsageCache.onChange', () => {
+  it('reports a path only when what it says about context changed', async () => {
+    const path = transcript('t.jsonl', 1_000);
+    let now = 10_000;
+    const cache = new TranscriptUsageCache({ now: () => now, revalidateAfterMs: 2_000 });
+    const changed: Array<[string, number | undefined]> = [];
+    cache.onChange((changedPath, result) => changed.push([changedPath, tokensOf(result)]));
+
+    cache.read(path);
+    cache.read(path);
+    expect(changed).toEqual([[path, 1_000]]);
+
+    // Revalidated and unchanged, then grown without a new reply: nothing to report.
+    now += 2_000;
+    cache.latest(path);
+    await cache.whenIdle();
+    appendFileSync(path, JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' } }) + '\n');
+    now += 2_000;
+    cache.latest(path);
+    await cache.whenIdle();
+    expect(changed).toHaveLength(1);
+
+    appendFileSync(path, reply(2_000));
+    now += 2_000;
+    cache.latest(path);
+    await cache.whenIdle();
+    expect(changed).toEqual([[path, 1_000], [path, 2_000]]);
+  });
+
+  it('stops reporting once unsubscribed', () => {
+    const path = transcript('t.jsonl', 1_000);
+    const cache = new TranscriptUsageCache();
+    const seen: string[] = [];
+    const off = cache.onChange((changedPath) => seen.push(changedPath));
+    off();
+    cache.read(path);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('TranscriptUsageCache eviction', () => {
+  it('evicts the path used least recently, not the one stored least recently', () => {
+    const cache = new TranscriptUsageCache({ maxEntries: 2, revalidateAfterMs: 1e12 });
+    const [a, b, c] = ['a', 'b', 'c'].map((name, i) => transcript(`${name}.jsonl`, 100 * (i + 1)));
+    cache.read(a);
+    cache.read(b);
+    expect(tokensOf(cache.latest(a))).toBe(100); // a is in use again: b is now the idle one
+    cache.read(c);
+
+    expect(tokensOf(cache.latest(a))).toBe(100);
+    expect(cache.latest(b)).toBeUndefined();
+    expect(tokensOf(cache.latest(c))).toBe(300);
+  });
+});
