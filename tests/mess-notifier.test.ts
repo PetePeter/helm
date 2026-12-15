@@ -177,18 +177,21 @@ describe('MessNotifier: reminder fires 1 minute after a stop, once, only with un
     ctx.notifier.dispose();
   });
 
-  it('does not treat a transition it never saw start as a stop', async () => {
+  it('treats a session getting quieter (inactive to idle) as the same stop, not a new one', async () => {
     vi.useFakeTimers();
     const ctx = setup();
-    ctx.manager.post('sender', 'hello');
+    work(ctx);
+    stop(ctx);
+    vi.advanceTimersByTime(30_000);
+    ctx.manager.post('sender', 'mail');
     await flush();
-    ctx.deliveries.length = 0;
+    expect(ctx.deliveries).toEqual([POKE]); // the entry poke, 30 s in
 
-    stop(ctx); // no preceding active: the notifier never saw the session working
-    vi.advanceTimersByTime(5 * MINUTE);
+    stop(ctx, 'idle');
+    vi.advanceTimersByTime(30 * MINUTE);
     await flush();
 
-    expect(ctx.deliveries).toEqual([]);
+    expect(ctx.deliveries).toEqual([POKE]);
     ctx.notifier.dispose();
   });
 });
@@ -325,9 +328,10 @@ describe('MessNotifier: never when frozen, refused, or looping on its own poke',
     ctx.notifier.dispose();
   });
 
-  // The poke is itself a prompt: the session works, then stops. Counting that
-  // stop would re-poke every minute for a session that never reads its mail.
-  it('does not re-arm on the stop that ends the turn its own poke started', async () => {
+  // The poke is itself a prompt: the session works, then stops. A stop reminder
+  // needs a NEW entry since the last poke, so a session that ignores its mail is
+  // not re-poked by its own turns however many quiet blips they have.
+  it('does not re-poke mail it already announced, however many turns and blips follow', async () => {
     vi.useFakeTimers();
     const ctx = setup();
     ctx.manager.post('sender', 'ignored mail');
@@ -335,33 +339,13 @@ describe('MessNotifier: never when frozen, refused, or looping on its own poke',
     expect(ctx.deliveries).toHaveLength(1);
 
     work(ctx);
-    stop(ctx);
-    vi.advanceTimersByTime(30 * MINUTE);
-    await flush();
-    expect(ctx.deliveries).toHaveLength(1);
-
-    // Genuinely new work is a genuine stop again.
+    stop(ctx); // a quiet blip mid-turn
     work(ctx);
-    stop(ctx);
-    vi.advanceTimersByTime(MINUTE);
+    stop(ctx); // the turn's real stop
+    vi.advanceTimersByTime(30 * MINUTE);
     await flush();
-    expect(ctx.deliveries).toHaveLength(2);
-    ctx.notifier.dispose();
-  });
-
-  it('counts work that starts while the poke is still being written as the poke\'s own turn', async () => {
-    vi.useFakeTimers();
-    const ctx = setup();
-    ctx.sendSystemReminder.mockImplementationOnce(async (_sessionId: string, text: string) => {
-      ctx.deliveries.push(text);
-      work(ctx); // the CLI reacts before the write call has returned
-      await Promise.resolve();
-    });
-    ctx.manager.post('sender', 'ignored mail');
-    await flush();
-    await flush();
-
-    stop(ctx);
+    work(ctx);
+    stop(ctx); // and a whole later turn
     vi.advanceTimersByTime(30 * MINUTE);
     await flush();
 
@@ -369,7 +353,7 @@ describe('MessNotifier: never when frozen, refused, or looping on its own poke',
     ctx.notifier.dispose();
   });
 
-  it('an entry that lands during the poke turn is not swallowed by that turn ending', async () => {
+  it('a new entry after a poke re-enables the stop reminder', async () => {
     vi.useFakeTimers();
     const ctx = setup();
     ctx.manager.post('sender', 'first');
@@ -411,20 +395,84 @@ describe('MessNotifier: never when frozen, refused, or looping on its own poke',
     ctx.notifier.dispose();
   });
 
-  it('a poke that produced no activity does not swallow a later, real stop', async () => {
+  it('a mid-write entry is announced a minute later even when the poke starts no turn at all', async () => {
     vi.useFakeTimers();
     const ctx = setup();
-    ctx.manager.post('sender', 'hello');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    ctx.sendSystemReminder.mockImplementationOnce(async (_sessionId: string, text: string) => {
+      ctx.deliveries.push(text);
+      await gate;
+    });
+    ctx.manager.post('sender', 'first');
     await flush();
-    expect(ctx.deliveries).toHaveLength(1);
+    ctx.manager.post('sender', 'second, mid-write');
+    await flush();
+    release();
+    await flush();
 
-    vi.advanceTimersByTime(10 * MINUTE); // the poke woke nothing
+    vi.advanceTimersByTime(MINUTE);
+    await flush();
+
+    expect(ctx.deliveries).toEqual([POKE, '[HELM_MESS] 2 new — call mess_check']);
+    ctx.notifier.dispose();
+  });
+
+  it('a failed write followed by a late entry still announces that entry', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    let fail!: () => void;
+    const gate = new Promise<void>((_resolve, reject) => { fail = () => reject(new Error('pty exited')); });
+    ctx.sendSystemReminder.mockImplementationOnce(async () => { await gate; });
+    ctx.manager.post('sender', 'first');
+    await flush();
+    ctx.manager.post('sender', 'second, mid-write');
+    await flush();
+    fail();
+    await flush();
+    expect(ctx.deliveries).toEqual([]);
+
+    vi.advanceTimersByTime(MINUTE);
+    await flush();
+    expect(ctx.deliveries).toEqual(['[HELM_MESS] 2 new — call mess_check']);
+
+    // The stale mid-write flag must not leak into the next entry either.
+    ctx.manager.post('sender', 'third');
+    await flush();
+    expect(ctx.deliveries).toEqual(['[HELM_MESS] 2 new — call mess_check', '[HELM_MESS] 3 new — call mess_check']);
+    ctx.notifier.dispose();
+  });
+
+  it('a failed write leaves the mail owed: the next stop pokes it', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    ctx.sendSystemReminder.mockRejectedValueOnce(new Error('pty exited'));
+    ctx.manager.post('sender', 'first');
+    await flush();
+    vi.advanceTimersByTime(30 * MINUTE);
+    await flush();
+    expect(ctx.deliveries).toEqual([]);
+
     work(ctx);
     stop(ctx);
     vi.advanceTimersByTime(MINUTE);
     await flush();
 
-    expect(ctx.deliveries).toHaveLength(2);
+    expect(ctx.deliveries).toEqual([POKE]);
+    ctx.notifier.dispose();
+  });
+
+  it('ignores activity for a session that was removed: no state, no timer', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    ctx.manager.post('sender', 'hello');
+    await flush();
+    ctx.sessions.removeSession('receiver');
+
+    ctx.stateDetector.emit('activity-change', { sessionId: 'receiver', level: 'active' });
+    ctx.stateDetector.emit('activity-change', { sessionId: 'receiver', level: 'inactive' });
+
+    expect(vi.getTimerCount()).toBe(0);
     ctx.notifier.dispose();
   });
 
@@ -463,6 +511,99 @@ describe('MessNotifier: never when frozen, refused, or looping on its own poke',
     second.sessions.removeSession('receiver');
     expect(vi.getTimerCount()).toBe(0);
     second.notifier.dispose();
+  });
+});
+
+describe('MessNotifier: frozen sessions and restarts', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('pokes once on thaw when a stop\'s minute elapsed while the session was frozen', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    work(ctx);
+    ctx.manager.post('sender', 'hello');
+    stop(ctx);
+    ctx.sessions.setSessionFrozen('receiver', true);
+    vi.advanceTimersByTime(10 * MINUTE);
+    await flush();
+    expect(ctx.deliveries).toEqual([]);
+
+    ctx.sessions.setSessionFrozen('receiver', false);
+    await flush();
+    expect(ctx.deliveries).toEqual([POKE]);
+
+    ctx.sessions.setSessionFrozen('receiver', true);
+    ctx.sessions.setSessionFrozen('receiver', false);
+    await flush();
+    expect(ctx.deliveries).toHaveLength(1);
+    ctx.notifier.dispose();
+  });
+
+  it('does not poke on thaw when the mail was read while frozen', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    work(ctx);
+    ctx.manager.post('sender', 'hello');
+    stop(ctx);
+    ctx.sessions.setSessionFrozen('receiver', true);
+    vi.advanceTimersByTime(10 * MINUTE);
+    ctx.manager.check('receiver');
+
+    ctx.sessions.setSessionFrozen('receiver', false);
+    await flush();
+
+    expect(ctx.deliveries).toEqual([]);
+    ctx.notifier.dispose();
+  });
+
+  it('does not poke on thaw a session that was never owed a reminder', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    ctx.sessions.setSessionFrozen('receiver', true);
+    ctx.sessions.setSessionFrozen('receiver', false);
+    await flush();
+
+    expect(ctx.deliveries).toEqual([]);
+    ctx.notifier.dispose();
+  });
+
+  // The notifier never saw these sessions work, so after a restart (or a profile
+  // switch building a fresh notifier) the first idle state it observes IS the stop.
+  it('treats the first idle state it observes of a session holding unread mail as a stop', async () => {
+    vi.useFakeTimers();
+    const first = setup();
+    first.notifier.dispose();
+    first.manager.post('sender', 'posted while no notifier was running');
+    const second = new MessNotifier(
+      first.manager, first.sessions, first.stateDetector as any, { sendSystemReminder: first.sendSystemReminder }, () => true,
+    );
+
+    vi.advanceTimersByTime(MINUTE - 1);
+    await flush();
+    expect(first.deliveries).toEqual([]);
+    vi.advanceTimersByTime(1);
+    await flush();
+
+    expect(first.deliveries).toEqual([POKE]);
+    second.dispose();
+  });
+
+  it('stays silent after a restart when the session holds no unread mail', async () => {
+    vi.useFakeTimers();
+    const first = setup();
+    first.notifier.dispose();
+    const second = new MessNotifier(
+      first.manager, first.sessions, first.stateDetector as any, { sendSystemReminder: first.sendSystemReminder }, () => true,
+    );
+
+    vi.advanceTimersByTime(30 * MINUTE);
+    await flush();
+
+    expect(first.deliveries).toEqual([]);
+    second.dispose();
   });
 });
 

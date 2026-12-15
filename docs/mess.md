@@ -190,9 +190,10 @@ A session is reminded in exactly two situations, and each reminds **at most
 once**:
 
 1. **It stopped.** It went from working (`active`) to not working and stayed
-   that way for **1 minute**, and it has unread Mess. The minute is a timer
-   started by the stop; if the session starts working again before it ends the
-   timer is void, and the next stop starts a fresh minute.
+   that way for **1 minute**, and it has unread Mess **that no poke has
+   announced yet**. The minute is a timer started by the stop; if the session
+   starts working again before it ends the timer is void, and the next stop
+   starts a fresh minute.
 2. **A new entry affects it while it is not working.** The entry is poked at
    once, one poke per entry (a targeted entry affects only its target; a
    session never hears about its own entries). An entry that arrives while the
@@ -203,23 +204,27 @@ stateDiagram-v2
     [*] --> Working
     Working --> Stopped: active to inactive/idle
     Stopped --> Working: starts work (timer void)
-    Stopped --> Poked: 1 min elapsed AND unread
+    Stopped --> Poked: 1 min elapsed AND an unannounced entry AND unread
     Stopped --> Poked: new entry affects it
     Poked --> Working: the poke is a prompt
-    Working --> Stopped: its own turn ends (ignored, no new timer)
+    Stopped --> Frozen: frozen before the minute is up
+    Frozen --> Poked: thawed, reminder was due (once)
 ```
+
+"Unannounced" is the guard against a loop. A poke is itself a prompt: the
+session works on it and stops again, possibly with quiet blips mid-turn. If a
+stop alone were enough, a session that ignores its mail would be re-poked after
+every turn. So a stop reminder needs an entry that arrived **since the last
+poke**; a poke clears that, a new entry sets it, and a session that has been
+told and chooses not to read is left alone until something new lands. A write
+that fails announces nothing, so the mail stays owed.
 
 Nothing else pokes. There is **no cooldown and no retry timer**: a failed or
 unconfirmed write is dropped, and the next stop or new entry is the next
 chance. A poke that has just told the session about everything unread also
 cancels the stop reminder still waiting for its minute, so one stop never pokes
-twice.
-
-**The poke's own turn is not a stop.** A poke is a prompt; the session works on
-it and stops again. Counting that stop would re-poke every minute a session that
-ignores its mail. So the stop that ends a turn the poke started (work beginning
-within 30 s of the poke) arms nothing. A new entry that lands during that turn
-clears the exemption, because the turn never announced it.
+twice. An entry that lands while a poke is still being written is announced by
+a fresh minute timer once the write settles.
 
 **Receptive means `inactive` or `idle`** — 10 seconds of PTY silence, not 5
 minutes. Requiring full `idle` meant a post arriving moments after a session
@@ -229,10 +234,16 @@ sooner. A *stop* is the `active` to not-active edge only: `inactive` to `idle` i
 the same quiet deepening, not a second stop.
 
 **A frozen session is never poked.** The check runs when the reminder would
-fire, so freezing inside the minute silences it. The reminder is **not** tied
-to the prompt cache: a session unprompted for hours is still reminded when it
-stops with mail unread. (Mess dormancy used to ride the short cache window; that
-tie is gone — see [session-freeze.md](session-freeze.md).)
+fire, so freezing inside the minute silences it — but a reminder that came due
+while frozen is **delivered once on thaw** (the session's own `session:updated`
+event), provided mail is still unread. The reminder is **not** tied to the
+prompt cache: a session unprompted for hours is still reminded when it stops
+with mail unread. (Mess dormancy used to ride the short cache window; that tie
+is gone — see [session-freeze.md](session-freeze.md).)
+
+**After a restart or profile switch** the notifier has not seen these sessions
+work, so the first quiet state it observes of a session counts as its stop: any
+unread mail is treated as unannounced and the 1-minute timer is armed.
 
 The join line is the one exception to "only with unread": a newcomer gets one
 `[HELM_MESS] joining` line, held until it is not working. It is separate from
