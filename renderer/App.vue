@@ -23,7 +23,8 @@ const plannerPopOutDirPath = computed(() => identity.value.kind === 'planner' ? 
 </script>
 
 <template>
-  <SandboxBadge />
+  <!-- The grid draws its own badge inside its footer, which a floating one would cover. -->
+  <SandboxBadge v-if="!isGrid" />
   <GridWindow v-if="isGrid" />
   <PlannerPopOutWindow
     v-else-if="isPlannerPopOut"

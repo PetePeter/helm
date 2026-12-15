@@ -12,6 +12,10 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { appClient } from '../../ipc/clients.js';
 import { withSandboxPrefix } from '../../sandbox-title.js';
 
+// Inline: sits in its host's own layout (the grid footer) instead of floating over
+// the bottom-right corner, where it would cover that host's text.
+defineProps<{ inline?: boolean }>();
+
 const name = ref('');
 const dir = ref('');
 let titleObserver: MutationObserver | null = null;
@@ -49,6 +53,7 @@ onUnmounted(() => titleObserver?.disconnect());
   <div
     v-if="name"
     class="sandbox-badge"
+    :class="{ 'sandbox-badge--inline': inline }"
     data-testid="sandbox-badge"
     role="status"
     :title="`Sandbox instance — isolated from your real Helm. Data: ${dir}`"
@@ -75,5 +80,13 @@ onUnmounted(() => titleObserver?.disconnect());
   text-transform: uppercase;
   pointer-events: none;
   user-select: none;
+}
+.sandbox-badge--inline {
+  position: static;
+  display: inline-block;
+  margin-left: var(--spacing-sm);
+  padding: 0 var(--spacing-xs);
+  line-height: 18px;
+  vertical-align: middle;
 }
 </style>

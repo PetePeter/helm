@@ -13,6 +13,7 @@ import { getCliDisplayName } from '../../utils.js';
 import { DEFAULT_GRID_FONT } from '../../grid/grid-layout.js';
 import { GRID_ICONS } from './grid-icons.js';
 import GridPadKey from './GridPadKey.vue';
+import SandboxBadge from '../common/SandboxBadge.vue';
 import { useGridContext } from './grid-context.js';
 
 const ctx = useGridContext();
@@ -77,11 +78,12 @@ const narrower = computed(() => grid.area.width < view.value.layout.tileMinWidth
     </div>
 
     <div class="grid-footer__right">
-      <span v-if="clipped" class="grid-warn">⚠ window {{ narrower ? 'narrower' : 'shorter' }} than one 80×20 tile</span>
-      <template v-else>
+      <span v-if="clipped" class="grid-footer__stat grid-warn">⚠ window {{ narrower ? 'narrower' : 'shorter' }} than one 80×20 tile</span>
+      <span v-else class="grid-footer__stat">
         <span v-if="grid.font !== DEFAULT_GRID_FONT" class="grid-zpill">Zoom {{ grid.font }}px · {{ zoomPercent }}%</span>
         {{ view.layout.cols }} × {{ view.layout.rows }} = {{ view.layout.perPage }} per page · tile ≥ 80×20 @ {{ grid.font }}px
-      </template>
+      </span>
+      <SandboxBadge inline />
     </div>
   </div>
 </template>
@@ -93,7 +95,8 @@ const narrower = computed(() => grid.area.width < view.value.layout.tileMinWidth
   font-size: 12px; color: var(--text-secondary);
 }
 .grid-footer__left { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
-.grid-footer__right { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid-footer__right { display: flex; align-items: center; justify-content: flex-end; min-width: 0; white-space: nowrap; }
+.grid-footer__stat { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .grid-ic { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 .grid-owner {

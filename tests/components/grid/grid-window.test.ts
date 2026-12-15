@@ -56,6 +56,9 @@ const SESSIONS = ['a', 'b', 'c', 'd', 'e'].map(id => ({
   id, name: `sess-${id}`, cliType: 'claude-code', processId: 1, activityLevel: 'active',
 }));
 
+// What the main process answers about sandbox mode; undefined = the real instance.
+let sandboxInfo: unknown;
+
 function setupBridge(snapshot: GridSnapshot) {
   const listeners: Record<string, (arg: any) => void> = {};
   const calls: Record<string, any[][]> = {};
@@ -67,6 +70,7 @@ function setupBridge(snapshot: GridSnapshot) {
     gridPullToMain: async () => ({ success: true }),
     gridTakeBack: async () => ({ success: true }),
     gridRemoveTile: async () => ({ success: true }),
+    appGetSandbox: async () => sandboxInfo,
   };
   (window as any).sessionStore = { load: async () => SESSIONS };
   (window as any).gamepadCli = new Proxy({}, {
@@ -113,6 +117,7 @@ describe('GridWindow', () => {
     (TerminalView as any).instances.length = 0;
   });
   afterEach(() => {
+    sandboxInfo = undefined;
     wrapper?.unmount();
     wrapper = null;
     document.body.innerHTML = '';
@@ -127,6 +132,16 @@ describe('GridWindow', () => {
     expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['a', 'b', 'c', 'd']);
     expect(wrapper.find('.grid-pager__n').text()).toBe('1 / 2');
     expect(wrapper.find('.grid-footer__right').text()).toContain('2 × 2 = 4 per page');
+  });
+
+  it('shows the sandbox badge inside the footer, not floating over its text', async () => {
+    sandboxInfo = { active: true, name: 'default', dir: 'C:\\box', disabledServices: [] };
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+
+    const right = wrapper.get('.grid-footer__right');
+    expect(right.get('[data-testid="sandbox-badge"]').classes()).toContain('sandbox-badge--inline');
+    expect(right.text()).toContain('per page');
   });
 
   it('attaches exactly the sessions placed here, and shows a placeholder for one in main', async () => {
