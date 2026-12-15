@@ -208,7 +208,7 @@ export const HOOK_INJECTION_DEFINITIONS = [
     description:
       'Shown once on each user or Helm prompt above the amber limit. Available values: {{level}}, {{tokens}}, {{amber}}, {{red}}.',
     defaultTemplate:
-      'AMBER: context usage is {{tokens}} tokens (amber {{amber}}, red {{red}}). If idle or finishing this step, consider compacting. Options: session_compact for normal compact; session_compact with handover to carry a note across; session_quick_compact to preserve a transcript and reload with a pointer. Native CLI compaction remains available. Before compacting, update your manifesto with artifact_update — it is what survives.',
+      'AMBER: context usage is {{tokens}} tokens (amber {{amber}}, red {{red}}). If idle or finishing this step, consider compacting. Options: session_compact for normal compact; session_compact with handover to carry a note across; session_quick_compact to preserve a transcript and reload with a pointer (not while background subagents run: it can lose them). Native CLI compaction remains available. Before compacting, update your manifesto with artifact_update — it is what survives.',
   },
   {
     id: 'redContextAlert',
@@ -217,7 +217,7 @@ export const HOOK_INJECTION_DEFINITIONS = [
     description:
       'Shown on every hook above the red limit. Available values: {{level}}, {{tokens}}, {{amber}}, {{red}}.',
     defaultTemplate:
-      'RED: context usage is {{tokens}} tokens (red limit {{red}}). Request a Helm quick compact ASAP with session_quick_compact. Options: session_compact for normal compact; session_compact with handover to carry a note across; session_quick_compact to preserve a transcript and reload with a pointer. Native CLI compaction remains available. Before compacting, update your manifesto with artifact_update — it is what survives.',
+      'RED: context usage is {{tokens}} tokens (red limit {{red}}). Request a Helm quick compact ASAP with session_quick_compact. Options: session_compact for normal compact; session_compact with handover to carry a note across; session_quick_compact to preserve a transcript and reload with a pointer (not while background subagents run: it can lose them). Native CLI compaction remains available. Before compacting, update your manifesto with artifact_update — it is what survives.',
   },
   {
     id: 'closeSaveMemories',

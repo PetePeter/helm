@@ -1120,6 +1120,8 @@ export const MCP_TOOLS: McpTool[] = [
       'at a somewhat larger context. CLI sessions need transcript hooks; API sessions archive their own history and require the Read tool. ' +
       'An API request during an active turn queues after that turn and returns immediately. CLI sessions process the clear asynchronously. ' +
       'Answered as done, without compacting, when the context is green and the CLI or Helm compacted it in the last 5 minutes. ' +
+      'NOT while the session has background subagents running: the reload can lose them (their results and addressing). ' +
+      'Use session_compact (a normal compact) instead. ' +
       'DESTINATION: sessionId is REQUIRED — a session may target itself.',
     inputSchema: {
       type: 'object',
