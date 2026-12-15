@@ -12,6 +12,8 @@
  *  - stray temp files are swept, and only the store's own
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '../src/utils/logger.js';
+import { HelmControlService } from '../src/mcp/helm-control-service.js';
 import {
   existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync,
 } from 'node:fs';
@@ -864,5 +866,130 @@ describe('a body that cannot be read is never handed out as an empty file', () =
     expect(() => selectArtifactVersion(back.get(art.id)!)).toThrow(/cannot be read/);
     renameSync(`${body}.away`, body);
     expect(selectArtifactVersion(back.get(art.id)!).content).toBe('body');
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('work stranded in an unfinished folder is recovered at the next start', { timeout: 30_000 }, () => {
+  function legacy(): Record<string, Artifact[]> {
+    const { all } = buildLargeStore({ sessions: 3, artifacts: 8, manifestoVersions: 5, manifestoVersionBytes: 400, smallVersionBytes: [100, 300] });
+    writeFileSync(legacyFile, YAML.stringify({ artifacts: all }), 'utf8');
+    return all;
+  }
+
+  /** Fails the migration, then loses a body in the rewrite, so neither is ever trusted (no marker). */
+  class DoubleFault extends ArtifactStore {
+    lost = false;
+    override importAllSync(): void { throw new Error('EIO: the migration fails'); }
+    protected override writeAtomicSync(path: string, data: string): void {
+      if (path.endsWith('v2.md') && !this.lost) { this.lost = true; return; }
+      super.writeAtomicSync(path, data);
+    }
+    protected override async writeAtomic(path: string, data: string): Promise<void> {
+      if (path.endsWith('v2.md') && !this.lost) { this.lost = true; return; }
+      return super.writeAtomic(path, data);
+    }
+  }
+
+  it('brings back what the run created, keeps the store\'s version of what it changed, and settles', async () => {
+    legacy();
+    const run1 = openArtifactStorage({
+      dir: artifactsDir, legacyFile, now: () => NOW, coalesceMs: 10,
+      createStore: (dir, options) => new DoubleFault(dir, options),
+    });
+    expect(run1.migration.status).toBe('unverified');
+    const manager1 = new ArtifactManager((a, c) => run1.store!.record(a, c), () => ++clock, undefined, run1.store!);
+    manager1.importAll(run1.artifacts);
+    const edited = manager1.getForSession('session-0')[0];
+    const versionsBefore = edited.versions.length;
+    manager1.update(edited.id, 'edited in run 1');
+    const created = manager1.create('session-0', 'RUN1 NEW ARTIFACT', 'markdown', 'made in run 1');
+    await manager1.flushPersist();
+    expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(false); // the rewrite never read back: no marker
+
+    const warn = vi.spyOn(logger, 'warn');
+    const run2 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+
+    expect(run2.migration.status).toBe('migrated');
+    expect(run2.artifacts['session-0'].find(a => a.id === created.id)!.versions[0].content).toBe('made in run 1');
+    // The store wins on a conflict: the legacy history, not the edit made in the failed run…
+    expect(run2.artifacts['session-0'].find(a => a.id === edited.id)!.versions).toHaveLength(versionsBefore);
+    // …which is counted in the log and still sits in the preserved folder.
+    expect(warn.mock.calls.map(c => String(c[0])).some(m => /recovered 1 artifact\(s\).*1 changed there/.test(m))).toBe(true);
+    warn.mockRestore();
+    const kept = readdirSync(root).filter(name => /^artifacts\.incomplete-.*\.reconciled-/.test(name));
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(join(root, kept[0], storageName('session-0'), storageName(edited.id), `v${versionsBefore + 1}.md`), 'utf8')).toBe('edited in run 1');
+    expect(readdirSync(root).filter(name => /^artifacts\.incomplete-/.test(name) && !name.includes('.reconciled-'))).toEqual([]);
+
+    // Next start: nothing left to recover, nothing set aside again, the recovered artifact is in the store for good.
+    const run3 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+    expect(run3.migration.status).toBe('none');
+    expect(run3.artifacts['session-0'].some(a => a.id === created.id)).toBe(true);
+    expect(readdirSync(root).filter(name => name.startsWith('artifacts.incomplete-'))).toEqual(kept);
+  });
+
+  it('never overwrites a folder that is already on disk, even one the store could not load', () => {
+    const all = legacy();
+    expect(openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW }).migration.status).toBe('migrated');
+    const victim = all['session-0'][0];
+    const folder = dirOf('session-0', victim.id);
+    writeFileSync(join(folder, 'meta.json'), '{ "format": 1, "id": "tru'); // not loadable
+    const damaged = readFileSync(join(folder, 'meta.json'), 'utf8');
+    // An unfinished folder from an earlier run holds a (different) copy of that artifact.
+    const unfinished = join(root, 'artifacts.incomplete-2026-12-15');
+    new ArtifactStore(unfinished).importAllSync(
+      { 'session-0': [{ ...victim, title: 'copy from the unfinished run' }] }, { flush: false },
+    );
+
+    const run = openArtifactStorage({ dir: artifactsDir, legacyFile: join(root, 'none.yaml'), now: () => NOW });
+
+    expect(run.artifacts['session-0'].map(a => a.id)).not.toContain(victim.id);
+    expect(readFileSync(join(folder, 'meta.json'), 'utf8')).toBe(damaged); // untouched
+    expect(readdirSync(root).some(name => /^artifacts\.incomplete-2026-12-15\.reconciled-/.test(name))).toBe(true);
+  });
+});
+
+describe('a legacy file older than the store says what it was holding', () => {
+  it('warns with how many artifacts the store lacks, and the set-aside name', () => {
+    const { all } = buildLargeStore({ sessions: 2, artifacts: 4, manifestoVersions: 3, manifestoVersionBytes: 300, smallVersionBytes: [100, 200] });
+    writeFileSync(legacyFile, YAML.stringify({ artifacts: all }), 'utf8');
+    expect(openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW }).migration.status).toBe('migrated');
+
+    // A restore by copy: an artifact the store lacks, in a file that kept its old mtime.
+    const extra: Artifact = {
+      id: 'restored-by-hand', sessionId: 'session-0', title: 'Restored', kind: 'markdown', createdAt: 1, updatedAt: 1,
+      versions: [{ version: 1, content: 'x', createdAt: 1 }],
+    };
+    writeFileSync(legacyFile, YAML.stringify({ artifacts: { ...all, 'session-0': [...all['session-0'], extra] } }), 'utf8');
+    const past = new Date(Date.now() - 3_600_000);
+    utimesSync(legacyFile, past, past);
+    const warn = vi.spyOn(logger, 'warn');
+
+    const restarted = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+
+    const messages = warn.mock.calls.map(c => String(c[0]));
+    warn.mockRestore();
+    expect(restarted.artifacts['session-0'].some(a => a.id === extra.id)).toBe(false); // not merged…
+    expect(messages.some(m => /held 1 artifact\(s\) the store lacks.*NOT merged.*artifacts\.yaml\.migrated-2026-12-16/.test(m))).toBe(true); // …and said so
+  });
+});
+
+describe('MCP artifact_get without a version', () => {
+  it('refuses an artifact with an unreadable body instead of returning it blank', async () => {
+    const { manager } = openFaulty();
+    const art = manager.create('sess-1', 'Report', 'markdown', 'body one');
+    manager.update(art.id, 'body two');
+    await manager.flushPersist();
+    const back = reload();
+    const service = Object.create(HelmControlService.prototype) as any;
+    service.artifactManager = back;
+    const v2 = join(dirOf('sess-1', art.id), 'v2.md');
+    renameSync(v2, `${v2}.away`);
+
+    expect(() => service.getArtifact('sess-1', art.id)).toThrow(/Report.*version 2 cannot be read/);
+    renameSync(`${v2}.away`, v2);
+    expect(service.getArtifact('sess-1', art.id).versions.map((v: { content: string }) => v.content)).toEqual(['body one', 'body two']);
   });
 });

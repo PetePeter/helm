@@ -107,7 +107,12 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
   that finds a legacy file and no marker therefore always means "the migration did not
   finish": it is redone from the legacy file, and the unfinished folder is set aside
   (`artifacts.incomplete-<date>`), not built on. A crash anywhere in a migration or its
-  fallback cannot promote a partial store.
+  fallback cannot promote a partial store. If that folder holds work from a run whose
+  rewrite could never be verified, it is not stranded: at startup any `incomplete` folder
+  is reconciled into the store — artifacts the store lacks are written in, the store wins
+  on a conflict, a folder already on disk is never overwritten — and the folder is
+  renamed `.reconciled-<date>` (never deleted). The log says how many were recovered and
+  how many changed-but-kept-the-store's-version artifacts still sit in the folder.
 - **Lazy bodies.** Startup reads only `meta.json` files; a version's `content` is read
   from disk the first time something touches it (an accessor, so the `Artifact` shape
   callers see is unchanged, and it serialises like plain data over IPC/MCP). A read
@@ -133,7 +138,9 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
   merged — artifacts the store lacks are brought over, the store wins on conflicts — and
   then set aside. Only a file written AFTER the store went live is merged: an older one
   is a leftover of the migration itself (its rename was refused) and would resurrect
-  artifacts deleted since, so it is only set aside, retried at each start. An artifact
+  artifacts deleted since, so it is only set aside, retried at each start — with a
+  warning naming how many artifacts it held that the store lacks and the set-aside file
+  (a restore by copy keeps the old time; rename it back and touch it to have it merged). An artifact
   whose folder is already on disk is never overwritten, even one that failed to load.
   Attachments are a separate store keyed by artifact id (`artifact-attachments/`) and
   are untouched.
@@ -146,7 +153,9 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
 - **A body that cannot be read is never exported as empty.** The accessor returns '' for
   it (a property read cannot throw) but does not remember that, and export,
   open-externally, the phone download and the MCP file download refuse it with an error
-  (`assertBodyReadable`) instead of writing a blank file.
+  (`assertBodyReadable`) instead of writing a blank file; so does an MCP `artifact_get`
+  that would return the whole artifact with a blank body in it. The startup attachment
+  prune never fails the launch: a locked index skips it until the next start.
 - **A saved draft goes last.** On a save the draft file is removed only after the meta
   that lists the new version has landed: a crash in between leaves a stale draft
   (harmless — it equals what was saved), never a lost save.

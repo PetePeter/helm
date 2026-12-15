@@ -1032,7 +1032,11 @@ export class HelmControlService extends EventEmitter {
         tempPath: this.writeArtifactVersionToTemp(artifact, selected.version, selected.content),
       };
     }
-    if (version === undefined) return artifact;
+    if (version === undefined) {
+      // The whole artifact goes back to the caller, every body included: a blank one would be read as real.
+      for (const v of artifact.versions) assertBodyReadable(artifact, v);
+      return artifact;
+    }
     const match = artifact.versions.find(v => v.version === version);
     if (!match) throw new Error(`Artifact ${id} has no version ${version}`);
     assertBodyReadable(artifact, match);

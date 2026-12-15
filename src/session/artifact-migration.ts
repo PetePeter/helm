@@ -22,10 +22,11 @@
  */
 
 import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { logger } from '../utils/logger.js';
 import type { Artifact } from '../types/artifact.js';
 import { ArtifactStore, type ArtifactStoreOptions } from './artifact-store.js';
+import { isBodyUnreadable } from './artifact-lazy-version.js';
 import { loadLegacyArtifacts } from './artifact-persistence.js';
 
 export interface RenamedDuplicate { sessionId: string; from: string; to: string; title: string }
@@ -272,6 +273,7 @@ export function openArtifactStorage(options: {
   }
   const artifacts = store.loadAll();
   if (migration.status === 'superseded') mergeStaleLegacy(store, artifacts, options.legacyFile, migration.legacy, options.now);
+  reconcileUnfinished(store, artifacts, options.now);
   void store.sweepStray();
   return { store, artifacts, migration };
 }
@@ -301,15 +303,15 @@ function mergeStaleLegacy(
   const writtenAfterStoreWentLive = isNewerThanMarker(store, legacyFile);
   const missing: Record<string, Artifact[]> = {};
   let kept = 0;
-  if (writtenAfterStoreWentLive) {
-    for (const [sessionId, list] of Object.entries(legacy ?? {})) {
-      const have = new Set((artifacts[sessionId] ?? []).map(a => a.id));
-      const extra = list.filter(a => {
-        if (have.has(a.id) || existsSync(store.artifactDir(sessionId, a.id))) { kept++; return false; }
-        return true;
-      });
-      if (extra.length > 0) missing[sessionId] = extra;
-    }
+  let ignored = 0; // held by a file that predates the store: not merged
+  for (const [sessionId, list] of Object.entries(legacy ?? {})) {
+    const have = new Set((artifacts[sessionId] ?? []).map(a => a.id));
+    const extra = list.filter(a => {
+      if (have.has(a.id) || existsSync(store.artifactDir(sessionId, a.id))) { kept++; return false; }
+      if (!writtenAfterStoreWentLive) { ignored++; return false; }
+      return true;
+    });
+    if (extra.length > 0) missing[sessionId] = extra;
   }
   const count = Object.values(missing).reduce((sum, list) => sum + list.length, 0);
   if (count > 0) {
@@ -323,6 +325,74 @@ function mergeStaleLegacy(
   const backup = setAsideLegacy(legacyFile, now);
   if (!backup) logger.warn(`[ArtifactMigration] ${file} is stale but could not be renamed; it is kept and will be retried at the next start`);
   else if (kept > 0) logger.warn(`[ArtifactMigration] ${kept} artifact(s) in ${file} also exist in the store; the store's version was kept. The original is preserved as ${basename(backup)}`);
+  if (ignored > 0) {
+    logger.warn(
+      `[ArtifactMigration] ${file} is older than the store and held ${ignored} artifact(s) the store lacks; they were NOT merged ` +
+        `(deleted since the migration — or the file was restored by copying and kept its old time). ` +
+        `It is preserved as ${backup ? basename(backup) : file}: rename it back and touch it to have it merged.`,
+    );
+  }
+}
+
+/**
+ * A fallback run whose rewrite could not be verified never earned its marker, so
+ * the next start redoes the migration and sets that run's folder aside as
+ * `artifacts.incomplete-<date>` — with whatever the user made in that run in it.
+ * Bring such work back: artifacts the store lacks are written in (the store wins
+ * on any conflict, and a folder already on disk is never overwritten), and the
+ * folder is then renamed `.reconciled-<date>` so it is not read twice. Nothing in
+ * it is deleted. Artifacts changed in that run but present in the store keep the
+ * store's version; they are counted in the log and still sit in the folder.
+ */
+function reconcileUnfinished(
+  store: ArtifactStore,
+  artifacts: Record<string, Artifact[]>,
+  now: (() => number) | undefined,
+): void {
+  const parent = dirname(store.rootDir);
+  const prefix = `${basename(store.rootDir)}.incomplete-`;
+  let names: string[];
+  try {
+    names = readdirSync(parent).filter(name => name.startsWith(prefix) && !name.includes('.reconciled-'));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const dir = join(parent, name);
+    const found = new ArtifactStore(dir).loadAll();
+    const recovered: Record<string, Artifact[]> = {};
+    let count = 0;
+    let differing = 0;
+    let unreadable = 0;
+    for (const [sessionId, list] of Object.entries(found)) {
+      const inStore = new Map((artifacts[sessionId] ?? []).map(a => [a.id, a]));
+      for (const artifact of list) {
+        const current = inStore.get(artifact.id);
+        if (current) {
+          if (artifact.versions.length > current.versions.length || artifact.updatedAt > current.updatedAt) differing++;
+        } else if (existsSync(store.artifactDir(sessionId, artifact.id))) {
+          differing++; // there on disk though not loaded: never overwritten
+        } else if (artifact.versions.some(isBodyUnreadable)) {
+          unreadable++;
+        } else {
+          (recovered[sessionId] ??= []).push(artifact);
+          count++;
+        }
+      }
+    }
+    if (count > 0 && !store.writeSync(recovered)) {
+      logger.error(`[ArtifactMigration] Could not write ${count} artifact(s) recovered from ${name}; it was left to retry at the next start`);
+      continue;
+    }
+    for (const [sessionId, list] of Object.entries(recovered)) (artifacts[sessionId] ??= []).push(...list);
+    const done = setAside(dir, 'reconciled', (now ?? Date.now)());
+    logger.warn(
+      `[ArtifactMigration] ${name} held work from a run whose rewrite could not be verified: recovered ${count} artifact(s)` +
+        (differing > 0 ? `; ${differing} changed there but present in the store kept the store's version` : '') +
+        (unreadable > 0 ? `; ${unreadable} could not be read` : '') +
+        `. The folder is preserved${done ? ` as ${basename(done)}` : ''}.`,
+    );
+  }
 }
 
 function isNewerThanMarker(store: ArtifactStore, legacyFile: string): boolean {
