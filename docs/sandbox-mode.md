@@ -118,10 +118,12 @@ port with a sandbox token and get a `401`. So in a sandbox the spawn path append
 |---|---|---|
 | Claude | `--mcp-config <sandbox>/mcp-claude.json` | The file's `helm` server points at the sandbox port and keeps `${HELM_MCP_TOKEN}` / `${HELM_SESSION_ID}` as per-launch placeholders, so each session authenticates as itself. It overrides the global `helm` entry; `--strict-mcp-config` is **not** used, so your other MCP servers still load |
 | Codex | `-c mcp_servers.helm.url=http://127.0.0.1:<port>/mcp` | Overrides only the URL; the `bearer_token_env_var` (`HELM_MCP_TOKEN`) from the global entry still supplies the session token |
-| Copilot, plain shells | nothing | |
+| Copilot | `--disable-mcp-server helm --additional-mcp-config @<sandbox>/copilot-mcp/<session>.json` | Copilot's global config bakes the **real** shared token into a literal header, so left alone a sandbox Copilot session would authenticate to the real Helm. The global `helm` entry is switched off by name and a per-session file adds a `helm-sandbox` server carrying that session's own token. (Both flags are documented in `copilot --help`; the precedence of a *same-named* entry is not, which is why it is disabled rather than overridden.) |
+| opencode | env `OPENCODE_CONFIG_CONTENT={"mcp":{"helm":{…sandbox url…}}}` | Inline config, highest precedence; the token stays `{env:HELM_MCP_TOKEN}`. opencode has no hook provider, so it is recognised by name. The variable name is confirmed in the opencode binary; precedence follows opencode's documented config order and was not exercised live |
+| Plain shells, unmapped tools | nothing | |
 
-The family comes from the CLI type's `provider` (else the same name/command inference hooks use). Resume
-commands get it too. `~/.claude.json` and `~/.codex/config.toml` are never touched, and a non-sandbox launch is
+The family comes from the CLI type's `provider`, else the words in its name and commands. Resume
+commands get it too. `~/.claude.json`, `~/.codex/config.toml`, `~/.copilot/mcp-config.json` and opencode's config are never touched, and a non-sandbox launch is
 byte-for-byte what the CLI type says. Claude's `--mcp-config` is variadic, which is why the arguments go last.
 
 Verified end to end: a sandbox Claude session called `session_info`, the **sandbox** answered as that session, and

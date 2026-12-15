@@ -694,3 +694,100 @@ export function sandboxMcpCliArgs(
   if (provider === 'codex') return ['-c', `mcp_servers.helm.url=http://127.0.0.1:${port}/mcp`];
   return [];
 }
+
+export type SandboxMcpFamily = 'claude' | 'codex' | 'copilot' | 'opencode';
+
+export interface SandboxMcpFamilyHint {
+  provider?: 'claude' | 'codex' | 'copilot' | null;
+  displayName?: string;
+  name?: string;
+  spawnCommand?: string;
+  resumeCommand?: string;
+  continueCommand?: string;
+}
+
+const FAMILY_WORDS: Array<[RegExp, SandboxMcpFamily]> = [
+  [/\bclaude\b/i, 'claude'],
+  [/\bcodex\b/i, 'codex'],
+  [/\bcopilot\b/i, 'copilot'],
+  [/\bopencode\b/i, 'opencode'],
+];
+
+/**
+ * Which CLI family a tool speaks, for MCP routing. The stamped `provider` is authoritative; otherwise the
+ * words in its label then its commands (word-boundary only, so "Claudia" or "codexify" infer nothing).
+ * opencode has no hook provider, so it is only ever recognised by name.
+ */
+export function sandboxMcpFamily(hint: SandboxMcpFamilyHint): SandboxMcpFamily | null {
+  if (hint.provider) return hint.provider;
+  const label = `${hint.displayName ?? ''} ${hint.name ?? ''}`;
+  for (const [pattern, family] of FAMILY_WORDS) if (pattern.test(label)) return family;
+  const commands = [hint.spawnCommand, hint.resumeCommand, hint.continueCommand].filter((c): c is string => typeof c === 'string');
+  for (const [pattern, family] of FAMILY_WORDS) if (commands.some(command => pattern.test(command))) return family;
+  return null;
+}
+
+/** Where a sandbox copilot session's own MCP config lives. One file per session: it carries that session's token. */
+export const SANDBOX_COPILOT_MCP_DIR = 'copilot-mcp';
+/** Not `helm`: the global `helm` entry is disabled by name, and the same name would be disabled with it. */
+export const SANDBOX_COPILOT_SERVER = 'helm-sandbox';
+
+export interface SandboxMcpSession {
+  sessionId: string;
+  /** The session's own signed MCP token (the same one HELM_MCP_TOKEN carries). */
+  token: string;
+}
+
+export interface SandboxMcpLaunch {
+  /** Appended to the command line, last. */
+  args: string[];
+  /** Merged into the PTY environment. */
+  env: Record<string, string>;
+}
+
+/**
+ * Per-launch MCP routing for every family whose GLOBAL registration points at the real Helm.
+ *
+ *  - claude / codex: arguments (see sandboxMcpCliArgs).
+ *  - copilot: its global config bakes in the REAL shared token as a literal header, so a sandbox session
+ *    would otherwise authenticate to the real Helm. `--disable-mcp-server helm` switches that entry off and a
+ *    per-session `--additional-mcp-config @file` supplies the sandbox server (named helm-sandbox) with the
+ *    session's own token. Copilot's help documents both flags; the precedence of a same-named entry is not
+ *    documented, which is why the global one is disabled instead of overridden.
+ *  - opencode: `OPENCODE_CONFIG_CONTENT` (inline config, highest precedence) overrides the global
+ *    `mcp.helm.url`; the token stays the `{env:HELM_MCP_TOKEN}` placeholder its global config already uses.
+ */
+export function sandboxMcpLaunch(
+  family: SandboxMcpFamily | null,
+  context: Pick<SandboxContext, 'dir'>,
+  port: number,
+  session: SandboxMcpSession,
+): SandboxMcpLaunch {
+  const url = `http://127.0.0.1:${port}/mcp`;
+  switch (family) {
+    case 'claude':
+    case 'codex':
+      return { args: sandboxMcpCliArgs(family, context, port), env: {} };
+    case 'copilot': {
+      const dir = path.join(context.dir, SANDBOX_COPILOT_MCP_DIR);
+      // A session id is a UUID, but this is a file name: keep it one.
+      const file = path.join(dir, `${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify({
+        mcpServers: { [SANDBOX_COPILOT_SERVER]: { type: 'http', url, tools: ['*'], headers: { Authorization: `Bearer ${session.token}` } } },
+      }, null, 2)}\n`, { mode: 0o600 });
+      return { args: ['--disable-mcp-server', 'helm', '--additional-mcp-config', `@${file}`], env: {} };
+    }
+    case 'opencode':
+      return {
+        args: [],
+        env: {
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            mcp: { helm: { type: 'remote', url, enabled: true, headers: { Authorization: 'Bearer {env:HELM_MCP_TOKEN}' } } },
+          }),
+        },
+      };
+    default:
+      return { args: [], env: {} };
+  }
+}

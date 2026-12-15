@@ -13,9 +13,8 @@ import { getApiSessionHost } from './api/api-session-host.js';
 import { getComfyUiSessionHost } from './comfyui/comfyui-session-host.js';
 import { assertCwdInProfileProjects, getDefaultProfileProjectCwd } from './profile-spawn-cwd.js';
 import { scheduleSessionReloadPrompt } from './session-reload-prompt.js';
-import { inferCliProvider } from './hooks/hook-providers.js';
 import { getActiveSandbox } from '../utils/sandbox-state.js';
-import { sandboxMcpCliArgs } from '../utils/sandbox.js';
+import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
 
@@ -242,16 +241,17 @@ function spawnCliProcess(
     if (rawCommand) rawCommand = `${rawCommand} ${extraArgs}`;
     else args = [...(args ?? []), ...extraArgs.split(/\s+/)];
   }
-  // Sandbox only: point this CLI's `helm` MCP server at the sandbox, last on the line (see sandboxMcpCliArgs).
-  const sandboxMcp = sandboxMcpArgsFor(ctx.cfg, params.configLoader);
-  if (sandboxMcp.length > 0) {
-    if (rawCommand) rawCommand = `${rawCommand} ${sandboxMcp.map(quoteForShell).join(' ')}`;
-    else args = [...(args ?? []), ...sandboxMcp];
-  }
-  const env = resolveConfiguredSpawnEnv(params.configLoader, params.cliType, {
+  let env = resolveConfiguredSpawnEnv(params.configLoader, params.cliType, {
     sessionId: ctx.sessionId,
     sessionName: ctx.sessionName,
   });
+  // Sandbox only: point this CLI's `helm` MCP server at the sandbox for this launch (see sandboxMcpLaunch).
+  const sandboxMcp = sandboxMcpLaunchFor(ctx.cfg, params.configLoader, ctx.sessionId, env?.HELM_MCP_TOKEN);
+  if (sandboxMcp.args.length > 0) {
+    if (rawCommand) rawCommand = `${rawCommand} ${sandboxMcp.args.map(quoteForShell).join(' ')}`;
+    else args = [...(args ?? []), ...sandboxMcp.args];
+  }
+  if (Object.keys(sandboxMcp.env).length > 0) env = { ...(env ?? {}), ...sandboxMcp.env };
   const pty = params.ptyManager.spawn({
     sessionId: ctx.sessionId,
     command,
@@ -263,15 +263,17 @@ function spawnCliProcess(
   return { pty, rawCommand, command, args };
 }
 
-/** Sandbox-only MCP routing for this CLI type's family; empty outside a sandbox or for a non-Claude/Codex tool. */
-function sandboxMcpArgsFor(
+/** Sandbox-only MCP routing for this CLI type's family; nothing outside a sandbox or for an unmapped tool. */
+function sandboxMcpLaunchFor(
   cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
   configLoader: ConfigLoader | undefined,
-): string[] {
+  sessionId: string,
+  token: string | undefined,
+): { args: string[]; env: Record<string, string> } {
   const sandbox = getActiveSandbox();
-  if (!sandbox || !cfg) return [];
+  if (!sandbox || !cfg) return { args: [], env: {} };
   const port = configLoader?.getMcpConfig?.()?.port ?? 47373;
-  return sandboxMcpCliArgs(inferCliProvider(cfg), sandbox, port);
+  return sandboxMcpLaunch(sandboxMcpFamily(cfg), sandbox, port, { sessionId, token: token ?? '' });
 }
 
 /** Quote a token for the raw command line the PTY shell reads, only when it needs it. */
