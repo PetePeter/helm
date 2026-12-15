@@ -7,7 +7,9 @@
  *    while an adhoc session keeps today's fail-open behaviour.
  * 4. Every deny names the Helm alternative.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decideHookPolicy } from '../../../src/session/hooks/hook-policy';
 import { BUILTIN_ROLES } from '../../../src/session/role-manager';
@@ -200,5 +202,123 @@ describe('fail closed for factory roles', () => {
 
   it('only speaks on PreToolUse', () => {
     expect(decideHookPolicy({ ...pre('Write'), event: 'PostToolUse' }, sess('worker'), [], role('worker')).decision).toBe('allow');
+  });
+});
+
+describe('git guard reads commands, not text', () => {
+  const allowed = [
+    'git commit -m "explain git push"',
+    "git commit -m 'never run git worktree add by hand'",
+    'git commit -m "docs: say git push is refused" && git status',
+    'git log --grep="git push"',
+    'echo "git branch -D is refused"',
+    'git commit -m "$(cat <<\'EOF\'\nFix: do not call git push\n\nCo-Authored-By: someone\nEOF\n)"',
+    'git commit -F - <<EOF\nmentions git push and git worktree\nEOF',
+    'cat <<"EOF" > notes.txt\ngit push origin main\nEOF',
+    'git commit --message="git push later"',
+  ];
+  it.each(allowed)('allows %j', (command) => {
+    expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
+  });
+
+  const denied = [
+    'git commit -m "x" && git push',
+    'git commit -m "$(git push)"',
+    'bash -c "git push origin main"',
+    "sh -c 'git worktree add ../w'",
+    'eval "git push"',
+    'cmd /c "git push"',
+    'powershell -Command "git push"',
+    'g"i"t push',
+    'g\\it push',
+    '"git" push',
+    "'/usr/bin/git' push",
+    '"C:\\Program Files\\Git\\bin\\git.exe" push',
+    'git commit -F - <<EOF\n$(git push)\nEOF',
+    'git commit -F - <<EOF\nmessage\nEOF\ngit push',
+    'echo hi |\ngit push',
+    'env GIT_TRACE=1 git push',
+    'xargs git push',
+  ];
+  it.each(denied)('denies %j', (command) => {
+    expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('deny');
+  });
+});
+
+describe('worker write confinement', () => {
+  it('denies any write into .git, a nested .git, or the .git file of the worktree', () => {
+    for (const file of ['.git/hooks/pre-commit', '.git/config', 'sub/.git/hooks/post-commit', '.GIT/config', '.git']) {
+      const d = decide(pre('Write', { file_path: join(WORKTREE, file) }), 'worker');
+      expect(d.decision, file).toBe('deny');
+      expect(d.reason).toContain('.git');
+    }
+    expect(decide(pre('Write', { file_path: join(WORKTREE, '.gitignore') }), 'worker').decision).toBe('allow');
+    expect(decide(pre('Write', { file_path: join(WORKTREE, 'src', 'gitlike.ts') }), 'worker').decision).toBe('allow');
+    expect(decide(pre('apply_patch', { input: `*** Add File: ${join(WORKTREE, '.git', 'hooks', 'x')}\n+a` }, { cli: 'codex' }), 'worker').decision).toBe('deny');
+  });
+
+  it('checks EVERY path the call names, not the first one', () => {
+    const ok = join(WORKTREE, 'a.ts');
+    const stray = join(process.cwd(), 'elsewhere', 'b.ts');
+    expect(decide(pre('Write', { file_path: ok, path: stray }), 'worker').decision).toBe('deny');
+    expect(decide(pre('Write', { path: ok, file_path: ok }), 'worker').decision).toBe('allow');
+    expect(decide(pre('MultiEdit', { file_path: ok, edits: [{ file_path: stray, old_string: 'a', new_string: 'b' }] }), 'worker').decision).toBe('deny');
+    expect(decide(pre('Write', { file_path: ok, destination: stray }), 'worker').decision).toBe('deny');
+    expect(decide(pre('Write', { files: [ok, stray] }), 'worker').decision).toBe('deny');
+    // Content is not a path: a file named in the text is not a second target.
+    expect(decide(pre('Write', { file_path: ok, content: stray, profile: stray }), 'worker').decision).toBe('allow');
+  });
+});
+
+describe('worker write confinement by real path', () => {
+  const made: string[] = [];
+  afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  it('does not let a link inside the worktree lead out of it, for an existing or a new file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'helm-realpath-'));
+    made.push(root);
+    const worktree = join(root, 'wt');
+    const outside = join(root, 'outside');
+    mkdirSync(worktree);
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'existing.txt'), 'x');
+    symlinkSync(outside, join(worktree, 'link'), 'junction');
+    const inWorktree = { ...sess('worker'), workingDir: worktree };
+    const verdict = (file: string) => decideHookPolicy(pre('Write', { file_path: file }), inWorktree, [], role('worker')).decision;
+
+    expect(verdict(join(worktree, 'link', 'existing.txt'))).toBe('deny');
+    expect(verdict(join(worktree, 'link', 'brand-new.txt'))).toBe('deny');
+    expect(verdict(join(worktree, 'link', 'deep', 'new', 'file.txt'))).toBe('deny');
+    expect(verdict(join(worktree, 'real', 'file.txt'))).toBe('allow');
+    expect(verdict(join(worktree, 'a.txt'))).toBe('allow');
+  });
+});
+
+describe('tool calls the policy cannot classify', () => {
+  it('denies a PreToolUse with no tool name for a restricted role, not for an adhoc one', () => {
+    const nameless = { ...pre('x'), toolName: undefined } as HookEvent;
+    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+      expect(decide(nameless, roleId).decision, roleId).toBe('deny');
+    }
+    expect(decideHookPolicy(nameless, sess(), []).decision).toBe('allow');
+  });
+
+  const mcpWriters = ['mcp__filesystem__write_file', 'mcp__fs__edit_file', 'mcp__files__create_directory', 'mcp__files__move_file', 'mcp__x__delete_path', 'mcp__git__apply_patch_tool'];
+  it.each(mcpWriters)('denies the foreign MCP write tool %s for write:none roles', (tool) => {
+    for (const roleId of ['factory-manager', 'sequence-manager', 'reviewer']) {
+      expect(decide(pre(tool, { path: join(WORKTREE, 'a.ts') }), roleId).decision, `${roleId} ${tool}`).toBe('deny');
+    }
+  });
+
+  it('path-checks an MCP write for a worker, and denies one that names no path', () => {
+    expect(decide(pre('mcp__filesystem__write_file', { path: join(WORKTREE, 'a.ts'), content: 'x' }), 'worker').decision).toBe('allow');
+    expect(decide(pre('mcp__filesystem__write_file', { path: join(process.cwd(), 'elsewhere', 'a.ts') }), 'worker').decision).toBe('deny');
+    expect(decide(pre('mcp__filesystem__write_file', { content: 'x' }), 'worker').decision).toBe('deny');
+  });
+
+  it('never touches Helm\'s own tools or a read-only foreign MCP tool', () => {
+    for (const tool of ['mcp__helm__plan_create', 'mcp__helm__artifact_update', 'mcp__helm__factory_spawn', 'mcp__filesystem__read_file', 'mcp__github__list_issues']) {
+      expect(decide(pre(tool, { x: 1 }), 'factory-manager').decision, tool).toBe('allow');
+    }
   });
 });

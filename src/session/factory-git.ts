@@ -201,3 +201,19 @@ export function worktreeWritableGitDirs(worktreeDir: string): string[] {
     return [];
   }
 }
+
+/** The main checkout a linked worktree belongs to (the parent of the shared git dir), or null when `worktreeDir` is not a linked worktree. */
+export function worktreeMainCheckout(worktreeDir: string): string | null {
+  try {
+    const dotGit = join(worktreeDir, '.git');
+    if (!statSync(dotGit).isFile()) return null;
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'))?.[1];
+    if (!pointer) return null;
+    const adminDir = resolve(worktreeDir, pointer);
+    const commonPointer = existsSync(join(adminDir, 'commondir')) ? readFileSync(join(adminDir, 'commondir'), 'utf8').trim() : '';
+    const commonDir = commonPointer ? resolve(adminDir, commonPointer) : dirname(dirname(adminDir));
+    return basename(commonDir) === '.git' ? dirname(commonDir) : null;
+  } catch {
+    return null;
+  }
+}

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawnConfiguredSession } from '../../src/session/configured-session-spawn.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
@@ -90,8 +92,34 @@ describe('role limits at spawn', () => {
     const h = makeFactoryHarness();
     h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
     expect(spawnedCommand(h)).toBe('codex --sandbox read-only');
-    h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
-    expect(spawnedCommand(h)).toBe('claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit');
+    const manager = h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
+    const settingsFile = join(h.paths.roleSettingsDir, `${manager.id}.json`);
+    expect(spawnedCommand(h)).toBe(`claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit --settings "${settingsFile}"`);
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual({ permissions: { deny: ['Edit(//**)'] } });
+  });
+
+  it('refuses a restricted role whose CLI type starts with a sandbox-bypass flag, before anything spawns', () => {
+    const h = makeFactoryHarness();
+    for (const [flag, spawnCommand] of [['--yolo', 'codex --yolo'], ['--dangerously-skip-permissions', 'claude --dangerously-skip-permissions'], ['--dangerously-bypass-approvals-and-sandbox', 'codex --dangerously-bypass-approvals-and-sandbox']]) {
+      (h.configLoader.getCliTypeEntry as unknown) = () => ({ name: 'x', spawnCommand, provider: spawnCommand.startsWith('claude') ? 'claude' : 'codex' });
+      (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config: { name: 'x', spawnCommand, provider: spawnCommand.startsWith('claude') ? 'claude' : 'codex' } });
+      expect(() => h.service.spawnCli('codex', process.cwd(), 'R', { roleId: 'reviewer' }), flag).toThrow(new RegExp(flag.replace(/-/g, '\\-')));
+    }
+    expect(h.ptyManager.spawn).not.toHaveBeenCalled();
+    // An ad hoc session of the same type is unaffected: the flag is the user's choice there.
+    expect(() => h.service.spawnCli('codex', process.cwd(), 'Plain')).not.toThrow();
+  });
+
+  it('never splits a quoted path in the extra arguments on whitespace', () => {
+    const h = makeFactoryHarness();
+    // A type with no command template takes the argv route, where extra arguments used to be split on every space.
+    (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config: { name: 'bare' } });
+    spawnConfiguredSession({
+      ptyManager: h.ptyManager as never, sessionManager: h.sessionManager as never, configLoader: h.configLoader as never,
+      cliType: 'unconfigured', command: 'tool', args: ['--first'], extraArgs: '--settings "C:\\Users\\Jane Doe\\s.json" --add-dir \'/a b\'', cwd: process.cwd(),
+    });
+    expect((h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ args: string[] }])[0].args)
+      .toEqual(['--first', '--settings', 'C:\\Users\\Jane Doe\\s.json', '--add-dir', '/a b']);
   });
 
   it('adds nothing to an ad hoc spawn', () => {

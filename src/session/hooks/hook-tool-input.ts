@@ -4,6 +4,7 @@
  * `file_path` or `path`, a shell command a string or an argv array), so both
  * policies read them through here.
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { HookEvent } from './hook-normaliser.js';
 
@@ -42,4 +43,58 @@ export function isInside(base: string, candidate: string): boolean {
 /** Windows paths compare case-insensitively; everywhere else, exactly. */
 function normCase(value: string): string {
   return process.platform === 'win32' ? value.toLowerCase() : value;
+}
+
+/**
+ * Like isInside, but by REAL path: a link, junction or symlinked directory inside `base` that
+ * leads out of it must not count as inside. A path that does not exist yet (a new file) is judged
+ * by its nearest existing ancestor, with the rest appended.
+ */
+export function isInsideReal(base: string, candidate: string): boolean {
+  return isInside(realPathOf(base), realPathOf(candidate));
+}
+
+function realPathOf(target: string): string {
+  const resolved = path.resolve(target);
+  const missing: string[] = [];
+  let probe = resolved;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(probe), ...missing.reverse());
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return resolved; // nothing on the path exists: nothing to resolve
+      missing.push(path.basename(probe));
+      probe = parent;
+    }
+  }
+}
+
+/** A tool-input key that names a file or directory: file_path, filePath, notebook_path, target, dest, paths, files... */
+const PATH_KEY = /(?:^|_)(?:path|paths|file|files|filename|filepath|dir|directory|dest|destination|target|source|src|from|to)$/;
+const MAX_INPUT_DEPTH = 5;
+
+/**
+ * EVERY file path a tool input names, wherever it sits (a second key, an `edits` list, a `files`
+ * array), so a check on "the" path cannot be dodged by naming another one beside it.
+ */
+export function collectToolPaths(input: Record<string, unknown> | undefined): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown, key: string, depth: number): void => {
+    if (depth > MAX_INPUT_DEPTH || value === null || value === undefined) return;
+    const named = PATH_KEY.test(key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase());
+    if (typeof value === 'string') {
+      if (named && value.length > 0) found.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, key, depth + 1);
+      return;
+    }
+    if (typeof value === 'object') {
+      for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) walk(child, childKey, depth + 1);
+    }
+  };
+  if (input) for (const [key, value] of Object.entries(input)) walk(value, key, 0);
+  return found;
 }

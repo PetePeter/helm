@@ -94,21 +94,57 @@ describe('HookReceiver', async () => {
     expect(result).toEqual({ statusCode: 200, body: {} });
   });
 
-  it('fails OPEN when the policy machinery throws', async () => {
+  it('fails OPEN when the policy machinery throws for a session already known as ad hoc', async () => {
+    let broken = false;
     const receiver = new HookReceiver({
       now: () => NOW,
       getSession: () => {
-        throw new Error('session store exploded');
+        if (broken) throw new Error('session store exploded');
+        return session();
       },
       getDenyRules: () => [AWAY_RULE],
     });
-
-    const result = await receiver.receive(
-      { cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'AskUserQuestion' } },
+    const call = () => receiver.receive(
+      { cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'Read', tool_input: { file_path: 'a' } } },
       'helm-session-9',
     );
+    expect(await call()).toEqual({ statusCode: 200, body: {} });
+    broken = true;
 
-    expect(result).toEqual({ statusCode: 200, body: {} });
+    expect(await call()).toEqual({ statusCode: 200, body: {} });
+  });
+
+  it('fails CLOSED when the session itself cannot be looked up and was never seen as ad hoc', async () => {
+    const receiver = new HookReceiver({
+      now: () => NOW,
+      getSession: () => { throw new Error('session store exploded'); },
+    });
+    const result = await receiver.receive(
+      { cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'Write', tool_input: { file_path: 'a' } } },
+      'helm-session-9',
+    );
+    expect(JSON.stringify(result.body)).toContain('could not look up which session');
+  });
+
+  it('does not treat a session last seen holding a factory role as ad hoc when the lookup then fails', async () => {
+    let broken = false;
+    const receiver = new HookReceiver({
+      now: () => NOW,
+      getSession: () => {
+        if (broken) throw new Error('session store exploded');
+        return session({ factoryRoleId: 'worker', workingDir: '/wt/P-1-x' });
+      },
+      getRole: (_id, roleId) => BUILTIN_ROLES.find(r => r.id === roleId) ?? null,
+    });
+    const call = () => receiver.receive({ cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'Read', tool_input: { file_path: '/wt/P-1-x/a' } } }, 'helm-session-9');
+    expect(await call()).toEqual({ statusCode: 200, body: {} });
+    broken = true;
+    expect(JSON.stringify((await call()).body)).toContain('could not look up which session');
+  });
+
+  it('still allows an event that names no Helm session at all', async () => {
+    const receiver = new HookReceiver({ now: () => NOW, getSession: () => { throw new Error('never asked'); } });
+    expect(await receiver.receive({ cli: 'claude', event: 'PreToolUse', payload: { tool_name: 'Read' } }, null)).toEqual({ statusCode: 200, body: {} });
   });
 
   it('denies a factory worker git push over the wire, naming factory_merge', async () => {

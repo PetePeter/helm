@@ -1,0 +1,28 @@
+/** A claude worker is confined by a settings file Helm writes at spawn, over real git worktrees. */
+import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { claudeAbsolutePattern } from '../../src/session/role-spawn-args.js';
+import { makeFactoryHarness } from './factory-harness.js';
+
+vi.mock('../../src/utils/logger.js', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+vi.setConfig({ testTimeout: 60_000 });
+
+describe('claude role settings', () => {
+  it('confines a worker: file tools in its worktree only, no .git, not the main checkout', async () => {
+    const h = makeFactoryHarness({ git: true });
+    const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false });
+    const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
+    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'S', cliTypeId: 'claude-code' });
+    const plan = h.planManager.create(h.workDir, 'Thing', 'do it');
+    const worker = await h.service.factorySpawn(sm.sessionId, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' });
+    const settings = JSON.parse(readFileSync(join(h.paths.roleSettingsDir, `${worker.sessionId}.json`), 'utf8'));
+    expect(settings.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
+    expect(settings.permissions.deny).toContain('Edit(**/.git/**)');
+    expect(settings.permissions.deny).toContain(`Edit(${claudeAbsolutePattern(h.workDir)}/**)`);
+  });
+
+});

@@ -61,6 +61,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     removeSession: (id: string) => { sessions.delete(id); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),
+    getRoleSettingsDir: () => paths.roleSettingsDir,
   };
   const ptyManager = {
     has: () => true,
@@ -103,7 +104,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   service.setFactoryManager(factories);
   return {
     service, roles, factories, project, planManager, projectStore, sessions, sessionManager, configLoader, workDir,
-    delivered, savedRoles, savedFactories, ptyManager, hooksInstalled,
+    delivered, savedRoles, savedFactories, ptyManager, hooksInstalled, paths,
   };
 }
 

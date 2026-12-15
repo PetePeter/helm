@@ -2,18 +2,32 @@
  * Spawn-time enforcement of a role's write scope: the lever that does not depend
  * on a hook arriving. Each provider gets what its CLI offers; the hook policy
  * (hooks/factory-role-policy.ts) covers the rest, e.g. a worker's path limit.
+ *
+ * Claude Code has path-scoped permission rules but only through settings, so a claude role gets
+ * a settings file (`--settings`, which MERGES with the user's own settings, hooks included).
+ * Verified against claude 2.1.346 on Windows: `permissions.blockWritesOutsideWorkingDirectories`
+ * refuses file-tool writes outside the launch directory in every permission mode, and
+ * `Edit(...)` deny rules stop the file tools AND shell redirects/`cp` into the paths they name.
+ * `Edit(//**)` is not a way to say "only here": a deny can never be carved out by an allow.
  */
+import { isAbsolute, resolve } from 'node:path';
 import type { RoleDefinition } from '../types/factory.js';
 import type { HookProvider } from './hooks/hook-normaliser.js';
 
+export interface RoleSpawnOptions {
+  /** Extra directories a write:worktree session must be able to write (see worktreeWritableGitDirs). */
+  writableDirs?: readonly string[];
+  /** Path of the claude settings file for this session (see claudeRoleSettings), when the provider is claude. */
+  claudeSettingsPath?: string;
+}
+
 /**
- * Extra command-line arguments for a session of `provider` working as `role`. `writableDirs` are the
- * extra directories a write:worktree session must be able to write (see worktreeWritableGitDirs).
+ * Extra command-line arguments for a session of `provider` working as `role`.
  * Throws for a restricted role on a tool Helm has neither flags nor hooks for
  * (a plain shell, an API tool): a limit that cannot be applied must not be
  * silently dropped, so the session does not start.
  */
-export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | null, writableDirs: readonly string[] = []): string {
+export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | null, options: RoleSpawnOptions = {}): string {
   if (role.write === 'any') return '';
   if (provider === null) {
     throw new Error(`Role "${role.id}" is limited to ${role.write === 'none' ? 'read-only work' : 'its own worktree'}, but Helm cannot confine this CLI type. Use a Claude, Codex or Copilot tool for it.`);
@@ -23,10 +37,89 @@ export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | nul
       // A worktree's git metadata lives outside it, so a worker's commit needs those dirs writable too.
       return role.write === 'none'
         ? '--sandbox read-only'
-        : ['--sandbox workspace-write', ...writableDirs.map(dir => `--add-dir "${dir}"`)].join(' ');
-    case 'claude':
-      return role.write === 'none' ? '--disallowedTools Edit,MultiEdit,Write,NotebookEdit' : '';
+        : ['--sandbox workspace-write', ...(options.writableDirs ?? []).map(dir => `--add-dir "${dir}"`)].join(' ');
+    case 'claude': {
+      if (!options.claudeSettingsPath) {
+        throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
+      }
+      const settings = `--settings "${options.claudeSettingsPath}"`;
+      return role.write === 'none' ? `--disallowedTools Edit,MultiEdit,Write,NotebookEdit ${settings}` : settings;
+    }
     default:
       return '';
   }
+}
+
+export interface ClaudeRoleSettings {
+  permissions: {
+    deny: string[];
+    blockWritesOutsideWorkingDirectories?: true;
+  };
+}
+
+/**
+ * The permission settings of a claude session under `role`.
+ *  - write:none: no file write by any route Claude Code checks (the tools are also removed by flag).
+ *  - write:worktree: file tools only inside the launch directory, never git metadata, and no write
+ *    into the main checkout by any route Claude Code checks (a worker's worktree is not inside it).
+ * Shell writes that Claude Code cannot parse (scripts, `python -c`) are not covered: see the docs.
+ */
+export function claudeRoleSettings(role: RoleDefinition, worktree?: { mainCheckout?: string | null }): ClaudeRoleSettings {
+  if (role.write === 'none') return { permissions: { deny: ['Edit(//**)'] } };
+  const deny = ['Edit(**/.git/**)', 'Edit(**/.git)'];
+  if (worktree?.mainCheckout) deny.push(`Edit(${claudeAbsolutePattern(worktree.mainCheckout)}/**)`);
+  return { permissions: { deny, blockWritesOutsideWorkingDirectories: true } };
+}
+
+/** Claude Code's absolute path form: `//` then the POSIX path, a Windows drive as `/c/...`. */
+export function claudeAbsolutePattern(path: string): string {
+  const absolute = isAbsolute(path) ? path : resolve(path);
+  const posix = absolute.replace(/\\/g, '/');
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(posix);
+  return drive ? `//${drive[1].toLowerCase()}/${drive[2]}`.replace(/\/+$/, '') : `/${posix}`.replace(/\/+$/, '');
+}
+
+/** Flags that lift a CLI's own sandbox or approval gate, which a role's confinement relies on. */
+const BYPASS_FLAGS: Array<{ pattern: RegExp; name: string; onlyFor?: 'none' }> = [
+  { pattern: /--dangerously-bypass-approvals-and-sandbox\b/, name: '--dangerously-bypass-approvals-and-sandbox' },
+  { pattern: /(?:^|\s)--yolo\b/, name: '--yolo' },
+  { pattern: /--(?:allow-)?dangerously-skip-permissions\b/, name: '--dangerously-skip-permissions' },
+  { pattern: /--permission-mode[=\s]+["']?bypassPermissions/i, name: '--permission-mode bypassPermissions' },
+  { pattern: /(?:--sandbox|(?:^|\s)-s)[=\s]+["']?danger-full-access/, name: '--sandbox danger-full-access' },
+  { pattern: /--full-auto\b/, name: '--full-auto', onlyFor: 'none' },
+];
+
+/** The first sandbox-bypass flag found in the command lines a CLI type would start with, or null. */
+export function findSandboxBypass(role: RoleDefinition, commandLines: ReadonlyArray<string | undefined>): string | null {
+  const text = commandLines.filter((line): line is string => typeof line === 'string').join('\n');
+  for (const flag of BYPASS_FLAGS) {
+    if (flag.onlyFor && flag.onlyFor !== role.write) continue;
+    if (flag.pattern.test(text)) return flag.name;
+  }
+  return null;
+}
+
+/** Split an argument string on whitespace, honouring "double" and 'single' quotes, so a path with a space stays one argument. */
+export function splitArgs(text: string): string[] {
+  const args: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let started = false;
+  for (const ch of text) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; started = true; continue; }
+    if (/\s/.test(ch)) {
+      if (started || current) args.push(current);
+      current = '';
+      started = false;
+      continue;
+    }
+    current += ch;
+  }
+  if (started || current) args.push(current);
+  return args;
 }

@@ -35,6 +35,7 @@ export class SessionManager extends EventEmitter {
   private readonly hasExplicitProfileIdentity: boolean;
   private closeGuard: ((session: SessionInfo) => string | null) | null = null;
   private roleResolver: ((roleId: string) => RoleDefinition | null) | null = null;
+  private roleSettingsDir: string | null = null;
   private readonly sessionsFile?: string;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -87,6 +88,15 @@ export class SessionManager extends EventEmitter {
 
   getRoleResolver(): ((roleId: string) => RoleDefinition | null) | null {
     return this.roleResolver;
+  }
+
+  /** Where a claude role's settings file (its path-scoped permission rules) is written; unset = none can be, so such a role does not start. */
+  setRoleSettingsDir(dir: string): void {
+    this.roleSettingsDir = dir;
+  }
+
+  getRoleSettingsDir(): string | null {
+    return this.roleSettingsDir;
   }
 
   getSpawnCwdContext(): { userProfileId?: string; projectStore?: ProjectStore } {

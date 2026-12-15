@@ -17,8 +17,11 @@ import { scheduleSessionReloadPrompt } from './session-reload-prompt.js';
 import { getActiveSandbox } from '../utils/sandbox-state.js';
 import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 import { ADHOC_ROLE_ID } from './role-manager.js';
-import { roleSpawnArgs } from './role-spawn-args.js';
-import { worktreeWritableGitDirs } from './factory-git.js';
+import type { RoleDefinition } from '../types/factory.js';
+import { claudeRoleSettings, findSandboxBypass, roleSpawnArgs, splitArgs } from './role-spawn-args.js';
+import { worktreeMainCheckout, worktreeWritableGitDirs } from './factory-git.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { inferCliProvider } from './hooks/hook-providers.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
@@ -117,7 +120,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   // caller, for a bin entry) carries it, and it must keep applying.
   const factoryRoleId = params.factoryRoleId
     ?? (isResume ? params.sessionManager.getSession(sessionId)?.factoryRoleId : undefined);
-  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd);
+  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd, sessionId);
   if (cfg?.api && cfg?.comfyUi) throw new Error('A tool type cannot be both API and ComfyUI');
 
   // An API tool has no CLI: Helm hosts the agent loop and adopts it like a Remote row.
@@ -233,13 +236,36 @@ function resolveRoleArgs(
   roleId: string | undefined,
   cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
   cwd: string | undefined,
+  sessionId: string,
 ): string {
   if (!roleId || roleId === ADHOC_ROLE_ID) return '';
   const role = params.sessionManager.getRoleResolver?.()?.(roleId) ?? null;
   if (!role) throw new Error(`Role "${roleId}" is not defined, so the session cannot start under it. Define it with role_set first.`);
+  // A restricted role rests on the CLI's own sandbox and permission gate: a type that starts with
+  // them switched off would carry a role that confines nothing.
+  if (role.write !== 'any') {
+    const bypass = findSandboxBypass(role, [cfg?.spawnCommand, cfg?.resumeCommand, cfg?.continueCommand, params.command, ...(params.args ?? []), params.extraArgs]);
+    if (bypass) throw new Error(`The CLI type starts with ${bypass}, which lifts the sandbox or approval gate that role "${role.id}" depends on. Use a CLI type without it for factory roles.`);
+  }
   // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
   const provider = cfg && !cfg.api && !cfg.comfyUi ? inferCliProvider(cfg) : null;
-  return roleSpawnArgs(role, provider, role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : []);
+  const claudeSettingsPath = provider === 'claude' && role.write !== 'any'
+    ? writeClaudeRoleSettings(params.sessionManager.getRoleSettingsDir?.() ?? null, sessionId, role, cwd)
+    : undefined;
+  return roleSpawnArgs(role, provider, {
+    writableDirs: role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : [],
+    ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
+  });
+}
+
+/** One settings file per session under the profile's config dir (never the repo tree); rewritten on every start so a resume keeps its limits. */
+function writeClaudeRoleSettings(dir: string | null, sessionId: string, role: RoleDefinition, cwd: string | undefined): string {
+  if (!dir) throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
+  const settings = claudeRoleSettings(role, role.write === 'worktree' && cwd ? { mainCheckout: worktreeMainCheckout(cwd) } : undefined);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${sessionId}.json`);
+  writeFileSync(file, JSON.stringify(settings, null, 2), 'utf8');
+  return file;
 }
 
 function rollbackSessionPreparation(preparation: SessionSpawnPreparation | undefined, sessionId: string): void {
@@ -274,7 +300,7 @@ function spawnCliProcess(
   const extraArgs = params.extraArgs?.trim();
   if (extraArgs) {
     if (rawCommand) rawCommand = `${rawCommand} ${extraArgs}`;
-    else args = [...(args ?? []), ...extraArgs.split(/\s+/)];
+    else args = [...(args ?? []), ...splitArgs(extraArgs)];
   }
   let env = resolveConfiguredSpawnEnv(params.configLoader, params.cliType, {
     sessionId: ctx.sessionId,
