@@ -15,6 +15,10 @@
  * refuses rather than writing a hook config that points at an interpreter
  * that isn't there.
  *
+ * A second Claude/Codex account runs under its own CLAUDE_CONFIG_DIR /
+ * CODEX_HOME and reads hooks from THAT folder, so the "Login folders" section
+ * lists each such folder (with the CLI types sharing it) and installs there.
+ *
  * The Tool mapping section is where the user's own CLI types are mapped onto
  * a provider (auto-migrated on load, correctable here) — that mapping is what
  * hook capability resolves against.
@@ -23,6 +27,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import AppButton from '../../common/AppButton.vue';
 import { configClient, toolsClient } from '../../../ipc/clients.js';
 import { useActiveProfileRole } from '../../../composables/useActiveProfileRole.js';
+import { useHookLoginFolders } from '../../../composables/useHookLoginFolders.js';
 import AdminOnlyHint from '../primitives/AdminOnlyHint.vue';
 import SectionHeader from '../primitives/SectionHeader.vue';
 import {
@@ -71,6 +76,7 @@ const MODE_TEXT: Record<ReminderDeliveryMode, string> = {
 
 const items = ref<HookIntegrationItem[]>([]);
 const { isAdmin } = useActiveProfileRole();
+const loginFolders = useHookLoginFolders();
 const loading = ref(true);
 const busyId = ref<string | null>(null);
 const errorText = ref('');
@@ -305,6 +311,7 @@ async function resetHookInjections(): Promise<void> {
 
 onMounted(() => {
   void loadStatus();
+  void loginFolders.refresh();
   void loadReminderModes();
   void loadHookInjections();
   void loadToolMapping();
@@ -395,6 +402,57 @@ onUnmounted(() => {
         A working Python interpreter is required — Helm ships without one. Install Python
         (python.org or the Microsoft Store) and reload this pane.
       </p>
+    </div>
+
+    <div v-if="loginFolders.accountFolders.value.length > 0" class="tg-section settings-span">
+      <SectionHeader title="Login folders" />
+      <p class="settings-form__hint">
+        A second account runs the same CLI under its own login folder
+        (<code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code> on the tool) and reads hooks
+        from there, so each folder needs its own install. Tools that share a folder share one.
+      </p>
+      <p v-if="loginFolders.error.value" class="settings-form__hint settings-cli-integrations-panel__error">
+        {{ loginFolders.error.value }}
+      </p>
+      <div
+        v-for="folder in loginFolders.accountFolders.value"
+        :key="loginFolders.keyOf(folder)"
+        class="settings-list-item"
+        data-testid="login-folder-row"
+      >
+        <div class="settings-list-item__info">
+          <span class="settings-list-item__name">{{ folder.label }} — {{ folder.dir }}</span>
+          <span class="settings-list-item__detail">
+            {{ folder.installable ? STATUS_TEXT[folder.status] : 'Relative folder — set an absolute path on the tool to install hooks' }}
+          </span>
+          <span class="settings-list-item__detail">
+            Used by: {{ folder.cliTypes.map(cliType => cliType.label).join(', ') }}
+          </span>
+        </div>
+        <div class="tg-btn-row">
+          <AppButton
+            v-if="loginFolders.needsHooks(folder)"
+            variant="primary"
+            size="sm"
+            class="focusable"
+            :disabled="!isAdmin || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
+            @click="loginFolders.install(folder)"
+          >
+            {{ folder.status === 'outdated' ? 'Update hooks' : 'Install hooks' }}
+          </AppButton>
+          <AppButton
+            v-if="folder.installable && folder.status !== 'not-installed' && folder.status !== 'interpreter-missing'"
+            variant="secondary"
+            size="sm"
+            class="focusable"
+            :disabled="!isAdmin || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
+            @click="loginFolders.remove(folder)"
+          >
+            Remove
+          </AppButton>
+          <AdminOnlyHint :show="!isAdmin" />
+        </div>
+      </div>
     </div>
 
     <div class="tg-section">

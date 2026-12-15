@@ -22,6 +22,7 @@ const resetInjectionCalls: number[] = [];
 let modes: Record<string, string> = {};
 const providerCalls: Array<{ key: string; provider: string }> = [];
 const role = vi.hoisted(() => ({ isAdmin: true }));
+const loginFolders = vi.hoisted(() => ({ folders: [] as unknown[] }));
 
 const CLAUDE_SNIPPET = '{\n  "hooks": { "SessionStart": [] }\n}';
 const CODEX_SNIPPET = '{\n  "hooks": { "SessionStart": [] }\n}';
@@ -40,6 +41,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
         { provider: 'copilot', label: 'GitHub Copilot CLI', status: 'installed', canInject: false, configPath: '~/.copilot/hooks/helm.json', snippet: COPILOT_SNIPPET },
       ],
     })),
+    hooksGetLoginFolders: vi.fn(async () => ({ success: true, folders: loginFolders.folders })),
     hooksInstall: vi.fn(async () => ({ success: true })),
     hooksUninstall: vi.fn(async () => ({ success: true })),
     configGetHookInjections: vi.fn(async () => ({ success: true, overrides: {} })),
@@ -75,6 +77,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 
 beforeEach(() => {
   role.isAdmin = true;
+  loginFolders.folders = [];
   injectionSetCalls.length = 0;
   resetInjectionCalls.length = 0;
 });
@@ -231,5 +234,57 @@ describe('CliIntegrationsTab — tool provider mapping', () => {
     await mappingRows(wrapper)[1].find('select').setValue('copilot');
     await flushPromises();
     expect(providerCalls).toEqual([{ key: 'uuid-b', provider: 'copilot' }]);
+  });
+});
+
+describe('CliIntegrationsTab — Login folders (second account)', () => {
+  const DEFAULT_CLAUDE = {
+    provider: 'claude', label: 'Claude Code', dir: 'C:\\u\\.claude', isDefault: true, installable: true,
+    canInject: true, status: 'installed', cliTypes: [{ id: 'claude-main', label: 'Claude' }],
+  };
+  const WORK = {
+    provider: 'claude', label: 'Claude Code', dir: 'D:\\accounts\\work', isDefault: false, installable: true,
+    canInject: true, status: 'not-installed',
+    cliTypes: [{ id: 'a', label: 'Claude (work)' }, { id: 'b', label: 'Claude (work, yolo)' }],
+  };
+
+  it('shows no Login folders section when every tool uses a default folder', async () => {
+    loginFolders.folders = [DEFAULT_CLAUDE];
+    const wrapper = await factory();
+
+    expect(wrapper.findAll('.tg-section').some(s => s.find('.section-header__title').text() === 'Login folders')).toBe(false);
+  });
+
+  it('lists a second account folder once, naming every tool that shares it, with an Install hooks button', async () => {
+    loginFolders.folders = [DEFAULT_CLAUDE, WORK];
+    const wrapper = await factory();
+
+    const rows = section(wrapper, 'Login folders').findAll('[data-testid="login-folder-row"]');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain('D:\\accounts\\work');
+    expect(rows[0].text()).toContain('Claude (work), Claude (work, yolo)');
+    expect(rows[0].text()).toContain('Not installed');
+    expect(rows[0].text()).toContain('Install hooks');
+  });
+
+  it('installs into that folder, passing provider and folder', async () => {
+    loginFolders.folders = [WORK];
+    const { configClient } = await import('../../../renderer/ipc/clients.js');
+    const wrapper = await factory();
+
+    await section(wrapper, 'Login folders').find('button').trigger('click');
+    await flushPromises();
+
+    expect(configClient.hooksInstall).toHaveBeenCalledWith('claude', 'D:\\accounts\\work');
+  });
+
+  it('offers Remove, not Install, once the folder is hooked, and disables both for a non-admin', async () => {
+    loginFolders.folders = [{ ...WORK, status: 'installed' }];
+    role.isAdmin = false;
+    const wrapper = await factory();
+
+    const buttons = section(wrapper, 'Login folders').findAll('button');
+    expect(buttons.map(b => b.text())).toEqual(['Remove']);
+    expect(buttons[0].attributes('disabled')).toBeDefined();
   });
 });
