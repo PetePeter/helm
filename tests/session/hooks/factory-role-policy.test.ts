@@ -620,3 +620,41 @@ describe('git: abbreviations, attached flags, tags, stashes and rebases', () => 
     }
   });
 });
+
+describe('git option clusters, abbreviations, checkout and branch cannot sneak past the allow-list', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('expands short-option clusters before looking for an escape flag, glued values included', () => {
+    denied(['git rebase -fx"echo X > ../r.txt" HEAD~1', 'git rebase -xcalc main', 'git rebase -fxcalc main', 'git rebase -ifx"calc" main']);
+    denied(["git grep -nO'cmd' a", 'git grep -nOcalc a', 'git grep -InO"calc" a', 'git grep -O"calc" a', 'git diff -O"orderfile" HEAD', 'git log -nO"x"'], everyRole);
+  });
+
+  it('does not mistake a glued value that merely contains O or x for an escape', () => {
+    allowed(['git log -S"TODO" --oneline', 'git log -G"Oops" --oneline', 'git commit -m"Oops: fix x"', 'git commit -am "x"', 'git log -n5', 'git grep -n foo', 'git grep -e Oops',
+      'git cherry-pick -x abc123', 'git rebase -s ours main']);
+  });
+
+  it('lets checkout restore paths and nothing else: no branch name, no new branch, no detach, however it is abbreviated', () => {
+    denied([
+      'git checkout other --', 'git checkout -fb evil --', 'git checkout -b evil -- a', 'git checkout -Bx -- a', 'git checkout --detach -- a', 'git checkout --det -- a',
+      'git checkout --orphan x -- a', 'git checkout --orph x -- a', 'git checkout --track origin/x --', 'git checkout --tra origin/x --', 'git checkout -t origin/x --', 'git checkout main',
+      'git checkout main --', 'git checkout a b -- c', 'git checkout -- ', 'git checkout --force --detach -- a', 'git checkout -fq -b x -- a', 'git checkout --recurse-submodules other --',
+    ]);
+    allowed(['git checkout -- a.ts', 'git checkout HEAD -- .', 'git checkout HEAD~2 -- src/a.ts', 'git checkout -f -- a', 'git checkout --ours -- a', 'git checkout -q HEAD -- a b c', 'git checkout main -- src']);
+  });
+
+  it('creates no branch through a listing flag: a positional name needs --list', () => {
+    denied([
+      'git branch -v nb1', 'git branch -vv nb1', 'git branch --color nb1', 'git branch -i nb1', 'git branch --column nb1', 'git branch --no-column nb1',
+      'git branch -a nb1', 'git branch -r nb1', 'git branch --verbose nb1', 'git branch -avv nb1', 'git branch --show-current nb1', 'git branch --sort=-committerdate nb1', 'git branch nb1 main',
+    ], everyRole);
+    allowed(['git branch -v', 'git branch -vv', 'git branch --list "nb*"', 'git branch -l "nb*"', 'git branch -a --list "x*"', 'git branch --contains HEAD', 'git branch --merged main',
+      'git branch --no-merged main', 'git branch --sort=-committerdate', 'git branch --show-current', 'git branch -avv', 'git branch -r', 'git branch --points-at HEAD', 'git branch --format="%(refname:short)"'], everyRole);
+  });
+});

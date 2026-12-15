@@ -191,17 +191,21 @@ const GIT_ESCAPE_LONG_OPTIONS = ['open-files-in-pager', 'exec', 'output', 'unsaf
 /**
  * A flag that writes a file wherever it is pointed, runs a program, or lifts a path check. Git accepts any
  * unambiguous abbreviation of a long option (`--out`, `--exe`, `--open`), so every prefix of three or more
- * characters counts, and so do attached short forms (`-Ocalc`, `rebase -xcalc`).
+ * characters counts. Short options come in CLUSTERS and take their value glued on (`-nO'cmd'`,
+ * `-fx"cmd"`), so the cluster is read letter by letter: an `O` (pager) or, for rebase, an `x` (exec)
+ * anywhere in it counts. A cluster that opens with a flag whose value is a pattern or a message
+ * (`-S"TODO"`, `-G`, `-L`, `-m`, `-e`, `-F`, `-A/-B/-C`) is that value, not letters.
  */
 function isEscapeFlag(arg: string, subcommand: string): boolean {
   if (arg.startsWith('--')) {
     const name = arg.slice(2).split('=')[0].toLowerCase();
     return name.length >= 3 && GIT_ESCAPE_LONG_OPTIONS.some(option => option.startsWith(name));
   }
-  return /^-O/.test(arg) || (subcommand === 'rebase' && /^-x/.test(arg));
+  if (!/^-[^-]/.test(arg)) return false;
+  const letters = arg.slice(1);
+  if (/^[SGLmeFABC]/.test(letters)) return false;
+  return letters.includes('O') || (subcommand === 'rebase' && letters.includes('x'));
 }
-const GIT_BRANCH_LIST_FLAGS = new Set(['--list', '-l', '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current', '--no-color', '--color', '--column', '--no-column', '-i', '--ignore-case']);
-const GIT_BRANCH_FILTERS = /^(?:--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format)(?:=.*)?$/;
 
 function gitVerdict(words: string[], context: { scope: 'none' | 'worktree'; changesDirectory: boolean; inWorktree: boolean }): HookPolicyDecision | null {
   const tokens = words.map(word => wordVariants(word));
@@ -265,18 +269,33 @@ function refusedByName(subcommand: string): HookPolicyDecision | null {
   }
 }
 
+/** Options of `git branch` that only change what a LISTING shows. A name given without --list creates a branch. */
+const GIT_BRANCH_SHOW_FLAGS = new Set(['-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current', '--no-color', '--color', '--column', '--no-column', '-i', '--ignore-case', '--abbrev', '--no-abbrev']);
+/** Filters that take a commit or a format as their value (the next word, or glued with =). */
+const GIT_BRANCH_VALUE_FILTERS = new Set(['--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '--sort', '--format']);
+
 function branchVerdict(args: string[]): HookPolicyDecision | null {
-  let listing = false;
+  let list = false;
   const positional: string[] = [];
-  for (const arg of args) {
-    if (GIT_BRANCH_LIST_FLAGS.has(arg) || GIT_BRANCH_FILTERS.test(arg)) { listing = listing || arg !== '--no-color'; continue; }
-    if (arg.startsWith('-')) {
-      return deny(`\`git branch ${arg}\` is refused: renaming, copying, deleting, forcing or re-pointing a branch is Helm's job (factory_merge removes a merged worker branch). Listing is allowed: git branch --list, -a, -v.`);
+  const refuse = (arg: string) => deny(`\`git branch ${arg}\` is refused: renaming, copying, deleting, forcing or re-pointing a branch is Helm's job (factory_merge removes a merged worker branch). Listing is allowed: git branch --list, -a, -v.`);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const name = arg.split('=')[0];
+    if (arg === '--list' || arg === '-l') { list = true; continue; }
+    if (GIT_BRANCH_VALUE_FILTERS.has(name)) { if (!arg.includes('=')) i++; continue; } // the commit or format it takes is its value, not a name
+    if (GIT_BRANCH_SHOW_FLAGS.has(name) || /^--(?:color|abbrev)=/.test(arg)) continue;
+    if (/^-[^-]/.test(arg)) {
+      // A cluster (-vv, -av, -vl): every letter must be a listing flag.
+      const letters = arg.slice(1);
+      if (![...letters].every(letter => 'avril'.includes(letter))) return refuse(arg);
+      if (letters.includes('l')) list = true;
+      continue;
     }
+    if (arg.startsWith('-')) return refuse(arg);
     positional.push(arg);
   }
-  if (positional.length > 0 && !listing) {
-    return deny('`git branch <name>` creates a branch, which is refused: Helm gives you your branch (factory_spawn). To list: git branch --list "<pattern>".');
+  if (positional.length > 0 && !list) {
+    return deny('`git branch <name>` creates a branch, which is refused whatever listing flags come with it: Helm gives you your branch (factory_spawn). To list by pattern: git branch --list "<pattern>".');
   }
   return null;
 }
@@ -296,6 +315,28 @@ function tagVerdict(args: string[]): HookPolicyDecision | null {
   return null;
 }
 
+/** What `git checkout` may be told besides paths: exact names only, so no abbreviation can stand for a branch-changing one (--det, --orph, --tra). */
+const GIT_CHECKOUT_LONG = new Set(['--force', '--quiet', '--ours', '--theirs', '--patch', '--overlay', '--no-overlay', '--progress', '--no-progress']);
+const GIT_CHECKOUT_SHORT = new Set(['f', 'q', 'p']);
+
+/**
+ * `git checkout [<tree-ish>] -- <paths>` and nothing else. `git checkout other --` has the separator and
+ * still switches branch, so paths must follow it, and at most one word may stand before it (a tree-ish to
+ * restore from). Every flag is checked against an allow-list, letter by letter in a cluster.
+ */
+function checkoutVerdict(args: string[]): HookPolicyDecision | null {
+  const refuse = () => deny('`git checkout` may only restore files in your worktree: `git checkout [<tree-ish>] -- <paths>`, with at least one path after `--`. Switching or creating branches (-b, -B, --detach, --orphan, --track, a branch name) is refused: Helm records your branch and factory_merge lands only that one.');
+  const separator = args.indexOf('--');
+  if (separator === -1 || separator === args.length - 1) return refuse();
+  let positional = 0;
+  for (const arg of args.slice(0, separator)) {
+    if (arg.startsWith('--')) { if (!GIT_CHECKOUT_LONG.has(arg)) return refuse(); continue; }
+    if (/^-[^-]/.test(arg)) { if (![...arg.slice(1)].every(letter => GIT_CHECKOUT_SHORT.has(letter))) return refuse(); continue; }
+    positional++;
+  }
+  return positional > 1 ? refuse() : null;
+}
+
 function worktreeWriteVerdict(subcommand: string, args: string[], context: { changesDirectory: boolean; inWorktree: boolean }): HookPolicyDecision | null {
   if (context.changesDirectory) {
     return deny(`\`git ${subcommand}\` after a cd/pushd/Set-Location is refused: Helm cannot tell which checkout it would change. Run it from your worktree without changing directory.`);
@@ -304,9 +345,8 @@ function worktreeWriteVerdict(subcommand: string, args: string[], context: { cha
     return deny(`\`git ${subcommand}\` is refused because your shell is not inside your worktree: it could change the user's own checkout. Start the shell in your worktree.`);
   }
   if (subcommand === 'checkout') {
-    if (args.some(arg => /^(?:-b|-B|--orphan|-t|--track|--detach|-d)$/.test(arg)) || !args.includes('--')) {
-      return deny('`git checkout` may only restore files in your worktree: `git checkout [<tree-ish>] -- <paths>`. Switching or creating branches is refused: Helm records your branch and factory_merge lands only that one.');
-    }
+    const verdict = checkoutVerdict(args);
+    if (verdict) return verdict;
   }
   if (subcommand === 'rebase' && args.some(arg => /^(?:--exec|-x)(?:=.*)?$/.test(arg))) return deny('`git rebase --exec` runs arbitrary commands and is refused.');
   if (subcommand === 'stash') {
