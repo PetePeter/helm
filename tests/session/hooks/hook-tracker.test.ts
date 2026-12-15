@@ -13,7 +13,7 @@
  */
 
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,6 +23,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import { HookTracker, composePreCompactSnapshot } from '../../../src/session/hooks/hook-tracker.js';
+import { stripTranscript } from '../../../src/session/transcript-strip.js';
 import { PromptSubmitSignal } from '../../../src/session/prompt-submit-signal.js';
 import { normaliseHookEvent, type HookEvent } from '../../../src/session/hooks/hook-normaliser.js';
 import { StateDetector, type ActivityChange } from '../../../src/session/state-detector.js';
@@ -70,6 +71,7 @@ interface Setup {
   planManager: PlanManager;
   artifactManager: ArtifactManager;
   attachments: ArtifactAttachmentManager;
+  attachmentDir: string;
   handover: HandoverDelivery;
   flashes: string[];
   /** Per turn end: the session, and the transcript path the session held at that moment. */
@@ -83,7 +85,7 @@ interface Setup {
   dispose: () => void;
 }
 
-function setup(): Setup {
+function setup(options: { transcriptChunkBytes?: number } = {}): Setup {
   const activity: ActivityChange[] = [];
   const flashes: string[] = [];
   const turnsEnded: Array<{ sessionId: string; transcript?: string }> = [];
@@ -135,6 +137,7 @@ function setup(): Setup {
     handoverDelivery: handover,
     artifactManager,
     artifactAttachments: attachments,
+    transcriptChunkBytes: options.transcriptChunkBytes,
     onTurnEnded: (sessionId) => {
       timeTracker.disarmAi(sessionId);
       turnsEnded.push({ sessionId, transcript: sessionManager.getSession(sessionId)?.cliTranscriptPath });
@@ -171,7 +174,7 @@ function setup(): Setup {
   return {
     submitSignal,
     tracker, hookReceiver, stateDetector, activity, sessionManager, planManager,
-    artifactManager, attachments, handover, flashes, turnsEnded, delivered, updates,
+    artifactManager, attachments, attachmentDir, handover, flashes, turnsEnded, delivered, updates,
     addSession, claimPlan, dispose, timeTracker,
     advanceTime: (ms: number) => { clock += ms; timeTracker.tick(); },
   };
@@ -553,7 +556,7 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     s.activity.length = 0;
   }
 
-  it('composes the snapshot artifact from Helm-held data and attaches the transcript', () => {
+  it('composes the snapshot artifact from Helm-held data and attaches the transcript', async () => {
     const s = setup();
     try {
       workingSession(s);
@@ -564,6 +567,7 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
       ].join('\n'));
 
       s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto', transcript_path: transcript }));
+      await s.tracker.settled();
 
       const artifacts = s.artifactManager.getForSession('s1');
       expect(artifacts).toHaveLength(1);
@@ -614,11 +618,12 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     }
   });
 
-  it('falls back to the summary alone when no transcript is available', () => {
+  it('falls back to the summary alone when no transcript is available', async () => {
     const s = setup();
     try {
       workingSession(s);
       s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto' }));
+      await s.tracker.settled();
 
       const snapshot = s.artifactManager.getForSession('s1')[0];
       expect(snapshot).toBeDefined();
@@ -630,7 +635,7 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     }
   });
 
-  it('inlines the transcript but skips the attachment when it is over the attachment cap', () => {
+  it('inlines the transcript but skips the attachment when it is over the attachment cap', async () => {
     const s = setup();
     try {
       workingSession(s);
@@ -639,6 +644,7 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
       writeFileSync(huge, line + '\n' + ' '.repeat(MAX_ATTACHMENT_BYTES));
 
       s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto', transcript_path: huge }));
+      await s.tracker.settled();
 
       const snapshot = s.artifactManager.getForSession('s1')[0];
       expect(s.attachments.list(snapshot.id)).toHaveLength(0);
@@ -650,7 +656,7 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     }
   });
 
-  it('snapshots a Quick Compact from the current transcript — no PreCompact needed', () => {
+  it('snapshots a Quick Compact from the current transcript — no PreCompact needed', async () => {
     const s = setup();
     try {
       workingSession(s);
@@ -658,7 +664,7 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
       writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: 'please fix the parser' } }));
       s.sessionManager.updateSession('s1', { cliTranscriptPath: transcript });
 
-      s.tracker.snapshot('s1', 'quick compact');
+      await s.tracker.snapshot('s1', 'quick compact');
 
       const [snapshot] = s.artifactManager.getForSession('s1');
       expect(snapshot.title).toBe('Compaction snapshot');
@@ -670,12 +676,12 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     }
   });
 
-  it('keeps only the newest three compaction snapshots per session', () => {
+  it('keeps only the newest three compaction snapshots per session', async () => {
     const s = setup();
     try {
       s.addSession();
       for (let i = 0; i < 4; i++) {
-        s.tracker.snapshot('s1', `compact ${i}`);
+        await s.tracker.snapshot('s1', `compact ${i}`);
         vi.advanceTimersByTime(1000);
       }
 
@@ -687,16 +693,191 @@ describe('HookTracker — PreCompact: Helm composes the snapshot', () => {
     }
   });
 
-  it('SessionStart resets the accumulated facts — the next snapshot starts at zero', () => {
+  it('SessionStart resets the accumulated facts — the next snapshot starts at zero', async () => {
     const s = setup();
     try {
       workingSession(s);
       s.hookReceiver.emit('hook', hookEvent('claude', 'SessionStart', {}));
       s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto' }));
+      await s.tracker.settled();
 
       const body = s.artifactManager.getForSession('s1')[0].versions[0].content;
       expect(body).toContain('0 turn(s)');
       expect(body).not.toContain('Edit ×1');
+    } finally {
+      s.dispose();
+    }
+  });
+});
+
+/**
+ * The snapshot used to read the whole log, copy it, strip it and persist twice,
+ * all synchronously (1–8 s main-thread gaps per compaction). It is now streamed
+ * and async; these pin that the OUTPUT did not change and that what the
+ * snapshot describes is the moment of the hook, not the moment it finished.
+ */
+describe('HookTracker — streamed snapshot keeps its output', () => {
+  const fixture = (name: string) => join(__dirname, '..', '..', 'fixtures', 'transcripts', name);
+
+  /** What the old synchronous pipeline produced for the same inputs. */
+  function legacyBody(s: Setup, transcriptPath: string, trigger: string, attached: boolean): string {
+    const raw = readFileSync(transcriptPath);
+    return composePreCompactSnapshot({
+      sessionName: s.sessionManager.getSession('s1')!.name,
+      trigger,
+      turns: 0,
+      ageMs: 3_600_000,
+      plan: null,
+      toolCounts: [],
+      filesTouched: [],
+      pendingHandover: undefined,
+      transcriptAttached: attached,
+      transcript: stripTranscript(raw.toString('utf8')),
+    });
+  }
+
+  it.each(['claude.jsonl', 'codex.jsonl', 'copilot.jsonl'])(
+    '%s: body and attachment equal the old read-whole pipeline, whatever the chunk size',
+    async (name) => {
+      for (const transcriptChunkBytes of [61, 4096, 1024 * 1024]) {
+        const s = setup({ transcriptChunkBytes });
+        try {
+          s.addSession();
+          s.sessionManager.updateSession('s1', { cliTranscriptPath: fixture(name) });
+
+          await s.tracker.snapshot('s1', 'quick compact');
+
+          const [snapshot] = s.artifactManager.getForSession('s1');
+          expect(snapshot.versions[0].content).toBe(legacyBody(s, fixture(name), 'quick compact', true));
+          const [attached] = s.attachments.list(snapshot.id);
+          expect(attached).toMatchObject({ filename: 'transcript.jsonl', contentType: 'text/plain', sizeBytes: readFileSync(fixture(name)).length });
+          expect(readFileSync(s.attachments.getPath(snapshot.id, attached.id))).toEqual(readFileSync(fixture(name)));
+        } finally {
+          s.dispose();
+        }
+      }
+    },
+    30_000, // each setup() builds the real managers; three per case
+  );
+
+  it('keeps multi-byte characters and CRLF intact when chunk boundaries fall inside them', async () => {
+    const s = setup({ transcriptChunkBytes: 5 });
+    const file = join(tmpdir(), `helm-tracker-utf8-${Date.now()}.jsonl`);
+    try {
+      s.addSession();
+      writeFileSync(file, [
+        JSON.stringify({ type: 'user', message: { content: 'naïve café — 日本語のテスト 🚀 done' } }),
+        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok ✓ 🎉' }] } }),
+        '{"torn":',
+      ].join('\r\n'));
+
+      await s.tracker.snapshot('s1', 'quick compact', file);
+
+      const [snapshot] = s.artifactManager.getForSession('s1');
+      expect(snapshot.versions[0].content).toBe(legacyBody(s, file, 'quick compact', true));
+      expect(snapshot.versions[0].content).toContain('日本語のテスト 🚀');
+    } finally {
+      s.dispose();
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('describes the transcript as it was at the hook, not what the CLI appended while it streamed', async () => {
+    const s = setup({ transcriptChunkBytes: 16 });
+    const file = join(tmpdir(), `helm-tracker-grow-${Date.now()}.jsonl`);
+    try {
+      s.addSession();
+      const before = JSON.stringify({ type: 'user', message: { content: 'before the hook' } }) + '\n';
+      writeFileSync(file, before);
+
+      const pending = s.tracker.snapshot('s1', 'auto', file);
+      // The CLI starts compacting: its boundary record lands in the same file.
+      appendFileSync(file, JSON.stringify({ type: 'system', subtype: 'compact_boundary' }) + '\n');
+      appendFileSync(file, JSON.stringify({ type: 'user', message: { content: 'after the hook' } }) + '\n');
+      await pending;
+
+      const [snapshot] = s.artifactManager.getForSession('s1');
+      expect(snapshot.versions[0].content).toContain('before the hook');
+      expect(snapshot.versions[0].content).not.toContain('after the hook');
+      expect(s.attachments.list(snapshot.id)[0].sizeBytes).toBe(Buffer.byteLength(before));
+    } finally {
+      s.dispose();
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('captures the Helm-held facts at the hook, even if they change while the log streams', async () => {
+    const s = setup({ transcriptChunkBytes: 16 });
+    const file = join(tmpdir(), `helm-tracker-facts-${Date.now()}.jsonl`);
+    try {
+      s.addSession();
+      s.handover.arm('s1', 'note armed at the hook');
+      s.hookReceiver.emit('hook', hookEvent('claude', 'UserPromptSubmit', { prompt: 'one' }));
+      s.hookReceiver.emit('hook', hookEvent('claude', 'PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'src/a.ts' } }));
+      writeFileSync(file, JSON.stringify({ type: 'user', message: { content: 'x' } }) + '\n');
+
+      const pending = s.tracker.snapshot('s1', 'auto', file);
+      s.hookReceiver.emit('hook', hookEvent('claude', 'SessionStart', {})); // wipes the live facts
+      await pending;
+
+      const body = s.artifactManager.getForSession('s1')[0].versions[0].content;
+      expect(body).toContain('1 turn(s)');
+      expect(body).toContain('Edit ×1');
+      expect(body).toContain('src/a.ts');
+      expect(body).toContain('note armed at the hook');
+    } finally {
+      s.dispose();
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('PreCompact returns at once: the snapshot lands later, after the hook has been answered', async () => {
+    const s = setup({ transcriptChunkBytes: 16 });
+    const file = join(tmpdir(), `helm-tracker-async-${Date.now()}.jsonl`);
+    try {
+      s.addSession();
+      writeFileSync(file, JSON.stringify({ type: 'user', message: { content: 'x' } }) + '\n');
+
+      s.hookReceiver.emit('hook', hookEvent('claude', 'PreCompact', { trigger: 'auto', transcript_path: file }));
+
+      expect(s.artifactManager.getForSession('s1')).toHaveLength(0);
+      await s.tracker.settled();
+      expect(s.artifactManager.getForSession('s1')).toHaveLength(1);
+    } finally {
+      s.dispose();
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('creates no orphan artifact, and keeps no attachment, when the session closed mid-snapshot', async () => {
+    const s = setup({ transcriptChunkBytes: 16 });
+    const file = join(tmpdir(), `helm-tracker-closed-${Date.now()}.jsonl`);
+    try {
+      s.addSession();
+      writeFileSync(file, JSON.stringify({ type: 'user', message: { content: 'x' } }) + '\n');
+      const pending = s.tracker.snapshot('s1', 'auto', file);
+      s.sessionManager.removeSession('s1');
+      await pending;
+
+      expect(s.artifactManager.getForSession('s1')).toHaveLength(0);
+      // Whatever was copied for it is gone (a directory per artifact id, or a `.trash-` awaiting removal).
+      const left = readdirSync(join(s.attachmentDir, 'artifact-attachments'))
+        .filter(name => name !== 'index.json' && !name.startsWith('.trash-'));
+      expect(left).toEqual([]);
+    } finally {
+      s.dispose();
+      rmSync(file, { force: true });
+    }
+  });
+
+  it('runs snapshots one at a time, in the order they were requested', async () => {
+    const s = setup({ transcriptChunkBytes: 16 });
+    try {
+      s.addSession();
+      await Promise.all([1, 2, 3].map(i => s.tracker.snapshot('s1', `compact ${i}`)));
+
+      const bodies = s.artifactManager.exportAll().s1.map(a => a.versions[0].content);
+      expect(bodies.map(b => /trigger: \*\*(compact \d)\*\*/.exec(b)?.[1])).toEqual(['compact 1', 'compact 2', 'compact 3']);
     } finally {
       s.dispose();
     }

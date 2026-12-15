@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as YAML from 'yaml';
 import { getGlobalPersistencePaths } from '../src/session/global-persistence-paths.mjs';
+import { copyArtifactTree } from './copy-artifact-tree.mjs';
 
 const appData = process.platform === 'win32'
   ? (process.env.APPDATA || join(process.env.USERPROFILE || homedir(), 'AppData', 'Roaming'))
@@ -29,6 +30,8 @@ const files = [
   'sessions.yaml',
   'recycle-bin.yaml',
   'artifacts.yaml',
+  // Per-session artifact folders replaced artifacts.yaml; either may be present.
+  'artifacts',
   'scheduled-tasks.yaml',
   'scheduled-task-history.yaml',
   'runtime-groups.yaml',
@@ -39,7 +42,8 @@ const copied = [];
 for (const name of files) {
   const source = join(configDir, name);
   if (!existsSync(source)) continue;
-  cpSync(source, join(destination, name));
+  if (name === 'artifacts') copyArtifactTree(source, join(destination, name));
+  else cpSync(source, join(destination, name));
   copied.push(name);
 }
 writeFileSync(join(destination, 'manifest.json'), JSON.stringify({
@@ -49,9 +53,11 @@ writeFileSync(join(destination, 'manifest.json'), JSON.stringify({
 }, null, 2));
 
 // Keep the thirty newest points.  They are intentionally never restored or
-// overwritten by this script.
+// overwritten by this script.  A directory without a manifest is a point that
+// never finished (the manifest is written last): it does not count toward the
+// thirty, and it is left alone rather than deleted.
 const snapshots = readdirSync(restoreRoot, { withFileTypes: true })
-  .filter(entry => entry.isDirectory())
+  .filter(entry => entry.isDirectory() && existsSync(join(restoreRoot, entry.name, 'manifest.json')))
   .map(entry => entry.name)
   .sort()
   .reverse();

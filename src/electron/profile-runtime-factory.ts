@@ -9,7 +9,7 @@ import { ContextManager } from '../session/context-manager.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
 import { ArtifactTempRegistry, attachSessionTempCleanup } from '../session/artifact-temp-registry.js';
-import { saveArtifacts, loadArtifacts } from '../session/artifact-persistence.js';
+import { openArtifactStorage } from '../session/artifact-migration.js';
 import { DraftManager } from '../session/draft-manager.js';
 import { createDraftStore } from '../session/draft-persistence.js';
 import { TodoManager } from '../session/todo-manager.js';
@@ -70,12 +70,28 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const artifactTempRegistry = new ArtifactTempRegistry();
   attachSessionTempCleanup(sessionManager, artifactTempRegistry);
   const artifactAttachmentManager = new ArtifactAttachmentManager(configDir);
+  // Per-session folders, written asynchronously and atomically; a legacy
+  // artifacts.yaml is migrated (verified, then set aside, never deleted) first.
+  // An artifact's attachments go AFTER its folder is removed, in that same flush:
+  // a crash in between leaves orphaned attachments (startup prunes them), never
+  // an artifact whose attachments have vanished.
+  const artifactStorage = openArtifactStorage({
+    dir: paths.artifactsDir,
+    legacyFile: paths.artifactsFile,
+    onRemoved: async artifactIds => {
+      for (const artifactId of artifactIds) artifactAttachmentManager.deleteForArtifact(artifactId);
+      await artifactAttachmentManager.flushNow();
+    },
+  });
+  const artifactStore = artifactStorage.store;
   const artifactManager = new ArtifactManager(
-    all => saveArtifacts(all, paths.artifactsFile),
+    artifactStore ? (all, change) => artifactStore.record(all, change) : undefined,
     Date.now,
-    artifactId => artifactAttachmentManager.deleteForArtifact(artifactId),
+    // No store (the legacy file was unreadable): nothing orders the removal, so drop attachments directly.
+    artifactStore ? undefined : artifactId => artifactAttachmentManager.deleteForArtifact(artifactId),
+    artifactStore ?? undefined,
   );
-  artifactManager.importAll(loadArtifacts(paths.artifactsFile));
+  artifactManager.importAll(artifactStorage.artifacts);
   const draftManager = new DraftManager(createDraftStore(paths.draftsDir));
   const todoManager = new TodoManager(createTodoStore(paths.todosDir));
   const userTaskManager = new UserTaskManager(createUserTaskStore(paths.userTasksDir));
@@ -218,6 +234,8 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       patternMatcher.dispose();
       startupPromptWatcher.dispose();
       timeTracker.flush();
+      // Writes pending now, then write-through: nothing is left to a timer in a runtime that is going away.
+      artifactManager.dispose();
     },
   };
 }

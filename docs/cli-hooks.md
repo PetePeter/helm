@@ -270,6 +270,21 @@ session age, any pending handover note, and the PreCompact
   attached as the lossless copy. Missing (`Copilot` sends none) → both say
   so; over the 100MB attachment cap → inlined without the attachment, and the
   drop is logged — never a truncated attachment, never a silently missing one.
+- **Async and streamed — never on the main thread.** The transcript can be hundreds
+  of MB, and the snapshot used to read it whole, copy it, strip it and persist the
+  store twice, synchronously (1–8 s gaps per compaction, growing with worker count).
+  Now everything Helm holds (facts, claimed plan, pending handover note, the
+  transcript's size) is captured synchronously at the hook, so the snapshot describes
+  *that moment*; then the log is read once, in chunks, up to the size it had at the
+  hook (a compaction appends its own boundary record, which must not leak into a
+  "before compaction" copy). Each chunk is copied to the attachment (`.part` file,
+  renamed on commit) and fed to the strip, which parses and strips in few-ms slices
+  that yield to the event loop. Output is identical to the old pipeline
+  (`tests/session/hooks/hook-tracker.test.ts` pins that). Snapshots run one at a
+  time, in request order, so N workers compacting together hold one parsed
+  transcript, not N. `create` + `pruneKind` are write-behind in the artifact store, so
+  they cost one coalesced write. If the session closes while the log streams, nothing
+  is created and the copy is removed. On quit the cleanup gives a snapshot still streaming up to 2 s to land (and then flushes the artifact store) before anything is disposed.
 - The artifact's kind is **`compact`** — markdown underneath (renders,
   downloads as `.md`), its own kind so desktop and phone badge it COMPACT.
   Only Helm mints it; `artifact_create` still accepts markdown/html only.

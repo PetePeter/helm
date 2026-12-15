@@ -1,5 +1,6 @@
 import type { SessionEtaInput } from '../session/session-eta.js';
 import { artifactKindLabel, type ArtifactKindLabel } from '../session/artifact-kind-label.js';
+import { assertBodyReadable } from '../session/artifact-lazy-version.js';
 import { expireAfterMs } from '../session/prompt-staleness.js';
 import type { ChatTurnUsage } from '../session/chat/chat-bridge.js';
 import { EventEmitter } from 'node:events';
@@ -1024,15 +1025,23 @@ export class HelmControlService extends EventEmitter {
       const shown = artifact.versions.find(v => v.version === version);
       if (version !== undefined && !shown) throw new Error(`Artifact ${id} has no version ${version}`);
       const selected = shown ?? artifact.versions[artifact.versions.length - 1];
+      assertBodyReadable(artifact, selected);
       return {
         artifactId: artifact.id,
         version: selected.version,
         tempPath: this.writeArtifactVersionToTemp(artifact, selected.version, selected.content),
       };
     }
-    if (version === undefined) return artifact;
+    if (version === undefined) {
+      // The whole artifact goes back to the caller. Its newest body is what callers act on, so a blank
+      // one is refused; an older one that is gone for good must not lock the artifact out forever
+      // (it is still refused when asked for by version).
+      assertBodyReadable(artifact, artifact.versions[artifact.versions.length - 1]);
+      return artifact;
+    }
     const match = artifact.versions.find(v => v.version === version);
     if (!match) throw new Error(`Artifact ${id} has no version ${version}`);
+    assertBodyReadable(artifact, match);
     return { ...artifact, requestedVersionContent: match.content };
   }
 

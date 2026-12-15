@@ -17,7 +17,10 @@ export interface ProfilePersistencePaths {
   scheduledTaskHistoryFile: string;
   recycleBinFile: string;
   runtimeGroupsFile: string;
+  /** Legacy single-file store; only read once, by the migration to `artifactsDir`. */
   artifactsFile: string;
+  /** Per-session artifact storage: artifacts/<sessionId>/<artifactId>/. */
+  artifactsDir: string;
   draftsDir: string;
   todosDir: string;
   userTasksDir: string;
@@ -74,6 +77,7 @@ export function getProfilePersistencePaths(configDir: string): ProfilePersistenc
     recycleBinFile: join(configDir, 'recycle-bin.yaml'),
     runtimeGroupsFile: join(configDir, 'runtime-groups.yaml'),
     artifactsFile: join(configDir, 'artifacts.yaml'),
+    artifactsDir: join(configDir, 'artifacts'),
     draftsDir: join(configDir, 'drafts'),
     todosDir: join(configDir, 'todos'),
     userTasksDir: join(configDir, 'user-tasks'),

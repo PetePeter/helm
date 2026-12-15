@@ -1,8 +1,16 @@
+/**
+ * Reader for the LEGACY single-file artifact store (`artifacts.yaml`).
+ *
+ * Artifacts now live in per-session folders (ArtifactStore). This survives only
+ * so the one-time migration can read what an older build wrote; nothing writes
+ * the file any more.
+ */
+
 import { existsSync, readFileSync } from 'node:fs';
 import * as YAML from 'yaml';
 import { logger } from '../utils/logger.js';
 import type { Artifact, ArtifactVersion } from '../types/artifact.js';
-import { atomicWriteFileSync, isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
+import { isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
 
 function isArtifactVersion(value: unknown): value is ArtifactVersion {
   if (!isRecord(value)) return false;
@@ -35,7 +43,7 @@ function withValidDraft(artifact: Artifact): Artifact {
   return rest;
 }
 
-function sanitizeArtifacts(value: unknown): Record<string, Artifact[]> {
+export function sanitizeArtifacts(value: unknown): Record<string, Artifact[]> {
   if (!isRecord(value)) return {};
   const result: Record<string, Artifact[]> = {};
   for (const [sessionId, artifacts] of Object.entries(value)) {
@@ -51,25 +59,36 @@ function sanitizeArtifacts(value: unknown): Record<string, Artifact[]> {
   return result;
 }
 
-export function saveArtifacts(all: Record<string, Artifact[]>, filePath?: string): boolean {
-  if (!filePath) return true;
-  try {
-    atomicWriteFileSync(filePath, YAML.stringify({ artifacts: all }));
-    return true;
-  } catch (err) {
-    logger.error(`Failed to save artifacts: ${err}`);
-    return false;
-  }
+export type LegacyArtifactsRead =
+  | { status: 'missing' }
+  | { status: 'unreadable'; error: string }
+  | { status: 'ok'; data: Record<string, Artifact[]>; dropped: number };
+
+function countRaw(value: unknown): number {
+  if (!isRecord(value)) return 0;
+  return Object.values(value).reduce<number>((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
 }
 
-export function loadArtifacts(filePath?: string): Record<string, Artifact[]> {
-  if (!filePath) return {};
+function countArtifacts(all: Record<string, Artifact[]>): number {
+  return Object.values(all).reduce((sum, list) => sum + list.length, 0);
+}
+
+/**
+ * Parse the legacy file. A file that exists but cannot be parsed is reported as
+ * `unreadable`, never as empty: treating it as empty is how a damaged file
+ * would get written over (and its contents lost) by the next save.
+ */
+export function loadLegacyArtifacts(filePath: string): LegacyArtifactsRead {
+  if (!existsSync(filePath)) return { status: 'missing' };
   try {
-    if (!existsSync(filePath)) return {};
     const parsed = YAML.parse(readFileSync(filePath, 'utf8')) as unknown;
-    return isRecord(parsed) ? sanitizeArtifacts(parsed.artifacts) : {};
-  } catch (err) {
-    logger.error(`Failed to load artifacts: ${err}`);
-    return {};
+    const raw = isRecord(parsed) ? parsed.artifacts : undefined;
+    const data = sanitizeArtifacts(raw);
+    const dropped = countRaw(raw) - countArtifacts(data);
+    if (dropped > 0) logger.warn(`[ArtifactMigration] ${dropped} malformed artifact(s) in ${filePath} cannot be migrated`);
+    return { status: 'ok', data, dropped };
+  } catch (error) {
+    logger.error(`Failed to load artifacts: ${error}`);
+    return { status: 'unreadable', error: String(error) };
   }
 }

@@ -5,7 +5,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildTranscriptResumePrompt, stripTranscript } from '../../src/session/transcript-strip.js';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  buildTranscriptResumePrompt, readFileChunks, stripTranscript, stripTranscriptChunks,
+} from '../../src/session/transcript-strip.js';
 import { buildKeepWarmPrompt, HEARTBEAT_OPEN, HEARTBEAT_CLOSE } from '../../src/session/keep-warm-prompt.js';
 
 const KEEP_WARM_PROMPT = buildKeepWarmPrompt();
@@ -285,5 +290,62 @@ describe('stripTranscript — Helm plumbing', () => {
     expect(claude).not.toContain('Quick Compact');
     expect(codex).not.toContain('Quick Compact');
     expect(copilot).not.toContain('Quick Compact');
+  });
+});
+
+/**
+ * stripTranscriptChunks is the streamed twin of stripTranscript: same output for
+ * the same bytes, but fed in pieces so a 250 MB log never has to be one string.
+ */
+describe('stripTranscriptChunks — streamed strip equals the whole-string strip', () => {
+  const fixture = (name: string) => join(__dirname, '..', 'fixtures', 'transcripts', name);
+
+  async function* pieces(bytes: Buffer, size: number): AsyncGenerator<Buffer> {
+    for (let at = 0; at < bytes.length; at += size) yield bytes.subarray(at, at + size);
+  }
+
+  it.each(['claude.jsonl', 'codex.jsonl', 'copilot.jsonl'])('%s, at every awkward chunk size', async (name) => {
+    const bytes = readFileSync(fixture(name));
+    const whole = stripTranscript(bytes.toString('utf8'));
+    for (const size of [1, 2, 3, 17, 255, 4096, bytes.length + 1]) {
+      expect(await stripTranscriptChunks(pieces(bytes, size))).toBe(whole);
+    }
+  });
+
+  it('splits on CRLF even when the CR and the LF land in different chunks', async () => {
+    const text = [
+      JSON.stringify(ccUser('first — ünïcode 🚀')),
+      JSON.stringify(ccAssistant([{ type: 'text', text: 'second' }])),
+      '{"torn":',
+    ].join('\r\n');
+    const bytes = Buffer.from(text, 'utf8');
+    for (const size of [1, 2, 5, 11]) {
+      expect(await stripTranscriptChunks(pieces(bytes, size))).toBe(stripTranscript(text));
+    }
+  });
+
+  it('handles an empty log like the whole-string strip', async () => {
+    expect(await stripTranscriptChunks(pieces(Buffer.alloc(0), 8))).toBe(stripTranscript(''));
+  });
+
+  it('does not go quadratic on one very long line', async () => {
+    const big = JSON.stringify(ccUser('x'.repeat(20 * 1024 * 1024)));
+    const started = Date.now();
+    const md = await stripTranscriptChunks(pieces(Buffer.from(big, 'utf8'), 64 * 1024));
+    expect(md).toContain('xxxx');
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('readFileChunks reads only up to the requested size, even if the file grew', async () => {
+    const file = join(tmpdir(), `helm-chunks-${Date.now()}.bin`);
+    writeFileSync(file, 'abcdefghij');
+    try {
+      const got: Buffer[] = [];
+      for await (const chunk of readFileChunks(file, 6, 4)) got.push(chunk);
+      expect(Buffer.concat(got).toString()).toBe('abcdef');
+      expect(got.map(c => c.length)).toEqual([4, 2]);
+    } finally {
+      rmSync(file, { force: true });
+    }
   });
 });
