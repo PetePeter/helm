@@ -5,10 +5,20 @@
  * build exists. Never throws: a failed fetch answers `{ update: null }` so a
  * dead network can never look like "update available" either.
  *
- * `update:install` — download the installer into the Helm temp dir (streamed,
- * with `update:progress` pushed to every window), write the detached update
- * script, spawn it, and quit. The script waits for the app to exit, runs the
- * NSIS installer with `/S`, and relaunches Helm — see buildUpdateScript().
+ * `update:listReleases` — every published release (drafts dropped, prereleases
+ * marked) for the Settings version picker. Cached, ETag-revalidated and
+ * rate-limit aware via ReleaseListCache; never throws — failures come back as
+ * `error` next to whatever list is still known.
+ *
+ * `update:install` — takes a VERSION, never a URL. Main finds that version in
+ * its own release list (refreshing once if it is newer than the cached list),
+ * re-checks the asset URL with isRepoDownloadUrl, then downloads the installer
+ * into the Helm temp dir (streamed, with `update:progress` pushed to every
+ * window), writes the detached update script, spawns it, and quits. The script
+ * waits for the app to exit, runs the NSIS installer with `/S`, and relaunches
+ * Helm — see buildUpdateScript(). Admin only, and refused outright in dev
+ * builds: what gets run here is whatever GitHub lists, so the renderer is not
+ * trusted to say what to fetch or whether installing makes sense.
  *
  * `update:getMode` / `update:setMode` — the auto/manual launch-check setting.
  * The renderer decides whether to check at launch; main only persists it.
@@ -25,10 +35,15 @@ import { logger } from '../../utils/logger.js';
 import {
   LATEST_RELEASE_API_URL,
   buildUpdateScript,
+  defaultReleaseVersion,
   isRepoDownloadUrl,
+  normalizeReleaseVersion,
   parseLatestRelease,
+  parseReleaseList,
+  type ReleaseListItem,
   type UpdateInfo,
 } from '../../session/update-checker.js';
+import { ReleaseListCache, type ReleaseListResult } from '../../session/release-list.js';
 import type { UpdateCheckMode } from '../../config/loader.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 
@@ -108,6 +123,22 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
     }
   });
 
+  ipcMain.handle('update:listReleases', async (_event, options?: unknown): Promise<ReleaseListResult> => {
+    const current = app.getVersion();
+    const force = typeof options === 'object' && options !== null && (options as { force?: unknown }).force === true;
+    const fetched = await releaseCache.get({ force });
+    if (fetched.error) logger.warn(`[Update] Release list: ${fetched.error.kind} — ${fetched.error.message}`);
+    const releases = fetched.payload ? parseReleaseList(fetched.payload, current) : [];
+    return {
+      packaged: app.isPackaged,
+      current,
+      releases,
+      defaultVersion: defaultReleaseVersion(releases),
+      stale: fetched.payload !== null && !fetched.fresh,
+      ...(fetched.error ? { error: fetched.error } : {}),
+    };
+  });
+
   ipcMain.handle('update:getMode', (): UpdateCheckMode => overrides.modeStore.getUpdateCheckMode());
 
   ipcMain.handle('update:setMode', (_event, mode: unknown): { success: boolean; error?: string } => {
@@ -122,15 +153,30 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
     }
   });
 
-  ipcMain.handle('update:install', async (_event, installerUrl: string): Promise<{ success: boolean; error?: string }> => {
+  ipcMain.handle('update:install', async (_event, requested: unknown): Promise<{ success: boolean; error?: string }> => {
     try { requireAdmin(); } catch (error) { return { success: false, error: String(error) }; }
+    // The renderer already hides Install in dev, but main is the one that runs
+    // the installer, so main decides: a dev build has no install to replace.
+    if (!app.isPackaged) return { success: false, error: 'Updates can only be installed from a packaged Helm build' };
     if (installing) return { success: true };
-    // The renderer passes back the URL from update:check; re-validate it so a
-    // tampered renderer can at most trigger re-downloading our own release.
+    const version = normalizeReleaseVersion(requested);
+    if (!version) return { success: false, error: 'Refused to install: not a Helm release version' };
+
+    // Held across the lookup too, so a second click cannot start a second install.
+    installing = true;
+    const found = await findRelease(version);
+    if ('error' in found) {
+      installing = false;
+      logger.warn(`[Update] Refused v${version}: ${found.error}`);
+      return { success: false, error: found.error };
+    }
+    // Second guard: whatever the list said, only a Helm installer on our own release downloads is fetched.
+    const installerUrl = found.release.installerUrl;
     if (!isRepoDownloadUrl(installerUrl)) {
+      installing = false;
       return { success: false, error: 'Refused to download: not a Helm release asset' };
     }
-    installing = true;
+    logger.info(`[Update] Installing v${version} (running ${app.getVersion()})`);
 
     try {
       const dir = overrides.tempDir;
@@ -169,6 +215,35 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
   });
 
   const fetchRelease = overrides.fetchFn ?? ((url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => net.fetch(url, init));
+
+  const releaseCache = new ReleaseListCache({ fetchFn: fetchRelease });
+
+  /**
+   * The release for `version` from GitHub's list — never from the renderer.
+   * A version missing from a still-fresh cached list may simply be newer than
+   * it, so look once more with a forced (ETag-cheap) refresh before refusing.
+   */
+  async function findRelease(version: string): Promise<{ release: ReleaseListItem } | { error: string }> {
+    try {
+      const current = app.getVersion();
+      const lookup = (payload: unknown[] | null) => (payload ? parseReleaseList(payload, current).find(r => r.version === version) : undefined);
+
+      let fetched = await releaseCache.get();
+      let release = lookup(fetched.payload);
+      if (!release) {
+        fetched = await releaseCache.get({ force: true });
+        release = lookup(fetched.payload);
+      }
+      if (release) return { release };
+      return {
+        error: fetched.payload === null
+          ? `Could not look up v${version}: ${fetched.error?.message ?? 'no release list'}`
+          : `v${version} is not a published Helm release with a Windows installer`,
+      };
+    } catch (error) {
+      return { error: `Could not look up v${version}: ${String(error)}` };
+    }
+  }
 
   async function download(url: string, destPath: string): Promise<void> {
     const response = await fetchRelease(url, { signal: AbortSignal.timeout(300_000) });

@@ -400,6 +400,7 @@ export const PRELOAD_API_DOMAINS = {
   ],
   update: [
     'updateCheck',
+    'updateListReleases',
     'updateInstall',
     'updateGetMode',
     'updateSetMode',

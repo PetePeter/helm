@@ -41,6 +41,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
   updateClient: {
     updateGetMode: async () => 'auto',
     updateSetMode: vi.fn(async () => ({ success: true })),
+    updateListReleases: async () => ({ packaged: true, current: '1.0.0', releases: [], defaultVersion: null, stale: false }),
   },
   appClient: { appGetVersion: async () => '1.0.0' },
 }));
@@ -49,6 +50,7 @@ vi.mock('../../../renderer/composables/useUpdateCheck.js', () => ({
   checkForAppUpdateNow: vi.fn(async () => 'No updates'),
   installStatus: '',
   installUpdate: vi.fn(),
+  installRelease: vi.fn(),
   updateOffer: { version: '2.0.0' },
 }));
 
