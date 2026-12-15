@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { state } from '../state.js';
 import { resolveChipbarTemplates } from '../chipbar-templates.js';
 import { executeSequenceForSession } from '../bindings.js';
-import type { PlanStatus, PlanType } from '../../src/types/plan.js';
+import { isSettablePlanStatus, type PlanStatus, type PlanType } from '../../src/types/plan.js';
 import { configClient, plansClient } from '../ipc/clients.js';
 
 let planEditorOpener: ((sessionId: string, plan: any, callbacks: any) => void) | null = null;
@@ -66,7 +66,7 @@ export const useChipBarStore = defineStore('chip-bar', () => {
         await plansClient.planUpdate(planId, updates);
         if (updates.status === 'done' && item.status !== 'done') {
           await plansClient.planComplete(planId, updates.stateInfo);
-        } else if (item.status !== 'done') {
+        } else if (item.status !== 'done' && isSettablePlanStatus(updates.status)) {
           await plansClient.planSetState(planId, updates.status, updates.stateInfo);
         }
         await refresh(sessionId);

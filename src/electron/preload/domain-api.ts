@@ -2,6 +2,7 @@ import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
 import type { SessionMission } from '../../types/session.js';
+import type { PlanItem } from '../../types/plan.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
@@ -973,7 +974,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   // ─── Directory Plans ────────────────────────────────────
 
   /** Get all plan items for a directory */
-  planList: (dirPath: string) =>
+  planList: (dirPath: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:list', dirPath),
 
   /** Create a new plan item */
@@ -981,7 +982,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('plan:create', dirPath, title, description, type, autoImplement),
 
   /** Update a plan item's title, description, and/or type */
-  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean }) =>
+  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean; completionRecap?: boolean }) =>
     ipcRenderer.invoke('plan:update', id, updates),
 
   /** Delete a plan item */

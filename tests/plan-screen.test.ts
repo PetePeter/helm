@@ -906,6 +906,23 @@ describe('plan screen bridge', () => {
     expect(saved.statuses.done).toBe('yes');
   });
 
+  it('keeps persisting the live filters after a reset (regression: reset detached the preference ref)', async () => {
+    const configSetPlanFilters = vi.fn().mockResolvedValue(undefined);
+    (window as any).gamepadCli.configSetPlanFilters = configSetPlanFilters;
+    const mod = await getModule();
+    mockPlanList.mockResolvedValue([planItem('a')]);
+    mockPlanDeps.mockResolvedValue([]);
+    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
+
+    await mod.showPlanScreen('/test/dir');
+    mod.resetFilters();
+    await flushAsyncHandlers();
+    mod.toggleStatusFilter('done');
+    await flushAsyncHandlers();
+
+    expect(configSetPlanFilters.mock.calls.at(-1)?.[0].statuses.done).toBe('yes');
+  });
+
   it('cycles auto filters through yes, no, and either', async () => {
     const mod = await getModule();
     const auto = { ...planItem('auto'), autoImplement: true };

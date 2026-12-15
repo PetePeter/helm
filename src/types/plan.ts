@@ -18,6 +18,10 @@ export type PlanStatus = (typeof PLAN_STATUSES)[number];
 export const SETTABLE_PLAN_STATUSES = ['planning', 'ready', 'coding', 'review', 'blocked'] as const;
 export type SettablePlanStatus = (typeof SETTABLE_PLAN_STATUSES)[number];
 
+export function isSettablePlanStatus(status: string): status is SettablePlanStatus {
+  return (SETTABLE_PLAN_STATUSES as readonly string[]).includes(status);
+}
+
 export function isPlanStatus(value: unknown): value is PlanStatus {
   return typeof value === 'string' && PLAN_STATUSES.includes(value as PlanStatus);
 }
