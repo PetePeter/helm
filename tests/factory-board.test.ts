@@ -4,6 +4,7 @@ import {
   buildFactoryBoard,
   boardGridColumns,
   cardPreviewVisible,
+  recentMerges,
   selectFactoryPlans,
 } from '../renderer/factory/factory-board.js';
 import type { PlanItem, PlanSequence } from '../src/types/plan.js';
@@ -34,6 +35,25 @@ describe('boardStage', () => {
   ] as const)('%s held by %j -> %s', (status, roles, stage) => {
     const holders = roles.map(role => member(role, role, [], { planId: 'p' }));
     expect(boardStage(plan('p', { status }), holders)).toBe(stage);
+  });
+});
+
+describe('merge log on the board', () => {
+  const merge = (planId: string | undefined, at: number, push: 'ok' | 'failed' = 'ok') =>
+    ({ from: `P-${at}`, into: 'main', sha: `sha${at}`, push, at, ...(planId ? { planId } : {}) });
+
+  it('a done plan whose branch has a recorded merge leaves Ready to merge for the Done counter', () => {
+    const node = { ...factory('f', [member('fm', 'factory-manager', [member('sm', 'sequence-manager', [worker('a'), worker('b')])])]), merges: [merge('a', 1)] };
+    const plans = [plan('a', { sequenceId: 's1', status: 'done' }), plan('b', { sequenceId: 's1', status: 'done' })];
+    const lane = buildFactoryBoard(node, plans, [sequence('s1', 0)]).lanes[0];
+    expect(lane.done.map(c => c.key)).toEqual(['a']);
+    expect(lane.columns.ready.map(c => c.key)).toEqual(['b']);
+  });
+
+  it('recentMerges lists newest first, capped, with push state', () => {
+    const merges = [merge('a', 1), merge(undefined, 2, 'failed'), merge('c', 3)];
+    expect(recentMerges({ merges }, 2).map(m => [m.at, m.push])).toEqual([[3, 'ok'], [2, 'failed']]);
+    expect(recentMerges({ merges: [] })).toEqual([]);
   });
 });
 

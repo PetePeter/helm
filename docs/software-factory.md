@@ -288,6 +288,13 @@ switches the user's branch or merges over their work).
   `git merge-base --is-ancestor <branch> <parent branch>` says it is part of its parent's.
 - **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
   next `factory_merge` finds the branch already merged and finishes the cleanup.
+- **Merge log**: every merge `factory_merge` lands is recorded on the factory (`merges`, the
+  last `MERGES_KEPT` = 20, persisted, shown on the floor): `{from, into, sha, push, at, planId?, error?}`.
+  `push` is mapped once, from the push step: `ok` (pushed), `failed` (push errored, `error` says
+  why), `local` (not the target branch, or the push was skipped, e.g. no upstream, with the reason
+  in `error`), `off` (`pushToRemote` off). It is recorded by Helm itself, so no agent can claim a
+  merge that did not happen. A failed push is the factory manager's to fix (rebase and retry);
+  there is no user Retry.
 - **Serialised**: merges, worktree creation and removal in one repository run one at a time
   (an async mutex per repository), and `factory_spawn` runs one at a time per factory, so two
   callers cannot both take the last worker slot or fight over git's index lock.

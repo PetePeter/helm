@@ -7,7 +7,7 @@
  * live here, testable against plain data, never in a template.
  */
 
-import type { FactoryNode, MemberNode } from '../../src/types/factory.js';
+import type { FactoryMerge, FactoryNode, MemberNode } from '../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
 import { allMembers, askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
 import { factoryRole } from './factory-roles.js';
@@ -105,16 +105,15 @@ export function heldPlanIds(members: readonly MemberNode[]): string[] {
 /**
  * Where a plan stands on the floor.
  *
- * - done: a worker still holding the plan means its branch has not merged yet → Ready to merge;
- *   otherwise done (merged).
- *   TODO(S5): replace both with the merge-log state; Helm has no merge record yet.
+ * - done: a finished worker holds its slot until merged → Ready to merge, until the merge log
+ *   records its branch (or the worker is gone, which factory_merge does) → done.
  * - review status, or a reviewer on the plan → Review
  * - coding status, or a worker on the plan → In progress
  * - anything else (planning / ready / blocked) → Queued
  */
-export function boardStage(plan: PlanItem, holders: readonly MemberNode[]): PlanFloorStage {
+export function boardStage(plan: PlanItem, holders: readonly MemberNode[], merged = false): PlanFloorStage {
   const roles = new Set(holders.map(m => factoryRole(m.roleId).tone));
-  if (plan.status === 'done') return roles.has('worker') ? 'ready' : 'done';
+  if (plan.status === 'done') return roles.has('worker') && !merged ? 'ready' : 'done';
   if (plan.status === 'review' || roles.has('reviewer')) return 'review';
   if (plan.status === 'coding' || roles.has('worker')) return 'inProgress';
   return 'queued';
@@ -131,8 +130,8 @@ function ownerOf(holders: readonly MemberNode[], stage: PlanFloorStage): MemberN
     ?? holders[0];
 }
 
-function planCard(plan: PlanItem, holders: readonly MemberNode[]): BoardCard {
-  const stage = boardStage(plan, holders);
+function planCard(plan: PlanItem, holders: readonly MemberNode[], merged: boolean): BoardCard {
+  const stage = boardStage(plan, holders, merged);
   const owner = ownerOf(holders, stage);
   return {
     key: plan.id,
@@ -155,6 +154,7 @@ export function buildFactoryBoard(
   const planById = new Map(plans.map(plan => [plan.id, plan]));
   const sequenceById = new Map(sequences.map(seq => [seq.id, seq]));
   const asking = askingSessionIds(factory);
+  const mergedPlanIds = new Set(factory.merges.map(m => m.planId).filter((id): id is string => !!id));
 
   // A band is an SM, in tree order. Its sequence fills it once one of its plans
   // names it; an SM with no plan yet still gets its (empty) band. Sequences
@@ -167,7 +167,7 @@ export function buildFactoryBoard(
     const done: BoardCard[] = [];
     const lanePlans = sequenceId ? plans.filter(plan => plan.sequenceId === sequenceId) : [];
     for (const plan of lanePlans) {
-      const card = planCard(plan, holdersOf(plan.id));
+      const card = planCard(plan, holdersOf(plan.id), mergedPlanIds.has(plan.id));
       const stage = card.stage;
       (stage === 'queued' ? queued : stage === 'done' ? done : columns[stage]).push(card);
     }
@@ -199,6 +199,11 @@ export function buildFactoryBoard(
     isEmpty: lanes.length === 0 && attached.length === 0,
     allDone: total > 0 && merged === total,
   };
+}
+
+/** The rail's "Recent merges": newest first, at most `limit`, each with its push state. */
+export function recentMerges(factory: Pick<FactoryNode, 'merges'>, limit = 5): FactoryMerge[] {
+  return factory.merges.slice(-limit).reverse();
 }
 
 /**

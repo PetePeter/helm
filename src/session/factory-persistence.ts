@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as YAML from 'yaml';
 import { logger } from '../utils/logger.js';
-import type { Factory } from '../types/factory.js';
+import { FACTORY_PUSH_STATES, type Factory } from '../types/factory.js';
 import { atomicWriteFileSync, isRecord } from './persistence-utils.js';
 
 export function saveFactories(factories: readonly Factory[], filePath: string): void {
@@ -18,7 +18,7 @@ export function loadFactories(filePath: string): Factory[] {
     if (!existsSync(filePath)) return [];
     const parsed = YAML.parse(readFileSync(filePath, 'utf8')) as unknown;
     if (!isRecord(parsed) || !Array.isArray(parsed.factories)) return [];
-    return parsed.factories.map(migrateLegacyPending).map(dropBadAsks).filter(isFactory);
+    return parsed.factories.map(migrateLegacyPending).map(dropBadEntries).filter(isFactory);
   } catch (err) {
     logger.error(`[Factory] Failed to load: ${err}`);
     return [];
@@ -34,13 +34,14 @@ function isFactory(value: unknown): value is Factory {
     && (value.pushUrl === undefined || typeof value.pushUrl === 'string')
     && (value.paused === undefined || typeof value.paused === 'boolean')
     && (value.asks === undefined || Array.isArray(value.asks))
-    && (value.settledAsks === undefined || Array.isArray(value.settledAsks));
+    && (value.settledAsks === undefined || Array.isArray(value.settledAsks))
+    && (value.merges === undefined || Array.isArray(value.merges));
 }
 
-/** The ask lists are display state: a malformed entry is dropped with a warning, never the factory with it. */
-function dropBadAsks(value: unknown): unknown {
+/** The ask and merge lists are display state: a malformed entry is dropped with a warning, never the factory with it. */
+function dropBadEntries(value: unknown): unknown {
   if (!isRecord(value)) return value;
-  const keep = (key: 'asks' | 'settledAsks', valid: (entry: unknown) => boolean): Record<string, unknown> => {
+  const keep = (key: 'asks' | 'settledAsks' | 'merges', valid: (entry: unknown) => boolean): Record<string, unknown> => {
     const list = value[key];
     if (list === undefined) return {};
     const good = Array.isArray(list) ? list.filter(valid) : [];
@@ -48,8 +49,8 @@ function dropBadAsks(value: unknown): unknown {
     if (dropped) logger.warn(`[Factory] Dropped ${dropped} malformed ${key} entr${dropped === 1 ? 'y' : 'ies'} of factory ${String(value.id)}`);
     return good.length ? { [key]: good } : {};
   };
-  const { asks: _asks, settledAsks: _settled, ...rest } = value;
-  return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled) };
+  const { asks: _asks, settledAsks: _settled, merges: _merges, ...rest } = value;
+  return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled), ...keep('merges', isMerge) };
 }
 
 /** Before the asks list, a factory held one `pending` question: it becomes the only open ask. */
@@ -66,4 +67,10 @@ function isSettled(value: unknown): boolean {
 function isPending(value: unknown): boolean {
   return isRecord(value) && typeof value.sessionId === 'string' && typeof value.roleId === 'string'
     && typeof value.question === 'string' && typeof value.at === 'number';
+}
+
+function isMerge(value: unknown): boolean {
+  return isRecord(value) && typeof value.from === 'string' && typeof value.into === 'string' && typeof value.sha === 'string'
+    && (FACTORY_PUSH_STATES as readonly unknown[]).includes(value.push) && typeof value.at === 'number'
+    && (value.planId === undefined || typeof value.planId === 'string') && (value.error === undefined || typeof value.error === 'string');
 }

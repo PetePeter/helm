@@ -9,7 +9,7 @@
  */
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
-import type { Factory, FactoryStatus, RoleDefinition } from '../../types/factory.js';
+import type { Factory, FactoryMerge, FactoryStatus, RoleDefinition } from '../../types/factory.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
@@ -461,7 +461,13 @@ export class HelmFactoryService {
       thaw();
       throw error;
     }
-    steps.push(await this.pushStep(factory, home));
+    const pushed = await this.pushStep(factory, home);
+    steps.push(pushed.step);
+    // Recorded before the cleanup closes the worker: the floor learns of the merge even if a later step fails.
+    this.factories().recordMerge(factory.id, {
+      from: recorded, into: home.branch, sha: commit, at: Date.now(), ...pushed.push,
+      ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
+    });
     steps.push(...await this.finishCleanup({ projectId, projectDir, dir: childDir, branch: recorded, into: home.branch, session: child }));
     if (child.currentPlanId) {
       const planId = child.currentPlanId;
@@ -548,16 +554,25 @@ export class HelmFactoryService {
     });
   }
 
-  private async pushStep(factory: Factory, home: BranchHome): Promise<FactoryMergeStep> {
-    if (!home.isTarget) return { step: 'push', ok: true, detail: `${home.branch} is not the target branch "${factory.targetBranch}": nothing to push` };
-    if (!factory.pushToRemote) return { step: 'push', ok: true, detail: 'pushToRemote is off for this factory' };
-    return attempt('push', async () => {
+  /** The push after a merge, as a step for the caller and as the merge log's push state: the one place the two are mapped. */
+  private async pushStep(factory: Factory, home: BranchHome): Promise<{ step: FactoryMergeStep; push: Pick<FactoryMerge, 'push' | 'error'> }> {
+    if (!home.isTarget) {
+      return { step: { step: 'push', ok: true, detail: `${home.branch} is not the target branch "${factory.targetBranch}": nothing to push` }, push: { push: 'local' } };
+    }
+    if (!factory.pushToRemote) return { step: { step: 'push', ok: true, detail: 'pushToRemote is off for this factory' }, push: { push: 'off' } };
+    let skipped: string | undefined;
+    const step = await attempt('push', async () => {
       const recorded = this.factories().get(factory.id)?.pushUrl;
       const outcome = await factoryGit.pushTargetBranch(home.dir, factory.targetBranch, recorded);
       // Nothing was recorded before the first member existed (no remote yet): the URL pushed to now becomes the one.
       if (outcome.pushed && !recorded) this.factories().recordPushUrl(factory.id, outcome.url);
+      if (!outcome.pushed) skipped = outcome.reason;
       return outcome.pushed ? `${factory.targetBranch} -> ${outcome.remote} ${outcome.ref}` : `skipped: ${outcome.reason}`;
     });
+    // A skipped push left the merge on this machine only: local, with the reason.
+    const push: Pick<FactoryMerge, 'push' | 'error'> = !step.ok ? { push: 'failed', error: step.detail }
+      : skipped ? { push: 'local', error: skipped } : { push: 'ok' };
+    return { step, push };
   }
 
   /**
