@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Sandbox launcher and remote control — see docs/sandbox-mode.md.
 //
 //   npm run sandbox                      build, then launch a sandbox attached to this terminal
@@ -9,18 +8,24 @@
 //                --wait (implies --detach) returns once the sandbox MCP endpoint answers and
 //                prints its sandbox.json (url, token, pid) as JSON on stdout.
 //   status       print sandbox.json plus whether the pid and the MCP endpoint are alive.
-//   call <tool> [jsonArgs]   invoke a Helm MCP tool on the sandbox (shared bearer).
-//   screenshot <file.png>    capture the sandbox window over CDP (needs --debug-port at start).
-//   eval <js>    evaluate JS in the sandbox window over CDP.
-//   stop         kill ONLY the process tree recorded in this sandbox's sandbox.json.
+//   call <tool> [jsonArgs]   invoke a Helm MCP tool on the sandbox (shared bearer). Tools that need a
+//                caller identity (session_send_text, session_send_input, …) take --as=<sessionId>,
+//                which signs a session token with the SANDBOX's own secret.
+//   stop         kill ONLY the process tree this sandbox recorded (sandbox.json / sandbox.pid), after
+//                checking its command line still carries this sandbox's --sandbox=<dir>.
 //
-// Options: --name=<n> --dir=<path> --no-build --no-seed --detach --wait --debug-port=<n>
+// Driving the UI (screenshots, clicks, DOM text) lives in scripts/sandbox-drive.mjs.
+//
+// Options: --as=<sessionId> (call) --name=<n> --dir=<path> --no-build --no-seed --detach --wait --debug-port=<n>
 //          --port=<n> --allow-dir=<path> (repeatable) --enable=<svc,svc> --reseed
+//          --mobile (own LAN phone bridge, loopback only, for an Android emulator at 10.0.2.2)
+//          --mobile-host=<ip> --mobile-port=<n>
 //
 // This file never touches the real Helm data dir and never signals a process it did not
 // find in the sandbox's own sandbox.json.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -30,6 +35,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME_FILE = 'sandbox.json';
 const SEED_MARKER = 'seed-manifest.json';
+const PID_FILE = 'sandbox.pid';
 
 // Mirrors src/utils/sandbox.ts (parity pinned by tests/sandbox/sandbox-launcher.test.ts).
 export function sanitizeName(raw) {
@@ -76,6 +82,9 @@ export function buildSandboxArgs({ dir, flags, allowDirs }, seeded) {
   if (typeof flags['debug-port'] === 'string') args.push(`--sandbox-debug-port=${flags['debug-port']}`);
   if (typeof flags.port === 'string') args.push(`--sandbox-port=${flags.port}`);
   if (typeof flags.enable === 'string') args.push(`--sandbox-enable=${flags.enable}`);
+  if (flags.mobile === true) args.push('--sandbox-mobile');
+  if (typeof flags['mobile-host'] === 'string') args.push(`--sandbox-mobile-host=${flags['mobile-host']}`);
+  if (typeof flags['mobile-port'] === 'string') args.push(`--sandbox-mobile-port=${flags['mobile-port']}`);
   for (const allowed of allowDirs) args.push(`--sandbox-allow-dir=${resolve(allowed)}`);
   return args;
 }
@@ -92,10 +101,22 @@ export function pidAlive(pid) {
 const log = (message) => process.stderr.write(`[sandbox] ${message}\n`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-async function mcp(runtime, method, params) {
+/** Same format as src/mcp/session-auth.ts mintSessionAuthToken — signed with the sandbox's own token only. */
+export function mintSessionToken(baseToken, sessionId, sessionName = sessionId) {
+  const payload = `${sessionId}.${Buffer.from(sessionName, 'utf8').toString('base64url')}`;
+  const signature = createHmac('sha256', baseToken).update(payload).digest('base64url');
+  return `helm_session_v1.${payload}.${signature}`;
+}
+
+export async function mcp(runtime, method, params, asSession) {
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${runtime.mcpToken}` };
+  if (asSession) {
+    headers.Authorization = `Bearer ${mintSessionToken(runtime.mcpToken, asSession)}`;
+    headers['x-helm-session-id'] = asSession;
+  }
   const response = await fetch(runtime.mcpUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${runtime.mcpToken}` },
+    headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -103,7 +124,7 @@ async function mcp(runtime, method, params) {
   return response.json();
 }
 
-async function mcpAlive(runtime) {
+export async function mcpAlive(runtime) {
   try {
     await mcp(runtime, 'initialize', {
       protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'sandbox-ctl', version: '1' },
@@ -122,12 +143,52 @@ function electronBinary() {
   return createRequire(import.meta.url)('electron');
 }
 
-async function start({ flags, allowDirs }) {
+/** The pid we recorded for this sandbox: the app's own sandbox.json, else the launcher's sandbox.pid. */
+export function recordedPid(dir) {
+  const runtime = readRuntime(dir);
+  if (runtime && Number.isInteger(runtime.pid)) return runtime.pid;
+  try {
+    const pid = JSON.parse(readFileSync(join(dir, PID_FILE), 'utf8')).pid;
+    return Number.isInteger(pid) ? pid : null;
+  } catch { return null; }
+}
+
+function commandLineOf(pid) {
+  if (process.platform === 'win32') {
+    const probe = spawnSync('powershell.exe', ['-NoProfile', '-Command',
+      `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`], { encoding: 'utf8' });
+    return (probe.stdout ?? '').trim();
+  }
+  return (spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8' }).stdout ?? '').trim();
+}
+
+const normalizePath = (value) => String(value).replace(/\//g, '\\').replace(/^"|"$/g, '').toLowerCase();
+
+/** True only for a process launched as THIS sandbox: its command line carries --sandbox=<this dir>. */
+export function commandLineMatchesSandbox(commandLine, dir) {
+  const match = /--sandbox=("[^"]+"|\S+)/.exec(commandLine ?? '');
+  return Boolean(match) && normalizePath(match[1]) === normalizePath(dir);
+}
+
+/** The recorded pid, but only if it is alive AND still this sandbox (a recycled pid must never be signalled). */
+export function liveSandboxPid(dir) {
+  const pid = recordedPid(dir);
+  if (!pid || !pidAlive(pid)) return null;
+  return commandLineMatchesSandbox(commandLineOf(pid), dir) ? pid : null;
+}
+
+function clearRecords(dir) {
+  for (const file of [RUNTIME_FILE, PID_FILE]) {
+    try { unlinkSync(join(dir, file)); } catch { /* not there */ }
+  }
+}
+
+export async function start({ flags, allowDirs = [] }) {
   const dir = resolveDir(flags);
-  const existing = readRuntime(dir);
-  if (existing && pidAlive(existing.pid)) {
-    log(`already running (pid ${existing.pid}); not starting a second copy`);
-    process.stdout.write(`${JSON.stringify(existing)}\n`);
+  const running = liveSandboxPid(dir);
+  if (running) {
+    log(`already running (pid ${running}); not starting a second copy`);
+    process.stdout.write(`${JSON.stringify(readRuntime(dir) ?? { pid: running, dir })}\n`);
     return 0;
   }
   if (flags['no-build'] !== true) build();
@@ -139,6 +200,7 @@ async function start({ flags, allowDirs }) {
     || key === 'HELM_SESSION_NAME' || key === 'HELM_CONTEXT_USAGE_URL') delete env[key];
   delete env.ELECTRON_RUN_AS_NODE;
   log(`launching ${args.join(' ')}`);
+  clearRecords(dir); // a stale record must not satisfy the readiness poll below
 
   const detach = flags.detach === true || flags.wait === true;
   const child = spawn(electronBinary(), [REPO_ROOT, ...args], {
@@ -152,6 +214,9 @@ async function start({ flags, allowDirs }) {
     return await new Promise((done) => child.on('exit', (code) => done(code ?? 0)));
   }
   child.unref();
+  // Written at once, before the app has booted, so `stop` can still find a half-started sandbox.
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, PID_FILE), JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }));
 
   if (flags.wait !== true) {
     process.stdout.write(`${JSON.stringify({ pid: child.pid, dir })}\n`);
@@ -171,95 +236,53 @@ async function start({ flags, allowDirs }) {
   return 1;
 }
 
-async function status({ flags }) {
+export async function status({ flags }) {
   const dir = resolveDir(flags);
+  const pid = liveSandboxPid(dir);
   const runtime = readRuntime(dir);
-  if (!runtime) { process.stdout.write(`${JSON.stringify({ dir, running: false })}\n`); return 1; }
-  const alive = pidAlive(runtime.pid);
-  const mcp_ok = alive && await mcpAlive(runtime);
-  process.stdout.write(`${JSON.stringify({ ...runtime, running: alive, mcpResponding: mcp_ok })}\n`);
-  return alive ? 0 : 1;
+  if (!runtime) { process.stdout.write(`${JSON.stringify({ dir, running: Boolean(pid), ...(pid ? { pid } : {}) })}\n`); return pid ? 0 : 1; }
+  const mcpOk = pid !== null && await mcpAlive(runtime);
+  process.stdout.write(`${JSON.stringify({ ...runtime, running: pid !== null, mcpResponding: mcpOk })}\n`);
+  return pid !== null ? 0 : 1;
 }
 
-async function call({ flags, positional }) {
+export async function call({ flags, positional }) {
   const runtime = readRuntime(resolveDir(flags));
   if (!runtime) throw new Error('no running sandbox (sandbox.json missing)');
   const [name, rawArgs] = positional;
   if (!name) throw new Error('usage: call <tool> [jsonArgs]');
-  const reply = await mcp(runtime, 'tools/call', { name, arguments: rawArgs ? JSON.parse(rawArgs) : {} });
+  const reply = await mcp(runtime, 'tools/call', { name, arguments: rawArgs ? JSON.parse(rawArgs) : {} },
+    typeof flags.as === 'string' ? flags.as : undefined);
   process.stdout.write(`${JSON.stringify(reply.result ?? reply)}\n`);
   return reply.error ? 1 : 0;
 }
 
-async function cdpTarget(flags) {
-  const runtime = readRuntime(resolveDir(flags));
-  if (!runtime?.debugPort) throw new Error('sandbox was started without --debug-port; restart it with --debug-port=9333');
-  const list = await (await fetch(`http://127.0.0.1:${runtime.debugPort}/json`)).json();
-  const target = list.find((entry) => entry.type === 'page' && String(entry.title).startsWith('[SANDBOX'))
-    ?? list.find((entry) => entry.type === 'page');
-  if (!target) throw new Error('no page target on the sandbox debug port');
-  return target.webSocketDebuggerUrl;
-}
-
-async function cdp(url, method, params = {}) {
-  const socket = new WebSocket(url);
-  await new Promise((open, fail) => { socket.onopen = open; socket.onerror = () => fail(new Error('CDP connect failed')); });
-  try {
-    return await new Promise((done, fail) => {
-      socket.onmessage = (event) => {
-        const message = JSON.parse(event.data);
-        if (message.id !== 1) return;
-        if (message.error) fail(new Error(message.error.message)); else done(message.result);
-      };
-      socket.send(JSON.stringify({ id: 1, method, params }));
-    });
-  } finally { socket.close(); }
-}
-
-async function screenshot({ flags, positional }) {
-  const file = positional[0];
-  if (!file) throw new Error('usage: screenshot <file.png>');
-  const result = await cdp(await cdpTarget(flags), 'Page.captureScreenshot', { format: 'png' });
-  mkdirSync(dirname(resolve(file)), { recursive: true });
-  writeFileSync(resolve(file), Buffer.from(result.data, 'base64'));
-  process.stdout.write(`${JSON.stringify({ file: resolve(file) })}\n`);
-  return 0;
-}
-
-async function evaluate({ flags, positional }) {
-  if (!positional[0]) throw new Error('usage: eval <js>');
-  const result = await cdp(await cdpTarget(flags), 'Runtime.evaluate', {
-    expression: positional.join(' '), returnByValue: true, awaitPromise: true,
-  });
-  process.stdout.write(`${JSON.stringify(result.result?.value ?? result)}\n`);
-  return result.exceptionDetails ? 1 : 0;
-}
-
-/** Kill ONLY the pid tree recorded in this sandbox's own sandbox.json, after checking it is still an Electron process. */
-async function stop({ flags }) {
+/**
+ * Kill ONLY the process tree this sandbox recorded, and only while its command line still says it is
+ * this sandbox. A pid that is alive but no longer matches (recycled, or not ours) is never signalled:
+ * the stale records are dropped instead.
+ */
+export async function stop({ flags }) {
   const dir = resolveDir(flags);
-  const runtime = readRuntime(dir);
-  if (!runtime) { log('nothing to stop (no sandbox.json)'); return 0; }
-  if (!pidAlive(runtime.pid)) {
-    unlinkSync(join(dir, RUNTIME_FILE));
-    log(`pid ${runtime.pid} is gone; removed the stale sandbox.json`);
+  const recorded = recordedPid(dir);
+  if (!recorded) { log('nothing to stop (no sandbox.json / sandbox.pid)'); return 0; }
+  const pid = liveSandboxPid(dir);
+  if (!pid) {
+    clearRecords(dir);
+    log(`recorded pid ${recorded} is gone or is not this sandbox; signalled nothing, removed the stale records`);
+    process.stdout.write(`${JSON.stringify({ stopped: false, pid: recorded })}\n`);
     return 0;
   }
-  if (process.platform === 'win32') {
-    const probe = spawnSync('tasklist', ['/FI', `PID eq ${runtime.pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' });
-    if (!/electron|helm/i.test(probe.stdout)) {
-      throw new Error(`pid ${runtime.pid} is not an Electron/Helm process (${probe.stdout.trim()}); refusing to kill it`);
-    }
-    spawnSync('taskkill', ['/PID', String(runtime.pid), '/T', '/F'], { stdio: 'ignore' });
-  } else {
-    process.kill(runtime.pid, 'SIGTERM');
-  }
-  try { unlinkSync(join(dir, RUNTIME_FILE)); } catch { /* already removed by the app */ }
-  log(`stopped sandbox pid ${runtime.pid}`);
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+  else process.kill(pid, 'SIGTERM');
+  for (let i = 0; i < 20 && pidAlive(pid); i++) await sleep(250);
+  clearRecords(dir);
+  log(`stopped sandbox pid ${pid}`);
+  process.stdout.write(`${JSON.stringify({ stopped: true, pid })}\n`);
   return 0;
 }
 
-const COMMANDS = { start, status, call, screenshot, eval: evaluate, stop };
+const COMMANDS = { start, status, call, stop };
 
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));

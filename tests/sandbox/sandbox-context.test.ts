@@ -65,7 +65,21 @@ describe('sandbox activation', () => {
     expect([...resolveWith(['--sandbox'])!.enabledServices]).toEqual([]);
     const ctx = resolveWith(['--sandbox', '--sandbox-enable=scheduler,mqtt'])!;
     expect([...ctx.enabledServices].sort()).toEqual(['mqtt', 'scheduler']);
-    expect(SANDBOX_SERVICES).toEqual(expect.arrayContaining(['mobile', 'fleet', 'scheduler', 'mqtt', 'updater', 'voice']));
+    expect(SANDBOX_SERVICES).toEqual(expect.arrayContaining(['mobile-lan', 'fleet', 'scheduler', 'mqtt', 'updater', 'voice']));
+  });
+
+  it('--sandbox-mobile enables ONLY the LAN phone bridge, bound to loopback, with no BLE service to enable', () => {
+    const ctx = resolveWith(['--sandbox', '--sandbox-mobile'])!;
+    expect([...ctx.enabledServices]).toEqual(['mobile-lan']);
+    expect(ctx.mobileHost).toBe('127.0.0.1');
+    expect(SANDBOX_SERVICES as readonly string[]).not.toContain('mobile');
+    expect(() => resolveWith(['--sandbox', '--sandbox-enable=ble'])).toThrow(/Unknown --sandbox-enable/);
+  });
+
+  it('the phone bridge only leaves the machine when --sandbox-mobile-host says so', () => {
+    expect(resolveWith(['--sandbox'])!.mobileHost).toBe('127.0.0.1');
+    const ctx = resolveWith(['--sandbox', '--sandbox-mobile', '--sandbox-mobile-host=0.0.0.0', '--sandbox-mobile-port=47710'])!;
+    expect([ctx.mobileHost, ctx.mobilePort]).toEqual(['0.0.0.0', 47710]);
   });
 
   it('rejects an unknown service rather than silently ignoring a typo', () => {

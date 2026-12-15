@@ -17,7 +17,7 @@
  * fires work unattended, or registers something machine-wide.
  */
 export const SANDBOX_SERVICES = [
-  'mobile', // BLE + LAN phone transports (the radio and the LAN port belong to the real Helm)
+  'mobile-lan', // the LAN phone bridge ONLY (own port, loopback by default). BLE can never be re-enabled: the radio is the real Helm's
   'fleet', // cross-machine peer transport + discovery
   'scheduler', // scheduled tasks, auto-freeze and keep-warm timers
   'mqtt', // MQTT broker connection + trigger rules
@@ -50,6 +50,13 @@ export interface SandboxContext {
   reseed: boolean;
   /** Fixed MCP port, else one is probed. */
   port?: number;
+  /**
+   * Where the sandbox's LAN phone bridge listens when `mobile-lan` is on. Loopback by default:
+   * an Android emulator reaches the host's loopback as 10.0.2.2, and nothing else on the network can.
+   */
+  mobileHost: string;
+  /** Fixed LAN bridge port (pairing listens one above it), else one is probed. */
+  mobilePort?: number;
   /** Chromium remote-debugging port for headless driving/screenshots. Off unless set. */
   debugPort?: number;
 }

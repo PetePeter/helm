@@ -64,7 +64,7 @@ describe('service gate', () => {
     expect(isServiceAllowed('mobile')).toBe(true);
     startSandbox(['--sandbox-enable=fleet']);
     expect(isServiceAllowed('fleet')).toBe(true);
-    for (const service of ['mobile', 'scheduler', 'mqtt', 'updater', 'voice', 'comfyui'] as const) {
+    for (const service of ['mobile-lan', 'scheduler', 'mqtt', 'updater', 'voice', 'comfyui'] as const) {
       expect(isServiceAllowed(service), service).toBe(false);
     }
   });

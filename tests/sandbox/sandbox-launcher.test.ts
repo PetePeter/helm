@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { join, resolve } from 'node:path';
 // @ts-expect-error plain ESM script, no types
-import { buildSandboxArgs, defaultSandboxDir, parseArgs, resolveDir } from '../../scripts/sandbox.mjs';
+import { buildSandboxArgs, commandLineMatchesSandbox, defaultSandboxDir, parseArgs, resolveDir } from '../../scripts/sandbox.mjs';
 import { resolveSandboxContext } from '../../src/utils/sandbox.js';
 
 const ENV = { LOCALAPPDATA: resolve('C:/Users/u/AppData/Local') } as NodeJS.ProcessEnv;
@@ -48,5 +48,25 @@ describe('sandbox launcher', () => {
     expect(resolveDir({ dir: 'D:/a' }, { HELM_SANDBOX_DIR: 'D:/b' }, 'win32')).toBe(resolve('D:/a'));
     expect(resolveDir({}, { HELM_SANDBOX_DIR: 'D:/b' }, 'win32')).toBe(resolve('D:/b'));
     expect(resolveDir({ name: 'n' }, ENV, 'win32')).toBe(join(ENV.LOCALAPPDATA!, 'helm-sandbox', 'n'));
+  });
+
+  it('forwards the phone-bridge flags and the app accepts them', () => {
+    const parsed = parseArgs(['start', '--mobile', '--mobile-host=0.0.0.0', '--mobile-port=47710']);
+    const args = buildSandboxArgs({ dir: 'D:/box', flags: parsed.flags, allowDirs: [] }, true);
+    expect(args).toEqual(['--sandbox=D:/box', '--sandbox-mobile', '--sandbox-mobile-host=0.0.0.0', '--sandbox-mobile-port=47710']);
+    const ctx = resolveSandboxContext({ argv: ['electron', '.', ...args], env: {}, realAppDataBase: resolve('C:/real') })!;
+    expect([...ctx.enabledServices, ctx.mobileHost, ctx.mobilePort]).toEqual(['mobile-lan', '0.0.0.0', 47710]);
+  });
+
+  it('only treats a process as THIS sandbox when its command line carries --sandbox=<this dir>', () => {
+    const dir = 'C:\\Users\\u\\AppData\\Local\\helm-sandbox\\e2e';
+    const mine = `electron.exe X:\\repo --sandbox=${dir} --sandbox-name=e2e --sandbox-debug-port=9333`;
+    expect(commandLineMatchesSandbox(mine, dir)).toBe(true);
+    expect(commandLineMatchesSandbox(`electron.exe X:\\repo --sandbox="${dir}"`, dir.toLowerCase())).toBe(true);
+    // The REAL Helm (no --sandbox), another sandbox, a recycled pid running something else, and no command line at all:
+    expect(commandLineMatchesSandbox('electron.exe X:\\repo', dir)).toBe(false);
+    expect(commandLineMatchesSandbox(mine, dir.replace('e2e', 'other'))).toBe(false);
+    expect(commandLineMatchesSandbox('notepad.exe', dir)).toBe(false);
+    expect(commandLineMatchesSandbox('', dir)).toBe(false);
   });
 });

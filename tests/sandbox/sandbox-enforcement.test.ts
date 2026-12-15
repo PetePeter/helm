@@ -67,8 +67,22 @@ describe('enforceSandboxSettings', () => {
   it('leaves a service alone when the user re-enabled it by flag', () => {
     mkdirSync(join(root, 'config'), { recursive: true });
     writeFileSync(settingsFile, YAML.stringify({ mobileLan: { enabled: true, port: 47475 }, updateCheck: 'auto' }));
-    enforceSandboxSettings(settingsFile, { enabledServices: new Set(['mobile', 'updater'] as const) }, { port: 47650 });
-    expect(read()).toMatchObject({ mobileLan: { enabled: true }, updateCheck: 'auto' });
+    enforceSandboxSettings(settingsFile, { enabledServices: new Set(['mobile-lan', 'updater'] as const) }, { port: 47650, mobilePort: 47710 });
+    expect(read()).toMatchObject({ mobileLan: { enabled: true, port: 47710 }, updateCheck: 'auto' });
+  });
+
+  it('the phone bridge gets the sandbox\'s OWN port, never the seeded/real one', () => {
+    mkdirSync(join(root, 'config'), { recursive: true });
+    writeFileSync(settingsFile, YAML.stringify({ mobileLan: { enabled: false, port: 47475 } }));
+    enforceSandboxSettings(settingsFile, { enabledServices: new Set(['mobile-lan'] as const) }, { port: 47650, mobilePort: 47710 });
+    expect(read().mobileLan).toEqual({ enabled: true, port: 47710 });
+  });
+
+  it('fails closed: mobile-lan enabled but no sandbox port chosen leaves the bridge OFF, not on the real port', () => {
+    mkdirSync(join(root, 'config'), { recursive: true });
+    writeFileSync(settingsFile, YAML.stringify({ mobileLan: { enabled: true, port: 47475 } }));
+    enforceSandboxSettings(settingsFile, { enabledServices: new Set(['mobile-lan'] as const) }, { port: 47650 });
+    expect(read().mobileLan).toMatchObject({ enabled: false });
   });
 });
 

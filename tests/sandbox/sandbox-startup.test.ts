@@ -154,7 +154,7 @@ describe('runtime info and public description', () => {
     expect(described).not.toContain(realBase);
     expect(described).not.toMatch(/token/i);
     expect(describeSandbox(null)).toEqual({ active: false, name: '', dir: '', disabledServices: [] });
-    expect(describeSandbox(context).disabledServices).toEqual(expect.arrayContaining(['mobile', 'scheduler', 'updater']));
+    expect(describeSandbox(context).disabledServices).toEqual(expect.arrayContaining(['mobile-lan', 'scheduler', 'updater']));
   });
 
   it('registering the workspace twice does not duplicate the project', () => {

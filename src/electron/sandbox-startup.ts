@@ -8,9 +8,11 @@ import { join } from 'node:path';
 import { ProjectStore } from '../session/project-store.js';
 import { getProfilePersistencePaths } from '../session/persistence-paths.js';
 import { logger } from '../utils/logger.js';
-import type { SandboxContext } from '../utils/sandbox-state.js';
+import { SANDBOX_SERVICES, type SandboxContext } from '../utils/sandbox-state.js';
 import {
   enforceSandboxSettings,
+  describeSandboxMobile,
+  pickSandboxMobilePort,
   pickSandboxPort,
   readRealMcpIdentity,
   seedSandboxSettings,
@@ -52,9 +54,13 @@ export async function finalizeSandboxStartup(
 ): Promise<SandboxStartupResult> {
   const real = readRealMcpIdentity(context.realAppDataBase);
   const port = await pickSandboxPort(context, { realPort: real.port });
+  const mobilePort = context.enabledServices.has('mobile-lan')
+    ? await pickSandboxMobilePort(context, { realPort: real.mobileLanPort })
+    : undefined;
   const enforced = enforceSandboxSettings(join(paths.globalConfigDir, 'settings.yaml'), context, {
     port,
     realToken: real.authToken,
+    mobilePort,
   });
   ensureSandboxWorkspaceProject(context, paths.profileConfigDir);
 
@@ -67,13 +73,15 @@ export async function finalizeSandboxStartup(
     mcpUrl: `http://127.0.0.1:${enforced.port}/mcp`,
     mcpPort: enforced.port,
     mcpToken: enforced.token,
+    ...(mobilePort ? { mobile: describeSandboxMobile(context, mobilePort) } : {}),
     ...(context.debugPort ? { debugPort: context.debugPort } : {}),
     startedAt: new Date().toISOString(),
   };
   writeSandboxRuntimeInfo(context, info);
   logger.info(
     `[Sandbox] "${context.name}" ready: dir=${context.dir} mcp=${info.mcpUrl} `
-    + `services-off=${['mobile', 'fleet', 'scheduler', 'mqtt', 'updater', 'voice', 'comfyui'].filter(s => !context.enabledServices.has(s as never)).join(',')}`,
+    + `${info.mobile ? `phone-bridge=${info.mobile.host}:${info.mobile.port} ` : ''}`
+    + `services-off=${SANDBOX_SERVICES.filter(service => !context.enabledServices.has(service)).join(',')}`,
   );
   return { port: enforced.port, token: enforced.token };
 }

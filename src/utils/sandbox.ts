@@ -40,6 +40,13 @@ export const AMBIENT_HELM_ENV = [
 const SANDBOX_FLAG = /^--sandbox(?:=|$|-)/;
 const MCP_PORT_RANGE_START = 47600;
 const MCP_PORT_RANGE_SIZE = 100;
+/** The sandbox phone bridge: port N for phones, N+1 for first pairings. Clear of the real 47475/47476. */
+const MOBILE_PORT_RANGE_START = 47700;
+const MOBILE_PORT_RANGE_SIZE = 50;
+
+/** The Android emulator's alias for the host's loopback interface. */
+export const EMULATOR_HOST = '10.0.2.2';
+export const DEFAULT_SANDBOX_MOBILE_HOST = '127.0.0.1';
 
 export const SANDBOX_RUNTIME_FILE = 'sandbox.json';
 export const SANDBOX_SEED_MARKER = 'seed-manifest.json';
@@ -121,6 +128,8 @@ export function resolveSandboxContext(input: ResolveSandboxInput): SandboxContex
   const requested = new Set<string>(
     flagValues(argv, '--sandbox-enable').flatMap(value => value.split(',')).map(value => value.trim().toLowerCase()),
   );
+  // --sandbox-mobile is shorthand for --sandbox-enable=mobile-lan.
+  if (argv.includes('--sandbox-mobile')) requested.add('mobile-lan');
   const unknown = [...requested].filter(value => value && !(SANDBOX_SERVICES as readonly string[]).includes(value));
   if (unknown.length > 0) {
     throw new Error(`Unknown --sandbox-enable service: ${unknown.join(', ')} (known: ${SANDBOX_SERVICES.join(', ')})`);
@@ -144,6 +153,8 @@ export function resolveSandboxContext(input: ResolveSandboxInput): SandboxContex
     seed: reseed || argv.includes('--sandbox-seed'),
     reseed,
     port: parsePort(flagValue(argv, '--sandbox-port')),
+    mobileHost: flagValue(argv, '--sandbox-mobile-host')?.trim() || DEFAULT_SANDBOX_MOBILE_HOST,
+    mobilePort: parsePort(flagValue(argv, '--sandbox-mobile-port')),
     debugPort: parsePort(flagValue(argv, '--sandbox-debug-port')),
   };
 }
@@ -343,16 +354,22 @@ function seedSettingsTransform(text: string): string | null {
 export interface RealMcpIdentity {
   port?: number;
   authToken?: string;
+  /** The real instance's phone LAN port (its pairing listener is one above). */
+  mobileLanPort?: number;
 }
 
 /** Read (never write) the real instance's MCP port and token so the sandbox can avoid both. */
 export function readRealMcpIdentity(realAppDataBase: string): RealMcpIdentity {
   try {
     const file = path.join(sandboxConfigRoots(realAppDataBase).global, 'settings.yaml');
-    const parsed = YAML.parse(fs.readFileSync(file, 'utf8')) as { mcp?: { port?: unknown; authToken?: unknown } } | null;
+    const parsed = YAML.parse(fs.readFileSync(file, 'utf8')) as {
+      mcp?: { port?: unknown; authToken?: unknown };
+      mobileLan?: { port?: unknown };
+    } | null;
     const port = typeof parsed?.mcp?.port === 'number' ? parsed.mcp.port : undefined;
     const authToken = typeof parsed?.mcp?.authToken === 'string' && parsed.mcp.authToken ? parsed.mcp.authToken : undefined;
-    return { port, authToken };
+    const mobileLanPort = typeof parsed?.mobileLan?.port === 'number' ? parsed.mobileLan.port : undefined;
+    return { port, authToken, mobileLanPort };
   } catch {
     return {};
   }
@@ -389,6 +406,30 @@ export async function pickSandboxPort(
   throw new Error(`No free sandbox MCP port in ${MCP_PORT_RANGE_START}-${MCP_PORT_RANGE_START + MCP_PORT_RANGE_SIZE - 1}`);
 }
 
+/**
+ * Pick the sandbox phone-bridge port. The bridge uses TWO ports (phones on N, first pairings on N+1),
+ * so both must be free, and neither may be the real instance's pair. Stable per sandbox name.
+ */
+export async function pickSandboxMobilePort(
+  context: Pick<SandboxContext, 'name' | 'mobilePort' | 'mobileHost'>,
+  options: { realPort?: number; isFree?: (port: number, host: string) => Promise<boolean> } = {},
+): Promise<number> {
+  const isFree = options.isFree ?? isPortFree;
+  const real = options.realPort;
+  const collidesWithReal = (port: number) => real !== undefined && (port === real || port === real + 1 || port + 1 === real);
+  if (context.mobilePort) {
+    if (collidesWithReal(context.mobilePort)) throw new Error(`--sandbox-mobile-port=${context.mobilePort} overlaps the real Helm phone ports`);
+    return context.mobilePort;
+  }
+  const offset = createHash('sha256').update(`mobile:${context.name}`).digest().readUInt16BE(0) % MOBILE_PORT_RANGE_SIZE;
+  for (let i = 0; i < MOBILE_PORT_RANGE_SIZE - 1; i++) {
+    const port = MOBILE_PORT_RANGE_START + ((offset + i) % (MOBILE_PORT_RANGE_SIZE - 1));
+    if (collidesWithReal(port)) continue;
+    if (await isFree(port, context.mobileHost) && await isFree(port + 1, context.mobileHost)) return port;
+  }
+  throw new Error(`No free sandbox phone-bridge port pair in ${MOBILE_PORT_RANGE_START}-${MOBILE_PORT_RANGE_START + MOBILE_PORT_RANGE_SIZE - 1}`);
+}
+
 export interface EnforcedSandboxSettings {
   port: number;
   token: string;
@@ -404,7 +445,7 @@ export interface EnforcedSandboxSettings {
 export function enforceSandboxSettings(
   settingsFile: string,
   context: Pick<SandboxContext, 'enabledServices'>,
-  options: { port: number; realToken?: string; newToken?: () => string },
+  options: { port: number; realToken?: string; newToken?: () => string; mobilePort?: number },
 ): EnforcedSandboxSettings {
   let settings: Record<string, unknown> = {};
   try {
@@ -426,7 +467,15 @@ export function enforceSandboxSettings(
     const section = settings[key] && typeof settings[key] === 'object' ? settings[key] as Record<string, unknown> : {};
     settings[key] = { ...section, ...patch };
   };
-  off('mobileLan', { enabled: false }, 'mobile');
+  if (context.enabledServices.has('mobile-lan') && options.mobilePort) {
+    // The sandbox's OWN phone port, never the seeded/real one.
+    const section = settings.mobileLan && typeof settings.mobileLan === 'object' ? settings.mobileLan as Record<string, unknown> : {};
+    settings.mobileLan = { ...section, enabled: true, port: options.mobilePort };
+  } else {
+    // Off, and fail-closed: enabled without a sandbox-chosen port must never keep a seeded/real one.
+    const section = settings.mobileLan && typeof settings.mobileLan === 'object' ? settings.mobileLan as Record<string, unknown> : {};
+    settings.mobileLan = { ...section, enabled: false };
+  }
   off('fleet', { enabled: false }, 'fleet');
   off('operator', { enabled: false }, 'voice');
   if (!context.enabledServices.has('updater')) settings.updateCheck = 'manual';
@@ -445,6 +494,16 @@ export function enforceSandboxSettings(
 // Runtime info — how an agent finds a running sandbox
 // ---------------------------------------------------------------------------
 
+export interface SandboxMobileInfo {
+  /** Interface the bridge is bound to (127.0.0.1 unless --sandbox-mobile-host). */
+  host: string;
+  port: number;
+  pairingPort: number;
+  /** What to type in the Android app when running in an emulator. */
+  emulatorAddress: string;
+  emulatorPairingAddress: string;
+}
+
 export interface SandboxRuntimeInfo {
   name: string;
   pid: number;
@@ -455,6 +514,8 @@ export interface SandboxRuntimeInfo {
   mcpPort: number;
   /** The sandbox's own bearer token. Local file, same trust level as its settings.yaml. */
   mcpToken: string;
+  /** Present only with --sandbox-mobile: where an emulator (or phone) dials. */
+  mobile?: SandboxMobileInfo;
   debugPort?: number;
   startedAt: string;
 }
@@ -527,5 +588,49 @@ export function sandboxHookNote(statuses: readonly string[], context: SandboxCon
         + 'Install them from the real Helm — this sandbox never writes ~/.claude, ~/.codex or ~/.copilot.'
       : 'Sandbox: hooks are installed globally by the real Helm. Sandbox sessions report to THIS instance through '
         + 'their environment; install and remove are disabled here.',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Phone bridge policy (--sandbox-mobile)
+// ---------------------------------------------------------------------------
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+}
+
+/**
+ * The id this sandbox presents to phones in place of the machine hostname. A phone keys its pairing on
+ * it, so a sandbox that shared the real Helm's hostname would collide with (or overwrite) the real
+ * desktop's record on a phone paired to both.
+ */
+export function sandboxMobileMachineId(hostName: string, context: Pick<SandboxContext, 'name'>): string {
+  return `${hostName}-sandbox-${context.name}`;
+}
+
+/**
+ * The addresses a phone should dial. Bound to loopback, only the emulator's alias for the host can work;
+ * bound elsewhere, the normal LAN addresses apply. Empty when nothing is bound.
+ */
+export function sandboxMobileAddresses(
+  context: Pick<SandboxContext, 'mobileHost'>,
+  port: number | null,
+  lanAddresses: (port: number) => string[],
+): string[] {
+  if (port === null) return [];
+  return isLoopbackHost(context.mobileHost) ? [`${EMULATOR_HOST}:${port}`] : lanAddresses(port);
+}
+
+export function describeSandboxMobile(context: Pick<SandboxContext, 'mobileHost'>, port: number): SandboxMobileInfo {
+  const pairingPort = port + 1;
+  const dial = isLoopbackHost(context.mobileHost) ? EMULATOR_HOST : context.mobileHost;
+  return {
+    host: context.mobileHost,
+    port,
+    pairingPort,
+    emulatorAddress: `${dial}:${port}`,
+    emulatorPairingAddress: `${dial}:${pairingPort}`,
   };
 }
