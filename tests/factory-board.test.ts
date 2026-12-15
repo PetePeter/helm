@@ -6,6 +6,7 @@ import {
   cardPreviewVisible,
   recentMerges,
   selectFactoryPlans,
+  selectPushFailure,
 } from '../renderer/factory/factory-board.js';
 import type { PlanItem, PlanSequence } from '../src/types/plan.js';
 import { factory, member } from './factory-test-data.js';
@@ -40,7 +41,9 @@ describe('boardStage', () => {
 
 describe('merge log on the board', () => {
   const merge = (planId: string | undefined, at: number, push: 'ok' | 'failed' = 'ok') =>
-    ({ from: `P-${at}`, into: 'main', sha: `sha${at}`, push, at, ...(planId ? { planId } : {}) });
+    ({ state: 'merged' as const, from: `P-${at}`, into: 'main', sha: `sha${at}`, push, at, ...(planId ? { planId } : {}) });
+  const conflict = (from: string, at: number, planId?: string) =>
+    ({ state: 'conflict' as const, from, into: 'main', files: ['cart.txt'], at, ...(planId ? { planId } : {}) });
 
   it('a done plan whose branch has a recorded merge leaves Ready to merge for the Done counter', () => {
     const node = { ...factory('f', [member('fm', 'factory-manager', [member('sm', 'sequence-manager', [worker('a'), worker('b')])])]), merges: [merge('a', 1)] };
@@ -57,6 +60,29 @@ describe('merge log on the board', () => {
     expect(rows[1].badge.title).toContain('rejected (non-fast-forward)');
     expect(recentMerges({ merges: [{ ...merge('l', 4), push: 'local', error: 'no upstream' }] })[0].badge).toMatchObject({ tone: 'accent', title: expect.stringContaining('no upstream') });
     expect(recentMerges(undefined)).toEqual([]);
+  });
+
+  it('a conflict entry is a red row with its files, no sha, and does not count as merged', () => {
+    const [row] = recentMerges({ merges: [conflict('S-a', 5)] });
+    expect(row).toMatchObject({ shortSha: '', badge: { tone: 'error', label: 'conflict', title: expect.stringContaining('cart.txt') } });
+    const node = { ...factory('f', [member('fm', 'factory-manager', [member('sm', 'sequence-manager', [worker('a')])])]), merges: [conflict('P-a', 1, 'a')] };
+    const lane = buildFactoryBoard(node, [plan('a', { sequenceId: 's1', status: 'done' })], [sequence('s1', 0)]).lanes[0];
+    expect(lane.done).toEqual([]);
+    expect(lane.columns.ready[0].conflict).toEqual(['cart.txt']);
+  });
+
+  it('an SM whose branch has an open conflict marks its lane', () => {
+    const sm = member('sm', 'sequence-manager', [], { branch: 'S-checkout' });
+    const node = { ...factory('f', [member('fm', 'factory-manager', [sm])]), merges: [conflict('S-checkout', 1)] };
+    expect(buildFactoryBoard(node, [], []).lanes[0].conflict).toEqual(['cart.txt']);
+    expect(buildFactoryBoard({ ...node, merges: [] }, [], []).lanes[0]).not.toHaveProperty('conflict');
+  });
+
+  it('selectPushFailure counts failed pushes with the latest reason, and is null once none failed', () => {
+    const merges = [{ ...merge('a', 1, 'failed'), error: 'old' }, merge('b', 2), { ...merge('c', 3, 'failed'), error: 'rejected' }, conflict('S-x', 4)];
+    expect(selectPushFailure({ merges })).toEqual({ count: 2, error: 'rejected' });
+    expect(selectPushFailure({ merges: [merge('a', 1)] })).toBeNull();
+    expect(selectPushFailure(undefined)).toBeNull();
   });
 });
 

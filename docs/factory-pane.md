@@ -138,8 +138,13 @@ A finished worker holds its slot until merged. The factory's merge log
 `recentMerges(factory, limit)` is the pure read for the rail's **Recent merges**
 section (below the asks; the rail shows when there are asks or merges): newest
 first, `from → into`, short sha, age, and the push state as a badge: `pushed` /
-`push off` neutral, `local` accent, `push failed` warn with the error in its title.
-There is no Retry: a failed push is the factory manager's to fix.
+`push off` neutral, `local` accent, `push failed` warn with the error in its title,
+and a `conflict` entry as an error badge with its files (no sha).
+`selectPushFailure` drives the header's **Push failed** banner (count of merges not on
+the remote, latest reason in its title). There is no Retry: a failed push is the
+factory manager's to fix (`factory_push`). An open conflict marks the plan's card
+(`BoardCard.conflict`) or, for a sequence manager's branch, its lane head
+(`BoardLane.conflict`) with a **Conflict** badge, until the branch lands.
 
 ```mermaid
 flowchart LR

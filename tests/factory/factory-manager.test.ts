@@ -80,7 +80,7 @@ describe('factory persistence', () => {
     const f = h.factories.create({ projectId: h.project.id, name: 'A', targetBranch: 'main' });
     const seen: unknown[] = [];
     h.factories.on('changed', list => seen.push(list));
-    for (let at = 1; at <= MERGES_KEPT + 3; at++) h.factories.recordMerge(f.id, { from: `b${at}`, into: 'main', sha: `s${at}`, push: 'ok', at });
+    for (let at = 1; at <= MERGES_KEPT + 3; at++) h.factories.recordMerge(f.id, { state: 'merged', from: `b${at}`, into: 'main', sha: `s${at}`, push: 'ok', at });
     const merges = h.factories.get(f.id)!.merges!;
     expect(merges).toHaveLength(MERGES_KEPT);
     expect(merges[0].at).toBe(4);
@@ -90,12 +90,21 @@ describe('factory persistence', () => {
 
   it('drops a malformed merge entry on load, never the factory', () => {
     const file = join(dir, 'factories.yaml');
-    const good = { from: 'P-1', into: 'main', sha: 'abc', push: 'failed', at: 5, planId: 'p1', error: 'rejected' };
+    const good = { state: 'merged', from: 'P-1', into: 'main', sha: 'abc', push: 'failed', at: 5, planId: 'p1', error: 'rejected' };
+    const conflict = { state: 'conflict', from: 'S-a', into: 'main', files: ['a.ts'], at: 6 };
     const f = { id: 'f1', projectId: 'p', name: 'A', targetBranch: 'main', maxWorkers: 2, pushToRemote: true };
-    saveFactories([{ ...f, merges: [good, { ...good, push: 'maybe' }, { from: 'x' }] } as never], file);
-    expect(loadFactories(file)).toEqual([{ ...f, merges: [good] }]);
+    const bad = [{ ...good, push: 'maybe' }, { from: 'x' }, { ...conflict, push: 'ok' }, { ...conflict, files: undefined }, { ...good, files: ['a.ts'] }];
+    saveFactories([{ ...f, merges: [good, conflict, ...bad] } as never], file);
+    expect(loadFactories(file)).toEqual([{ ...f, merges: [good, conflict] }]);
     saveFactories([{ ...f, merges: [{ from: 'x' }] } as never], file);
     expect(loadFactories(file)).toEqual([f]);
+  });
+
+  it('reads a merge entry saved before conflicts were logged as a landed merge', () => {
+    const file = join(dir, 'factories.yaml');
+    const f = { id: 'f1', projectId: 'p', name: 'A', targetBranch: 'main', maxWorkers: 2, pushToRemote: true };
+    saveFactories([{ ...f, merges: [{ from: 'P-1', into: 'main', sha: 'abc', push: 'ok', at: 5 }] } as never], file);
+    expect(loadFactories(file)).toEqual([{ ...f, merges: [{ state: 'merged', from: 'P-1', into: 'main', sha: 'abc', push: 'ok', at: 5 }] }]);
   });
 
   it('writes factoryId with the session (invariant 6 allow-list)', () => {

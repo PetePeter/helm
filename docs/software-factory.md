@@ -288,12 +288,15 @@ switches the user's branch or merges over their work).
   `git merge-base --is-ancestor <branch> <parent branch>` says it is part of its parent's.
 - **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
   next `factory_merge` finds the branch already merged and finishes the cleanup.
-- **Merge log**: every merge `factory_merge` lands is recorded on the factory (`merges`, the
-  last `MERGES_KEPT` = 20, persisted, shown on the floor): `{from, into, sha, push, at, planId?, error?}`.
+- **Merge log**: what `factory_merge` did is recorded on the factory (`merges`, the
+  last `MERGES_KEPT` = 20, persisted, shown on the floor), a union on `state`:
+  `merged` `{from, into, sha, push, at, planId?, error?}` or `conflict` `{from, into, files, at, planId?}`.
+  A branch has at most one open conflict entry: its next entry (landed, or conflicting again)
+  replaces it. Entries saved before conflicts were logged load as `merged`.
   `push` is mapped once, from the push step: `ok` (pushed), `failed` (push errored, `error` says
   why), `local` (not the target branch, or the push was skipped, e.g. no upstream, with the reason
   in `error`), `off` (`pushToRemote` off). It is recorded by Helm itself, so no agent can claim a
-  merge that did not happen. A failed push is the factory manager's to fix (rebase and retry);
+  merge that did not happen. A failed push is the factory manager's to fix with `factory_push`;
   there is no user Retry.
 - **Serialised**: merges, worktree creation and removal in one repository run one at a time
   (an async mutex per repository), and `factory_spawn` runs one at a time per factory, so two
@@ -304,13 +307,30 @@ switches the user's branch or merges over their work).
   changes nothing and its error tells the manager to `factory_ask` the user, naming exactly
   what to do (switch back to the branch, or commit/stash); the manager retries afterwards.
   Merges below the manager happen in a Helm-made worktree and have no such constraint.
-- **Conflict**: the merge is aborted, the conflicting files are returned, and the
-  child, its worktree and its branch stay exactly as they were. The parent's checkout
-  is left clean.
+- **Conflict**: the merge is aborted, the conflicting files are returned and logged
+  (a `conflict` entry), and the child, its worktree and its branch stay exactly as they
+  were. The parent's checkout is left clean. The result names the next step: a worker
+  merges the parent's branch into its own and resolves; a sequence manager, which never
+  edits, spawns a worker to do that and lands it. Then the parent calls `factory_merge` again.
 - **Push**: only a merge that lands on the factory's `targetBranch` is ever pushed,
   and only when the factory has `pushToRemote` on. A push failure is reported and
   does not undo the merge or the cleanup. Factory roles cannot push themselves; the
   hook policy denies raw `git push`, so Helm is the only pusher.
+- **Push retry** (`factory_push`, factory manager only, refused while paused or when no push
+  failed): no role may fetch or write the main checkout, so Helm does the "rebase" itself, as a
+  merge: fetch the branch the target tracks from the recorded URL, merge it into the target
+  (`--no-ff`, with `factory_merge`'s clean-checkout checks; never a rebase, so landed merges are
+  not rewritten), then the same push step. Every `failed` entry takes the outcome. A conflict
+  with the remote is aborted, the entries stay `failed`, and the result tells the manager to
+  `factory_ask` the user, since the conflict is in the user's own checkout.
+
+```mermaid
+flowchart LR
+    M[factory_merge onto target] -->|push failed| F[merge log: push=failed<br/>floor banner]
+    F --> P[FM: factory_push]
+    P -->|fetch + merge remote, push| OK[push=ok]
+    P -->|remote conflicts| A[FM: factory_ask the user]
+```
 - **Order**: the session is closed before its worktree is removed (a live process
   holds its working directory on Windows), with retries while the lock clears. Closing it
   *last* would be tidier for retries but cannot work on Windows, and the PTY exit handler removes

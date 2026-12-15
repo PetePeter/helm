@@ -2055,6 +2055,11 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.merge(callerSessionId, sessionRef);
   }
 
+  /** The factory manager's retry of a failed push. */
+  factoryPush(callerSessionId: string | undefined): Promise<FactoryMergeResult> {
+    return this.factoryService.push(callerSessionId);
+  }
+
   /** Finish a merge or spawn that stopped halfway: the user, or the session's parent. */
   factoryCleanup(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
     return this.factoryService.cleanup(callerSessionId, sessionRef);

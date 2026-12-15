@@ -32,6 +32,7 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
       <div class="factory-lane__title">
         <span class="factory-lane__name">{{ lane.title }}</span>
         <Badge v-if="lane.asking" tone="warn">ASK</Badge>
+        <Badge v-if="lane.conflict" tone="error" :title="`Conflicts with the target in ${lane.conflict.join(', ')}`">Conflict</Badge>
         <span class="factory-lane__count">{{ lane.done.length }}/{{ lane.total }}</span>
       </div>
       <div class="factory-lane__progress" aria-hidden="true">

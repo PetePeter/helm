@@ -19,6 +19,7 @@ roles:
       Do not start workers yourself: your sequence managers do.
       Follow progress with factory_status and by reading what your sequence managers report.
       When a sequence manager reports a sequence done, review it, then land it with factory_merge. Helm pushes the target branch.
+      If factory_merge reports conflicts, message that sequence manager to resolve them, then merge again. If the push fails, call factory_push (Helm brings in the remote and pushes again); if that conflicts, ask the user with factory_ask.
       Talk to the user only through your Helm chat: factory_ask for a decision you cannot make, factory_settle once it is resolved.
       Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.
   - id: sequence-manager
@@ -32,6 +33,7 @@ roles:
       Spawn only workers and reviewers. Keep within the factory's worker limit.
       Read each worker's report. When a worker says it is done, check its work, then land it with factory_merge.
       When the whole sequence is done, tell your factory manager. It lands your branch.
+      On a merge conflict (yours with the target branch, or a worker's with yours), never edit: spawn a worker to merge the other branch into the conflicting one and resolve it, then land it with factory_merge.
       Need a decision from the user? factory_ask puts it in your Helm chat; factory_settle when it is resolved. Never ask in the terminal.
       Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.
   - id: worker

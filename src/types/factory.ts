@@ -65,7 +65,8 @@ export const FACTORY_PUSH_STATES = ['ok', 'failed', 'local', 'off'] as const;
 export type FactoryPushState = typeof FACTORY_PUSH_STATES[number];
 
 /** One merge factory_merge landed: the floor's "Recent merges" rail and push state. */
-export interface FactoryMerge {
+export interface FactoryMergeLanded {
+  state: 'merged';
   from: string;
   into: string;
   /** Merge commit; empty when the branch had already landed and the merge only finished its cleanup. */
@@ -76,6 +77,19 @@ export interface FactoryMerge {
   /** Why the push failed (failed), or why it was skipped (local). */
   error?: string;
 }
+
+/** A merge that stopped on a conflict: aborted, nothing changed. The parent's next landing of `from` replaces it. */
+export interface FactoryMergeConflict {
+  state: 'conflict';
+  from: string;
+  into: string;
+  files: string[];
+  at: number;
+  planId?: string;
+}
+
+/** An entry of the factory's merge log: landed, or stopped on a conflict. */
+export type FactoryMerge = FactoryMergeLanded | FactoryMergeConflict;
 
 /** A question a factory manager or sequence manager is waiting on the user for. */
 export interface FactoryPending {
