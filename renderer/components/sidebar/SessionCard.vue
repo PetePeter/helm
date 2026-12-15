@@ -24,6 +24,8 @@ import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-ind
 import { describeEta } from '../../session-eta.js';
 import ElapsedClock from './ElapsedClock.vue';
 import EtaTimer from './EtaTimer.vue';
+import FactoryRoleTag from '../factory/FactoryRoleTag.vue';
+import type { FactoryRowMeta } from '../../factory/factory-list.js';
 import { sessionsState } from '../../stores/sessions-screen.js';
 import { VALID_SESSION_STATES } from '../../../src/types/session.js';
 
@@ -119,6 +121,8 @@ export interface SessionCardProps {
    * left- and width-aligned down the whole list. Default 0.
    */
   depth?: number;
+  /** Set when the row is a factory member: role tag, manager twisty, enforcement warning. */
+  factoryRow?: FactoryRowMeta | null;
   /** Reads this row's passive PTY tail; null/absent = no preview. */
   previewSource?: ((sessionId: string) => string[]) | null;
   /**
@@ -168,7 +172,11 @@ const emit = defineEmits<{
   dismissSessionNotifications: [sessionId: string];
   /** Ctrl+click, Shift+click or a checkbox: change the selection, not the active session. */
   select: [sessionId: string, mode: 'toggle' | 'range'];
+  /** ▸/▾ on a factory manager row: expand or collapse its subtree only. */
+  toggleMember: [sessionId: string];
 }>();
+
+const ENFORCEMENT_LABEL = { partial: 'Partial', none: 'None' } as const;
 
 // --- Timer tooltip: clarify the ambiguous elapsed label with absolute times ---
 
@@ -512,7 +520,7 @@ function onCardClick(e: MouseEvent): void {
     :style="{ '--row-depth': depth ?? 0 }"
     :data-session-id="session.id"
     :data-nav-index="navIndex"
-    :draggable="!isEditing && !readOnly && !interactionDisabled"
+    :draggable="!isEditing && !readOnly && !interactionDisabled && !factoryRow"
     @click="onCardClick"
     @contextmenu="onCardContextMenu"
     @dragstart="onDragStart"
@@ -536,6 +544,14 @@ function onCardClick(e: MouseEvent): void {
 
       <!-- Line 1: dot, name, at most two chips, one status icon, ETA or age. -->
       <div class="session-name-line" :class="{ 'session-name-line--busy': chipPlan.shown.length > 0 || !!statusInfo.primary }">
+        <button
+          v-if="factoryRow?.collapsible"
+          type="button"
+          class="session-factory-twisty"
+          :aria-label="factoryRow.collapsed ? 'Expand' : 'Collapse'"
+          :title="factoryRow.collapsed ? `Expand (${factoryRow.hiddenCount} hidden)` : 'Collapse'"
+          @click.stop="emit('toggleMember', session.id)"
+        >{{ factoryRow.collapsed ? '▸' : '▾' }}</button>
         <ContextRing
           :activity-level="activityLevel"
           :cli-type="session.cliType"
@@ -561,7 +577,13 @@ function onCardClick(e: MouseEvent): void {
         </template>
         <template v-else>
           <span v-if="shortcutKey != null" class="session-jump-key">^{{ shortcutKey }}</span>
+          <FactoryRoleTag v-if="factoryRow" :role="factoryRow.role" />
           <span class="session-name">{{ displayName }}</span>
+          <span
+            v-if="factoryRow?.enforcement"
+            class="session-factory-warning"
+            :title="`Role enforcement: ${ENFORCEMENT_LABEL[factoryRow.enforcement]} on this CLI`"
+          >⚠ {{ ENFORCEMENT_LABEL[factoryRow.enforcement] }}</span>
           <span v-if="isInGrid" class="session-grid-pill" :title="gridNumber ? `Shown in Grid ${gridNumber}` : 'Shown in a grid window'">
             <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="1.5" y="6.9" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="6.9" width="3.6" height="3.6" rx=".6" /></svg>
             {{ gridNumber ? `Grid ${gridNumber}` : 'Grid' }}
@@ -1266,4 +1288,27 @@ function onCardClick(e: MouseEvent): void {
 .session-card[draggable='true'] { cursor: grab; }
 .session-card[draggable='true']:active { cursor: grabbing; }
 .session-card.dragging { opacity: 0.4; }
+
+/* Factory tree: manager twisty and the role-enforcement warning. */
+.session-factory-twisty {
+  flex: none;
+  width: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.session-factory-twisty:hover { color: var(--text-primary); }
+.session-factory-warning {
+  flex: none;
+  padding: 0 var(--spacing-xs);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
 </style>

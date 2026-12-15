@@ -10,6 +10,8 @@ import { state } from '../state.js';
 import { VALID_SESSION_STATES } from '../../src/types/session.js';
 import { buildPlannerDirectories, buildPlannerDirectorySource } from './planner-directories.js';
 import { sessionsState } from './sessions-state.js';
+import { primaryViewFor } from '../stores/sessions-screen.js';
+import { getFactoryNavigator } from '../factory/factory-navigator.js';
 import { logEvent, getCliDisplayName, toDirection } from '../utils.js';
 import type { Session } from '../state.js';
 import { closeConfirm, setCloseConfirmCallback, showSessionMenu } from '../stores/modal-bridge.js';
@@ -281,7 +283,13 @@ function getDirPathForSession(sessionId: string): string | null {
 
 function getFocusedGroupDirPath(): string | null {
   const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
-  if (navItem?.type === 'group-header') return navItem.id;
+  if (navItem?.type === 'group-header') {
+    // A factory header's id is a nav key, not a folder: use its first member's folder.
+    const group = sessionsState.groups[navItem.groupIndex];
+    if (group?.kind !== 'factory') return navItem.id;
+    const first = group.sessions[0];
+    return first ? getDirPathForSession(first.id) : null;
+  }
   if (navItem?.type === 'session-card') {
     return getDirPathForSession(navItem.id) ?? sessionsState.groups[navItem.groupIndex]?.dirPath ?? null;
   }
@@ -545,6 +553,11 @@ function handleSessionsZoneButton(button: string, closeSession?: CloseSession): 
     }
     if (sessionsState.cardColumn === 3) {
       confirmCloseSession(closeSession);
+      return true;
+    }
+    // A factory manager answers in Chat, never its terminal.
+    if (primaryViewFor(navItem.id) === 'chat') {
+      void getFactoryNavigator()?.openSession(navItem.id, 'chat');
       return true;
     }
     // col=0: fall through to config bindings

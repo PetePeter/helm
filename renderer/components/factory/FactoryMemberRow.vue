@@ -7,6 +7,7 @@
  */
 import { computed, ref } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
+import FactoryRoleTag from './FactoryRoleTag.vue';
 import { showSessionMenu } from '../../stores/modal-bridge.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
 import type { FactoryTreeRow, MemberSessionView } from '../../factory/factory-tree.js';
@@ -28,7 +29,6 @@ const emit = defineEmits<{
 const sessionId = computed(() => props.row.member.sessionId);
 /** Managers answer in Chat; everything else opens where its work happens. */
 const primaryView = computed<FactorySessionView>(() => (props.row.role.opensChat ? 'chat' : 'terminal'));
-const roleTitle = computed(() => props.row.role.label);
 
 /**
  * The row is the D-pad stop. Its twisty and ⌨ 💬 ⋮ buttons join the focus order
@@ -96,7 +96,7 @@ function openMenu(event: MouseEvent): void {
         :context-usage="view.session?.contextUsage"
         :context-history="view.session?.contextHistory"
       />
-      <span class="factory-role" :class="`factory-role--${row.role.tone}`" :title="roleTitle">{{ row.role.tag }}</span>
+      <FactoryRoleTag :role="row.role" />
       <span v-if="row.member.planId" class="factory-row__plan" title="Plan">{{ row.member.planId }}</span>
       <span class="factory-row__name">{{ view.displayName }}</span>
       <span v-if="row.member.branch" class="factory-row__branch" :title="`Branch ${row.member.branch}`">{{ row.member.branch }}</span>
@@ -184,20 +184,6 @@ function openMenu(event: MouseEvent): void {
 button.factory-row__twisty:hover { color: var(--text-primary); }
 button.factory-row__twisty:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.factory-role {
-  flex: none;
-  padding: 0 var(--spacing-xs);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  letter-spacing: 0.3px;
-}
-.factory-role--fm { color: var(--status-suggested); border-color: color-mix(in srgb, var(--status-suggested) 40%, transparent); }
-.factory-role--sm { color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, transparent); }
-.factory-role--worker { color: var(--status-coding); border-color: color-mix(in srgb, var(--status-coding) 40%, transparent); }
-.factory-role--reviewer { color: var(--status-blocked); border-color: color-mix(in srgb, var(--status-blocked) 40%, transparent); }
-.factory-role--adhoc { color: var(--text-primary); border-color: color-mix(in srgb, var(--text-primary) 30%, transparent); }
 
 .factory-row__plan {
   flex: none;
