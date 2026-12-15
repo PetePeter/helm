@@ -81,7 +81,7 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings |
+| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings ; a read-only "⏸ Paused by you" pill while `paused` (no button yet) |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
 | Body | The FM row, then the [board](#board) |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
@@ -131,7 +131,7 @@ flowchart LR
 |------|------|
 | Head cell | Sequence title (the SM's name until a sequence is known), done/total with a progress bar, the SM row, and the **Queued n** / **Done n** counters. **Sticky** while the board scrolls sideways |
 | Counters | Open Helm's existing plan mode (`showPlanScreen`) on the band's plans directory. Plan mode has no sequence filter, so it opens unfiltered; disabled until the band's directory is known |
-| Ask | The SM holding the factory's pending ask gets an amber border and tint on its **head cell only**, plus the ASK badge; the band itself is not highlighted |
+| Ask | Every SM with an open ask in `factory.asks` (one per manager, read through `askingSessionIds`) gets an amber border and tint on its **head cell only**, plus the ASK badge; the band itself is not highlighted |
 | Card | Plan id, title, Blocked / Done badge, and the holder as an ordinary member row (ring, ETA, mission, ⌨ 💬 ⋮). A reviewer is shown over the worker in Review |
 | Preview | Hidden by default. The holder's terminal tail (the shared `SessionPreview`) appears on hover, and while focus is inside the card so the gamepad gets it too (`cardPreviewVisible`). It is an overlay below the card, so the lane never reflows |
 | Cells | `FactoryStageCell` is the one place a lane × stage cell renders; every card shows, uncapped, and bands grow to fit |

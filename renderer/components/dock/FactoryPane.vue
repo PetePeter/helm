@@ -11,6 +11,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
+import Badge from '../common/Badge.vue';
 import EmptyState from '../common/EmptyState.vue';
 import FactoryBoard from '../factory/FactoryBoard.vue';
 import FactoryMemberRow from '../factory/FactoryMemberRow.vue';
@@ -111,6 +112,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-kv">Target <b>{{ factory.targetBranch || '—' }}</b></span>
         <span class="factory-kv">Workers <b>{{ factory.workerCount }}/{{ factory.maxWorkers }}</b></span>
         <span class="factory-kv">Push <b>{{ factory.pushToRemote ? 'on' : 'off' }}</b></span>
+        <Badge v-if="factory.paused" tone="warn" title="New work is held until you resume the factory">⏸ Paused by you</Badge>
         <span v-if="factory.intakeCount > 0" class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
         <span v-if="factory.readyCount > 0" class="factory-chip factory-chip--ready" title="Plans that can be started now">{{ factory.readyCount }} ready to start</span>
 

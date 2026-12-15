@@ -96,9 +96,10 @@ describe('buildFactoryBoard', () => {
     expect(board.lanes).toEqual([]);
   });
 
-  it('highlights only the band whose SM holds the pending ask', () => {
-    const node = factory('f', [sm('sm1'), sm('sm2')], { pending: { sessionId: 'sm2', roleId: 'sequence-manager', question: '?', at: 1 } });
-    expect(buildFactoryBoard(node, [], sequences).lanes.map(l => l.asking)).toEqual([false, true]);
+  it('highlights every band whose SM has an open ask, not just the oldest', () => {
+    const ask = (sessionId: string) => ({ sessionId, roleId: 'sequence-manager', question: '?', at: 1 });
+    const node = factory('f', [sm('sm1'), sm('sm2'), sm('sm3')], { asks: [ask('sm3'), ask('sm1')] });
+    expect(buildFactoryBoard(node, [], sequences).lanes.map(l => l.asking)).toEqual([true, false, true]);
   });
 
   it('flags a blocked plan and keeps it queued', () => {

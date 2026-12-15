@@ -9,7 +9,7 @@
 
 import type { FactoryNode, MemberNode } from '../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
-import { allMembers, type FactoryTreeRow } from './factory-tree.js';
+import { allMembers, askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
 import { factoryRole } from './factory-roles.js';
 
 /**
@@ -62,7 +62,7 @@ export interface BoardLane {
   /** Plans directory of the sequence, for "+N earlier" → Plans view. */
   dirPath?: string;
   manager: FactoryTreeRow;
-  /** The lane's SM holds the factory's pending ask: its head cell is highlighted. */
+  /** The lane's SM has an open ask: its head cell is highlighted. */
   asking: boolean;
   columns: Record<BoardStage, BoardCard[]>;
   /** Not started yet; shown only as the head's "Queued n" button. */
@@ -154,6 +154,7 @@ export function buildFactoryBoard(
   const holdersOf = (planId: string) => members.filter(m => m.planId === planId);
   const planById = new Map(plans.map(plan => [plan.id, plan]));
   const sequenceById = new Map(sequences.map(seq => [seq.id, seq]));
+  const asking = askingSessionIds(factory);
 
   // A band is an SM, in tree order. Its sequence fills it once one of its plans
   // names it; an SM with no plan yet still gets its (empty) band. Sequences
@@ -181,7 +182,7 @@ export function buildFactoryBoard(
       sequenceId,
       dirPath: lanePlans[0]?.dirPath,
       manager: memberRow(sm),
-      asking: factory.pending?.sessionId === sm.sessionId,
+      asking: asking.has(sm.sessionId),
       columns,
       queued,
       done,

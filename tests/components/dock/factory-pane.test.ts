@@ -110,6 +110,7 @@ describe('FactoryPane', () => {
     expect(header).toContain('ux-fix');
     expect(header).toContain('wip/ux');
     expect(header).toContain('2/3');
+    expect(header).not.toContain('Paused by you');
     expect(header).toContain('on');
     expect(w.findAll('[role="treeitem"]').map(row => row.attributes('data-focus-id'))).toEqual([
       'member:fm', 'member:sm-a', 'member:w1', 'member:r1', 'member:sm-b', 'member:w2', 'member:adhoc',
@@ -256,6 +257,13 @@ describe('FactoryPane', () => {
     expect(header).toContain('3 ready to start');
     expect(header).not.toContain('📥');
     expect(header).not.toContain('awaiting merge');
+  });
+
+  it('shows a read-only "Paused by you" pill while the factory is paused', async () => {
+    bridge.factoryStatus = async () => ({ factories: [factory('f1', [], { paused: true })] });
+    const head = (await mountPane()).find('.factory-head');
+    expect(head.text()).toContain('Paused by you');
+    expect(head.findAll('button').map(b => b.text())).not.toContain('⏸ Paused by you');
   });
 
   it('shows the intake count once there is intake', async () => {
