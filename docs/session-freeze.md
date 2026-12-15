@@ -134,8 +134,10 @@ graph LR
 ## Row status icons
 
 The ⋮ menu replaced the row's lock / freeze / eye / rename buttons. What they
-used to show now sits centred on the row: 🔒 locked, ❄️ frozen, ⏰ keep-warm —
-every one that applies, side by side. The phone shows the same icons on its
+used to show is one small icon on the row's first line: ❄️ frozen, 🔒 locked,
+🕒 scheduled task, ⏰ keep-warm, **most important only** (in that order). The
+row tooltip lists every one that applies — a row with four icons was noise
+long before it was informative. The phone still shows every icon on its
 session rows and after the name in the open session's header. The cache banner
 is drawn both above and below the terminal, where the eyes are while typing.
 
@@ -144,7 +146,7 @@ is drawn both above and below the terminal, where the eyes are while typing.
 `session_list` carries `frozen`, `lastPromptAtEpochMs` and the CLI type's
 resolved `cacheWarnMinutes` / `cacheExpireMinutes`. The Android chat shows the
 same orange / red / blue banner above the thread (with Unfreeze when frozen),
-and rows show the same 🔒 ❄️ ⏰ icons as the desktop (`locked`,
+and rows show the 🔒 ❄️ ⏰ icons (all of them, unlike the desktop's single icon) (`locked`,
 `keepWarm` ride the summary too). A message refused because the session is frozen
 settles as `Delivery.Frozen` — matched on the desktop's "is frozen" wording —
 with an **Unfreeze & send** action that calls `session_set_frozen` and resends.

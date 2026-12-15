@@ -1,13 +1,14 @@
 # Session List previews and message flights
 
-Each Session List row shows a live tail of its session's terminal, and the list
+Each Session List row shows a live tail of its session's terminal (when the list
+is wide enough, see [session-list-rows.md](session-list-rows.md)), and the list
 animates messages sent from one session to another. The preview tail is passive:
 it does not change the active terminal or receive input.
 
 Sessions marked hidden stay alive and keep their state across restarts, but are
 left out of the Session List and its navigation. The active session remains in
-the list while selected. Use **Show hidden (N)** in the list toolbar to reveal
-other hidden sessions; the control appears only when there are rows to reveal.
+the list while selected. Use the **Show hidden (N)** link under the list to reveal
+other hidden sessions; it appears only when there are rows to reveal.
 Each row's actions menu can hide or restore that session.
 
 ```mermaid
@@ -24,16 +25,24 @@ graph LR
 - **Source:** the renderer's existing `PtyOutputBuffer`, which is already
   ANSI-stripped. The preview never copies PTY data into a store, takes focus,
   or writes a terminal. Clicking the row selects the session as before.
-- **Lines:** the last 5 *non-blank* lines. TUIs pad their output with empty
-  rows, so the raw last 5 lines are often blank.
+- **Lines:** the last N *non-blank* lines, N from the setting below. TUIs pad
+  their output with empty rows, so the raw last N lines are often blank. N is
+  asked per read (`linesFor(sessionId, n)`) rather than fixed when the composable
+  is created, because the user changes it while rows are mounted.
 - **Throttle:** buffer updates bump one version counter at most every 250 ms, so
   a burst of `pty:data` re-renders once rather than per chunk.
 - **Late manager:** dock panes mount before `useAppBootstrap` builds the
   `TerminalManager`, so the composable subscribes to `onTerminalManagerChanged`
   instead of reading the buffer once at setup.
-- **Setting:** Settings → Tools → *Output preview*: `on` (default),
-  `selected-only` (one preview, for gamepad density) or `off` (compact rows).
-  Persisted as `sessionPreviewMode` with the session-group prefs.
+- **Setting:** Settings → Sessions → Session list → *Preview lines*: Off, 1, 2, 3 (default),
+  5 or 8. Persisted as `sessionPreviewLines` with the session-group prefs. Off
+  keeps rows compact at every width. Every row previews, not only the selected
+  one: the old "selected only" mode existed to save height, and a column beside
+  the row costs none.
+- **Migration:** settings files written before the line count carry
+  `sessionPreviewMode`. `off` becomes Off; `on` and `selected-only` become 3
+  (`resolveSessionPreviewLines`). A stored line count always wins, and the old
+  key is not written back, so the first save completes the migration.
 
 ## Scheduled-task indicator
 
@@ -48,7 +57,8 @@ cancellation, completion, and deletion. Peer session lists do not load local tas
 ## Unread Chat count
 
 Local session rows show an outlined `N new` chip after the session name when
-that session has unread Chat messages. It counts incoming journal messages;
+that session has unread Chat messages (one of the row's two chips; see
+[session-list-rows.md](session-list-rows.md)). It counts incoming journal messages;
 user-originated turns and typed system records are excluded. The count comes
 from `useChatStore` and clears when that session's thread is visible in the
 active Chat pane. Peer rows do not show the local Chat count.
@@ -129,9 +139,9 @@ graph LR
 
 ## User notes (📝)
 
-The 📝 button beside 🔗 on a desktop row asks for a short note. On OK the note joins that row's notification carousel as its newest entry, so a note and any `notify_user` messages share one stack. It is stored with them (`llmNotifications` in localStorage) and survives a restart. Desktop only.
+The 📝 button beside 🔗 (shown on hover) on a desktop row asks for a short note. On OK the note joins that row's notification carousel as its newest entry, so a note and any `notify_user` messages share one stack. The stack is the row's 🔔N chip; the carousel opens on click. It is stored with them (`llmNotifications` in localStorage) and survives a restart. Desktop only.
 
-While the carousel holds a note, the carousel and the row are a solid, steady `--info` blue. They do not pulse: a note is a reminder you left yourself, not a request for attention like [flash_attention](flash-attention.md). Dismissing the note deletes it, and the blue clears once no notes remain.
+While the stack holds a note, the carousel and the row are a solid, steady `--info` blue. They do not pulse: a note is a reminder you left yourself, not a request for attention like [flash_attention](flash-attention.md). Dismissing the note deletes it, and the blue clears once no notes remain.
 
 ```mermaid
 graph LR
@@ -141,4 +151,4 @@ graph LR
   C -->|Dismiss| X[note deleted]
 ```
 
-The session ETA sits on the name line, in the slot the inline context graph used to fill.
+The session ETA takes the row's time slot on line 1 (see [session-eta.md](session-eta.md)).

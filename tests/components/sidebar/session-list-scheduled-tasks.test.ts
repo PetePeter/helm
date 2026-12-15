@@ -53,7 +53,6 @@ function mountList() {
       llmNotifications: new Map(),
       getCliDisplayName: (cliType: string) => cliType,
       resolveGroupDisplayName: (dirPath: string) => dirPath,
-      sessionElapsedText: () => '',
       sessionShortcutMap: new Map<string, number>(),
     },
     global: { stubs: { SessionGroup: { template: '<div><slot /></div>' } } },

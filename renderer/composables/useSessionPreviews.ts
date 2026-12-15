@@ -1,9 +1,7 @@
 import { onScopeDispose, ref, shallowReactive } from 'vue';
 import { getTerminalManager, onTerminalManagerChanged } from '../runtime/terminal-provider.js';
 import type { PtyOutputBuffer } from '../terminal/pty-output-buffer.js';
-
-/** Lines shown in a Session List row preview. */
-export const SESSION_PREVIEW_LINES = 5;
+import { DEFAULT_SESSION_PREVIEW_LINES } from '../session-preview-lines.js';
 
 /** PTY chunks arrive in bursts; previews refresh at most this often. */
 const PREVIEW_THROTTLE_MS = 250;
@@ -14,17 +12,30 @@ const PREVIEW_THROTTLE_MS = 250;
  */
 const PREVIEW_SCAN_LINES = 40;
 
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((line, i) => line === b[i]);
+}
+
 /**
  * Passive PTY tails for Session List rows. Reads the renderer's existing
  * output buffer (already ANSI-stripped). It never copies PTY data into a
  * store, takes focus, or writes a terminal.
+ *
+ * The line count is asked per read, not fixed at setup: it is a user setting
+ * that changes while rows are mounted, and the same buffer serves every count.
  */
-export function useSessionPreviews(lineCount = SESSION_PREVIEW_LINES): { linesFor: (sessionId: string) => string[] } {
+export function useSessionPreviews(): { linesFor: (sessionId: string, lineCount?: number) => string[] } {
   /** Bumped when the buffer itself is replaced: every row re-reads. */
   const bufferVersion = ref(0);
   /** Per-session versions, so one busy session re-renders only its own row. */
   const sessionVersions = shallowReactive(new Map<string, number>());
   const dirty = new Set<string>();
+  /**
+   * The last tail each row read. A burst of output that leaves a session's tail
+   * unchanged (blank rows, redraws of lines above the window) would otherwise
+   * re-render a row that shows exactly what it showed before.
+   */
+  const tails = new Map<string, { count: number; lines: string[] }>();
   let outputBuffer: PtyOutputBuffer | null = null;
   let detachBuffer: (() => void) | null = null;
   let throttleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -35,7 +46,12 @@ export function useSessionPreviews(lineCount = SESSION_PREVIEW_LINES): { linesFo
     if (throttleTimer !== null) return;
     throttleTimer = setTimeout(() => {
       throttleTimer = null;
-      for (const id of dirty) sessionVersions.set(id, (sessionVersions.get(id) ?? 0) + 1);
+      for (const id of dirty) {
+        const seen = tails.get(id);
+        // Never read = no row to re-render. Same tail = nothing new to show.
+        if (!seen || sameLines(readTail(id, seen.count), seen.lines)) continue;
+        sessionVersions.set(id, (sessionVersions.get(id) ?? 0) + 1);
+      }
       dirty.clear();
     }, PREVIEW_THROTTLE_MS);
   };
@@ -60,16 +76,27 @@ export function useSessionPreviews(lineCount = SESSION_PREVIEW_LINES): { linesFo
     stopManagerWatch();
     detachBuffer?.();
     if (throttleTimer !== null) clearTimeout(throttleTimer);
+    tails.clear();
   });
 
-  function linesFor(sessionId: string): string[] {
-    // Reading the versions makes buffer updates a render dependency.
-    void bufferVersion.value;
-    void sessionVersions.get(sessionId);
-    if (!outputBuffer) return [];
+  function readTail(sessionId: string, lineCount: number): string[] {
+    // slice(-0) would return everything, so "no lines" is answered before slicing.
+    if (!outputBuffer || lineCount <= 0) return [];
     return outputBuffer.getLastLines(sessionId, PREVIEW_SCAN_LINES)
       .filter(line => line.trim() !== '')
       .slice(-lineCount);
+  }
+
+  /** The same array while the tail is unchanged, so a card's props compare equal. */
+  function linesFor(sessionId: string, lineCount: number = DEFAULT_SESSION_PREVIEW_LINES): string[] {
+    // Reading the versions makes buffer updates a render dependency.
+    void bufferVersion.value;
+    void sessionVersions.get(sessionId);
+    const next = readTail(sessionId, lineCount);
+    const seen = tails.get(sessionId);
+    if (seen && seen.count === lineCount && sameLines(seen.lines, next)) return seen.lines;
+    tails.set(sessionId, { count: lineCount, lines: next });
+    return next;
   }
 
   return { linesFor };

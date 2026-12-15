@@ -44,7 +44,6 @@ describe('SessionList todo progress', () => {
       llmNotifications: new Map(),
       getCliDisplayName: (name: string) => name,
       resolveGroupDisplayName: (name: string) => name,
-      sessionElapsedText: () => '',
       sessionShortcutMap: new Map<string, number>(),
     };
     const local = mount(SessionList, {

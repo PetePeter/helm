@@ -1461,13 +1461,34 @@ describe('Sessions Screen', () => {
       expect(sessionsState.stateDropdownSessionId).toBeNull();
     });
 
-    it('setSessionPreviewMode persists the preview mode with the group prefs', async () => {
-      await sessions.setSessionPreviewMode('selected-only');
+    it('setSessionPreviewLines persists the line count with the group prefs', async () => {
+      await sessions.setSessionPreviewLines(5);
 
-      expect(sessionsState.groupPrefs.sessionPreviewMode).toBe('selected-only');
-      expect(mockConfigSetSessionGroupPrefs.mock.calls.at(-1)?.[0]).toMatchObject({
-        sessionPreviewMode: 'selected-only',
-      });
+      expect(sessionsState.groupPrefs.sessionPreviewLines).toBe(5);
+      const saved = mockConfigSetSessionGroupPrefs.mock.calls.at(-1)?.[0];
+      expect(saved).toMatchObject({ sessionPreviewLines: 5 });
+      expect(saved).not.toHaveProperty('sessionPreviewMode');
+    });
+
+    it.each([
+      ['off', 0],
+      ['on', 3],
+      ['selected-only', 3],
+    ])('migrates the old preview mode %s to %s lines on load, and saves only the new setting', async (mode, lines) => {
+      // Prefs load once per module instance, so this needs a fresh one.
+      vi.resetModules();
+      const fresh = await getSessions();
+      const freshState = await getSessionsState();
+      fresh.setTerminalManagerGetter(() => createMockTerminalManager([]));
+      mockConfigGetSessionGroupPrefs.mockResolvedValueOnce({ order: [], collapsed: [], sessionPreviewMode: mode });
+
+      await loadAndFlush(fresh);
+      expect(freshState.groupPrefs.sessionPreviewLines).toBe(lines);
+
+      await fresh.toggleGroupCollapse('/projects/a');
+      const saved = mockConfigSetSessionGroupPrefs.mock.calls.at(-1)?.[0];
+      expect(saved).toMatchObject({ sessionPreviewLines: lines });
+      expect(saved).not.toHaveProperty('sessionPreviewMode');
     });
 
     it('UP/DOWN at col=2 is no-op', () => {

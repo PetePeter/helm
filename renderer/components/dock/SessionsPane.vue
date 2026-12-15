@@ -21,7 +21,6 @@ import { useFlashAttention } from '../../composables/useFlashAttention.js';
 import { useRecycleBin } from '../../composables/useRecycleBin.js';
 import { resolveGroupDisplayName } from '../../session-groups.js';
 import { getCliDisplayName } from '../../utils.js';
-import { formatClock } from '../../../src/utils/time-parser.js';
 import { useHelmMainPaneContext } from '../../dock-pane-context.js';
 
 const SORT_OPTIONS = [
@@ -54,23 +53,6 @@ const navIndexMap = computed(() => {
   return map;
 });
 
-/** Time since the session's last prompt (or its start), as a ticking d:hh:mm:ss clock. */
-function sessionElapsedText(sessionId: string): string {
-  // Touch the __tick__ sentinel to re-evaluate reactively
-  state.lastOutputTimes.get('__tick__');
-  const session = state.sessions.find((s) => s.id === sessionId);
-  const since = session?.lastPromptAt ?? session?.createdAt;
-  if (since === undefined) return '';
-  return formatClock(Date.now() - since);
-}
-
-/** Time since the last prompt submitted by a user, with a separately stored source. */
-function userPromptElapsedText(sessionId: string): string {
-  state.lastOutputTimes.get('__tick__');
-  const session = state.sessions.find((s) => s.id === sessionId);
-  if (session?.lastUserPromptAt === undefined || !session.lastUserPromptSource) return '';
-  return formatClock(Date.now() - session.lastUserPromptAt);
-}
 </script>
 
 <template>
@@ -105,10 +87,8 @@ function userPromptElapsedText(sessionId: string): string {
       :flash-entries="flashAttention.entries"
       :get-cli-display-name="getCliDisplayName"
       :resolve-group-display-name="resolveGroupDisplayName"
-      :session-elapsed-text="sessionElapsedText"
-      :user-prompt-elapsed-text="userPromptElapsedText"
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
-      :preview-mode="sessionsState.groupPrefs.sessionPreviewMode"
+      :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
       @new-group="pane.groups.newGroup"
       @new-group-with-session="pane.groups.newGroupWithSession"
       @group-rename="pane.groups.rename"

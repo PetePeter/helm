@@ -18,7 +18,6 @@ function baseProps(session: Record<string, unknown>) {
     activityLevel: 'idle',
     displayName: 'Session',
     artifactCount: 0,
-    elapsedText: '',
     workingPlanLabel: '',
     workingPlanTooltip: '',
     loopContinues: 0,
@@ -46,7 +45,7 @@ describe('SessionCard peer origin', () => {
   it('names the originating peer in the card tooltip', () => {
     const wrapper = mount(SessionCard, { props: baseProps({ createdByPeerId: 'desktop-b' }) });
 
-    expect(wrapper.find('.session-card').attributes('title')).toContain('desktop-b');
+    expect(wrapper.find('.session-card__info').attributes('title')).toContain('desktop-b');
   });
 
   it('uses the peer activity state colour and offers attach without local controls', () => {

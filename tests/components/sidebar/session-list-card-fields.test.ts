@@ -44,7 +44,6 @@ describe('SessionList → SessionCard fields', () => {
         llmNotifications: new Map(),
         getCliDisplayName: (c: string) => c,
         resolveGroupDisplayName: (p: string) => p,
-        sessionElapsedText: () => '',
         sessionShortcutMap: new Map<string, number>(),
       },
       global: { stubs: { SessionGroup: { template: '<div><slot /></div>' }, SessionCard: CardStub } },

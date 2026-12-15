@@ -34,7 +34,6 @@ function mountCloseFlow() {
         unreadChatCount: 0,
         loopContinues: 0,
         pendingSubagents: 0,
-        elapsedText: '',
         workingPlanLabel: '',
         workingPlanTooltip: '',
         isActive: false,

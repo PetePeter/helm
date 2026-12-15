@@ -80,7 +80,6 @@ describe('SessionList labels', () => {
         llmNotifications: new Map(),
         getCliDisplayName,
         resolveGroupDisplayName: (p: string) => p,
-        sessionElapsedText: () => '',
         sessionShortcutMap: new Map<string, number>(),
       },
       global: { stubs: { SessionGroup: { template: '<div><slot /></div>' }, SessionCard: CardStub } },

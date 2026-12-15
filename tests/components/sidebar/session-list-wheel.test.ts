@@ -72,7 +72,6 @@ function mountList(source: 'local' | 'peer' = 'local'): VueWrapper {
       llmNotifications: new Map(),
       getCliDisplayName: (cliType: string) => cliType,
       resolveGroupDisplayName: (dirPath: string) => dirPath,
-      sessionElapsedText: () => '',
       sessionShortcutMap: new Map(),
       source,
     },

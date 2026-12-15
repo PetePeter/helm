@@ -23,7 +23,7 @@ export const ONBOARDING_SETTING_GROUPS: OnboardingSettingGroup[] = [
   {
     label: 'Workflows',
     topics: [
-      { title: 'Session List', description: 'Choose how session output previews appear', tabId: 'session-list' },
+      { title: 'Session List', description: 'Choose how many lines of session output each row previews', tabId: 'session-list' },
       { title: 'Projects and folders', description: 'Organize repositories and working directories', tabId: 'projects' },
       { title: 'Profiles and controls', description: 'Choose reusable keyboard and gamepad bindings', tabId: 'bindings' },
       { title: 'Skills', description: 'Reusable agent instructions', tabId: 'skills' },

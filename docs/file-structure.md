@@ -130,6 +130,8 @@ renderer/
 ├── navigation.ts               # Gamepad navigation setup and event routing through modal, plan, screen, and config-binding handlers
 ├── gamepad.ts                  # Browser Gamepad API wrapper + repeat engine
 ├── session-groups.ts           # Pure session grouping logic (by working directory) — types, grouping, nav list, reorder, bookmarked dirs; excludes the operator
+├── session-row.ts              # Pure row declutter rules: the one status icon that wins, the two-chip budget
+├── hidden-sessions.ts          # Pure hidden-session count and footer link label
 ├── peer-session-store.ts       # Per-peer snapshots, push updates, offline stale state, and refresh generation guards
 ├── peer-session-refresh.ts     # Shared connect/reconnect/manual peer session refresh path
 ├── dock-registry-state.ts      # Vue revision signal for runtime dock registry changes
@@ -159,7 +161,8 @@ renderer/
 │   │   └── MobilePairingDialog.vue    # SAS 6-digit compare for a pairing phone; the digits are a KDF output, safe to display
 │   ├── sidebar/
 │   │   ├── index.ts
-│   │   ├── SessionCard.vue     # Session card (activity dot, badges, timer, rename, close, 5-line PTY preview)
+│   │   ├── SessionCard.vue     # Session row: two lines, hover actions, chips, PTY preview cell
+│   │   ├── SessionRowChips.vue # A row's chips (🔔, unread, schedule, todos, 🔥, 🔁, 📄) in a given order
 │   │   ├── SessionList.vue     # Grouped session list; hosts the message-flight envelopes
 │   │   ├── SessionGroup.vue    # Collapsible directory group header
 │   │   ├── SpawnGrid.vue       # 2-column CLI spawn button grid
