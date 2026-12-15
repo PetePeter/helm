@@ -433,7 +433,7 @@ watch(tab, async () => {
   void restoreScroll();
   // Narrow layout: the tab row scrolls, so keep the active tab in view (LB / RB move it).
   await nextTick();
-  rootEl.value?.querySelector('.pill-tabs__tab--active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  rootEl.value?.querySelector('.pill-tabs__tab--active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 });
 
 const isOpen = (id: string) => view.open.includes(id);

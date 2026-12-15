@@ -53,8 +53,8 @@ function factory(props: Record<string, unknown> = {}) {
 /** Let the autosave debounce elapse and the save settle. */
 const settle = () => vi.advanceTimersByTimeAsync(600);
 const lastSaved = () => saves[saves.length - 1]?.values;
-const openTab = (w: VueWrapper, label: string) => w.findAll('.pill-tabs__tab').find((p) => p.text() === label)!.trigger('click');
-const activeTab = (w: VueWrapper) => w.find('.pill-tabs__tab--active').text();
+const openTab = (w: VueWrapper, label: string) => w.findAll('.pill-tabs__label').find((p) => p.text() === label)!.trigger('click');
+const activeTab = (w: VueWrapper) => w.find('.pill-tabs__tab--active .pill-tabs__label').text();
 const checkboxRow = (w: VueWrapper, text: string) => w.findAll('.toggle-row').find((r) => r.text().includes(text))!.find('input');
 
 beforeEach(() => {
@@ -214,7 +214,7 @@ describe('ToolEditor', () => {
   });
 
   it('tabs follow the kind, and there is no control to change it', () => {
-    const tabs = (w: VueWrapper) => w.findAll('.pill-tabs__tab').map((p) => p.text());
+    const tabs = (w: VueWrapper) => w.findAll('.pill-tabs__label').map((p) => p.text());
     const cli = factory();
     expect(tabs(cli)).toEqual(['Basics', 'Launch & resume', 'Input', 'Hooks & safety', 'Context & cache', 'Advanced']);
     expect((cli.find('#te-kind').element as HTMLInputElement).disabled).toBe(true);

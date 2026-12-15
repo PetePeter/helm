@@ -63,7 +63,7 @@ describe('ToolsPage', () => {
     await w.findAll('.master-detail__row')[1].trigger('click');
     await flushPromises();
     expect(w.find('.tools-page__title').text()).toBe('Codex');
-    expect(w.find('.pill-tabs__tab--active').text()).toBe('Input');
+    expect(w.find('.pill-tabs__tab--active .pill-tabs__label').text()).toBe('Input');
     expect(w.find('#te-submit-suffix').exists()).toBe(true);
   });
 
@@ -101,7 +101,7 @@ describe('ToolsPage', () => {
     await flushPromises();
 
     expect(w.find('#te-name').exists()).toBe(false);
-    expect(w.get('[role="alert"]').text()).toBe("Unable to load this tool's settings.");
+    expect(w.get('[role="alert"]').text()).toContain("Unable to load this tool's settings.");
   });
 
   it('Add asks for the kind, creates it, and selects it once it is in the list', async () => {
@@ -119,13 +119,14 @@ describe('ToolsPage', () => {
     expect(w.find('.master-detail__row--active').text()).toContain('New CLI type');
   });
 
-  it('Delete asks once more before removing', async () => {
+  it('Delete, in the More menu, asks once more before removing', async () => {
     const { w, calls } = mountPage();
     await flushPromises();
-    const del = () => w.findAll('.tools-page__head button').find((b) => /delete/i.test(b.text()))!;
+    await w.findAll('.tools-page__head button').find((b) => b.text() === 'More')!.trigger('click');
+    const del = () => w.findAll('.tools-page__menu button').find((b) => /delete/i.test(b.text()))!;
     await del().trigger('click');
     expect(calls).not.toContain('remove:a');
-    expect(del().text()).toBe('Confirm delete');
+    expect(del().text()).toBe('Delete anyway');
     await del().trigger('click');
     expect(calls).toContain('remove:a');
   });

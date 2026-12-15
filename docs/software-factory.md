@@ -1,6 +1,6 @@
 # Software Factory
 
-**Status: backend only, built in slices (roles, instances, enforcement, spawning, merging, boundary, status so far). No UI yet.**
+**Status: built in slices (roles, instances, enforcement, spawning, merging, boundary, status so far). Settings UI: [tools-and-roles.md](tools-and-roles.md).**
 
 A Factory lets one session (the *factory manager*) run a small team of other sessions
 (*sequence managers*, *workers*, *reviewers*) on a project without anyone being able to wreck the

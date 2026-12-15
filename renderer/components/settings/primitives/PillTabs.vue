@@ -23,7 +23,7 @@ useSettingsSubTabs(() => props.tabs.map((tab) => tab.id), () => props.modelValue
       role="tab"
       :aria-selected="tab.id === modelValue"
       @click="emit('update:modelValue', tab.id)"
-    >{{ tab.label }}<Badge v-if="tab.warnings" tone="warn" size="count" class="pill-tabs__count" :aria-label="`${tab.warnings} to check`">{{ tab.warnings }}</Badge></button>
+    ><span class="pill-tabs__label">{{ tab.label }}</span><Badge v-if="tab.warnings" tone="warn" size="count" class="pill-tabs__count" :aria-label="`${tab.warnings} to check`">{{ tab.warnings }}</Badge></button>
   </div>
 </template>
 

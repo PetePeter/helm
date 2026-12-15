@@ -82,7 +82,8 @@ watch(selectedId, async id => {
   confirmingDelete.value = false;
   addingSkill.value = false;
   const role = roles.value.find(item => item.id === id);
-  draft.value = role ? structuredClone({ ...role }) : null;
+  // A plain copy: structuredClone refuses the reactive proxy the list holds.
+  draft.value = role ? { ...role, skills: [...role.skills], ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}) } : null;
   savedSignature = JSON.stringify(draft.value);
 });
 
