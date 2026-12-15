@@ -2,6 +2,8 @@
  * Software Factory types — roles layered on CLI types, and factory instances.
  * See docs/software-factory.md.
  */
+import type { QuotaCapVerdict } from '../session/quota-cap.js';
+import type { QuotaUsageReading } from '../session/quota-usage.js';
 
 /** How far a role may write: nowhere, only inside its own worktree, or anywhere. */
 export const ROLE_WRITE_SCOPES = ['none', 'worktree', 'any'] as const;
@@ -110,8 +112,8 @@ export type RoleEnforcementTable = Record<string, { name: string; roles: Record<
 export interface QuotaAccountView {
   provider?: 'claude' | 'codex';
   cliTypes: string[];
-  reading: import('../session/quota-usage.js').QuotaUsageReading | null;
-  cap: import('../session/quota-cap.js').QuotaCapVerdict;
+  reading: QuotaUsageReading | null;
+  cap: QuotaCapVerdict;
 }
 
 /** Saved sessions per role id (factory:role-usage), for the "in use" warning before a delete. */

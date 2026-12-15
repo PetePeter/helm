@@ -80,3 +80,6 @@
 .te-label { font-size: var(--font-size-sm); color: var(--text-secondary); font-weight: 500; }
 .te-select--inline { width: auto; padding: 2px 8px; font-size: var(--font-size-sm); }
 .te-warn { margin: 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent); border-radius: var(--radius-sm); color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); font-size: var(--font-size-sm); }
+.te-hook-head { display: flex; gap: var(--spacing-sm); align-items: center; flex-wrap: wrap; }
+.te-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+.te-link:focus { outline: none; box-shadow: var(--focus-ring); }

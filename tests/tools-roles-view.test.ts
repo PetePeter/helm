@@ -132,3 +132,35 @@ describe('account card', () => {
     expect(view.cap.label).toBe('Limited: 1 worker at a time');
   });
 });
+
+import { toolHookView } from '../renderer/components/settings/tools/tool-status-view.js';
+import type { LoginFolderItem } from '../renderer/composables/useHookLoginFolders.js';
+
+const folder = (over: Partial<LoginFolderItem>): LoginFolderItem => ({
+  provider: 'claude', label: 'Claude Code', dir: 'C:/u/.claude', isDefault: true, installable: true, canInject: true,
+  status: 'installed', cliTypes: [{ id: 'cc', label: 'Claude Code' }, { id: 'fast', label: 'Claude Code - fast' }], ...over,
+});
+
+describe('tool hook status', () => {
+  it('installed in a shared folder names the other tools on it and offers Remove', () => {
+    expect(toolHookView('cc', 'cli', 'claude', [folder({})])).toMatchObject({
+      state: 'installed', label: 'Installed', detail: 'in C:/u/.claude · also used by Claude Code - fast', action: 'remove', warns: false,
+    });
+  });
+
+  it('missing or outdated hooks warn and offer Install / Update into that folder', () => {
+    const work = folder({ dir: 'C:/u/.claude-work', isDefault: false, status: 'not-installed', cliTypes: [{ id: 'work', label: 'Claude Code - work' }] });
+    expect(toolHookView('work', 'cli', 'claude', [folder({}), work])).toMatchObject({ state: 'not-installed', action: 'install', folder: work, warns: true, detail: 'in C:/u/.claude-work' });
+    expect(toolHookView('cc', 'cli', 'claude', [folder({ status: 'outdated' })])).toMatchObject({ label: 'Update available', action: 'update', warns: true });
+  });
+
+  it('no Python: Install is not offered, the reason is', () => {
+    expect(toolHookView('cc', 'cli', 'claude', [folder({ status: 'interpreter-missing' })])).toMatchObject({ label: 'Python not found', action: null, warns: true });
+  });
+
+  it('an unmapped CLI, an API tool and ComfyUI have nothing to install', () => {
+    expect(toolHookView('cmd', 'cli', '', [])).toMatchObject({ state: 'unmapped', action: null, warns: false });
+    expect(toolHookView('llama', 'api', '', [])).toMatchObject({ state: 'not-applicable', action: null });
+    expect(toolHookView('comfy', 'comfyui', '', [])).toMatchObject({ state: 'not-applicable', action: null });
+  });
+});
