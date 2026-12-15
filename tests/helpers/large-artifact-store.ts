@@ -15,6 +15,8 @@ export interface LargeStoreOptions {
   manifestoVersions?: number;
   /** Bytes (approx.) of each manifesto version. */
   manifestoVersionBytes?: number;
+  /** [min, max] bytes of each version of every other artifact. */
+  smallVersionBytes?: [number, number];
 }
 
 export interface LargeStore {
@@ -55,6 +57,7 @@ export function buildLargeStore(options: LargeStoreOptions = {}): LargeStore {
   const artifactCount = options.artifacts ?? 143;
   const manifestoVersions = options.manifestoVersions ?? 138;
   const manifestoBytes = options.manifestoVersionBytes ?? 126 * 1024;
+  const [smallMin, smallMax] = options.smallVersionBytes ?? [2_000, 42_000];
   const rand = prng(20261216);
   const all: Record<string, Artifact[]> = {};
   let totalBytes = 0;
@@ -66,7 +69,7 @@ export function buildLargeStore(options: LargeStoreOptions = {}): LargeStore {
     const versionCount = isManifesto ? manifestoVersions : 1 + Math.floor(rand() * 8);
     const created = 1_700_000_000_000 + i * 60_000;
     const versions = Array.from({ length: versionCount }, (_, v) => {
-      const bytes = isManifesto ? manifestoBytes : 2_000 + Math.floor(rand() * 40_000);
+      const bytes = isManifesto ? manifestoBytes : smallMin + Math.floor(rand() * (smallMax - smallMin));
       const content = markdown(rand, bytes, `artifact ${i} v${v + 1}`);
       totalBytes += content.length;
       return { version: v + 1, content, createdAt: created + v * 1000 };

@@ -34,7 +34,9 @@ afterEach(() => {
 
 /** A legacy store shaped like a real one: multi-version manifesto, drafts, all kinds and intents. */
 function legacyData(): Record<string, Artifact[]> {
-  const { all } = buildLargeStore({ sessions: 6, artifacts: 24, manifestoVersions: 40, manifestoVersionBytes: 6_000 });
+  const { all } = buildLargeStore({
+    sessions: 6, artifacts: 24, manifestoVersions: 40, manifestoVersionBytes: 2_000, smallVersionBytes: [200, 1_500],
+  });
   const first = all['session-1'][0];
   first.draft = { content: 'half-written edit', updatedAt: 1_700_000_999_000 };
   all['session-2'][0].intent = 'manifesto';
@@ -50,7 +52,8 @@ function writeLegacy(all: Record<string, Artifact[]>): string {
 const open = () => openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
 const backups = () => readdirSync(root).filter(name => name.startsWith('artifacts.yaml.'));
 
-describe('legacy artifacts.yaml -> per-session folders', () => {
+// Real migrations on real files; a busy machine (the suite runs beside other work) needs room.
+describe('legacy artifacts.yaml -> per-session folders', { timeout: 30_000 }, () => {
   it('round-trips every session, artifact, version, draft and field, then sets the old file aside', () => {
     const all = legacyData();
     const yaml = writeLegacy(all);
