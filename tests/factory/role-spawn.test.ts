@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { join } from 'node:path';
 import { spawnConfiguredSession } from '../../src/session/configured-session-spawn.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
@@ -98,16 +99,23 @@ describe('role limits at spawn', () => {
     expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual({ permissions: { deny: ['Edit(//**)'] } });
   });
 
-  it('refuses a restricted role whose CLI type starts with a sandbox-bypass flag, before anything spawns', () => {
+  it('starts a restricted role on a CLI type that carries a sandbox-bypass flag, with level none and the flag as the reason', async () => {
     const h = makeFactoryHarness();
+    const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
     for (const [flag, spawnCommand] of [['--yolo', 'codex --yolo'], ['--dangerously-skip-permissions', 'claude --dangerously-skip-permissions'], ['--dangerously-bypass-approvals-and-sandbox', 'codex --dangerously-bypass-approvals-and-sandbox']]) {
-      (h.configLoader.getCliTypeEntry as unknown) = () => ({ name: 'x', spawnCommand, provider: spawnCommand.startsWith('claude') ? 'claude' : 'codex' });
-      (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config: { name: 'x', spawnCommand, provider: spawnCommand.startsWith('claude') ? 'claude' : 'codex' } });
-      expect(() => h.service.spawnCli('codex', process.cwd(), 'R', { roleId: 'reviewer' }), flag).toThrow(new RegExp(flag.replace(/-/g, '\\-')));
+      const config = { name: 'x', spawnCommand, provider: spawnCommand.startsWith('claude') ? 'claude' : 'codex' };
+      (h.configLoader.getCliTypeEntry as unknown) = () => config;
+      (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config });
+
+      // Even with its hooks installed: a bypassed sandbox confines nothing, and the UI is told.
+      const created = await callMcpTool(deps, 'session_create', { cliType: 'codex', dirPath: process.cwd(), roleId: 'reviewer' }, {}) as { id: string };
+      expect(h.sessions.get(created.id), flag).toMatchObject({ factoryRoleId: 'reviewer', roleEnforcement: 'none' });
+      expect((await h.service.roleEnforcementTable()).codex.roles.reviewer, flag).toEqual({ level: 'none', reason: `CLI type runs with ${flag}` });
     }
-    expect(h.ptyManager.spawn).not.toHaveBeenCalled();
-    // An ad hoc session of the same type is unaffected: the flag is the user's choice there.
-    expect(() => h.service.spawnCli('codex', process.cwd(), 'Plain')).not.toThrow();
+    // The same flag does not limit an ad hoc session: there is no role to enforce.
+    expect((await h.service.roleEnforcementTable()).codex.roles).not.toHaveProperty('adhoc');
+    const plain = await callMcpTool(deps, 'session_create', { cliType: 'codex', dirPath: process.cwd() }, {}) as { id: string };
+    expect(h.sessions.get(plain.id)).not.toHaveProperty('roleEnforcement');
   });
 
   it('never splits a quoted path in the extra arguments on whitespace', () => {

@@ -18,10 +18,13 @@ export interface EnforcementCapabilities {
   hooksInstalled: boolean;
   /** Helm can pass arguments that confine file writes for this CLI (see spawnConfinement). */
   spawnConfinement: boolean;
+  /** A flag in the CLI type's own command line that lifts its sandbox or approval gate (--yolo, ...): the role confines nothing. */
+  bypassFlag?: string;
 }
 
 export function deriveRoleEnforcement(role: Pick<RoleDefinition, 'id' | 'write'>, caps: EnforcementCapabilities): RoleEnforcement {
   if (role.write === 'any') return { level: 'full', reason: 'This role has no write limit to enforce.' };
+  if (caps.bypassFlag) return { level: 'none', reason: `CLI type runs with ${caps.bypassFlag}` };
   if (caps.hooksInstalled) {
     return {
       level: 'full',

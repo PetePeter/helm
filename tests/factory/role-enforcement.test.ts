@@ -30,6 +30,12 @@ describe('deriveRoleEnforcement', () => {
     }
   });
 
+  it('is none, naming the flag, when the CLI type runs with a sandbox-bypass flag, whatever its hooks', () => {
+    const caps = { hooksSupported: true, hooksInstalled: true, spawnConfinement: true, bypassFlag: '--yolo' };
+    expect(deriveRoleEnforcement(role('worker'), caps)).toEqual({ level: 'none', reason: 'CLI type runs with --yolo' });
+    expect(deriveRoleEnforcement(role('adhoc'), caps).level).toBe('full');
+  });
+
   it('has nothing to enforce for a role that may write anywhere', () => {
     expect(deriveRoleEnforcement(role('adhoc'), { hooksSupported: false, hooksInstalled: false, spawnConfinement: false }).level).toBe('full');
   });

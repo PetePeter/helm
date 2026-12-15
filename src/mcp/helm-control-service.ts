@@ -514,6 +514,10 @@ export class HelmControlService extends EventEmitter {
         // A Helm-hosted tool has no CLI to hook, whatever it is named.
         return entry && !entry.api && !entry.comfyUi ? inferCliProvider(entry) : null;
       },
+      commandLinesFor: cliTypeId => {
+        const entry = configLoader.getCliTypeEntry(cliTypeId);
+        return [entry?.spawnCommand, entry?.resumeCommand, entry?.continueCommand];
+      },
       listCliTypes: () => configLoader.getCliTypes().flatMap(ref => {
         const id = configLoader.resolveCliType(ref)?.id;
         return id ? [{ id, name: configLoader.getCliTypeLabel(id) }] : [];

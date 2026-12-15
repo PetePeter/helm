@@ -64,10 +64,11 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
   `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for write:none. A restricted role on a
   tool Helm can neither flag nor hook (a plain shell, an API tool) gets no arguments and an
-  enforcement level of `none`; a role whose CLI type's own command line carries a sandbox-bypass flag (`--yolo`,
-  `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-skip-permissions`,
-  `--permission-mode bypassPermissions`, `--sandbox danger-full-access`, and `--full-auto` for a
-  read-only role) is refused to start: the role would confine nothing. Extra arguments are split quote-aware, so a
+  enforcement level of `none`; so does a role whose CLI type's own command line carries a
+  sandbox-bypass flag (`--yolo`, `--dangerously-bypass-approvals-and-sandbox`,
+  `--dangerously-skip-permissions`, `--permission-mode bypassPermissions`,
+  `--sandbox danger-full-access`, and `--full-auto` for a read-only role): the reason reads
+  "CLI type runs with <flag>" and the role still starts. Extra arguments are split quote-aware, so a
   path with a space stays one argument.
 - **Hook policy** (`hooks/factory-role-policy.ts`): PreToolUse denies write tools
   whose target is outside the worker's worktree (by REAL path, so a link inside the worktree
@@ -345,8 +346,8 @@ a CLI whose hooks are installed.
   record `roleEnforcement: 'partial' | 'none'` on the session (persisted; absent = fully enforced
   or ad hoc) and log a warning. It is recomputed when a clone or CLI switch moves the session to
   another CLI. The refusals that are not about CLI capability stay: the chain of command, the
-  messaging seal, an unknown role, and a CLI type whose own command line carries a sandbox-bypass
-  flag. The UI reads the level from `factory:enforcement` (IPC, `factoryEnforcement()` in preload):
+  messaging seal and an unknown role. A CLI type that runs with a sandbox-bypass flag is level `none`
+  ("CLI type runs with <flag>"), whatever its hooks. The UI reads the level from `factory:enforcement` (IPC, `factoryEnforcement()` in preload):
   `{ [cliTypeId]: { name, roles: { [roleId]: { level: 'full' | 'partial' | 'none', reason } } } }`,
   one line of reason per cell, and from `MemberNode.roleEnforcement` in `factory:status` /
   `factory_status` for the member row and the factory pane.

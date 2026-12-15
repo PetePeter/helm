@@ -18,7 +18,7 @@ import { getActiveSandbox } from '../utils/sandbox-state.js';
 import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 import { ADHOC_ROLE_ID } from './role-manager.js';
 import type { RoleDefinition } from '../types/factory.js';
-import { claudeRoleSettings, findSandboxBypass, roleSpawnArgs, splitArgs } from './role-spawn-args.js';
+import { claudeRoleSettings, roleSpawnArgs, splitArgs } from './role-spawn-args.js';
 import { worktreeMainCheckout, worktreeWritableGitDirs } from './factory-git.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -244,12 +244,6 @@ function resolveRoleArgs(
   if (!roleId || roleId === ADHOC_ROLE_ID) return '';
   const role = params.sessionManager.getRoleResolver?.()?.(roleId) ?? null;
   if (!role) throw new Error(`Role "${roleId}" is not defined, so the session cannot start under it. Define it with role_set first.`);
-  // A restricted role rests on the CLI's own sandbox and permission gate: a type that starts with
-  // them switched off would carry a role that confines nothing.
-  if (role.write !== 'any') {
-    const bypass = findSandboxBypass(role, [cfg?.spawnCommand, cfg?.resumeCommand, cfg?.continueCommand, params.command, ...(params.args ?? []), params.extraArgs]);
-    if (bypass) throw new Error(`The CLI type starts with ${bypass}, which lifts the sandbox or approval gate that role "${role.id}" depends on. Use a CLI type without it for factory roles.`);
-  }
   // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
   const provider = cfg && !cfg.api && !cfg.comfyUi ? inferCliProvider(cfg) : null;
   const claudeSettingsPath = provider === 'claude' && role.write !== 'any'
