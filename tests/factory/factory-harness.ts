@@ -87,6 +87,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     spawn: vi.fn(() => ({ pid: 1234 })),
     kill: vi.fn(),
     write: vi.fn(),
+    interceptExit: vi.fn(),
     deliverText: vi.fn((sessionId: string, text: string) => { delivered.push({ sessionId, text }); return Promise.resolve(); }),
   };
   const cliEntries: Record<string, Record<string, unknown>> = {
