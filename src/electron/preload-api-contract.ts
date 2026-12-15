@@ -300,6 +300,7 @@ export const PRELOAD_API_DOMAINS = {
   factory: [
     'factoryStatus',
     'factoryRoles',
+    'factoryEnforcement',
     'factoryCreate',
     'factoryUpdate',
     'factoryDelete',

@@ -5,7 +5,7 @@ import type { SessionMission } from '../../types/session.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
-import type { Factory, FactoryStatus, RoleDefinition } from '../../types/factory.js';
+import type { Factory, FactoryStatus, RoleDefinition, RoleEnforcementTable } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
@@ -1359,6 +1359,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Software Factory: the tree (factory -> members), roles, factory CRUD, attaching an ad hoc session */
   factoryStatus: (): Promise<FactoryStatus> => ipcRenderer.invoke('factory:status'),
   factoryRoles: (): Promise<RoleDefinition[]> => ipcRenderer.invoke('factory:roles'),
+  /** Per CLI type id and restricted role id: how much of the role that CLI can enforce (full | partial | none) and why. */
+  factoryEnforcement: (): Promise<RoleEnforcementTable> => ipcRenderer.invoke('factory:enforcement'),
   factoryCreate: (params: CreateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:create', params),
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
   factoryDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:delete', id),

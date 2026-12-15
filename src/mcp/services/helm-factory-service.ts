@@ -22,6 +22,10 @@ import * as factoryGit from '../../session/factory-git.js';
 import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
+import { deriveRoleEnforcement, recordedEnforcement } from '../../session/role-enforcement.js';
+import { spawnConfinement } from '../../session/role-spawn-args.js';
+import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
+import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.js';
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
 import type { HelmSessionService } from './helm-session-service.js';
 
@@ -77,6 +81,10 @@ export interface FactoryServiceDeps {
   /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
   /** Are the CLI type's hooks installed? Without them a role's path rules do not exist. */
   hooksInstalled: (cliTypeId: string) => Promise<boolean>;
+  /** The hook provider a CLI type maps to, or null for a tool with no hooks Helm drives (a plain shell, an API tool). */
+  providerFor: (cliTypeId: string) => HookProvider | null;
+  /** Every CLI type: id and display name, for the enforcement table. */
+  listCliTypes: () => Array<{ id: string; name: string }>;
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
   /** What the recycle bin kept of a closed session: the handle a retry needs once the session row is gone. */
   removedSession?: (sessionId: string) => RemovedSessionRecord | null;
@@ -142,7 +150,7 @@ export class HelmFactoryService {
     this.requireChainOfCommand(caller, role);
     const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
     if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
-    await this.requireHooks(cliTypeId, role);
+    const roleEnforcement = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
 
@@ -155,7 +163,7 @@ export class HelmFactoryService {
     this.checkQuota(cliTypeId);
 
     const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence);
-    const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true };
+    const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
     const label = params.name ?? `${role.name} ${plan?.humanId ?? params.sequence ?? ''}`.trim();
     if (!branch) {
       // Nothing to merge, so no branch: it reads from the project directory.
@@ -177,12 +185,39 @@ export class HelmFactoryService {
     }
   }
 
-  /** Fail closed: a factory role confines a session through hooks, so a CLI type without them cannot run one. */
-  async requireHooks(cliTypeId: string, role: RoleDefinition): Promise<void> {
-    if (role.id === ADHOC_ROLE_ID) return;
-    if (!(await this.deps.hooksInstalled(cliTypeId).catch(() => false))) {
-      throw new Error(`The hooks of this CLI type are not installed, so the role "${role.id}" cannot be enforced (its path and git rules run as hooks). Install them in Settings > Hooks, or use another CLI type.`);
+  /**
+   * How much of `role` this CLI type can enforce, from what it offers (hooks supported and installed,
+   * spawn arguments that confine writes). A report, not a gate: a role on a CLI that cannot enforce it
+   * still starts, the session records the level, and the UI warns.
+   */
+  async enforcementFor(cliTypeId: string, role: RoleDefinition): Promise<RoleEnforcement> {
+    const provider = this.deps.providerFor(cliTypeId);
+    return deriveRoleEnforcement(role, {
+      hooksSupported: provider !== null,
+      hooksInstalled: provider !== null && await this.deps.hooksInstalled(cliTypeId).catch(() => false),
+      spawnConfinement: spawnConfinement(role, provider),
+    });
+  }
+
+  /** What a session of `role` on `cliTypeId` should record (undefined = fully enforced), logging when it is not. */
+  async enforcementToRecord(cliTypeId: string, role: RoleDefinition, who: string): Promise<'partial' | 'none' | undefined> {
+    if (role.id === ADHOC_ROLE_ID) return undefined;
+    const enforcement = await this.enforcementFor(cliTypeId, role);
+    const recorded = recordedEnforcement(enforcement);
+    if (recorded) logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
+    return recorded;
+  }
+
+  /** Every CLI type x every restricted role: the table the UI reads (factory:enforcement). */
+  async enforcementTable(): Promise<RoleEnforcementTable> {
+    const roles = this.roles().list().filter(role => role.write !== 'any');
+    const table: RoleEnforcementTable = {};
+    for (const cli of this.deps.listCliTypes()) {
+      const entries: Record<string, RoleEnforcement> = {};
+      for (const role of roles) entries[role.id] = await this.enforcementFor(cli.id, role);
+      table[cli.id] = { name: cli.name, roles: entries };
     }
+    return table;
   }
 
   private async spawnBranch(input: {

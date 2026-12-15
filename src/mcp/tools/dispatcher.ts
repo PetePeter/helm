@@ -728,7 +728,7 @@ export async function callMcpTool(
               'A session opened without it sits idle with nothing to do.',
           );
         }
-        if (typeof args.roleId === 'string') await service.assertRoleHooks(asString(args.cliType, 'cliType is required'), args.roleId);
+        const roleEnforcement = typeof args.roleId === 'string' ? await service.roleEnforcementFor(asString(args.cliType, 'cliType is required'), args.roleId) : undefined;
         const created = service.spawnCli(
           asString(args.cliType, 'cliType is required'),
           asString(args.dirPath, 'dirPath is required'),
@@ -743,6 +743,7 @@ export async function callMcpTool(
             ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
             ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
             ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
+            ...(roleEnforcement ? { roleEnforcement } : {}),
           },
         );
         return operatorTask ? { ...created, ...trackOperatorTask(service, operatorTask, created.id) } : created;

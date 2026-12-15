@@ -173,6 +173,8 @@ export interface SessionInfo {
   role?: SessionRole;
   /** Software Factory role id (docs/software-factory.md): the session's job on top of its CLI type. Absent = adhoc, i.e. unrestricted. Separate from `role` because that one is a wire contract clients match literally. Persists. */
   factoryRoleId?: string;
+  /** Set only when the role is NOT fully enforced on this session's CLI (no hooks installed, no sandbox): 'partial' or 'none'. Absent = fully enforced, or adhoc. The UI warns on it. Persists. */
+  roleEnforcement?: 'partial' | 'none';
   /** The Factory instance (docs/software-factory.md) this session works in. Absent = in none. Persists. */
   factoryId?: string;
   /** A factory manager or sequence manager that has put a question to the user (factory_ask) and appears as its own row until factory_settle. Persists. */

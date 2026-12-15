@@ -75,6 +75,8 @@ export interface ConfiguredSessionSpawnParams {
   factoryRoleId?: string;
   /** The factory instance the session works in. */
   factoryId?: string;
+  /** Set when the role is not fully enforced on this CLI (see role-enforcement.ts): recorded on the row so the UI can warn. */
+  roleEnforcement?: 'partial' | 'none';
   locked?: boolean;
   /** Seed session-scoped reload context before its first CLI hook can run. */
   prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
@@ -173,6 +175,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       ...(params.role ? { role: params.role } : {}),
       ...(factoryRoleId ? { factoryRoleId } : {}),
       ...(params.factoryId ? { factoryId: params.factoryId } : {}),
+      ...(params.roleEnforcement && factoryRoleId ? { roleEnforcement: params.roleEnforcement } : {}),
       ...(params.locked ? { locked: true } : {}),
       ...(preparation?.sessionContext ?? {}),
       ...(apiProcess ? { apiTool: true } : {}),

@@ -178,28 +178,45 @@ describe('factory_spawn: refusals leave nothing behind', () => {
   });
 });
 
-describe('factory_spawn: hooks are required for a factory role', () => {
-  it('refuses a role on a CLI type whose hooks are not installed, creating nothing', async () => {
-    const { h, fm, sm, plan } = await setup();
+describe('factory_spawn: a role on a CLI that cannot enforce it starts, and says so', () => {
+  it('spawns a worker on a CLI type without hooks, records partial, and creates the worktree', async () => {
+    const { h, sm, plan } = await setup();
     h.hooksInstalled.delete('claude-code');
-    await expect(h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/hooks of this CLI type are not installed/);
-    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Other', cliTypeId: 'claude-code' })).rejects.toThrow(/Install them in Settings/);
-    expect(await branchExists(h.workDir, `${plan.humanId}-add-the-feature`)).toBe(false);
-    expect(await branchExists(h.workDir, 'S-other')).toBe(false);
+    const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
+    expect(h.sessions.get(worker.sessionId)?.roleEnforcement).toBe('partial');
+    expect(existsSync(worker.worktree!.path)).toBe(true);
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(true);
   });
 
-  it('applies to session_create with a role too, and leaves ad hoc sessions alone', async () => {
+  it('records none for a CLI with neither hooks nor spawn arguments, and logs it', async () => {
+    const { h, sm } = await setup();
+    const { logger } = await import('../../src/utils/logger.js');
+    const reviewer = await h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId: 'copilot' });
+    expect(h.sessions.get(reviewer.sessionId)?.roleEnforcement).toBe('none');
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringMatching(/role "reviewer" is NOT enforced on CLI type copilot/));
+  });
+
+  it('records nothing when the role is fully enforced (hooks installed)', async () => {
+    const { h, sm, plan } = await setup();
+    h.hooksInstalled.add('copilot');
+    const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'copilot' });
+    expect(h.sessions.get(worker.sessionId)).not.toHaveProperty('roleEnforcement');
+  });
+
+  it('does the same for session_create with a role (a tool with no CLI at all gets none), and leaves ad hoc sessions alone', async () => {
     const { h, factory } = await setup();
     const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
-    h.hooksInstalled.delete('plain');
-    await expect(callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id }, {})).rejects.toThrow(/hooks of this CLI type are not installed/);
-    await expect(callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir }, {})).resolves.toBeDefined();
+    const created = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id }, {}) as { id: string };
+    expect(h.sessions.get(created.id)).toMatchObject({ factoryRoleId: 'factory-manager', roleEnforcement: 'none' });
+    const plain = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir }, {}) as { id: string };
+    expect(h.sessions.get(plain.id)).not.toHaveProperty('roleEnforcement');
   });
 
-  it('fails closed when the hook check is not wired at all', async () => {
+  it('keeps the refusals that are not about CLI capability: chain of command and unknown roles', async () => {
     const { h, fm } = await setup();
-    h.service.setHooksInstalled(undefined as never);
-    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Other', cliTypeId: 'claude-code' })).rejects.toThrow(/not installed/);
+    h.hooksInstalled.clear();
+    await expect(h.service.factorySpawn(fm.id, { roleId: 'worker', planId: 'P-1', cliTypeId: 'claude-code' })).rejects.toThrow(/starts only sequence managers/);
+    await expect(h.service.factorySpawn(fm.id, { roleId: 'janitor', cliTypeId: 'claude-code' })).rejects.toThrow(/Unknown role/);
   });
 });
 

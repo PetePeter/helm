@@ -62,6 +62,7 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     // or a second "Helm" would be spawned next launch.
     ...(s.role === 'operator' ? { role: s.role } : {}),
     ...(isString(s.factoryRoleId) ? { factoryRoleId: s.factoryRoleId } : {}),
+    ...(s.roleEnforcement === 'partial' || s.roleEnforcement === 'none' ? { roleEnforcement: s.roleEnforcement } : {}),
     ...(isString(s.factoryId) ? { factoryId: s.factoryId } : {}),
     ...(s.surfaced === true ? { surfaced: true } : {}),
     ...(isString(s.factoryBranch) ? { factoryBranch: s.factoryBranch } : {}),
@@ -177,6 +178,9 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
         }
         if (session.factoryId !== undefined && !isString(session.factoryId)) {
           delete session.factoryId;
+        }
+        if (session.roleEnforcement !== undefined && session.roleEnforcement !== 'partial' && session.roleEnforcement !== 'none') {
+          delete session.roleEnforcement;
         }
         // G10 removed SessionInfo.loopDriving (the per-session loop-driving
         // opt-in). A stale key in pre-G10 sessions.yaml is not an error — the

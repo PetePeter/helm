@@ -280,6 +280,8 @@ export class HelmSessionService {
       roleId?: string;
       /** Factory instance the session works in (set by factory_spawn / session_create). */
       factoryId?: string;
+      /** The role is not fully enforced on this CLI: recorded so the UI can warn (docs/software-factory.md). */
+      roleEnforcement?: 'partial' | 'none';
       prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
     } = {},
   ): { id: string; runtimeGroupId?: string; runtimeGroupName?: string } {
@@ -322,6 +324,7 @@ export class HelmSessionService {
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
       ...(opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? { factoryRoleId: opts.roleId } : {}),
       ...(opts.factoryId ? { factoryId: opts.factoryId } : {}),
+      ...(opts.roleEnforcement ? { roleEnforcement: opts.roleEnforcement } : {}),
       ...(initialPrompt ? { contextText: initialPrompt } : {}),
       ...(opts.prepareSession ? { prepareSession: opts.prepareSession } : {}),
     });

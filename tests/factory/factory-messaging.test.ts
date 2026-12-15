@@ -63,3 +63,26 @@ describe('canDeliver', () => {
     expect(canDeliver(attached, worker, names)).toMatchObject({ allowed: false, reason: expect.stringContaining('only the factory manager or a sequence manager') });
   });
 });
+
+describe('canDeliver: a profile is a wall of its own', () => {
+  const inProfile = (profile: string, base: MessagingParty): MessagingParty => ({ ...base, userProfileId: profile });
+  const cases: Array<[string, MessagingParty | null, MessagingParty, string | undefined, boolean]> = [
+    ['two plain sessions of different profiles', inProfile('1', plain), inProfile('2', party('other')), undefined, false],
+    ['an ad hoc session into another profile\'s factory manager', inProfile('1', outsider), inProfile('2', fm), undefined, false],
+    ['a factory member into another profile, even to its own role', inProfile('1', worker), inProfile('2', sm), undefined, false],
+    ['an attached ad hoc session into another profile\'s manager', inProfile('1', attached), inProfile('2', fm), undefined, false],
+    ['the voice operator, which speaks for the user, into another profile', inProfile('1', operator), inProfile('2', plain), undefined, false],
+    ['the user of profile 1 into profile 2', null, inProfile('2', plain), '1', false],
+    ['the user of profile 1 into profile 1', null, inProfile('1', worker), '1', true],
+    ['two sessions of the same profile keep the factory rules', inProfile('1', worker), inProfile('1', sm), undefined, true],
+    ['and the factory seal still holds inside a profile', inProfile('1', outsider), inProfile('1', fm), undefined, false],
+    ['a row with no profile is not accused of being in another', outsider, plain, undefined, true],
+  ];
+  it.each(cases)('%s', (_label, sender, target, userProfileId, allowed) => {
+    expect(canDeliver(sender, target, names, userProfileId).allowed).toBe(allowed);
+  });
+
+  it('says it is the profile, not the factory, that refuses', () => {
+    expect(canDeliver(inProfile('1', plain), inProfile('2', fm), names)).toMatchObject({ allowed: false, reason: expect.stringContaining('another user profile') });
+  });
+});

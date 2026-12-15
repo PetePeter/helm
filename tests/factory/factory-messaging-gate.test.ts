@@ -120,3 +120,30 @@ describe('who counts as the user', () => {
     expect(() => h.service.assertMayDeliver('outsider', 'worker')).toThrow(/attach a session/);
   });
 });
+
+describe('the profile wall, through the real service', () => {
+  it('refuses a send to a session of another profile, whoever sends: an ad hoc session, a member, a phone or the user', () => {
+    const { h, add } = setup();
+    add('foreign', { userProfileId: '2' });
+    add('foreign-fm', { userProfileId: '2', factoryId: [...h.sessions.values()].find(s => s.id === 'fm')!.factoryId, factoryRoleId: 'factory-manager' });
+    for (const sender of ['outsider', 'worker', 'attached', 'operator-1', undefined, 'mobile:phone-1']) {
+      expect(() => h.service.assertMayDeliver(sender, 'foreign'), String(sender)).toThrow(/another user profile/);
+      expect(() => h.service.assertMayDeliver(sender, 'foreign-fm'), String(sender)).toThrow(/another user profile/);
+    }
+  });
+
+  it('still lets the user and sessions of this profile through, rows without a profile included', () => {
+    const { h, add } = setup();
+    add('same', { userProfileId: '1' });
+    expect(() => h.service.assertMayDeliver(undefined, 'same')).not.toThrow();
+    expect(() => h.service.assertMayDeliver('outsider', 'same')).not.toThrow();
+    expect(() => h.service.assertMayDeliver(undefined, 'worker')).not.toThrow();
+  });
+
+  it('applies to the other inter-session sends too: scheduled and MQTT deliveries a session creates', async () => {
+    const { h, add, call } = setup();
+    add('foreign', { userProfileId: '2' });
+    (h.service as any).schedulerService = { createTask: () => ({ id: 't1' }), updateTask: () => ({ ok: true }), getTask: () => null };
+    await expect(call('scheduler_create', { title: 't', initialPrompt: 'go', dirPath: '.', scheduledTime: '2030-01-01T00:00:00Z', mode: 'direct', targetSessionId: 'foreign' }, 'outsider')).rejects.toThrow(/another user profile/);
+  });
+});

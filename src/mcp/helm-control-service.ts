@@ -35,6 +35,7 @@ import { isFleetSessionId } from './peer/fleet-session-id.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
+import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
 import type { Factory, FactoryStatus, RoleDefinition } from '../types/factory.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
@@ -508,6 +509,15 @@ export class HelmControlService extends EventEmitter {
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
+      providerFor: cliTypeId => {
+        const entry = configLoader.getCliTypeEntry(cliTypeId);
+        // A Helm-hosted tool has no CLI to hook, whatever it is named.
+        return entry && !entry.api && !entry.comfyUi ? inferCliProvider(entry) : null;
+      },
+      listCliTypes: () => configLoader.getCliTypes().flatMap(ref => {
+        const id = configLoader.resolveCliType(ref)?.id;
+        return id ? [{ id, name: configLoader.getCliTypeLabel(id) }] : [];
+      }),
     });
     this.sessionService.setCloseGate(session => this.factoryService.closeBlock(session));
     (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.closeBlock(session));
@@ -597,12 +607,39 @@ export class HelmControlService extends EventEmitter {
     this.hooksInstalled = check;
   }
 
-  /** For session_create with a factory role: the same hooks rule as factory_spawn. */
-  async assertRoleHooks(cliType: string, roleId: string | undefined): Promise<void> {
-    if (!roleId || roleId === ADHOC_ROLE_ID) return;
+  /**
+   * For session_create with a factory role: how much of the role this CLI type can enforce, as the
+   * level to record on the session (undefined = fully enforced). Never refuses: the UI warns instead.
+   */
+  async roleEnforcementFor(cliType: string, roleId: string | undefined): Promise<'partial' | 'none' | undefined> {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return undefined;
     const cliTypeId = this.configLoader.resolveCliType(cliType)?.id;
-    if (!cliTypeId) return; // the spawn reports the unknown CLI type itself
-    await this.factoryService.requireHooks(cliTypeId, this.requireRoles().resolve(roleId));
+    if (!cliTypeId) return undefined; // the spawn reports the unknown CLI type itself
+    return this.factoryService.enforcementToRecord(cliTypeId, this.requireRoles().resolve(roleId), 'session_create');
+  }
+
+  /** The replacement process may sit on a CLI that enforces the role differently: re-derive its level without holding the call up. */
+  private refreshedEnforcement<T extends { newSessionId?: string }>(result: T): T {
+    if (result.newSessionId) {
+      void this.refreshRoleEnforcement(result.newSessionId).catch(error => logger.warn(`[Factory] Could not refresh role enforcement: ${error}`));
+    }
+    return result;
+  }
+
+  /** Per CLI type and restricted role: the enforcement level and a one-line reason (factory:enforcement). */
+  roleEnforcementTable() {
+    return this.factoryService.enforcementTable();
+  }
+
+  /** Re-derive and record a session's role enforcement (after a clone or CLI switch moved it to another CLI). */
+  async refreshRoleEnforcement(sessionId: string): Promise<void> {
+    const session = this.sessionManager.getSession(sessionId);
+    if (!session?.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return;
+    const role = this.roleManager?.get(session.factoryRoleId);
+    const cliTypeId = this.configLoader.resolveCliType(session.cliType)?.id;
+    if (!role || !cliTypeId) return;
+    const recorded = await this.factoryService.enforcementToRecord(cliTypeId, role, `session ${session.name}`);
+    this.sessionManager.updateSession(sessionId, { roleEnforcement: recorded });
   }
 
   /** Wire the FactoryManager behind the factory_* MCP tools. */
@@ -1734,7 +1771,7 @@ export class HelmControlService extends EventEmitter {
     cliType: string,
     dirPath: string,
     name: string | undefined,
-    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string; factoryId?: string } = {},
+    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string; factoryId?: string; roleEnforcement?: 'partial' | 'none' } = {},
   ) {
     this.requireCallerMaySpawn(opts.creatorSessionId, opts);
     if (opts.factoryId) {
@@ -1775,6 +1812,11 @@ export class HelmControlService extends EventEmitter {
     return this.sessionManager.getSession(callerSessionId) ?? { id: callerSessionId, name: callerSessionId };
   }
 
+  /** The profile this service serves (its session table's), or undefined when none is configured. */
+  private profileId(): string | undefined {
+    return (this.sessionManager as Partial<SessionManager>).getUserProfileId?.();
+  }
+
   private factoryNameOf = (id: string): string => this.factoryManager?.get(id)?.name ?? id;
 
   /**
@@ -1784,14 +1826,18 @@ export class HelmControlService extends EventEmitter {
    * factory. Null when nothing local matches: the delivery then reports its own "not found".
    */
   resolveDeliveryTarget(senderSessionId: string | undefined, targetRef: string): SessionInfo | null {
-    const sender = this.partyFor(senderSessionId);
+    const party = this.partyFor(senderSessionId);
+    const profile = this.profileId();
+    // A session row that names no profile belongs to this service's.
+    const sender = party && !party.userProfileId && profile ? { ...party, userProfileId: profile } : party;
     if (isFleetSessionId(targetRef)) {
       this.assertVerdict(canDeliver(sender, { id: targetRef, name: targetRef }, this.factoryNameOf));
       return null;
     }
     const target = this.sessionManager.getSession(targetRef) ?? this.uniqueSessionByName(targetRef);
     if (!target) return null;
-    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf));
+    // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
+    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId()));
     return target;
   }
 
@@ -2344,7 +2390,7 @@ export class HelmControlService extends EventEmitter {
 
   cloneSession(sessionRef: string, opts: { cliType?: string; handover?: string; creatorSessionId?: string } = {}) {
     this.requireUserForFactoryCopy(opts.creatorSessionId, sessionRef, 'session_clone');
-    return this.sessionService.cloneSession(sessionRef, opts);
+    return this.refreshedEnforcement(this.sessionService.cloneSession(sessionRef, opts));
   }
 
   switchSessionCli(
@@ -2353,7 +2399,7 @@ export class HelmControlService extends EventEmitter {
     opts: { handover?: string; closeSource?: boolean; creatorSessionId?: string } = {},
   ) {
     this.requireUserForFactoryCopy(opts.creatorSessionId, sessionRef, 'session_switch_cli');
-    return this.sessionService.switchCli(sessionRef, cliType, opts);
+    return this.refreshedEnforcement(this.sessionService.switchCli(sessionRef, cliType, opts));
   }
 
   async exportSession(sessionRef: string, options: { path: string }) {

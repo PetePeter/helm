@@ -12,7 +12,7 @@
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 
-export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role'>>;
+export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role' | 'userProfileId'>>;
 export type DeliveryVerdict = { allowed: true } | { allowed: false; reason: string };
 
 const ALLOWED: DeliveryVerdict = { allowed: true };
@@ -23,11 +23,21 @@ const isAttachedAdhoc = (party: MessagingParty): boolean =>
 const isManager = (party: MessagingParty): boolean =>
   party.factoryRoleId === FACTORY_MANAGER_ROLE_ID || party.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID;
 
+/**
+ * `userProfileId` is the profile of the USER when `sender` is null (desktop, phone, chat): "the user is
+ * always allowed" means a user in the same profile. A profile is a wall of its own, outside the factory
+ * seal: a session never reaches another profile's session, an ad hoc one or the voice operator included.
+ */
 export function canDeliver(
   sender: MessagingParty | null,
   target: MessagingParty,
   factoryName: (factoryId: string) => string,
+  userProfileId?: string,
 ): DeliveryVerdict {
+  const senderProfile = sender ? sender.userProfileId : userProfileId;
+  if (senderProfile && target.userProfileId && senderProfile !== target.userProfileId) {
+    return deny(`"${target.name}" belongs to another user profile: sessions never reach across profiles.`);
+  }
   if (!sender || sender.id === target.id || sender.role === 'operator') return ALLOWED;
   if (!sender.factoryId && !target.factoryId) return ALLOWED;
 

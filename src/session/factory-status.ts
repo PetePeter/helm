@@ -32,6 +32,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     sessionId: session.id,
     name: session.name,
     roleId: session.factoryRoleId ?? ADHOC_ROLE_ID,
+    ...(session.roleEnforcement ? { roleEnforcement: session.roleEnforcement } : {}),
     ...(session.currentPlanId ? { planId: session.currentPlanId } : {}),
     ...branchOf(session, factory, projectDir),
     children: members.filter(child => child.createdBySessionId === session.id).map(memberNode),

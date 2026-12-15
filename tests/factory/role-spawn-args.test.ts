@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
-import { claudeAbsolutePattern, claudeRoleSettings, findSandboxBypass, roleSpawnArgs, splitArgs } from '../../src/session/role-spawn-args.js';
+import { claudeAbsolutePattern, claudeRoleSettings, findSandboxBypass, roleSpawnArgs, spawnConfinement, splitArgs } from '../../src/session/role-spawn-args.js';
 
 const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
 const SETTINGS = '/cfg/role-settings/s.json';
@@ -40,9 +40,17 @@ describe('roleSpawnArgs', () => {
     expect(roleSpawnArgs(role('worker'), 'copilot')).toBe('');
   });
 
-  it('refuses a restricted role on a tool Helm cannot confine (no provider, no hooks)', () => {
-    expect(() => roleSpawnArgs(role('worker'), null)).toThrow(/cannot confine/);
-    expect(() => roleSpawnArgs(role('factory-manager'), null)).toThrow(/cannot confine/);
+  it('adds no arguments for a tool Helm cannot confine (no provider): the role starts, flagged by its enforcement level', () => {
+    expect(roleSpawnArgs(role('worker'), null)).toBe('');
+    expect(roleSpawnArgs(role('factory-manager'), null)).toBe('');
+  });
+
+  it('knows which providers have spawn arguments that confine writes, by capability', () => {
+    expect(spawnConfinement(role('worker'), 'claude')).toBe(true);
+    expect(spawnConfinement(role('reviewer'), 'codex')).toBe(true);
+    expect(spawnConfinement(role('worker'), 'copilot')).toBe(false);
+    expect(spawnConfinement(role('worker'), null)).toBe(false);
+    expect(spawnConfinement(role('adhoc'), 'codex')).toBe(false);
   });
 });
 

@@ -128,11 +128,11 @@ describe('role limits at spawn', () => {
     expect(spawnedCommand(h)).toBe('codex');
   });
 
-  it('does not start a restricted role on a tool Helm cannot confine', () => {
+  it('starts a restricted role on a tool Helm cannot confine, with no role arguments added', () => {
     const h = makeFactoryHarness();
-    expect(() => h.service.spawnCli('plain', process.cwd(), 'X', { roleId: 'reviewer' })).toThrow(/cannot confine/);
-    expect(h.ptyManager.spawn).not.toHaveBeenCalled();
-    expect(h.sessions.size).toBe(0);
+    const created = h.service.spawnCli('plain', process.cwd(), 'X', { roleId: 'reviewer' });
+    expect(spawnedCommand(h)).toBe('plain.exe');
+    expect(h.sessions.get(created.id)?.factoryRoleId).toBe('reviewer');
   });
 
   it('keeps the limits when the session is resumed from its row', () => {

@@ -64,6 +64,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),
     getRoleSettingsDir: () => paths.roleSettingsDir,
+    getUserProfileId: () => '1',
   });
   const ptyManager = {
     has: () => true,
@@ -77,6 +78,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   const cliEntries: Record<string, Record<string, unknown>> = {
     'claude-code': { name: 'Claude Code', spawnCommand: 'claude', provider: 'claude' },
     'codex': { name: 'Codex', spawnCommand: 'codex', resumeCommand: 'codex resume {cliThreadId}', provider: 'codex' },
+    'copilot': { name: 'Copilot', spawnCommand: 'copilot', provider: 'copilot' },
     'plain': { name: 'Plain tool', spawnCommand: 'plain.exe' },
   };
   const entryFor = (ref: string) => cliEntries[ref] ?? cliEntries['claude-code'];

@@ -76,10 +76,25 @@ export interface FactoryNode {
   members: MemberNode[];
 }
 
+/**
+ * How much of a restricted role a CLI type can enforce: `full` (hooks installed, so the write/git gate runs),
+ * `partial` (some of it, e.g. spawn arguments but no hooks) or `none` (advice only). Reported, never a gate.
+ */
+export type EnforcementLevel = 'full' | 'partial' | 'none';
+export interface RoleEnforcement {
+  level: EnforcementLevel;
+  /** One line the UI can show beside the warning. */
+  reason: string;
+}
+/** What factory:enforcement (IPC) returns: per CLI type id, per role id. */
+export type RoleEnforcementTable = Record<string, { name: string; roles: Record<string, RoleEnforcement> }>;
+
 export interface MemberNode {
   sessionId: string;
   name: string;
   roleId: string;
+  /** Present only when the session's role is not fully enforced on its CLI: the UI shows a warning. */
+  roleEnforcement?: 'partial' | 'none';
   planId?: string;
   branch?: string;
   children: MemberNode[];

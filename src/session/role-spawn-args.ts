@@ -22,16 +22,22 @@ export interface RoleSpawnOptions {
 }
 
 /**
- * Extra command-line arguments for a session of `provider` working as `role`.
- * Throws for a restricted role on a tool Helm has neither flags nor hooks for
- * (a plain shell, an API tool): a limit that cannot be applied must not be
- * silently dropped, so the session does not start.
+ * Whether Helm can confine file writes for `provider` with spawn arguments alone (no hook): codex has
+ * a sandbox, claude has a permissions file. The capability table the enforcement level is derived
+ * from; copilot and a tool Helm cannot classify have none, and lean on hooks or on nothing.
+ */
+export function spawnConfinement(role: Pick<RoleDefinition, 'write'>, provider: HookProvider | null): boolean {
+  if (role.write === 'any') return false;
+  return provider === 'codex' || provider === 'claude';
+}
+
+/**
+ * Extra command-line arguments for a session of `provider` working as `role`. A provider Helm has
+ * no arguments for (copilot, a plain shell, an API tool) gets none: the role still starts, and the
+ * enforcement level (role-enforcement.ts) tells the UI how little of it holds.
  */
 export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | null, options: RoleSpawnOptions = {}): string {
   if (role.write === 'any') return '';
-  if (provider === null) {
-    throw new Error(`Role "${role.id}" is limited to ${role.write === 'none' ? 'read-only work' : 'its own worktree'}, but Helm cannot confine this CLI type. Use a Claude, Codex or Copilot tool for it.`);
-  }
   switch (provider) {
     case 'codex':
       // A worktree's git metadata lives outside it, so a worker's commit needs those dirs writable too.

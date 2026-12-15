@@ -63,11 +63,11 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
   worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
   `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for write:none. A restricted role on a
-  tool Helm can neither flag nor hook (a plain shell, an API tool) does not start, and neither
-  does one whose CLI type's own command line carries a sandbox-bypass flag (`--yolo`,
+  tool Helm can neither flag nor hook (a plain shell, an API tool) gets no arguments and an
+  enforcement level of `none`; a role whose CLI type's own command line carries a sandbox-bypass flag (`--yolo`,
   `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-skip-permissions`,
   `--permission-mode bypassPermissions`, `--sandbox danger-full-access`, and `--full-auto` for a
-  read-only role): the role would confine nothing. Extra arguments are split quote-aware, so a
+  read-only role) is refused to start: the role would confine nothing. Extra arguments are split quote-aware, so a
   path with a space stays one argument.
 - **Hook policy** (`hooks/factory-role-policy.ts`): PreToolUse denies write tools
   whose target is outside the worker's worktree (by REAL path, so a link inside the worktree
@@ -84,6 +84,8 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   fails closed, unless that session was already seen as ad hoc.
 - **MCP gates**: who may spawn, merge or close, who may message whom, and how sessions are
   created (below).
+- **Reported, not gated**: where none of the above can hold on a CLI, the role still starts and
+  carries an enforcement level the UI warns on ("Chain of command, hooks and sandboxes").
 
 ```mermaid
 flowchart LR
@@ -327,9 +329,27 @@ a CLI whose hooks are installed.
 
 - The org is **FM -> SM -> worker/reviewer**. The factory manager may start only sequence
   managers; only a sequence manager starts workers and reviewers (and not another SM).
-- **Hooks are required.** `factory_spawn` (and `session_create` with a role) refuses a factory
-  role on a CLI type whose hooks are not installed, because the path and git rules run as
-  hooks. If the check is not wired at all, it refuses too.
+- **Enforcement is a level, not a gate.** What a CLI type can enforce of a restricted role
+  (worker, reviewer, factory manager, sequence manager) is derived from its capabilities, never
+  from its name (`role-enforcement.ts`): do its hooks exist (a provider resolves for the type),
+  are they installed in its config home, and does Helm have spawn arguments that confine writes
+  (`spawnConfinement`: a sandbox for codex, a permissions file for claude)?
+
+  | level | when | meaning |
+  |---|---|---|
+  | `full` | hooks installed | the write, path and git rules run on every tool call |
+  | `partial` | no hooks, but spawn arguments | file writes are confined; raw git and the worktree path rule are not enforced |
+  | `none` | neither | the role is advice only |
+
+  A role on a `partial` or `none` CLI **still starts**: `factory_spawn` and `session_create`
+  record `roleEnforcement: 'partial' | 'none'` on the session (persisted; absent = fully enforced
+  or ad hoc) and log a warning. It is recomputed when a clone or CLI switch moves the session to
+  another CLI. The refusals that are not about CLI capability stay: the chain of command, the
+  messaging seal, an unknown role, and a CLI type whose own command line carries a sandbox-bypass
+  flag. The UI reads the level from `factory:enforcement` (IPC, `factoryEnforcement()` in preload):
+  `{ [cliTypeId]: { name, roles: { [roleId]: { level: 'full' | 'partial' | 'none', reason } } } }`,
+  one line of reason per cell, and from `MemberNode.roleEnforcement` in `factory:status` /
+  `factory_status` for the member row and the factory pane.
 - **Codex workers** run `--sandbox workspace-write`, but a worktree's `.git` is a file pointing
   at `<main>/.git/worktrees/<name>`, outside the sandbox. Checked with the real CLI: a commit
   from a worktree under `codex sandbox` fails with `index.lock: Permission denied`. So the
@@ -340,6 +360,26 @@ a CLI whose hooks are installed.
   same run: on this Windows machine `codex exec --sandbox workspace-write` did not stop a write
   outside the workspace at all, so that the `--add-dir` set is *sufficient* under an enforcing
   sandbox is verified for `codex sandbox` denial only, not the allow case.
+
+## Profiles
+
+Factory mode follows Helm's user profiles; each profile is a wall of its own.
+
+- **Already per profile (verified, with tests):** `factories.yaml`, `roles.yaml` and the session
+  table live in the profile's config dir and its own `ProfileRuntime` (`FactoryManager`,
+  `RoleManager`); a factory cannot be created on another profile's project. Every MCP tool call is
+  served by the caller's profile (`ProfileMcpRouter`: a session goes to its owner, a phone to the
+  profile its device is bound to), so `factory_list/get/update/delete/attach/spawn/merge/cleanup`
+  and `role_*` only ever see that profile. The factory IPC handlers use the active-profile view, so
+  they and their `factory:changed` subscriptions follow the desktop's active profile. `factory_ask`
+  posts into the asker's chat by session id, and `MobileChatBridge` fans a message only to the
+  phones bound to that session's profile. There is no phone push of factory state: phones read
+  `factory_status` over MCP.
+- **Changed:** the messaging seal includes the profile (`canDeliver`): a send to a session that
+  names another profile is refused for everyone, an ad hoc session and the voice operator included,
+  and "the user is always allowed" means a user in the same profile. The desktop re-pushes
+  `factory:changed` when the active profile switches (`ActiveProfileRuntimeView.onSelect`), so an
+  open pane shows the new profile's tree.
 
 ## Creating sessions
 

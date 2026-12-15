@@ -553,6 +553,7 @@ export function registerIPCHandlers(
     sessionManager,
     getService: () => activeHelmControlService,
     windowManager,
+    onActiveProfileChanged: listener => { activeRuntimeView.onSelect(listener); },
   });
   // Time tracking: the session's Helm project, else its directory, gets the credit.
   const whereIsDir = (dir: string, projectId?: string) => {
