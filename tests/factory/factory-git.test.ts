@@ -35,7 +35,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 describe('worktrees', () => {
   it('cuts a branch from the target into a worktree beside the repository', async () => {
     const path = worktreePathFor(repo, 'P-0001-thing');
-    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path });
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
     expect(existsSync(join(path, 'a.txt'))).toBe(true);
     expect(await currentBranch(path)).toBe('P-0001-thing');
     expect(await worktreeRegistered(repo, path)).toBe(true);
@@ -44,20 +44,20 @@ describe('worktrees', () => {
 
   it('refuses a name another factory already owns, whether branch or path', async () => {
     const path = worktreePathFor(repo, 'P-0001-thing');
-    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path });
-    await expect(createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path: worktreePathFor(repo, 'other') })).rejects.toThrow(/Branch .* already exists/);
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
+    await expect(createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path: worktreePathFor(repo, 'other') })).rejects.toThrow(/Branch .* already exists/);
     sh(repo, 'branch', 'free-branch');
-    await expect(createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0002-new', path })).rejects.toThrow(/Worktree .* already exists/);
+    await expect(createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0002-new', path })).rejects.toThrow(/Worktree .* already exists/);
     expect(await branchExists(repo, 'P-0002-new')).toBe(false);
   });
 
   it('refuses a target branch that does not exist', async () => {
-    await expect(createWorktree({ repoDir: repo, targetBranch: 'nope', branch: 'P-1-x', path: worktreePathFor(repo, 'P-1-x') })).rejects.toThrow(/Target branch "nope"/);
+    await expect(createWorktree({ repoDir: repo, baseBranch: 'nope', branch: 'P-1-x', path: worktreePathFor(repo, 'P-1-x') })).rejects.toThrow(/Base branch "nope"/);
   });
 
   it('sees tracked edits and untracked files as uncommitted, and clean after a commit', async () => {
     const path = worktreePathFor(repo, 'P-0001-thing');
-    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', path });
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
     expect(await hasUncommittedChanges(path)).toBe(false);
     writeFileSync(join(path, 'new.txt'), 'x');
     expect(await hasUncommittedChanges(path)).toBe(true);
@@ -69,7 +69,7 @@ describe('worktrees', () => {
 describe('mergeBranch', () => {
   async function worker(name: string) {
     const path = worktreePathFor(repo, name);
-    await createWorktree({ repoDir: repo, targetBranch: 'main', branch: name, path });
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: name, path });
     return path;
   }
 

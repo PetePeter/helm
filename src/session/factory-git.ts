@@ -78,17 +78,17 @@ export async function worktreeRegistered(repoDir: string, path: string): Promise
 }
 
 /**
- * Cut `branch` from `targetBranch` into a new worktree at `path`. Refuses to
+ * Cut `branch` from `baseBranch` (the parent's branch) into a new worktree at `path`. Refuses to
  * reuse anything: an existing branch, path or registered worktree means another
  * factory (or an earlier run) owns that name.
  */
-export async function createWorktree(options: { repoDir: string; targetBranch: string; branch: string; path: string }): Promise<void> {
-  const { repoDir, targetBranch, branch, path } = options;
-  if (!(await branchExists(repoDir, targetBranch))) throw new Error(`Target branch "${targetBranch}" does not exist in ${repoDir}`);
+export async function createWorktree(options: { repoDir: string; baseBranch: string; branch: string; path: string }): Promise<void> {
+  const { repoDir, baseBranch, branch, path } = options;
+  if (!(await branchExists(repoDir, baseBranch))) throw new Error(`Base branch "${baseBranch}" does not exist in ${repoDir}`);
   if (await branchExists(repoDir, branch)) throw new Error(`Branch "${branch}" already exists: another factory or an earlier worker owns it`);
   if (existsSync(path) || await worktreeRegistered(repoDir, path)) throw new Error(`Worktree "${path}" already exists: another factory or an earlier worker owns it`);
   mkdirSync(dirname(path), { recursive: true });
-  await git(repoDir, ['worktree', 'add', '-b', branch, path, targetBranch]);
+  await git(repoDir, ['worktree', 'add', '-b', branch, path, baseBranch]);
 }
 
 export async function removeWorktree(repoDir: string, path: string): Promise<void> {

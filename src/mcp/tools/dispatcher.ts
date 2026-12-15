@@ -1163,7 +1163,8 @@ export async function callMcpTool(
       case 'factory_spawn':
         return service.factorySpawn(requireCallerSession(authContext, 'factory_spawn'), {
           ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
-          planId: asString(args.planId, 'planId is required'),
+          ...(args.planId !== undefined ? { planId: asString(args.planId, 'planId must be a string') } : {}),
+          ...(args.sequence !== undefined ? { sequence: asString(args.sequence, 'sequence must be a string') } : {}),
           roleId: asString(args.roleId, 'roleId is required'),
           cliTypeId: asString(args.cliTypeId, 'cliTypeId is required'),
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),

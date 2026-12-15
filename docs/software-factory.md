@@ -98,29 +98,52 @@ recycle-bin entries carry `factoryRoleId` / `factoryId`.
 The parent link is the existing `createdBySessionId` / `reportsTo`; no second
 hierarchy is stored.
 
+## One branch model at every level
+
+Every factory session except the factory manager works on its **own branch in a
+Helm-managed worktree, cut from its parent's branch**. The factory manager's
+branch is the factory's `targetBranch`, in the main checkout. Finished work moves
+up one level at a time, so the same logic holds however deep the tree is.
+
+```mermaid
+graph TD
+    T["targetBranch (main checkout)<br/>factory manager"] --> S["S-checkout-flow<br/>sequence manager"]
+    S --> W1["P-0004-add-cart<br/>worker"]
+    S --> W2["P-0005-pay-button<br/>worker"]
+    S -.->|reads project dir, no branch| R[reviewer]
+    W1 -->|factory_merge by the SM| S
+    S -->|factory_merge by the FM, then push| T
+```
+
+A sequence manager is `write: none` yet still has a worktree: it exists so Helm can
+merge its workers into it. A reviewer neither writes nor spawns, so it has nothing to
+merge and reads from the project directory (it can `git diff` any branch).
+
 ## Spawning, worktrees and caps
 
-`factory_spawn {factoryId?, planId, roleId, cliTypeId}` makes the caller the new
-session's superior (`createdBySessionId`, plus `reportsTo` so the child reports to
-it). It is refused when the caller's role has `canSpawn: false`. A worker inherits
-the caller's factory; naming a different one is refused.
+`factory_spawn {factoryId?, roleId, cliTypeId, planId? | sequence?}` makes the caller
+the new session's superior (`createdBySessionId`, plus `reportsTo` so the child
+reports to it). It is refused when the caller's role has `canSpawn: false`, and a
+child joins the caller's factory (naming a different one is refused). The factory
+manager itself is the root: it is made with `session_create` (`roleId` + `factoryId`).
 
 ```mermaid
 sequenceDiagram
-    participant M as Manager
+    participant P as Parent session
     participant H as Helm
     participant G as git
-    M->>H: factory_spawn(plan P-0004, worker, claude)
+    P->>H: factory_spawn(worker, plan P-0004)
     H->>H: caps: maxWorkers, weekly quota under 85%
-    H->>G: worktree add -b P-0004-slug (from targetBranch)
+    H->>G: worktree add -b P-0004-slug (from the parent's branch)
     H->>H: worktree becomes a project directory
     H->>H: spawn in the worktree, claim the plan
-    H-->>M: sessionId, worktree path, branch
+    H-->>P: sessionId, worktree path, branch
 ```
 
-- **Name = plan number + slug** (`P-0004-add-the-feature`) for branch and worktree
-  alike. Two factories on one project cannot clash: if the branch, the path or a
-  registered worktree already exists, the spawn is refused and nothing is touched.
+- **Names**: `P-<plan number>-<slug>` for work on a plan, `S-<slug>` for a sequence
+  (just a branch slug for now; sequence binding comes later). Two factories on one
+  project cannot clash: if the branch, the path or a registered worktree already
+  exists, the spawn is refused and nothing is touched.
 - **Where**: beside the repository (`<repo>.helm-worktrees/`), so the working tree is
   never written to. While it lives the worktree is registered as an extra directory
   of its project, which is what lets the working-directory gate, project grouping and
@@ -131,8 +154,6 @@ sequenceDiagram
   means no refusal.
 - **Rollback**: if the process cannot start or the plan cannot be claimed, the
   session, worktree, branch and project directory are removed again.
-- A reviewer or either manager spawns in the project directory, with no worktree and no
-  plan claim.
 
 ## Known limits
 

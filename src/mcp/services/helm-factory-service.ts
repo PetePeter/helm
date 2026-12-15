@@ -12,25 +12,30 @@ import type { PlanItem } from '../../types/plan.js';
 import type { Factory, RoleDefinition } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
-import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 import type { ProjectStore } from '../../session/project-store.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PlanManager } from '../../session/plan-manager.js';
 import { isFreshQuotaUsageSnapshot, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../session/quota-usage.js';
 import * as factoryGit from '../../session/factory-git.js';
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { HelmSessionService } from './helm-session-service.js';
 
 /** Refuse to start more work on an account whose weekly quota is this used. */
 export const QUOTA_SPAWN_CAP_PERCENT = 85;
 
 export interface FactorySpawnParams {
-  /** Optional when the caller is itself in a factory; the worker joins that one. */
+  /** Optional when the caller is itself in a factory; the new session joins that one. */
   factoryId?: string;
-  planId: string;
+  /** Required for a role that writes in a worktree (a worker): its plan, e.g. P-1234. */
+  planId?: string;
+  /** Required for a role that can spawn (a sequence manager): names its branch, S-<slug>. */
+  sequence?: string;
   roleId: string;
   cliTypeId: string;
   name?: string;
-  /** Extra instruction after the role brief; a default naming the plan is used when absent. */
+  /** Extra instruction after the role brief; a default naming the work is used when absent. */
   prompt?: string;
 }
 
@@ -38,7 +43,7 @@ export interface FactorySpawnResult {
   sessionId: string;
   factoryId: string;
   roleId: string;
-  planId: string;
+  planId?: string;
   worktree?: { path: string; branch: string; baseBranch: string };
 }
 
@@ -54,6 +59,23 @@ export interface FactoryServiceDeps {
   now?: () => number;
 }
 
+/** Where a session's children are cut from and merged back into. */
+interface BranchHome {
+  /** Checkout the branch lives in: the main checkout for the factory's root, else a worktree. */
+  dir: string;
+  branch: string;
+  /** The factory's target branch: landing here is what gets pushed. */
+  isTarget: boolean;
+}
+
+/**
+ * Every factory session except the factory manager works on its OWN branch in a
+ * Helm-managed worktree, cut from its PARENT's branch; the factory manager's
+ * branch is the factory's target branch, in the main checkout. Finished work
+ * moves up one level at a time (factory_merge), so the same logic holds at
+ * every depth. A role that neither writes nor spawns (a reviewer) has nothing
+ * to merge and gets no branch.
+ */
 export class HelmFactoryService {
   constructor(private readonly deps: FactoryServiceDeps) {}
 
@@ -66,39 +88,41 @@ export class HelmFactoryService {
     const factory = this.factoryFor(caller, params.factoryId);
     const role = this.roles().resolve(params.roleId);
     if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
+    if (role.id === FACTORY_MANAGER_ROLE_ID) throw new Error('A factory manager is the root of its factory: create it with session_create (roleId + factoryId), not factory_spawn');
     const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
     if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
-    const plan = this.planFor(params.planId, factory);
+
+    const needsPlan = role.write === 'worktree';
+    const plan = params.planId ? this.planFor(params.planId, factory) : null;
+    if (needsPlan && !plan) throw new Error(`Role "${role.id}" works on a plan: pass planId`);
+    const branch = this.branchNameFor(role, plan, params.sequence);
 
     this.checkWorkerCap(factory, role);
     this.checkQuota(cliTypeId);
 
-    const prompt = params.prompt?.trim() || defaultPrompt(role, plan);
-    const spawnOptions = {
-      creatorSessionId: caller.id,
-      roleId: role.id,
-      factoryId: factory.id,
-      initialPrompt: prompt,
-      expectsResponse: true,
-    };
-    if (role.write !== 'worktree') {
-      const created = this.deps.sessionService.spawnCli(cliTypeId, project.canonicalPath, params.name ?? `${role.name} ${plan.humanId}`, spawnOptions);
+    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence);
+    const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true };
+    const label = params.name ?? `${role.name} ${plan?.humanId ?? params.sequence ?? ''}`.trim();
+    if (!branch) {
+      // Nothing to merge, so no branch: it reads from the project directory.
+      const created = this.deps.sessionService.spawnCli(cliTypeId, project.canonicalPath, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
-      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, planId: plan.id };
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}) };
     }
-    return this.spawnWorker({ caller, factory, role, cliTypeId, plan, projectDir: project.canonicalPath, projectId: project.id, name: params.name, spawnOptions });
+    const home = await this.branchHome(caller, factory, project.canonicalPath);
+    return this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
   }
 
-  private async spawnWorker(input: {
-    caller: SessionInfo; factory: Factory; role: RoleDefinition; cliTypeId: string; plan: PlanItem;
-    projectDir: string; projectId: string; name?: string; spawnOptions: Parameters<HelmSessionService['spawnCli']>[3];
+  private async spawnBranch(input: {
+    caller: SessionInfo; factory: Factory; role: RoleDefinition; cliTypeId: string; plan: PlanItem | null;
+    branch: string; home: BranchHome; projectDir: string; projectId: string; label: string;
+    spawnOptions: Parameters<HelmSessionService['spawnCli']>[3];
   }): Promise<FactorySpawnResult> {
-    const { factory, plan, projectDir, projectId } = input;
-    const branch = `${plan.humanId}-${slugify(plan.title)}`;
+    const { factory, plan, branch, home, projectDir, projectId } = input;
     const path = factoryGit.worktreePathFor(projectDir, branch);
-    await factoryGit.createWorktree({ repoDir: projectDir, targetBranch: factory.targetBranch, branch, path });
+    await factoryGit.createWorktree({ repoDir: projectDir, baseBranch: home.branch, branch, path });
     // A worktree is one more directory of its project while it lives, so the usual
     // working-directory gate, project grouping and plan claim all accept it.
     const store = this.deps.projectStore!;
@@ -106,19 +130,37 @@ export class HelmFactoryService {
     store.save();
     let sessionId: string | undefined;
     try {
-      const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.name ?? `${input.role.name} ${plan.humanId}`, input.spawnOptions);
+      const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.label, input.spawnOptions);
       sessionId = created.id;
       this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id });
-      this.deps.claimPlan(sessionId, plan.id);
+      if (plan && input.role.write === 'worktree') this.deps.claimPlan(sessionId, plan.id);
     } catch (error) {
-      await this.rollbackWorker(projectDir, projectId, path, branch, sessionId);
+      await this.rollbackBranch(projectDir, projectId, path, branch, sessionId);
       throw error;
     }
-    logger.info(`[Factory] ${factory.name}: worker ${sessionId} on ${branch} (${path})`);
-    return { sessionId, factoryId: factory.id, roleId: input.role.id, planId: plan.id, worktree: { path, branch, baseBranch: factory.targetBranch } };
+    logger.info(`[Factory] ${factory.name}: ${input.role.id} ${sessionId} on ${branch} from ${home.branch} (${path})`);
+    return {
+      sessionId, factoryId: factory.id, roleId: input.role.id, ...(plan ? { planId: plan.id } : {}),
+      worktree: { path, branch, baseBranch: home.branch },
+    };
   }
 
-  private async rollbackWorker(projectDir: string, projectId: string, path: string, branch: string, sessionId?: string): Promise<void> {
+  /** P-<plan>-<slug> for work on a plan, S-<slug> for a sequence, none for a role with nothing to merge. */
+  private branchNameFor(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined): string | null {
+    if (role.write === 'worktree') return `${plan!.humanId}-${slugify(plan!.title)}`;
+    if (!role.canSpawn) return null;
+    if (!sequence?.trim()) throw new Error(`Role "${role.id}" runs a sequence: pass sequence (a short name; it becomes the branch S-<slug>)`);
+    return `S-${slugify(sequence)}`;
+  }
+
+  /** The branch a session's children are cut from: its own worktree's, or the target branch for the factory's root. */
+  private async branchHome(session: SessionInfo, factory: Factory, projectDir: string): Promise<BranchHome> {
+    const own = ownWorktree(session, projectDir);
+    if (own) return { dir: own, branch: await factoryGit.currentBranch(own) ?? '', isTarget: false };
+    return { dir: projectDir, branch: factory.targetBranch, isTarget: true };
+  }
+
+  private async rollbackBranch(projectDir: string, projectId: string, path: string, branch: string, sessionId?: string): Promise<void> {
     try {
       if (sessionId && this.deps.sessionManager.hasSession(sessionId)) this.deps.sessionService.hardCloseSession(sessionId);
     } catch (error) {
@@ -153,7 +195,7 @@ export class HelmFactoryService {
     if (projectId !== factory.projectId) throw new Error(`Plan ${plan.humanId ?? ref} belongs to another project than factory "${factory.name}"`);
     if (!plan.humanId || !/^P-\d+$/.test(plan.humanId)) throw new Error(`Plan ${ref} has no P-number to name its worktree after`);
     if (plan.status === 'done') throw new Error(`Plan ${plan.humanId} is already done`);
-    return plan as PlanItem & { humanId: string };
+    return plan;
   }
 
   /** Workers running in this factory: live sessions whose role writes in a worktree. */
@@ -199,9 +241,21 @@ export function slugify(title: string): string {
   return slug || 'work';
 }
 
-function defaultPrompt(role: RoleDefinition, plan: PlanItem): string {
-  const subject = `plan ${plan.humanId} "${plan.title}"`;
-  return role.write === 'worktree'
-    ? `Your task is ${subject}. Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`
-    : `Your task concerns ${subject}. Read it with plan_get, do your part, and report to the session that spawned you.`;
+/** A session owns the worktree it runs in when that is one of Helm's, beside the project's repository. */
+function ownWorktree(session: SessionInfo, projectDir: string): string | null {
+  const dir = session.workingDir;
+  if (!dir || !existsSync(dir)) return null;
+  return factoryGit.samePath(dirname(dir), factoryGit.worktreeRoot(projectDir)) ? dir : null;
+}
+
+function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined): string {
+  if (role.write === 'worktree') {
+    return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;
+  }
+  if (role.canSpawn) {
+    return `You run the sequence "${sequence}". Break it into work, spawn workers and reviewers for it with factory_spawn, and report to the session that spawned you.`;
+  }
+  return plan
+    ? `Your task concerns plan ${plan.humanId} "${plan.title}". Read it with plan_get, do your part, and report to the session that spawned you.`
+    : 'Do your part and report to the session that spawned you.';
 }
