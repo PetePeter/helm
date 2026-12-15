@@ -29,12 +29,7 @@ import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
 import type { HelmSessionService } from './helm-session-service.js';
 
-/** Refuse to start more work on an account whose weekly quota is this used... */
-export const QUOTA_SPAWN_CAP_PERCENT = 85;
-/** ...or whose five-hour quota is this used. */
-export const QUOTA_FIVE_HOUR_CAP_PERCENT = 90;
-/** Workers allowed at once on an account whose quota reading is stale, invalid or missing: the cap cannot be checked, so it is not lifted. */
-export const QUOTA_UNKNOWN_MAX_WORKERS = 1;
+import { QUOTA_UNKNOWN_MAX_WORKERS, quotaCapVerdict } from '../../session/quota-cap.js';
 
 export interface FactorySpawnParams {
   /** Optional when the caller is itself in a factory; the new session joins that one. */
@@ -650,17 +645,14 @@ export class HelmFactoryService {
     const scope = ledger?.scopeForCliType(cliTypeId);
     if (!ledger || !scope) return; // no subscription quota to protect (an API key, a plain shell)
     const reading = ledger.get(scope);
-    if (reading?.fresh && reading.valid) {
-      const weekly = reading.weekly.usedPercent ?? 0;
-      const fiveHour = reading.fiveHour.usedPercent ?? 0;
-      if (weekly >= QUOTA_SPAWN_CAP_PERCENT) {
-        throw new Error(`The weekly quota of this CLI type's account is ${Math.round(weekly)}% used (cap ${QUOTA_SPAWN_CAP_PERCENT}%): not starting more work on it. Use an account with room or wait for the reset.`);
-      }
-      if (fiveHour >= QUOTA_FIVE_HOUR_CAP_PERCENT) {
-        throw new Error(`The five-hour quota of this CLI type's account is ${Math.round(fiveHour)}% used (cap ${QUOTA_FIVE_HOUR_CAP_PERCENT}%): not starting more work on it. Wait for the window to reset, or use another account.`);
-      }
-      return;
+    const verdict = quotaCapVerdict(reading);
+    if (verdict.state === 'paused') {
+      const used = Math.round(verdict.usedPercent);
+      throw new Error(verdict.window === 'weekly'
+        ? `The weekly quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Use an account with room or wait for the reset.`
+        : `The five-hour quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Wait for the window to reset, or use another account.`);
     }
+    if (verdict.state === 'allowed') return;
     if (role.write !== 'worktree') return;
     const running = this.deps.sessionManager.getAllSessions().filter(session =>
       session.factoryRoleId && this.roles().get(session.factoryRoleId)?.write === 'worktree' && ledger.scopeForSession(session) === scope).length;

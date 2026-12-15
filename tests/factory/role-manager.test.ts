@@ -63,6 +63,17 @@ describe('RoleManager', () => {
     expect(roles.set({ id: 'x', skills: ['known', 'known'] }).skills).toEqual(['known']);
   });
 
+  it('deletes a custom role, persists, and refuses built-ins and unknown ids', () => {
+    const { roles, saved } = manager();
+    roles.set({ id: 'tester', name: 'Tester' });
+    roles.delete('tester');
+    expect(roles.get('tester')).toBeNull();
+    expect(saved.at(-1)?.some(r => r.id === 'tester')).toBe(false);
+    for (const builtin of BUILTIN_ROLES) expect(() => roles.delete(builtin.id)).toThrow(/built in/);
+    expect(() => roles.delete('ghost')).toThrow(/Role not found: ghost/);
+    expect(saved).toHaveLength(2);
+  });
+
   it('returns copies, so a caller cannot edit a role behind the manager', () => {
     const { roles } = manager();
     roles.get('worker')!.write = 'any';

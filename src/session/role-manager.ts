@@ -122,6 +122,14 @@ export class RoleManager extends EventEmitter {
     return copy(role);
   }
 
+  /** Remove a custom role. Built-ins are restored on every load, so deleting one is refused rather than undone later. */
+  delete(id: string): void {
+    if (BUILTIN_ROLES.some(role => role.id === id)) throw new Error(`The ${id} role is built in and cannot be deleted`);
+    if (!this.roles.delete(id)) throw new Error(`Role not found: ${id}`);
+    this.deps.persist(this.list());
+    this.emit('changed', this.list());
+  }
+
   private validated(role: RoleDefinition): RoleDefinition {
     if (!ROLE_ID.test(role.id)) throw new Error('Role id must be lowercase letters, digits, - or _, starting with a letter (max 32)');
     const name = typeof role.name === 'string' ? role.name.trim() : '';

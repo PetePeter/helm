@@ -37,7 +37,8 @@ import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type 
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
-import type { Factory, FactoryStatus, RoleDefinition } from '../types/factory.js';
+import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
+import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
@@ -641,6 +642,29 @@ export class HelmControlService extends EventEmitter {
   /** Per CLI type and restricted role: the enforcement level and a one-line reason (factory:enforcement). */
   roleEnforcementTable() {
     return this.factoryService.enforcementTable();
+  }
+
+  /** Every subscription account of the profile with its reading and the factory's cap verdict (factory:accounts). */
+  quotaAccounts(): QuotaAccountView[] {
+    const ledger = this.quotaLedger();
+    if (!ledger) return [];
+    return ledger.accounts()
+      .filter(account => account.cliTypes.length > 0)
+      .map(account => ({
+        ...(account.provider ? { provider: account.provider } : {}),
+        cliTypes: account.cliTypes,
+        reading: account.reading,
+        cap: quotaCapVerdict(account.reading),
+      }));
+  }
+
+  /** How many of the profile's sessions run under each role (factory:role-usage). */
+  roleUsage(): RoleUsage {
+    const usage: RoleUsage = {};
+    for (const session of this.sessionManager.getAllSessions()) {
+      if (session.factoryRoleId) usage[session.factoryRoleId] = (usage[session.factoryRoleId] ?? 0) + 1;
+    }
+    return usage;
   }
 
   /** Re-derive and record a session's role enforcement (after a clone or CLI switch moved it to another CLI). */

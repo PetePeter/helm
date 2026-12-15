@@ -96,6 +96,21 @@ export interface RoleEnforcement {
 /** What factory:enforcement (IPC) returns: per CLI type id, per role id. */
 export type RoleEnforcementTable = Record<string, { name: string; roles: Record<string, RoleEnforcement> }>;
 
+/**
+ * One subscription account as the Tools page shows it (factory:accounts): the provider and
+ * login folder a CLI type bills to, its latest reading and the factory's cap verdict for it.
+ * CLI types with no subscription quota (an API key, a plain shell) are in no account.
+ */
+export interface QuotaAccountView {
+  provider?: 'claude' | 'codex';
+  cliTypes: string[];
+  reading: import('../session/quota-usage.js').QuotaUsageReading | null;
+  cap: import('../session/quota-cap.js').QuotaCapVerdict;
+}
+
+/** Saved sessions per role id (factory:role-usage), for the "in use" warning before a delete. */
+export type RoleUsage = Record<string, number>;
+
 export interface MemberNode {
   sessionId: string;
   name: string;
