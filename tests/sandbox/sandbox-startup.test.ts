@@ -15,7 +15,12 @@ vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { ensureSandboxWorkspaceProject, finalizeSandboxStartup, seedSandboxIfRequested } from '../../src/electron/sandbox-startup.js';
+import {
+  ensureSandboxWorkspaceProject,
+  finalizeSandboxStartup,
+  runSandboxStartupStep,
+  seedSandboxIfRequested,
+} from '../../src/electron/sandbox-startup.js';
 import { loadProjectRecords } from '../../src/session/project-persistence.js';
 import { getProfilePersistencePaths } from '../../src/session/persistence-paths.js';
 import {
@@ -163,5 +168,39 @@ describe('runtime info and public description', () => {
     ensureSandboxWorkspaceProject(context, profileDir);
     ensureSandboxWorkspaceProject(context, profileDir);
     expect(loadProjectRecords(getProfilePersistencePaths(profileDir).projectsFile)).toHaveLength(1);
+  });
+});
+
+describe('a failing startup step', () => {
+  it('is reported once and stops startup instead of escaping as an unhandled rejection', async () => {
+    const failures: Array<{ label: string; message: string }> = [];
+    const onFailure = (label: string, error: unknown) => failures.push({ label, message: String(error) });
+
+    expect(await runSandboxStartupStep('seed', () => { throw new Error('disk full'); }, onFailure)).toBe(false);
+    expect(await runSandboxStartupStep('finalize', async () => { throw new Error('no free port'); }, onFailure)).toBe(false);
+    expect(failures).toEqual([
+      { label: 'seed', message: 'Error: disk full' },
+      { label: 'finalize', message: 'Error: no free port' },
+    ]);
+  });
+
+  it('lets a healthy step through without calling the failure handler', async () => {
+    let called = false;
+    expect(await runSandboxStartupStep('seed', async () => 'fine', () => { called = true; })).toBe(true);
+    expect(called).toBe(false);
+  });
+
+  it('a real seed that throws (the source is a file where a directory should be) is caught, not thrown', async () => {
+    const context = resolveSandboxContext({
+      argv: ['electron', '.', `--sandbox=${join(root, 'box')}`, '--sandbox-seed'], env: {}, realAppDataBase: realBase,
+    })!;
+    activateSandbox(context);
+    // Make the seed's own marker write impossible: the sandbox dir path is occupied by a plain file.
+    mkdirSync(join(root), { recursive: true });
+    writeFileSync(join(root, 'box'), 'i am a file, not a directory');
+    const failures: string[] = [];
+    const ok = await runSandboxStartupStep('seed', () => seedSandboxIfRequested(context), label => failures.push(label));
+    expect(ok).toBe(false);
+    expect(failures).toEqual(['seed']);
   });
 });

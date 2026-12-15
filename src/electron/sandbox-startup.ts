@@ -20,6 +20,25 @@ import {
   type SandboxRuntimeInfo,
 } from '../utils/sandbox.js';
 
+/**
+ * Run one sandbox startup step; on failure report it to `onFailure` (which logs, tells the user and quits
+ * cleanly) and return false so the caller stops. A throw from seeding or finalising must never escape from
+ * the async `whenReady` callback as an unhandled rejection with a half-started, locked sandbox behind it.
+ */
+export async function runSandboxStartupStep<T>(
+  label: string,
+  step: () => T | Promise<T>,
+  onFailure: (label: string, error: unknown) => void,
+): Promise<boolean> {
+  try {
+    await step();
+    return true;
+  } catch (error) {
+    onFailure(label, error);
+    return false;
+  }
+}
+
 export const SANDBOX_WORKSPACE_PROJECT_NAME = 'Sandbox workspace';
 
 /** Register the scratch dir as the sandbox's only project. Idempotent. */

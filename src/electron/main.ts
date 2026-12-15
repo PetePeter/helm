@@ -8,7 +8,7 @@
 // MUST stay the first import: it activates sandbox mode (docs/sandbox-mode.md)
 // before the logger and the persistence modules compute their paths at import.
 import './sandbox-bootstrap.js';
-import { app, BrowserWindow, Menu, crashReporter, ipcMain, protocol } from 'electron';
+import { app, BrowserWindow, Menu, crashReporter, dialog, ipcMain, protocol } from 'electron';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { registerIPCHandlers } from './ipc/handlers.js';
@@ -31,7 +31,7 @@ import { installComfyUiTools } from './comfyui-tool-installer.js';
 import { migrateProfileConfig } from '../config/profile-config-migration.js';
 import { getActiveSandbox, isServiceAllowed } from '../utils/sandbox-state.js';
 import { removeSandboxRuntimeInfo, sandboxTitlePrefix } from '../utils/sandbox.js';
-import { finalizeSandboxStartup, seedSandboxIfRequested } from './sandbox-startup.js';
+import { finalizeSandboxStartup, runSandboxStartupStep, seedSandboxIfRequested } from './sandbox-startup.js';
 import { restartApp } from './restart.js';
 
 // Register the custom schemes as privileged BEFORE app is ready.
@@ -405,8 +405,16 @@ app.whenReady().then(async () => {
   // Skipped in a sandbox: it renames folders under the real %APPDATA%.
   if (!sandbox) migrateUserDataFolder(process.env.APPDATA || process.env.HOME || '.', app.isPackaged);
 
+  // A failed sandbox step must not leave a half-started instance holding the lock: say so, release it, quit.
+  const abortSandboxStartup = (label: string, error: unknown): void => {
+    logger.error(`[Main] Sandbox startup step "${label}" failed; refusing to run without isolation: ${error}`);
+    dialog.showErrorBox('Sandbox failed to start', `Step "${label}" failed:\n\n${error instanceof Error ? error.message : String(error)}`);
+    app.releaseSingleInstanceLock();
+    app.exit(2);
+  };
+
   // Copy the real settings in first, so the bundled-default seeding below only fills gaps.
-  if (sandbox) seedSandboxIfRequested(sandbox);
+  if (sandbox && !await runSandboxStartupStep('seed', () => seedSandboxIfRequested(sandbox), abortSandboxStartup)) return;
 
   // Move legacy user state before seeding or loading either config root.
   try {
@@ -431,20 +439,12 @@ app.whenReady().then(async () => {
 
   // Isolation policy last, so neither a seeded nor a bundled settings file can win:
   // own MCP port + token, opt-in services off, one scratch project.
-  if (sandbox) {
-    try {
-      await finalizeSandboxStartup(sandbox, {
-        globalConfigDir,
-        profileConfigDir,
-        userData: app.getPath('userData'),
-        appVersion: app.getVersion(),
-      });
-    } catch (error) {
-      logger.error(`[Main] Sandbox startup failed; refusing to run without isolation: ${error}`);
-      app.exit(2);
-      return;
-    }
-  }
+  if (sandbox && !await runSandboxStartupStep('finalize', () => finalizeSandboxStartup(sandbox, {
+    globalConfigDir,
+    profileConfigDir,
+    userData: app.getPath('userData'),
+    appVersion: app.getVersion(),
+  }), abortSandboxStartup)) return;
 
   // Migrate monolithic plans.yaml → individual files if still present
   try {
