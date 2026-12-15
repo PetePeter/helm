@@ -42,7 +42,7 @@
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |
 | [session-close-memories.md](session-close-memories.md) | Save memories on close — retiring state, X row, self-close / re-close / 5-min fallback, per-CLI toggle |
 | [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 7-day rolling bin, restore-with-resume |
-| [session-freeze.md](session-freeze.md) | Prompt-cache staleness (per-CLI short/long cache), row fade + banners, Mess dormancy, freeze / auto-freeze, `session_set_frozen` |
+| [session-freeze.md](session-freeze.md) | Prompt-cache staleness (one per-CLI cache timer: Default / Custom / Off), row fade + banners, Mess dormancy, freeze / auto-freeze, `session_set_frozen` |
 | [time-tracking.md](time-tracking.md) | Project time + CLI tokens — 5-minute You/AI slots, Statistics pane (Timesheet + Tokens + Estimates), per-folder token totals, JSONL + CSV |
 | [mission-statement.md](mission-statement.md) | Per-session mission TL;DR — pinned bar above the terminal, `session_mission_set`, 500-char limit, `[HELM_MISSION]` hook reminder |
 | [draft.md](draft.md) | Per-session draft — one plain-text pad the user (dock pane) and the session's LLM (`session_draft_*`) both write, stale-write refusal, 64 KB cap, deleted with the session |

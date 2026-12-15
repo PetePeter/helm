@@ -251,7 +251,7 @@ export function useSettingsController(options: {
       saveMemoriesOnClose: value?.saveMemoriesOnClose !== false,
       disabledHookInjections: value?.disabledHookInjections ?? [],
       overrunStopPercent: value?.overrunStopPercent ?? 0,
-      cacheExpireMinutes: value?.cacheExpireMinutes ?? (value?.comfyUi ? 0 : null),
+      cacheExpireMinutes: value?.cacheExpireMinutes ?? null,
       submitSuffix: value?.submitSuffix ?? '\\r',
       helmActions: {
         clear: value?.helmActions?.clear ?? '',
