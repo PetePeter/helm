@@ -14,6 +14,7 @@ import { copyFile, readFile, stat, writeFile as fsWriteFile } from 'node:fs/prom
 import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { ArtifactManager } from '../../session/artifact-manager.js';
+import { isBodyUnreadable } from '../../session/artifact-lazy-version.js';
 import type { ArtifactIntent } from '../../types/artifact.js';
 import { MAX_ATTACHMENT_BYTES } from '../../types/artifact-attachment.js';
 import type { ArtifactAttachmentManager } from '../../session/artifact-attachment-manager.js';
@@ -105,6 +106,12 @@ export function setupArtifactHandlers(
   ipcMain.handle('artifact:export', async (_event, artifactId: string): Promise<string | null> => {
     const artifact = artifactManager.get(artifactId);
     if (!artifact) return null;
+    // A body that cannot be read right now would be exported as an empty file.
+    const unreadable = artifact.versions[artifact.versions.length - 1];
+    if (isBodyUnreadable(unreadable)) {
+      logger.error(`[artifact:export] ${artifactId} v${unreadable.version} cannot be read from disk right now — nothing exported`);
+      return null;
+    }
 
     const ext = artifactExtension(artifact.kind);
     const filterName = artifact.kind === 'html' ? 'HTML' : 'Markdown';
@@ -156,6 +163,9 @@ export function setupArtifactHandlers(
 
     const shown = artifact.versions.find(v => v.version === version)
       ?? artifact.versions[artifact.versions.length - 1];
+    if (isBodyUnreadable(shown)) {
+      return { success: false, error: `Version ${shown.version} cannot be read from disk right now — try again` };
+    }
 
     const tmpDir = getTempDir(moduleDirname ?? '');
     const tmpPath = join(

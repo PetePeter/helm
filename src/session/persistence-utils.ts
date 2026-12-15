@@ -24,7 +24,7 @@ export function atomicWriteFileSync(filePath: string, content: string, opts?: { 
   try {
     if (opts?.durable) writeFileDurableSync(tempPath, content);
     else writeFileSync(tempPath, content, { encoding: 'utf8', mode: opts?.mode });
-    renameSync(tempPath, filePath);
+    renameWithRetrySync(tempPath, filePath);
   } catch (err) {
     try {
       if (existsSync(tempPath)) unlinkSync(tempPath);
@@ -40,15 +40,43 @@ let tempCounter = 0;
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RENAME_RETRY_DELAYS_MS = [15, 30, 60, 120];
 
-async function renameWithRetry(from: string, to: string): Promise<void> {
+/** Block the thread for `ms` (startup and shutdown paths only; never on a hot path). */
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** `rename`, retried when the target is briefly locked. `doRename` is a seam for tests. */
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  doRename: (from: string, to: string) => Promise<void> = rename,
+): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rename(from, to);
+      await doRename(from, to);
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
       if (attempt >= RENAME_RETRY_DELAYS_MS.length || !RENAME_RETRY_CODES.has(code)) throw err;
       await new Promise(resolve => setTimeout(resolve, RENAME_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+/** The blocking twin, for the quit-time write that has no event loop to wait on. */
+export function renameWithRetrySync(
+  from: string,
+  to: string,
+  doRename: (from: string, to: string) => void = renameSync,
+): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      doRename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (attempt >= RENAME_RETRY_DELAYS_MS.length || !RENAME_RETRY_CODES.has(code)) throw err;
+      sleepSync(RENAME_RETRY_DELAYS_MS[attempt]);
     }
   }
 }

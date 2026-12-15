@@ -1,5 +1,6 @@
 import type { SessionEtaInput } from '../session/session-eta.js';
 import { artifactKindLabel, type ArtifactKindLabel } from '../session/artifact-kind-label.js';
+import { assertBodyReadable } from '../session/artifact-lazy-version.js';
 import { expireAfterMs } from '../session/prompt-staleness.js';
 import type { ChatTurnUsage } from '../session/chat/chat-bridge.js';
 import { EventEmitter } from 'node:events';
@@ -1024,6 +1025,7 @@ export class HelmControlService extends EventEmitter {
       const shown = artifact.versions.find(v => v.version === version);
       if (version !== undefined && !shown) throw new Error(`Artifact ${id} has no version ${version}`);
       const selected = shown ?? artifact.versions[artifact.versions.length - 1];
+      assertBodyReadable(artifact, selected);
       return {
         artifactId: artifact.id,
         version: selected.version,
@@ -1033,6 +1035,7 @@ export class HelmControlService extends EventEmitter {
     if (version === undefined) return artifact;
     const match = artifact.versions.find(v => v.version === version);
     if (!match) throw new Error(`Artifact ${id} has no version ${version}`);
+    assertBodyReadable(artifact, match);
     return { ...artifact, requestedVersionContent: match.content };
   }
 

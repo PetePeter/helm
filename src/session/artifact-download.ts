@@ -22,6 +22,7 @@
  */
 
 import { logger } from '../utils/logger.js';
+import { assertBodyReadable } from './artifact-lazy-version.js';
 import type { Artifact, ArtifactIntent, ArtifactKind } from '../types/artifact.js';
 
 /**
@@ -221,6 +222,8 @@ export function selectArtifactVersion(artifact: Artifact, version?: number): { v
   if (!selected) {
     throw new Error(`Artifact ${artifact.id} has no version ${version}`);
   }
+  // An unreadable body comes back empty; never serve that as the real content.
+  assertBodyReadable(artifact, selected);
   return { version: selected.version, content: selected.content };
 }
 

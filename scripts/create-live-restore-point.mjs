@@ -7,11 +7,12 @@
  * explicit recovery workflow. Its source follows profile migration, while the
  * archive stays global so migration cannot split existing restore history.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as YAML from 'yaml';
 import { getGlobalPersistencePaths } from '../src/session/global-persistence-paths.mjs';
+import { copyArtifactTree } from './copy-artifact-tree.mjs';
 
 const appData = process.platform === 'win32'
   ? (process.env.APPDATA || join(process.env.USERPROFILE || homedir(), 'AppData', 'Roaming'))
@@ -52,33 +53,17 @@ writeFileSync(join(destination, 'manifest.json'), JSON.stringify({
 }, null, 2));
 
 // Keep the thirty newest points.  They are intentionally never restored or
-// overwritten by this script.
+// overwritten by this script.  A directory without a manifest is a point that
+// never finished (the manifest is written last): it does not count toward the
+// thirty, and it is left alone rather than deleted.
 const snapshots = readdirSync(restoreRoot, { withFileTypes: true })
-  .filter(entry => entry.isDirectory())
+  .filter(entry => entry.isDirectory() && existsSync(join(restoreRoot, entry.name, 'manifest.json')))
   .map(entry => entry.name)
   .sort()
   .reverse();
 for (const old of snapshots.slice(30)) rmSync(join(restoreRoot, old), { recursive: true, force: true });
 
 console.log(`[restore-point] ${destination} (${copied.length} file(s))`);
-
-/**
- * Copy the per-session artifact folders while the app may be writing them. An
- * artifact's meta.json is written LAST (it lists the version files), so taking
- * it FIRST means any body written meanwhile is at worst an extra file, never a
- * version the copied meta names but the copy lacks.
- */
-function copyArtifactTree(source, destination) {
-  mkdirSync(destination, { recursive: true });
-  const entries = readdirSync(source, { withFileTypes: true })
-    .sort((a, b) => Number(b.name === 'meta.json') - Number(a.name === 'meta.json'));
-  for (const entry of entries) {
-    const from = join(source, entry.name);
-    const to = join(destination, entry.name);
-    if (entry.isDirectory()) copyArtifactTree(from, to);
-    else if (entry.isFile()) copyFileSync(from, to);
-  }
-}
 
 function getSnapshotConfigDir(globalConfigDir, profileConfigDir) {
   const journalPath = getGlobalPersistencePaths(globalConfigDir).migrationJournalFile;

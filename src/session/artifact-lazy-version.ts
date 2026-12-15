@@ -23,6 +23,13 @@ export function isBodyUnreadable(version: ArtifactVersion): boolean {
   return unreadable.has(version);
 }
 
+/** Throw instead of handing a blank body to something that would export, serve or copy it as the real thing. */
+export function assertBodyReadable(artifact: { title: string }, version: ArtifactVersion): void {
+  if (isBodyUnreadable(version)) {
+    throw new Error(`Artifact "${artifact.title}" version ${version.version} cannot be read from disk right now — try again`);
+  }
+}
+
 export function lazyVersion(version: number, createdAt: number, filePath: string): ArtifactVersion {
   let body: string | undefined;
   const entry = { version, createdAt } as ArtifactVersion;

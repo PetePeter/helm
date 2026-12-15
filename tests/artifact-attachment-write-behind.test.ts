@@ -5,7 +5,7 @@
  * on every add/delete before) must not be a sync write per call.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ArtifactAttachmentManager, MAX_ATTACHMENT_BYTES } from '../src/session/artifact-attachment-manager.js';
 import { makeTempRoot } from './helpers/temp-root.js';
@@ -46,7 +46,7 @@ describe('streamed attachments', () => {
     await sink.write(Buffer.from('half'));
 
     expect(manager.list('art-1')).toEqual([]);
-    expect(readdirSync(join(root, 'artifact-attachments', 'art-1')).every(name => name.endsWith('.part'))).toBe(true);
+    expect(readdirSync(join(root, 'artifact-attachments', 'art-1')).every(name => name.endsWith('.helm-part'))).toBe(true);
 
     await sink.abort();
     expect(readdirSync(join(root, 'artifact-attachments', 'art-1'))).toEqual([]);
@@ -136,3 +136,69 @@ describe('deleting attachments does not wait for the disk', () => {
     await vi.waitFor(() => expect(entries().filter(name => name.startsWith('.trash-'))).toEqual([]), { timeout: 5000 });
   });
 });
+
+describe('streamed temp files can never be mistaken for a real attachment', () => {
+  const aged = (path: string, ageMs = 60 * 60_000): void => {
+    const t = new Date(Date.now() - ageMs);
+    utimesSync(path, t, t);
+  };
+
+  it('are named so that no stored attachment name can match', async () => {
+    const sink = await manager.beginStreamedAttachment('art-1', { filename: 'transcript.jsonl' });
+    await sink.write(Buffer.from('x'));
+    const [name] = readdirSync(join(root, 'artifact-attachments', 'art-1'));
+    // A stored attachment is `<uuid>` or `<uuid>.<ext>`; this has more dots than any of them.
+    expect(name).toMatch(/^[0-9a-f-]{36}\.jsonl\.\d+\.helm-part$/);
+    await sink.abort();
+  });
+
+  it('a real attachment whose filename ends in .part survives the sweep, aged or not', async () => {
+    const real = manager.add('art-1', { filename: 'backup.part', content: Buffer.from('precious') });
+    const noExt = manager.add('art-1', { filename: 'part', content: Buffer.from('also real') });
+    await manager.drain();
+    const stored = join(root, 'artifact-attachments', 'art-1', `${real.id}.part`);
+    expect(existsSync(stored)).toBe(true);
+    aged(stored);
+
+    const fresh = new ArtifactAttachmentManager(root);
+    await fresh.sweepStray();
+
+    expect(readFileSync(stored, 'utf8')).toBe('precious');
+    expect(fresh.readBytes('art-1', real.id).toString()).toBe('precious');
+    expect(fresh.readBytes('art-1', noExt.id).toString()).toBe('also real');
+  });
+
+  it('sweeps an abandoned stream\'s temp file once it is stale, and only then', async () => {
+    mkdirSync(join(root, 'artifact-attachments', 'art-1'), { recursive: true });
+    const stale = join(root, 'artifact-attachments', 'art-1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl.4242.helm-part');
+    const live = join(root, 'artifact-attachments', 'art-1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl.4242.helm-part');
+    writeFileSync(stale, 'abandoned'); aged(stale);
+    writeFileSync(live, 'a stream may still be writing this');
+
+    await new ArtifactAttachmentManager(root).sweepStray();
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+  });
+});
+
+describe('the attachment index when it cannot be read', () => {
+  it('is not mistaken for damage: nothing is renamed, nothing is cached, the next call tries again', () => {
+    const base = join(root, 'artifact-attachments');
+    mkdirSync(join(base, 'index.json'), { recursive: true }); // reading it fails (EISDIR) — it is not "corrupt JSON"
+
+    expect(() => manager.list('art-1')).toThrow(/cannot be read/i);
+    expect(existsSync(join(base, 'index.json'))).toBe(true); // not renamed aside
+    expect(entriesOf(base).some(name => name.startsWith('index.json.corrupt-'))).toBe(false);
+
+    rmSync(join(base, 'index.json'), { recursive: true });
+    writeFileSync(join(base, 'index.json'), JSON.stringify({
+      version: 1, attachments: [{ id: 'a', artifactId: 'art-1', filename: 'x', sizeBytes: 1, relativePath: 'art-1/a', createdAt: 1 }],
+    }));
+    expect(manager.list('art-1')).toHaveLength(1); // the real index, not an empty one cached after the failure
+  });
+});
+
+function entriesOf(dir: string): string[] {
+  return readdirSync(dir);
+}

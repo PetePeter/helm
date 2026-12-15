@@ -42,7 +42,7 @@ import { ARTIFACT_DOWNLOAD_MAX_DECODED_BYTES, resolveSliceWindow } from './artif
 import type { SliceWindow } from './artifact-download.js';
 import { logger } from '../utils/logger.js';
 import { CoalescedFlusher } from './coalesced-flusher.js';
-import { atomicWriteFile, atomicWriteFileSync } from './persistence-utils.js';
+import { atomicWriteFile, atomicWriteFileSync, sleepSync } from './persistence-utils.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -73,7 +73,7 @@ export interface StreamedAttachment {
 const TRASH_PREFIX = '.trash-';
 /** Temp files this manager's own writes leave behind if the process dies mid-write. */
 const STRAY_INDEX_TMP = /^index\.json\.\d+\.\d+\.tmp$/;
-const STRAY_PART = /^[0-9a-f-]{36}(?:\.[^./\\]+)?\.part$/i;
+const STRAY_PART = /^[0-9a-f-]{36}(?:\.[^./\\]+)?\.\d+\.helm-part$/i;
 /** A temp file younger than this may belong to a write still running. */
 const STRAY_MIN_AGE_MS = 5 * 60_000;
 
@@ -121,7 +121,9 @@ export class ArtifactAttachmentManager {
     const storagePath = join(storageDir, storedFilename);
     this.assertInside(this.rootDir, storagePath);
     await mkdir(storageDir, { recursive: true });
-    const partPath = `${storagePath}.part`;
+    // A real attachment is stored as `<uuid>` or `<uuid>.<ext>` (one dot at most);
+    // this name has the pid and a suffix after that, so no attachment can be mistaken for it.
+    const partPath = `${storagePath}.${process.pid}.helm-part`;
     const handle = await openFile(partPath, 'w');
     let bytes = 0;
     let closed = false;
@@ -420,21 +422,44 @@ export class ArtifactAttachmentManager {
     return this.index;
   }
 
+  /**
+   * Read the index from disk. Only an index that is THERE and does not parse is
+   * treated as damaged (kept aside, then started empty). One that cannot be READ
+   * (locked by a scanner, a handle shortage) is not: an empty index cached for the
+   * run would be written over the real one, so this throws and the next call
+   * simply tries again.
+   */
   private readIndexFile(): AttachmentIndex {
+    let text: string;
     try {
-      if (!existsSync(this.indexPath)) {
-        return { version: 1, attachments: [] };
-      }
-      const raw = JSON.parse(readFileSync(this.indexPath, 'utf8')) as Partial<AttachmentIndex>;
+      text = this.readIndexText();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, attachments: [] };
+      throw new Error(`The attachment index cannot be read right now: ${String(error)}`);
+    }
+    try {
+      const raw = JSON.parse(text) as Partial<AttachmentIndex>;
       return {
         version: 1,
         attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
       };
     } catch (error) {
-      logger.warn(`[ArtifactAttachmentManager] Failed to load index: ${error}`);
+      logger.warn(`[ArtifactAttachmentManager] Attachment index does not parse: ${error}`);
       // Starting empty means the next write replaces this file; keep the damaged one.
       try { renameSync(this.indexPath, `${this.indexPath}.corrupt-${Date.now()}`); } catch { /* best effort */ }
       return { version: 1, attachments: [] };
+    }
+  }
+
+  private readIndexText(): string {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return readFileSync(this.indexPath, 'utf8');
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (attempt >= 2 || !['EBUSY', 'EPERM', 'EACCES', 'EMFILE'].includes(code)) throw error;
+        sleepSync(30 * (attempt + 1));
+      }
     }
   }
 
@@ -507,6 +532,13 @@ export class ArtifactAttachmentManager {
     } catch {
       return 0;
     }
+    // Never touch a file the index points at, whatever it is called.
+    let referenced: Set<string>;
+    try {
+      referenced = new Set((this.index ?? this.readIndexFile()).attachments.map(a => a.relativePath));
+    } catch {
+      return 0; // cannot tell what is live: sweep nothing
+    }
     for (const name of names) {
       const path = join(this.rootDir, name);
       try {
@@ -517,7 +549,7 @@ export class ArtifactAttachmentManager {
           if (await stale(path)) { await unlink(path); swept++; }
         } else if ((await stat(path)).isDirectory()) {
           for (const inner of await readdir(path)) {
-            if (!STRAY_PART.test(inner)) continue;
+            if (!STRAY_PART.test(inner) || referenced.has(`${name}/${inner}`)) continue;
             const part = join(path, inner);
             if (await stale(part)) { await unlink(part); swept++; }
           }
