@@ -816,8 +816,11 @@ flowchart LR
   folder is its own env value, else the Helm process env (a spawned CLI
   inherits it), else the CLI default. A blank value means default; the default
   path written out (trailing slash, other case on Windows) is still the default.
-  A **relative** path is shown but never installable — the CLI resolves it
-  against its own cwd, which Helm cannot know. Copilot has no such variable.
+  Only a fully qualified folder (a drive letter, or `/x` off Windows) that is
+  not a drive root and not a UNC share is installable. Anything else — relative
+  (the CLI resolves it against its own cwd, which Helm cannot know), `\\x` or
+  `C:x` (which Windows half-qualifies), a network share, a volume root — is
+  listed with the reason but never installable. Copilot has no such variable.
 - **Grouping**: CLI types that resolve to the same folder share one entry; each
   provider's default folder is always listed, even with no type on it.
 - **Per-folder everything**: the installer takes an optional login folder
@@ -835,15 +838,21 @@ flowchart LR
   name to the shim (`... helm-hook-shim.py statusline <name>`). The shim only
   accepts that exact filename shape, so the argument cannot become an arbitrary
   path. Without this the second account's wrapper would overwrite the first
-  account's saved original status line.
+  account's saved original status line. A wrapper that arrives naming another
+  backup (a settings file copied between accounts, a moved or re-spelled folder)
+  has its original carried across to the folder's own backup on install, and
+  uninstall falls back to the backup the wrapper names — the key is only dropped
+  when no original exists anywhere.
 
 IPC (preload `config` domain): `hooks:getLoginFolders`
 (`hooksGetLoginFolders`) returns one entry per folder — provider, `dir`,
 `isDefault`, `installable`, `status`, `configFile` and the `cliTypes` sharing
 it. `hooks:install` / `hooks:uninstall` take `(provider, loginDir?)`; no
 `loginDir` means the provider's default folder. A given `loginDir` must be a
-folder a configured CLI type of that provider actually uses, so the channel is
-not a write-anywhere primitive. The same admin guard (and, in a sandbox, the
+folder a configured CLI type of that provider actually uses, matched by resolved
+path (`..`, case and trailing separators reach the listed folder or nothing).
+That bounds what the renderer can ask for; it does not bound the admin, whose
+tool env can name any local folder. The same admin guard (and, in a sandbox, the
 same refusal) applies as for the default-folder install. The renderer mirror
 is `useHookLoginFolders` (`renderer/composables/`); Settings → CLI integrations
 shows a **Login folders** section, only when a second-account folder exists,
