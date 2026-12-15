@@ -16,6 +16,10 @@ import { StateDetector } from '../../session/state-detector.js';
 import { PipelineQueue } from '../../session/pipeline-queue.js';
 import { NotificationManager } from '../../session/notification-manager.js';
 import { getGlobalPersistencePaths } from '../../session/persistence-paths.js';
+import { settleWithin } from '../../utils/settle-within.js';
+
+/** How long quit waits for a compaction snapshot still streaming (the whole cleanup is capped at 5 s). */
+const SNAPSHOT_SETTLE_MS = 2000;
 import { ChatBroker } from '../../session/chat/chat-broker.js';
 import { createProfileChatBrokerOptions } from '../../session/chat/profile-chat-broker-options.js';
 import { setupHandoverHandlers } from './handover-handlers.js';
@@ -1283,51 +1287,67 @@ export function registerIPCHandlers(
   void fleetController.start()
     .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
 
+  // Artifact and attachment-index writes are async: wait for the one in flight, write the rest.
+  const drainArtifactStores = async (): Promise<void> => {
+    await Promise.allSettled(registry.all().flatMap(runtime => [
+      runtime.artifactManager.flushPersist(),
+      runtime.artifactAttachmentManager.drain(),
+    ]));
+  };
+  // A compaction snapshot still streaming gets a moment to land before anything is torn down.
+  const settleArtifactWork = async (): Promise<void> => {
+    const landed = await settleWithin([...hookTrackers.values()].map(tracker => tracker.settled()), SNAPSHOT_SETTLE_MS);
+    if (!landed) logger.warn('[IPC] A compaction snapshot was still streaming at quit; it is dropped');
+    await drainArtifactStores();
+  };
+
   return {
     cleanup: async () => {
       // Latch shutdown before PTY cleanup so exits are not treated as closed sessions.
       ptyManager.beginShutdown();
-      if (mcpStartTimer) clearTimeout(mcpStartTimer);
-      cleanupSession();
-      cleanupProfiles();
-      cancelAllPrompts();
-      cleanupMess();
-      clearInterval(timeTrackerTimer);
-      clearInterval(subagentSweepTimer);
-      clearInterval(etaSweepTimer);
-      disposeRecycleBinHandlers();
-      recycleBinPurgeMaintenance.dispose();
-      setDeliveryObserver(null);
-      sweepSubagents();
-      cleanupTimeTracking();
-      cleanupHandover();
-      operatorSessionManager.dispose();
-      mobileChatBridge.stop();
-      chatBroker.unregister(mobileChatBridge.provider);
-      profileMcpServiceFactory.dispose();
-      disposeArtifactNotifiers.forEach(dispose => dispose());
-      disposeUserTaskNotifiers.forEach(dispose => dispose());
-      profileComposition.dispose();
-      stateDetector.dispose();
-      notificationManager.dispose();
-      ptyManager.killAll();
-      for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
-      // Artifact and attachment-index writes are coalesced and async: wait for the one in flight, write the rest.
-      await Promise.all(registry.all().flatMap(runtime => [
-        runtime.artifactManager.flushPersist(),
-        runtime.artifactAttachmentManager.drain(),
-      ]));
-      await incomingWatcher.close();
-      // Await the socket close so the next instance can bind the fixed port.
-      await localhostMcpServer.close();
-      disposePairing();
-      disposePeerManagement();
-      disposeMobile();
-      mobileAddressAdvertiser.dispose();
-      disposeAlertObservers();
-      await mobileLinkManager.stop();
-      await fleetController?.stop();
-      logger.info('[IPC] Cleanup complete');
+      // Artifact data first, before any disposal below can throw and skip it.
+      await settleArtifactWork();
+      try {
+        if (mcpStartTimer) clearTimeout(mcpStartTimer);
+        cleanupSession();
+        cleanupProfiles();
+        cancelAllPrompts();
+        cleanupMess();
+        clearInterval(timeTrackerTimer);
+        clearInterval(subagentSweepTimer);
+        clearInterval(etaSweepTimer);
+        disposeRecycleBinHandlers();
+        recycleBinPurgeMaintenance.dispose();
+        setDeliveryObserver(null);
+        sweepSubagents();
+        cleanupTimeTracking();
+        cleanupHandover();
+        operatorSessionManager.dispose();
+        mobileChatBridge.stop();
+        chatBroker.unregister(mobileChatBridge.provider);
+        profileMcpServiceFactory.dispose();
+        disposeArtifactNotifiers.forEach(dispose => dispose());
+        disposeUserTaskNotifiers.forEach(dispose => dispose());
+        profileComposition.dispose();
+        stateDetector.dispose();
+        notificationManager.dispose();
+        ptyManager.killAll();
+        for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
+        await incomingWatcher.close();
+        // Await the socket close so the next instance can bind the fixed port.
+        await localhostMcpServer.close();
+        disposePairing();
+        disposePeerManagement();
+        disposeMobile();
+        mobileAddressAdvertiser.dispose();
+        disposeAlertObservers();
+        await mobileLinkManager.stop();
+        await fleetController?.stop();
+        logger.info('[IPC] Cleanup complete');
+      } finally {
+        // Whatever the disposals above changed (or failed before reaching), the artifact data still lands.
+        await drainArtifactStores();
+      }
     },
     sessionManager,
     ptyManager,

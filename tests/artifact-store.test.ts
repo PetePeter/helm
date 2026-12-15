@@ -31,7 +31,7 @@ function open(coalesceMs = 20): Opened {
     (all, change) => store!.record(all, change),
     () => ++clock,
     undefined,
-    () => store!.drain(),
+    store!,
   );
   manager.importAll(artifacts);
   return { manager, store: store! };
@@ -183,12 +183,12 @@ describe('ArtifactStore lazy version bodies', () => {
 });
 
 describe('ArtifactStore write-behind', () => {
-  it('writes nothing on the hot path: the change lands after the coalesce window', async () => {
+  it('writes nothing on the hot path: the write follows on the next turn, off the caller', async () => {
     const { manager } = open(60_000);
     const art = manager.create('s1', 'Plan', 'markdown', 'body');
     manager.update(art.id, 'next');
 
-    expect(existsSync(artifactsDir)).toBe(false);
+    expect(existsSync(artifactsDir)).toBe(false); // nothing written by the call itself
     await manager.flushPersist();
     expect(readFileSync(artifactPath('s1', art.id, 'v2.md'), 'utf8')).toBe('next');
   });
@@ -217,7 +217,7 @@ describe('ArtifactStore write-behind', () => {
     await vi.waitFor(() => expect(readFileSync(artifactPath('s1', art.id, 'v2.md'), 'utf8')).toBe('v2'), { timeout: 10_000, interval: 20 });
   });
 
-  it('flushPersist on quit lands everything pending before returning, even mid-window', async () => {
+  it('flushPersist on quit lands everything pending before returning, drafts included', async () => {
     const { manager } = open(60_000);
     const art = manager.create('s1', 'Manifesto', 'markdown', 'v1', undefined, undefined, 'manifesto');
     manager.update(art.id, 'v2');

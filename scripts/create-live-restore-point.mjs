@@ -7,7 +7,7 @@
  * explicit recovery workflow. Its source follows profile migration, while the
  * archive stays global so migration cannot split existing restore history.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as YAML from 'yaml';
@@ -41,7 +41,8 @@ const copied = [];
 for (const name of files) {
   const source = join(configDir, name);
   if (!existsSync(source)) continue;
-  cpSync(source, join(destination, name), { recursive: true });
+  if (name === 'artifacts') copyArtifactTree(source, join(destination, name));
+  else cpSync(source, join(destination, name));
   copied.push(name);
 }
 writeFileSync(join(destination, 'manifest.json'), JSON.stringify({
@@ -60,6 +61,24 @@ const snapshots = readdirSync(restoreRoot, { withFileTypes: true })
 for (const old of snapshots.slice(30)) rmSync(join(restoreRoot, old), { recursive: true, force: true });
 
 console.log(`[restore-point] ${destination} (${copied.length} file(s))`);
+
+/**
+ * Copy the per-session artifact folders while the app may be writing them. An
+ * artifact's meta.json is written LAST (it lists the version files), so taking
+ * it FIRST means any body written meanwhile is at worst an extra file, never a
+ * version the copied meta names but the copy lacks.
+ */
+function copyArtifactTree(source, destination) {
+  mkdirSync(destination, { recursive: true });
+  const entries = readdirSync(source, { withFileTypes: true })
+    .sort((a, b) => Number(b.name === 'meta.json') - Number(a.name === 'meta.json'));
+  for (const entry of entries) {
+    const from = join(source, entry.name);
+    const to = join(destination, entry.name);
+    if (entry.isDirectory()) copyArtifactTree(from, to);
+    else if (entry.isFile()) copyFileSync(from, to);
+  }
+}
 
 function getSnapshotConfigDir(globalConfigDir, profileConfigDir) {
   const journalPath = getGlobalPersistencePaths(globalConfigDir).migrationJournalFile;

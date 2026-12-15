@@ -429,6 +429,20 @@ describe('profile-owned process services', () => {
     }
   });
 
+  it('keeps a profile\'s artifacts in its own config dir and writes pending ones out when its runtime is removed', () => {
+    const { composition, p1ConfigDir, p2ConfigDir } = makeComposition();
+    const two = composition.getRequiredRuntime('2');
+    const art = two.artifactManager.create('s-two', 'Report', 'markdown', 'body');
+    two.artifactManager.setDraft(art.id, 'unsaved edit'); // the kind of change that waits for a window
+
+    composition.removeProfileRuntime('2');
+
+    const folder = join(p2ConfigDir, 'artifacts', 's-two', art.id);
+    expect(readFileSync(join(folder, 'v1.md'), 'utf8')).toBe('body');
+    expect(JSON.parse(readFileSync(join(folder, 'draft.json'), 'utf8')).content).toBe('unsaved edit');
+    expect(existsSync(join(p1ConfigDir, 'artifacts', 's-two'))).toBe(false);
+  });
+
   it('runs removal cleanup against the owning profile stores and preserves only recoverable state', () => {
     const { composition } = makeComposition();
     const mobilePrunes: string[] = [];

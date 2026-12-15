@@ -2,7 +2,7 @@
  * ArtifactStore — on-disk home of ArtifactManager's data, one folder per
  * session and one per artifact:
  *
- *   artifacts/layout.json                      format marker (written last by a migration)
+ *   artifacts/layout.json                      marker: this store is authoritative
  *   artifacts/<session>/<artifact>/meta.json   title, kind, timestamps, version list
  *   artifacts/<session>/<artifact>/v<N>.<ext>  one immutable file per version body
  *   artifacts/<session>/<artifact>/draft.json  the user's uncommitted edit, if any
@@ -12,17 +12,28 @@
  * main thread, on every MCP update and every 500 ms draft autosave. Versions
  * never change after they are written, so a change now costs one new body file
  * plus a few-KB meta file, and only for the artifact that changed. A session's
- * artifacts die with the session (see ArtifactManager), which here is one
- * directory removal.
+ * artifacts die with the session (see ArtifactManager).
  *
- * Writes are write-behind: a change is recorded in memory and a coalesced,
- * async, atomic (temp file + rename) write follows. The meta file is written
- * LAST, so it is the commit point — it never lists a version whose body is not
- * yet on disk, and a crash leaves either the old artifact or the new one.
+ * Writes are async and atomic (temp file, fsync, rename). A save (create, update,
+ * rename, delete) goes out on the next turn — a hard kill loses at most a write
+ * in flight — and only the draft autosave, which fires every 500 ms while
+ * someone types, waits out a quiet window. The meta file is written LAST, so it
+ * is the commit point: it never lists a version whose body is not yet on disk.
+ *
+ * The marker (layout.json) says "this store is complete and authoritative; a
+ * legacy artifacts.yaml beside it is stale". It is therefore written only once
+ * that is true: by a migration after its read-back check, or by an ordinary
+ * flush after the artifacts it covers are on disk — never first, and never on the
+ * fallback that runs when a migration could not be verified.
+ *
+ * Removal only ever touches what the store itself wrote and knows: an artifact's
+ * own folder, then its session folder if that is now empty (a plain rmdir, so
+ * anything else inside — an artifact that could not be loaded, a stranger's
+ * file — keeps the folder alive). A removal that has to be retried can therefore
+ * never reach an artifact created after it was asked for.
  *
  * Version bodies load lazily: startup reads only meta files, and a version's
- * `content` is read from disk the first time anything touches it. The public
- * `Artifact` shape is unchanged (`content` is an accessor on loaded versions).
+ * `content` is read from disk the first time anything touches it.
  *
  * Directory names are derived from ids, but ids are not trusted as paths: only
  * plain lowercase tokens are used as-is, anything else is hashed. The true ids
@@ -30,16 +41,18 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { mkdir, readdir, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { logger } from '../utils/logger.js';
-import type { Artifact, ArtifactDraft, ArtifactKind, ArtifactVersion } from '../types/artifact.js';
+import type { Artifact, ArtifactDraft, ArtifactKind } from '../types/artifact.js';
 import type { ArtifactChange } from './artifact-manager.js';
+import { lazyVersion } from './artifact-lazy-version.js';
 import { CoalescedFlusher } from './coalesced-flusher.js';
-import { atomicWriteFile, atomicWriteFileSync, isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
+import {
+  atomicWriteFile, atomicWriteFileSync, isAnyString, isNumber, isRecord, isString, writeFileDurableSync,
+} from './persistence-utils.js';
 
-/** Window over which changes are coalesced into one write. */
 export const ARTIFACT_PERSIST_COALESCE_MS = 1000;
 
 const LAYOUT_FILE = 'layout.json';
@@ -112,32 +125,8 @@ function parseMeta(value: unknown): ArtifactMeta | null {
   return valid ? value as unknown as ArtifactMeta : null;
 }
 
-/** A version whose body is read from disk the first time it is used. */
-function lazyVersion(version: number, createdAt: number, filePath: string): ArtifactVersion {
-  let body: string | undefined;
-  const entry = { version, createdAt } as ArtifactVersion;
-  Object.defineProperty(entry, 'content', {
-    enumerable: true,
-    configurable: true,
-    get(): string {
-      if (body === undefined) body = readBody(filePath);
-      return body;
-    },
-    set(next: string) { body = next; },
-  });
-  return entry;
-}
-
-function readBody(filePath: string): string {
-  try {
-    return readFileSync(filePath, 'utf8');
-  } catch (error) {
-    // Never throw out of a property read: IPC and MCP serialise artifacts whole.
-    // The file is left alone — an empty read must not be able to overwrite it.
-    logger.error(`[ArtifactStore] Version body unreadable (${filePath}): ${String(error)}`);
-    return '';
-  }
-}
+/** Maps are keyed by session AND id: the same artifact id may appear under two sessions in legacy data. */
+const keyOf = (sessionId: string, artifactId: string): string => `${sessionId}\u0000${artifactId}`;
 
 /** What the store knows to be on disk for one artifact. */
 interface DiskState {
@@ -155,27 +144,58 @@ interface WritePlan {
   commit: () => void;
 }
 
+interface RemovedRef { sessionId: string; id: string }
+
 interface PendingWork {
-  removedSessions: Set<string>;
-  removedArtifacts: Map<string, string>;
+  removed: Map<string, RemovedRef>;
+  prune: Set<string>;
   dirty: Map<string, Artifact>;
 }
+
+export interface ArtifactStoreOptions {
+  /** Quiet window for draft autosaves — the only change that waits. */
+  coalesceMs?: number;
+  /**
+   * Called with the ids of artifacts whose folders have just been removed, in
+   * the same flush and after the removal (so the artifact is gone first: a crash
+   * in between leaves orphaned attachments, which startup prunes, never an
+   * artifact whose attachments have vanished). May return a promise.
+   */
+  onRemoved?: (artifactIds: string[]) => void | Promise<void>;
+}
+
+/** Temp files this store's own atomic writes leave behind if the process dies mid-write. */
+const STRAY_ARTIFACT_FILE = /^(?:meta\.json|draft\.json|v\d+\.(?:md|html))\.\d+\.\d+\.tmp$/;
+const STRAY_ROOT_FILE = /^layout\.json\.\d+\.\d+\.tmp$/;
+/** A temp file younger than this may belong to a write still running. */
+export const STRAY_MIN_AGE_MS = 5 * 60_000;
 
 export class ArtifactStore {
   private readonly states = new Map<string, DiskState>();
   private readonly seqs = new Map<string, number>();
   private nextSeq = 1;
-  private layoutReady = false;
 
   private dirty = new Map<string, Artifact>();
-  /** artifactId -> sessionId, for artifacts whose directory must go. */
-  private removedArtifacts = new Map<string, string>();
-  private removedSessions = new Set<string>();
+  /** Artifacts whose folder must go. */
+  private removed = new Map<string, RemovedRef>();
+  /** Sessions that lost an artifact and may now be empty: their folder goes if (and only if) it is. */
+  private prune = new Set<string>();
+  /** Every artifact removed this run. An in-flight write consults it before touching disk, so it cannot write back what a durable clear just removed. */
+  private readonly tombstones = new Set<string>();
+  /** A change other than a draft autosave is pending. */
+  private urgent = false;
+
+  private markerAllowed = true;
+  private markerPresent: boolean | null = null;
+  private closed = false;
+
   private readonly flusher: CoalescedFlusher;
+  private readonly onRemoved?: ArtifactStoreOptions['onRemoved'];
   /** Write counters, for diagnostics and for tests of the coalescing. */
   readonly stats = { flushes: 0, files: 0 };
 
-  constructor(readonly rootDir: string, options: { coalesceMs?: number } = {}) {
+  constructor(readonly rootDir: string, options: ArtifactStoreOptions = {}) {
+    this.onRemoved = options.onRemoved;
     this.flusher = new CoalescedFlusher({
       hasPending: () => this.hasPending(),
       flush: () => this.flushAsync(),
@@ -193,17 +213,42 @@ export class ArtifactStore {
     return join(this.sessionDir(sessionId), storageName(artifactId));
   }
 
-  /** True once a layout marker exists: the per-session store is authoritative. */
+  private get layoutPath(): string {
+    return join(this.rootDir, LAYOUT_FILE);
+  }
+
+  /** True once the marker exists: this store is complete and a legacy artifacts.yaml beside it is stale. */
   hasLayout(): boolean {
-    return existsSync(join(this.rootDir, LAYOUT_FILE));
+    if (this.markerPresent === true) return true;
+    const present = existsSync(this.layoutPath);
+    if (present) this.markerPresent = true;
+    return present;
+  }
+
+  // ---------- overridable I/O (the seams fault-injection tests use) ----------
+
+  protected async removeArtifactDir(path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+
+  protected removeArtifactDirSync(path: string): void {
+    rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+
+  protected async writeAtomic(path: string, data: string): Promise<void> {
+    await atomicWriteFile(path, data, { durable: true });
+  }
+
+  protected writeAtomicSync(path: string, data: string): void {
+    atomicWriteFileSync(path, data, { durable: true });
   }
 
   // ---------- load ----------------------------------------------------------
 
   /**
    * Read every session's artifacts. Only meta files (and any draft) are read:
-   * version bodies load on first access. Unreadable artifacts are skipped and
-   * logged, never deleted.
+   * version bodies load on first access. Anything unreadable is skipped and
+   * logged — and left exactly where it is.
    */
   loadAll(): Record<string, Artifact[]> {
     const loaded: Array<{ artifact: Artifact; seq: number }> = [];
@@ -241,7 +286,7 @@ export class ArtifactStore {
       return null;
     }
     if (!meta) {
-      logger.error(`[ArtifactStore] Invalid meta in ${dir} — artifact skipped`);
+      logger.error(`[ArtifactStore] Invalid meta in ${dir} — artifact skipped (left on disk)`);
       return null;
     }
     const ext = versionExtension(meta.kind);
@@ -258,8 +303,9 @@ export class ArtifactStore {
     };
     const draft = this.loadDraft(dir);
     if (draft) artifact.draft = draft;
-    this.seqs.set(artifact.id, meta.seq);
-    this.states.set(artifact.id, {
+    const key = keyOf(artifact.sessionId, artifact.id);
+    this.seqs.set(key, meta.seq);
+    this.states.set(key, {
       sessionId: artifact.sessionId,
       maxVersion: Math.max(...meta.versions.map(v => v.version)),
       meta: JSON.stringify(metaOf(artifact, meta.seq)),
@@ -285,37 +331,49 @@ export class ArtifactStore {
   // ---------- record --------------------------------------------------------
 
   /**
-   * Note what a mutation changed and schedule the write. Returns false only for
-   * a `durable` change whose removals could not be completed on the spot.
+   * Note what a mutation changed and get it written. Returns false only for a
+   * `durable` change whose removals could not be completed on the spot.
    */
   record(all: Record<string, Artifact[]>, change: ArtifactChange): boolean {
     const list = all[change.sessionId] ?? [];
     for (const id of change.ids) {
+      const key = keyOf(change.sessionId, id);
       const artifact = list.find(a => a.id === id);
       if (artifact) {
-        this.dirty.set(id, artifact);
-        this.removedArtifacts.delete(id);
+        this.dirty.set(key, artifact);
+        this.removed.delete(key);
+        this.tombstones.delete(key);
       } else {
-        this.dirty.delete(id);
-        this.removedArtifacts.set(id, change.sessionId);
-        this.forget(id);
+        this.dirty.delete(key);
+        this.removed.set(key, { sessionId: change.sessionId, id });
+        this.tombstones.add(key);
+        this.forget(key);
       }
     }
-    if (list.length === 0) {
-      this.removedSessions.add(change.sessionId);
-      for (const [id, state] of [...this.states]) if (state.sessionId === change.sessionId) this.forget(id);
-    }
+    if (list.length === 0) this.prune.add(change.sessionId);
+    if (!change.draftOnly) this.urgent = true;
     if (change.durable) return this.removeNowSync(change.sessionId);
-    this.flusher.schedule();
+    this.kick();
     return true;
   }
 
   /** Queue every artifact for writing — used when a migration could not leave the new layout in place. */
   markAllDirty(all: Record<string, Artifact[]>): void {
     for (const artifacts of Object.values(all)) {
-      for (const artifact of artifacts) this.dirty.set(artifact.id, artifact);
+      for (const artifact of artifacts) this.dirty.set(keyOf(artifact.sessionId, artifact.id), artifact);
     }
-    if (this.hasPending()) this.flusher.schedule();
+    if (this.hasPending()) {
+      this.urgent = true;
+      this.kick();
+    }
+  }
+
+  /** Write these artifacts now, blocking (startup merges). */
+  writeSync(all: Record<string, Artifact[]>): boolean {
+    for (const artifacts of Object.values(all)) {
+      for (const artifact of artifacts) this.dirty.set(keyOf(artifact.sessionId, artifact.id), artifact);
+    }
+    return this.flushSync();
   }
 
   /** Write everything pending and wait for it to land. Call (and await) on app quit. */
@@ -328,6 +386,23 @@ export class ArtifactStore {
     return this.flusher.flushNow();
   }
 
+  /**
+   * Write what is pending, blocking, and stop deferring: from here on every
+   * change is written through on the spot. For the profile runtime's disposal,
+   * where nothing can be left to a timer. A write already in flight is not raced
+   * (an older write landing after a newer one would win): its follow-up is left to
+   * the flusher, and `drain()` still waits for all of it.
+   */
+  close(): void {
+    this.closed = true;
+    if (this.flusher.busy) {
+      if (this.hasPending()) this.flusher.scheduleSoon();
+      return;
+    }
+    this.flusher.dispose();
+    this.flushSync();
+  }
+
   dispose(): void {
     this.flusher.dispose();
   }
@@ -337,47 +412,64 @@ export class ArtifactStore {
     this.states.clear();
     this.seqs.clear();
     this.nextSeq = 1;
-    this.layoutReady = false;
+    this.markerPresent = null;
+  }
+
+  /** Never write the layout marker this run (a migration that could not be verified). */
+  suppressLayoutMarker(): void {
+    this.markerAllowed = false;
+  }
+
+  private kick(): void {
+    if (this.closed && !this.flusher.busy) {
+      this.flusher.dispose();
+      this.flushSync();
+      return;
+    }
+    if (this.urgent || this.closed) this.flusher.scheduleSoon();
+    else this.flusher.schedule();
   }
 
   private hasPending(): boolean {
-    return this.dirty.size > 0 || this.removedArtifacts.size > 0 || this.removedSessions.size > 0;
+    return this.dirty.size > 0 || this.removed.size > 0 || this.prune.size > 0;
   }
 
-  private forget(artifactId: string): void {
-    this.states.delete(artifactId);
-    this.seqs.delete(artifactId);
+  private forget(key: string): void {
+    this.states.delete(key);
+    this.seqs.delete(key);
   }
 
-  private seqFor(artifactId: string): number {
-    let seq = this.seqs.get(artifactId);
+  private seqFor(key: string): number {
+    let seq = this.seqs.get(key);
     if (seq === undefined) {
       seq = this.nextSeq++;
-      this.seqs.set(artifactId, seq);
+      this.seqs.set(key, seq);
     }
     return seq;
   }
 
   private takeWork(): PendingWork {
-    const work: PendingWork = {
-      removedSessions: this.removedSessions,
-      removedArtifacts: this.removedArtifacts,
-      dirty: this.dirty,
-    };
-    this.removedSessions = new Set();
-    this.removedArtifacts = new Map();
+    const work: PendingWork = { removed: this.removed, prune: this.prune, dirty: this.dirty };
+    this.removed = new Map();
+    this.prune = new Set();
     this.dirty = new Map();
+    this.urgent = false;
     return work;
   }
 
-  private requeueRemovedSession(sessionId: string): void { this.removedSessions.add(sessionId); }
-
-  private requeueRemovedArtifact(id: string, sessionId: string): void {
-    if (!this.dirty.has(id)) this.removedArtifacts.set(id, sessionId);
+  private requeue(work: PendingWork): void {
+    for (const [key, ref] of work.removed) this.requeueRemoved(key, ref);
+    for (const sessionId of work.prune) this.prune.add(sessionId);
+    for (const [key, artifact] of work.dirty) this.requeueDirty(key, artifact);
   }
 
-  private requeueDirty(artifact: Artifact): void {
-    if (!this.removedArtifacts.has(artifact.id) && !this.dirty.has(artifact.id)) this.dirty.set(artifact.id, artifact);
+  private requeueRemoved(key: string, ref: RemovedRef): void {
+    if (!this.dirty.has(key)) this.removed.set(key, ref);
+    this.prune.add(ref.sessionId);
+  }
+
+  private requeueDirty(key: string, artifact: Artifact): void {
+    if (!this.tombstones.has(key) && !this.dirty.has(key)) this.dirty.set(key, artifact);
   }
 
   // ---------- write plan ----------------------------------------------------
@@ -388,9 +480,10 @@ export class ArtifactStore {
    * current state and committed (as "known on disk") only after the writes land.
    */
   private plan(artifact: Artifact): WritePlan {
-    const seq = this.seqFor(artifact.id);
+    const key = keyOf(artifact.sessionId, artifact.id);
+    const seq = this.seqFor(key);
     const dir = this.artifactDir(artifact.sessionId, artifact.id);
-    const state = this.states.get(artifact.id);
+    const state = this.states.get(key);
     const ext = versionExtension(artifact.kind);
     const ops: PlanOp[] = [];
 
@@ -415,7 +508,11 @@ export class ArtifactStore {
     return {
       dir,
       ops,
-      commit: () => { this.states.set(artifact.id, { sessionId: artifact.sessionId, maxVersion, meta, draft }); },
+      commit: () => {
+        // Removed while the writes ran: it is gone, and must not be remembered as on disk.
+        if (this.tombstones.has(key)) return;
+        this.states.set(key, { sessionId: artifact.sessionId, maxVersion, meta, draft });
+      },
     };
   }
 
@@ -425,170 +522,246 @@ export class ArtifactStore {
     const work = this.takeWork();
     this.stats.flushes++;
     let ok = true;
-    try {
-      await this.ensureLayoutAsync();
-    } catch (error) {
-      logger.error(`[ArtifactStore] Cannot prepare ${this.rootDir}: ${String(error)}`);
-      this.requeue(work);
-      return false;
+    const removedIds: string[] = [];
+
+    for (const [key, ref] of work.removed) {
+      try {
+        await this.removeArtifactDir(this.artifactDir(ref.sessionId, ref.id));
+        removedIds.push(ref.id);
+      } catch (error) {
+        logger.error(`[ArtifactStore] Could not remove artifact ${ref.id}: ${String(error)}`);
+        this.requeueRemoved(key, ref);
+        ok = false;
+      }
     }
 
-    for (const sessionId of work.removedSessions) {
-      try {
-        await rm(this.sessionDir(sessionId), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-      } catch (error) {
-        logger.error(`[ArtifactStore] Could not remove session ${sessionId}: ${String(error)}`);
-        this.requeueRemovedSession(sessionId);
-        ok = false;
-      }
-    }
-    for (const [id, sessionId] of work.removedArtifacts) {
-      if (work.removedSessions.has(sessionId)) continue;
-      try {
-        await rm(this.artifactDir(sessionId, id), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-      } catch (error) {
-        logger.error(`[ArtifactStore] Could not remove artifact ${id}: ${String(error)}`);
-        this.requeueRemovedArtifact(id, sessionId);
-        ok = false;
-      }
-    }
-    for (const artifact of work.dirty.values()) {
-      // Removed while this flush was running: its directory goes in the next one.
-      if (this.removedArtifacts.has(artifact.id)) continue;
+    for (const [key, artifact] of work.dirty) {
+      // Removed after this flush began (a durable clear): never write it back.
+      if (this.tombstones.has(key)) continue;
       const plan = this.plan(artifact);
       try {
         await mkdir(plan.dir, { recursive: true });
         for (const op of plan.ops) {
+          if (this.tombstones.has(key)) break;
           if ('remove' in op) await rm(op.remove, { force: true });
-          else await atomicWriteFile(op.path, op.data);
+          else await this.writeAtomic(op.path, op.data);
           this.stats.files++;
         }
         plan.commit();
       } catch (error) {
         logger.error(`[ArtifactStore] Could not write artifact ${artifact.id}: ${String(error)}`);
-        this.requeueDirty(artifact);
+        this.requeueDirty(key, artifact);
         ok = false;
       }
     }
+
+    for (const sessionId of work.prune) await this.pruneSessionDir(sessionId);
+    if (ok) await this.commitMarkerAsync(work);
+    await this.notifyRemoved(removedIds);
     return ok;
   }
 
-  // ---------- flush (sync: shutdown, durable removals, migration) -----------
+  /** The session folder goes only if it is empty: rmdir, never a recursive remove. */
+  private async pruneSessionDir(sessionId: string): Promise<void> {
+    try {
+      await rmdir(this.sessionDir(sessionId));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') {
+        logger.warn(`[ArtifactStore] Could not remove empty session folder ${sessionId}: ${String(error)}`);
+      }
+    }
+  }
 
-  /** Write everything pending, blocking. Only the flusher calls this, and only with no async flush in flight. */
+  private pruneSessionDirSync(sessionId: string): void {
+    try {
+      rmdirSync(this.sessionDir(sessionId));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') {
+        logger.warn(`[ArtifactStore] Could not remove empty session folder ${sessionId}: ${String(error)}`);
+      }
+    }
+  }
+
+  private async notifyRemoved(artifactIds: string[]): Promise<void> {
+    if (artifactIds.length === 0 || !this.onRemoved) return;
+    try {
+      await this.onRemoved(artifactIds);
+    } catch (error) {
+      logger.error(`[ArtifactStore] Cleanup after removing ${artifactIds.length} artifact(s) failed: ${String(error)}`);
+    }
+  }
+
+  // ---------- flush (sync: shutdown, durable removals, startup merges) -------
+
+  /** Write everything pending, blocking. Only the flusher, close() and startup call this, never with an async flush in flight. */
   private flushSync(): boolean {
     const work = this.takeWork();
     this.stats.flushes++;
     let ok = true;
-    try {
-      this.ensureLayoutSync();
-    } catch (error) {
-      logger.error(`[ArtifactStore] Cannot prepare ${this.rootDir}: ${String(error)}`);
-      this.requeue(work);
-      return false;
+    const removedIds: string[] = [];
+
+    for (const [key, ref] of work.removed) {
+      try {
+        this.removeArtifactDirSync(this.artifactDir(ref.sessionId, ref.id));
+        removedIds.push(ref.id);
+      } catch (error) {
+        logger.error(`[ArtifactStore] Could not remove artifact ${ref.id}: ${String(error)}`);
+        this.requeueRemoved(key, ref);
+        ok = false;
+      }
     }
 
-    for (const sessionId of work.removedSessions) {
-      if (!this.removeSync(this.sessionDir(sessionId), `session ${sessionId}`)) {
-        this.requeueRemovedSession(sessionId);
-        ok = false;
-      }
-    }
-    for (const [id, sessionId] of work.removedArtifacts) {
-      if (work.removedSessions.has(sessionId)) continue;
-      if (!this.removeSync(this.artifactDir(sessionId, id), `artifact ${id}`)) {
-        this.requeueRemovedArtifact(id, sessionId);
-        ok = false;
-      }
-    }
-    for (const artifact of work.dirty.values()) {
-      if (this.removedArtifacts.has(artifact.id)) continue;
+    for (const [key, artifact] of work.dirty) {
+      if (this.tombstones.has(key)) continue;
       try {
-        this.writePlanSync(this.plan(artifact), false);
+        this.writePlanSync(this.plan(artifact), 'atomic');
       } catch (error) {
         logger.error(`[ArtifactStore] Could not write artifact ${artifact.id}: ${String(error)}`);
-        this.requeueDirty(artifact);
+        this.requeueDirty(key, artifact);
         ok = false;
       }
     }
+
+    for (const sessionId of work.prune) this.pruneSessionDirSync(sessionId);
+    if (ok) this.commitMarkerIfDue(work);
+    this.notifyRemovedSync(removedIds);
     return ok;
   }
 
-  private writePlanSync(plan: WritePlan, direct: boolean): void {
+  private writePlanSync(plan: WritePlan, mode: 'atomic' | 'direct' | 'direct-unflushed'): void {
     mkdirSync(plan.dir, { recursive: true });
     for (const op of plan.ops) {
       if ('remove' in op) rmSync(op.remove, { force: true });
-      else if (direct) writeFileSync(op.path, op.data, 'utf8');
-      else atomicWriteFileSync(op.path, op.data);
+      else if (mode === 'direct') writeFileDurableSync(op.path, op.data);
+      else if (mode === 'direct-unflushed') writeFileSync(op.path, op.data, 'utf8');
+      else this.writeAtomicSync(op.path, op.data);
       this.stats.files++;
     }
     plan.commit();
   }
 
-  /** Durable removal: finish this change's removals before returning. */
+  private notifyRemovedSync(artifactIds: string[]): void {
+    if (artifactIds.length === 0 || !this.onRemoved) return;
+    try {
+      const pending = this.onRemoved(artifactIds);
+      if (pending) void Promise.resolve(pending).catch(error => logger.error(`[ArtifactStore] Cleanup after removal failed: ${String(error)}`));
+    } catch (error) {
+      logger.error(`[ArtifactStore] Cleanup after removing ${artifactIds.length} artifact(s) failed: ${String(error)}`);
+    }
+  }
+
+  /** Durable removal: finish this session's removals before returning. */
   private removeNowSync(sessionId: string): boolean {
     let ok = true;
-    if (this.removedSessions.has(sessionId)) {
-      if (this.removeSync(this.sessionDir(sessionId), `session ${sessionId}`)) this.removedSessions.delete(sessionId);
-      else ok = false;
+    const removedIds: string[] = [];
+    for (const [key, ref] of [...this.removed]) {
+      if (ref.sessionId !== sessionId) continue;
+      try {
+        this.removeArtifactDirSync(this.artifactDir(ref.sessionId, ref.id));
+        this.removed.delete(key);
+        removedIds.push(ref.id);
+      } catch (error) {
+        logger.error(`[ArtifactStore] Could not remove artifact ${ref.id}: ${String(error)}`);
+        ok = false;
+      }
     }
-    for (const [id, owner] of [...this.removedArtifacts]) {
-      if (owner !== sessionId) continue;
-      if (this.removeSync(this.artifactDir(owner, id), `artifact ${id}`)) this.removedArtifacts.delete(id);
-      else ok = false;
-    }
-    if (this.hasPending()) this.flusher.schedule();
+    if (this.prune.delete(sessionId)) this.pruneSessionDirSync(sessionId);
+    this.notifyRemovedSync(removedIds);
+    if (this.hasPending()) this.kick();
     return ok;
   }
 
-  private removeSync(path: string, what: string): boolean {
+  // ---------- layout marker + bulk import -----------------------------------
+
+  /**
+   * Mark the store complete and authoritative. Written after the artifacts it
+   * covers are on disk (and, for a migration, after they were read back and
+   * compared) — never before.
+   */
+  commitLayout(extra: Record<string, unknown> = {}): void {
+    if (!this.markerAllowed) return;
+    mkdirSync(this.rootDir, { recursive: true });
+    this.writeAtomicSync(this.layoutPath, JSON.stringify({ format: LAYOUT_FORMAT, createdAt: Date.now(), ...extra }));
+    this.markerPresent = true;
+  }
+
+  private async commitMarkerAsync(work: PendingWork): Promise<void> {
+    if (!this.markerAllowed || this.hasLayout() || !this.wroteAnything(work)) return;
     try {
-      rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-      return true;
+      await mkdir(this.rootDir, { recursive: true });
+      await this.writeAtomic(this.layoutPath, JSON.stringify({ format: LAYOUT_FORMAT, createdAt: Date.now() }));
+      this.markerPresent = true;
     } catch (error) {
-      logger.error(`[ArtifactStore] Could not remove ${what}: ${String(error)}`);
-      return false;
+      logger.error(`[ArtifactStore] Could not write the layout marker: ${String(error)}`);
     }
   }
 
-  private requeue(work: PendingWork): void {
-    for (const sessionId of work.removedSessions) this.requeueRemovedSession(sessionId);
-    for (const [id, sessionId] of work.removedArtifacts) this.requeueRemovedArtifact(id, sessionId);
-    for (const artifact of work.dirty.values()) this.requeueDirty(artifact);
+  private commitMarkerIfDue(work: PendingWork): void {
+    if (!this.markerAllowed || this.hasLayout() || !this.wroteAnything(work)) return;
+    try {
+      this.commitLayout();
+    } catch (error) {
+      logger.error(`[ArtifactStore] Could not write the layout marker: ${String(error)}`);
+    }
   }
 
-  // ---------- layout marker + bulk import ----------------------------------
-
-  private ensureLayoutSync(): void {
-    if (this.layoutReady) return;
-    mkdirSync(this.rootDir, { recursive: true });
-    if (!this.hasLayout()) atomicWriteFileSync(join(this.rootDir, LAYOUT_FILE), this.layoutJson());
-    this.layoutReady = true;
-  }
-
-  private async ensureLayoutAsync(): Promise<void> {
-    if (this.layoutReady) return;
-    await mkdir(this.rootDir, { recursive: true });
-    if (!this.hasLayout()) await atomicWriteFile(join(this.rootDir, LAYOUT_FILE), this.layoutJson());
-    this.layoutReady = true;
-  }
-
-  private layoutJson(extra: Record<string, unknown> = {}): string {
-    return JSON.stringify({ format: LAYOUT_FORMAT, createdAt: Date.now(), ...extra });
+  /** The marker is for a store that holds something; an empty flush leaves it alone. */
+  private wroteAnything(work: PendingWork): boolean {
+    return work.dirty.size > 0;
   }
 
   /**
    * Write a whole store in one go (migration). Files go straight to their final
-   * names — nothing reads this directory until the marker exists, and the marker
-   * is the last thing written — so a crash midway leaves an unmarked directory
-   * the next start recognises as incomplete.
+   * names and (unless `flush: false`, for fixtures) are flushed to the device;
+   * nothing reads this directory as authoritative until the marker exists, and
+   * the marker is NOT written here — the caller writes it (commitLayout) once it
+   * has read everything back.
    */
-  importAllSync(all: Record<string, Artifact[]>, marker: Record<string, unknown> = {}): void {
+  importAllSync(all: Record<string, Artifact[]>, options: { flush?: boolean } = {}): void {
     mkdirSync(this.rootDir, { recursive: true });
+    const mode = options.flush === false ? 'direct-unflushed' : 'direct';
     for (const artifacts of Object.values(all)) {
-      for (const artifact of artifacts) this.writePlanSync(this.plan(artifact), true);
+      for (const artifact of artifacts) this.writePlanSync(this.plan(artifact), mode);
     }
-    atomicWriteFileSync(join(this.rootDir, LAYOUT_FILE), this.layoutJson(marker));
-    this.layoutReady = true;
+  }
+
+  // ---------- stray temp files ----------------------------------------------
+
+  /**
+   * Remove temp files a process killed mid-write left behind. Only files this
+   * store's own atomic writes can have produced (by name), inside its own
+   * folders, and only stale ones: a young one may belong to a write still
+   * running. Returns how many were removed.
+   */
+  async sweepStray(minAgeMs = STRAY_MIN_AGE_MS): Promise<number> {
+    let swept = 0;
+    const clear = async (dir: string, pattern: RegExp): Promise<void> => {
+      let names: string[];
+      try {
+        names = await readdir(dir);
+      } catch {
+        return;
+      }
+      for (const name of names) {
+        if (!pattern.test(name)) continue;
+        const path = join(dir, name);
+        try {
+          if (Date.now() - (await stat(path)).mtimeMs < minAgeMs) continue;
+          await unlink(path);
+          swept++;
+        } catch { /* gone already, or locked: next start */ }
+      }
+    };
+    await clear(this.rootDir, STRAY_ROOT_FILE);
+    for (const sessionName of this.listDirs(this.rootDir)) {
+      for (const artifactName of this.listDirs(join(this.rootDir, sessionName))) {
+        await clear(join(this.rootDir, sessionName, artifactName), STRAY_ARTIFACT_FILE);
+      }
+    }
+    if (swept > 0) logger.info(`[ArtifactStore] Swept ${swept} stray temp file(s)`);
+    return swept;
   }
 }
+

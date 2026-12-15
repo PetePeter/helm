@@ -284,7 +284,7 @@ session age, any pending handover note, and the PreCompact
   time, in request order, so N workers compacting together hold one parsed
   transcript, not N. `create` + `pruneKind` are write-behind in the artifact store, so
   they cost one coalesced write. If the session closes while the log streams, nothing
-  is created and the copy is removed.
+  is created and the copy is removed. On quit the cleanup gives a snapshot still streaming up to 2 s to land (and then flushes the artifact store) before anything is disposed.
 - The artifact's kind is **`compact`** — markdown underneath (renders,
   downloads as `.md`), its own kind so desktop and phone badge it COMPACT.
   Only Helm mints it; `artifact_create` still accepts markdown/html only.

@@ -113,7 +113,7 @@ describe('legacy artifacts.yaml -> per-session folders', { timeout: 30_000 }, ()
     const all = legacyData();
     writeLegacy(all);
     const { store, artifacts } = open();
-    const manager = new ArtifactManager((a, change) => store!.record(a, change), Date.now, undefined, () => store!.drain());
+    const manager = new ArtifactManager((a, change) => store!.record(a, change), Date.now, undefined, store!);
     manager.importAll(artifacts);
 
     const manifesto = manager.getForSession('session-0').find(a => a.versions.length === 40)!;
@@ -147,13 +147,11 @@ describe('legacy artifacts.yaml -> per-session folders', { timeout: 30_000 }, ()
     expect(readdirSync(root).some(name => name.startsWith('artifacts.incomplete-'))).toBe(true);
   });
 
-  it('sets a stray legacy file aside, untouched, when the new layout already exists', () => {
+  it('sets a stale legacy file aside, untouched, when the new layout already exists', () => {
     writeLegacy(legacyData());
     const first = open();
-    const stray = YAML.stringify({ artifacts: { 'old-build': [{
-      id: 'x1', sessionId: 'old-build', title: 'Made by an older build', kind: 'markdown',
-      versions: [{ version: 1, content: 'kept aside', createdAt: 1 }], createdAt: 1, updatedAt: 1,
-    }] } });
+    // An older build ran in between and left a file that holds nothing the store lacks.
+    const stray = YAML.stringify({ artifacts: {} });
     writeFileSync(legacyFile, stray, 'utf8');
 
     const second = open();

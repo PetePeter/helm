@@ -69,38 +69,74 @@ versions) and each change froze the main thread for seconds. Versions are immuta
 so a change now costs one new body file plus a few-KB meta file, for that artifact only.
 
 - **A session owns a folder.** Artifacts still die with their session, exactly where
-  [Lifecycle](#lifecycle--tied-to-the-recycle-bin) says: clearing a session is one
-  directory removal. Nothing new deletes anything. Ids are never trusted as paths:
-  plain lowercase tokens are used as folder names, anything else (an empty session id
-  goes to `_unscoped`) is hashed; the real ids live in `meta.json`.
-- **Write-behind.** `ArtifactManager` hands its persist sink *what changed*
-  (`ArtifactChange`); `ArtifactStore` marks it and writes after a 1 s quiet window —
-  async, atomic (temp file + rename), per artifact — so a burst of updates is one write
-  and the hot path is a map insert. The meta file is written last, so it is the commit
-  point: it never lists a body that is not on disk, and a crash leaves the old artifact
-  or the new one, never a torn file. On quit `flushPersist()` waits out the write in
-  flight and writes the rest (waiting first matters: a blocking write racing a running
-  one could be overwritten by the older bytes landing last). A recycle-bin purge
-  (`clearSession(id, true)`) needs the removal on disk before it returns, so it is the
-  one synchronous path.
+  [Lifecycle](#lifecycle--tied-to-the-recycle-bin) says. Nothing new deletes anything.
+  Removal only ever touches what the store wrote and knows: an artifact's own folder,
+  then its session folder *only if that is now empty* (a plain `rmdir`). So a removal
+  that has to be retried can never reach an artifact created after it was asked for,
+  and an artifact the store could not load at startup (damaged meta, a transient
+  read error) is left on disk with its folder rather than swept up with its siblings.
+  Ids are never trusted as paths: plain lowercase tokens are used as folder names,
+  anything else (an empty session id goes to `_unscoped`) is hashed; the real ids live
+  in `meta.json`.
+- **Writes are async and atomic; only drafts wait.** `ArtifactManager` hands its persist
+  sink *what changed* (`ArtifactChange`). A save — create, update, rename, intent,
+  delete, a manifesto edit from MCP or IPC — goes out on the next turn (a burst in one
+  turn is still one write; there is no timer), so a hard kill loses at most a write in
+  flight. Only the editor's draft autosave, which fires every 500 ms while someone
+  types, waits out a 1 s quiet window. Each file is written to a temp file, flushed to
+  the device, then renamed, so a crash leaves a stray temp file at worst (swept at the
+  next start, only the store's own, only stale ones) and the meta file — written last —
+  is the commit point: it never lists a body that is not on disk. On quit
+  `flushPersist()` waits out the write in flight and writes the rest (waiting first
+  matters: a blocking write racing a running one could be overwritten by the older
+  bytes landing last); `dispose()` (profile removal, runtime teardown) writes what is
+  pending and writes through from then on. A recycle-bin purge (`clearSession(id,
+  true)`) needs the removal on disk before it returns, so it is the one synchronous
+  path; an in-flight write consults a tombstone set before touching disk, so it cannot
+  write back what that purge just removed. A quit that never runs cleanup (a native crash,
+  Task Manager, Windows shutdown or logoff) loses at most the write in flight plus up to
+  1 s of draft autosave.
+- **The marker (`layout.json`) means "complete and authoritative".** It is what makes the
+  store win over a legacy `artifacts.yaml` at the next start, so it is written only
+  once that is true: by the migration *after* its read-back check, or by an ordinary
+  flush *after* the artifacts it covers are on disk — never first, and never on the
+  fallback that runs when a migration could not be verified. A start that finds a
+  legacy file and no marker therefore always means "the migration did not finish": it
+  is redone from the legacy file, and the unfinished folder is set aside
+  (`artifacts.incomplete-<date>`), not built on. A crash anywhere in a migration or
+  its fallback cannot promote a partial store.
 - **Lazy bodies.** Startup reads only `meta.json` files; a version's `content` is read
   from disk the first time something touches it (an accessor, so the `Artifact` shape
-  callers see is unchanged, and it serialises like plain data over IPC/MCP).
+  callers see is unchanged, and it serialises like plain data over IPC/MCP). A read
+  that fails returns '' but is *not remembered*: the next access tries again, and
+  anything about to copy or inject the body (`copySession`, manifesto delivery) checks
+  first and refuses/omits rather than taking the blank.
 - **Creation order is data.** `meta.json` carries a `seq`, so load restores artifact
   order within a session (manifesto delivery order depends on it).
 - **Migration.** On first start with a legacy `artifacts.yaml`, `artifact-migration.ts`
-  writes the folders, reads them back through a fresh store and compares every
-  session, id, order, field, draft and version body. Only if that is identical is the
-  old file *renamed* to `artifacts.yaml.migrated-<date>` — it is never deleted, edited
-  or trimmed, and no history is dropped. Any failure leaves the old file in place (an
-  unparseable one also keeps persistence off for that run, so a damaged file is never
-  built over). A stray legacy file beside an existing store (an older build was run
-  after migrating) is set aside the same way. Attachments are a separate store keyed by
-  artifact id (`artifact-attachments/`) and are untouched. Downgrading to a build that
-  only knows `artifacts.yaml` starts it with no artifacts; the folders are not lost.
+  writes the folders (each file flushed to the device — one-off, a few seconds on a
+  40 MB store), reads them back through a fresh store and compares every session, id,
+  order, field, draft and version body. Only if that is identical is the marker
+  written and the old file *renamed* to `artifacts.yaml.migrated-<date>` — it is never
+  deleted, edited or trimmed, and no history is dropped. Any failure leaves the old
+  file in place and (without a marker) keeps trusting it next start; an unparseable
+  one also keeps persistence off for that run, so a damaged file is never built over.
+  The same artifact id under two sessions migrates fine (folders are per session); the
+  same id twice in ONE session cannot share a folder, so that legacy file stays
+  authoritative. A stray legacy file beside a verified store (an older build was run
+  after migrating, and wrote a new `artifacts.yaml`) is merged — artifacts the store
+  lacks are brought over, the store wins on conflicts — and then set aside.
+  Attachments are a separate store keyed by artifact id (`artifact-attachments/`) and
+  are untouched.
+- **Deleting an artifact and its attachments is one ordered step.** The attachments go
+  *after* the artifact's folder is removed, in the same flush (`onRemoved`, which also
+  writes the attachment index): a crash in between leaves orphaned attachments, which
+  startup prunes, never an artifact whose attachments have vanished.
 - **Attachment index** (`artifact-attachments/index.json`) is cached in memory and
-  written behind the same way (it used to be rewritten, non-atomically, on every add and
-  delete — twice per compaction snapshot). Deleting an attachment directory is a rename
+  written on the next turn, atomically and flushed to the device (it used to be
+  rewritten whole, synchronously and non-atomically, on every add and delete — twice per
+  compaction snapshot). Stale `.part` files, an index temp file and trash left by a
+  crash are swept at startup. Deleting an attachment directory is a rename
   plus a background remove: a freshly written 100 MB transcript took up to ~2 s to
   delete synchronously while antivirus scanned it.
 

@@ -31,17 +31,17 @@ afterEach(() => {
 function openLarge(): { manager: ArtifactManager; store: ArtifactStore; loadMs: number } {
   root = makeTempRoot('helm-artifact-perf-');
   const dir = join(root, 'artifacts');
-  new ArtifactStore(dir).importAllSync(big.all);
+  new ArtifactStore(dir).importAllSync(big.all, { flush: false }); // fixture only: no need to fsync it
 
   const started = performance.now();
   const { store, artifacts } = openArtifactStorage({ dir, legacyFile: join(root, 'artifacts.yaml'), coalesceMs: 60_000 });
   const loadMs = performance.now() - started;
-  const manager = new ArtifactManager((all, change) => store!.record(all, change), Date.now, undefined, () => store!.drain());
+  const manager = new ArtifactManager((all, change) => store!.record(all, change), Date.now, undefined, store!);
   manager.importAll(artifacts);
   return { manager, store: store!, loadMs };
 }
 
-describe('artifact store cost per change on a ~31 MB store', () => {
+describe('artifact store cost per change on a ~31 MB store', { timeout: 60_000 }, () => {
   it('artifact_update stays in the low milliseconds on the main thread', async () => {
     const { manager, loadMs } = openLarge();
     const body = 'x'.repeat(126 * 1024);

@@ -16,14 +16,18 @@ import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { logger } from '../utils/logger.js';
 import type { Artifact } from '../types/artifact.js';
-import { ArtifactStore } from './artifact-store.js';
+import { ArtifactStore, type ArtifactStoreOptions } from './artifact-store.js';
 import { loadLegacyArtifacts } from './artifact-persistence.js';
 
 export type MigrationResult =
   | { status: 'none' }
   | { status: 'migrated'; sessions: number; artifacts: number; versions: number; backup?: string; ms: number }
-  /** The new layout was already authoritative; a stray legacy file was set aside untouched. */
-  | { status: 'superseded'; backup?: string }
+  /**
+   * The new layout was already authoritative, so the legacy file is stale. It is
+   * returned (when readable) for the caller to merge what the store lacks — an
+   * older build may have written new artifacts into it — and set aside.
+   */
+  | { status: 'superseded'; legacy?: Record<string, Artifact[]> }
   /** The legacy file exists but cannot be parsed. It is left alone. */
   | { status: 'unreadable'; error: string }
   /** The new layout could not be written or proven identical. The legacy file is left alone. */
@@ -106,6 +110,11 @@ export function diffArtifacts(
   return problems;
 }
 
+/** Rename the legacy file out of the way (never delete it). Returns its new name, if it could be renamed. */
+export function setAsideLegacy(legacyFile: string, now: () => number = Date.now): string | undefined {
+  return setAside(legacyFile, 'migrated', now());
+}
+
 export function migrateLegacyArtifacts(
   store: ArtifactStore,
   legacyFile: string,
@@ -113,10 +122,12 @@ export function migrateLegacyArtifacts(
 ): MigrationResult {
   if (!existsSync(legacyFile)) return { status: 'none' };
 
-  // The per-session store was already in use: it is the truth, whatever this file holds.
+  // A verified per-session store is in use: it is the truth. The caller merges
+  // anything this stale file has that the store lacks, then sets it aside.
   if (store.hasLayout()) {
-    logger.warn(`[ArtifactMigration] ${basename(legacyFile)} found beside an existing per-session store — setting it aside`);
-    return { status: 'superseded', backup: setAside(legacyFile, 'migrated', now()) };
+    logger.warn(`[ArtifactMigration] ${basename(legacyFile)} found beside an existing per-session store`);
+    const read = loadLegacyArtifacts(legacyFile);
+    return { status: 'superseded', ...(read.status === 'ok' ? { legacy: read.data } : {}) };
   }
 
   const started = Date.now();
@@ -132,6 +143,9 @@ export function migrateLegacyArtifacts(
     logger.error(`[ArtifactMigration] ${reason}; ${basename(legacyFile)} left in place`);
     if (existsSync(store.rootDir)) setAside(store.rootDir, 'failed', now());
     store.resetKnownState();
+    // Whatever the fallback now writes is not a verified store: no marker, so a
+    // restart (even one that follows a crash mid-write) trusts the legacy file.
+    store.suppressLayoutMarker();
     return { status: 'unverified', reason, data };
   };
 
@@ -143,7 +157,7 @@ export function migrateLegacyArtifacts(
   }
 
   try {
-    store.importAllSync(data, { migratedFrom: basename(legacyFile) });
+    store.importAllSync(data);
   } catch (error) {
     return fail(`Writing the per-session store failed: ${String(error)}`);
   }
@@ -151,6 +165,13 @@ export function migrateLegacyArtifacts(
   // Read it back through a fresh store — nothing cached — and compare everything.
   const problems = diffArtifacts(data, new ArtifactStore(store.rootDir).loadAll());
   if (problems.length > 0) return fail(`The per-session store does not match the legacy file (${problems.join('; ')})`);
+
+  // Only now is the store worth trusting over the legacy file.
+  try {
+    store.commitLayout({ migratedFrom: basename(legacyFile) });
+  } catch (error) {
+    return fail(`Writing the layout marker failed: ${String(error)}`);
+  }
 
   const result = {
     status: 'migrated' as const,
@@ -180,10 +201,13 @@ export function openArtifactStorage(options: {
   legacyFile: string;
   now?: () => number;
   coalesceMs?: number;
+  /** Runs after artifact folders are removed, in the same flush (drop their attachments here). */
+  onRemoved?: ArtifactStoreOptions['onRemoved'];
   /** Test seam: build the store (e.g. one that fails to write). */
-  createStore?: (dir: string) => ArtifactStore;
+  createStore?: (dir: string, options: ArtifactStoreOptions) => ArtifactStore;
 }): ArtifactStorage {
-  const store = options.createStore?.(options.dir) ?? new ArtifactStore(options.dir, { coalesceMs: options.coalesceMs });
+  const storeOptions: ArtifactStoreOptions = { coalesceMs: options.coalesceMs, onRemoved: options.onRemoved };
+  const store = options.createStore?.(options.dir, storeOptions) ?? new ArtifactStore(options.dir, storeOptions);
   const migration = migrateLegacyArtifacts(store, options.legacyFile, options.now);
 
   if (migration.status === 'unreadable') {
@@ -197,5 +221,39 @@ export function openArtifactStorage(options: {
     store.markAllDirty(migration.data);
     return { store, artifacts: migration.data, migration };
   }
-  return { store, artifacts: store.loadAll(), migration };
+  const artifacts = store.loadAll();
+  if (migration.status === 'superseded') mergeStaleLegacy(store, artifacts, options.legacyFile, migration.legacy, options.now);
+  void store.sweepStray();
+  return { store, artifacts, migration };
+}
+
+/**
+ * An older build run after the migration finds no artifacts.yaml and starts a
+ * new one; its artifacts would be hidden by the store winning. Bring over what
+ * the store does not have (the store wins on any conflict), write it, and only
+ * then set the stale file aside. If the merge cannot be written the file stays.
+ */
+function mergeStaleLegacy(
+  store: ArtifactStore,
+  artifacts: Record<string, Artifact[]>,
+  legacyFile: string,
+  legacy: Record<string, Artifact[]> | undefined,
+  now: (() => number) | undefined,
+): void {
+  const missing: Record<string, Artifact[]> = {};
+  for (const [sessionId, list] of Object.entries(legacy ?? {})) {
+    const have = new Set((artifacts[sessionId] ?? []).map(a => a.id));
+    const extra = list.filter(a => !have.has(a.id));
+    if (extra.length > 0) missing[sessionId] = extra;
+  }
+  const count = Object.values(missing).reduce((sum, list) => sum + list.length, 0);
+  if (count > 0) {
+    if (!store.writeSync(missing)) {
+      logger.error(`[ArtifactMigration] Could not write ${count} artifact(s) found in ${basename(legacyFile)}; it was left in place`);
+      return;
+    }
+    for (const [sessionId, list] of Object.entries(missing)) (artifacts[sessionId] ??= []).push(...list);
+    logger.info(`[ArtifactMigration] Merged ${count} artifact(s) written by an older build from ${basename(legacyFile)}`);
+  }
+  setAsideLegacy(legacyFile, now);
 }
