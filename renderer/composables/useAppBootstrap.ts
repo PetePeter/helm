@@ -522,7 +522,10 @@ export async function adoptReturnedSession(sessionId: string, options: { activat
     tm.adoptTerminal(sessionId, session.cliType, session.workingDir, session.name,
       attach?.success ? attach.replay ?? '' : undefined);
   }
-  if (options.activate ?? state.activeSessionId === sessionId) tm.switchTo(sessionId);
+  // An empty main window takes the returned session on screen: leaving nothing
+  // active would show a blank pane with the row focused but not selected.
+  const activate = options.activate ?? (state.activeSessionId === sessionId || state.activeSessionId === null);
+  if (activate) tm.switchTo(sessionId);
 }
 
 /**

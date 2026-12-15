@@ -263,6 +263,18 @@ describe('useAppBootstrap applyGridSnapshot', () => {
     expect(mockSwitchTo).toHaveBeenCalledWith('a');
   });
 
+  it('a session returned to a main window with nothing on screen becomes the active one', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    state.activeSessionId = null;
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockSwitchTo).toHaveBeenCalledWith('a');
+  });
+
   it('a returned session that is not the active one is adopted without stealing the terminal pane', async () => {
     const mod = await import('../renderer/composables/useAppBootstrap.js');
     const { whenReturned } = await import('../renderer/grid/grid-return.js');
