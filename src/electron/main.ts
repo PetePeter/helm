@@ -430,10 +430,10 @@ app.whenReady().then(async () => {
     ? join(__dirname, '..', 'config')
     : join(process.cwd(), 'src', 'config');
   seedConfigIfNeeded(bundled, globalConfigDir, {
-    exclude: ['cli-types.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
+    exclude: ['cli-types.yaml', 'roles.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
   });
   seedConfigIfNeeded(bundled, profileConfigDir, {
-    include: ['cli-types.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
+    include: ['cli-types.yaml', 'roles.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
   });
   migrateLegacyDraftStore(profileConfigDir);
 

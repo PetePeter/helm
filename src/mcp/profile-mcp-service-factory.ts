@@ -85,6 +85,7 @@ export function createProfileRuntimeMcpServiceSet(
   service.setTodoManager(runtime.todoManager);
   service.setUserTaskManager(runtime.userTaskManager);
   service.setMqttTriggerManager(runtime.mqttTriggerManager);
+  service.setRoleManager(runtime.roleManager);
   service.setRecycleBinService(runtime.recycleBinManager, runtime.userProfileId, options.restoreRecycleBinEntry);
   service.setMemoryManager(runtime.memoryManager, runtime.memoryAttachmentManager, runtime.artifactTempRegistry);
   service.setMessManager(runtime.messManager);

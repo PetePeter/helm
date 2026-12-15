@@ -9,6 +9,7 @@ import type { UserTaskAttachRequest } from '../services/helm-user-task-service.j
 import type { UserTaskChecklistItemInput } from '../../types/user-task.js';
 import type { ScheduledTaskFrozenPolicy } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
+import { ROLE_WRITE_SCOPES } from '../../types/factory.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
 import { deviceIdFromMobileSessionId, isMobileSessionId } from '../../mobile/mobile-identity.js';
 import { parsePlanTask } from '../../session/operator-tasks.js';
@@ -734,6 +735,7 @@ export async function callMcpTool(
             ...(typeof args.runtimeGroupId === 'string' ? { runtimeGroupId: args.runtimeGroupId } : {}),
             ...(typeof args.initialPrompt === 'string' ? { initialPrompt: args.initialPrompt } : {}),
             ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
+            ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
           },
         );
         return operatorTask ? { ...created, ...trackOperatorTask(service, operatorTask, created.id) } : created;
@@ -1123,6 +1125,19 @@ export async function callMcpTool(
         return service.cancelScheduledTask(asString(args.id, 'id is required'));
       case 'scheduler_delete':
         return service.deleteScheduledTask(asString(args.id, 'id is required'));
+      case 'role_list':
+        return service.listRoles();
+      case 'role_get':
+        return service.getRole(asString(args.id, 'id is required'));
+      case 'role_set':
+        return service.setRole({
+          id: asString(args.id, 'id is required'),
+          ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
+          ...(args.skills !== undefined ? { skills: asStringArray(args.skills, 'skills must be a list of skill ids') } : {}),
+          ...(args.write !== undefined ? { write: asEnum(args.write, ROLE_WRITE_SCOPES, 'write') } : {}),
+          ...(args.canSpawn !== undefined ? { canSpawn: asBoolean(args.canSpawn, 'canSpawn must be a boolean') } : {}),
+          ...(typeof args.brief === 'string' ? { brief: args.brief } : {}),
+        });
       case 'mqtt_rule_create': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
         if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');

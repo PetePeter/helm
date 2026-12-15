@@ -1,0 +1,28 @@
+# Software Factory roles: a job layered on top of a CLI type.
+# write: none | worktree | any.  canSpawn: may the role create further sessions.
+# `adhoc` is the default and cannot be changed; edit or add the others freely.
+roles:
+  - id: adhoc
+    name: Ad hoc
+    skills: []
+    write: any
+    canSpawn: true
+    brief: ""
+  - id: boss
+    name: Boss
+    skills: []
+    write: none
+    canSpawn: true
+    brief: "You are a boss: you plan, delegate and review, you never write code yourself. Spawn workers and reviewers with factory_spawn, check progress with factory_status, and land finished work with factory_merge."
+  - id: worker
+    name: Worker
+    skills: []
+    write: worktree
+    canSpawn: false
+    brief: "You are a worker: do the one task you were given, only inside your own worktree, and commit it there. Do not merge, push or manage branches and worktrees; report back to the session that spawned you when you are done."
+  - id: reviewer
+    name: Reviewer
+    skills: []
+    write: none
+    canSpawn: false
+    brief: "You are a reviewer: read the work you were pointed at and report problems to the session that spawned you. You change nothing."

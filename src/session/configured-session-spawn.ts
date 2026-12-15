@@ -64,6 +64,8 @@ export interface ConfiguredSessionSpawnParams {
   creatorSessionId?: string;
   /** Born with its role/lock so no listener ever sees it as a plain session (the operator). */
   role?: SessionInfo['role'];
+  /** Software Factory role id; absent = adhoc. */
+  factoryRoleId?: string;
   locked?: boolean;
   /** Seed session-scoped reload context before its first CLI hook can run. */
   prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
@@ -155,6 +157,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       ...(params.createdByPeerId ? { createdByPeerId: params.createdByPeerId } : {}),
       ...(params.createdByMobileDeviceId ? { createdByMobileDeviceId: params.createdByMobileDeviceId } : {}),
       ...(params.role ? { role: params.role } : {}),
+      ...(params.factoryRoleId ? { factoryRoleId: params.factoryRoleId } : {}),
       ...(params.locked ? { locked: true } : {}),
       ...(preparation?.sessionContext ?? {}),
       ...(apiProcess ? { apiTool: true } : {}),

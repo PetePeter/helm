@@ -32,6 +32,7 @@ import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
+import { ADHOC_ROLE_ID, renderRoleBrief, type RoleManager } from '../../session/role-manager.js';
 
 /**
  * Judged against the clock when the row is built, so a reading held across a
@@ -145,6 +146,12 @@ export class HelmSessionService {
     this.runtimeGroupManager = manager;
   }
 
+  /** Late-bound: the profile's roles, resolved when a session is spawned with one. */
+  setRoleManager(manager: RoleManager): void {
+    this.roleManager = manager;
+  }
+  private roleManager: RoleManager | null = null;
+
   /** Late-bound: scores ETAs and snapshots their learned range (docs/session-eta.md). */
   setEtaTracker(tracker: EtaTracker): void {
     this.etaTracker = tracker;
@@ -257,6 +264,8 @@ export class HelmSessionService {
       initialPrompt?: string;
       /** The envelope asks the new session to reply to its creator. */
       expectsResponse?: boolean;
+      /** Factory role the session works as (docs/software-factory.md). Absent = adhoc. */
+      roleId?: string;
       prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
     } = {},
   ): { id: string; runtimeGroupId?: string; runtimeGroupName?: string } {
@@ -278,11 +287,14 @@ export class HelmSessionService {
     // Enveloped like session_send_text so the new session knows who sent the
     // work and where to reply. A phone creator has no session row: its proxy id
     // is its name, as on every other phone message.
-    const initialPrompt = !opts.initialPrompt?.trim()
+    const roleBrief = this.roleBriefFor(opts.roleId);
+    const task = opts.initialPrompt?.trim() ? opts.initialPrompt : '';
+    const body = [roleBrief, task].filter(Boolean).join('\n\n');
+    const initialPrompt = !body
       ? undefined
       : opts.creatorSessionId
-        ? buildHelmMsgEnvelope({ id: opts.creatorSessionId, name: creator?.name ?? opts.creatorSessionId }, opts.expectsResponse ?? false) + opts.initialPrompt
-        : opts.initialPrompt;
+        ? buildHelmMsgEnvelope({ id: opts.creatorSessionId, name: creator?.name ?? opts.creatorSessionId }, opts.expectsResponse ?? false) + body
+        : body;
     const { sessionId } = spawnConfiguredSession({
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
@@ -294,6 +306,7 @@ export class HelmSessionService {
       ...(createdByPeerId ? { createdByPeerId } : {}),
       ...(createdByMobileDeviceId ? { createdByMobileDeviceId } : {}),
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
+      ...(opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? { factoryRoleId: opts.roleId } : {}),
       ...(initialPrompt ? { contextText: initialPrompt } : {}),
       ...(opts.prepareSession ? { prepareSession: opts.prepareSession } : {}),
     });
@@ -323,6 +336,13 @@ export class HelmSessionService {
         ? { runtimeGroupId: placement.runtimeGroupId, runtimeGroupName: placement.runtimeGroupName }
         : {}),
     };
+  }
+
+  /** The brief a role-spawned session starts with; throws for an unknown role so nothing spawns half-configured. */
+  private roleBriefFor(roleId: string | undefined): string {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return '';
+    if (!this.roleManager) throw new Error('Roles are not available in this context');
+    return renderRoleBrief(this.roleManager.resolve(roleId));
   }
 
   // ---------------------------------------------------------------------------
@@ -392,6 +412,7 @@ export class HelmSessionService {
     const created = this.spawnCli(cliType, source.workingDir, opts.name ?? source.name, {
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
       runtimeGroupId: group?.id ?? 'none',
+      ...(source.factoryRoleId ? { roleId: source.factoryRoleId } : {}),
       initialPrompt: buildTranscriptResumePrompt(transcriptFile, opts.handover),
       prepareSession: (targetSessionId) => {
         const rollbacks: Array<() => void> = [];

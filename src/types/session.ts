@@ -171,6 +171,8 @@ export interface SessionInfo {
    *  clients talk to (docs/voice-operator.md). Persists; clients match the
    *  literal string, so it is a wire contract. */
   role?: SessionRole;
+  /** Software Factory role id (docs/software-factory.md): the session's job on top of its CLI type. Absent = adhoc, i.e. unrestricted. Separate from `role` because that one is a wire contract clients match literally. Persists. */
+  factoryRoleId?: string;
   /** An API-tool session: Helm hosts its agent loop (no CLI) and its pane
    *  defaults to the chat view. Ephemeral — re-derived from the CLI type at
    *  every (resume) spawn, so never persisted. */

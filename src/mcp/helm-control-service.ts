@@ -31,6 +31,8 @@ import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
+import { ADHOC_ROLE_ID, type RoleManager } from '../session/role-manager.js';
+import type { RoleDefinition } from '../types/factory.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -384,6 +386,7 @@ export class HelmControlService extends EventEmitter {
   private readonly mobileService: HelmMobileService;
   private readonly skillManager: SkillManager;
   private mqttTriggerManager: MqttTriggerManager | null = null;
+  private roleManager: RoleManager | null = null;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
   constructor(
@@ -558,6 +561,12 @@ export class HelmControlService extends EventEmitter {
   /** Wire the MqttTriggerManager behind the mqtt_rule_* MCP tools. */
   setMqttTriggerManager(manager: MqttTriggerManager): void {
     this.mqttTriggerManager = manager;
+  }
+
+  /** Wire the RoleManager behind the role_* MCP tools and role-aware spawns. */
+  setRoleManager(manager: RoleManager): void {
+    this.roleManager = manager;
+    this.sessionService.setRoleManager(manager);
   }
 
   /** Wire the DraftManager behind the session_draft_* MCP tools. */
@@ -1663,13 +1672,50 @@ export class HelmControlService extends EventEmitter {
     cliType: string,
     dirPath: string,
     name: string | undefined,
-    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean } = {},
+    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string } = {},
   ) {
+    this.requireCallerMaySpawn(opts.creatorSessionId);
+    // A worktree role writes only inside its own worktree, and only factory_spawn makes one.
+    if (opts.roleId && opts.roleId !== ADHOC_ROLE_ID && this.requireRoles().resolve(opts.roleId).write === 'worktree') {
+      throw new Error(`Role "${opts.roleId}" works inside its own git worktree: spawn it with factory_spawn, not session_create.`);
+    }
     const created = this.sessionService.spawnCli(cliType, dirPath, name, opts);
     return {
       ...created,
       verifyHint: 'Use session_read_terminal after ~5s; resolve any trust/permission prompt and confirm the CLI is ready.',
     };
+  }
+
+  /**
+   * A role with canSpawn=false (worker, reviewer) never creates sessions: its
+   * superior decides who works. Adhoc and role-less callers are unrestricted.
+   */
+  private requireCallerMaySpawn(callerSessionId: string | undefined): void {
+    const roleId = callerSessionId ? this.sessionManager.getSession(callerSessionId)?.factoryRoleId : undefined;
+    if (!roleId || roleId === ADHOC_ROLE_ID) return;
+    const role = this.roleManager?.get(roleId);
+    if (!role || !role.canSpawn) {
+      throw new Error(`Your role "${roleId}" may not create sessions. Ask the session that spawned you (reportsTo / createdBySessionId) to do it.`);
+    }
+  }
+
+  listRoles(): RoleDefinition[] {
+    return this.requireRoles().list();
+  }
+
+  getRole(id: string): RoleDefinition {
+    const role = this.requireRoles().get(id);
+    if (!role) throw new Error(`Role not found: ${id}`);
+    return role;
+  }
+
+  setRole(input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
+    return this.requireRoles().set(input);
+  }
+
+  private requireRoles(): RoleManager {
+    if (!this.roleManager) throw new Error('Roles are not available');
+    return this.roleManager;
   }
 
   // ---------------------------------------------------------------------------

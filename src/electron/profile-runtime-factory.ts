@@ -36,6 +36,8 @@ import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
+import { RoleManager } from '../session/role-manager.js';
+import { loadRoles, saveRoles } from '../session/role-persistence.js';
 import { loadMqttTriggers, saveMqttTriggers } from '../session/mqtt-trigger-persistence.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
 import { spawnConfiguredSession } from '../session/configured-session-spawn.js';
@@ -192,6 +194,11 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   sessionManager.on('session:removed', ({ sessionId, reason }: SessionRemovedEvent) => {
     if (!reason) mqttTriggerManager.sessionClosed(sessionId);
   });
+  const roleManager = new RoleManager({
+    initial: loadRoles(paths.rolesFile),
+    persist: roles => saveRoles(roles, paths.rolesFile),
+    skillExists: skillId => skillManager.get(skillId) !== null,
+  });
   const startupPromptWatcher = new StartupPromptWatcher({
     getPrompts: cliType => configLoader.getStartupPrompts(cliType),
     updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
@@ -209,6 +216,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     scheduledTaskManager,
     scheduledTaskHistoryManager,
     mqttTriggerManager,
+    roleManager,
     messManager,
     recycleBinManager,
     runtimeGroupManager,
