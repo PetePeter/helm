@@ -22,6 +22,8 @@ class FakeView implements GridTerminalViewLike {
   setFontSize(px: number): void { this.fontSize = px; }
   setInteractive(enabled: boolean): void { this.interactive = enabled; }
   reveal(): void {}
+  getSelection(): string { return ''; }
+  hasSelection(): boolean { return false; }
 }
 
 function setup(attachReply: (id: string) => Promise<any> = async () => ({ success: true, replay: '' })) {

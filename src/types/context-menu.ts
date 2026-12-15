@@ -13,8 +13,8 @@ export const CONTEXT_MENU_ACTION_IDS = [
   'switch-cli',
   'move-to-group',
   'remove-from-group',
-  'snap-out',
-  'snap-back',
+  'move-to-grid',
+  'return-from-grid',
 ] as const;
 
 export type ContextMenuActionId = typeof CONTEXT_MENU_ACTION_IDS[number];

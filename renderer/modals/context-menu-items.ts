@@ -12,7 +12,10 @@ export interface ContextMenuContext {
   mode: 'terminal' | 'session' | 'chat';
   targetSessionId: string | null;
   hasSelection: boolean;
-  isSnappedOut: boolean;
+  /** The target session's terminal is in a grid window. */
+  isInGrid: boolean;
+  /** Whether this surface may create sessions. Off inside a grid window. */
+  canSpawn: boolean;
   /** Name of the runtime group the target session is in, or null when ungrouped. */
   currentGroupName: string | null;
   session: { locked: boolean; frozen: boolean; keepWarm: boolean; hidden?: boolean; remote?: boolean; hooked?: boolean };
@@ -29,7 +32,7 @@ function buildSessionControls(ctx: ContextMenuContext): ContextMenuItem[] {
   const hasTarget = !!ctx.targetSessionId;
   const s = ctx.session;
   return [
-    { id: 'new-session', label: '🆕 New Session', enabled: true },
+    { id: 'new-session', label: '🆕 New Session', enabled: ctx.canSpawn },
     { id: 'rename-session', label: '✎ Rename', enabled: hasTarget },
     { id: 'switch-cli', label: '🔀 Switch CLI…', enabled: hasTarget },
     // Keep-warm needs CLI hooks to confirm each ping; switching it off is always allowed.
@@ -45,9 +48,9 @@ function buildSessionControls(ctx: ContextMenuContext): ContextMenuItem[] {
       label: ctx.currentGroupName ? `↩ Remove from “${ctx.currentGroupName}”` : '↩ Remove from group',
       enabled: hasTarget && !!ctx.currentGroupName,
     },
-    { id: 'clone-session', label: '🧬 Clone', enabled: hasTarget },
-    { id: 'snap-out', label: '📤 Snap Out', enabled: hasTarget && !ctx.isSnappedOut },
-    { id: 'snap-back', label: '📥 Snap Back', enabled: hasTarget && ctx.isSnappedOut },
+    { id: 'clone-session', label: '🧬 Clone', enabled: hasTarget && ctx.canSpawn },
+    { id: 'move-to-grid', label: '▦ Move to new grid', enabled: hasTarget && !ctx.isInGrid },
+    { id: 'return-from-grid', label: '↙ Send back to main window', enabled: hasTarget && ctx.isInGrid },
   ];
 }
 
@@ -72,7 +75,7 @@ export function buildContextMenuGroups(ctx: ContextMenuContext): ContextMenuGrou
       items: [
         { id: 'copy', label: '📋 Copy', enabled: ctx.hasSelection },
         { id: 'paste', label: '📎 Paste', enabled: canType },
-        { id: 'new-session-with-selection', label: '📌 New Session with Selection', enabled: ctx.hasSelection },
+        { id: 'new-session-with-selection', label: '📌 New Session with Selection', enabled: ctx.hasSelection && ctx.canSpawn },
       ],
     });
   } else if (ctx.mode === 'chat') {

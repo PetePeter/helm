@@ -32,6 +32,20 @@ export function tileIndexForCode(code: string, cols: number): number {
   return -1;
 }
 
+export interface HudKeyMapKey { label: string; used: boolean }
+
+/**
+ * The keyboard-shaped map the HUD draws: three staggered rows, with the keys that
+ * address a tile on this page lit. Wider than the grid so the shape reads as a keyboard.
+ */
+export function hudKeyMap(cols: number, tileCount: number, layout?: ReadonlyMap<string, string>): HudKeyMapKey[][] {
+  const width = Math.min(10, Math.max(cols + 3, 6));
+  return LETTER_ROWS.map((row, r) => row.slice(0, width).map((code, c) => ({
+    label: labelForCode(code, layout)!,
+    used: c < cols && r * cols + c < tileCount,
+  })));
+}
+
 /** Printed letter for a key code under the user's layout, falling back to the QWERTY label. */
 export function labelForCode(code: string | null, layout?: ReadonlyMap<string, string>): string | null {
   if (!code) return null;

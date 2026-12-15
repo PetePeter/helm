@@ -26,6 +26,8 @@ export interface GridTerminalViewLike {
   setFontSize(px: number): void;
   setInteractive(enabled: boolean): void;
   reveal(options?: { focus?: boolean }): void;
+  getSelection(): string;
+  hasSelection(): boolean;
 }
 
 export interface GridViewOptions {
@@ -195,6 +197,11 @@ export class GridTerminalHost {
   scheduleFitMounted(delayMs = 250): void {
     for (const [id, entry] of this.entries) if (entry.mountedIn) this.fitQueue.add(id);
     this.armFitTimer(delayMs);
+  }
+
+  selectionOf(sessionId: string): { text: string; has: boolean } {
+    const view = this.entries.get(sessionId)?.view;
+    return { text: view?.getSelection() ?? '', has: view?.hasSelection() ?? false };
   }
 
   dimensions(sessionId: string): { cols: number; rows: number } | null {

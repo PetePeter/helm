@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CtrlTapTracker, labelForCode, resolveHudKey, tileIndexForCode, tileKeyCode, type HudKeyEvent,
+  CtrlTapTracker, hudKeyMap, labelForCode, resolveHudKey, tileIndexForCode, tileKeyCode, type HudKeyEvent,
 } from '../../renderer/grid/grid-hud-keys';
 
 function key(k: string, code = '', mods: Partial<HudKeyEvent> = {}): HudKeyEvent {
@@ -37,6 +37,19 @@ describe('tile letters follow the keyboard shape of the grid columns', () => {
     const azerty = new Map([['KeyQ', 'a'], ['KeyW', 'z']]);
     expect(labelForCode('KeyQ', azerty)).toBe('A');
     expect(labelForCode('KeyE', azerty)).toBe('E');
+  });
+});
+
+describe('HUD keyboard map', () => {
+  it('lights exactly the keys that address a tile on this page', () => {
+    const map = hudKeyMap(3, 5);
+    const lit = map.map(row => row.filter(k => k.used).map(k => k.label).join(''));
+    expect(lit).toEqual(['QWE', 'AS', '']);
+  });
+
+  it('is wider than the grid so it still reads as a keyboard', () => {
+    expect(hudKeyMap(2, 4)[0]).toHaveLength(6);
+    expect(hudKeyMap(10, 10)[0]).toHaveLength(10);
   });
 });
 
