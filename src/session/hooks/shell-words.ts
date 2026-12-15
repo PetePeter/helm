@@ -128,10 +128,15 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
       piped = !either;
       continue;
     }
-    if (ch === '&' && source[i + 1] !== '&' && words.length === 0 && !inWord && DYNAMIC_COMMAND_START.includes(nextNonBlank(source, i + 1) || '\u0001')) {
-      // `& ('gi'+'t') push`, `& $git push`, `&{ git push }`: the command is computed, so it is opaque, not "git".
-      commands.push({ words: [OPAQUE], heredoc: false, pipedFrom: piped });
-      piped = false;
+    if (ch === '&' && source[i + 1] === '&') {
+      endCommand(); // `&&` is AND, never a call operator: its second character must not be read as one
+      i += 2;
+      continue;
+    }
+    if (ch === '&' && DYNAMIC_COMMAND_START.includes(nextNonBlank(source, i + 1) || '\u0001')) {
+      // `& ('gi'+'t') push`, `& $git push`, `&{ git push }`, also inside a script block (`{ & (...) push }`): the command is computed, so it is opaque, not "git".
+      endCommand();
+      commands.push({ words: [OPAQUE], heredoc: false, pipedFrom: false });
       i++;
       continue;
     }
@@ -142,7 +147,8 @@ export function shellCommands(source: string, depth = 0): ShellCommand[] {
     }
     if (ch === ' ' || ch === '\t' || ch === '\r') {
       // `. ('gi'+'t') push`: dot-sourcing a computed name.
-      if (inWord && word === '.' && words.length === 0 && DYNAMIC_COMMAND_START.includes(nextNonBlank(source, i) || '\u0001')) {
+      // (At the start of a command or of a script block: `cp -r . $DEST` is an ordinary argument.)
+      if (inWord && word === '.' && (words.length === 0 || words[words.length - 1] === '{') && DYNAMIC_COMMAND_START.includes(nextNonBlank(source, i) || '\u0001')) {
         commands.push({ words: [OPAQUE], heredoc: false, pipedFrom: piped });
       }
       endWord();

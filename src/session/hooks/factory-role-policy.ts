@@ -191,22 +191,35 @@ const GIT_ESCAPE_LONG_OPTIONS = ['open-files-in-pager', 'exec', 'output', 'unsaf
 /**
  * A flag that writes a file wherever it is pointed, runs a program, or lifts a path check. Git accepts any
  * unambiguous abbreviation of a long option (`--out`, `--exe`, `--open`), so every prefix of three or more
- * characters counts. Short options come in CLUSTERS and take their value glued on (`-nO'cmd'`,
- * `-fx"cmd"`), so the cluster is read letter by letter: an `O` (pager) or, for rebase, an `x` (exec)
- * anywhere in it counts. A cluster that opens with a flag whose value is a pattern or a message
- * (`-S"TODO"`, `-G`, `-L`, `-m`, `-e`, `-F`, `-A/-B/-C`) is that value, not letters.
+ * characters counts. Short options come in CLUSTERS and take their value glued on (`-nO'cmd'`, `-mx"cmd"`),
+ * so a cluster is walked letter by letter, as git reads it: a letter that takes a value swallows the REST
+ * of the word (that is the value, not more letters), every other letter is a flag of its own. The escape
+ * letters are `O` (a pager, for grep and the diff family) and `x` (an exec, for rebase).
  */
+/** Per subcommand: which short letters take a value, and which letter is an escape. Only these subcommands have one (`commit -m"Oops"` has none). */
+const GIT_SHORT_CLUSTERS: Record<string, { valueLetters: string; escapeLetters: string }> = {
+  grep: { valueLetters: 'ABCefm', escapeLetters: 'O' },
+  rebase: { valueLetters: 'sXCS', escapeLetters: 'x' },
+};
+/** The diff family: -O is an order file (read-only there, refused anyway); -S/-G/-L/-n/-U/-M/-C/-B/-I/-l take a glued value. */
+for (const diffLike of ['diff', 'log', 'show', 'diff-tree', 'diff-index', 'diff-files', 'whatchanged', 'range-diff', 'shortlog', 'blame']) {
+  GIT_SHORT_CLUSTERS[diffLike] = { valueLetters: 'SGLnUMCBIl', escapeLetters: 'O' };
+}
+
 function isEscapeFlag(arg: string, subcommand: string): boolean {
   if (arg.startsWith('--')) {
     const name = arg.slice(2).split('=')[0].toLowerCase();
     return name.length >= 3 && GIT_ESCAPE_LONG_OPTIONS.some(option => option.startsWith(name));
   }
   if (!/^-[^-]/.test(arg)) return false;
-  const letters = arg.slice(1);
-  if (/^[SGLmeFABC]/.test(letters)) return false;
-  return letters.includes('O') || (subcommand === 'rebase' && letters.includes('x'));
+  const cluster = GIT_SHORT_CLUSTERS[subcommand];
+  if (!cluster) return false;
+  for (const letter of arg.slice(1)) {
+    if (cluster.escapeLetters.includes(letter)) return true;
+    if (cluster.valueLetters.includes(letter)) return false; // the rest of the word is this flag's value
+  }
+  return false;
 }
-
 function gitVerdict(words: string[], context: { scope: 'none' | 'worktree'; changesDirectory: boolean; inWorktree: boolean }): HookPolicyDecision | null {
   const tokens = words.map(word => wordVariants(word));
   const text = (index: number): string => tokens[index]?.[tokens[index].length - 1] ?? '';
@@ -269,7 +282,6 @@ function refusedByName(subcommand: string): HookPolicyDecision | null {
   }
 }
 
-/** Options of `git branch` that only change what a LISTING shows. A name given without --list creates a branch. */
 const GIT_BRANCH_SHOW_FLAGS = new Set(['-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current', '--no-color', '--color', '--column', '--no-column', '-i', '--ignore-case', '--abbrev', '--no-abbrev']);
 /** Filters that take a commit or a format as their value (the next word, or glued with =). */
 const GIT_BRANCH_VALUE_FILTERS = new Set(['--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '--sort', '--format']);

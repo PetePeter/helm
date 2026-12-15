@@ -98,7 +98,9 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     into plain commands**; otherwise it is refused with a reason. Refused: a program name or git
     subcommand made of something unresolved (`$(which git) push`, `git $(echo push)`, `$G push`,
     PowerShell backtick escapes, cmd carets, script blocks, and a call operator or dot-source
-    followed by a computed name: `& ('gi'+'t') push`, `& $git push`, `. (...)`); an interpreter on
+    followed by a computed name, at the start of a command or inside a script block (`& ('gi'+'t') push`,
+    `1 | ForEach-Object { & $git push }`, `. (...)`), and a program a wrapper runs that is not plain text
+    (`env $G push`, `time $(which git) push`); an interpreter on
     inline text, wherever its flag sits among the options and however it is glued or clustered
     (`sh -c`, `bash -o pipefail -c`, `bash -lc`, `pwsh -ExecutionPolicy Bypass -Command` / `-wd . -c`
     / `-enc`, `cmd /c` and `cmd /cgit push`, `python -W error -c` / `-c"x"`, `node -r x.js -e` /

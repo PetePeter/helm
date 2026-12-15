@@ -49,16 +49,22 @@ const REMOTE_ACTIONS = new Map<string, string>([
 ]);
 
 /** Defining an alias or a function can rename git, push or worktree to anything the policy never sees. */
-const NAME_BINDERS = new Set(['set-alias', 'sal', 'new-alias', 'nal', 'alias', 'function', 'filter']);
+const NAME_BINDERS = new Set(['set-alias', 'sal', 'new-alias', 'nal', 'alias', 'function', 'filter', 'import-alias', 'ipal']);
 
-/** Cmdlets and tools that set environment variables, variables or aliases by NAME, with no `NAME=` for a text match to find. */
-const ENV_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-variable', 'sv', 'new-variable', 'nv', 'setx', 'set-content', 'sc', 'add-content', 'ac', 'set-itemproperty', 'sp', 'new-itemproperty']);
-/** Cmdlets whose first words are a destination: for these only an Env:/Alias:/Function: PATH counts, not a mention of GIT_ in the content. */
-const CONTENT_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac']);
+/**
+ * Cmdlets that write to a PATH: only the Env:, Alias: and Function: drives are an environment, alias or
+ * function write (`Set-Item Env:GIT_DIR`), so only those targets count; a file called git_utils.py is just a file.
+ */
+const DRIVE_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-content', 'sc', 'add-content', 'ac', 'set-itemproperty', 'sp', 'new-itemproperty']);
+/** Cmdlets and tools that set a variable or an environment variable by NAME: a GIT_* name is git's configuration. */
+const NAME_WRITERS = new Set(['set-variable', 'sv', 'new-variable', 'nv', 'setx']);
+const DRIVE_TARGET = /^(?:-\w+:)?["']?(?:env|alias|function):/i;
+const GIT_VARIABLE_NAME = /^["']?git_[a-z0-9_]+["']?$/i;
 
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash', 'csh', 'tcsh']);
 const POWERSHELLS = new Set(['pwsh', 'powershell', 'powershell_ise']);
 const CMD = new Set(['cmd']);
+
 /**
  * How to find an interpreter's inline-code flag among its options. The options come BEFORE the script
  * or module, in any order, with values of their own (`python -W error -c`, `node -r x.js -e`,
@@ -92,7 +98,11 @@ function hasInlineFlag(args: readonly string[], spec: InlineSpec): boolean {
     if (!(arg.startsWith('-') || (spec.plusOptions && arg.startsWith('+')))) return false; // the script or code: the rest is its own
     if (spec.valueFlags.has(arg)) { i++; continue; }
     if (spec.inlineLong?.test(arg)) return true;
-    if (arg.startsWith('--') || arg.startsWith('+')) continue;
+    if (arg.startsWith('--') || arg.startsWith('+')) {
+      // A long option with no `=` may take the next word as its value (`--max-old-space-size 4096 -e`, `--check-hash-based-pycs always -c`).
+      if (arg.startsWith('--') && !arg.includes('=') && i + 1 < args.length && !/^[-+]/.test(args[i + 1])) i++;
+      continue;
+    }
     if (spec.glued.some(prefix => arg.startsWith(prefix) && arg.length > prefix.length)) continue;
     for (const letter of arg.slice(1)) {
       if (spec.inlineLetters.includes(letter)) return true;
@@ -128,11 +138,11 @@ function firstProgramIndex(words: string[]): number {
 }
 
 /** The program a command actually runs, looking through transparent wrappers (`env X=1 sudo -n git ...`); null when none. */
-export function effectiveProgram(command: ShellCommand): { name: string; args: string[] } | null {
+export function effectiveProgram(command: ShellCommand): { name: string; word: string; args: string[] } | null {
   let index = firstProgramIndex(command.words);
   for (let hops = 0; hops < 8 && index < command.words.length; hops++) {
     const name = programNames(command.words[index])[0];
-    if (!TRANSPARENT.has(name)) return { name, args: command.words.slice(index + 1) };
+    if (!TRANSPARENT.has(name)) return { name, word: command.words[index], args: command.words.slice(index + 1) };
     index++;
     // The wrapper's own flags and assignments, then the program.
     while (index < command.words.length && (command.words[index].startsWith('-') || ASSIGNMENT.test(command.words[index]))) index++;
@@ -191,6 +201,13 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   }
   const program = effectiveProgram(command);
   if (!program) return null;
+  // The same plain-word rule for the program a WRAPPER runs: `env $G push`, `time $(which git) push`, `sudo `git` push`.
+  if (program.word !== programWord && (program.word.includes(OPAQUE) || !PLAIN_PROGRAM.test(program.word))) {
+    return refuse(
+      `Helm cannot tell which program "${program.word.replace(OPAQUE, '$(...)')}" is: the program a wrapper (env, time, command, nohup, sudo, exec, nice) runs must be plain text too, not a substitution, a variable or a backtick. ` +
+      'Write the command out as plain text.',
+    );
+  }
   const { name, args } = program;
 
   const launcher = REFUSED_LAUNCHERS.get(name);
@@ -205,13 +222,10 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   if (NAME_BINDERS.has(name)) {
     return refuse(`\`${name}\` defines an alias or function, which can rename git, push or worktree to anything Helm never sees, so it is refused for your role. Write the command out.`);
   }
-  if (ENV_WRITERS.has(name)) {
-    const drive = /^(?:-path:?\s*)?["']?(?:env|alias|function|variable):/i;
-    const touchesDrive = args.some(arg => drive.test(arg));
-    const touchesGit = !CONTENT_WRITERS.has(name) && args.some(arg => /git_[a-z0-9_]/i.test(arg));
-    if (touchesDrive || touchesGit) {
-      return refuse(`\`${name}\` would set an environment variable, alias or function (Env:/Alias:/Function: paths, or a GIT_* name): that reconfigures git and the shell behind the policy, so it is refused for your role.`);
-    }
+  const writesDrive = DRIVE_WRITERS.has(name) && args.some(arg => DRIVE_TARGET.test(arg));
+  const writesGitName = NAME_WRITERS.has(name) && args.some(arg => GIT_VARIABLE_NAME.test(arg) || DRIVE_TARGET.test(arg));
+  if (writesDrive || writesGitName) {
+    return refuse(`\`${name}\` would set an environment variable, alias or function (an Env:/Alias:/Function: path, or a GIT_* name): that reconfigures git and the shell behind the policy, so it is refused for your role.`);
   }
   const env = envRefusal(command);
   if (env) return env;
@@ -232,7 +246,7 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   }
   if (CMD.has(name)) {
     // /c, /k, /r (and /s with them) run the rest of the line; the code is often glued (`cmd /cgit push`).
-    if (args.some(arg => /^\/[ckrs]/i.test(arg))) return refuse(inlineReason(name));
+    if (args.some(arg => arg.startsWith('/') && /\/[ckrs]/i.test(arg))) return refuse(inlineReason(name));
     if (fedText) return refuse('`cmd` fed by a pipe or a heredoc is refused for your role.');
   }
   for (const { names, spec } of INTERPRETERS) {

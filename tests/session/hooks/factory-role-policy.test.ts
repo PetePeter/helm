@@ -632,7 +632,7 @@ describe('git option clusters, abbreviations, checkout and branch cannot sneak p
 
   it('expands short-option clusters before looking for an escape flag, glued values included', () => {
     denied(['git rebase -fx"echo X > ../r.txt" HEAD~1', 'git rebase -xcalc main', 'git rebase -fxcalc main', 'git rebase -ifx"calc" main']);
-    denied(["git grep -nO'cmd' a", 'git grep -nOcalc a', 'git grep -InO"calc" a', 'git grep -O"calc" a', 'git diff -O"orderfile" HEAD', 'git log -nO"x"'], everyRole);
+    denied(["git grep -nO'cmd' a", 'git grep -nOcalc a', 'git grep -InO"calc" a', 'git grep -O"calc" a', 'git diff -O"orderfile" HEAD', 'git log -pO"x"'], everyRole);
   });
 
   it('does not mistake a glued value that merely contains O or x for an escape', () => {
@@ -766,5 +766,66 @@ describe('more launchers, and the remote actions an agent never takes', () => {
     denied(['npm publish', 'npm publish --dry-run', 'npm --silent publish', 'yarn publish', 'pnpm publish', 'pnpm -r publish', 'yarn npm publish', 'scp a.txt host:/tmp/', 'scp -r src host:/x']);
     denied(['sftp host']);
     allowed(['npm pack', 'npm run publish-docs', 'npm version patch --no-git-tag-version', 'yarn pack', 'cp a.txt b.txt'], ['worker']);
+  });
+});
+
+describe('round 3: clusters with an exempt first letter, wrappers around a computed program, script blocks, glued cmd flags, long options with values', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('walks a short-option cluster letter by letter: only a flag that takes a value swallows the rest', () => {
+    denied(['git rebase -mx"echo X > ../r.txt" HEAD~1', 'git rebase -mxcalc main', 'git rebase -ifmx"calc" main'], ['worker']);
+    denied(["git grep -FnO'echo X; cat' a", "git grep -LnO'calc' a", "git grep -GnO'calc' a", "git grep -FnOcalc a", "git grep -HIO'calc' a"], everyRole);
+    // A value-taking letter first makes the rest of the word its value, as git itself reads it.
+    allowed(['git grep -e Oops', 'git grep -eOops src', 'git grep -A3 foo', 'git log -S"TODO" --oneline', 'git log -G"Oops" --oneline', 'git log -n5', 'git grep -n foo', 'git rebase -s ours main', 'git rebase -Xtheirs main']);
+  });
+
+  it('applies the plain-word check to the program a wrapper runs, not only to the first word', () => {
+    denied([
+      'G=git; env $G push', 'env $(which git) push', 'time $G push', 'command $G push', 'nohup $G push', 'sudo $G push', 'exec $G push', 'nice $G push', 'env `git` push',
+      'env FOO=1 $G push', 'sudo -n env $G push', 'time $(echo git) status', 'command "$(printf git)" status', 'nohup `which git` push', 'call $G push', 'env ${GIT} push', 'env %GIT% push',
+    ], everyRole);
+    allowed(['env FOO=1 git status', 'time git status', 'command git log', 'nohup npm test', 'sudo -n git status', 'nice npm run build'], ['worker']);
+  });
+
+  it('catches the call operator inside script blocks, not only at the start of a command', () => {
+    denied([
+      "1 | ForEach-Object { & ('gi'+'t') push }", "Measure-Command { & ('git') push }", "Get-ChildItem | Where-Object { & ('gi'+'t') push }", "Get-Date | Tee-Object { & ('gi'+'t') push }",
+      "try { & ('gi'+'t') push } catch {}", "if ($true) { & $git push }", "foreach ($x in 1) { . ('gi'+'t') push }", "1 | % { &('gi'+'t') push }", "git status; if ($x) { & (Get-Command git) push }",
+    ], everyRole);
+    allowed(['git status && (git log)', 'git status && git log', 'sleep 1 & git status', '& "git" status', "1 | ForEach-Object { & 'git' status }", 'cp -r . $BACKUP', 'ls . $DIR'], ['worker', 'reviewer']);
+  });
+
+  it('finds /c, /k, /r and /s anywhere inside a cmd argument, so glued switches do not hide them', () => {
+    denied(['cmd /d/cgit push', 'cmd /q/c x', 'cmd /v:on/c x', 'cmd /e:on/kgit push', 'cmd.exe /d/s/c "git push"', 'cmd /cgit push', 'cmd /Cx']);
+    allowed(['cmd /d', 'cmd', 'cmd /?'], ['worker']);
+  });
+
+  it('lets a --long option take the next word as its value before the inline flag', () => {
+    denied([
+      'node --max-old-space-size 4096 -e "x"', 'node --stack-size 500 -e "x"', 'python --check-hash-based-pycs always -c "x"', 'node --no-warnings --max-old-space-size 4096 -p "1"',
+      'perl --version -e x', 'bash --rcfile x -c "git push"', 'bash --norc -c "x"', 'node --max-old-space-size=4096 -e "x"', 'ruby --disable-gems -e "x"',
+    ]);
+    allowed(['node --max-old-space-size=4096 build.js', 'node --test', 'python -m pytest', 'bash scripts/test.sh --norc'], ['worker']);
+  });
+
+  it('refuses the PowerShell alias binders import-alias and ipal as well', () => {
+    denied(['Import-Alias aliases.csv', 'ipal aliases.csv', 'import-alias -Path x.csv', 'Export-Alias x.csv; ipal x.csv']);
+  });
+
+  it('refuses an environment write only when the target is the Env: drive (or a GIT_* variable by name), not a file called git_something', () => {
+    allowed([
+      'New-Item git_utils.py', 'ni git_helpers.txt', 'New-Item -Path src/git_utils.py -ItemType File', 'Set-Content git_notes.txt hi', 'Set-Item git_x.txt 1', 'Set-ItemProperty git_a.txt -Name x -Value 1',
+      'Add-Content git_log.txt x', 'echo git_utils', 'New-Item docs/GIT_NOTES.md',
+    ], ['worker']);
+    denied([
+      'Set-Item Env:GIT_CONFIG_COUNT 1', 'New-Item Env:GIT_DIR', 'sv GIT_DIR', 'Set-Item -Path "Env:GIT_DIR"', 'ni Env:Anything', 'Set-Item -LiteralPath Env:PATH x', 'Set-Content Env:GIT_DIR x',
+      'Set-Variable GIT_DIR x', 'nv GIT_CONFIG_KEY_0 x', 'setx GIT_DIR C:\\x', 'Set-Item Alias:g git', 'New-Item -Path:Env:FOO -Value 1',
+    ]);
   });
 });
