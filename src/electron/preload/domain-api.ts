@@ -892,8 +892,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   }> => ipcRenderer.invoke('update:check'),
 
   /**
-   * Every published GitHub release for the Settings version picker, newest
-   * first (drafts dropped, prereleases marked, current version flagged).
+   * Every installable GitHub release for the Settings version picker, newest
+   * first: stable releases with a Windows installer only, current version flagged.
    * Never rejects — a dead network or rate limit answers with `error` beside
    * whatever cached list is still known. `force` skips the short cache.
    */
@@ -901,12 +901,14 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('update:listReleases', options),
 
   /**
-   * Download the installer, silent-install, and restart Helm. Progress
-   * arrives via onUpdateProgress; the app quits about a second after
+   * Install a published release by VERSION (`'4.14.5'`): main finds it in its
+   * own release list, downloads that release's installer, silent-installs, and
+   * restarts Helm. Never takes a URL. Admin only; refused in dev builds.
+   * Progress arrives via onUpdateProgress; the app quits about a second after
    * this resolves.
    */
-  updateInstall: (installerUrl: string): Promise<{ success: boolean; error?: string }> =>
-    ipcRenderer.invoke('update:install', installerUrl),
+  updateInstall: (version: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('update:install', version),
 
   /** 'auto' checks at launch; 'manual' only via Settings → Updates → Check now. */
   updateGetMode: (): Promise<'auto' | 'manual'> => ipcRenderer.invoke('update:getMode'),

@@ -210,6 +210,17 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
   return items.sort((a, b) => compareVersions(b.version, a.version));
 }
 
+/**
+ * The bare `X.Y.Z` of a version the renderer asks to install, or null for
+ * anything else. This is the whole vocabulary `update:install` accepts: a
+ * version name, never a URL or a path.
+ */
+export function normalizeReleaseVersion(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const bare = input.replace(/^v/i, '');
+  return RELEASE_VERSION_RE.test(bare) ? bare : null;
+}
+
 /** What the picker preselects: the newest listed release (every listed release is installable). */
 export function defaultReleaseVersion(items: ReleaseListItem[]): string | null {
   return items[0]?.version ?? null;

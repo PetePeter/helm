@@ -15,6 +15,7 @@ import {
   parseReleaseList,
   defaultReleaseVersion,
   downgradeConfirmMessage,
+  normalizeReleaseVersion,
   RELEASES_LIST_API_URL,
 } from '../src/session/update-checker.js';
 
@@ -321,5 +322,18 @@ describe('defaultReleaseVersion', () => {
 describe('downgradeConfirmMessage', () => {
   it('names the target version and warns about newer settings', () => {
     expect(downgradeConfirmMessage('4.10.2')).toBe('Downgrade to v4.10.2? Settings written by newer versions may not be read.');
+  });
+});
+
+describe('normalizeReleaseVersion', () => {
+  it('accepts a plain X.Y.Z with or without the v', () => {
+    expect(normalizeReleaseVersion('4.14.5')).toBe('4.14.5');
+    expect(normalizeReleaseVersion('v4.14.5')).toBe('4.14.5');
+  });
+
+  it('refuses everything else — URLs, paths, suffixes, padding, non-strings', () => {
+    for (const input of ['https://github.com/PetePeter/helm/releases/download/v1.0.0/Helm-Setup-1.0.0.exe', '../1.0.0', '1.0.0/..', '1.0', '1.0.0-beta.1', ' 1.0.0', '1.0.0\n', '', null, undefined, 1, {}]) {
+      expect(normalizeReleaseVersion(input), String(input)).toBeNull();
+    }
   });
 });
