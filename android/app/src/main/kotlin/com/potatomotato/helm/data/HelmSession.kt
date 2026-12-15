@@ -76,8 +76,7 @@ data class HelmSession(
     val scheduled: Boolean = false,
     /** Desktop-clock epoch ms of the last prompt — the clock the cache windows count from. */
     val lastPromptAtEpochMs: Long? = null,
-    /** The CLI type's short / long prompt-cache windows, in minutes. */
-    val cacheWarnMinutes: Int = 5,
+    /** The CLI type's one prompt-cache timer in minutes; 0 = Off (never stale). */
     val cacheExpireMinutes: Int = 60,
     /** A local model: no prompt cache, so the session never goes stale. */
     val noPromptCache: Boolean = false,
@@ -104,13 +103,9 @@ data class HelmSession(
      */
     fun cacheStage(nowMs: Long): CacheStage {
         if (frozen) return CacheStage.Frozen
-        if (role == "operator" || noPromptCache) return CacheStage.Fresh
+        if (role == "operator" || noPromptCache || cacheExpireMinutes <= 0) return CacheStage.Fresh
         val age = nowMs - (lastPromptAtEpochMs ?: return CacheStage.Fresh)
-        return when {
-            age > cacheExpireMinutes * 60_000L -> CacheStage.Expired
-            age > cacheWarnMinutes * 60_000L -> CacheStage.Warn
-            else -> CacheStage.Fresh
-        }
+        return if (age > cacheExpireMinutes * 60_000L) CacheStage.Expired else CacheStage.Fresh
     }
 
     /**
@@ -129,7 +124,7 @@ data class HelmSession(
         get() = machineName?.let { "🖥 $it" } ?: projectLabel
 }
 
-enum class CacheStage { Fresh, Warn, Expired, Frozen }
+enum class CacheStage { Fresh, Expired, Frozen }
 
 data class ComfyUiProfile(val id: String, val name: String, val kind: String, val supportsImageSize: Boolean = false, val maxReferenceImages: Int = 1)
 data class ComfyUiImageSize(val id: String, val name: String, val width: Int, val height: Int)
@@ -279,8 +274,8 @@ object SessionWire {
             retiring = summary.opt("retiring") == true,
             scheduled = summary.opt("scheduled") == true,
             lastPromptAtEpochMs = (summary.opt("lastPromptAtEpochMs") as? Number)?.toLong(),
-            cacheWarnMinutes = (summary.opt("cacheWarnMinutes") as? Number)?.toInt()?.takeIf { it > 0 } ?: 5,
-            cacheExpireMinutes = (summary.opt("cacheExpireMinutes") as? Number)?.toInt()?.takeIf { it > 0 } ?: 60,
+            // 0 is Off, not the default; absent (an older desktop) is the 60 minute default.
+            cacheExpireMinutes = (summary.opt("cacheExpireMinutes") as? Number)?.toInt()?.takeIf { it >= 0 } ?: 60,
             noPromptCache = summary.opt("noPromptCache") == true,
             eta = parseEta(summary.optJSONObject("eta")),
             todos = parseTodos(summary.optJSONArray("todos")),
