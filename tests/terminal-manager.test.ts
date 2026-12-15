@@ -288,6 +288,30 @@ describe('TerminalView', () => {
     expect(lastTerminal().onData).toHaveBeenCalled();
   });
 
+  it('writeReplay drops xterm\'s answers to replayed queries until the replay has drained', () => {
+    const onData = vi.fn();
+    const view = new TerminalView({ sessionId: 'tv-replay', container, onData });
+    const terminal = lastTerminal();
+    const emit = terminal.onData.mock.calls[0][0] as (data: string) => void;
+
+    view.writeReplay('old output\x1b[6n');
+    emit('\x1b[1;1R'); // xterm answering the replayed cursor-position query
+    expect(onData).not.toHaveBeenCalled();
+
+    (terminal.write.mock.calls[0][1] as () => void)(); // xterm has parsed the replay
+    emit('typed');
+    expect(onData).toHaveBeenCalledWith('typed');
+  });
+
+  it('write() output is never gated: live queries are answered', () => {
+    const onData = vi.fn();
+    const view = new TerminalView({ sessionId: 'tv-live', container, onData });
+    const emit = lastTerminal().onData.mock.calls[0][0] as (data: string) => void;
+    view.write('live\x1b[6n');
+    emit('\x1b[1;1R');
+    expect(onData).toHaveBeenCalledWith('\x1b[1;1R');
+  });
+
   it('wires onResize callback', () => {
     const onResize = vi.fn();
     new TerminalView({ sessionId: 'tv12', container, onResize });
@@ -607,7 +631,7 @@ describe('TerminalManager', () => {
       mgr.writeToTerminal('s1', 'gap chunk');
       mgr.adoptTerminal('s1', 'codex', undefined, undefined, '[?1049hfull replay');
       const t = lastTerminal();
-      expect(t.write).toHaveBeenCalledWith('[?1049hfull replay');
+      expect(t.write).toHaveBeenCalledWith('[?1049hfull replay', expect.any(Function));
       expect(t.write).not.toHaveBeenCalledWith('gap chunk');
       mgr.dispose();
     });
@@ -618,7 +642,7 @@ describe('TerminalManager', () => {
       mgr.detachTerminal('s1', true);
       mgr.writeToTerminal('s1', 'gap chunk');
       mgr.adoptTerminal('s1', 'codex');
-      expect(lastTerminal().write).toHaveBeenCalledWith('gap chunk');
+      expect(lastTerminal().write).toHaveBeenCalledWith('gap chunk', expect.any(Function));
       mgr.dispose();
     });
   });

@@ -19,6 +19,8 @@ import { HiddenOutputQueue, needsImmediateReply } from '../terminal/hidden-outpu
 /** The slice of TerminalView the host drives; the real class and test fakes both fit. */
 export interface GridTerminalViewLike {
   write(data: string): void;
+  /** History from a replay: terminal queries in it must not be answered into the PTY. */
+  writeReplay(data: string): void;
   fit(): void;
   focus(): void;
   dispose(): void;
@@ -111,7 +113,7 @@ export class GridTerminalHost {
         onResize: (cols, rows) => { void this.deps.ptyResize(sessionId, cols, rows); },
         onTitleChange: (title) => this.deps.onTitleChange(sessionId, title),
       });
-      if (result?.replay) view.write(result.replay);
+      if (result?.replay) view.writeReplay(result.replay);
       view.setInteractive(sessionId === this.ownerId);
       this.entries.set(sessionId, { view, element, mountedIn: null, cancelFit: null });
       return true;

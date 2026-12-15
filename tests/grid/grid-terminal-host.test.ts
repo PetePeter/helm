@@ -9,12 +9,14 @@ import {
 /** xterm is the DOM/canvas edge, so the view is the one fake; the host, its output queue and its ownership rules are real. */
 class FakeView implements GridTerminalViewLike {
   written: string[] = [];
+  replayed: string[] = [];
   disposed = false;
   interactive = false;
   focused = 0;
   fontSize = 14;
   constructor(readonly options: GridViewOptions) {}
   write(data: string): void { this.written.push(data); }
+  writeReplay(data: string): void { this.replayed.push(data); }
   fit(): void {}
   focus(): void { this.focused++; }
   dispose(): void { this.disposed = true; }
@@ -51,7 +53,9 @@ describe('GridTerminalHost adoption', () => {
   it('builds the xterm from the main-process replay', async () => {
     const t = setup(async () => ({ success: true, replay: 'scrollback' }));
     expect(await t.host.adopt('a')).toBe(true);
-    expect(t.views.get('a')!.written).toEqual(['scrollback']);
+    expect(t.views.get('a')!.replayed).toEqual(['scrollback']);
+    // As a replay, never as live output: the xterm's answers to queries inside it are dropped.
+    expect(t.views.get('a')!.written).toEqual([]);
   });
 
   it('refuses a session main did not hand to this window, and builds nothing', async () => {

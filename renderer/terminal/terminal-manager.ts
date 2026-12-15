@@ -261,9 +261,9 @@ export class TerminalManager {
     // fall back to the gap buffer.
     const buffered = this.snapBackBuffer.get(sessionId);
     if (replay !== undefined) {
-      if (replay) view.write(replay);
+      if (replay) view.writeReplay(replay);
     } else if (buffered?.length) {
-      for (const chunk of buffered) view.write(chunk);
+      for (const chunk of buffered) view.writeReplay(chunk);
     }
     this.snapBackBuffer.delete(sessionId);
 
@@ -625,13 +625,13 @@ export class TerminalManager {
     // Replay buffered scrollback so user sees history, not a blank screen
     const lines = this.outputBuffer.getLastLines(sessionId, 50);
     if (lines.length > 0) {
-      view.write(lines.join('\n'));
+      view.writeReplay(lines.join('\n'));
     }
 
     // Drain the grid-return buffer if a detach→adopt gap was in progress
     const buffered = this.snapBackBuffer.get(sessionId);
     if (buffered?.length) {
-      for (const chunk of buffered) view.write(chunk);
+      for (const chunk of buffered) view.writeReplay(chunk);
     }
     this.snapBackBuffer.delete(sessionId);
 

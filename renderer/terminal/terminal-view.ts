@@ -11,6 +11,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { systemClient } from '../ipc/clients.js';
 import { installMouseTrackingGuard } from './mouse-tracking-guard.js';
+import { createReplayGate } from './replay-gate.js';
 
 export interface TerminalViewOptions {
   sessionId: string;
@@ -42,6 +43,7 @@ export class TerminalView {
   private writeCallback?: (data: string) => void;
   private scrollCallback?: (data: string) => void;
   private disposed = false;
+  private readonly replayGate = createReplayGate();
 
   constructor(options: TerminalViewOptions) {
     this.sessionId = options.sessionId;
@@ -129,7 +131,8 @@ export class TerminalView {
 
     if (options.onData) {
       this.writeCallback = options.onData;
-      this.terminal.onData(options.onData);
+      // Answers xterm gives to queries inside a replay are not input: see replay-gate.ts.
+      this.terminal.onData(this.replayGate.guard(options.onData));
     }
 
     if (options.onScrollInput) {
@@ -155,6 +158,16 @@ export class TerminalView {
     if (!this.disposed) {
       this.terminal.write(data);
     }
+  }
+
+  /**
+   * Write history that is being replayed into a freshly built terminal (a session
+   * moved between windows). Unlike `write`, the replies xterm gives to any
+   * terminal queries in it are not sent on to the PTY.
+   */
+  writeReplay(data: string): void {
+    if (this.disposed || !data) return;
+    this.replayGate.replay((text, done) => this.terminal.write(text, done), data);
   }
 
   /** Re-fit terminal to container size */

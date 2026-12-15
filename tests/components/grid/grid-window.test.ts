@@ -13,6 +13,7 @@ vi.mock('../../../renderer/terminal/terminal-view.js', () => ({
   TerminalView: class {
     static instances: any[] = [];
     written: string[] = [];
+    replayed: string[] = [];
     disposed = false;
     interactive = false;
     constructor(public options: any) { (this.constructor as any).instances.push(this); }
@@ -21,6 +22,7 @@ vi.mock('../../../renderer/terminal/terminal-view.js', () => ({
     reveal(): void {}
     getDimensions() { return { cols: 100, rows: 30 }; }
     write(data: string): void { this.written.push(data); }
+    writeReplay(data: string): void { this.replayed.push(data); }
     dispose(): void { this.disposed = true; }
     setFontSize(): void {}
     setInteractive(enabled: boolean): void { this.interactive = enabled; }
@@ -129,7 +131,7 @@ describe('GridWindow', () => {
     wrapper = t.wrapper;
 
     const [view] = (TerminalView as any).instances;
-    expect(view.written).toContain('replayed');
+    expect(view.replayed).toContain('replayed');
     expect(wrapper.find('.grid-tile[data-session-id="a"] .grid-tile__body').element.querySelector('.grid-term')).not.toBeNull();
   });
 
