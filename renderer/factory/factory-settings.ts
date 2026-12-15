@@ -21,7 +21,6 @@ export interface FactorySettingsResult {
   errors: Partial<Record<keyof FactorySettingsDraft, string>>;
 }
 
-
 export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
   return {
     name: factory.name,
