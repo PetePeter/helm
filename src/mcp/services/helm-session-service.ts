@@ -5,12 +5,12 @@ import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { TerminalReadMode, TerminalTail } from '../../session/terminal-output-buffer.js';
-import type { SessionContextUsageSnapshot, SessionInfo } from '../../types/session.js';
+import type { SessionContextUsageSnapshot, SessionInfo, SessionRemovedEvent } from '../../types/session.js';
 import type { SessionTodo } from '../../types/todo.js';
 import type { SessionEtaInput } from '../../session/session-eta.js';
 import { createSessionEta } from '../../session/session-eta.js';
 import { etaWhereOf, type EtaTracker } from '../../session/eta-tracker.js';
-import type { SessionDetails, SessionSummary, SessionTerminalTailResponse } from '../helm-control-service.js';
+import type { SessionDetails, SessionLookup, SessionSummary, SessionTerminalTailResponse } from '../helm-control-service.js';
 import { spawnConfiguredSession, type SessionSpawnPreparation } from '../../session/configured-session-spawn.js';
 import { HelmSessionPlanService } from './helm-session-plan-service.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
@@ -84,8 +84,61 @@ export class HelmSessionService {
   }
 
   dispose(): void {
+    this.unwatchContext();
     this.retirer.dispose();
   }
+
+  /**
+   * Keep the transcript cache and the change feed honest about context.
+   *
+   * A row's context is refreshed in the background (see TranscriptUsageCache), and
+   * nothing in the session manager moves when that read lands, so a CLI with a
+   * transcript but no hooks would never re-send its row to a `since=` caller.
+   * `onRowChanged` is told which rows a background read changed. The same
+   * watch forgets a closed session's transcript, and the old path of one whose
+   * transcript moved, so the cache holds only what is in use.
+   */
+  watchContext(onRowChanged: (sessionId: string) => void): void {
+    this.unwatchContext();
+    const sessions = this.sessionManager;
+    const pathOf = new Map<string, string>();
+    for (const session of sessions.getAllSessions()) {
+      if (session.cliTranscriptPath) pathOf.set(session.id, session.cliTranscriptPath);
+    }
+
+    const offChange = this.transcriptUsage.onChange((path) => {
+      for (const session of sessions.getAllSessions()) {
+        if (session.cliTranscriptPath === path) onRowChanged(session.id);
+      }
+    });
+    const onSession = (session: SessionInfo) => {
+      const previous = pathOf.get(session.id);
+      if (session.cliTranscriptPath) pathOf.set(session.id, session.cliTranscriptPath);
+      else pathOf.delete(session.id);
+      if (previous && previous !== session.cliTranscriptPath) this.transcriptUsage.forget(previous);
+    };
+    const onRemoved = (event: SessionRemovedEvent) => {
+      const path = pathOf.get(event.sessionId) ?? event.session?.cliTranscriptPath;
+      pathOf.delete(event.sessionId);
+      if (path) this.transcriptUsage.forget(path);
+    };
+    sessions.on('session:added', onSession);
+    sessions.on('session:updated', onSession);
+    sessions.on('session:removed', onRemoved);
+    this.stopWatchingContext = () => {
+      offChange();
+      sessions.off('session:added', onSession);
+      sessions.off('session:updated', onSession);
+      sessions.off('session:removed', onRemoved);
+    };
+  }
+
+  /** Stop what `watchContext` started. Safe to call when nothing is watching. */
+  unwatchContext(): void {
+    this.stopWatchingContext?.();
+    this.stopWatchingContext = undefined;
+  }
+  private stopWatchingContext?: () => void;
 
   /** Late-bound: the RuntimeGroupManager lives in the main process orchestrator. */
   setRuntimeGroupManager(manager: RuntimeGroupManager): void {
@@ -153,6 +206,17 @@ export class HelmSessionService {
         return normalizedWorkingDir === normalizedDirPath || normalizedProjectPath === normalizedDirPath;
       })
       .map((session) => this.toSessionSummary(session));
+  }
+
+  /**
+   * Who a reference (id or exact name) names, without building a row: no git
+   * branch, todos or context, so no transcript is touched. For callers that
+   * only need to know the session exists, its id, or whether it lives on a peer.
+   */
+  lookupSession(sessionRef: string): SessionLookup | null {
+    const session = this.findSession(sessionRef);
+    if (!session) return null;
+    return { id: session.id, name: session.name, ...(session.remote ? { remote: { ...session.remote } } : {}) };
   }
 
   getSession(sessionRef: string): SessionDetails | null {

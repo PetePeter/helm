@@ -10,6 +10,7 @@ import { HelmSessionService } from '../src/mcp/services/helm-session-service.js'
 import { SessionManager } from '../src/session/manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
 import { TranscriptUsageCache, fsTranscriptIo, type TranscriptUsageIo } from '../src/session/transcript-usage-cache.js';
+import { SessionChangeFeed } from '../src/session/session-change-feed.js';
 
 let contextDir: string;
 
@@ -503,6 +504,76 @@ describe('HelmSessionService session_list does not read transcripts on the call 
 
     appendFileSync(paths[0], claudeReply(77_000));
     expect(service.getSession('s0')?.context).toMatchObject({ known: true, tokens: 77_000 });
+  });
+
+  it('moves a row in the change feed when a background read changes its context, so since= re-sends it', async () => {
+    const { service, tokens, cache, paths, advance } = setup(3);
+    const feed = new SessionChangeFeed({ epoch: 'e' });
+    service.watchContext((sessionId) => feed.touch(sessionId));
+    const start = { epoch: 'e', seq: feed.seq };
+
+    // Cold list: the background fill replaces "nothing" with a reading on every row.
+    tokens();
+    await cache.whenIdle();
+    const delta = feed.since(start);
+    expect(delta).toMatchObject({ full: false, removed: [] });
+    expect((delta as { changed: string[] }).changed.sort()).toEqual(['s0', 's1', 's2']);
+
+    // Revalidating unchanged transcripts moves nothing.
+    const caughtUp = { epoch: 'e', seq: feed.seq };
+    advance(2_000);
+    tokens();
+    await cache.whenIdle();
+    expect(feed.since(caughtUp)).toEqual({ full: false, changed: [], removed: [] });
+
+    // A CLI with no hooks: only the transcript grew. Only that row moves.
+    appendFileSync(paths[1], claudeReply(88_000));
+    advance(2_000);
+    tokens();
+    await cache.whenIdle();
+    expect(feed.since(caughtUp)).toEqual({ full: false, changed: ['s1'], removed: [] });
+  });
+
+  it('forgets a closed session\'s transcript and one whose transcript path moved', async () => {
+    const { service, tokens, cache, paths } = setup(3);
+    const sessionManager = (service as any).sessionManager as SessionManager;
+    service.watchContext(() => {});
+    tokens();
+    await cache.whenIdle();
+
+    sessionManager.removeSession('s0');
+    expect(cache.latest(paths[0])).toBeUndefined();
+
+    const moved = join(contextDir, 'moved.jsonl');
+    writeFileSync(moved, claudeReply(5_000));
+    sessionManager.updateSession('s1', { cliTranscriptPath: moved });
+    expect(cache.latest(paths[1])).toBeUndefined();
+    expect(cache.latest(paths[2])).toMatchObject({ status: 'usage' }); // untouched sessions keep theirs
+    await cache.whenIdle();
+  });
+
+  it('stops watching once disposed', async () => {
+    const { service, tokens, cache } = setup(1);
+    const touched: string[] = [];
+    service.watchContext((sessionId) => touched.push(sessionId));
+    service.dispose();
+    tokens();
+    await cache.whenIdle();
+    expect(touched).toEqual([]);
+  });
+
+  it('resolves a session reference without touching the transcript', () => {
+    const { service, calls } = setup(2);
+    const sessionManager = (service as any).sessionManager as SessionManager;
+    sessionManager.addSession({
+      id: 'r1', name: 'Remote', cliType: 'claude', remote: { peerId: 'p1', sessionId: 'theirs' },
+    } as any, true);
+
+    expect(service.lookupSession('S1')).toEqual({ id: 's1', name: 'S1' });
+    expect(service.lookupSession('s0')).toEqual({ id: 's0', name: 'S0' });
+    expect(service.lookupSession('Remote')).toEqual({ id: 'r1', name: 'Remote', remote: { peerId: 'p1', sessionId: 'theirs' } });
+    expect(service.lookupSession('nobody')).toBeNull();
+    expect(calls).toEqual({ statSync: 0, readSync: 0, stat: 0, read: 0 });
   });
 });
 

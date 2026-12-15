@@ -218,6 +218,9 @@ export interface SessionSummary {
   todos?: Array<{ id: string; text: string; waiting: boolean }>;
 }
 
+/** What a session reference resolves to, for callers that need no more than its identity. */
+export type SessionLookup = Pick<SessionSummary, 'id' | 'name' | 'remote'>;
+
 export interface SessionContextSummary {
   tokens: number;
   window?: number;
@@ -514,6 +517,7 @@ export class HelmControlService extends EventEmitter {
 
   /** Release runtime-owned feed listeners and pending ring retries. */
   dispose(): void {
+    this.sessionService.unwatchContext();
     this.sessionChangeFeed.dispose();
     this.ringRetry?.dispose();
   }
@@ -1630,6 +1634,16 @@ export class HelmControlService extends EventEmitter {
 
   getSession(sessionRef: string) {
     return this.sessionService.getSession(sessionRef);
+  }
+
+  /** `getSession` without the row: resolves a reference to its id and remote link without reading anything. */
+  lookupSession(sessionRef: string): SessionLookup | null {
+    return this.sessionService.lookupSession(sessionRef);
+  }
+
+  /** Re-send a row in the change feed when a background transcript read changes its context. */
+  watchSessionContext(): void {
+    this.sessionService.watchContext((sessionId) => this.sessionChangeFeed.touch(sessionId));
   }
 
   setApiContextSizeLookup(lookup: (sessionId: string) => ApiSessionContextSize): void {
