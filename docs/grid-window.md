@@ -66,6 +66,18 @@ is the only writer, so there is never a second writer:
 Each placed session keeps one xterm for the life of the grid window, even while
 its tile is on another page or hidden (output is queued, like a background tab,
 and flushed when it is shown), so scrollback and the CLI's screen mode survive.
+
+**Moves keep full scrollback.** `terminal:attach` replays the raw PTY stream from a
+bounded per-session ring in main (`TerminalReplayBuffer`: 2M characters, oldest
+chunks dropped, head trimmed to a line, dropped alternate-screen / cursor /
+bracketed-paste modes carried forward), not the 500-line text tail. Replays go
+through `TerminalView.writeReplay`, which discards xterm's answers to any terminal
+queries inside the history so they never reach the live CLI.
+
+**Who may do what.** Every `grid:*` call is checked against the active profile. Only the
+main window opens a grid; the main window or the owning grid sends a session back; only
+the owning grid takes a placeholder back or drops it. A failed open restores sessions to
+the grids that held them.
 A tile's PTY size is its tile's fitted size, re-sent after a 250 ms debounce so a
 window drag or a zoom burst causes one resize, not dozens.
 

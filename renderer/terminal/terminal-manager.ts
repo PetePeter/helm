@@ -47,7 +47,7 @@ export class TerminalManager {
   private fitDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private fitWatchdog: ReturnType<typeof setInterval> | null = null;
   private outputBuffer: PtyOutputBuffer;
-  private snapBackBuffer: Map<string, string[]> = new Map();
+  private returnGapBuffer: Map<string, string[]> = new Map();
   private hiddenOutput = new HiddenOutputQueue();
   private sessionsWithOutput: Set<string> = new Set();
   private firstOutputWaiters: Map<string, Set<(error?: Error) => void>> = new Map();
@@ -259,13 +259,13 @@ export class TerminalManager {
     // The main process's raw replay is authoritative (scrollback, screen mode)
     // and already contains everything the grid-return gap buffered. Without it,
     // fall back to the gap buffer.
-    const buffered = this.snapBackBuffer.get(sessionId);
+    const buffered = this.returnGapBuffer.get(sessionId);
     if (replay !== undefined) {
       if (replay) view.writeReplay(replay);
     } else if (buffered?.length) {
       for (const chunk of buffered) view.writeReplay(chunk);
     }
-    this.snapBackBuffer.delete(sessionId);
+    this.returnGapBuffer.delete(sessionId);
 
     element.addEventListener('mousedown', (e) => {
       if (e.button === 2) {
@@ -519,7 +519,7 @@ export class TerminalManager {
     this.terminals.delete(sessionId);
     this.hiddenOutput.delete(sessionId);
     this.outputBuffer.clear(sessionId);
-    if (buffer) this.snapBackBuffer.set(sessionId, []);
+    if (buffer) this.returnGapBuffer.set(sessionId, []);
 
     this.handOverActive(sessionId);
   }
@@ -536,9 +536,9 @@ export class TerminalManager {
       } else {
         this.hiddenOutput.push(sessionId, data);
       }
-    } else if (this.snapBackBuffer.has(sessionId)) {
+    } else if (this.returnGapBuffer.has(sessionId)) {
       // Buffer PTY data during the grid-return gap (detach → adopt)
-      const chunks = this.snapBackBuffer.get(sessionId)!;
+      const chunks = this.returnGapBuffer.get(sessionId)!;
       chunks.push(data);
       if (chunks.length > 200) chunks.shift(); // cap buffer to prevent unbounded growth
     }
@@ -629,11 +629,11 @@ export class TerminalManager {
     }
 
     // Drain the grid-return buffer if a detach→adopt gap was in progress
-    const buffered = this.snapBackBuffer.get(sessionId);
+    const buffered = this.returnGapBuffer.get(sessionId);
     if (buffered?.length) {
       for (const chunk of buffered) view.writeReplay(chunk);
     }
-    this.snapBackBuffer.delete(sessionId);
+    this.returnGapBuffer.delete(sessionId);
 
     element.addEventListener('mousedown', (e) => {
       if (e.button === 2) e.stopPropagation();
