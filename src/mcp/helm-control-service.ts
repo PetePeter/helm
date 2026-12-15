@@ -1853,9 +1853,9 @@ export class HelmControlService extends EventEmitter {
   }
 
   /** The role and factory of a local session making an MCP call, for the factory tool gate; null for a phone, a peer proxy or an unknown id. */
-  factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string } | null {
+  factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string; workingDir?: string } | null {
     const session = this.sessionManager?.getSession?.(sessionId);
-    return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}) } : null;
+    return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}), ...(session.workingDir ? { workingDir: session.workingDir } : {}) } : null;
   }
 
   /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. */

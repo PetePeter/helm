@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { assertFactoryToolAllowed } from '../../src/mcp/factory-tool-gate.js';
+import { dirname, join } from 'node:path';
 import { makeFactoryHarness } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
@@ -14,9 +15,9 @@ function setup() {
   const h = makeFactoryHarness();
   const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main' });
   const add = (id: string, extra: Record<string, unknown> = {}) => { h.sessions.set(id, { id, name: id, cliType: 'claude-code', ...extra }); };
-  add('fm', { factoryId: factory.id, factoryRoleId: 'factory-manager' });
-  add('sm', { factoryId: factory.id, factoryRoleId: 'sequence-manager' });
-  add('worker', { factoryId: factory.id, factoryRoleId: 'worker' });
+  add('fm', { factoryId: factory.id, factoryRoleId: 'factory-manager', workingDir: h.workDir });
+  add('sm', { factoryId: factory.id, factoryRoleId: 'sequence-manager', workingDir: h.workDir });
+  add('worker', { factoryId: factory.id, factoryRoleId: 'worker', workingDir: h.workDir });
   add('attached', { factoryId: factory.id });
   add('outsider');
   add('outsider2');
@@ -111,5 +112,84 @@ describe('a role holder\'s MCP surface', () => {
     for (const tool of ['plan_get', 'plan_complete', 'artifact_create', 'chat_send', 'factory_spawn', 'factory_merge', 'scheduler_create', 'mqtt_rule_create', 'memory_search', 'session_send_text']) {
       expect(() => gate(tool, {}, 'sm'), tool).not.toThrow();
     }
+  });
+});
+
+describe('the seal covers every tool with a session reference by default', () => {
+  it('seals tools nobody listed: artifacts, rename, todos, and a tool that does not exist yet', () => {
+    const { gate } = setup();
+    for (const tool of ['session_artifact_list', 'session_artifact_get', 'session_artifact_create', 'session_artifact_delete', 'session_artifact_update', 'session_rename',
+      'session_todo_list', 'session_eta_set', 'session_draft_get', 'some_future_session_tool']) {
+      expect(() => gate(tool, { sessionId: 'worker' }, 'outsider'), `${tool} outsider -> worker`).toThrow(/attach a session to factory|only the factory manager/);
+      expect(() => gate(tool, { sessionId: 'outsider2' }, 'worker'), `${tool} worker -> outsider`).toThrow(/only message sessions inside it/);
+      expect(() => gate(tool, { sessionId: 'worker' }, 'fm'), `${tool} fm -> worker`).not.toThrow();
+      expect(() => gate(tool, { sessionId: 'outsider2' }, 'outsider'), `${tool} outsider -> outsider2`).not.toThrow();
+      expect(() => gate(tool, { sessionId: 'worker' }), `${tool} user`).not.toThrow();
+    }
+  });
+
+  it('seals session_rename by name as well as by id, and leaves the exempt tool alone', () => {
+    const { gate } = setup();
+    expect(() => gate('session_rename', { name: 'worker', newName: 'x' }, 'outsider')).toThrow(/attach a session to factory/);
+    expect(() => gate('session_info', { sessionId: 'worker' }, 'outsider')).not.toThrow();
+  });
+
+  it('refuses raw keys to every role holder, but not to a session outside the factory', () => {
+    const { gate } = setup();
+    for (const caller of ['fm', 'sm', 'worker']) expect(() => gate('session_send_input', { sessionId: 'sm', sequence: '{Enter}' }, caller), caller).toThrow(/not available under the factory role/);
+    expect(() => gate('session_send_input', { sessionId: 'outsider2', sequence: '{Enter}' }, 'outsider')).not.toThrow();
+  });
+});
+
+describe('a role holder reads and writes files only inside its own worktree', () => {
+  function withWorktree() {
+    const s = setup();
+    s.add('wt-worker', { factoryId: s.factory.id, factoryRoleId: 'worker', workingDir: s.h.workDir });
+    return s;
+  }
+  const inside = (h: ReturnType<typeof setup>['h'], ...parts: string[]) => join(h.workDir, ...parts);
+
+  it('refuses a filePath outside the worktree for every tool that reads one, nested attachments included', () => {
+    const { h, gate } = withWorktree();
+    const outside = join(h.workDir, '..', 'secrets.txt');
+    for (const [tool, args] of [
+      ['artifact_create', { title: 't', kind: 'markdown', filePath: outside }],
+      ['artifact_update', { id: 'a', filePath: outside }],
+      ['chat_send', { message: 'x', filePath: outside }],
+      ['plan_attachment_add', { planId: 'P-1', filePath: outside }],
+      ['memory_attachment_add', { memoryId: 'm', filename: 'x', filePath: outside }],
+      ['user_task_add', { title: 't', attach: [{ filePath: outside }] }],
+    ] as const) {
+      expect(() => gate(tool, { ...args }, 'wt-worker'), tool).toThrow(/outside|only inside your own worktree/);
+    }
+  });
+
+  it('refuses the usual ways to name a file elsewhere: Helm\'s config, .git, ~, variables, a link out', () => {
+    const { h, gate } = withWorktree();
+    for (const filePath of [join(dirname(h.paths.roleSettingsDir), 'settings.yaml'), join(h.paths.roleSettingsDir, 'x.json'), inside(h, '.git', 'config'), '~/.ssh/id_ed25519', '$HOME/.ssh/id', '%USERPROFILE%\\.ssh\\id', '../outside.txt', 'C:\\Windows\\win.ini']) {
+      expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'wt-worker'), filePath).toThrow(/worktree/);
+    }
+  });
+
+  it('allows a file inside the worktree, absolute or relative, and ignores a role holder with no file argument', () => {
+    const { h, gate } = withWorktree();
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: inside(h, 'a.txt') }, 'wt-worker')).not.toThrow();
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: 'docs/report.md' }, 'wt-worker')).not.toThrow();
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', content: 'x' }, 'wt-worker')).not.toThrow();
+  });
+
+  it('holds session_export to the worktree too, since the CLI writes where it is told', () => {
+    const { h, gate } = withWorktree();
+    expect(() => gate('session_export', { sessionId: 'wt-worker', path: inside(h, 'export.md') }, 'wt-worker')).not.toThrow();
+    expect(() => gate('session_export', { sessionId: 'wt-worker', path: join(h.workDir, '..', 'export.md') }, 'wt-worker')).toThrow(/outside/);
+    expect(() => gate('session_export', { sessionId: 'wt-worker', path: join(dirname(h.paths.roleSettingsDir), 'x.md') }, 'wt-worker')).toThrow(/outside/);
+  });
+
+  it('refuses a role holder whose worktree is unknown, and does not restrict a session that holds no role', () => {
+    const { h, gate, add, factory } = setup();
+    add('no-worktree', { factoryId: factory.id, factoryRoleId: 'worker' });
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: join(h.workDir, 'a.txt') }, 'no-worktree')).toThrow(/worktree is unknown/);
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: 'C:\\anywhere\\a.txt' }, 'outsider')).not.toThrow();
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: 'C:\\anywhere\\a.txt' }, 'attached')).not.toThrow();
   });
 });

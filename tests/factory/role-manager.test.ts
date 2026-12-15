@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ADHOC_ROLE_ID, BUILTIN_ROLES, RoleManager } from '../../src/session/role-manager.js';
 import { loadRoles, saveRoles } from '../../src/session/role-persistence.js';
 import type { RoleDefinition } from '../../src/types/factory.js';
@@ -81,7 +82,8 @@ describe('role persistence', () => {
   });
 
   it('keeps the shipped roles.yaml in step with the built-in roles', () => {
-    expect(loadRoles(join(process.cwd(), 'src', 'config', 'roles.yaml'))).toEqual(BUILTIN_ROLES);
+    // Relative to this file, not to wherever vitest was started (from the main repo with --root, cwd is not this tree).
+    expect(loadRoles(fileURLToPath(new URL('../../src/config/roles.yaml', import.meta.url)))).toEqual(BUILTIN_ROLES);
   });
 });
 

@@ -63,8 +63,9 @@ describe('the target is resolved once, and that session is the one reached', () 
 describe('renaming a factory member', () => {
   it('is refused unless the caller is the user or the member itself', async () => {
     const { h, call } = setup();
+    // The seal stops an outsider, and a member naming an outsider, first; inside a factory the rename rule itself answers.
     await expect(call('session_rename', { sessionId: 'fm', newName: 'boss' }, 'worker')).rejects.toThrow(/factory member/);
-    await expect(call('session_rename', { sessionId: 'worker', newName: 'x' }, 'outsider')).rejects.toThrow(/factory member/);
+    await expect(call('session_rename', { sessionId: 'worker', newName: 'x' }, 'outsider')).rejects.toThrow(/attach a session to factory/);
     await expect(call('session_rename', { sessionId: 'attached', newName: 'x' }, 'fm')).rejects.toThrow(/factory member/);
     expect(h.sessions.get('fm')?.name).toBe('fm');
   });

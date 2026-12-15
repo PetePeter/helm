@@ -98,3 +98,19 @@ export function collectToolPaths(input: Record<string, unknown> | undefined): st
   if (input) for (const [key, value] of Object.entries(input)) walk(value, key, 0);
   return found;
 }
+
+/**
+ * Any path segment that names git's own metadata: `.git` as the file of a linked worktree, as a
+ * directory, or in a nested repository. Read from the REAL path (an 8.3 alias such as GIT~1 resolves to
+ * the long name), with every segment normalised the way Windows would: trailing dots and spaces dropped
+ * (`.git.`, `.git `) and an NTFS stream suffix cut (`.git::$DATA`). A short-name alias that cannot be
+ * resolved because nothing exists there yet is refused by shape.
+ */
+export function touchesGitMetadata(root: string, absolute: string): boolean {
+  const relative = path.relative(realPathOf(root), realPathOf(absolute));
+  return relative.split(/[\\/]+/).some(segment => {
+    const name = segment.replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase();
+    return name === '.git' || /^git~\d+$/.test(name);
+  });
+}
+
