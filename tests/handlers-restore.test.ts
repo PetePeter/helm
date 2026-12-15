@@ -254,6 +254,7 @@ vi.mock('../src/electron/window-manager.js', () => ({
     this.getMainWindow = vi.fn().mockReturnValue(null);
     this.getWindow = vi.fn().mockReturnValue(null);
     this.getWindowForSession = vi.fn().mockReturnValue(null);
+    this.getWindowsForSession = vi.fn().mockReturnValue([]);
     this.getAllWindows = vi.fn().mockReturnValue([]);
     this.getWindowIdForSession = vi.fn().mockReturnValue(undefined);
   }),
