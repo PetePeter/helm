@@ -31,6 +31,7 @@
  */
 
 import type { SessionInfo, SessionMission } from '../../types/session.js';
+import { renderRolePrompt, renderRoleStart, type RoleContextInput } from './role-context.js';
 import { encodeAdditionalContext, encodeStopBlock } from './hook-encoder.js';
 import type { HookEvent } from './hook-normaliser.js';
 import {
@@ -112,6 +113,11 @@ export interface ContextInjectorDeps {
   /** Last known token thresholds and editable injection templates. */
   getContextLimits?(session: SessionInfo): ContextLimits | undefined;
   getHookInjectionOverrides?(): HookInjectionOverrides;
+  /**
+   * What a factory session is told about its role (docs/software-factory.md). Null for an ad hoc
+   * session and anything outside a factory: they get nothing new.
+   */
+  getRoleContext?(session: SessionInfo): RoleContextInput | null;
   /** Injection ids the session's CLI type has switched off (cli-types.yaml disabledHookInjections). */
   getDisabledHookInjections?(session: SessionInfo): readonly string[];
   /**
@@ -269,9 +275,12 @@ export class ContextInjector {
     // keep the whole persistent section ahead of capped incidental context.
     const parts: string[] = session.role === 'operator' ? [this.injection(session, 'operatorMantra')] : [];
     // Standing instructions lead: the total cap drops trailing sources first.
+    const roleContext = this.deps.getRoleContext?.(session);
     const instructions = this.injection(session, 'sessionInstructions').trim();
     // User-authored rules, so only the whole-payload cap applies.
     if (instructions) parts.push(truncate(instructions, TOTAL_CAP_CHARS));
+    // A factory session's role: brief and place in the tree, again after every compaction and clear.
+    if (roleContext) parts.push(truncate(renderRoleStart(roleContext), SOURCE_CAP_CHARS));
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
     const manifestoContext = formattedManifesto ? this.injection(session, 'manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
@@ -448,6 +457,9 @@ export class ContextInjector {
           : this.injection(session, 'missionPromptUnset'));
       } else if (mission) parts.push(this.injection(session, 'missionStart', { text: mission.text }));
     }
+
+    const roleContext = this.deps.getRoleContext?.(session);
+    if (roleContext) parts.push(renderRolePrompt(roleContext));
 
     if (this.deps.getTodos && !this.compactPending(session)) {
       parts.push(truncate(

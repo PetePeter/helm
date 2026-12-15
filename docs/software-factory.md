@@ -233,11 +233,33 @@ role policy blocks file writes, raw `git worktree` / `branch -d,-D` / `push` and
 disallowed spawns, and nothing else; a test pins that Helm MCP tools pass for every
 role, including a role that cannot be resolved.
 
+## A session knows its role
+
+The role reaches the session through the existing hook injection path
+(`ContextInjector`), not the spawn prompt, so it is repeated whenever the context is
+reset:
+
+- **SessionStart** (which fires again after a compaction or `/clear`): the role's
+  `brief`, then a generated block: role, factory, parent session, own branch and
+  worktree, plan (worker) or sequence (sequence manager), the factory's target branch,
+  who it may message, and how to finish (a worker commits then tells its parent it is
+  done; managers use `factory_merge`, `factory_ask`, `factory_settle`).
+- **UserPromptSubmit**: one line, like the mission reminder:
+  `[HELM_ROLE] worker · P-1870 · parent SM tabs · branch P-1870-tab-focus`.
+- **Skills**: a role's `skills[]` are listed to activate with `skill_activate`, on top of
+  the skills Helm offers every session anyway.
+
+Ad hoc sessions, including ones attached to a factory, get none of this. The default
+briefs are short and imperative and live in the shipped `roles.yaml`; the spawn prompt
+carries only the task. Because the role comes through hooks, a factory role is meant for
+a CLI whose hooks are installed.
+
 ## Known limits
 
 - A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are
   sandboxed by their spawn args, claude write:none by its disallowed tools.
-- The path limit of a worker rests on hooks, so it needs the CLI's hooks installed.
+- The path limit of a worker rests on hooks, so it needs the CLI's hooks installed. Spawn does not check that.
+- Codex's `workspace-write` sandbox may still block a worker's commit if git metadata of a worktree lives outside its writable roots; not verified here.
 
 ## MCP surface so far
 

@@ -12,15 +12,13 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('spawning a session with a role', () => {
-  it('records the role on the session and delivers its brief before the task', async () => {
+  it('records the role on the session and sends only the task in the prompt (the hook injection carries the brief)', async () => {
     const h = makeFactoryHarness();
     const created = h.service.spawnCli('claude-code', process.cwd(), 'Rev', { roleId: 'reviewer', initialPrompt: 'Review P-1.' });
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(h.sessions.get(created.id)?.factoryRoleId).toBe('reviewer');
-    const text = h.delivered.find(d => d.sessionId === created.id)!.text;
-    expect(text.indexOf('[HELM_ROLE reviewer]')).toBeGreaterThanOrEqual(0);
-    expect(text.indexOf('[HELM_ROLE reviewer]')).toBeLessThan(text.indexOf('Review P-1.'));
+    expect(h.delivered.find(d => d.sessionId === created.id)!.text).toBe('Review P-1.');
   });
 
   it('leaves an ad hoc spawn exactly as it was: no role, no brief', async () => {

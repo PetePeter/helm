@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ADHOC_ROLE_ID, BUILTIN_ROLES, RoleManager, renderRoleBrief } from '../../src/session/role-manager.js';
+import { ADHOC_ROLE_ID, BUILTIN_ROLES, RoleManager } from '../../src/session/role-manager.js';
 import { loadRoles, saveRoles } from '../../src/session/role-persistence.js';
 import type { RoleDefinition } from '../../src/types/factory.js';
 
@@ -67,18 +67,6 @@ describe('RoleManager', () => {
     roles.get('worker')!.write = 'any';
     roles.list().find(r => r.id === 'worker')!.skills.push('x');
     expect(roles.get('worker')).toMatchObject({ write: 'worktree', skills: [] });
-  });
-});
-
-describe('renderRoleBrief', () => {
-  it('adds nothing for adhoc so adhoc spawns are unchanged', () => {
-    expect(renderRoleBrief(BUILTIN_ROLES.find(r => r.id === ADHOC_ROLE_ID)!)).toBe('');
-  });
-
-  it('tags the brief with the role and points at its skills', () => {
-    const text = renderRoleBrief({ id: 'worker', name: 'W', skills: ['a', 'b'], write: 'worktree', canSpawn: false, brief: 'Do it.' });
-    expect(text).toContain('[HELM_ROLE worker] Do it.');
-    expect(text).toContain('skill_get): a, b');
   });
 });
 

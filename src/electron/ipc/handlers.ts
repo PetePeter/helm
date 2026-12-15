@@ -61,6 +61,7 @@ import { setupPtyHandlers, cancelAllPrompts, registerPromptCanceller } from './p
 import { setupPlanHandlers } from './plan-handlers.js';
 import { setupMqttHandlers } from './mqtt-handlers.js';
 import { setupFactoryHandlers } from './factory-handlers.js';
+import { resolveRoleContext } from '../../session/hooks/role-context.js';
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
@@ -836,6 +837,15 @@ export function registerIPCHandlers(
       const owner = registry.getRequiredRuntime(session.userProfileId ?? '1');
       const cli = owner.configLoader.getCliTypeEntry(session.cliType);
       return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow);
+    },
+    getRoleContext: (session) => {
+      const owner = registry.findSessionOwner(session.id);
+      return owner ? resolveRoleContext(session, {
+        getRole: roleId => owner.roleManager.get(roleId),
+        getFactory: factoryId => owner.factoryManager.get(factoryId),
+        getSession: sessionId => owner.sessionManager.getSession(sessionId),
+        getClaimedPlan: sessionId => owner.planManager.claimedPlanFor(sessionId),
+      }) : null;
     },
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>

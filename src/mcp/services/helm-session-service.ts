@@ -32,7 +32,7 @@ import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
-import { ADHOC_ROLE_ID, renderRoleBrief, type RoleManager } from '../../session/role-manager.js';
+import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 
 /**
  * Judged against the clock when the row is built, so a reading held across a
@@ -295,14 +295,14 @@ export class HelmSessionService {
     // Enveloped like session_send_text so the new session knows who sent the
     // work and where to reply. A phone creator has no session row: its proxy id
     // is its name, as on every other phone message.
-    const roleBrief = this.roleBriefFor(opts.roleId);
-    const task = opts.initialPrompt?.trim() ? opts.initialPrompt : '';
-    const body = [roleBrief, task].filter(Boolean).join('\n\n');
-    const initialPrompt = !body
+    this.assertRoleKnown(opts.roleId);
+    // The role's brief is not repeated here: the SessionStart hook injection carries it (and again
+    // after a compaction), so only the task travels in the prompt.
+    const initialPrompt = !opts.initialPrompt?.trim()
       ? undefined
       : opts.creatorSessionId
-        ? buildHelmMsgEnvelope({ id: opts.creatorSessionId, name: creator?.name ?? opts.creatorSessionId }, opts.expectsResponse ?? false) + body
-        : body;
+        ? buildHelmMsgEnvelope({ id: opts.creatorSessionId, name: creator?.name ?? opts.creatorSessionId }, opts.expectsResponse ?? false) + opts.initialPrompt
+        : opts.initialPrompt;
     const { sessionId } = spawnConfiguredSession({
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
@@ -347,11 +347,11 @@ export class HelmSessionService {
     };
   }
 
-  /** The brief a role-spawned session starts with; throws for an unknown role so nothing spawns half-configured. */
-  private roleBriefFor(roleId: string | undefined): string {
-    if (!roleId || roleId === ADHOC_ROLE_ID) return '';
+  /** Throws for a role that does not exist, so nothing spawns half-configured. */
+  private assertRoleKnown(roleId: string | undefined): void {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return;
     if (!this.roleManager) throw new Error('Roles are not available in this context');
-    return renderRoleBrief(this.roleManager.resolve(roleId));
+    this.roleManager.resolve(roleId);
   }
 
   // ---------------------------------------------------------------------------
