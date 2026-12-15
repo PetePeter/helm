@@ -1,4 +1,5 @@
 import { stripAnsi } from '../utils/strip-ansi.js';
+import { capPartialLine } from '../utils/partial-line.js';
 
 export type TerminalOutputMode = 'raw' | 'stripped' | 'both';
 export type TerminalReadMode = TerminalOutputMode | 'screen';
@@ -85,9 +86,21 @@ export class TerminalOutputBuffer {
 
   private appendToLineBuffer(buffer: LineBuffer, data: string): void {
     const normalized = data.replace(/\r\n/g, '\n');
-    const combined = buffer.partial + normalized;
-    const parts = combined.split('\n');
-    buffer.partial = this.collapseCarriageReturn(parts.pop() ?? '');
+
+    // No newline: nothing completes, so only the partial moves. This is every
+    // chunk of a cursor-addressed TUI, so it must not re-split what it holds.
+    // The partial never holds a '\r' (it is collapsed on the way in), so a '\r'
+    // in the new data alone decides what survives the collapse.
+    if (!normalized.includes('\n')) {
+      const carriageReturn = normalized.lastIndexOf('\r');
+      buffer.partial = capPartialLine(
+        carriageReturn >= 0 ? normalized.slice(carriageReturn + 1) : buffer.partial + normalized,
+      );
+      return;
+    }
+
+    const parts = (buffer.partial + normalized).split('\n');
+    buffer.partial = capPartialLine(this.collapseCarriageReturn(parts.pop() ?? ''));
 
     for (const part of parts) {
       buffer.lines.push(this.collapseCarriageReturn(part));

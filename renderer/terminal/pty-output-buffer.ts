@@ -4,6 +4,7 @@
  */
 
 import { stripAnsi } from '../../src/utils/strip-ansi.js';
+import { capPartialLine } from '../../src/utils/partial-line.js';
 
 export { stripAnsi };
 
@@ -31,6 +32,14 @@ export class PtyOutputBuffer {
     // Strip ANSI first, then normalize \r\n to \n
     const clean = stripAnsi(data).replace(/\r\n/g, '\n');
 
+    // No newline (a cursor-addressed TUI repainting): only the partial moves,
+    // so skip re-splitting it. Capped so it cannot grow for a whole turn.
+    if (!clean.includes('\n')) {
+      buf.partial = capPartialLine(buf.partial + clean);
+      this.notify(sessionId);
+      return;
+    }
+
     // Combine with any partial line from previous append
     const combined = buf.partial + clean;
 
@@ -38,7 +47,7 @@ export class PtyOutputBuffer {
     const parts = combined.split('\n');
 
     // Last element is the new partial (may be empty if data ended with \n)
-    buf.partial = parts.pop() ?? '';
+    buf.partial = capPartialLine(parts.pop() ?? '');
 
     // Process each completed line
     for (const rawLine of parts) {
@@ -53,7 +62,10 @@ export class PtyOutputBuffer {
       buf.lines = buf.lines.slice(-this.maxLines);
     }
 
-    // Notify listeners
+    this.notify(sessionId);
+  }
+
+  private notify(sessionId: string): void {
     for (const cb of this.updateCallbacks) {
       cb(sessionId);
     }

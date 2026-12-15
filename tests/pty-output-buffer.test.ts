@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PtyOutputBuffer } from '../renderer/terminal/pty-output-buffer.js';
+import { PARTIAL_LINE_MAX_CHARS } from '../src/utils/partial-line.js';
 
 describe('PtyOutputBuffer', () => {
   let buffer: PtyOutputBuffer;
@@ -116,6 +117,41 @@ describe('PtyOutputBuffer', () => {
       buffer.append('s1', 'data\n');
       buffer.append('s2', 'data\n');
       expect(updates).toEqual(['s1', 's2']);
+    });
+  });
+
+  describe('partial line cap (cursor-addressed TUIs never print a newline)', () => {
+    const repaint = (i: number) => `\x1b[${i % 120};${i % 270}H\x1b[38;5;244mWorking ${i}s\x1b[0m`;
+
+    it('keeps the partial under the cap and keeps its tail', () => {
+      const chunks = Math.ceil((PARTIAL_LINE_MAX_CHARS * 3) / 'Working 0s'.length);
+      for (let i = 0; i < chunks; i++) buffer.append('s1', repaint(i));
+
+      const lines = buffer.getLastLines('s1', 5);
+      expect(lines).toHaveLength(1);
+      expect(lines[0].length).toBeLessThanOrEqual(PARTIAL_LINE_MAX_CHARS);
+      expect(lines[0].endsWith(`Working ${chunks - 1}s`)).toBe(true);
+    });
+
+    it('still previews a keyword that arrives after a huge newline-free stream', () => {
+      const chunks = Math.ceil((PARTIAL_LINE_MAX_CHARS * 2) / 'Working 0s'.length);
+      for (let i = 0; i < chunks; i++) buffer.append('s1', repaint(i));
+      buffer.append('s1', '\x1b[2;3HAIAGENT-DONE');
+
+      const [line] = buffer.getLastLines('s1', 1);
+      expect(line).toContain('AIAGENT-DONE');
+      expect(line.length).toBeLessThanOrEqual(PARTIAL_LINE_MAX_CHARS);
+    });
+
+    it('completes the retained tail as an ordinary line when the newline finally arrives', () => {
+      for (let i = 0; i < 128; i++) buffer.append('s1', 'x'.repeat(1000));
+      buffer.append('s1', 'END\nnext');
+
+      const lines = buffer.getLastLines('s1', 5);
+      expect(lines).toHaveLength(2);
+      expect(lines[0].length).toBeLessThanOrEqual(PARTIAL_LINE_MAX_CHARS + 'END'.length);
+      expect(lines[0].endsWith('END')).toBe(true);
+      expect(lines[1]).toBe('next');
     });
   });
 });
