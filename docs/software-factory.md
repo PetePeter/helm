@@ -93,11 +93,31 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   - *Nested agents.* A shell command that starts another AI CLI (claude, codex, copilot, gemini,
     opencode, aider, ... also through env, sudo, npx, `pnpm dlx`, `gh copilot`) is refused: a
     nested agent runs outside every limit.
-  - Shell commands go through a quote-aware lexer (`hooks/shell-words.ts`):
-    `git commit -m "explain git push"` passes, `bash -c "git push"`, `$(git push)` inside double
-    quotes, and a heredoc body that expands `$(...)` do not. The shell and git checks are
-    **best-effort**: an interpreter, a script, a Makefile or an encoded command that runs git
-    or an agent is out of reach.
+  - *The shell is read fail-closed* (`hooks/shell-words.ts` lexer, `hooks/shell-strict.ts` rules).
+    For any role that is not write:any, a shell call is allowed **only if it resolves completely
+    into plain commands**; otherwise it is refused with a reason. Refused: a program name or git
+    subcommand made of something unresolved (`$(which git) push`, `git $(echo push)`, `$G push`,
+    PowerShell backtick escapes, cmd carets, script blocks); an interpreter on inline text (`sh -c`,
+    `bash -lc`, `pwsh -Command` / `-EncodedCommand`, `cmd /c`, `python -c`, `node -e`, `perl -e`,
+    `php -r`, `deno eval`) or fed by a pipe, heredoc or here-string (`echo ... | sh`, `sh <<EOF`);
+    the launchers `iex`, `Invoke-Expression`, `Invoke-Command`, `Start-Process`, `start`, `env -S`,
+    `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`, `runas`, scheduled-task makers;
+    any other AI CLI, looking through every launcher prefix (a nested agent runs unconfined);
+    and ANY tool whose input carries a command string (Claude's Monitor, codex `shell_command`, a
+    tool nobody has written yet) is treated as a shell. A substitution inside an ARGUMENT of an
+    allowed command is fine when its inner commands pass (`git commit -m "$(cat <<'EOF' ...)"`).
+    State-changing git must run with no directory change anywhere in the call (`cd`, `pushd`,
+    `Push-Location`, `Set-Location`, `popd`, `chdir`, `sl`) and from a shell that starts in the
+    worktree. Script files (`bash build.sh`, `node tool.js`, `python -m pytest`, `npm test`) are
+    allowed: what a script does is a documented residual.
+  - *Git detail.* Any abbreviation of three or more characters of `--open-files-in-pager`, `--exec`,
+    `--output`, `--unsafe-paths`, `--upload-pack`, `--receive-pack` is refused (git accepts them),
+    as are attached `-O...` and `rebase -x...`. `checkout` restores files only (`-- <paths>`);
+    `rebase` takes no branch argument that would switch. Tags are list-only; `stash drop`, `clear`,
+    `branch`, `create`, `store` are refused. Helm's own merge, worktree add and push name branches
+    by their full `refs/heads/...`, so a tag named like a branch changes nothing.
+  - The shell and git checks remain **best-effort**: they read the command line, not what a script,
+    a Makefile, a package script or a program that runs git does with it.
   Each reason names the Helm tool to use instead (`factory_spawn`, `factory_merge`), since the CLI
   feeds it back to the model. If the session itself cannot be looked up, the hook receiver also
   fails closed, unless that session was already seen as ad hoc.
@@ -419,15 +439,26 @@ Factory mode follows Helm's user profiles; each profile is a wall of its own.
 `factory-tool-gate.ts` runs in front of the dispatcher for any calling session (never the user,
 a phone or the shared bearer):
 
-- every tool that names a session (`session_get`, `_read_terminal`, `_export`, `_close`,
-  `_set_frozen`, `_set_locked`, `_set_keep_warm`, `_mission_set`, `_plan_claim`, `notify_user`,
-  `flash_attention`, `call_transfer`, group add/remove) meets the messaging seal and the profile
-  wall for that session; for a role holder `session_mission_set` and `session_plan_claim` are
-  own-session only (Helm sets a member's mission and plan itself, when it spawns it);
+- the seal is **default-covering**: any tool with a `sessionId` argument (and the few that take a
+  session by `name`) meets the messaging seal and the profile wall for that session, unless it is
+  on a short exempt list (`session_info`, `factory_attach`, which has its own refusal); a tool added
+  later is sealed without anyone remembering to. For a role holder `session_mission_set` and
+  `session_plan_claim` are own-session only (Helm sets a member's mission and plan itself, when it
+  spawns it);
 - a role holder is refused `mobile_*`, `helm_restart`, project and skill administration, `peer_*`,
-  `recycle_bin_restore` and removing other people's schedules, rules and groups;
+  `recycle_bin_restore`, `session_send_input` (raw keys: it talks with `session_send_text`), and
+  removing other people's schedules, rules and groups;
+- a role holder's tools that read a file by `filePath` (artifacts, chat attachments, plan, memory
+  and task attachments) or write one (`session_export`'s `path`) accept only paths inside its own
+  worktree, outside `.git`: `artifact_create` is otherwise a way to read any file, Helm's config
+  included;
 - `role_set` and `factory_update` are refused to any session that belongs to a factory,
   an attached ad hoc one included.
+
+A value that lands in a key sequence is text, never keys: `fillTemplate` doubles the braces of a
+value for the sequence fields (export path, compact instruction), action templates are delivered
+as authored sequences, and a clear context and every handover paste are delivered literally, so
+`{Enter}` or `{Ctrl+C}` in them is typed, not pressed.
 
 A confined claude role also gets `Read(//<dir>/**)` deny rules for Helm's config dirs (the
 profile's and the global one), and the codex writable set is pinned to the worktree's own git dirs.
@@ -469,12 +500,11 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
 - A worker can rewrite its own `role-settings` file with a shell write (the docs do not say whether
   Claude Code re-reads it mid-session; it is read at launch). It cannot reach the main checkout or
   `.git` by the routes Claude Code checks.
-- The lexer does not expand variables or run `eval` of built strings: `$G push`, base64, a
-  script that calls git, `python -c "import os; os.system('git push')"` all get past it. It also
-  treats the word `git` anywhere in a command as git (`echo git push` is refused).
-- The hook policy reads shell commands through that lexer (it sees through `$(...)`, backticks,
-  subshells, `bash -c "..."` and `git -c alias.…`, and denies `update-ref` and branch renames),
-  but it is not a shell parser: an encoded or script-generated command can still get around it.
+- **Script residual**: a script FILE the role is allowed to run (`bash build.sh`, `node tool.js`,
+  `python -m pytest`, `npm test`, a Makefile) can do anything its author wrote, git and agents
+  included. The fail-closed reading covers the command line, not the program. Likewise a
+  redirect (`> file`) is not parsed, and the shell treats the word `git` anywhere in a command as
+  git (`echo git push` is refused).
 - **Helm's session-token key** (the HMAC key that signs the MCP session tokens) lives with Helm's
   configuration, not only in memory. A confined claude role cannot `Read` the config dirs through
   Claude Code's file tools, but a shell, codex (which has no read limit) or a script can read
