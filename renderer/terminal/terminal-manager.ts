@@ -76,7 +76,7 @@ export class TerminalManager {
 
   /**
    * Register the source of visible session order (navList display order, with
-   * collapsed-group and snapped-out sessions already excluded). Used to
+   * collapsed-group and in-grid sessions already excluded). Used to
    * hand over to the right terminal when the active one is destroyed or detached.
    * Without a provider — child windows, tests — insertion order is used.
    */
@@ -257,7 +257,7 @@ export class TerminalManager {
     });
 
     // The main process's raw replay is authoritative (scrollback, screen mode)
-    // and already contains everything the snap-back gap buffered. Without it,
+    // and already contains everything the grid-return gap buffered. Without it,
     // fall back to the gap buffer.
     const buffered = this.snapBackBuffer.get(sessionId);
     if (replay !== undefined) {
@@ -507,7 +507,7 @@ export class TerminalManager {
   }
 
   /** Detach a terminal from this manager without killing the PTY.
-   *  Used when a session is snapped out to a child window.
+   *  Used when a session's terminal moves to a grid window.
    *  When buffer=true, PTY data arriving during the gap is buffered for flush on adoptTerminal. */
   detachTerminal(sessionId: string, buffer = false): void {
     const session = this.terminals.get(sessionId);
@@ -537,7 +537,7 @@ export class TerminalManager {
         this.hiddenOutput.push(sessionId, data);
       }
     } else if (this.snapBackBuffer.has(sessionId)) {
-      // Buffer PTY data during the snap-back gap (detach → adopt)
+      // Buffer PTY data during the grid-return gap (detach → adopt)
       const chunks = this.snapBackBuffer.get(sessionId)!;
       chunks.push(data);
       if (chunks.length > 200) chunks.shift(); // cap buffer to prevent unbounded growth
@@ -628,7 +628,7 @@ export class TerminalManager {
       view.write(lines.join('\n'));
     }
 
-    // Drain snap-back buffer if a detach→adopt gap was in progress
+    // Drain the grid-return buffer if a detach→adopt gap was in progress
     const buffered = this.snapBackBuffer.get(sessionId);
     if (buffered?.length) {
       for (const chunk of buffered) view.write(chunk);

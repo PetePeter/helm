@@ -58,35 +58,10 @@ and the View menu all read one allow-list.
 | Profile | Panes | Window |
 |---------|-------|--------|
 | `main` | every registered pane (derived, never re-listed), including runtime panes | `MainWindowApp.vue` |
-| `popout` | terminal, chat, plans, memories, mess, artifacts, draft, todos | `SnapOutWindow.vue` |
 
-The pop-out omits the session list, quick spawn, scheduler and projects: those
-act on things the main shell owns.
-
-Each profile persists its own tree. `main` keeps the original `workspaceLayout`
-settings field; `popout` writes `popoutWorkspaceLayout`, and the profile travels
-with `configGet/SetWorkspaceLayout`. There is **one** pop-out layout shared by
-every snapped-out window, not one per session.
-
-### The pop-out shell
-
-A snapped-out window is a real workspace bound to one session. `SnapOutWindow.vue`
-pins `activeSessionId` during setup (`pinActiveSession`), after which
-`setActiveSessionId` is a no-op for the lifetime of the window. Every pane reads
-the store, so pinning is the whole of the binding — no session state is copied
-into props and no pane knows it is in a pop-out.
-
-The `terminal` pane is overridden with `PopOutTerminalPane.vue`: the main window's
-`TerminalPane` hands its container to the shared `TerminalManager`, which a
-pop-out does not have, so the pop-out pane owns its `TerminalView` directly
-(attach → replay → live `pty:data`). PTY ownership is released only on snap-back,
-never on pane close.
-
-The window carries a slim `app-header`: the pinned session's identity on the left
-(name, CLI, folder — the same derivation as the OS window title) and the **View
-menu** on the right, listing the `popout` profile's panes. Without it a closed
-pane would be unrecoverable, since a pop-out has no other entry point. Help, logs
-and settings stay in the main window — they are app-global, not per-window.
+`main` is the only profile today and keeps the `workspaceLayout` settings field.
+(The terminal pop-out used to have a second, restricted profile; the
+[grid window](grid-window.md) replaced it and has no dock.)
 
 ## Titling and collapse have one owner
 
@@ -163,7 +138,7 @@ empty groups and emptied docks are pruned by `normalizeNode`. Recovery is the
 and closed panes separately and badges the trigger with the number of
 recoverable panes. The main window slots app actions (Settings, User Guide,
 Getting Started, Open Logs Folder) beneath the pane list, so the header holds
-only the profile switcher and ☰; pop-outs keep a plain "View" trigger.
+only the profile switcher and ☰.
 
 `restorePane` resolves a landing spot in this order:
 
@@ -219,11 +194,6 @@ session also returns focus to its composer, regardless of whether the change
 came from the sidebar, a session shortcut, D-pad navigation or session spawn.
 An inactive Chat pane never steals focus.
 
-The `popout` window uses the same descriptor shortcuts filtered to its profile:
-Terminal, Plans, Memories, Mess, Artifacts and Draft. It also supports Ctrl+G
-and session-slot/chip-action digit shortcuts; session cycling and shell-owned
-actions stay in the main window.
-
 Pane content does not provide a second close control. The dock tab close button
 is the close action, the View menu restores closed panes, and rails reveal
 collapsed or autohide panes.
@@ -243,8 +213,7 @@ terminal pane is rendered", which the dock already decides, and it travels with
 the pane when the pane is moved, split or docked.
 
 `TerminalChips` is a thin store adapter over `ChipBar`; the same component serves
-the docked pane and a snapped-out window, so there is one chip-row
-implementation.
+the docked pane, so there is one chip-row implementation.
 
 Chip text lines that would be clipped by the fixed 180px chip width tick
 continuously instead: `TickerText` (renderer/components/common/) measures each

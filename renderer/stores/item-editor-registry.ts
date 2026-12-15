@@ -1,7 +1,7 @@
 /**
  * Item editor registry — module-level callback registry for non-Vue callers.
  *
- * The active window controller (MainWindowApp.vue or SnapOutWindow.vue)
+ * The active window controller (MainWindowApp.vue)
  * registers opener/closer/handler callbacks on mount. Non-Vue modules
  * (bindings.ts, navigation.ts, paste-handler.ts) call through these to
  * interact with the mounted ItemEditor.vue instance.

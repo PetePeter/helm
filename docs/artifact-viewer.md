@@ -353,15 +353,14 @@ This is desktop-side CRUD on an *existing* artifact; the phone-only
 
 **Show / hide:** the dock owns pane visibility and close/restore, with the View
 menu recovering closed panes and the right rail revealing collapsed panes.
-`Ctrl+Shift+A` shows/focuses Artifacts and never toggles it. In a snapped-out
-window, the slim right **edge tab** (📄 + badge) remains the reveal affordance
-and pulses when a new artifact arrives. ArtifactViewer itself has no duplicate
-panel-close button.
+`Ctrl+Shift+A` shows/focuses Artifacts and never toggles it. The slim right
+**edge tab** (📄 + badge) remains the reveal affordance when the pane is
+collapsed and pulses when a new artifact arrives. ArtifactViewer itself has no
+duplicate panel-close button.
 
-**Snap-out follow:** the panel is bound to its session. Its `⧉` snaps the
-terminal out; the `SnapOutWindow` mounts its own `ArtifactViewer` bound to that
-window's session, so artifacts travel with the terminal and never render in two
-windows at once.
+**Follows the active session:** the panel is bound to the session at the prompt
+in the main window. Sessions shown in a [grid window](grid-window.md) have no
+artifact panel there; it stays in the main window.
 
 **Mermaid:** ```mermaid fenced blocks are emitted as `<pre class="mermaid">` (the
 only class the sanitizer keeps, and only on `<pre>`). The served document then
@@ -576,7 +575,7 @@ Artifact bodies are AI-authored (untrusted):
 - Link clicks are reported by the frame and gated by the parent (see
   [Links](#links)); they never navigate the app.
 - `system:openExternalUrl` re-validates the scheme (http/https/mailto only).
-- An app-wide navigation policy (`src/electron/navigation-policy.ts`) is applied to every privileged window (main, snap-out, planner pop-out): `will-navigate` to non-`file:` targets is denied (web URLs go to `shell.openExternal`) and `setWindowOpenHandler` blocks all in-app window opens.
+- An app-wide navigation policy (`src/electron/navigation-policy.ts`) is applied to every privileged window (main, grid, planner pop-out): `will-navigate` to non-`file:` targets is denied (web URLs go to `shell.openExternal`) and `setWindowOpenHandler` blocks all in-app window opens.
 
 ## Data flow
 
@@ -595,7 +594,7 @@ graph TB
         COMP["useArtifactViewer<br/>(module-singleton state)"]
         VIEW["ArtifactViewer.vue<br/>master/detail + versions"]
         RENDER["build-artifact-document<br/>→ helm-artifact:// frame"]
-        MAIN["MainWindowApp / SnapOutWindow<br/>dock or edge reveal · Ctrl+Shift+A"]
+        MAIN["MainWindowApp<br/>dock or edge reveal · Ctrl+Shift+A"]
     end
 
     AI["AI"] -->|artifact_*| MCP --> SVC --> AM

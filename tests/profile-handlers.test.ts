@@ -98,7 +98,7 @@ describe('ProfileIpcController', () => {
     }
   });
 
-  it('closes snap-outs owned by the previous profile while keeping their sessions for switch-back', async () => {
+  it('closes child windows owned by the previous profile while keeping their sessions for switch-back', async () => {
     const windowManager = new WindowManager();
     const makeWindow = (id: number) => ({
       id,

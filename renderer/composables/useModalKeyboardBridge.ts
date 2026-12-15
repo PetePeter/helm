@@ -4,7 +4,7 @@
  * Translates raw keyboard events into modal-stack gamepad inputs so that
  * keyboard users can drive selection-mode modals (context menu, pickers,
  * confirm dialogs) exactly like the gamepad does. Used by both the main
- * window and the snap-out popout window so behaviour stays identical across
+ * window and the grid window so behaviour stays identical across
  * windows.
  *
  * Registered with the keyboard router as a `modal`-scope handler. `handler`

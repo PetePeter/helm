@@ -69,7 +69,7 @@ export function setSessionCwdResolver(resolver: (sessionId: string) => string): 
  *
  * Derived, never assigned. Sidebar cards used to render from a hand-rebuilt
  * snapshot, so any session change that skipped a full refresh — a lock toggle,
- * a snap-out, an MCP/peer spawn — left the cards showing stale data.
+ * a grid move, an MCP/peer spawn — left the cards showing stale data.
  */
 const derivedGroups = computed<SessionGroup[]>(() => {
   const visibleIds = new Set(sessionsState.visibleSessions.map(session => session.id));

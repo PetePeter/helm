@@ -2,10 +2,11 @@ import { BrowserWindow } from 'electron';
 import { logger } from '../utils/logger.js';
 
 /**
- * WindowManager — tracks multiple BrowserWindow instances for snap-out support.
+ * WindowManager — tracks BrowserWindow instances and which window owns each
+ * session's terminal (PTY output, input and resize are routed by this map).
  *
- * Each snapped-out session gets its own child window. The main window owns
- * all sessions that are not snapped out.
+ * A grid window owns every session placed in it; the main window owns all the
+ * rest. `GridController` is the only writer of the session mapping.
  */
 export class WindowManager {
   private windows = new Map<number, BrowserWindow>();
@@ -20,7 +21,7 @@ export class WindowManager {
     logger.info(`[WindowManager] Main window registered: ${window.id}`);
   }
 
-  /** Register a child (snapped-out) window. */
+  /** Register a child window (a grid or a planner pop-out). */
   registerWindow(id: number, window: BrowserWindow): void {
     this.windows.set(id, window);
     logger.info(`[WindowManager] Child window registered: ${id}`);
@@ -56,9 +57,9 @@ export class WindowManager {
     return Array.from(this.windows.values()).filter(win => !win.isDestroyed());
   }
 
-  /** Get the window that owns a given session. Returns main window if not snapped out. */
+  /** Get the window that owns a given session. Returns the main window if it is not in a grid. */
   getWindowForSession(sessionId: string): BrowserWindow | undefined {
-    // During snap-back the child has released terminal ownership, but its
+    // While a renderer is handing a session over, it has released terminal ownership but its
     // window mapping remains until BrowserWindow emits `closed`. Route output
     // to the main window so its transition buffer captures the short gap.
     if (this.detachedSessions.has(sessionId)) return this.getMainWindow();
@@ -103,22 +104,17 @@ export class WindowManager {
     return true;
   }
 
-  /** Assign a session to a window (for snap-out). */
+  /** Give a window the session's terminal (a grid window took it). */
   assignSessionToWindow(sessionId: string, windowId: number): void {
     this.sessionToWindow.set(sessionId, windowId);
     logger.info(`[WindowManager] Session ${sessionId} assigned to window ${windowId}`);
   }
 
-  /** Remove a session from its window (for snap-back). */
+  /** Hand the session's terminal back to the main window. */
   unassignSession(sessionId: string): void {
     this.sessionToWindow.delete(sessionId);
     this.detachedSessions.delete(sessionId);
     logger.info(`[WindowManager] Session ${sessionId} unassigned from window`);
-  }
-
-  /** Check if a session is snapped out to a child window. */
-  isSessionSnappedOut(sessionId: string): boolean {
-    return this.sessionToWindow.has(sessionId);
   }
 
   /** Get all session IDs assigned to a specific window. */
@@ -132,7 +128,7 @@ export class WindowManager {
     return sessions;
   }
 
-  /** Close snap-outs from other profiles and return their sessions to the main desktop. */
+  /** Close child windows (grids) holding other profiles' sessions and return those sessions to the main window. */
   closeChildWindowsNotOwnedByProfile(
     profileId: string,
     getSessionProfileId: (sessionId: string) => string | undefined,
@@ -145,11 +141,6 @@ export class WindowManager {
       const window = this.windows.get(id);
       if (window && !window.isDestroyed()) window.destroy();
     }
-  }
-
-  /** Get all snapped-out session IDs. */
-  getSnappedOutSessions(): string[] {
-    return Array.from(this.sessionToWindow.keys());
   }
 
   /** Get all child window IDs (excluding main). */
@@ -170,16 +161,5 @@ export class WindowManager {
     win.show();
     win.focus();
     return true;
-  }
-
-  /** Close all child windows. */
-  closeAllChildWindows(): void {
-    for (const id of this.getChildWindowIds()) {
-      const win = this.windows.get(id);
-      if (win && !win.isDestroyed()) {
-        win.close();
-      }
-    }
-    this.sessionToWindow.clear();
   }
 }

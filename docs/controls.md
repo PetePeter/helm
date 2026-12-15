@@ -81,9 +81,9 @@ Draft and search fields, including session actions and the voice toggle. A modal
 owns keyboard input ahead of global shortcuts.
 The artifact iframe forwards Ctrl/Alt/Meta keydowns while focused, except
 Ctrl/Cmd+C, Ctrl/Cmd+A and Ctrl/Cmd+F, which stay in the artifact. The keyboard
-router handles only shortcuts with a registered action. In a snap-out window,
-pane shortcuts are limited to that window's profile; session cycling and
-main-window actions are unavailable. See the [focus-context matrix](keyboard-routing.md#shortcut-focus-context-matrix).
+router handles only shortcuts with a registered action. The grid window
+registers only Ctrl+Shift+W (close the focused tile's session), its zoom chords
+and Ctrl+1..9; see [grid-window.md](grid-window.md). See the [focus-context matrix](keyboard-routing.md#shortcut-focus-context-matrix).
 
 ## Android hardware keyboard
 

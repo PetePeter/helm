@@ -145,13 +145,13 @@ Colors centralized in `renderer/state-colors.ts` via `getActivityColor()`.
 
 ## Terminal Hand-Over
 
-When the active terminal goes away — closed (`detachTerminal`), snapped out, or killed by a failed
+When the active terminal goes away — closed (`detachTerminal`), moved into a grid window, or killed by a failed
 spawn / PTY exit (`destroyTerminal`) — another session takes the active slot. That successor is
 chosen from the **sidebar's visible order**, never from terminal creation order.
 
 The visible order comes from `getOrderedSessionIds()` (`renderer/utils/session-shortcut-map.ts`),
 the same navList-derived list behind Ctrl+Tab and Ctrl+N. Sessions in a collapsed group are absent
-from navList by construction; hidden and snapped-out sessions are filtered out explicitly. A session
+from navList by construction; hidden and in-grid sessions are filtered out explicitly. A session
 you cannot see therefore can never be auto-selected.
 
 ```mermaid
