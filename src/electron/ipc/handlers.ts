@@ -465,7 +465,7 @@ export function registerIPCHandlers(
     switchCli: (sessionId, cliType) => activeHelmControlService.switchSessionCli(sessionId, cliType),
     clone: (sessionId, cliType) => activeHelmControlService.cloneSession(sessionId, cliType === undefined ? {} : { cliType }),
   });
-  const grid = setupGridHandlers(sessionManager, windowManager, configLoader, registry.all().map(runtime => runtime.sessionManager));
+  const grid = setupGridHandlers(sessionManager, windowManager, configLoader, registry);
   // Forward-declared so config:setFleetConfig can hot-apply the live fleet
   // stack (constructed below, ~line 460). The closure is only invoked at runtime on
   // a user config change, long after the controller exists.
@@ -839,6 +839,9 @@ export function registerIPCHandlers(
   // restored session (same id) starts with clean slates.
   registerProfileSessionCleanup(profileComposition, {
     forgetSessionState: (runtime, sessionId) => {
+      // Every runtime, including ones created after launch, reports removals through here:
+      // a closed session's grid tile must leave with it.
+      grid.controller.sessionGone(sessionId);
       contextInjector.forgetSession(sessionId);
       suggestionServices.get(runtime.userProfileId)?.forgetSession(sessionId);
       suggestionUsageByProfile.get(runtime.userProfileId)?.forgetSession(sessionId);
@@ -1347,7 +1350,6 @@ export function registerIPCHandlers(
       try {
         if (mcpStartTimer) clearTimeout(mcpStartTimer);
         cleanupSession();
-        grid.cleanup();
         cleanupProfiles();
         cancelAllPrompts();
         cleanupMess();

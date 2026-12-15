@@ -11,6 +11,7 @@ import type { IpcMainInvokeEvent } from 'electron';
 import type { SessionManager } from '../../session/manager.js';
 import type { WindowManager } from '../window-manager.js';
 import type { ConfigLoader } from '../../config/loader.js';
+import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 import { GridRegistry } from '../../session/grid-registry.js';
 import { GridController, type GridWindowPort } from '../grid-controller.js';
 import { monitorKey, pickGridDisplay, resolveGridBounds } from '../grid-bounds.js';
@@ -26,15 +27,18 @@ export interface GridHandlers {
   controller: GridController;
   /** Grid window showing `sessionId`'s tile, placed or placeholder. */
   windowForSession(sessionId: string): BrowserWindow | undefined;
-  cleanup(): void;
 }
 
 export function setupGridHandlers(
   sessionManager: SessionManager,
   windowManager: WindowManager,
   configLoader?: ConfigLoader,
-  /** Other profile runtimes' managers: a session of any of them closing must take its tile away. */
-  otherSessionManagers: readonly SessionManager[] = [],
+  /**
+   * Resolves which profile runtime owns a session (including runtimes created after
+   * launch) and whether it is in the active profile. Without it, `sessionManager`
+   * owns everything and every session counts as active.
+   */
+  runtimeRegistry?: Pick<ProfileRuntimeRegistry, 'findSessionOwner' | 'isSessionInActiveProfile'>,
 ): GridHandlers {
   const registry = new GridRegistry();
   const browserWindows = new Map<number, BrowserWindow>();
@@ -128,15 +132,16 @@ export function setupGridHandlers(
     };
   };
 
-  // A grid can hold sessions of any profile runtime; find the manager that has the session.
-  const managers = [...new Set([sessionManager, ...otherSessionManagers])];
-  const managerOf = (id: string): SessionManager | undefined => managers.find(manager => manager.getSession(id));
+  // Looked up per call, so a profile runtime created after launch is found like any other.
+  const managerOf = (id: string): SessionManager =>
+    runtimeRegistry?.findSessionOwner(id)?.sessionManager ?? sessionManager;
+  const inActiveProfile = (id: string): boolean => !runtimeRegistry || runtimeRegistry.isSessionInActiveProfile(id);
   const controller = new GridController({
     registry,
     windowManager,
     sessions: {
-      getSession: (id) => managerOf(id)?.getSession(id),
-      updateSession: (id, patch) => { (managerOf(id) ?? sessionManager).updateSession(id, patch); },
+      getSession: (id) => managerOf(id).getSession(id),
+      updateSession: (id, patch) => { managerOf(id).updateSession(id, patch); },
     },
     openWindow,
     broadcast,
@@ -149,10 +154,24 @@ export function setupGridHandlers(
     return undefined;
   };
 
-  ipcMain.handle('grid:open', (_event, sessionIds: unknown) => {
+  const isMainSender = (event: IpcMainInvokeEvent): boolean => {
+    const main = windowManager.getMainWindow();
+    return !!main && !main.isDestroyed() && main.webContents.id === event.sender?.id;
+  };
+  /** The grid window that holds this session's tile (placed or placeholder) is the one asking. */
+  const isOwningGridSender = (event: IpcMainInvokeEvent, sessionId: string): boolean => {
+    const gridId = registry.gridOf(sessionId);
+    return gridId !== undefined && gridIdForSender(event) === gridId;
+  };
+  const denied = (error: string) => ({ success: false as const, error });
+  const wrongProfile = (sessionId: unknown): boolean => typeof sessionId !== 'string' || !inActiveProfile(sessionId);
+
+  ipcMain.handle('grid:open', (event, sessionIds: unknown) => {
     if (!Array.isArray(sessionIds) || sessionIds.some(id => typeof id !== 'string')) {
-      return { success: false, error: 'Invalid session list' };
+      return denied('Invalid session list');
     }
+    if (!isMainSender(event)) return denied('Only the main window opens a grid');
+    if (sessionIds.some(id => wrongProfile(id))) return denied('Session does not belong to the active profile');
     return controller.open(sessionIds as string[]);
   });
 
@@ -166,10 +185,27 @@ export function setupGridHandlers(
     return { id: gridId, name: `Grid ${gridId}`, font: prefs?.font ?? null };
   });
 
-  ipcMain.handle('grid:pullToMain', (_event, sessionId: string) => controller.pullToMain(sessionId));
-  ipcMain.handle('grid:takeBack', (_event, sessionId: string) => controller.takeBack(sessionId));
-  ipcMain.handle('grid:removeTile', (_event, sessionId: string) => controller.removeTile(sessionId));
-  ipcMain.handle('grid:focusSession', (_event, sessionId: string) => controller.focusSession(sessionId));
+  // The session list (main window) or the tile's own grid may send a session back to main.
+  ipcMain.handle('grid:pullToMain', (event, sessionId: string) => {
+    if (wrongProfile(sessionId)) return denied('Session does not belong to the active profile');
+    if (!isMainSender(event) && !isOwningGridSender(event, sessionId)) return denied('Not the session\'s window');
+    return controller.pullToMain(sessionId);
+  });
+  // A placeholder is the grid's own tile: only that grid takes it back or drops it.
+  ipcMain.handle('grid:takeBack', (event, sessionId: string) => {
+    if (wrongProfile(sessionId)) return denied('Session does not belong to the active profile');
+    if (!isOwningGridSender(event, sessionId)) return denied('Not the session\'s grid');
+    return controller.takeBack(sessionId);
+  });
+  ipcMain.handle('grid:removeTile', (event, sessionId: string) => {
+    if (wrongProfile(sessionId)) return denied('Session does not belong to the active profile');
+    if (!isOwningGridSender(event, sessionId)) return denied('Not the session\'s grid');
+    return controller.removeTile(sessionId);
+  });
+  ipcMain.handle('grid:focusSession', (_event, sessionId: string) => {
+    if (wrongProfile(sessionId)) return denied('Session does not belong to the active profile');
+    return controller.focusSession(sessionId);
+  });
 
   ipcMain.handle('grid:setFont', (event, font: number) => {
     const gridId = gridIdForSender(event);
@@ -179,20 +215,12 @@ export function setupGridHandlers(
     return { success: true };
   });
 
-  // A session leaving (closed, or its process exited) takes its tile with it.
-  const onSessionRemoved = ({ session }: { session: { id: string } }): void => controller.sessionGone(session.id);
-  const removalSources = managers;
-  for (const source of removalSources) source.on('session:removed', onSessionRemoved);
-
   return {
     controller,
     windowForSession: (sessionId: string) => {
       const gridId = registry.gridOf(sessionId);
       const win = gridId === undefined ? undefined : browserWindows.get(gridId);
       return win && !win.isDestroyed() ? win : undefined;
-    },
-    cleanup: () => {
-      for (const source of removalSources) source.off('session:removed', onSessionRemoved);
     },
   };
 }

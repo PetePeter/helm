@@ -51,25 +51,37 @@ import { setupGridHandlers } from '../src/electron/ipc/grid-handlers';
 import { WindowManager } from '../src/electron/window-manager';
 
 class FakeSessions extends EventEmitter {
-  ids = new Set(['a', 'b', 'c']);
+  constructor(public ids = new Set(['a', 'b', 'c'])) { super(); }
   windowIds = new Map<string, number | undefined>();
   getSession(id: string) { return this.ids.has(id) ? { id } : null; }
   updateSession(id: string, patch: { windowId?: number }) { this.windowIds.set(id, patch.windowId); }
 }
 
-function setup(prefs: Record<string, any> = {}) {
+/**
+ * @param later sessions that belong to a profile runtime created after launch
+ *              (a manager the setup never saw), keyed by session id.
+ * @param active ids of the active profile; everything else is another profile's.
+ */
+function setup(prefs: Record<string, any> = {}, opts: { later?: Record<string, FakeSessions>; active?: string[] } = {}) {
   const sessions = new FakeSessions();
   const windowManager = new WindowManager();
-  const main: any = { id: 1, isDestroyed: () => false, getBounds: () => ({ x: 0, y: 0, width: 2560, height: 1400 }), webContents: { send: vi.fn() } };
+  const main: any = { id: 1, isDestroyed: () => false, getBounds: () => ({ x: 0, y: 0, width: 2560, height: 1400 }), webContents: { id: 700, send: vi.fn() } };
   windowManager.setMainWindow(main);
   const saved: Array<[string, any]> = [];
   const configLoader = {
     getGridMonitorPrefs: (key: string) => prefs[key] ?? null,
     setGridMonitorPrefs: (key: string, patch: any) => { saved.push([key, patch]); },
   };
-  const grid = setupGridHandlers(sessions as any, windowManager, configLoader as any);
-  const call = (channel: string, event: any = {}, ...args: any[]) => electron.handlers.get(channel)!(event, ...args);
-  return { sessions, windowManager, main, saved, grid, call };
+  const active = new Set(opts.active ?? ['a', 'b', 'c', ...Object.keys(opts.later ?? {})]);
+  const runtimeRegistry = {
+    findSessionOwner: (id: string) => (opts.later?.[id] ? { sessionManager: opts.later[id] } : sessions.ids.has(id) ? { sessionManager: sessions } : undefined),
+    isSessionInActiveProfile: (id: string) => active.has(id),
+  };
+  const grid = setupGridHandlers(sessions as any, windowManager, configLoader as any, runtimeRegistry as any);
+  const asMain = { sender: { id: main.webContents.id } };
+  const asGrid = (index: number) => ({ sender: { id: electron.windows[index].webContents.id } });
+  const call = (channel: string, event: any = asMain, ...args: any[]) => electron.handlers.get(channel)!(event, ...args);
+  return { sessions, windowManager, main, saved, grid, call, asMain, asGrid };
 }
 
 describe('grid IPC handlers', () => {
@@ -78,7 +90,7 @@ describe('grid IPC handlers', () => {
   it('opens a plain window for the sessions and tells every window where they live', () => {
     const t = setup();
 
-    const result = t.call('grid:open', {}, ['a', 'b']);
+    const result = t.call('grid:open', t.asMain, ['a', 'b']);
 
     expect(result).toEqual({ success: true, gridId: 1 });
     const win = electron.windows[0];
@@ -93,19 +105,19 @@ describe('grid IPC handlers', () => {
 
   it('rejects a malformed session list before touching anything', () => {
     const t = setup();
-    expect(t.call('grid:open', {}, 'a')).toMatchObject({ success: false });
-    expect(t.call('grid:open', {}, [1, 2])).toMatchObject({ success: false });
+    expect(t.call('grid:open', t.asMain, 'a')).toMatchObject({ success: false });
+    expect(t.call('grid:open', t.asMain, [1, 2])).toMatchObject({ success: false });
     expect(electron.windows).toHaveLength(0);
   });
 
   it('opens at the bounds remembered for that monitor, else centred and large', () => {
     const remembered = setup({ '2560x1440@100': { bounds: { x: 300, y: 200, width: 1600, height: 900 } } });
-    remembered.call('grid:open', {}, ['a']);
+    remembered.call('grid:open', remembered.asMain, ['a']);
     expect(electron.windows[0].options).toMatchObject({ x: 300, y: 200, width: 1600, height: 900 });
 
     electron.handlers.clear();
     const fresh = setup();
-    fresh.call('grid:open', {}, ['b']);
+    fresh.call('grid:open', fresh.asMain, ['b']);
     const opts = electron.windows[1].options;
     expect(opts.width).toBe(Math.round(2560 * 0.85));
     expect(opts.x).toBeGreaterThan(0);
@@ -114,7 +126,7 @@ describe('grid IPC handlers', () => {
   it('remembers bounds for the monitor the window is on, debounced', () => {
     vi.useFakeTimers();
     const t = setup();
-    t.call('grid:open', {}, ['a']);
+    t.call('grid:open', t.asMain, ['a']);
     electron.windows[0].emit('move');
     electron.windows[0].emit('resize');
     expect(t.saved).toEqual([]);
@@ -126,8 +138,8 @@ describe('grid IPC handlers', () => {
 
   it('closing the window sends every session home and drops the grid', () => {
     const t = setup();
-    t.call('grid:open', {}, ['a', 'b']);
-    t.call('grid:pullToMain', {}, 'b');
+    t.call('grid:open', t.asMain, ['a', 'b']);
+    t.call('grid:pullToMain', t.asMain, 'b');
 
     electron.windows[0].close();
 
@@ -138,19 +150,36 @@ describe('grid IPC handlers', () => {
 
   it('a closed session leaves its tile and the last one closes the window', () => {
     const t = setup();
-    t.call('grid:open', {}, ['a', 'b']);
+    t.call('grid:open', t.asMain, ['a', 'b']);
 
-    t.sessions.emit('session:removed', { session: { id: 'a' } });
+    // Main announces removals through the composition's per-runtime session-removed path.
+    t.grid.controller.sessionGone('a');
     expect(t.call('grid:getSnapshot').grids[0].sessionIds).toEqual(['b']);
     expect(electron.windows[0].close).not.toHaveBeenCalled();
 
-    t.sessions.emit('session:removed', { session: { id: 'b' } });
+    t.grid.controller.sessionGone('b');
     expect(electron.windows[0].close).toHaveBeenCalled();
+  });
+
+  it('holds sessions of a profile runtime created after launch: their manager, not the first one, is updated', () => {
+    const later = new FakeSessions(new Set(['n1']));
+    const t = setup({}, { later: { n1: later } });
+
+    expect(t.call('grid:open', t.asMain, ['n1', 'a'])).toMatchObject({ success: true });
+
+    expect(later.windowIds.get('n1')).toBe(electron.windows[0].id);
+    expect(t.sessions.windowIds.has('n1')).toBe(false);
+    expect(t.sessions.windowIds.get('a')).toBe(electron.windows[0].id);
+  });
+
+  it('listens to no session manager itself: removals reach it through the composition, so later runtimes are covered', () => {
+    const t = setup();
+    expect(t.sessions.listenerCount('session:removed')).toBe(0);
   });
 
   it('tells a grid window who it is, and remembers its font for its monitor only', () => {
     const t = setup({ '2560x1440@100': { font: 12 } });
-    t.call('grid:open', {}, ['a']);
+    t.call('grid:open', t.asMain, ['a']);
     const sender = { sender: { id: electron.windows[0].webContents.id } };
 
     expect(t.call('grid:getWindowInfo', sender)).toEqual({ id: 1, name: 'Grid 1', font: 12 });
@@ -163,8 +192,8 @@ describe('grid IPC handlers', () => {
 
   it('routes session:updated for a grid member, placed or placeholder, to its grid window', () => {
     const t = setup();
-    t.call('grid:open', {}, ['a', 'b']);
-    t.call('grid:pullToMain', {}, 'b');
+    t.call('grid:open', t.asMain, ['a', 'b']);
+    t.call('grid:pullToMain', t.asMain, 'b');
 
     expect(t.grid.windowForSession('a')).toBe(electron.windows[0]);
     expect(t.grid.windowForSession('b')).toBe(electron.windows[0]);
@@ -173,11 +202,57 @@ describe('grid IPC handlers', () => {
 
   it('focusing a session raises its grid window and asks it to focus the tile', () => {
     const t = setup();
-    t.call('grid:open', {}, ['a']);
+    t.call('grid:open', t.asMain, ['a']);
 
-    expect(t.call('grid:focusSession', {}, 'a')).toEqual({ success: true });
+    expect(t.call('grid:focusSession', t.asMain, 'a')).toEqual({ success: true });
 
     expect(electron.windows[0].focus).toHaveBeenCalled();
     expect(electron.windows[0].webContents.send).toHaveBeenCalledWith('grid:focus-tile', 'a');
+  });
+
+  describe('profile gate', () => {
+    it('refuses to open a session that is not in the active profile, and opens nothing', () => {
+      const t = setup({}, { active: ['a'] });
+      expect(t.call('grid:open', t.asMain, ['a', 'b'])).toMatchObject({ success: false });
+      expect(electron.windows).toHaveLength(0);
+      expect(t.call('grid:getSnapshot')).toEqual({ grids: [] });
+    });
+  });
+
+  describe('who may move a session', () => {
+    it('lets the main window and the owning grid pull a session back, but not another grid or a stranger', () => {
+      const t = setup();
+      t.call('grid:open', t.asMain, ['a']);
+      t.call('grid:open', t.asMain, ['b']);
+
+      expect(t.call('grid:pullToMain', t.asGrid(1), 'a')).toMatchObject({ success: false });
+      expect(t.call('grid:pullToMain', { sender: { id: 31337 } }, 'a')).toMatchObject({ success: false });
+      expect(t.call('grid:pullToMain', t.asGrid(0), 'a')).toEqual({ success: true });
+      expect(t.call('grid:pullToMain', t.asMain, 'b')).toEqual({ success: true });
+    });
+
+    it('lets only the owning grid take a placeholder back or drop it', () => {
+      const t = setup();
+      t.call('grid:open', t.asMain, ['a']);
+      t.call('grid:open', t.asMain, ['b']);
+      t.call('grid:pullToMain', t.asMain, 'a');
+
+      expect(t.call('grid:takeBack', t.asMain, 'a')).toMatchObject({ success: false });
+      expect(t.call('grid:takeBack', t.asGrid(1), 'a')).toMatchObject({ success: false });
+      expect(t.call('grid:removeTile', t.asMain, 'a')).toMatchObject({ success: false });
+      expect(t.call('grid:removeTile', t.asGrid(1), 'a')).toMatchObject({ success: false });
+      expect(t.call('grid:getSnapshot').grids.find((g: any) => g.id === 1).sessionIds).toEqual(['a']);
+
+      expect(t.call('grid:takeBack', t.asGrid(0), 'a')).toEqual({ success: true });
+      t.call('grid:pullToMain', t.asMain, 'a');
+      expect(t.call('grid:removeTile', t.asGrid(0), 'a')).toEqual({ success: true });
+    });
+
+    it('refuses every move for a session of another profile', () => {
+      const t = setup({}, { active: ['a'] });
+      t.call('grid:open', t.asMain, ['a']);
+      expect(t.call('grid:pullToMain', t.asMain, 'b')).toMatchObject({ success: false });
+      expect(t.call('grid:focusSession', t.asMain, 'b')).toMatchObject({ success: false });
+    });
   });
 });
