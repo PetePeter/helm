@@ -111,3 +111,48 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `renderer/composables/useFactoryPane.ts` | Registers and docks the tab |
 | `renderer/components/dock/FactoryPane.vue` | The pane |
 | `renderer/components/factory/` | `FactoryMemberRow.vue`, `FactorySettingsForm.vue` |
+
+## Session List tree
+
+The Session List shows every factory as a collapsible 🏭 group in its own
+right, not only as a link to this pane. Members leave their folder or runtime
+group, so each session appears exactly once.
+
+```mermaid
+flowchart LR
+    ST[useFactories store] --> SS[sessions-screen<br/>buildSessionGroups + filter]
+    SESS[state.sessions] --> SS
+    PREFS[group prefs<br/>collapsed: factory:&lt;id&gt;] --> SS
+    SS -->|groups| LIST[SessionList.vue]
+    SS -->|navList| PAD[gamepad / keyboard walk]
+    LIST --> GRP[SessionGroup kind=factory<br/>🏭 name · ▸/▾ · 💬 reminder]
+    LIST --> CARD[SessionCard + factoryRow<br/>role tag · twisty · ⚠ enforcement]
+```
+
+**Same groups, same walk.** `renderer/factory/factory-list.ts` turns each
+factory into an ordinary `SessionGroup` (`kind: 'factory'`, nav id
+`factory:<id>`) whose sessions are the live members in tree order, from the same
+`flattenFactoryTree` the pane uses. Because a factory is a group, the D-pad, the
+wheel, focus, hidden-session filtering and flash all work unchanged. A member
+with no live session has no card, but its children still show.
+
+**What each tap does.**
+
+| Target | Action |
+|---|---|
+| ▸/▾ or header | Collapse or expand the factory (persisted per factory in group prefs, default expanded) |
+| 🏭 name | `openFactoryPane(id)` |
+| FM / SM row (mouse or gamepad A) | That manager's Chat, never its terminal |
+| Worker / reviewer / ADHOC row | The normal session switch |
+| Manager ▸/▾ on its row | Collapse that subtree (`useFactories().toggleCollapsed`) |
+| Amber `💬 who: question (n)` | The asker's Chat. Shown only while the factory is collapsed; `n` is the asker's unread chat count, at least 1 |
+
+**Layout.** Depth indents only the info cell (`--row-depth` × 12px). The
+preview column keeps its left edge and width on every row in the wide layout,
+and the narrow layout's compact rows are unchanged. Role badges come from
+`FactoryRoleTag.vue`, shared with the pane, so ADHOC looks like every other role.
+`roleEnforcement` from factory status shows as a ⚠ Partial / None chip.
+
+**Filter.** `All | 🏭 Factory | Normal` sits in the list action bar while a
+factory exists. Factory shows factory groups only. Normal shows everything else.
+Members never appear there because they are claimed out of every other group.
