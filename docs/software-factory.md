@@ -70,19 +70,43 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   `--sandbox danger-full-access`, and `--full-auto` for a read-only role): the reason reads
   "CLI type runs with <flag>" and the role still starts. Extra arguments are split quote-aware, so a
   path with a space stays one argument.
-- **Hook policy** (`hooks/factory-role-policy.ts`): PreToolUse denies write tools
-  whose target is outside the worker's worktree (by REAL path, so a link inside the worktree
-  does not lead out; every path key of the call is checked, not the first; anything under a
-  `.git` is refused) or any write for write:none, plus raw `git worktree`, `git branch -d/-D`,
-  `git update-ref`, `git push` and command-line git aliases for every factory role. A call that
-  names no tool is denied for a restricted role. A foreign MCP server's write-looking tool
-  (`mcp__fs__write_file`...) is denied for write:none and path-checked for a worker; Helm's own
-  `mcp__helm__*` tools are never touched. Shell commands go through a quote-aware lexer
-  (`hooks/shell-words.ts`): `git commit -m "explain git push"` passes, `bash -c "git push"`,
-  `$(git push)` inside double quotes, and a heredoc body that expands `$(...)` do not.
+- **Hook policy** (`hooks/factory-role-policy.ts`), PreToolUse, fail closed:
+  - *Writes.* A write tool is denied outside the worker's worktree (by REAL path, so a link inside
+    it does not lead out; every path key of the call is checked, not the first) and for anything
+    under git's own metadata, however Windows spells it (`.git.`, `.git `, `GIT~1`,
+    `.git::$DATA`, read from the real path); any write at all is denied for write:none. A path
+    that starts with `~` or uses `$VAR` / `%VAR%` is refused: whether the CLI expands it is not
+    knowable here. A call that names no tool is denied for a restricted role.
+  - *Git is an allow-list* (not a deny-list). Read-only subcommands (status, log, diff, show,
+    blame, grep, ls-files, rev-parse, `branch` with no args or `--list/-a/-v`, ...) for every role;
+    plus add, commit, restore, stash, rm, mv, `checkout -- <paths>`, merge, rebase, cherry-pick,
+    revert, reset for a worktree role, from a shell that starts in its worktree and without a
+    `cd`. Refused regardless of scope: config, remote, send-pack, update-ref, worktree, push,
+    clean, fetch/pull, `branch -m/-d/-f/-c/--force`, `checkout -b/-B`, any option before the
+    subcommand (`-c`, `-C`, `--config-env`, `--git-dir`, `--work-tree`), any `GIT_*` environment
+    assignment, flags that write elsewhere or run a program (`--output`, `-O`, `--exec`), and any
+    subcommand not on the list, so an alias is refused too.
+  - *Foreign MCP tools.* Another MCP server's tool is denied by default; the role lists what it may
+    call in `mcpAllow` (`roles.yaml` / `role_set`: exact names or `prefix*`, never Helm's own
+    tools). A listed tool of a worker that carries a path is still held to the worktree.
+    Helm's own `mcp__helm__*` tools are never touched by this policy (they have their own gates).
+  - *Nested agents.* A shell command that starts another AI CLI (claude, codex, copilot, gemini,
+    opencode, aider, ... also through env, sudo, npx, `pnpm dlx`, `gh copilot`) is refused: a
+    nested agent runs outside every limit.
+  - Shell commands go through a quote-aware lexer (`hooks/shell-words.ts`):
+    `git commit -m "explain git push"` passes, `bash -c "git push"`, `$(git push)` inside double
+    quotes, and a heredoc body that expands `$(...)` do not. The shell and git checks are
+    **best-effort**: an interpreter, a script, a Makefile or an encoded command that runs git
+    or an agent is out of reach.
   Each reason names the Helm tool to use instead (`factory_spawn`, `factory_merge`), since the CLI
   feeds it back to the model. If the session itself cannot be looked up, the hook receiver also
   fails closed, unless that session was already seen as ad hoc.
+- **Helm's own git** (`factory-git.ts`) runs every call with `core.fsmonitor=false`,
+  `core.hooksPath` at the null device (checked with git 2.51 for Windows: `NUL` and `/dev/null`
+  both disable hooks) and `protocol.ext.allow=never`, so nothing planted in the shared repository
+  runs inside Helm. The factory records its target branch's push URL before the first member
+  exists (`Factory.pushUrl`); a push goes to that URL itself and is skipped, with the reason, when
+  the remote now points elsewhere. Changing `targetBranch` or `pushToRemote` re-learns it.
 - **MCP gates**: who may spawn, merge or close, who may message whom, and how sessions are
   created (below).
 - **Reported, not gated**: where none of the above can hold on a CLI, the role still starts and
@@ -166,9 +190,11 @@ sequenceDiagram
   of its project, which is what lets the working-directory gate, project grouping and
   plan claim treat it like any project folder; it is removed again at merge.
 - **Caps**: `maxWorkers` is per factory and counts live `write:worktree` sessions.
-  The quota cap is per account and CLI type (sessions of one CLI type share an
-  account): any fresh reading at or above 85% weekly refuses the spawn. No reading
-  means no refusal.
+  The quota cap is per ACCOUNT, read from the profile's quota ledger (`quota-scope.ts`: a CLI
+  type's provider and config home; several CLI types can share one account): a current reading
+  pauses new work at weekly >= 85% or five-hour >= 90%. A reading that is stale, invalid (a window
+  already reset) or missing does not lift the cap: at most one worker runs on that account until
+  a reading arrives. A CLI type with no subscription quota is not capped.
 - **Rollback**: if registering the directory, starting the process or claiming the plan
   fails, the session, project directory, worktree and branch are removed again, each step on its
   own (one failure strands nothing the others could remove) and with the same Windows lock retry
@@ -196,6 +222,10 @@ switches the user's branch or merges over their work).
   (the existing `frozen` flag: it accepts no input) while it merges, so nothing is committed under
   the merge. It is thawed again on a conflict or any refusal, so it can take the resolve message;
   a child the user had frozen stays frozen.
+- **Empty is not merged**: a branch whose tip is still the commit it was cut from (recorded at
+  spawn, `factoryBaseSha`) has no work: `factory_merge` refuses it instead of reading "already part
+  of the parent" as a merge that landed, and closes, removes and deletes nothing. A merge Helm made
+  is recorded (`factoryMergedSha`), so a retry after a half-done cleanup still finishes.
 - **Merged before deleted**: the branch is deleted only after
   `git merge-base --is-ancestor <branch> <parent branch>` says it is part of its parent's.
 - **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
@@ -227,8 +257,10 @@ switches the user's branch or merges over their work).
   closed: the recycle bin keeps `factoryBranch`, `createdBySessionId`, `reportsTo` and `surfaced`
   of a factory member, which is what it works from (and what a restore puts back). A bin record
   is data, so a directory that is not one of Helm's worktrees of the project is left alone.
-- **Close gate**: a session whose own worktree still exists, clean or dirty, cannot be
-  closed, and the refusal names `factory_merge`. It lives in one place,
+- **Close gate**: a session whose own worktree still exists, clean or dirty (it runs no git: it
+  is asked inside a synchronous removal on the main process), cannot be closed, and the refusal
+  names `factory_merge`. It fails closed: if the session's factory or project is gone while its
+  worktree is still on disk, it cannot be closed either (restore them, or use `factory_cleanup`). It lives in one place,
   `SessionManager.setCloseGuard`, which every user-driven close ends in: the desktop UI
   (`session:close`, `session:remove`, a terminal `pty:kill`), the phone and MCP
   (`session_close`). Only a process that already exited (`force`) and Helm's own cleanup
@@ -301,9 +333,9 @@ tree: same parent, branch and `surfaced`, and its children are re-parented to it
 
 Factory sessions are ordinary Helm sessions: compaction, `/clear`, `/export`, skills,
 memory, todos, ETA, mission, keep-warm, schedules and hook injections all apply. The
-role policy blocks file writes, raw `git worktree` / `branch -d,-D` / `push` and
-disallowed spawns, and nothing else; a test pins that Helm MCP tools pass for every
-role, including a role that cannot be resolved.
+role policy blocks file writes outside the worktree, git beyond its allow-list and disallowed
+spawns; a test pins that Helm MCP tools pass the hook policy for every role, including a role that
+cannot be resolved.
 
 ## A session knows its role
 
@@ -382,6 +414,24 @@ Factory mode follows Helm's user profiles; each profile is a wall of its own.
   `factory:changed` when the active profile switches (`ActiveProfileRuntimeView.onSelect`), so an
   open pane shows the new profile's tree.
 
+## One gate in front of every tool
+
+`factory-tool-gate.ts` runs in front of the dispatcher for any calling session (never the user,
+a phone or the shared bearer):
+
+- every tool that names a session (`session_get`, `_read_terminal`, `_export`, `_close`,
+  `_set_frozen`, `_set_locked`, `_set_keep_warm`, `_mission_set`, `_plan_claim`, `notify_user`,
+  `flash_attention`, `call_transfer`, group add/remove) meets the messaging seal and the profile
+  wall for that session; for a role holder `session_mission_set` and `session_plan_claim` are
+  own-session only (Helm sets a member's mission and plan itself, when it spawns it);
+- a role holder is refused `mobile_*`, `helm_restart`, project and skill administration, `peer_*`,
+  `recycle_bin_restore` and removing other people's schedules, rules and groups;
+- `role_set` and `factory_update` are refused to any session that belongs to a factory,
+  an attached ad hoc one included.
+
+A confined claude role also gets `Read(//<dir>/**)` deny rules for Helm's config dirs (the
+profile's and the global one), and the codex writable set is pinned to the worktree's own git dirs.
+
 ## Creating sessions
 
 `session_create` makes ordinary sessions. With `roleId` or `factoryId` it is refused to any
@@ -425,15 +475,24 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
 - The hook policy reads shell commands through that lexer (it sees through `$(...)`, backticks,
   subshells, `bash -c "..."` and `git -c alias.…`, and denies `update-ref` and branch renames),
   but it is not a shell parser: an encoded or script-generated command can still get around it.
-- **Quota** (finding deferred): the weekly quota cap is being redesigned and is unchanged here.
-
+- **Helm's session-token key** (the HMAC key that signs the MCP session tokens) lives with Helm's
+  configuration, not only in memory. A confined claude role cannot `Read` the config dirs through
+  Claude Code's file tools, but a shell, codex (which has no read limit) or a script can read
+  them. Keeping the key in memory only is out of scope here; this is a known limit.
+- **Codex refs/logs**: a codex worker's sandbox is given the shared `refs` and `logs` directories so
+  it can commit from a worktree, which lets it move or delete refs of the shared repository by
+  writing files. The git allow-list does not apply to a program that writes them directly. This is
+  an accepted residual: hooks and config are deliberately not among the writable directories.
 - A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are
   sandboxed by their spawn args, claude roles by the settings above.
+- The shell and git checks are best-effort: they read the command line, not what an interpreter,
+  a script, a build tool or a package script does with it.
 
 ## MCP surface so far
 
 `role_list`, `role_get`, `role_set` (local only: hard-denied to Fleet peers and
-phones, since a role is the confinement). `factory_create`, `factory_list`,
+phones, and to any session that belongs to a factory, since a role is the confinement; it also
+takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
 `factory_get`, `factory_update`, `factory_delete` (the mutators are local only too:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
 `factory_attach`, `factory_ask`, `factory_settle` are hard-denied to peers and phones too.
