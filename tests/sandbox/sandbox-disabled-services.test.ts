@@ -143,7 +143,7 @@ describe('auto-updater', () => {
     const quit = vi.fn();
     setupUpdateHandlers({ tempDir: tempDir(), modeStore, disabled: true, fetchFn, spawnFn, quit });
 
-    expect(await handlers.get('update:check')!()).toEqual({ packaged: false, current: '9.9.9', update: null });
+    expect(await handlers.get('update:check')!()).toEqual({ packaged: false, current: '9.9.9', update: null, unavailable: UPDATES_DISABLED_MESSAGE });
     expect(await handlers.get('update:listReleases')!({}, { force: true })).toMatchObject({ releases: [], defaultVersion: null });
     expect(await handlers.get('update:install')!({}, '9.9.10')).toEqual({ success: false, error: UPDATES_DISABLED_MESSAGE });
 

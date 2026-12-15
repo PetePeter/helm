@@ -914,6 +914,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       installerUrl: string;
       installerSize?: number;
     } | null;
+    /** Why no check ran; absent when GitHub answered. */
+    unavailable?: string;
   }> => ipcRenderer.invoke('update:check'),
 
   /**

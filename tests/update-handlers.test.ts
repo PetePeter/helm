@@ -142,6 +142,7 @@ describe('update:check', () => {
     });
     const result = await handlers.get('update:check')!({}, undefined);
     expect(result).toMatchObject({ packaged: true, current: '3.11.1', update: null });
+    expect(result.unavailable).toMatch(/could not check/i);
   });
 });
 

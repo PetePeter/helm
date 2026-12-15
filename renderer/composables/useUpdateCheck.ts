@@ -58,6 +58,7 @@ async function runLaunchCheck(): Promise<void> {
 export async function checkForAppUpdateNow(): Promise<string> {
   const result = await fetchUpdate();
   if (!result) return 'Could not check for updates';
+  if (result.unavailable) return result.unavailable;
   if (!result.update) return `Helm v${result.current} is up to date`;
   if (!result.packaged) return `v${result.update.version} is available (dev build — install from a packaged app)`;
   // Offered in place (the Updates tab's button), not by toast: the user is right

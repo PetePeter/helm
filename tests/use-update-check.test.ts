@@ -73,6 +73,11 @@ describe('launch toast', () => {
 });
 
 describe('Check now', () => {
+  it('says why no check ran instead of claiming up to date', async () => {
+    update.updateCheck.mockResolvedValue({ packaged: false, current: '3.11.1', update: null, unavailable: 'Updates are disabled in sandbox mode' });
+    expect(await checkForAppUpdateNow()).toBe('Updates are disabled in sandbox mode');
+  });
+
   it('reports up to date instead of staying silent', async () => {
     update.updateCheck.mockResolvedValue({ packaged: true, current: '3.11.1', update: null });
     expect(await checkForAppUpdateNow()).toBe('Helm v3.11.1 is up to date');

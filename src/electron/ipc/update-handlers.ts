@@ -52,6 +52,8 @@ export interface UpdateCheckResult {
   packaged: boolean;
   current: string;
   update: UpdateInfo | null;
+  /** Why no check ran (sandbox, offline, GitHub error) — so `update: null` is not read as "up to date". */
+  unavailable?: string;
 }
 
 export type UpdateStage = 'downloading' | 'restarting' | 'failed';
@@ -112,7 +114,7 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
 
   ipcMain.handle('update:check', async (): Promise<UpdateCheckResult> => {
     const current = app.getVersion();
-    if (overrides.disabled) return { packaged: false, current, update: null };
+    if (overrides.disabled) return { packaged: false, current, update: null, unavailable: UPDATES_DISABLED_MESSAGE };
     try {
       const response = await fetchRelease(LATEST_RELEASE_API_URL, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'helm-desktop' },
@@ -120,7 +122,7 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
       });
       if (!response.ok) {
         logger.warn(`[Update] Release check HTTP ${response.status} — reporting no update`);
-        return { packaged: app.isPackaged, current, update: null };
+        return { packaged: app.isPackaged, current, update: null, unavailable: `Could not check for updates (GitHub HTTP ${response.status})` };
       }
       const update = parseLatestRelease(await response.json(), current);
       if (update) logger.info(`[Update] ${update.version} available (running ${current})`);
@@ -128,7 +130,7 @@ export function setupUpdateHandlers(overrides: UpdateHandlerOverrides): void {
     } catch (error) {
       // Offline / rate-limited / DNS — quiet. The check is opportunistic.
       logger.warn(`[Update] Release check failed: ${error}`);
-      return { packaged: app.isPackaged, current, update: null };
+      return { packaged: app.isPackaged, current, update: null, unavailable: 'Could not check for updates (GitHub unreachable)' };
     }
   });
 
