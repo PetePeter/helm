@@ -657,30 +657,20 @@ export function registerIPCHandlers(
   setupMemoryHandlers(memoryManager, memoryAttachmentManager, sessionManager, windowManager, artifactTempRegistry);
 
   // Memory mutations can originate from MCP or another window. Route the
-  // invalidation only to windows that own the changed session; unscoped legacy
-  // records are broadcast so they cannot leave a stale view behind.
+  // invalidation to the windows that show the changed session (the main window,
+  // plus the grid holding its terminal); unscoped legacy records are broadcast
+  // so they cannot leave a stale view behind.
   memoryManager.on('memory:changed', (event: { sessionId?: string }) => {
     const targets = event.sessionId
-      ? [windowManager.getWindowForSession(event.sessionId)].filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()))
+      ? windowManager.getWindowsForSession(event.sessionId)
       : windowManager.getAllWindows();
     for (const win of targets) win.webContents.send('memory:changed', event);
   });
 
-  // Forward artifact mutations/reveals to the main window AND the session's own
-  // popout window (mirrors the session:updated dual-window forwarding below), so
-  // whichever window is showing the session sees the change. Channel literals are
-  // spelled out per-window so the IPC contract test can find the main sender.
-  const artifactWindowsFor = (sessionId: string): BrowserWindow[] => {
-    const targets: BrowserWindow[] = [];
-    const mainWin = windowManager.getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) targets.push(mainWin);
-    const sessionWindowId = windowManager.getWindowIdForSession(sessionId);
-    if (sessionWindowId !== undefined) {
-      const sessionWindow = windowManager.getWindow(sessionWindowId);
-      if (sessionWindow && !sessionWindow.isDestroyed()) targets.push(sessionWindow);
-    }
-    return targets;
-  };
+  // Forward artifact mutations/reveals to every window that shows the session: the
+  // main window (the artifact pane is there) and any grid holding its terminal.
+  // Channel literals are spelled out per call so the IPC contract test can find the senders.
+  const artifactWindowsFor = (sessionId: string): BrowserWindow[] => windowManager.getWindowsForSession(sessionId);
   artifactManager.on('artifact:changed', (sessionId: string) => {
     for (const win of artifactWindowsFor(sessionId)) {
       win.webContents.send('artifact:changed', { sessionId });

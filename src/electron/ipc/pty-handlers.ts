@@ -359,22 +359,19 @@ export function setupPtyHandlers(
   for (const matcher of patternMatchers) {
     matcher.on('schedule-created', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-created', event);
       }
     });
     matcher.on('schedule-fired', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-fired', event);
       }
     });
     matcher.on('schedule-cancelled', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-cancelled', event);
       }
     });

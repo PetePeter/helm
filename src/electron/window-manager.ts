@@ -69,6 +69,21 @@ export class WindowManager {
     return this.getMainWindow();
   }
 
+  /**
+   * Every window that shows something about this session: the main window
+   * (its list row, terminal pane, memories and handover bar are always there)
+   * and, when a grid holds the session's terminal, that grid. For events ABOUT a
+   * session. Never use it for `pty:data`, which must have exactly one owner.
+   */
+  getWindowsForSession(sessionId: string): BrowserWindow[] {
+    const windows: BrowserWindow[] = [];
+    const main = this.getMainWindow();
+    if (main && !main.isDestroyed()) windows.push(main);
+    const owner = this.getWindowForSession(sessionId);
+    if (owner && !owner.isDestroyed() && !windows.includes(owner)) windows.push(owner);
+    return windows;
+  }
+
   /** Get the window ID for a session, or undefined if in main window. */
   getWindowIdForSession(sessionId: string): number | undefined {
     return this.sessionToWindow.get(sessionId);
