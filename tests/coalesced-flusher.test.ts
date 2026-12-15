@@ -118,4 +118,29 @@ describe('CoalescedFlusher', () => {
     await done;
     expect(work.log).toEqual(['wrote(3)']);
   });
+
+  it('scheduleSoon writes without waiting out the window, even while one is already pending', async () => {
+    const work = new FakeWork(10);
+    const flusher = make(work);
+    work.pending = 1; flusher.schedule(); // a draft-style change: waits 1000 ms
+    await vi.advanceTimersByTimeAsync(100);
+    work.pending++; flusher.scheduleSoon(); // a save: must not wait for the rest of that window
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(work.log).toEqual(['wrote(2)']);
+  });
+
+  it('a scheduleSoon that arrives during a write follows it at once, not after the window', async () => {
+    const work = new FakeWork(500);
+    const flusher = make(work);
+    work.pending = 1; flusher.scheduleSoon();
+    await vi.advanceTimersByTimeAsync(100); // in flight
+    work.pending++; flusher.scheduleSoon();
+
+    await vi.advanceTimersByTimeAsync(450);
+    expect(work.log).toEqual(['wrote(1)']);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(work.log).toEqual(['wrote(1)', 'wrote(1)']);
+    expect(work.overlapped).toBe(false);
+  });
 });

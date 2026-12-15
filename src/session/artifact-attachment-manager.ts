@@ -11,11 +11,11 @@
  *
  * Nothing here may stall the main thread on the compaction-snapshot path, which
  * adds a (up to 100 MB) attachment and prunes older ones several times a day per
- * worker. So: the index is cached in memory and written behind a coalescing
- * window (async, atomic, drained on quit); a streamed add never holds the file
- * in memory; and deleting an attachment directory is a rename plus a background
- * remove — deleting a freshly written 100 MB file synchronously measured up to
- * ~2 s when antivirus was scanning it.
+ * worker. So: the index is cached in memory and written on the next turn (async,
+ * atomic, flushed to the device, drained on quit); a streamed add never holds the
+ * file in memory; and deleting an attachment directory is a rename plus a
+ * background remove — deleting a freshly written 100 MB file synchronously
+ * measured up to ~2 s when antivirus was scanning it.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -34,7 +34,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, open as openFile, readdir, rename as renameFile, rm } from 'node:fs/promises';
+import { mkdir, open as openFile, readdir, rename as renameFile, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_ATTACHMENT_BYTES, type ArtifactAttachment } from '../types/artifact-attachment.js';
@@ -69,10 +69,13 @@ export interface StreamedAttachment {
   abort(): Promise<void>;
 }
 
-/** Window over which attachment index changes are coalesced into one write. */
-export const ATTACHMENT_INDEX_COALESCE_MS = 1000;
 /** Directories awaiting background removal live under this prefix in the root. */
 const TRASH_PREFIX = '.trash-';
+/** Temp files this manager's own writes leave behind if the process dies mid-write. */
+const STRAY_INDEX_TMP = /^index\.json\.\d+\.\d+\.tmp$/;
+const STRAY_PART = /^[0-9a-f-]{36}(?:\.[^./\\]+)?\.part$/i;
+/** A temp file younger than this may belong to a write still running. */
+const STRAY_MIN_AGE_MS = 5 * 60_000;
 
 export class ArtifactAttachmentManager {
   private readonly rootDir: string;
@@ -88,12 +91,17 @@ export class ArtifactAttachmentManager {
       hasPending: () => this.indexDirty,
       flush: () => this.flushIndexAsync(),
       flushSync: () => this.flushIndexSync(),
-    }, { coalesceMs: ATTACHMENT_INDEX_COALESCE_MS, label: 'ArtifactAttachmentManager' });
+    }, { coalesceMs: 0, label: 'ArtifactAttachmentManager' });
   }
 
   /** Write the index now and wait for it (app quit). */
   drain(): Promise<void> {
     return this.indexFlusher.drain();
+  }
+
+  /** Write the index now without blocking, and resolve once it has landed. */
+  flushNow(): Promise<void> {
+    return this.indexFlusher.flushNow();
   }
 
   /**
@@ -136,6 +144,7 @@ export class ArtifactAttachmentManager {
         bytes += chunk.byteLength;
       },
       commit: async (): Promise<ArtifactAttachment> => {
+        await handle.sync(); // the rename below must not outrun the bytes it names
         await close();
         await renameFile(partPath, storagePath);
         const attachment: ArtifactAttachment = {
@@ -407,7 +416,7 @@ export class ArtifactAttachmentManager {
   private loadIndex(): AttachmentIndex {
     if (this.index) return this.index;
     this.index = this.readIndexFile();
-    this.sweepTrash();
+    void this.sweepStray();
     return this.index;
   }
 
@@ -429,11 +438,11 @@ export class ArtifactAttachmentManager {
     }
   }
 
-  /** Called after every in-place change to the cached index. The write follows the coalesce window. */
+  /** Called after every in-place change to the cached index. The write follows on the next turn. */
   private saveIndex(index: AttachmentIndex): void {
     this.index = index;
     this.indexDirty = true;
-    this.indexFlusher.schedule();
+    this.indexFlusher.scheduleSoon();
   }
 
   private async flushIndexAsync(): Promise<boolean> {
@@ -443,7 +452,7 @@ export class ArtifactAttachmentManager {
     const json = JSON.stringify(this.index, null, 2);
     this.indexDirty = false;
     try {
-      await atomicWriteFile(this.indexPath, json);
+      await atomicWriteFile(this.indexPath, json, { durable: true });
       return true;
     } catch (error) {
       this.indexDirty = true;
@@ -456,7 +465,7 @@ export class ArtifactAttachmentManager {
     if (!this.index) return true;
     if (!existsSync(this.rootDir)) { this.indexDirty = false; return true; }
     try {
-      atomicWriteFileSync(this.indexPath, JSON.stringify(this.index, null, 2));
+      atomicWriteFileSync(this.indexPath, JSON.stringify(this.index, null, 2), { durable: true });
       this.indexDirty = false;
       return true;
     } catch (error) {
@@ -483,12 +492,40 @@ export class ArtifactAttachmentManager {
       .catch(error => logger.warn(`[ArtifactAttachmentManager] Background removal of ${trash} failed: ${error}`));
   }
 
-  /** A crash can leave trash behind; clear it once per run, off the hot path. */
-  private sweepTrash(): void {
-    void readdir(this.rootDir)
-      .then(names => Promise.all(names.filter(n => n.startsWith(TRASH_PREFIX))
-        .map(n => rm(join(this.rootDir, n), { recursive: true, force: true }))))
-      .catch(() => undefined);
+  /**
+   * Clear what a crash can leave behind, once per run and off the hot path: trash
+   * awaiting removal, an index temp file, and `.part` files of streams that
+   * never finished. Only this manager's own files, by name, and only stale ones
+   * (a young `.part` may be a stream still writing). Returns how many it removed.
+   */
+  async sweepStray(minAgeMs = STRAY_MIN_AGE_MS): Promise<number> {
+    let swept = 0;
+    const stale = async (path: string): Promise<boolean> => (Date.now() - (await stat(path)).mtimeMs) >= minAgeMs;
+    let names: string[];
+    try {
+      names = await readdir(this.rootDir);
+    } catch {
+      return 0;
+    }
+    for (const name of names) {
+      const path = join(this.rootDir, name);
+      try {
+        if (name.startsWith(TRASH_PREFIX)) {
+          await rm(path, { recursive: true, force: true });
+          swept++;
+        } else if (STRAY_INDEX_TMP.test(name)) {
+          if (await stale(path)) { await unlink(path); swept++; }
+        } else if ((await stat(path)).isDirectory()) {
+          for (const inner of await readdir(path)) {
+            if (!STRAY_PART.test(inner)) continue;
+            const part = join(path, inner);
+            if (await stale(part)) { await unlink(part); swept++; }
+          }
+        }
+      } catch { /* gone already, or locked: next start */ }
+    }
+    if (swept > 0) logger.info(`[ArtifactAttachmentManager] Swept ${swept} stray file(s)`);
+    return swept;
   }
 
   private assertInside(root: string, target: string): void {

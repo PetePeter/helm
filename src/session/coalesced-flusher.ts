@@ -2,9 +2,12 @@
  * CoalescedFlusher — the write-behind half of a persisted store.
  *
  * A store that rewrites its file on every change makes cost scale with
- * (change rate x store size) on the main thread. This turns a burst of changes
- * into one write after a quiet window, runs that write off the main thread,
- * and gives shutdown a way to wait for it.
+ * (change rate x store size) on the main thread. This runs the write off the
+ * main thread and gives shutdown a way to wait for it. Changes come in two
+ * urgencies: `scheduleSoon` (a save: written on the next turn, so a burst in the
+ * same turn is still one write, but nothing waits on a timer) and `schedule`
+ * (high-frequency, low-value changes such as a draft autosave: one write after a
+ * quiet window).
  *
  * The store owns WHAT is pending and HOW it is written; the flusher owns WHEN.
  * One write is in flight at a time, so a later write can never be overtaken by
@@ -35,14 +38,23 @@ const MAX_RETRY_MS = 60_000;
 
 export class CoalescedFlusher {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private timerDue = 0;
   private inFlight: Promise<void> | null = null;
   private failures = 0;
+  /** An urgent change arrived while a write was in flight: follow it up at once. */
+  private soon = false;
 
   constructor(private readonly work: FlushWork, private readonly options: CoalescedFlusherOptions) {}
 
-  /** Something became pending: write after the window, however many changes land in it. */
+  /** Something became pending that can wait: write after the window, however many changes land in it. */
   schedule(): void {
     this.arm(this.options.coalesceMs);
+  }
+
+  /** Something became pending that must not wait for a window: write on the next turn. */
+  scheduleSoon(): void {
+    if (this.inFlight) this.soon = true;
+    else this.arm(0);
   }
 
   /** Write what is pending without waiting for the window; resolves when that write has landed. */
@@ -64,12 +76,22 @@ export class CoalescedFlusher {
     }
   }
 
+  /** True while an async write is running: a blocking write must not be started over it. */
+  get busy(): boolean {
+    return this.inFlight !== null;
+  }
+
   dispose(): void {
     this.cancelTimer();
   }
 
   private arm(delayMs: number): void {
-    if (this.timer) return;
+    const due = Date.now() + delayMs;
+    if (this.timer) {
+      if (due >= this.timerDue) return; // an earlier write is already due
+      clearTimeout(this.timer);
+    }
+    this.timerDue = due;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.start();
@@ -92,9 +114,11 @@ export class CoalescedFlusher {
     }).then(ok => {
       this.inFlight = null;
       this.failures = ok ? 0 : this.failures + 1;
+      const soon = this.soon;
+      this.soon = false;
       if (this.work.hasPending()) {
         const retry = (this.options.retryMs ?? 5_000) * 2 ** Math.max(0, this.failures - 1);
-        this.arm(ok ? this.options.coalesceMs : Math.min(MAX_RETRY_MS, retry));
+        this.arm(!ok ? Math.min(MAX_RETRY_MS, retry) : soon ? 0 : this.options.coalesceMs);
       }
     });
     this.inFlight = run;

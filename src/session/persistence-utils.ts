@@ -1,13 +1,29 @@
-import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { open, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { logger } from '../utils/logger.js';
 
-export function atomicWriteFileSync(filePath: string, content: string, opts?: { mode?: number }): void {
+/**
+ * Write and flush to the device before returning. A rename that reaches the disk
+ * ahead of the bytes it names is how a power cut turns "atomic" into a torn file.
+ */
+export function writeFileDurableSync(filePath: string, content: string | Buffer): void {
+  const fd = openSync(filePath, 'w');
+  try {
+    if (typeof content === 'string') writeSync(fd, content, null, 'utf8');
+    else writeSync(fd, content);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function atomicWriteFileSync(filePath: string, content: string, opts?: { mode?: number; durable?: boolean }): void {
   mkdirSync(dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    writeFileSync(tempPath, content, { encoding: 'utf8', mode: opts?.mode });
+    if (opts?.durable) writeFileDurableSync(tempPath, content);
+    else writeFileSync(tempPath, content, { encoding: 'utf8', mode: opts?.mode });
     renameSync(tempPath, filePath);
   } catch (err) {
     try {
@@ -44,10 +60,20 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
  * one. The directory must exist (callers create it once per artifact, not per
  * file). A failure removes its temp file and rethrows.
  */
-export async function atomicWriteFile(filePath: string, content: string | Buffer): Promise<void> {
+export async function atomicWriteFile(filePath: string, content: string | Buffer, opts?: { durable?: boolean }): Promise<void> {
   const tempPath = `${filePath}.${process.pid}.${++tempCounter}.tmp`;
   try {
-    await writeFile(tempPath, content);
+    if (opts?.durable) {
+      const handle = await open(tempPath, 'w');
+      try {
+        await handle.writeFile(content);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    } else {
+      await writeFile(tempPath, content);
+    }
     await renameWithRetry(tempPath, filePath);
   } catch (err) {
     await rm(tempPath, { force: true }).catch(() => undefined);

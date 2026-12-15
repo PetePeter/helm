@@ -62,7 +62,7 @@ describe('streamed attachments', () => {
 });
 
 describe('attachment index write-behind', () => {
-  it('is written after the coalesce window, not on each add', () => {
+  it('is written on the next turn, not synchronously inside each add', () => {
     manager.add('art-1', { filename: 'a.txt', content: Buffer.from('a') });
     manager.add('art-1', { filename: 'b.txt', content: Buffer.from('b') });
 
@@ -82,12 +82,12 @@ describe('attachment index write-behind', () => {
     expect(again.list('art-2')).toEqual([b]);
   });
 
-  it('is written by the timer on its own', async () => {
+  it('is written by itself, without anyone asking', async () => {
     vi.useFakeTimers();
     try {
       const fresh = new ArtifactAttachmentManager(root);
       fresh.add('art-1', { filename: 'a.txt', content: Buffer.from('a') });
-      await vi.advanceTimersByTimeAsync(1100);
+      await vi.advanceTimersByTimeAsync(50);
       await vi.waitFor(() => expect(existsSync(indexFile())).toBe(true), { timeout: 2000, interval: 10 });
     } finally {
       vi.useRealTimers();
