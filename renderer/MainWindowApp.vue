@@ -85,7 +85,7 @@ import {
   PANE_SESSIONS,
   PANE_TERMINAL,
 } from './dock-types.js';
-import { confirmCloseSessionById, setSessionLocked, setSessionHidden, setSessionFrozen, setSessionKeepWarm } from './screens/sessions.js';
+import { confirmCloseSessionById, setSessionLocked, setSessionHidden, setSessionFrozen, setSessionKeepWarm, NAVIGATION_KEY_BUTTONS } from './screens/sessions.js';
 import { startRename } from './sidebar/session-services.js';
 
 // Sidebar components
