@@ -56,7 +56,7 @@ function setRuntimeGroups(groups: RuntimeGroup[]): void {
 beforeEach(() => {
   state.sessions = [];
   state.activeSessionId = null;
-  state.snappedOutSessions.clear();
+  state.gridSessions.clear();
   sessionsState.groupPrefs = { order: [], collapsed: [], bookmarked: [] };
   sessionsState.sessionsFocusIndex = 0;
   setRuntimeGroups([]);
@@ -199,7 +199,7 @@ describe('derived sidebar groups', () => {
     expect(store.sessionShortcutMap.get('s3')).toBe(3);
 
     // A snapped-out session gives up its slot.
-    state.snappedOutSessions.add('s1');
+    state.gridSessions.add('s1');
     expect(store.sessionShortcutMap.has('s1')).toBe(false);
     expect(store.sessionShortcutMap.get('s2')).toBe(1);
   });

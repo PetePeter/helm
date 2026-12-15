@@ -102,11 +102,11 @@ vi.mock('../renderer/stores/navigation.js', () => ({
   }),
 }));
 
-describe('useAppBootstrap restoreSnappedBackSession', () => {
+describe('useAppBootstrap adoptReturnedSession', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.sessions = [];
-    state.snappedOutSessions.clear();
+    state.gridSessions.clear();
 
     mockHas.mockReturnValue(false);
     mockGetSessionIds.mockReturnValue([]);
@@ -143,14 +143,15 @@ describe('useAppBootstrap restoreSnappedBackSession', () => {
     };
   });
 
-  it('refreshes sessions and re-adopts a snapped-back terminal from the main-process replay', async () => {
-    state.snappedOutSessions.add('sess-1');
+  it('refreshes sessions and re-adopts a returned terminal from the main-process replay', async () => {
+    state.gridSessions.add('sess-1');
+    state.activeSessionId = 'sess-1';
 
     const mod = await import('../renderer/composables/useAppBootstrap.js');
-    await mod.restoreSnappedBackSession('sess-1');
+    await mod.adoptReturnedSession('sess-1');
 
     expect(state.sessions.map(s => s.id)).toContain('sess-1');
-    expect(state.snappedOutSessions.has('sess-1')).toBe(false);
+    expect(state.gridSessions.has('sess-1')).toBe(false);
     expect(mockAdoptTerminal).toHaveBeenCalledWith(
       'sess-1',
       'claude-code',
@@ -163,15 +164,16 @@ describe('useAppBootstrap restoreSnappedBackSession', () => {
 
   it('does not duplicate the terminal when it is already present locally', async () => {
     mockHas.mockReturnValue(true);
+    state.activeSessionId = 'sess-1';
 
     const mod = await import('../renderer/composables/useAppBootstrap.js');
-    await mod.restoreSnappedBackSession('sess-1');
+    await mod.adoptReturnedSession('sess-1');
 
     expect(mockAdoptTerminal).not.toHaveBeenCalled();
     expect(mockSwitchTo).toHaveBeenCalledWith('sess-1');
   });
 
-  it('keeps snapped-out persisted sessions in the sidebar refresh even without a local terminal', async () => {
+  it('keeps persisted sessions that are in a grid in the sidebar refresh even without a local terminal', async () => {
     (globalThis as typeof globalThis & { window: any }).window.sessionStore.load.mockResolvedValue([
       {
         id: 'snap-1',
@@ -187,6 +189,6 @@ describe('useAppBootstrap restoreSnappedBackSession', () => {
     await mod.refreshSessions();
 
     expect(state.sessions.map((s) => s.id)).toEqual(['snap-1']);
-    expect(state.snappedOutSessions.has('snap-1')).toBe(true);
+    expect(state.gridSessions.has('snap-1')).toBe(true);
   });
 });

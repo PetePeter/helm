@@ -4,9 +4,8 @@
  * Ctrl jumps to the Nth visible session; Alt fires the Nth chip-bar action.
  * Digits 1–9 map to slots 1–9 and 0 maps to slot 0 (the tenth position).
  *
- * Both windows share these handlers: the main window resolves the slot against
- * its own session list, the snap-out window asks the main process to focus the
- * slot wherever that session lives.
+ * Main-window handlers only. A grid window has its own meaning for Ctrl+1..9
+ * (toggle the chip bar), handled in `grid/grid-keyboard.ts`.
  */
 
 import { digitSlot } from '../key-combo.js';

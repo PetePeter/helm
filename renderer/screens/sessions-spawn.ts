@@ -18,6 +18,7 @@ import {
 import { getPlannerDirectories, refreshPlanBadges } from './sessions-plans.js';
 
 import { useNavigationStore } from '../stores/navigation.js';
+import { stepNavIndex } from '../utils/session-shortcut-map.js';
 import { isPaneVisible } from '../dock-visibility-bridge.js';
 import { PANE_PLAN_DIRECTORIES, PANE_QUICK_SPAWN } from '../dock-types.js';
 import { useQuickSpawnStore } from '../stores/quick-spawn.js';
@@ -184,7 +185,7 @@ export function autoSelectFocusedSession(): void {
   if (!navItem || !isSessionNavItem(navItem)) return;
 
   const session = state.sessions.find(s => s.id === navItem.id);
-  if (!session) return;
+  if (!session || state.gridSessions.has(session.id)) return;
   const navStore = useNavigationStore();
   navStore.activateSession(session.id);
   navStore.syncSidebarToSession(session.id);
@@ -224,7 +225,10 @@ export function handleSessionsZone(button: string, dir: string | null): void {
   if (dir === 'up') {
     if (count === 0) return;
     if (sessionsState.cardColumn > 0) return; // no-op when on action buttons
-    sessionsState.sessionsFocusIndex = Math.max(0, sessionsState.sessionsFocusIndex - 1);
+    // Sessions in a grid are skipped: they are not shown in the main window.
+    const previous = stepNavIndex(navList, sessionsState.sessionsFocusIndex, -1, state.gridSessions);
+    if (previous === null) return;
+    sessionsState.sessionsFocusIndex = previous;
     sessionsState.cardColumn = 0;
     updateSessionsFocus();
     autoSelectFocusedSession();
@@ -232,7 +236,8 @@ export function handleSessionsZone(button: string, dir: string | null): void {
   }
   if (dir === 'down') {
     if (sessionsState.cardColumn > 0) return; // no-op when on action buttons
-    if (count === 0 || sessionsState.sessionsFocusIndex >= count - 1) {
+    const next = count === 0 ? null : stepNavIndex(navList, sessionsState.sessionsFocusIndex, 1, state.gridSessions);
+    if (next === null) {
       // Skip collapsed zones
       if (isPaneVisible(PANE_QUICK_SPAWN)) {
         sessionsState.activeFocus = 'spawn';
@@ -251,7 +256,7 @@ export function handleSessionsZone(button: string, dir: string | null): void {
       // Both collapsed or no plans — stay put
       return;
     }
-    sessionsState.sessionsFocusIndex++;
+    sessionsState.sessionsFocusIndex = next;
     sessionsState.cardColumn = 0;
     updateSessionsFocus();
     autoSelectFocusedSession();

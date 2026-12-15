@@ -102,7 +102,14 @@ export interface SessionCardProps {
   isEditing: boolean;
   scheduledAt?: string | null;
   scheduledTaskIndicatorEnabled?: boolean;
-  isSnappedOut?: boolean;
+  /** The session's terminal is in a grid window; this row is a placeholder for it. */
+  isInGrid?: boolean;
+  /** Which grid, for the "Grid N" pill. */
+  gridNumber?: number | null;
+  /** Ticked for "Open grid". */
+  selected?: boolean;
+  /** Select mode: something is ticked, so every row shows a checkbox gutter. */
+  selecting?: boolean;
   llmNotifications?: Array<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>;
   flashEntry?: { phase: 'pulse' | 'solid' } | null;
   shortcutKey?: number | null;
@@ -159,6 +166,8 @@ const emit = defineEmits<{
   cancelSchedule: [sessionId: string];
   dismissNotification: [notificationId: string];
   dismissSessionNotifications: [sessionId: string];
+  /** Ctrl+click, Shift+click or a checkbox: change the selection, not the active session. */
+  select: [sessionId: string, mode: 'toggle' | 'range'];
 }>();
 
 // --- Timer tooltip: clarify the ambiguous elapsed label with absolute times ---
@@ -345,7 +354,7 @@ const overflowSummary = computed(() => chipPlan.value.overflow.map(key => CHIP_S
 const rowTooltip = computed(() => {
   const lines: string[] = [];
   if (peerTitle.value) lines.push(peerTitle.value);
-  if (props.isSnappedOut) lines.push('📤 Snapped out');
+  if (props.isInGrid) lines.push(props.gridNumber ? `▦ Shown in Grid ${props.gridNumber}` : '▦ Shown in a grid window');
   lines.push(`State: ${stateLabel.value}`);
   for (const status of statusInfo.value.all) lines.push(`${status.icon} ${status.title}`);
   if (chipPlan.value.overflow.length) lines.push(overflowSummary.value);
@@ -482,9 +491,11 @@ function selectState(s: string): void {
 function onCardClick(e: MouseEvent): void {
   if (props.interactionDisabled) return;
   const sessionId = (e.currentTarget as HTMLElement).getAttribute('data-session-id');
-  if (sessionId) {
-    emit('click', sessionId);
-  }
+  if (!sessionId) return;
+  // Modified clicks edit the selection; a plain click still switches the session.
+  if (!props.readOnly && (e.ctrlKey || e.metaKey)) { emit('select', sessionId, 'toggle'); return; }
+  if (!props.readOnly && e.shiftKey && props.selecting) { emit('select', sessionId, 'range'); return; }
+  emit('click', sessionId);
 }
 
 </script>
@@ -492,7 +503,7 @@ function onCardClick(e: MouseEvent): void {
 <template>
   <div
     class="session-card"
-    :class="[{ active: isActive, focused: isFocused, 'snapped-out': isSnappedOut, dragging: isDragging, grouped: !!runtimeGroup, 'peer-created': isPeerCreated, 'message-landed': messageLanded, 'user-noted': hasUserNote, frozen: session.frozen, retiring: session.retiringAt !== undefined, 'peer-stale': stale, 'interaction-disabled': interactionDisabled, 'actions-pinned': actionsPinned }, flashClass]"
+    :class="[{ active: isActive, focused: isFocused, 'in-grid': isInGrid, selected: selected, selecting: selecting, dragging: isDragging, grouped: !!runtimeGroup, 'peer-created': isPeerCreated, 'message-landed': messageLanded, 'user-noted': hasUserNote, frozen: session.frozen, retiring: session.retiringAt !== undefined, 'peer-stale': stale, 'interaction-disabled': interactionDisabled, 'actions-pinned': actionsPinned }, flashClass]"
     :style="{ '--row-depth': depth ?? 0 }"
     :data-session-id="session.id"
     :data-nav-index="navIndex"
@@ -502,6 +513,18 @@ function onCardClick(e: MouseEvent): void {
     @dragstart="onDragStart"
     @dragend="onDragEnd"
   >
+    <!-- Select mode: every row gets a checkbox gutter, left of the card (outside it, so depth is untouched). -->
+    <button
+      v-if="selecting && !readOnly"
+      type="button"
+      class="session-select-gutter"
+      :class="{ on: selected }"
+      :aria-pressed="selected ? 'true' : 'false'"
+      :title="selected ? 'Deselect' : 'Select for Open grid'"
+      @click.stop="emit('select', session.id, 'toggle')"
+    >
+      <svg v-if="selected" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2 5 8.6 9.5 3.4" /></svg>
+    </button>
     <!-- Info cell: the bordered, tinted card. Depth indents this cell and nothing else. -->
     <div ref="infoRef" class="session-card__info" :title="rowTooltip">
       <span v-if="fadeStyle" :key="session.lastPromptAt" class="session-prompt-fade" :style="fadeStyle" />
@@ -534,6 +557,10 @@ function onCardClick(e: MouseEvent): void {
         <template v-else>
           <span v-if="shortcutKey != null" class="session-jump-key">^{{ shortcutKey }}</span>
           <span class="session-name">{{ displayName }}</span>
+          <span v-if="isInGrid" class="session-grid-pill" :title="gridNumber ? `Shown in Grid ${gridNumber}` : 'Shown in a grid window'">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="1.5" y="6.9" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="6.9" width="3.6" height="3.6" rx=".6" /></svg>
+            {{ gridNumber ? `Grid ${gridNumber}` : 'Grid' }}
+          </span>
 
           <SessionRowChips
             :keys="chipPlan.shown"
@@ -591,6 +618,15 @@ function onCardClick(e: MouseEvent): void {
             @focusin="onActionsFocusIn"
             @focusout="actionsKeyboardFocus = false"
           >
+            <!-- First toolbar button: tick this row for Open grid (select mode shows a gutter instead). -->
+            <button
+              v-if="!readOnly && !selecting"
+              type="button"
+              class="session-select-box"
+              title="Select for Open grid (Ctrl+click)"
+              aria-label="Select for Open grid"
+              @click.stop="emit('select', session.id, 'toggle')"
+            ><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1.5" /></svg></button>
             <button
               v-if="!readOnly && !stateReadOnly"
               ref="stateBtnRef"
@@ -763,20 +799,45 @@ function onCardClick(e: MouseEvent): void {
   /* 3px ring (1px border + 2px inset) plus an outer glow: selection must read at a glance. */
   box-shadow: inset 0 0 0 2px var(--accent), 0 0 12px 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.session-card.snapped-out .session-card__info {
+.session-card.in-grid .session-card__info {
   border-style: dashed;
   border-color: #555;
 }
-.session-card.snapped-out:hover .session-card__info,
-.session-card.snapped-out.focused .session-card__info {
+.session-card.in-grid:hover .session-card__info,
+.session-card.in-grid.focused .session-card__info {
   background: var(--bg-tertiary);
 }
-.session-card.snapped-out.active .session-card__info,
-.session-card.snapped-out.active:hover .session-card__info,
-.session-card.snapped-out.active.focused .session-card__info {
+.session-card.in-grid.active .session-card__info,
+.session-card.in-grid.active:hover .session-card__info,
+.session-card.in-grid.active.focused .session-card__info {
   border-color: var(--accent);
   background: var(--bg-hover);
 }
+/* Ticked for Open grid: a full thin accent border and a tint, never a side stripe. */
+.session-card.selected .session-card__info,
+.session-card.selected:hover .session-card__info,
+.session-card.selected.focused .session-card__info {
+  background: var(--accent-tint);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.session-card.selected.active .session-card__info { border-color: var(--accent); }
+
+.session-grid-pill {
+  display: inline-flex; align-items: center; gap: 3px; font-size: 10px; padding: 0 6px; border-radius: 9px;
+  border: 1px solid #444; color: var(--text-secondary); line-height: 14px; flex: none;
+}
+.session-grid-pill svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+
+/* The checkbox gutter of select mode: left of the card, centred on the row. */
+.session-select-gutter {
+  align-self: center; flex: none; width: 16px; height: 16px; padding: 0; display: inline-grid; place-items: center;
+  border-radius: 4px; border: 1.5px solid var(--text-dim); background: var(--bg-primary);
+  color: var(--accent-contrast); cursor: pointer;
+}
+.session-select-gutter.on { background: var(--accent); border-color: var(--accent); }
+.session-select-gutter svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The same box as the first hover-toolbar button. */
+.session-select-box svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; display: block; }
 
 /* Sessions opened on this machine by a remote Fleet peer. The tint holds through
    hover/focus/active so the remote origin is never ambiguous — active keeps its
@@ -958,6 +1019,7 @@ function onCardClick(e: MouseEvent): void {
 .session-state-btn,
 .session-close,
 .session-copy-id,
+.session-select-box,
 .session-note {
   background: none;
   border: none;
@@ -972,6 +1034,7 @@ function onCardClick(e: MouseEvent): void {
 .session-kebab { font-weight: 700; }
 .session-kebab:hover,
 .session-copy-id:hover,
+.session-select-box:hover,
 .session-note:hover,
 .session-state-btn:hover { color: var(--accent); background: rgba(100, 150, 255, 0.1); }
 .session-kebab.card-col-focused,

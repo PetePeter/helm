@@ -18,7 +18,7 @@ import type { AutoMemorySettings, AutoMemoryState, SilentRunResult } from '../..
 import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
-import type { ApiToolConfig as ApiToolOptions, WorkspaceLayoutProfile } from '../../config/loader.js';
+import type { ApiToolConfig as ApiToolOptions } from '../../config/loader.js';
 import type { VoiceConfig } from '../../config/loader.js';
 import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-manager.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
@@ -183,12 +183,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('userTask:openAttachment', taskId, attachmentId),
   userTaskSaveAttachment: (taskId: string, attachmentId: string): Promise<string | null> =>
     ipcRenderer.invoke('userTask:saveAttachment', taskId, attachmentId),
-
-  /**
-   * From a grid window: ask the main window to resolve a Ctrl+<n>
-   * display slot and focus the owning session's window.
-   */
-  sessionRequestFocusSlot: (slot: number) => ipcRenderer.invoke('session:requestFocusSlot', slot),
 
   /** Forward an action from a grid tile's terminal to the main window's shared UI. */
   sessionDispatchContextMenuAction: (action: ContextMenuAction): Promise<{ success: boolean; error?: string }> =>
@@ -417,16 +411,13 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
 
 
 
-  /**
-   * Get the renderer-owned versioned dock workspace for a window profile.
-   * Omitting the profile keeps the main window's original storage key.
-   */
-  configGetWorkspaceLayout: (profile?: WorkspaceLayoutProfile) =>
-    ipcRenderer.invoke('config:getWorkspaceLayout', profile) as Promise<unknown>,
+  /** Get the renderer-owned versioned dock workspace. */
+  configGetWorkspaceLayout: () =>
+    ipcRenderer.invoke('config:getWorkspaceLayout') as Promise<unknown>,
 
-  /** Persist the renderer-owned versioned dock workspace for a window profile. */
-  configSetWorkspaceLayout: (layout: unknown, profile?: WorkspaceLayoutProfile) =>
-    ipcRenderer.invoke('config:setWorkspaceLayout', layout, profile),
+  /** Persist the renderer-owned versioned dock workspace. */
+  configSetWorkspaceLayout: (layout: unknown) =>
+    ipcRenderer.invoke('config:setWorkspaceLayout', layout),
 
   configGetEditorPrefs: () => ipcRenderer.invoke('config:getEditorPrefs') as Promise<{
     contextEditorHeight?: number;
@@ -612,13 +603,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Acknowledge a message flight landing — releases the held PTY paste. */
   ackSessionMessageFlight: (flightId: string): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('session:message-flight-ack', flightId),
-
-  /** Subscribe to Ctrl+<n> focus-slot requests forwarded from grid windows. */
-  onFocusSlot: (callback: (slot: number) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, slot: number) => { callback(slot); };
-    ipcRenderer.on('session:focusSlot', listener);
-    return () => ipcRenderer.removeListener('session:focusSlot', listener);
-  },
 
   /** Subscribe to context-menu actions forwarded from grid windows. */
   onContextMenuAction: (callback: (action: ContextMenuAction) => void) => {

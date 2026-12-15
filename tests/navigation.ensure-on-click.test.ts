@@ -109,7 +109,7 @@ function resetSingletons() {
   state.recentSessionId = null;
   state.lastSelectedSessionId = null;
   state.sessions = [];
-  state.snappedOutSessions.clear();
+  state.gridSessions.clear();
   sessionsState.sessionsFocusIndex = 0;
   sessionsState.cardColumn = 0;
   sessionsState.activeFocus = 'sessions';

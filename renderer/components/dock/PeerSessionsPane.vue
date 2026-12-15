@@ -99,7 +99,7 @@ function sessionClick(sessionId: string): void {
       :working-plan-labels="state.workingPlanLabels"
       :working-plan-tooltips="state.workingPlanTooltips"
       :pending-schedules="state.pendingSchedules"
-      :snapped-out-sessions="state.snappedOutSessions"
+      :grid-sessions="state.gridSessions"
       :llm-notifications="emptyNotifications"
       :get-cli-display-name="getCliDisplayName"
       :resolve-group-display-name="resolveGroupDisplayName"

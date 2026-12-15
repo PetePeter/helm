@@ -49,16 +49,6 @@ export function setupSessionHandlers(
     return sessionManager.getActiveSession();
   });
 
-  // A grid window pressed Ctrl+<n>: forward the display slot to the main
-  // window, which is the single authority on slot→session ordering.
-  ipcMain.handle('session:requestFocusSlot', (_event, slot: number) => {
-    const mainWin = windowManager.getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) {
-      mainWin.webContents.send('session:focusSlot', slot);
-    }
-    return { success: true };
-  });
-
   ipcMain.handle('session:dispatchContextMenuAction', (_event, value: unknown) => {
     const action = value as Partial<ContextMenuAction> | null;
     if (!action || !CONTEXT_MENU_ACTION_IDS.includes(action.id as ContextMenuAction['id'])

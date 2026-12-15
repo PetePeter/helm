@@ -37,7 +37,7 @@ defineProps<{
   contextMenuSelectedText: string;
   contextMenuHasSelection: boolean;
   contextMenuPosition?: { x: number; y: number } | null;
-  contextMenuIsSnappedOut: boolean;
+  contextMenuIsInGrid: boolean;
   contextMenuGroupName?: string | null;
   contextMenuMode?: 'terminal' | 'session' | 'chat';
   contextMenuSessionFlags?: { locked: boolean; frozen: boolean; keepWarm: boolean; hidden: boolean; remote: boolean; hooked: boolean };
@@ -209,7 +209,7 @@ function onRuntimeGroupMoveCancel(): void {
     :target-session-id="contextMenuTargetSessionId"
     :selected-text="contextMenuSelectedText"
     :position="contextMenuPosition"
-    :is-snapped-out="contextMenuIsSnappedOut"
+    :is-in-grid="contextMenuIsInGrid"
     :current-group-name="contextMenuGroupName ?? null"
     :mode="contextMenuMode"
     :session-flags="contextMenuSessionFlags"

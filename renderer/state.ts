@@ -5,7 +5,7 @@
  * compatibility alias for non-Vue modules still being migrated.
  */
 
-import type { ContextUsageSample, SessionContextUsageSnapshot, SessionQuotaUsageSnapshot, UserPromptSource } from '../src/types/session.js';
+import type { ActivityLevel, ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionQuotaUsageSnapshot, UserPromptSource } from '../src/types/session.js';
 
 export interface Session {
   id: string;
@@ -13,6 +13,12 @@ export interface Session {
   cliType: string;
   processId: number;
   contextUsage?: SessionContextUsageSnapshot;
+  /** Current activity dot level; main keeps it in sync and every window's record carries it. */
+  activityLevel?: ActivityLevel;
+  /** Estimated finish time the session reported. */
+  eta?: SessionEta;
+  /** CLI hooks are installed, so the dot follows hook-reported activity. */
+  hooked?: boolean;
   quotaUsage?: SessionQuotaUsageSnapshot | null;
   contextHistory?: ContextUsageSample[];
   workingDir?: string;
@@ -129,8 +135,10 @@ export interface AppState {
   workingPlanTooltips: Map<string, string>;
   /** Per-session pending pattern schedule time string (e.g. "9:00 PM") */
   pendingSchedules: Map<string, string>;
-  /** Set of session IDs that are currently snapped out to child windows */
-  snappedOutSessions: Set<string>;
+  /** Sessions whose terminal is currently in a grid window (the main window shows a placeholder). */
+  gridSessions: Set<string>;
+  /** Which grid each of those sessions is in, for the "Grid N" pill. */
+  gridNumbers: Map<string, number>;
 }
 
 export { appState as state } from './stores/app.js';

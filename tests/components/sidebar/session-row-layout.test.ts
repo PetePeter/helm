@@ -92,7 +92,7 @@ describe('SessionList navigation anchors', () => {
         workingPlanLabels: new Map(),
         workingPlanTooltips: new Map(),
         pendingSchedules: new Map(),
-        snappedOutSessions: new Set(),
+        gridSessions: new Set(),
         llmNotifications: new Map(),
         getCliDisplayName: (c: string) => c,
         resolveGroupDisplayName: (p: string) => p,

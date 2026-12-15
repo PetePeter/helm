@@ -124,7 +124,7 @@ describe('useAppBootstrap autoResumeSessions', () => {
     vi.clearAllMocks();
     currentLocalSessions = new Map();
     state.sessions = [];
-    state.snappedOutSessions.clear();
+    state.gridSessions.clear();
     state.sessionStates.clear();
     state.sessionActivityLevels.clear();
     state.lastOutputTimes.clear();

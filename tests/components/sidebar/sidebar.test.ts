@@ -340,10 +340,56 @@ describe('SessionCard', () => {
     expect(w.emitted('cancelSchedule')).toEqual([['s1']]);
   });
 
-  it('shows snapped-out state on the row root', () => {
-    const w = mount(SessionCard, { props: makeCardProps({ isSnappedOut: true }) });
-    expect(w.find('.session-card').classes()).toContain('snapped-out');
-    expect(w.get('.session-card__info').attributes('title')).toContain('Snapped out');
+  it('shows the in-grid state on the row root, with the grid it is in', () => {
+    const w = mount(SessionCard, { props: makeCardProps({ isInGrid: true, gridNumber: 2 }) });
+    expect(w.find('.session-card').classes()).toContain('in-grid');
+    expect(w.get('.session-card__info').attributes('title')).toContain('Shown in Grid 2');
+    expect(w.find('.session-grid-pill').text()).toContain('Grid 2');
+  });
+
+  it('shows no grid pill for a session in the main window', () => {
+    const w = mount(SessionCard, { props: makeCardProps({}) });
+    expect(w.find('.session-card').classes()).not.toContain('in-grid');
+    expect(w.find('.session-grid-pill').exists()).toBe(false);
+  });
+
+  it('Ctrl+click and the hover-toolbar checkbox change the selection instead of switching the session', async () => {
+    const w = mount(SessionCard, { props: makeCardProps({}) });
+    await w.find('.session-card').trigger('click', { ctrlKey: true });
+    await w.find('.session-select-box').trigger('click');
+    expect(w.emitted('select')).toEqual([['s1', 'toggle'], ['s1', 'toggle']]);
+    expect(w.emitted('click')).toBeUndefined();
+  });
+
+  it('select mode shows a checkbox gutter on every row instead of the toolbar checkbox', async () => {
+    const w = mount(SessionCard, { props: makeCardProps({ selecting: true }) });
+    expect(w.find('.session-select-box').exists()).toBe(false);
+    await w.find('.session-select-gutter').trigger('click');
+    expect(w.emitted('select')).toEqual([['s1', 'toggle']]);
+    expect(w.find('.session-select-gutter').classes()).not.toContain('on');
+  });
+
+  it('Shift+click extends the selection only in select mode; otherwise it is a plain click', async () => {
+    const idle = mount(SessionCard, { props: makeCardProps({}) });
+    await idle.find('.session-card').trigger('click', { shiftKey: true });
+    expect(idle.emitted('click')).toEqual([['s1']]);
+
+    const selecting = mount(SessionCard, { props: makeCardProps({ selecting: true }) });
+    await selecting.find('.session-card').trigger('click', { shiftKey: true });
+    expect(selecting.emitted('select')).toEqual([['s1', 'range']]);
+  });
+
+  it('marks a ticked row with a tint class and a checked gutter, not a side stripe', () => {
+    const w = mount(SessionCard, { props: makeCardProps({ selected: true, selecting: true }) });
+    expect(w.find('.session-card').classes()).toEqual(expect.arrayContaining(['selected', 'selecting']));
+    expect(w.find('.session-select-gutter').classes()).toContain('on');
+  });
+
+  it('a read-only (peer) row cannot be selected', async () => {
+    const w = mount(SessionCard, { props: makeCardProps({ readOnly: true }) });
+    expect(w.find('.session-select-box').exists()).toBe(false);
+    await w.find('.session-card').trigger('click', { ctrlKey: true });
+    expect(w.emitted('select')).toBeUndefined();
   });
 
   it('shows notifications as a 🔔N chip; the carousel opens on the chip, not inline', async () => {
@@ -633,7 +679,7 @@ function makeSessionListProps(overrides: Record<string, any> = {}) {
     workingPlanLabels: new Map([['s1', 'Plan A']]),
     workingPlanTooltips: new Map([['s1', 'Plan A tooltip']]),
     pendingSchedules: new Map([['s1', 'tomorrow']]),
-    snappedOutSessions: new Set<string>(),
+    gridSessions: new Set<string>(),
     llmNotifications: new Map(),
     getCliDisplayName: vi.fn((cliType: string) => cliType === 'claude-code' ? 'Claude' : cliType),
     resolveGroupDisplayName: vi.fn((dirPath: string) => dirPath.split('/').pop() || dirPath),

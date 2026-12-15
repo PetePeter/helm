@@ -146,10 +146,10 @@ export const useSessionsScreenStore = defineStore('sessionsScreen', () => {
     return null;
   });
 
-  const snappedOutSessionIds = computed<Set<string>>(() => state.snappedOutSessions);
+  const gridSessionIds = computed<Set<string>>(() => state.gridSessions);
 
   const sessionShortcutMap = computed<Map<string, number>>(() =>
-    buildSessionShortcutMap(sessionsState.navList, snappedOutSessionIds.value),
+    buildSessionShortcutMap(sessionsState.navList, gridSessionIds.value),
   );
 
   function setFocus(zone: SessionsFocus): void {

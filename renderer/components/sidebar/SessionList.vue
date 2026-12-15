@@ -22,6 +22,7 @@ import { useMessageFlights } from '../../composables/useMessageFlights.js';
 import { useTodosStore } from '../../stores/todos.js';
 import { sessionsState, toggleShowHiddenSessions } from '../../stores/sessions-screen.js';
 import { useNavigationStore } from '../../stores/navigation.js';
+import { useSessionSelectionStore } from '../../stores/session-selection.js';
 import { state } from '../../state.js';
 import { isKeyboardModalOpen } from '../../keyboard/install.js';
 import { updateSessionsFocus } from '../../screens/sessions.js';
@@ -110,7 +111,7 @@ const props = defineProps<{
   workingPlanLabels: Map<string, string>;
   workingPlanTooltips: Map<string, string>;
   pendingSchedules: Map<string, string>;
-  snappedOutSessions: Set<string>;
+  gridSessions: Set<string>;
   llmNotifications: Map<string, Array<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>>;
   flashEntries?: Map<string, FlashEntry>;
   getCliDisplayName: (cliType: string) => string;
@@ -175,6 +176,18 @@ onUnmounted(() => {
   wheelAccumulator.reset();
   if (usesScheduledTaskIndicators) scheduledTaskIndicators.stop();
 });
+const selection = useSessionSelectionStore();
+
+/** Every session row in display order, grid members included: Shift+click ranges over what the user sees. */
+const rowOrder = computed(() => sessionsState.navList.filter(item => item.type === 'session-card').map(item => item.id));
+// A closed session must never linger in the selection and open a stale tile.
+watch(rowOrder, (ids) => selection.prune(new Set(ids)));
+
+function onSelectRow(sessionId: string, mode: 'toggle' | 'range'): void {
+  if (mode === 'range') selection.extendTo(sessionId, rowOrder.value);
+  else selection.toggle(sessionId);
+}
+
 function onSessionClick(sessionId: string): void {
   if (props.source === 'peer') {
     const session = props.groups.flatMap(group => group.sessions).find(row => row.id === sessionId);
@@ -296,7 +309,8 @@ function onWheel(event: WheelEvent): void {
       const item = navList[nextIndex]!;
       // Every rendered session row, hidden-but-shown included; never the
       // pinned operator or a group header (the gamepad still reaches those).
-      if (item.type === 'session-card') break;
+      // A session in a grid is not shown in the main window, so the wheel skips it.
+      if (item.type === 'session-card' && !props.gridSessions.has(item.id)) break;
       nextIndex += direction;
     }
     if (nextIndex < 0 || nextIndex >= navList.length) break;
@@ -439,7 +453,10 @@ function onNewGroupDrop(e: DragEvent): void {
               :is-editing="editingSessionId === session.id"
               :scheduled-at="pendingSchedules.get(session.id) ?? null"
               :scheduled-task-indicator-enabled="usesScheduledTaskIndicators"
-              :is-snapped-out="snappedOutSessions.has(session.id)"
+              :is-in-grid="gridSessions.has(session.id)"
+              :grid-number="state.gridNumbers.get(session.id) ?? null"
+              :selected="source !== 'peer' && selection.isSelected(session.id)"
+              :selecting="source !== 'peer' && selection.selecting"
               :llm-notifications="llmNotifications.get(session.id) ?? NO_NOTIFICATIONS"
               :flash-entry="flashEntries?.get(session.id) ?? null"
               :shortcut-key="sessionShortcutMap.get(session.id) ?? null"
@@ -452,6 +469,7 @@ function onNewGroupDrop(e: DragEvent): void {
               :interaction-disabled="source === 'peer' && peerOffline && !session.peerAttached"
               :stale="peerStale"
               @click="onSessionClick($event)"
+              @select="onSelectRow"
               @commit-rename="onCommitRename"
               @cancel-rename="emit('cancelRename')"
               @close="onRequestClose"

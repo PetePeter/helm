@@ -15,7 +15,7 @@ export function selectSessionFromDock(
   if (!navigation.isChatPaneActive()) return navigation.navigateToSession(sessionId);
 
   const result = navigation.activateSession(sessionId);
-  if (result.kind === 'local-terminal' || result.kind === 'snapped-out') {
+  if (result.kind === 'local-terminal' || result.kind === 'in-grid') {
     navigation.syncSidebarToSession(sessionId);
   }
   return result;
