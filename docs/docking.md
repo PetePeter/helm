@@ -39,7 +39,7 @@ new position rather than remounted.
 `dockPaneRegistry` also accepts runtime descriptors and matching components via
 `registerDockPane()` / `unregisterDockPane()`. Dynamic ids use a namespace, such
 as `sessions:<peerId>`; the dock model does not contain fleet-specific cases.
-Static panes keep their existing registry and profile behavior.
+Static panes keep their existing registry behavior.
 
 | Field | Meaning |
 |-------|---------|
@@ -49,18 +49,12 @@ Static panes keep their existing registry and profile behavior.
 | `home` | `DockSide \| 'center'` — where the pane lands when restored |
 | `closable` | Whether it can be closed to the View menu |
 
-## Pane profiles
+## One workspace
 
-A window hosts a **subset** of the registry, named by a `DockProfileId`. The
-profile is data, like the registry itself, so the default layout, the validator
-and the View menu all read one allow-list.
-
-| Profile | Panes | Window |
-|---------|-------|--------|
-| `main` | every registered pane (derived, never re-listed), including runtime panes | `MainWindowApp.vue` |
-
-`main` is the only profile today and keeps the `workspaceLayout` settings field.
-(The terminal pop-out used to have a second, restricted profile; the
+The main window is the only dock host. The default layout, the validator, the
+shortcuts and the View menu all read the one registry, so they cannot disagree
+about which panes exist. The layout is stored in the `workspaceLayout` settings
+field. (The terminal pop-out used to host a second, restricted dock; the
 [grid window](grid-window.md) replaced it and has no dock.)
 
 ## Titling and collapse have one owner
@@ -138,7 +132,7 @@ empty groups and emptied docks are pruned by `normalizeNode`. Recovery is the
 and closed panes separately and badges the trigger with the number of
 recoverable panes. The main window slots app actions (Settings, User Guide,
 Getting Started, Open Logs Folder) beneath the pane list, so the header holds
-only the profile switcher and ☰.
+only the user-profile switcher and ☰.
 
 `restorePane` resolves a landing spot in this order:
 

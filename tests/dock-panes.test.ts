@@ -1,20 +1,19 @@
 /**
- * Dock pane profiles — the pane set a workspace is validated against.
+ * Dock panes — the pane set a workspace is built from and validated against.
  *
- * The profile is the single gate: default construction, validation of persisted
- * trees, and the View menu must all agree, or a foreign pane reaches a renderer
- * that has no component for it. (The terminal pop-out used to have a second,
- * restricted profile; the grid window replaced it and has no dock at all.)
+ * Default construction, validation of persisted trees, shortcuts and the View
+ * menu must all agree on which panes exist, or a foreign pane reaches a
+ * renderer that has no component for it.
  *
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from 'vitest';
 import {
   DOCK_PANES,
-  DOCK_PROFILE_PANES,
   PANE_SESSIONS,
-  isProfilePane,
-  listProfilePanes,
+  isKnownPane,
+  listDockPanes,
+  listStaticPanes,
 } from '../renderer/dock-types.js';
 import {
   createDefaultLayout,
@@ -24,35 +23,41 @@ import {
 import { loadDockLayout, LEGACY_SIDEBAR_WIDTH_KEY } from '../renderer/dock-persistence.js';
 import { listRegisteredPanes } from '../renderer/composables/useDockWorkspace.js';
 
-describe('dock profiles', () => {
-  it('derives the main profile from the registry rather than re-listing it', () => {
-    expect([...DOCK_PROFILE_PANES.main]).toEqual(DOCK_PANES.map(p => p.id));
+describe('dock panes', () => {
+  it('lists the static panes from the registry rather than re-listing them', () => {
+    expect(listStaticPanes().map(p => p.id)).toEqual(DOCK_PANES.map(p => p.id));
   });
 
   it('answers membership', () => {
-    expect(isProfilePane('main', PANE_SESSIONS)).toBe(true);
-    expect(isProfilePane('main', 'not-a-pane')).toBe(false);
+    expect(isKnownPane(PANE_SESSIONS)).toBe(true);
+    expect(isKnownPane('not-a-pane')).toBe(false);
   });
 
   it('lists descriptors, not bare ids, in registry order', () => {
-    const listed = listProfilePanes('main');
+    const listed = listDockPanes();
     expect(listed.map(d => d.id)).toEqual(DOCK_PANES.map(p => p.id));
     expect(listed.every(d => typeof d.title === 'string' && typeof d.icon === 'string')).toBe(true);
   });
 });
 
 describe('createDefaultLayout', () => {
-  it('places every pane of the profile and validates against it', () => {
+  it('places every pane and validates', () => {
     const layout = createDefaultLayout();
     expect([...listPanes(layout.root), ...layout.closed].sort()).toEqual(DOCK_PANES.map(p => p.id).sort());
-    expect(() => validateLayout(layout, 'main')).not.toThrow();
+    expect(() => validateLayout(layout)).not.toThrow();
   });
 });
 
 describe('validateLayout', () => {
   it('rejects an unknown pane', () => {
     const raw = { version: 1, root: { type: 'group', tabs: ['nope'], activeTab: 'nope' }, closed: [] };
-    expect(() => validateLayout(raw, 'main')).toThrow(/unknown pane/i);
+    expect(() => validateLayout(raw)).toThrow(/unknown pane/i);
+  });
+
+  it('rejects a layout that is missing a registered pane', () => {
+    const layout = createDefaultLayout();
+    const stripped = { ...layout, root: { type: 'group', tabs: [DOCK_PANES[0].id], activeTab: DOCK_PANES[0].id }, closed: [] };
+    expect(() => validateLayout(stripped)).toThrow(/missing pane/i);
   });
 });
 
@@ -69,13 +74,17 @@ describe('loadDockLayout', () => {
     expect(loadDockLayout(createDefaultLayout()).source).toBe('persisted');
   });
 
+  it('falls back to the default for a layout that does not validate', () => {
+    expect(loadDockLayout({ version: 1, root: { type: 'group', tabs: ['nope'], activeTab: 'nope' }, closed: [] }).source).toBe('fallback');
+  });
+
   it('exports the legacy key names it reads', () => {
     expect(LEGACY_SIDEBAR_WIDTH_KEY).toBeTruthy();
   });
 });
 
 describe('listRegisteredPanes', () => {
-  it('lists every pane for the main profile', () => {
+  it('lists every pane for the View menu, marking closed ones', () => {
     expect(listRegisteredPanes(createDefaultLayout()).map(p => p.id)).toEqual(DOCK_PANES.map(p => p.id));
   });
 });

@@ -11,9 +11,7 @@ import {
   DOCK_LAYOUT_VERSION,
   getPaneDescriptor,
   isKnownPane,
-  isProfilePane,
-  listProfilePanes,
-  listStaticProfilePanes,
+  listStaticPanes,
   OUTER_EDGE_RATIO,
   PANE_ARTIFACTS,
   PANE_PLAN_DIRECTORIES,
@@ -34,7 +32,6 @@ import {
   type DockMode,
   type DockNode,
   type DockNodePath,
-  type DockProfileId,
   type DockSide,
   type DockSplitNode,
   type DockWorkspaceLayout,
@@ -115,8 +112,7 @@ function createClassicLayout(): DockWorkspaceLayout {
   };
 }
 
-export function createDefaultLayout(profile: DockProfileId = 'main'): DockWorkspaceLayout {
-  void profile;
+export function createDefaultLayout(): DockWorkspaceLayout {
   return createClassicLayout();
 }
 
@@ -278,8 +274,8 @@ function withRoot(layout: DockWorkspaceLayout, root: DockNode | null, closed: Pa
   const normalized = normalizeNode(root);
   if (normalized) return { version: layout.version, root: normalized, closed: [...closed] };
   // An emptied tree means every pane that was in it has been closed, whatever
-  // profile it was built from — the ops here only remove a pane in tandem with
-  // adding it to `closed`, so the closed list is the profile's pane set.
+  // layout it was built from — the ops here only remove a pane in tandem with
+  // adding it to `closed`, so the closed list is the registered pane set.
   if (closed.length > 0) {
     return { version: layout.version, root: { type: 'empty' }, closed: [...closed] };
   }
@@ -728,8 +724,8 @@ function attachEdgeDock(root: DockNode, side: DockSide, child: DockNode): DockNo
     : split(direction, [root, edge], [1 - OUTER_EDGE_RATIO, OUTER_EDGE_RATIO]);
 }
 
-export function resetLayout(profile: DockProfileId = 'main'): DockWorkspaceLayout {
-  return createDefaultLayout(profile);
+export function resetLayout(): DockWorkspaceLayout {
+  return createDefaultLayout();
 }
 
 function replaceNodeAtPath(node: DockNode, path: DockNodePath, replace: (node: DockNode) => DockNode): DockNode {
@@ -777,7 +773,7 @@ function isPendingDynamicPaneId(value: string): boolean {
   return /^[a-z][a-z0-9-]*:[^/\\\s]+$/i.test(value);
 }
 
-function validateNode(raw: unknown, seen: Set<PaneId>, profile: DockProfileId): DockNode {
+function validateNode(raw: unknown, seen: Set<PaneId>): DockNode {
   if (!isRecord(raw)) throw new Error('dock layout: node is not an object');
 
   switch (raw.type) {
@@ -786,8 +782,7 @@ function validateNode(raw: unknown, seen: Set<PaneId>, profile: DockProfileId): 
       if (!Array.isArray(tabs) || tabs.length === 0) throw new Error('dock layout: group has no tabs');
       for (const tab of tabs) {
         if (typeof tab !== 'string'
-          || (!isKnownPane(tab) && !isPendingDynamicPaneId(tab))
-          || (isKnownPane(tab) && !isProfilePane(profile, tab))) {
+          || (!isKnownPane(tab) && !isPendingDynamicPaneId(tab))) {
           throw new Error(`dock layout: unknown pane "${String(tab)}"`);
         }
         if (seen.has(tab)) throw new Error(`dock layout: duplicate pane "${tab}"`);
@@ -819,14 +814,14 @@ function validateNode(raw: unknown, seen: Set<PaneId>, profile: DockProfileId): 
         type: 'split',
         direction: direction as SplitDirection,
         sizes: [...numericSizes],
-        children: children.map(child => validateNode(child, seen, profile)),
+        children: children.map(child => validateNode(child, seen)),
       };
     }
     case 'dock': {
       const { side, mode, child } = raw;
       if (!DOCK_SIDES.includes(side as DockSide)) throw new Error(`dock layout: unknown dock side "${String(side)}"`);
       if (!DOCK_MODES.includes(mode as DockMode)) throw new Error(`dock layout: unknown dock mode "${String(mode)}"`);
-      return { type: 'dock', side: side as DockSide, mode: dockModeFor(side as DockSide, mode as DockMode), child: validateNode(child, seen, profile) };
+      return { type: 'dock', side: side as DockSide, mode: dockModeFor(side as DockSide, mode as DockMode), child: validateNode(child, seen) };
     }
     default:
       throw new Error(`dock layout: unknown node type "${String(raw.type)}"`);
@@ -891,21 +886,20 @@ function pruneRetiredPanes(raw: unknown): unknown {
  * malformed schema, unknown/duplicate pane, or missing registered pane, so a
  * caller can fall back to the default layout on a single try/catch.
  */
-export function validateLayout(input: unknown, profile: DockProfileId = 'main'): DockWorkspaceLayout {
+export function validateLayout(input: unknown): DockWorkspaceLayout {
   const raw = pruneRetiredPanes(input);
   if (!isRecord(raw)) throw new Error('dock layout: layout is not an object');
   if (raw.version !== DOCK_LAYOUT_VERSION) throw new Error(`dock layout: unsupported version "${String(raw.version)}"`);
 
   const seen = new Set<PaneId>();
   const emptyRoot = isRecord(raw.root) && raw.root.type === 'empty';
-  const root = emptyRoot ? { type: 'empty' as const } : validateNode(raw.root, seen, profile);
+  const root = emptyRoot ? { type: 'empty' as const } : validateNode(raw.root, seen);
 
   const closed = raw.closed;
   if (!Array.isArray(closed)) throw new Error('dock layout: closed must be an array');
   for (const paneId of closed) {
     if (typeof paneId !== 'string'
-      || (!isKnownPane(paneId) && !isPendingDynamicPaneId(paneId))
-      || (isKnownPane(paneId) && !isProfilePane(profile, paneId))) {
+      || (!isKnownPane(paneId) && !isPendingDynamicPaneId(paneId))) {
       throw new Error(`dock layout: unknown pane "${String(paneId)}"`);
     }
     if (getPaneDescriptor(paneId) && !getPaneDescriptor(paneId)?.closable) {
@@ -915,13 +909,13 @@ export function validateLayout(input: unknown, profile: DockProfileId = 'main'):
     seen.add(paneId);
   }
 
-  const profilePanes = listStaticProfilePanes(profile);
-  const missing = profilePanes.filter(p => !seen.has(p.id)).map(p => p.id);
+  const staticPanes = listStaticPanes();
+  const missing = staticPanes.filter(p => !seen.has(p.id)).map(p => p.id);
   if (missing.length) throw new Error(`dock layout: missing pane(s) ${missing.join(', ')}`);
 
   const closedStaticCount = (closed as unknown[]).filter(id =>
-    profilePanes.some(pane => pane.id === id)).length;
-  if (emptyRoot && closedStaticCount !== profilePanes.length) {
+    staticPanes.some(pane => pane.id === id)).length;
+  if (emptyRoot && closedStaticCount !== staticPanes.length) {
     throw new Error('dock layout: empty root requires every pane to be closed');
   }
 

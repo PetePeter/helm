@@ -11,7 +11,7 @@
  */
 
 import { getDockShortcutPane } from '../../dock-shortcuts.js';
-import { PANE_DRAFT, type DockProfileId, type PaneId } from '../../dock-types.js';
+import { PANE_DRAFT, type PaneId } from '../../dock-types.js';
 import type { KeyHandler } from '../router.js';
 import { createNumberKeyHandlers, type NumberKeyDeps } from './number-keys.js';
 
@@ -35,10 +35,9 @@ export interface PaneCollapseDeps {
   now?: () => number;
 }
 
-/** Pane navigation shared by every dock profile. */
+/** Pane navigation shortcuts (Ctrl+Shift+letter, Ctrl+G). */
 export function createDockShortcutKeyHandlers(
   activatePane: (pane: PaneId) => void,
-  profile: DockProfileId = 'main',
   collapse?: PaneCollapseDeps,
 ): KeyHandler[] {
   const now = collapse?.now ?? Date.now;
@@ -51,7 +50,7 @@ export function createDockShortcutKeyHandlers(
       scope: 'global',
       allowInEditable: true,
       handle: (ctx) => {
-        const pane = getDockShortcutPane(ctx.event, profile);
+        const pane = getDockShortcutPane(ctx.event);
         if (!pane) return false;
         if (ctx.event.repeat) return true;
         const at = now();
@@ -82,7 +81,6 @@ export function createWorkspaceKeyHandlers(deps: WorkspaceKeyDeps): KeyHandler[]
   return [
     ...createDockShortcutKeyHandlers(
       deps.activatePane,
-      'main',
       deps.collapsePane && deps.isPaneCollapsed
         ? { collapsePane: deps.collapsePane, isPaneCollapsed: deps.isPaneCollapsed, now: deps.now }
         : undefined,

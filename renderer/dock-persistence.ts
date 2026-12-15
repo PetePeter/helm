@@ -15,9 +15,8 @@ import {
 } from './dock-layout';
 import {
   PANE_ARTIFACTS,
-  listStaticProfilePanes,
+  listStaticPanes,
   type DockDockNode,
-  type DockProfileId,
   type DockNode,
   type DockSplitNode,
   type DockWorkspaceLayout,
@@ -211,7 +210,7 @@ function hasLegacyPreferences(legacy: LegacyDockPreferences): boolean {
  * user's whole arrangement. Only the persisted path does this: IPC payloads
  * stay strictly validated.
  */
-function adoptNewPanes(raw: unknown, profile: DockProfileId): unknown {
+function adoptNewPanes(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const layout = raw as { root?: unknown; closed?: unknown };
   if (!Array.isArray(layout.closed)) return raw;
@@ -221,33 +220,30 @@ function adoptNewPanes(raw: unknown, profile: DockProfileId): unknown {
   } catch {
     return raw;
   }
-  const added = listStaticProfilePanes(profile).filter(p => p.closable && !present.has(p.id)).map(p => p.id);
+  const added = listStaticPanes().filter(p => p.closable && !present.has(p.id)).map(p => p.id);
   return added.length ? { ...layout, closed: [...layout.closed, ...added] } : raw;
 }
 
 /** Parse a persisted layout, falling back safely and migrating legacy state only when absent. */
 export function loadDockLayout(
   raw: unknown,
-  options: { legacy?: LegacyDockPreferences; viewportWidth?: number; profile?: DockProfileId } = {},
+  options: { legacy?: LegacyDockPreferences; viewportWidth?: number } = {},
 ): DockLoadResult {
-  const profile = options.profile ?? 'main';
   if (raw !== undefined && raw !== null) {
     const workspace = persistedWorkspaceParts(raw);
     try {
       return {
-        layout: validateLayout(adoptNewPanes(workspace.layout, profile), profile),
+        layout: validateLayout(adoptNewPanes(workspace.layout)),
         sessionTabs: validateSessionTabs(workspace.sessionTabs),
         source: 'persisted',
         migrated: false,
       };
     } catch {
-      return { layout: createDefaultLayout(profile), sessionTabs: {}, source: 'fallback', migrated: false };
+      return { layout: createDefaultLayout(), sessionTabs: {}, source: 'fallback', migrated: false };
     }
   }
 
-  // The legacy keys describe the main window's old sidebar and artifact columns.
-  // No other profile ever had them, so migrating there would invent state.
-  const legacy = profile === 'main' ? options.legacy ?? {} : {};
+  const legacy = options.legacy ?? {};
   if (hasLegacyPreferences(legacy)) {
     return {
       layout: migrateLegacyDockPreferences(createDefaultLayout(), legacy, options.viewportWidth),
@@ -256,25 +252,21 @@ export function loadDockLayout(
       migrated: true,
     };
   }
-  return { layout: createDefaultLayout(profile), sessionTabs: {}, source: 'default', migrated: false };
+  return { layout: createDefaultLayout(), sessionTabs: {}, source: 'default', migrated: false };
 }
 
 /** Return a detached, schema-checked copy ready to cross the IPC boundary. */
-export function serializeDockLayout(
-  layout: DockWorkspaceLayout,
-  profile: DockProfileId = 'main',
-): DockWorkspaceLayout {
-  return validateLayout(layout, profile);
+export function serializeDockLayout(layout: DockWorkspaceLayout): DockWorkspaceLayout {
+  return validateLayout(layout);
 }
 
 /** Return the complete workspace document as a detached, schema-checked copy. */
 export function serializeDockWorkspace(
   layout: DockWorkspaceLayout,
   sessionTabs: unknown,
-  profile: DockProfileId = 'main',
 ): PersistedDockWorkspace {
   return {
-    layout: serializeDockLayout(layout, profile),
+    layout: serializeDockLayout(layout),
     sessionTabs: validateSessionTabs(sessionTabs),
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDockShortcutPane, paneShortcutHint } from '../renderer/dock-shortcuts.js';
 import {
-  listProfilePanes,
+  listDockPanes,
   DOCK_PANES,
   PANE_DRAFT,
   PANE_TODOS,
@@ -31,7 +31,7 @@ describe('workspace shortcuts', () => {
   });
 
   it('gives every pane its own letter', () => {
-    const letters = listProfilePanes('main').map(pane => pane.shortcut).filter(Boolean);
+    const letters = listDockPanes().map(pane => pane.shortcut).filter(Boolean);
     expect(new Set(letters).size).toBe(letters.length);
   });
 
