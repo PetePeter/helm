@@ -63,7 +63,13 @@ const ITEM_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-itemprope
 const CONTENT_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac']);
 /** Moving, renaming or copying onto a drive path creates the variable, alias or function there. */
 const FILE_MOVERS = new Set(['rename-item', 'rni', 'ren', 'move-item', 'mi', 'mv', 'copy-item', 'cpi', 'cp', 'copy']);
-const DRIVE_TARGET = /^(?:-\w+:)?["']?(?:env|alias|function|variable):/i;
+/** `Env:`, `Environment::` and `Microsoft.PowerShell.Core\Environment::` (also Alias, Function, Variable): the same place, spelled three ways. */
+const DRIVE_TARGET = /^(?:-\w+:)?["']?(?:[\w.]+\\)?(?:env(?:ironment)?|alias|function|variable):/i;
+/** The one provider a path command may name with `::`; every other provider (Registry::, Certificate::, WSMan::, ...) is refused without a list. */
+const FILESYSTEM_PATH = /^(?:-\w+:)?["']?(?:[\w.]+\\)?filesystem::/i;
+const usesOtherProvider = (args: readonly string[]): boolean => args.some(arg => arg.includes('::') && !FILESYSTEM_PATH.test(arg));
+/** Setters that take a variable NAME, not a path: a `::` in their text is a .NET static (`[Environment]::NewLine`), not a provider. */
+const VARIABLE_SETTERS = new Set(['set-variable', 'sv', 'new-variable', 'nv', 'setx']);
 const GIT_NAME_ARG = /^(?:-[a-z]+:?)?["']?git_[a-z0-9_*?]+["']?$/i;
 /** A PowerShell drive over the Environment provider (`New-PSDrive -PSProvider Environment`) would stand for Env: under another letter. */
 const DRIVE_MAKERS = new Set(['new-psdrive', 'ndr', 'mount']);
@@ -260,6 +266,10 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
     return refuse(`\`${name}\` defines an alias or function, which can rename git, push or worktree to anything Helm never sees, so it is refused for your role. Write the command out.`);
   }
   const onDrive = args.some(arg => DRIVE_TARGET.test(arg));
+  const pathCommand = (ITEM_WRITERS.has(name) && !VARIABLE_SETTERS.has(name)) || CONTENT_WRITERS.has(name) || FILE_MOVERS.has(name) || DIRECTORY_CHANGER_NAMES.has(name);
+  if (pathCommand && usesOtherProvider(args)) {
+    return refuse(`\`${name}\` with a provider-qualified path (Environment::, Alias::, Registry::, Certificate::...) is refused for your role: only plain paths and FileSystem:: paths are allowed, because the other providers are the environment, the aliases, the registry and the rest of the machine's state.`);
+  }
   const writesDrive = (ITEM_WRITERS.has(name) || CONTENT_WRITERS.has(name) || FILE_MOVERS.has(name)) && onDrive;
   const namesGit = ITEM_WRITERS.has(name) && args.some(arg => GIT_NAME_ARG.test(arg));
   if (writesDrive || namesGit) {

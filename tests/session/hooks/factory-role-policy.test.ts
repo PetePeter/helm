@@ -890,3 +890,44 @@ describe('round 3b follow-ups from the probe files', () => {
     deniedFor(['New-PSDrive -Name E -PSProvider Environment -Root x', 'ndr E Environment x', 'mount E Environment x']);
   });
 });
+
+describe('round 3c: provider-qualified paths are the same class as Env: (Environment::, Alias::, Function::, Registry::...)', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses an environment, alias, function or variable write through a provider-qualified path', () => {
+    denied([
+      "Set-Item Environment::GIT_CONFIG_COUNT 1; Set-Item Environment::GIT_CONFIG_KEY_0 core.fsmonitor; Set-Item Environment::GIT_CONFIG_VALUE_0 'echo X > ../f.txt; true'; git status",
+      'Set-Item Environment::GIT_CONFIG_COUNT 1', 'Set-Item Microsoft.PowerShell.Core\\Environment::GIT_CONFIG_COUNT 1', 'New-Item -Path Environment::GIT_DIR -Value x', 'ni Microsoft.PowerShell.Core\\Environment::GIT_DIR x',
+      'Set-Item Environment::FOO x', 'Set-Item Alias::g git', 'New-Item Microsoft.PowerShell.Core\\Alias::g -Value git', 'Set-Item Function::g x', 'Set-Item Variable::x 1', 'Set-Item Alias::g git; g push',
+      'Copy-Item Microsoft.PowerShell.Core\\Environment::Path Microsoft.PowerShell.Core\\Environment::GIT_DIR', 'Rename-Item Environment::X GIT_DIR', 'Move-Item Environment::X Environment::GIT_DIR',
+      'Set-Content Environment::GIT_DIR x', 'Set-ItemProperty -Path Environment::Path -Name x -Value 1',
+    ]);
+  });
+
+  it('refuses a directory change onto a provider-qualified path', () => {
+    denied([
+      'cd Environment::', 'Set-Location Environment::', 'Set-Location Microsoft.PowerShell.Core\\Environment::', 'Push-Location Microsoft.PowerShell.Core\\Environment::', 'pushd Environment::',
+      'sl Alias::', 'cd Function::', 'cd Variable::', 'Set-Location -Path Environment::', 'cd Microsoft.PowerShell.Core\\Alias::',
+    ]);
+  });
+
+  it('closes the class: any other provider-qualified path (Registry::, Certificate::, WSMan::) is refused for the drive writers and the directory changers', () => {
+    denied([
+      'cd Registry::HKEY_CURRENT_USER', 'Set-Location Microsoft.PowerShell.Core\\Registry::HKEY_LOCAL_MACHINE', 'Set-ItemProperty Registry::HKEY_CURRENT_USER\\Environment GIT_DIR x', 'New-Item Certificate::CurrentUser\\My\\x',
+      'Set-Item WSMan::localhost\\x 1', 'Copy-Item a.txt Registry::HKEY_CURRENT_USER\\x', 'Set-Location Microsoft.PowerShell.Security\\Certificate::CurrentUser',
+    ]);
+  });
+
+  it('still allows the file system, with or without its provider name, and ordinary drives', () => {
+    allowed([
+      'cd src', 'cd C:\\Users', 'Set-Location FileSystem::C:\\work', 'Set-Location Microsoft.PowerShell.Core\\FileSystem::C:\\work', 'Set-Item -Path FileSystem::C:\\x.txt 1',
+      'New-Item Microsoft.PowerShell.Core\\FileSystem::C:\\work\\a.txt', 'Copy-Item a.txt b.txt', 'New-Item git_utils.py', 'Get-ChildItem Environment::', 'Get-Item Env:Path', 'git status',
+    ]);
+  });
+});

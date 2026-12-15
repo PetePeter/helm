@@ -111,7 +111,11 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     and setting an environment variable by cmdlet with no `NAME=` to match (`Set-Item Env:GIT_DIR`,
     `New-Item Env:...`, `sv GIT_DIR`, `setx`, a bare `GIT_*` name given to a setter), moving or
     copying onto an Env:/Alias:/Function:/Variable: path, and a directory change (`cd`, `sl`,
-    `pushd`, `Push-Location`) onto one of those drives, where every later bare name is a write; the **known** launchers `Invoke-Command`,
+    `pushd`, `Push-Location`) onto one of those drives, where every later bare name is a write.
+    The same place is spelled three ways (`Env:`, `Environment::`, `Microsoft.PowerShell.Core\Environment::`),
+    so the class is closed rather than the spelling: a path command or directory changer with any
+    provider-qualified argument (`::`) other than `FileSystem::` is refused (`Registry::`,
+    `Certificate::`, `WSMan::`, ...), with no list of providers; the **known** launchers `Invoke-Command`,
     `Start-Process`, `start`, `Invoke-Item`/`ii`, `New-PSDrive` (an Environment drive), `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
     `forfiles`, `ssh`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
     `runas`, scheduled-task makers (a list, not "any launcher": a program that launches
