@@ -725,6 +725,7 @@ export async function callMcpTool(
               'A session opened without it sits idle with nothing to do.',
           );
         }
+        if (typeof args.roleId === 'string') await service.assertRoleHooks(asString(args.cliType, 'cliType is required'), args.roleId);
         const created = service.spawnCli(
           asString(args.cliType, 'cliType is required'),
           asString(args.dirPath, 'dirPath is required'),

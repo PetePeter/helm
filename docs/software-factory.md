@@ -166,6 +166,12 @@ uncommitted changes, the child still has live sessions branched from it, or the
 parent's checkout is on another branch or has tracked changes (Helm never switches the
 user's branch or merges over their work).
 
+- **The main checkout**: a manager lands on the target branch in the user's own checkout,
+  so Helm needs it **on `targetBranch`, with no uncommitted changes to tracked files**. Helm
+  never switches branches or stashes for the user. When it is not ready, `factory_merge`
+  changes nothing and its error tells the manager to `factory_ask` the user, naming exactly
+  what to do (switch back to the branch, or commit/stash); the manager retries afterwards.
+  Merges below the manager happen in a Helm-made worktree and have no such constraint.
 - **Conflict**: the merge is aborted, the conflicting files are returned, and the
   child, its worktree and its branch stay exactly as they were. The parent's checkout
   is left clean.
@@ -175,10 +181,13 @@ user's branch or merges over their work).
   hook policy denies raw `git push`, so Helm is the only pusher.
 - **Order**: the session is closed before its worktree is removed (a live process
   holds its working directory on Windows), with retries while the lock clears.
-- **Close gate**: `session_close` refuses a session whose own worktree still exists,
-  clean or dirty, and names `factory_merge`. It is scoped to factory sessions with a
-  branch of their own; adhoc sessions, a factory manager and reviewers close as before.
-  Helm's internal closes (merge, rollback) bypass it.
+- **Close gate**: a session whose own worktree still exists, clean or dirty, cannot be
+  closed, and the refusal names `factory_merge`. It lives in one place,
+  `SessionManager.setCloseGuard`, which every user-driven close ends in: the desktop UI
+  (`session:close`, `session:remove`, a terminal `pty:kill`), the phone and MCP
+  (`session_close`). Only a process that already exited (`force`) and Helm's own cleanup
+  (`skipCloseGuard`: merge, rollback, switch CLI) pass. It is scoped to factory sessions with
+  a branch of their own; adhoc sessions, a factory manager and reviewers close as before.
 
 ## The messaging boundary and ad hoc members
 
@@ -254,12 +263,31 @@ briefs are short and imperative and live in the shipped `roles.yaml`; the spawn 
 carries only the task. Because the role comes through hooks, a factory role is meant for
 a CLI whose hooks are installed.
 
+## Chain of command, hooks and sandboxes
+
+- The org is **FM -> SM -> worker/reviewer**. The factory manager may start only sequence
+  managers; only a sequence manager starts workers and reviewers (and not another SM).
+- **Hooks are required.** `factory_spawn` (and `session_create` with a role) refuses a factory
+  role on a CLI type whose hooks are not installed, because the path and git rules run as
+  hooks. If the check is not wired at all, it refuses too.
+- **Codex workers** run `--sandbox workspace-write`, but a worktree's `.git` is a file pointing
+  at `<main>/.git/worktrees/<name>`, outside the sandbox. Checked with the real CLI: a commit
+  from a worktree under `codex sandbox` fails with `index.lock: Permission denied`. So the
+  worker is started with `--add-dir` for that admin dir plus the shared `objects`, `refs` and
+  `logs` (`worktreeWritableGitDirs`), and deliberately **not** `hooks` or `config`. With those
+  flags a real `codex exec` commit from a worktree succeeded. Trade-off: a worker can move refs
+  in the shared repo, which the git deny rules do not prevent for codex. One caveat from the
+  same run: on this Windows machine `codex exec --sandbox workspace-write` did not stop a write
+  outside the workspace at all, so that the `--add-dir` set is *sufficient* under an enforcing
+  sandbox is verified for `codex sandbox` denial only, not the allow case.
+
 ## Known limits
 
 - A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are
   sandboxed by their spawn args, claude write:none by its disallowed tools.
-- The path limit of a worker rests on hooks, so it needs the CLI's hooks installed. Spawn does not check that.
-- Codex's `workspace-write` sandbox may still block a worker's commit if git metadata of a worktree lives outside its writable roots; not verified here.
+- The hook policy reads shell commands token by token (it sees through `$(...)`, backticks,
+  subshells and `git -c alias.…`, and denies `update-ref` and branch renames), but it is not a
+  shell parser: an encoded or script-generated command can still get around it.
 
 ## MCP surface so far
 

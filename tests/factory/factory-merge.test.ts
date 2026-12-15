@@ -5,11 +5,15 @@ import { join } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { branchExists } from '../../src/session/factory-git.js';
+import { SessionManager } from '../../src/session/manager.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
+
+// Real git repositories: slow under a loaded full-suite run.
+vi.setConfig({ testTimeout: 60_000 });
 
 describe('factory_merge: a worker into its sequence manager', () => {
   it('merges into the parent\'s branch, then removes worktree and branch, closes the worker and completes the plan', async () => {
@@ -122,6 +126,50 @@ describe('factory_merge: a sequence manager into the factory manager', () => {
     await expect(t.merge(t.fm.id, t.sm.sessionId)).rejects.toThrow(/is on "side"/);
     expect(existsSync(t.sm.worktree!.path)).toBe(true);
   });
+
+  it('tells the factory manager to ask the user, and exactly what to ask, when the main checkout is not ready', async () => {
+    const t = await landed(false);
+    sh(t.h.workDir, 'checkout', '-q', '-b', 'side');
+    const wrongBranch = await t.merge(t.fm.id, t.sm.sessionId).catch((e: Error) => e.message);
+    expect(wrongBranch).toContain('factory_ask');
+    expect(wrongBranch).toContain('git switch main');
+    expect(wrongBranch).toContain('call factory_merge again');
+    expect(wrongBranch).toContain('Nothing was merged');
+
+    sh(t.h.workDir, 'checkout', '-q', 'main');
+    writeFileSync(join(t.h.workDir, 'a.txt'), 'dirty\n');
+    const dirty = await t.merge(t.fm.id, t.sm.sessionId).catch((e: Error) => e.message);
+    expect(dirty).toContain('factory_ask');
+    expect(dirty).toMatch(/commit or stash/);
+
+    sh(t.h.workDir, 'checkout', '--', 'a.txt');
+    await expect(t.merge(t.fm.id, t.sm.sessionId)).resolves.toMatchObject({ ok: true });
+  });
+});
+
+describe('close gate: every close path asks the same guard', () => {
+  it('stops a plain removal of the session (the desktop UI\'s session:remove) and lets Helm\'s own cleanup through', async () => {
+    const { h, worker, sm } = await team();
+    const manager = new SessionManager();
+    manager.setCloseGuard(session => h.service.closeBlockFor(session));
+    for (const id of [worker.sessionId, sm.sessionId]) manager.addSession({ ...h.sessions.get(id)! } as never);
+
+    expect(() => manager.removeSession(worker.sessionId)).toThrow(/factory_merge/);
+    expect(manager.closeBlock(worker.sessionId)).toMatch(/still has its worktree/);
+    expect(manager.hasSession(worker.sessionId)).toBe(true);
+    // The process having exited, and Helm's own cleanup, are not user closes.
+    expect(() => manager.removeSession(worker.sessionId, { force: true })).not.toThrow();
+    expect(() => manager.removeSession(sm.sessionId, { skipCloseGuard: true })).not.toThrow();
+  });
+
+  it('is clear about uncommitted changes, and lifts once the worktree is gone', async () => {
+    const { h, sm, worker, merge } = await team();
+    writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
+    expect(h.service.closeBlockFor(h.sessions.get(worker.sessionId)! as never)).toMatch(/uncommitted changes/);
+    sh(worker.worktree!.path, 'add', '-A'); sh(worker.worktree!.path, 'commit', '-q', '-m', 'wip');
+    await merge(sm.sessionId, worker.sessionId);
+    expect(h.sessions.has(worker.sessionId)).toBe(false);
+  });
 });
 
 describe('close gate', () => {
@@ -139,9 +187,9 @@ describe('close gate', () => {
   });
 
   it('leaves adhoc sessions and branchless reviewers closable', async () => {
-    const { h, fm, plan } = await team();
+    const { h, sm, plan } = await team();
     const adhoc = h.service.spawnCli('claude-code', h.workDir, 'Plain', {});
-    const reviewer = await h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code' });
+    const reviewer = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code' });
     await expect(h.service.closeSession(adhoc.id, { force: true })).resolves.toMatchObject({ ok: true });
     await expect(h.service.closeSession(reviewer.sessionId, { force: true })).resolves.toMatchObject({ ok: true });
   });

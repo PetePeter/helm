@@ -575,6 +575,7 @@ export function registerIPCHandlers(
     (hooks, loginDir) => readHookIntegrationStatus(hooks, hookDeps, undefined, loginDir),
     loginDirOf,
   );
+  helmControlService.setHooksInstalled(hooksInstalled);
   for (const runtime of registry.all()) {
     trackHookedSessions(runtime.sessionManager, stateDetector, hooksInstalled);
     // Every context reading feeds its profile's token ledger; unchanged readings add nothing.
@@ -1156,6 +1157,10 @@ export function registerIPCHandlers(
       tempDir: getTempDir(dirname ?? process.cwd()),
       remoteServiceForRuntime,
       currentPeerLinkManager: () => fleetController?.currentLinkManager() ?? null,
+      hooksInstalledFor: runtime => createHooksInstalledFn(
+        cliTypeId => runtime.configLoader.getCliTypeEntry(cliTypeId),
+        hooks => readHookIntegrationStatus(hooks, hookDeps),
+      ),
     }),
   });
   profileMcpServiceFactory = profileDomain.serviceFactory;

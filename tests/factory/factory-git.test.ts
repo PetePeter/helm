@@ -1,11 +1,12 @@
 /** Real git, real temp repositories: nothing here is mocked. */
+// Real git repositories: slow under a loaded full-suite run.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, mergeBranch,
+  worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, mergeBranch,
   pushTargetBranch, removeWorktree, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -126,5 +127,21 @@ describe('pushTargetBranch', () => {
 
   it('reports a branch with no upstream as skipped rather than failing', async () => {
     expect(await pushTargetBranch(repo, 'main')).toMatchObject({ pushed: false, reason: expect.stringContaining('no upstream') });
+  });
+});
+
+describe('worktreeWritableGitDirs', () => {
+  it('names the admin dir and the shared objects, refs and logs of a linked worktree, but never hooks or config', async () => {
+    const path = worktreePathFor(repo, 'P-0001-thing');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
+    const dirs = worktreeWritableGitDirs(path).map(dir => dir.replace(/\\/g, '/').toLowerCase());
+    const common = join(repo, '.git').replace(/\\/g, '/').toLowerCase();
+    expect(dirs).toEqual([`${common}/worktrees/p-0001-thing`, `${common}/objects`, `${common}/refs`, `${common}/logs`]);
+    expect(dirs.some(dir => /hooks|config/.test(dir))).toBe(false);
+  });
+
+  it('is empty for the main checkout and for a plain directory', () => {
+    expect(worktreeWritableGitDirs(repo)).toEqual([]);
+    expect(worktreeWritableGitDirs(root)).toEqual([]);
   });
 });

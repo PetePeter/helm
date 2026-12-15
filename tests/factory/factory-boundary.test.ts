@@ -8,6 +8,9 @@ vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+// Real git repositories: slow under a loaded full-suite run.
+vi.setConfig({ testTimeout: 60_000 });
+
 function setup() {
   const h = makeFactoryHarness();
   const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main' });

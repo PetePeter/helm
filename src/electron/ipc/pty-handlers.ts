@@ -202,6 +202,12 @@ export function setupPtyHandlers(
   // pty:kill - Kill a session's PTY
   ipcMain.handle('pty:kill', (_event, sessionId: string) => {
     if (!belongsToActiveProfile(sessionId)) return;
+    // A factory session with a live worktree is not closed by killing its terminal either.
+    const blocked = (ownerFor(sessionId)?.sessionManager ?? sessionManager).closeBlock?.(sessionId);
+    if (blocked) {
+      logger.warn(`[PTY IPC] pty:kill refused for session=${sessionId}: ${blocked}`);
+      return { success: false, error: blocked };
+    }
     // Cancel any pending initial prompt
     const cancelPrompt = promptCancellers.get(sessionId);
     if (cancelPrompt) {

@@ -6,14 +6,21 @@
  * through here. Arguments are always an argv array (never a shell string), and
  * names reach git only after the caller validated them.
  */
-import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const GIT_TIMEOUT_MS = 60_000;
 
 export class GitError extends Error {
   constructor(message: string, readonly stderr: string) {
+    super(message);
+  }
+}
+
+/** The checkout a merge must land in is not in a state Helm may merge into (wrong branch, or tracked changes). */
+export class CheckoutNotReadyError extends Error {
+  constructor(message: string, readonly fix: string) {
     super(message);
   }
 }
@@ -51,6 +58,15 @@ export async function currentBranch(dir: string): Promise<string | null> {
 /** Tracked changes or untracked files: anything that would be lost by deleting the worktree. */
 export async function hasUncommittedChanges(dir: string): Promise<boolean> {
   return (await git(dir, ['status', '--porcelain'])).trim().length > 0;
+}
+
+/** Synchronous twin for the close guard, which runs inside a synchronous remove and only on the refusal path. */
+export function hasUncommittedChangesSync(dir: string): boolean {
+  try {
+    return execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, windowsHide: true }).trim().length > 0;
+  } catch {
+    return true; // cannot tell: assume the worst
+  }
 }
 
 /** Where a project's worktrees live: beside the repository, so the working tree itself is never touched. */
@@ -118,10 +134,16 @@ export async function mergeBranch(options: { repoDir: string; targetBranch: stri
   const { repoDir, targetBranch, branch, message } = options;
   const onBranch = await currentBranch(repoDir);
   if (onBranch !== targetBranch) {
-    throw new Error(`The main checkout is on "${onBranch ?? 'a detached HEAD'}", not the target branch "${targetBranch}". Switch it to "${targetBranch}" and retry.`);
+    throw new CheckoutNotReadyError(
+      `The checkout at ${repoDir} is on "${onBranch ?? 'a detached HEAD'}", not the target branch "${targetBranch}".`,
+      `switch ${repoDir} to "${targetBranch}" (git switch ${targetBranch})`,
+    );
   }
   if ((await git(repoDir, ['status', '--porcelain', '--untracked-files=no'])).trim()) {
-    throw new Error(`The main checkout has uncommitted changes to tracked files; commit or stash them before merging into "${targetBranch}".`);
+    throw new CheckoutNotReadyError(
+      `The checkout at ${repoDir} has uncommitted changes to tracked files.`,
+      `commit or stash the uncommitted changes in ${repoDir} (git stash), so "${targetBranch}" can be merged into`,
+    );
   }
   try {
     await git(repoDir, ['merge', '--no-ff', '-m', message, branch]);
@@ -155,4 +177,27 @@ export function samePath(left: string, right: string): boolean {
     try { return normalize(realpathSync.native(path)); } catch { return normalize(path); }
   };
   return canon(left) === canon(right);
+}
+
+/**
+ * The git directories a commit from a linked worktree must write, which sit OUTSIDE the worktree
+ * (its `.git` is a file pointing at `<main>/.git/worktrees/<name>`): that admin dir, plus the
+ * shared object store, refs and reflogs. Hooks and config are deliberately not among them, so a
+ * sandboxed worker can commit but not plant a hook that Helm's own git calls would later run.
+ * Empty for anything that is not a linked worktree.
+ */
+export function worktreeWritableGitDirs(worktreeDir: string): string[] {
+  try {
+    const dotGit = join(worktreeDir, '.git');
+    if (!statSync(dotGit).isFile()) return [];
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'))?.[1];
+    if (!pointer) return [];
+    const adminDir = resolve(worktreeDir, pointer);
+    const commonPointer = existsSync(join(adminDir, 'commondir')) ? readFileSync(join(adminDir, 'commondir'), 'utf8').trim() : '';
+    const commonDir = commonPointer ? resolve(adminDir, commonPointer) : dirname(dirname(adminDir));
+    if (!isAbsolute(commonDir)) return [];
+    return [adminDir, join(commonDir, 'objects'), join(commonDir, 'refs'), join(commonDir, 'logs')];
+  } catch {
+    return [];
+  }
 }

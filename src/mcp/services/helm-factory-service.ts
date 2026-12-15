@@ -73,6 +73,8 @@ export interface FactoryServiceDeps {
   resolveCliTypeId: (ref: string) => string | null;
   claimPlan: (sessionId: string, planId: string) => void;
   /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
+  /** Are the CLI type's hooks installed? Without them a role's path rules do not exist. */
+  hooksInstalled: (cliTypeId: string) => Promise<boolean>;
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
   now?: () => number;
 }
@@ -110,8 +112,10 @@ export class HelmFactoryService {
     const role = this.roles().resolve(params.roleId);
     if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
     if (role.id === FACTORY_MANAGER_ROLE_ID) throw new Error('A factory manager is the root of its factory: create it with session_create (roleId + factoryId), not factory_spawn');
+    this.requireChainOfCommand(caller, role);
     const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
     if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
+    await this.requireHooks(cliTypeId, role);
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
 
@@ -134,6 +138,24 @@ export class HelmFactoryService {
     }
     const home = await this.branchHome(caller, factory, project.canonicalPath);
     return this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+  }
+
+  /** The org is FM -> SM -> worker/reviewer: the factory manager starts only sequence managers, and only a sequence manager starts the rest. */
+  private requireChainOfCommand(caller: SessionInfo, role: RoleDefinition): void {
+    if (caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID && role.id !== SEQUENCE_MANAGER_ROLE_ID) {
+      throw new Error(`The factory manager starts only sequence managers (roleId sequence-manager); "${role.id}" is started by a sequence manager.`);
+    }
+    if (caller.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID && role.canSpawn) {
+      throw new Error(`A sequence manager starts only workers and reviewers, not "${role.id}".`);
+    }
+  }
+
+  /** Fail closed: a factory role confines a session through hooks, so a CLI type without them cannot run one. */
+  async requireHooks(cliTypeId: string, role: RoleDefinition): Promise<void> {
+    if (role.id === ADHOC_ROLE_ID) return;
+    if (!(await this.deps.hooksInstalled(cliTypeId).catch(() => false))) {
+      throw new Error(`The hooks of this CLI type are not installed, so the role "${role.id}" cannot be enforced (its path and git rules run as hooks). Install them in Settings > Hooks, or use another CLI type.`);
+    }
   }
 
   private async spawnBranch(input: {
@@ -251,6 +273,14 @@ export class HelmFactoryService {
     const home = await this.branchHome(caller, factory, projectDir);
     const outcome = await factoryGit.mergeBranch({
       repoDir: home.dir, targetBranch: home.branch, branch: childBranch, message: `Merge ${childBranch} into ${home.branch} (factory ${factory.name})`,
+    }).catch((error: unknown) => {
+      if (!(error instanceof factoryGit.CheckoutNotReadyError) || !home.isTarget) throw error;
+      // The target branch lives in the user's own checkout: Helm never switches or cleans it, so the user has to.
+      throw new Error(
+        `${error.message} Landing on the target branch happens in the user's own checkout, which Helm will not change. ` +
+        `Nothing was merged and everything stays as it was. Ask the user with factory_ask, for example: "Please ${error.fix}, then tell me and I will land ${childBranch}." ` +
+        `When they have, call factory_merge again.`,
+      );
     });
     if (!outcome.merged) {
       return {
@@ -298,20 +328,19 @@ export class HelmFactoryService {
   /**
    * The close gate: a session with a branch of its own cannot be closed while its worktree is
    * there, because closing would strand unmerged work. Its parent lands it with factory_merge.
-   * Adhoc sessions, a factory manager and a branchless reviewer have no such worktree.
+   * Returns why, or null. Adhoc sessions, a factory manager and a branchless reviewer have no
+   * such worktree. Every close path asks this through SessionManager.setCloseGuard.
    */
-  async assertClosable(session: SessionInfo): Promise<void> {
-    if (!session.factoryId || !session.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return;
-    const factory = this.factories().get(session.factoryId);
+  closeBlock(session: SessionInfo): string | null {
+    if (!session.factoryId || !session.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return null;
+    const factory = this.deps.factories()?.get(session.factoryId);
     const project = factory ? this.deps.projectStore?.getById(factory.projectId) : undefined;
     const own = project ? ownWorktree(session, project.canonicalPath) : null;
-    if (!own) return;
-    const dirty = await factoryGit.hasUncommittedChanges(own).catch(() => true);
+    if (!own) return null;
+    const dirty = factoryGit.hasUncommittedChangesSync(own);
     const parent = session.createdBySessionId ? this.deps.sessionManager.getSession(session.createdBySessionId)?.name : undefined;
-    throw new Error(
-      `Session "${session.name}" still has its worktree ${own}${dirty ? ' with uncommitted changes' : ''}. ` +
-      `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`,
-    );
+    return `Session "${session.name}" still has its worktree ${own}${dirty ? ' with uncommitted changes' : ''}. ` +
+      `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`;
   }
 
   private findSession(ref: string): SessionInfo | null {

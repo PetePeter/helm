@@ -33,6 +33,7 @@ export class SessionManager extends EventEmitter {
   private readonly projectStore?: ProjectStore;
   private readonly userProfileId: string;
   private readonly hasExplicitProfileIdentity: boolean;
+  private closeGuard: ((session: SessionInfo) => string | null) | null = null;
   private roleResolver: ((roleId: string) => RoleDefinition | null) | null = null;
   private readonly sessionsFile?: string;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,6 +66,21 @@ export class SessionManager extends EventEmitter {
    * (MCP, restart resume, recycle-bin restore) applies the role's limits
    * without each caller remembering to look it up.
    */
+  /**
+   * The one place every user-driven close ends up (desktop, phone, MCP, group): a guard may refuse
+   * to remove a session, by returning why. `force` (the process is gone) and `skipCloseGuard` (Helm's
+   * own cleanup, e.g. after a factory merge) go through; everything else is asked.
+   */
+  setCloseGuard(guard: (session: SessionInfo) => string | null): void {
+    this.closeGuard = guard;
+  }
+
+  /** Why a session may not be closed right now, or null. */
+  closeBlock(sessionId: string): string | null {
+    const session = this.sessions.get(sessionId);
+    return session ? this.closeGuard?.(session) ?? null : null;
+  }
+
   setRoleResolver(resolver: (roleId: string) => RoleDefinition | null): void {
     this.roleResolver = resolver;
   }
@@ -140,13 +156,17 @@ export class SessionManager extends EventEmitter {
    * Remove a session
    * @param sessionId - Session ID to remove
    */
-  removeSession(sessionId: string, options: { force?: boolean; reason?: 'restore-rollback' } = {}): void {
+  removeSession(sessionId: string, options: { force?: boolean; skipCloseGuard?: boolean; reason?: 'restore-rollback' } = {}): void {
     const session = this.sessions.get(sessionId);
     if (!session) {
       throw new Error(`Session with id "${sessionId}" does not exist`);
     }
     if (session.locked && !options.force) {
       throw new Error(`Session "${session.name}" is locked and cannot be closed`);
+    }
+    if (!options.force && !options.skipCloseGuard) {
+      const blocked = this.closeGuard?.(session);
+      if (blocked) throw new Error(blocked);
     }
 
     this.sessions.delete(sessionId);

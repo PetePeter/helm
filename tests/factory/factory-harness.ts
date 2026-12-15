@@ -43,6 +43,8 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   const savedFactories: Factory[][] = [];
   const roles = new RoleManager({ persist: list => savedRoles.push(list) });
   const sessions = new Map<string, Record<string, any>>();
+  /** CLI types whose hooks count as installed; every test CLI type but 'plain' has them by default. */
+  const hooksInstalled = new Set(['claude-code', 'codex']);
   const delivered: Array<{ sessionId: string; text: string }> = [];
   const projectStore = new ProjectStore(paths.projectsFile);
   const project = projectStore.resolveForPath(workDir);
@@ -92,6 +94,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     unusedPlanAttachmentManager(), undefined, undefined, projectStore,
   );
   service.setRoleManager(roles);
+  service.setHooksInstalled(async cliTypeId => hooksInstalled.has(cliTypeId));
   const factories = new FactoryManager({
     persist: list => savedFactories.push(list),
     projectExists: id => projectStore.getById(id) !== undefined,
@@ -100,7 +103,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   service.setFactoryManager(factories);
   return {
     service, roles, factories, project, planManager, projectStore, sessions, sessionManager, configLoader, workDir,
-    delivered, savedRoles, savedFactories, ptyManager,
+    delivered, savedRoles, savedFactories, ptyManager, hooksInstalled,
   };
 }
 

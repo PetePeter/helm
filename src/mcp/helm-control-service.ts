@@ -393,6 +393,7 @@ export class HelmControlService extends EventEmitter {
   private roleManager: RoleManager | null = null;
   private factoryManager: FactoryManager | null = null;
   private readonly factoryService: HelmFactoryService;
+  private hooksInstalled: ((cliTypeId: string) => Promise<boolean>) | null = null;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
   constructor(
@@ -503,9 +504,11 @@ export class HelmControlService extends EventEmitter {
       factories: () => this.factoryManager,
       resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
+      hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
     });
-    this.sessionService.setCloseGate(session => this.factoryService.assertClosable(session));
+    this.sessionService.setCloseGate(session => this.factoryService.closeBlock(session));
+    (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.closeBlock(session));
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
@@ -585,6 +588,19 @@ export class HelmControlService extends EventEmitter {
   setRoleManager(manager: RoleManager): void {
     this.roleManager = manager;
     this.sessionService.setRoleManager(manager);
+  }
+
+  /** Wire the check that a CLI type's hooks are installed; unset means no factory role can start. */
+  setHooksInstalled(check: (cliTypeId: string) => Promise<boolean>): void {
+    this.hooksInstalled = check;
+  }
+
+  /** For session_create with a factory role: the same hooks rule as factory_spawn. */
+  async assertRoleHooks(cliType: string, roleId: string | undefined): Promise<void> {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return;
+    const cliTypeId = this.configLoader.resolveCliType(cliType)?.id;
+    if (!cliTypeId) return; // the spawn reports the unknown CLI type itself
+    await this.factoryService.requireHooks(cliTypeId, this.requireRoles().resolve(roleId));
   }
 
   /** Wire the FactoryManager behind the factory_* MCP tools. */
@@ -1809,6 +1825,11 @@ export class HelmControlService extends EventEmitter {
 
   factorySpawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
     return this.factoryService.spawn(callerSessionId, params);
+  }
+
+  /** Why a session may not be closed right now (a factory session with a live worktree), or null. */
+  closeBlockFor(session: SessionInfo): string | null {
+    return this.factoryService.closeBlock(session);
   }
 
   factoryStatus(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {

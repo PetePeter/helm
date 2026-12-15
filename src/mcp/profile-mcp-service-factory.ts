@@ -40,6 +40,8 @@ export interface ProfileRuntimeMcpOptions {
   remoteServiceForRuntime: (runtime: ProfileRuntime) => RemoteService;
   currentPeerLinkManager: () => PeerLinkManager | null;
   restoreRecycleBinEntry: RecycleBinRestorer;
+  /** Per profile: are a CLI type's hooks installed (the factory-role gate). */
+  hooksInstalledFor: (runtime: ProfileRuntime) => (cliTypeId: string) => Promise<boolean>;
 }
 
 /** Build the shared fleet-owner service for the configured admin profile. */
@@ -87,6 +89,7 @@ export function createProfileRuntimeMcpServiceSet(
   service.setMqttTriggerManager(runtime.mqttTriggerManager);
   service.setRoleManager(runtime.roleManager);
   service.setFactoryManager(runtime.factoryManager);
+  service.setHooksInstalled(options.hooksInstalledFor(runtime));
   service.setRecycleBinService(runtime.recycleBinManager, runtime.userProfileId, options.restoreRecycleBinEntry);
   service.setMemoryManager(runtime.memoryManager, runtime.memoryAttachmentManager, runtime.artifactTempRegistry);
   service.setMessManager(runtime.messManager);

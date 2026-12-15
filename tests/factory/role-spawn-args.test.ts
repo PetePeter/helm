@@ -11,6 +11,14 @@ describe('roleSpawnArgs', () => {
     expect(roleSpawnArgs(role('worker'), 'codex')).toBe('--sandbox workspace-write');
   });
 
+  it('lets a sandboxed codex worker write the git dirs a worktree commit needs, and nothing else gets them', () => {
+    const dirs = ['/m/.git/worktrees/w', '/m/.git/objects', '/m/.git/refs', '/m/.git/logs'];
+    expect(roleSpawnArgs(role('worker'), 'codex', dirs))
+      .toBe('--sandbox workspace-write --add-dir "/m/.git/worktrees/w" --add-dir "/m/.git/objects" --add-dir "/m/.git/refs" --add-dir "/m/.git/logs"');
+    expect(roleSpawnArgs(role('reviewer'), 'codex', dirs)).toBe('--sandbox read-only');
+    expect(roleSpawnArgs(role('worker'), 'claude', dirs)).toBe('');
+  });
+
   it('takes the file-writing tools away from a write:none claude, and leaves a worker to the hook policy', () => {
     expect(roleSpawnArgs(role('factory-manager'), 'claude')).toBe('--disallowedTools Edit,MultiEdit,Write,NotebookEdit');
     expect(roleSpawnArgs(role('worker'), 'claude')).toBe('');

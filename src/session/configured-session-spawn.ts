@@ -18,6 +18,7 @@ import { getActiveSandbox } from '../utils/sandbox-state.js';
 import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 import { ADHOC_ROLE_ID } from './role-manager.js';
 import { roleSpawnArgs } from './role-spawn-args.js';
+import { worktreeWritableGitDirs } from './factory-git.js';
 import { inferCliProvider } from './hooks/hook-providers.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
@@ -116,7 +117,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   // caller, for a bin entry) carries it, and it must keep applying.
   const factoryRoleId = params.factoryRoleId
     ?? (isResume ? params.sessionManager.getSession(sessionId)?.factoryRoleId : undefined);
-  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg);
+  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd);
   if (cfg?.api && cfg?.comfyUi) throw new Error('A tool type cannot be both API and ComfyUI');
 
   // An API tool has no CLI: Helm hosts the agent loop and adopts it like a Remote row.
@@ -231,13 +232,14 @@ function resolveRoleArgs(
   params: ConfiguredSessionSpawnParams,
   roleId: string | undefined,
   cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
+  cwd: string | undefined,
 ): string {
   if (!roleId || roleId === ADHOC_ROLE_ID) return '';
   const role = params.sessionManager.getRoleResolver?.()?.(roleId) ?? null;
   if (!role) throw new Error(`Role "${roleId}" is not defined, so the session cannot start under it. Define it with role_set first.`);
   // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
   const provider = cfg && !cfg.api && !cfg.comfyUi ? inferCliProvider(cfg) : null;
-  return roleSpawnArgs(role, provider);
+  return roleSpawnArgs(role, provider, role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : []);
 }
 
 function rollbackSessionPreparation(preparation: SessionSpawnPreparation | undefined, sessionId: string): void {

@@ -147,10 +147,10 @@ export class HelmSessionService {
   }
 
   /** Late-bound: may refuse a close (a factory session whose worktree still exists). */
-  setCloseGate(gate: (session: SessionInfo) => Promise<void>): void {
+  setCloseGate(gate: (session: SessionInfo) => string | null): void {
     this.closeGate = gate;
   }
-  private closeGate: ((session: SessionInfo) => Promise<void>) | null = null;
+  private closeGate: ((session: SessionInfo) => string | null) | null = null;
 
   /** Late-bound: the profile's roles, resolved when a session is spawned with one. */
   setRoleManager(manager: RoleManager): void {
@@ -505,7 +505,8 @@ export class HelmSessionService {
    */
   async closeSession(sessionRef: string, options: { force?: boolean } = {}): Promise<{ ok: true; closing: boolean }> {
     const session = this.requireClosable(sessionRef);
-    await this.closeGate?.(session);
+    const blocked = this.closeGate?.(session);
+    if (blocked) throw new Error(blocked);
     const outcome = await this.retirer.close(session, options);
     return { ok: true, closing: outcome === 'retiring' };
   }
@@ -523,7 +524,8 @@ export class HelmSessionService {
       logger.warn(`[HelmControlService] Failed to kill PTY for session ${session.id}: ${killError}`);
     }
     if (this.sessionManager.hasSession(session.id)) {
-      this.sessionManager.removeSession(session.id);
+      // Helm's own close (merge, rollback, switch CLI, the retirer's last step): the user-facing guard already had its say.
+      this.sessionManager.removeSession(session.id, { skipCloseGuard: true });
     }
   }
 

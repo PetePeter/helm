@@ -12,6 +12,9 @@ vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+// Real git repositories: slow under a loaded full-suite run.
+vi.setConfig({ testTimeout: 60_000 });
+
 const callAs = (h: ReturnType<typeof makeFactoryHarness>) => {
   const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
   return (tool: string, args: Record<string, unknown>, sessionId?: string) => callMcpTool(deps, tool, args, sessionId ? { sessionId } : {});
