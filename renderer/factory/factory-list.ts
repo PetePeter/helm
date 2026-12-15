@@ -10,7 +10,8 @@
 import type { FactoryNode } from '../../src/types/factory.js';
 import type { Session } from '../state.js';
 import { allMembers, flattenFactoryTree, indexSessions, selectPendingBanner, type PendingBanner } from './factory-tree.js';
-import type { FactoryRoleInfo } from './factory-roles.js';
+import { memberPrimaryView, type FactoryRoleInfo } from './factory-roles.js';
+import type { FactorySessionView } from './factory-navigator.js';
 
 /** Nav/collapse key of a factory group; prefixed so it can never collide with a directory path. */
 export function factoryGroupKey(factoryId: string): string {
@@ -98,7 +99,7 @@ export function buildFactoryGroups(
   });
 }
 
-export type SessionPrimaryView = 'chat' | 'terminal';
+export type SessionPrimaryView = FactorySessionView;
 
 /**
  * Where a session list row leads. Factory managers talk to the user in Chat
@@ -109,8 +110,8 @@ export function sessionPrimaryView(
   groups: ReadonlyArray<{ factory?: FactoryGroupInfo }>,
   sessionId: string,
 ): SessionPrimaryView {
-  const opensChat = groups.some(group => group.factory?.rows.get(sessionId)?.role.opensChat);
-  return opensChat ? 'chat' : 'terminal';
+  const role = groups.map(group => group.factory?.rows.get(sessionId)?.role).find(found => !!found);
+  return role ? memberPrimaryView(role) : 'terminal';
 }
 
 export type SessionListFilter = 'all' | 'factory' | 'normal';

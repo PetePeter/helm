@@ -39,7 +39,7 @@
 | [session-list-rows.md](session-list-rows.md) | Session List row anatomy — two lines, two-chip budget, one status icon, hover actions, slim groups, hidden footer link; responsive aligned preview column and nesting (`depth`) contract |
 | [session-list-previews.md](session-list-previews.md) | Session List rows — passive PTY tail (Off / 1–8 lines setting), message-flight envelopes (hold/ack) |
 | [chat-tab.md](chat-tab.md) | Desktop Chat pane — top-level session threads, origin tags, context header, and broker fan-out |
-| [factory-pane.md](factory-pane.md) | Factory dock pane — one factory's FM → SM → worker tree, pending-question banner, quota meters, settings, shared session menu, `openFactoryPane`; the Session List factory tree, All/Factory/Normal filter and collapsed chat reminder |
+| [factory-pane.md](factory-pane.md) | Factory dock pane — the factory floor [board](factory-pane.md#board) (a band per SM, live work by stage, Queued/Done counters), pending-question banner, quota meters, settings, shared session menu, `openFactoryPane`; the Session List factory tree, All/Factory/Normal filter and collapsed chat reminder |
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |
 | [session-close-memories.md](session-close-memories.md) | Save memories on close — retiring state, X row, self-close / re-close / 5-min fallback, per-CLI toggle |
 | [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 7-day rolling bin, restore-with-resume |

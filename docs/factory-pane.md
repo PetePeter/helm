@@ -8,7 +8,8 @@ read and reached.
 
 The pane is a **view of backend state, not a second owner of it**. It reads one
 status object, joins it to the session store the rest of the app already uses,
-and renders a tree. Nothing about a member is stored or decided here.
+joins the plans of the factory's sequences, and renders the **board** (see
+[Board](#board)). Nothing about a member is stored or decided here.
 
 ```mermaid
 flowchart LR
@@ -16,7 +17,10 @@ flowchart LR
     SRC --> ST[useFactories store<br/>selected factory, collapse state]
     ST --> TREE[factory-tree<br/>flatten + join + banner + quota]
     SS[Session store<br/>activity, mission, ETA, quota] --> TREE
-    TREE --> PANE[FactoryPane.vue]
+    PL[Plans store<br/>per-directory mirror] --> BOARD[factory-board<br/>bands + stages]
+    TREE --> BOARD
+    BOARD --> PANE[FactoryPane.vue]
+    TREE --> PANE
     PANE -->|⌨ / 💬 / row click| NAV[factory-navigator]
     PANE -->|⋮ / right-click| MENU[shared session menu]
     NAV --> SHELL[MainWindowApp<br/>activate session + dock pane]
@@ -77,14 +81,65 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings |
+| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings ; a read-only "⏸ Paused by you" pill while `paused` (no button yet) |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
-| Tree | factory → FM → SMs → workers/reviewers, ad-hoc members beside; 12px indent per level |
-| Collapse | FM and SM rows with children only; keyed by session id so it survives status pushes; a collapsed row shows how many members it hides |
+| Body | The FM row, then the [board](#board) |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
 | Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
-| Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its twisty and ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a long tree is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
+| Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a full floor is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
+
+## Board
+
+The pane body is the factory floor: one **band per sequence manager**, one
+**column per live stage**, one **card per piece of live work**. It is built from
+existing data only — the FactoryNode plus the plans store — by the pure
+`buildFactoryBoard`.
+
+**Bands.** A band is an SM, in tree order, keyed by its session id. Its sequence
+fills it once one of its subtree's plans names one; an SM with no plan yet still
+gets its band (head plus empty cells). A sequence with no SM gets no band:
+nobody is running it.
+
+**Which plans.** Every plan of a sequence that some member's plan belongs to
+(`selectFactoryPlans`); sequence-less plans, suggestions and unrelated project
+plans never appear. The renderer's plans store mirrors the directories of the
+plans members hold (`trackPlans`), with one `plan:changed` subscription for the
+whole mirror; the board only selects from it.
+
+**Stage** is derived from the Helm plan status plus who holds the plan:
+
+| Plan status | Holder | Where it shows |
+|-------------|--------|----------------|
+| `done` | a worker still holds it | Ready to merge column |
+| `done` | nobody | the head's **Done n** counter |
+| `review`, or any | a reviewer | Review column |
+| `coding`, or any | a worker | In progress column |
+| `planning` / `ready` / `blocked` | nobody | the head's **Queued n** counter |
+| — | a worker with no plan | In progress, titled by the session (live work is never hidden) |
+
+Ready and Done have no merge record yet, so they are derived only where the data
+proves it: a finished worker holds its slot until merged. `TODO(S5)` in
+`boardStage` marks the seam where the merge log replaces this.
+
+```mermaid
+flowchart LR
+    Q[Queued n<br/>head counter] --> IP[In progress] --> R[Review] --> RM[Ready to merge] --> D[Done n<br/>head counter]
+```
+
+| Area | Rule |
+|------|------|
+| Head cell | Sequence title (the SM's name until a sequence is known), done/total with a progress bar, the SM row, and the **Queued n** / **Done n** counters. **Sticky** while the board scrolls sideways |
+| Counters | Open Helm's existing plan mode (`showPlanScreen`) on the band's plans directory. Plan mode has no sequence filter, so it opens unfiltered; disabled until the band's directory is known |
+| Ask | Every SM with an open ask in `factory.asks` (one per manager, read through `askingSessionIds`) gets an amber border and tint on its **head cell only**, plus the ASK badge; the band itself is not highlighted |
+| Card | Plan id, title, Blocked / Done badge, and the holder as an ordinary member row (ring, ETA, mission, ⌨ 💬 ⋮). A reviewer is shown over the worker in Review |
+| Preview | Hidden by default. The holder's terminal tail (the shared `SessionPreview`) appears on hover, and while focus is inside the card so the gamepad gets it too (`cardPreviewVisible`). It is an overlay below the card, so the lane never reflows |
+| Cells | `FactoryStageCell` is the one place a lane × stage cell renders; every card shows, uncapped, and bands grow to fit |
+| Scrolling | One scroll panel for the whole board, both ways; no per-band or per-cell scrolling. Columns never squash below a readable minimum (`boardGridColumns`: 220px head, 200px per stage) |
+| Attached | Ad hoc roots, listed under the bands |
+| Empty | "Nothing on the floor yet" when there are no bands and nothing attached |
+| All merged | A banner once there is work and all of it is done |
+| Opening a member | `memberPrimaryView` (factory-roles) is the one rule — FM/SM → Chat, others → terminal — shared by the tree row, the board card and the Session List's `sessionPrimaryView` |
 
 ## Opening a factory from elsewhere
 
@@ -103,6 +158,8 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `src/types/factory.ts` | The status contract shared with the backend |
 | `renderer/factory/factory-source.ts` | The one backend adapter over the factory preload domain |
 | `renderer/factory/factory-tree.ts` | Pure view-model: flatten + collapse, session join, banner, quota groups |
+| `renderer/factory/factory-board.ts` | Pure board model: plan selection, stage rule, bands, preview rule, column minimums |
+| `renderer/stores/plans.ts` | `trackPlans` / `byDir`: the per-directory plan mirror the board reads |
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
 | `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
 | `renderer/factory/factory-navigator.ts` | Shell navigation seam and `openFactoryPane` |
@@ -110,7 +167,7 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `renderer/stores/factories.ts` | `useFactories`: mirror of backend status, selected factory, collapse state |
 | `renderer/composables/useFactoryPane.ts` | Registers and docks the tab |
 | `renderer/components/dock/FactoryPane.vue` | The pane |
-| `renderer/components/factory/` | `FactoryMemberRow.vue`, `FactorySettingsForm.vue` |
+| `renderer/components/factory/` | `FactoryMemberRow.vue`, `FactorySettingsForm.vue`, `FactoryBoard.vue`, `FactoryLane.vue`, `FactoryStageCell.vue` (the one place a cell's overflow is decided; uncapped for now), `FactoryCard.vue` |
 
 ## Session List tree
 

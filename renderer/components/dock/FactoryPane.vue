@@ -1,23 +1,29 @@
 <script setup lang="ts">
 /**
- * Factory pane: one factory at a time, as a calm tree of its sessions.
+ * Factory pane: one factory at a time, as a board of its sequences' plans
+ * (see docs/factory-pane.md, Board).
  *
- * Presentation only. What a row shows and what collapses live in
- * factory-tree.ts; the data arrives through the factories store; opening a
+ * Presentation only. The board model lives in factory-board.ts, member rows in
+ * factory-tree.ts; the data arrives through the factories store and the plans
+ * store's per-directory mirror; opening a
  * session goes through the shell's navigator. The members are ordinary Helm
  * sessions, so their rows reuse the session menu rather than a factory one.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
+import Badge from '../common/Badge.vue';
 import EmptyState from '../common/EmptyState.vue';
+import FactoryBoard from '../factory/FactoryBoard.vue';
 import FactoryMemberRow from '../factory/FactoryMemberRow.vue';
 import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
+import { buildFactoryBoard, heldPlanIds, memberRow, selectFactoryPlans, type BoardLane } from '../../factory/factory-board.js';
+import { usePlansStore } from '../../stores/plans.js';
 import {
+  allMembers,
   factoryQuotaGroups,
-  flattenFactoryTree,
   indexSessions,
   joinMemberSession,
   selectPendingBanner,
@@ -27,6 +33,7 @@ import { getCliDisplayName } from '../../utils.js';
 
 const appStore = useAppStore();
 const store = useFactories();
+const plansStore = usePlansStore();
 
 const factory = computed(() => store.selected);
 const settingsOpen = ref(false);
@@ -41,11 +48,23 @@ onMounted(() => {
 });
 onBeforeUnmount(() => { if (clock) clearInterval(clock); });
 
+// The plans store mirrors the directories of the plans members hold (one
+// plan:changed subscription for the whole renderer mirror); the board only selects.
+const heldIds = computed(() => heldPlanIds(factory.value?.members ?? []));
+watch(() => heldIds.value.join('|'), () => { void plansStore.trackPlans(heldIds.value); }, { immediate: true });
+const mirrored = computed(() => [...plansStore.byDir.values()]);
+
 const sessionIndex = computed(() => indexSessions(appStore.state.sessions));
-const rows = computed(() => flattenFactoryTree(factory.value?.members ?? [], store.collapsed));
-const views = computed(() => new Map(rows.value.map(row => [
-  row.member.sessionId,
-  joinMemberSession(row.member, sessionIndex.value, appStore.state.sessionActivityLevels, now.value),
+const board = computed(() => {
+  if (!factory.value) return null;
+  const plans = selectFactoryPlans(factory.value.members, mirrored.value.flatMap(dir => dir.items));
+  return buildFactoryBoard(factory.value, plans, mirrored.value.flatMap(dir => dir.sequences));
+});
+/** The factory manager heads the floor; its row opens Chat like everywhere else. */
+const managers = computed(() => (factory.value?.members ?? []).filter(m => m.roleId === 'factory-manager').map(memberRow));
+const views = computed(() => new Map(allMembers(factory.value?.members ?? []).map(member => [
+  member.sessionId,
+  joinMemberSession(member, sessionIndex.value, appStore.state.sessionActivityLevels, now.value),
 ])));
 const banner = computed(() => selectPendingBanner(factory.value, sessionIndex.value));
 /** Only a banner whose asker is running can take focus or be opened. */
@@ -54,6 +73,13 @@ const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? 
 
 function open(sessionId: string, view: FactorySessionView): void {
   void getFactoryNavigator()?.openSession(sessionId, view);
+}
+
+/** Queued / Done counters open Helm's existing plan mode on the lane's plans directory. */
+async function openPlans(lane: BoardLane): Promise<void> {
+  if (!lane.dirPath) return;
+  const { showPlanScreen } = await import('../../plans/plan-screen.js');
+  await showPlanScreen(lane.dirPath);
 }
 
 function meterTitle(group: { cliType: string }, meter: { label: string; usedPercent: number; resetsAtEpochMs: number }): string {
@@ -86,6 +112,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-kv">Target <b>{{ factory.targetBranch || '—' }}</b></span>
         <span class="factory-kv">Workers <b>{{ factory.workerCount }}/{{ factory.maxWorkers }}</b></span>
         <span class="factory-kv">Push <b>{{ factory.pushToRemote ? 'on' : 'off' }}</b></span>
+        <Badge v-if="factory.paused" tone="warn" title="New work is held until you resume the factory">⏸ Paused by you</Badge>
         <span v-if="factory.intakeCount > 0" class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
         <span v-if="factory.readyCount > 0" class="factory-chip factory-chip--ready" title="Plans that can be started now">{{ factory.readyCount }} ready to start</span>
 
@@ -131,19 +158,27 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-ask__open">{{ bannerOpenable ? 'open chat ›' : 'asker not running' }}</span>
       </button>
 
-      <div class="factory-tree" role="tree" aria-label="Factory members">
-        <FactoryMemberRow
-          v-for="(row, index) in rows"
-          :key="row.member.sessionId"
-          :row="row"
-          :view="views.get(row.member.sessionId)!"
-          :active="row.member.sessionId === appStore.state.activeSessionId"
-          :autofocus="!bannerOpenable && index === 0"
-          @open="open"
-          @toggle="store.toggleCollapsed"
-        />
-        <EmptyState v-if="!rows.length" compact title="No members yet" hint="Sessions join the factory as work is allocated." icon="🏭" />
+      <div v-if="managers.length" class="factory-managers">
+        <template v-for="(row, index) in managers" :key="row.member.sessionId">
+          <FactoryMemberRow
+            v-if="views.get(row.member.sessionId)"
+            :row="row"
+            :view="views.get(row.member.sessionId)!"
+            :active="row.member.sessionId === appStore.state.activeSessionId"
+            :autofocus="!bannerOpenable && index === 0"
+            @open="open"
+          />
+        </template>
       </div>
+
+      <FactoryBoard
+        v-if="board"
+        :board="board"
+        :views="views"
+        :active-session-id="appStore.state.activeSessionId"
+        @open="open"
+        @open-plans="openPlans"
+      />
     </template>
   </section>
 </template>
@@ -257,13 +292,10 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 }
 .factory-ask__open { flex: none; color: var(--text-secondary); font-size: var(--font-size-sm); }
 
-.factory-tree {
+.factory-managers {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md) 0;
 }
 </style>

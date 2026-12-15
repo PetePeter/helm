@@ -138,9 +138,14 @@ export interface PendingBanner {
   count: number;
 }
 
+/** Every session with an open ask (one per manager): each one's band is highlighted. */
+export function askingSessionIds(factory: FactoryNode | undefined): Set<string> {
+  return new Set((factory?.asks ?? []).map(ask => ask.sessionId).filter(Boolean));
+}
+
 /**
  * The banner for a factory's oldest open ask, or null when nobody is waiting.
- * The only place the renderer reads `asks`, so the board and the list stay in step.
+ * With askingSessionIds, the only places the renderer reads `asks`, so the board and the list stay in step.
  *
  * The asker is named from the live session when it exists, else from the tree,
  * else by its role: the question must still be answerable if the asker was

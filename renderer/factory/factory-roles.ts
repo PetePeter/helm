@@ -6,6 +6,8 @@
  * disappearing.
  */
 
+import type { FactorySessionView } from './factory-navigator.js';
+
 export type FactoryRoleId = 'factory-manager' | 'sequence-manager' | 'worker' | 'reviewer' | 'adhoc';
 
 export type FactoryRoleTone = 'fm' | 'sm' | 'worker' | 'reviewer' | 'adhoc';
@@ -34,4 +36,13 @@ const ROLES: Readonly<Record<FactoryRoleId, FactoryRoleInfo>> = {
 
 export function factoryRole(roleId: string): FactoryRoleInfo {
   return Object.prototype.hasOwnProperty.call(ROLES, roleId) ? ROLES[roleId as FactoryRoleId] : ROLES.adhoc;
+}
+
+/**
+ * Where opening a member leads: managers talk to the user in Chat only, everyone
+ * else opens where its work happens. The ONE rule behind the tree row, the board
+ * card and the Session List (sessionPrimaryView).
+ */
+export function memberPrimaryView(role: FactoryRoleInfo): FactorySessionView {
+  return role.opensChat ? 'chat' : 'terminal';
 }
