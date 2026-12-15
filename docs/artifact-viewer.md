@@ -109,10 +109,13 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
   (`artifacts.incomplete-<date>`), not built on. A crash anywhere in a migration or its
   fallback cannot promote a partial store. If that folder holds work from a run whose
   rewrite could never be verified, it is not stranded: at startup any `incomplete` folder
-  is reconciled into the store — artifacts the store lacks are written in, the store wins
-  on a conflict, a folder already on disk is never overwritten — and the folder is
-  renamed `.reconciled-<date>` (never deleted). The log says how many were recovered and
-  how many changed-but-kept-the-store's-version artifacts still sit in the folder.
+  is reconciled into the store: artifacts the store lacks are written in; an artifact the
+  store has gets the stranded copy's extra versions appended (and its draft, if the store
+  has none) when the stranded history starts with the store's (same numbers and times) —
+  pure addition; a diverging history keeps the store's version; a folder already on disk
+  is never overwritten. The folder is renamed `.reconciled-<date>` (never deleted). The log
+  says how many were recovered, extended or kept diverged; a folder that held nothing to
+  recover (an ordinary crash mid-migration) is set aside with no warning.
 - **Lazy bodies.** Startup reads only `meta.json` files; a version's `content` is read
   from disk the first time something touches it (an accessor, so the `Artifact` shape
   callers see is unchanged, and it serialises like plain data over IPC/MCP). A read
@@ -153,8 +156,11 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
 - **A body that cannot be read is never exported as empty.** The accessor returns '' for
   it (a property read cannot throw) but does not remember that, and export,
   open-externally, the phone download and the MCP file download refuse it with an error
-  (`assertBodyReadable`) instead of writing a blank file; so does an MCP `artifact_get`
-  that would return the whole artifact with a blank body in it. The startup attachment
+  (`assertBodyReadable`) instead of writing a blank file; an MCP `artifact_get` without a
+  version refuses a blank NEWEST body (what callers act on) but is not locked out for
+  good by one gone-for-good old version — that one is refused only when asked for by
+  number. The message says "try again" only when a retry could help; a missing file says
+  it is missing. The startup attachment
   prune never fails the launch: a locked index skips it until the next start.
 - **A saved draft goes last.** On a save the draft file is removed only after the meta
   that lists the new version has landed: a crash in between leaves a stale draft

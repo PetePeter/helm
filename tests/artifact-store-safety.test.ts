@@ -892,7 +892,7 @@ describe('work stranded in an unfinished folder is recovered at the next start',
     }
   }
 
-  it('brings back what the run created, keeps the store\'s version of what it changed, and settles', async () => {
+  it('brings back what the run created, extended and drafted, and settles', async () => {
     legacy();
     const run1 = openArtifactStorage({
       dir: artifactsDir, legacyFile, now: () => NOW, coalesceMs: 10,
@@ -901,33 +901,56 @@ describe('work stranded in an unfinished folder is recovered at the next start',
     expect(run1.migration.status).toBe('unverified');
     const manager1 = new ArtifactManager((a, c) => run1.store!.record(a, c), () => ++clock, undefined, run1.store!);
     manager1.importAll(run1.artifacts);
-    const edited = manager1.getForSession('session-0')[0];
+    const [edited, drafted] = manager1.getForSession('session-0');
     const versionsBefore = edited.versions.length;
     manager1.update(edited.id, 'edited in run 1');
+    manager1.setDraft(drafted.id, 'typed in run 1, never saved');
     const created = manager1.create('session-0', 'RUN1 NEW ARTIFACT', 'markdown', 'made in run 1');
     await manager1.flushPersist();
     expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(false); // the rewrite never read back: no marker
 
-    const warn = vi.spyOn(logger, 'warn');
     const run2 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
 
     expect(run2.migration.status).toBe('migrated');
-    expect(run2.artifacts['session-0'].find(a => a.id === created.id)!.versions[0].content).toBe('made in run 1');
-    // The store wins on a conflict: the legacy history, not the edit made in the failed run…
-    expect(run2.artifacts['session-0'].find(a => a.id === edited.id)!.versions).toHaveLength(versionsBefore);
-    // …which is counted in the log and still sits in the preserved folder.
-    expect(warn.mock.calls.map(c => String(c[0])).some(m => /recovered 1 artifact\(s\).*1 changed there/.test(m))).toBe(true);
-    warn.mockRestore();
+    const session = run2.artifacts['session-0'];
+    // A new artifact comes back whole…
+    expect(session.find(a => a.id === created.id)!.versions[0].content).toBe('made in run 1');
+    // …a version added to an existing one is appended to its legacy history…
+    const back = session.find(a => a.id === edited.id)!;
+    expect(back.versions).toHaveLength(versionsBefore + 1);
+    expect(back.versions[versionsBefore].content).toBe('edited in run 1');
+    // …and so is the draft the user had typed.
+    expect(session.find(a => a.id === drafted.id)!.draft?.content).toBe('typed in run 1, never saved');
+    // All of it is on disk, not just in memory.
+    const reread = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+    expect(reread.migration.status).toBe('none');
+    expect(reread.artifacts['session-0'].find(a => a.id === edited.id)!.versions).toHaveLength(versionsBefore + 1);
+    expect(reread.artifacts['session-0'].find(a => a.id === drafted.id)!.draft?.content).toBe('typed in run 1, never saved');
+    // The unfinished folder is preserved, marked done, and not read again.
     const kept = readdirSync(root).filter(name => /^artifacts\.incomplete-.*\.reconciled-/.test(name));
     expect(kept).toHaveLength(1);
-    expect(readFileSync(join(root, kept[0], storageName('session-0'), storageName(edited.id), `v${versionsBefore + 1}.md`), 'utf8')).toBe('edited in run 1');
     expect(readdirSync(root).filter(name => /^artifacts\.incomplete-/.test(name) && !name.includes('.reconciled-'))).toEqual([]);
+  });
 
-    // Next start: nothing left to recover, nothing set aside again, the recovered artifact is in the store for good.
-    const run3 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
-    expect(run3.migration.status).toBe('none');
-    expect(run3.artifacts['session-0'].some(a => a.id === created.id)).toBe(true);
-    expect(readdirSync(root).filter(name => name.startsWith('artifacts.incomplete-'))).toEqual(kept);
+  it('keeps the store\'s version of an artifact whose history diverges, and says so', () => {
+    const all = legacy();
+    expect(openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW }).migration.status).toBe('migrated');
+    const victim = all['session-0'][0];
+    // A stranded copy whose FIRST version differs from the store's: not an extension of it.
+    const unfinished = join(root, 'artifacts.incomplete-2026-12-15');
+    const diverged: Artifact = {
+      ...victim,
+      versions: [{ ...victim.versions[0], createdAt: victim.versions[0].createdAt + 1, content: 'a different history' }, ...victim.versions.slice(1), { version: victim.versions.length + 1, content: 'extra', createdAt: 9 }],
+    };
+    new ArtifactStore(unfinished).importAllSync({ 'session-0': [diverged] }, { flush: false });
+    const warn = vi.spyOn(logger, 'warn');
+
+    const run = openArtifactStorage({ dir: artifactsDir, legacyFile: join(root, 'none.yaml'), now: () => NOW });
+
+    const messages = warn.mock.calls.map(c => String(c[0]));
+    warn.mockRestore();
+    expect(run.artifacts['session-0'].find(a => a.id === victim.id)!.versions).toHaveLength(victim.versions.length);
+    expect(messages.some(m => /1 diverged there and kept the store's version/.test(m))).toBe(true);
   });
 
   it('never overwrites a folder that is already on disk, even one the store could not load', () => {
@@ -947,6 +970,24 @@ describe('work stranded in an unfinished folder is recovered at the next start',
 
     expect(run.artifacts['session-0'].map(a => a.id)).not.toContain(victim.id);
     expect(readFileSync(join(folder, 'meta.json'), 'utf8')).toBe(damaged); // untouched
+    expect(readdirSync(root).some(name => /^artifacts\.incomplete-2026-12-15\.reconciled-/.test(name))).toBe(true);
+  });
+});
+
+describe('an unfinished folder that held nothing to recover', () => {
+  it('is set aside quietly: no "work from an unverified run" warning after an ordinary crash mid-migration', () => {
+    const { all } = buildLargeStore({ sessions: 2, artifacts: 4, manifestoVersions: 3, manifestoVersionBytes: 300, smallVersionBytes: [100, 200] });
+    writeFileSync(legacyFile, YAML.stringify({ artifacts: all }), 'utf8');
+    expect(openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW }).migration.status).toBe('migrated');
+    // A crash mid-migration earlier left a copy of exactly what the store now holds.
+    new ArtifactStore(join(root, 'artifacts.incomplete-2026-12-15')).importAllSync(all, { flush: false });
+    const warn = vi.spyOn(logger, 'warn');
+
+    openArtifactStorage({ dir: artifactsDir, legacyFile: join(root, 'none.yaml'), now: () => NOW });
+
+    const messages = warn.mock.calls.map(c => String(c[0]));
+    warn.mockRestore();
+    expect(messages.filter(m => /held work from a run/.test(m))).toEqual([]);
     expect(readdirSync(root).some(name => /^artifacts\.incomplete-2026-12-15\.reconciled-/.test(name))).toBe(true);
   });
 });
@@ -991,5 +1032,21 @@ describe('MCP artifact_get without a version', () => {
     expect(() => service.getArtifact('sess-1', art.id)).toThrow(/Report.*version 2 cannot be read/);
     renameSync(`${v2}.away`, v2);
     expect(service.getArtifact('sess-1', art.id).versions.map((v: { content: string }) => v.content)).toEqual(['body one', 'body two']);
+  });
+
+  it('is not locked out for good by one permanently missing OLD body: the latest still reads', async () => {
+    const { manager } = openFaulty();
+    const art = manager.create('sess-1', 'Report', 'markdown', 'body one');
+    manager.update(art.id, 'body two');
+    await manager.flushPersist();
+    const back = reload();
+    const service = Object.create(HelmControlService.prototype) as any;
+    service.artifactManager = back;
+    rmSync(join(dirOf('sess-1', art.id), 'v1.md')); // gone for good
+
+    expect(service.getArtifact('sess-1', art.id).versions[1].content).toBe('body two');
+    // Asked for by name it is refused — and, because the file is gone for good, without suggesting a retry.
+    expect(() => service.getArtifact('sess-1', art.id, 1)).toThrow(/version 1 cannot be read: its file is missing/);
+    expect(() => service.getArtifact('sess-1', art.id, 1)).not.toThrow(/try again/);
   });
 });

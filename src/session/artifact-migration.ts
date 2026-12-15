@@ -360,8 +360,9 @@ function reconcileUnfinished(
   for (const name of names) {
     const dir = join(parent, name);
     const found = new ArtifactStore(dir).loadAll();
-    const recovered: Record<string, Artifact[]> = {};
+    const toWrite: Record<string, Artifact[]> = {};
     let count = 0;
+    let extended = 0;
     let differing = 0;
     let unreadable = 0;
     for (const [sessionId, list] of Object.entries(found)) {
@@ -369,30 +370,74 @@ function reconcileUnfinished(
       for (const artifact of list) {
         const current = inStore.get(artifact.id);
         if (current) {
-          if (artifact.versions.length > current.versions.length || artifact.updatedAt > current.updatedAt) differing++;
+          const outcome = extendFromStranded(current, artifact);
+          if (outcome === 'extended') {
+            (toWrite[sessionId] ??= []).push(current);
+            extended++;
+          } else if (outcome === 'diverged') {
+            differing++;
+          }
         } else if (existsSync(store.artifactDir(sessionId, artifact.id))) {
           differing++; // there on disk though not loaded: never overwritten
         } else if (artifact.versions.some(isBodyUnreadable)) {
           unreadable++;
         } else {
-          (recovered[sessionId] ??= []).push(artifact);
+          (toWrite[sessionId] ??= []).push(artifact);
           count++;
         }
       }
     }
-    if (count > 0 && !store.writeSync(recovered)) {
-      logger.error(`[ArtifactMigration] Could not write ${count} artifact(s) recovered from ${name}; it was left to retry at the next start`);
+    if ((count > 0 || extended > 0) && !store.writeSync(toWrite)) {
+      logger.error(`[ArtifactMigration] Could not write the work recovered from ${name}; it was left to retry at the next start`);
       continue;
     }
-    for (const [sessionId, list] of Object.entries(recovered)) (artifacts[sessionId] ??= []).push(...list);
+    for (const [sessionId, list] of Object.entries(toWrite)) {
+      const have = new Set((artifacts[sessionId] ?? []).map(a => a.id));
+      for (const artifact of list) if (!have.has(artifact.id)) (artifacts[sessionId] ??= []).push(artifact);
+    }
     const done = setAside(dir, 'reconciled', (now ?? Date.now)());
-    logger.warn(
-      `[ArtifactMigration] ${name} held work from a run whose rewrite could not be verified: recovered ${count} artifact(s)` +
-        (differing > 0 ? `; ${differing} changed there but present in the store kept the store's version` : '') +
-        (unreadable > 0 ? `; ${unreadable} could not be read` : '') +
-        `. The folder is preserved${done ? ` as ${basename(done)}` : ''}.`,
-    );
+    const kept = done ? ` as ${basename(done)}` : '';
+    if (count + extended + differing + unreadable === 0) {
+      // An ordinary crash mid-migration: the folder held nothing the store lacks.
+      logger.info(`[ArtifactMigration] ${name} was an unfinished migration with nothing to recover; preserved${kept}`);
+    } else {
+      logger.warn(
+        `[ArtifactMigration] ${name} held work from a run whose rewrite could not be verified: recovered ${count} artifact(s)` +
+          (extended > 0 ? `, extended ${extended} with versions or a draft` : '') +
+          (differing > 0 ? `; ${differing} diverged there and kept the store's version` : '') +
+          (unreadable > 0 ? `; ${unreadable} could not be read` : '') +
+          `. The folder is preserved${kept}.`,
+      );
+    }
   }
+}
+
+/**
+ * The stranded copy of an artifact the store already has. If its history starts
+ * with the store's (same version numbers and times) its extra versions are
+ * appended to the store's copy, and its draft is restored if the store has none:
+ * that is pure addition, nothing the store holds is replaced. A copy whose history
+ * differs is left alone ('diverged', the store wins); one with nothing extra is
+ * 'same'.
+ */
+function extendFromStranded(current: Artifact, stranded: Artifact): 'extended' | 'diverged' | 'same' {
+  const have = current.versions.length;
+  const startsWithStore = stranded.versions.length >= have
+    && current.versions.every((v, i) => stranded.versions[i].version === v.version && stranded.versions[i].createdAt === v.createdAt);
+  if (!startsWithStore) return 'diverged';
+  let changed = false;
+  const extra = stranded.versions.slice(have);
+  if (extra.length > 0) {
+    if (extra.some(isBodyUnreadable)) return 'diverged';
+    current.versions.push(...extra.map(v => ({ version: v.version, createdAt: v.createdAt, content: v.content })));
+    current.updatedAt = Math.max(current.updatedAt, stranded.updatedAt);
+    changed = true;
+  }
+  if (!current.draft && stranded.draft) {
+    current.draft = { content: stranded.draft.content, updatedAt: stranded.draft.updatedAt };
+    changed = true;
+  }
+  return changed ? 'extended' : 'same';
 }
 
 function isNewerThanMarker(store: ArtifactStore, legacyFile: string): boolean {
