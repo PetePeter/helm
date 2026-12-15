@@ -32,14 +32,20 @@ import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
 
 /**
- * The phone cannot draw an unknown window, so a row whose window has reset
- * carries no quota; an old but still-open reading is kept and flagged.
+ * Judged against the clock when the row is built, so a reading held across a
+ * reset is corrected on its next send. A window that has reset goes out as
+ * null (its old percent is no longer true) while the other keeps its value; an
+ * old but still-open reading is kept and flagged `stale`. With both windows
+ * reset there is nothing true to send.
  */
 function summarizeQuotaUsage(quota: SessionQuotaUsageSnapshot | null | undefined): SessionSummary['quotaUsage'] {
   if (!quota) return null;
   const reading = describeQuotaUsage(quota, Date.now());
-  if (!reading.valid) return null;
-  return reading.fresh ? quota : { ...quota, stale: true };
+  const fiveHour = reading.fiveHour.usedPercent === null ? null : quota.fiveHour;
+  const weekly = reading.weekly.usedPercent === null ? null : quota.weekly;
+  if (!fiveHour && !weekly) return null;
+  if (fiveHour && weekly && reading.fresh) return quota;
+  return { ...quota, fiveHour, weekly, ...(reading.fresh ? {} : { stale: true as const }) };
 }
 
 /**

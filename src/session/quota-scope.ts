@@ -7,21 +7,20 @@ const DEFAULT_HOME_DIR: Record<QuotaProvider, string> = { claude: '.claude', cod
 
 /**
  * One account has one config home however it is spelled: unset, blank, the
- * default path written out, or with a trailing separator all name the same
- * subscription. The default collapses to '' so the key of an unconfigured
- * home never changed; a relative path stays as written (the CLI resolves it
- * against its own cwd, which is not knowable here).
+ * default path written out, with a trailing separator, or (on Windows, where
+ * paths ignore case) in another case all name the same subscription. The
+ * default collapses to '' so the key of an unconfigured home never changed; a
+ * relative path stays as written (the CLI resolves it against its own cwd,
+ * which is not knowable here).
  */
 function canonicalConfigHome(raw: string | undefined, provider: QuotaProvider, homeDir: string): string {
   const value = raw?.trim();
   if (!value) return '';
   if (!isAbsolute(value)) return value;
-  const resolved = resolve(value);
-  const defaultHome = join(homeDir, DEFAULT_HOME_DIR[provider]);
-  const same = process.platform === 'win32'
-    ? resolved.toLowerCase() === defaultHome.toLowerCase()
-    : resolved === defaultHome;
-  return same ? '' : resolved;
+  const caseless = process.platform === 'win32';
+  const resolved = caseless ? resolve(value).toLowerCase() : resolve(value);
+  const defaultHome = caseless ? join(homeDir, DEFAULT_HOME_DIR[provider]).toLowerCase() : join(homeDir, DEFAULT_HOME_DIR[provider]);
+  return resolved === defaultHome ? '' : resolved;
 }
 
 /**

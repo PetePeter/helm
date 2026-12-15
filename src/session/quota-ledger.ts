@@ -6,6 +6,7 @@ import {
   type QuotaProvider,
   type QuotaUsageReading,
   type SessionQuotaUsageSnapshot,
+  type SessionQuotaWindowSnapshot,
 } from './quota-usage.js';
 import type { QuotaSnapshotStore, StoredQuotaReading } from './quota-snapshot-persistence.js';
 
@@ -31,6 +32,12 @@ export interface QuotaLedgerOptions {
   store?: QuotaSnapshotStore;
   /** Every configured CLI type, for the account list. */
   cliTypes: () => readonly string[];
+  /**
+   * Changes whenever the CLI type config does. Which account a type bills to
+   * costs an env merge and a hash to work out, so it is remembered per type
+   * until this value moves.
+   */
+  revision: () => number;
   /** Which account a CLI type bills to; null = no subscription quota (API key, plain shell, ...). */
   accountOf: (cliType: string) => QuotaAccountRef | null;
   now?: () => number;
@@ -41,6 +48,33 @@ export interface QuotaLedgerOptions {
 const SAVE_REFRESH_MS = 5 * 60_000;
 /** Below this the percent has not visibly moved; a statusline repeats it every turn. */
 const SAVE_PERCENT_STEP = 1;
+
+/**
+ * Whether a usable reading may replace the held one. A reading that is not
+ * newer, or says the same thing, changes nothing (Codex re-reads one log line
+ * on every refresh). A newer stamp is not enough on its own: Claude stamps a
+ * statusline with its arrival time, so a cached older payload can arrive "new";
+ * inside one window the used percent never falls, so a drop within the same
+ * reset time is that stale payload and is refused.
+ */
+function supersedes(held: StoredQuotaReading, next: SessionQuotaUsageSnapshot, now: number): boolean {
+  // A held stamp from the future can only come from a clock that stepped back; it must not block every real reading.
+  if (held.measuredAtEpochMs > now) return true;
+  if (next.measuredAtEpochMs < held.measuredAtEpochMs) return false;
+  if (next.measuredAtEpochMs === held.measuredAtEpochMs && sameWindows(held, next)) return false;
+  return !movesBackwards(held.fiveHour, next.fiveHour) && !movesBackwards(held.weekly, next.weekly);
+}
+
+function sameWindows(a: SessionQuotaUsageSnapshot, b: SessionQuotaUsageSnapshot): boolean {
+  return a.fiveHour.usedPercent === b.fiveHour.usedPercent
+    && a.fiveHour.resetsAtEpochMs === b.fiveHour.resetsAtEpochMs
+    && a.weekly.usedPercent === b.weekly.usedPercent
+    && a.weekly.resetsAtEpochMs === b.weekly.resetsAtEpochMs;
+}
+
+function movesBackwards(held: SessionQuotaWindowSnapshot, next: SessionQuotaWindowSnapshot): boolean {
+  return next.resetsAtEpochMs === held.resetsAtEpochMs && next.usedPercent < held.usedPercent;
+}
 
 /**
  * The one answer to "how much of this subscription is used": the latest
@@ -58,6 +92,9 @@ export class QuotaLedger {
   private readonly store?: QuotaSnapshotStore;
   private readonly cliTypes: QuotaLedgerOptions['cliTypes'];
   private readonly accountOf: QuotaLedgerOptions['accountOf'];
+  private readonly revision: QuotaLedgerOptions['revision'];
+  private readonly accountCache = new Map<string, QuotaAccountRef | null>();
+  private cachedRevision?: number;
   private readonly now: () => number;
   private readonly maxAgeMs: number;
 
@@ -65,6 +102,7 @@ export class QuotaLedger {
     this.store = options.store;
     this.cliTypes = options.cliTypes;
     this.accountOf = options.accountOf;
+    this.revision = options.revision;
     this.now = options.now ?? Date.now;
     this.maxAgeMs = Math.max(0, options.maxAgeMs ?? SESSION_QUOTA_USAGE_MAX_AGE_MS);
     this.entries = this.store?.load() ?? new Map();
@@ -85,13 +123,15 @@ export class QuotaLedger {
   }
 
   /**
-   * Take a reading if it is usable and not older than the one held. Returns
-   * whether it was taken. Age alone never disqualifies a reading.
+   * Take a reading if it is usable and supersedes the one held. Returns whether
+   * it was taken, so callers fan out and extend history only for real news.
+   * Age alone never disqualifies a reading.
    */
   record(scope: string, snapshot: SessionQuotaUsageSnapshot): boolean {
-    if (!isUsableQuotaUsage(snapshot, this.now())) return false;
+    const now = this.now();
+    if (!isUsableQuotaUsage(snapshot, now)) return false;
     const held = this.entries.get(scope);
-    if (held && snapshot.measuredAtEpochMs < held.measuredAtEpochMs) return false;
+    if (held && !supersedes(held, snapshot, now)) return false;
 
     const provider = held?.provider ?? this.providerOf(scope);
     const next: StoredQuotaReading = {
@@ -128,10 +168,36 @@ export class QuotaLedger {
     return [...byScope.values()];
   }
 
-  /** A broken CLI type config must not take the whole quota display down with it. */
+  /**
+   * Write anything not yet on disk (shutdown). A repeat reading is skipped by
+   * the change rule, so without this the file would lag by up to a refresh
+   * interval at quit.
+   */
+  flush(): void {
+    for (const [scope, entry] of this.entries) {
+      if (this.saved.get(scope) !== entry) {
+        this.save();
+        return;
+      }
+    }
+  }
+
+  /**
+   * A broken CLI type config must not take the whole quota display down with
+   * it, and a failed lookup is never remembered.
+   */
   private account(cliType: string): QuotaAccountRef | null {
+    const revision = this.revision();
+    if (revision !== this.cachedRevision) {
+      this.accountCache.clear();
+      this.cachedRevision = revision;
+    }
+    const known = this.accountCache.get(cliType);
+    if (known !== undefined) return known;
     try {
-      return this.accountOf(cliType);
+      const ref = this.accountOf(cliType);
+      this.accountCache.set(cliType, ref);
+      return ref;
     } catch {
       return null;
     }
@@ -155,9 +221,9 @@ export class QuotaLedger {
       || next.measuredAtEpochMs - saved.measuredAtEpochMs >= SAVE_REFRESH_MS;
   }
 
+  /** Only a write that landed counts as saved, so a failed one is retried by the next reading. */
   private save(): void {
-    if (!this.store) return;
-    this.store.save(this.entries);
+    if (!this.store?.save(this.entries)) return;
     this.saved.clear();
     for (const [scope, entry] of this.entries) this.saved.set(scope, entry);
   }

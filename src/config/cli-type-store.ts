@@ -49,6 +49,7 @@ export class AmbiguousCliTypeError extends Error {
 
 export class CliTypeStore {
   private data: { [key: string]: CliTypeConfig } = {};
+  private revisionCount = 0;
 
   constructor(private readonly configDir: string) {}
 
@@ -56,7 +57,16 @@ export class CliTypeStore {
     return path.join(this.configDir, 'cli-types.yaml');
   }
 
+  /**
+   * Bumps on every load and save, so a cache of anything derived from a CLI
+   * type entry (e.g. which quota account it bills to) can tell it went stale.
+   */
+  get revision(): number {
+    return this.revisionCount;
+  }
+
   load(): void {
+    this.revisionCount++;
     this.data = loadYaml<{ [key: string]: CliTypeConfig }>(this.filePath, {});
     // Normalize each entry (migrate legacy command/args/initialPrompt formats).
     // Save back to disk if anything changed so the file reflects current schema.
@@ -188,6 +198,7 @@ export class CliTypeStore {
   }
 
   save(): void {
+    this.revisionCount++;
     saveYaml(this.filePath, this.data);
   }
 }

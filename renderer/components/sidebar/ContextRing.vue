@@ -8,13 +8,22 @@
 import { computed, ref } from 'vue';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionQuotaUsageSnapshot } from '../../../src/types/session.js';
 import { contextRing, resolveContextLimits } from '../../../src/session/context-limits.js';
-import { describeQuotaUsage, quotaUsageLevel } from '../../../src/session/quota-usage.js';
+import { describeQuotaUsage, quotaUsageLevel, type QuotaUsageReading } from '../../../src/session/quota-usage.js';
 import { getActivityColor } from '../../state-colors.js';
 import { resolveCliTypeRecord } from '../../utils.js';
 import { formatQuotaAsOf, formatQuotaBurn, formatQuotaResetIn, sessionContextUsageTitle } from '../../session-context-usage.js';
 import { useNow } from '../../composables/useNow.js';
 import { quotaBurn } from '../../../src/session/quota-burn.js';
 import { contextPercent, usageChart, type UsageChartPoint } from '../../../src/session/usage-chart.js';
+
+function sameQuotaReading(a: QuotaUsageReading, b: QuotaUsageReading): boolean {
+  return a.fresh === b.fresh
+    && a.measuredAt === b.measuredAt
+    && a.fiveHour.usedPercent === b.fiveHour.usedPercent
+    && a.fiveHour.resetsAtEpochMs === b.fiveHour.resetsAtEpochMs
+    && a.weekly.usedPercent === b.weekly.usedPercent
+    && a.weekly.resetsAtEpochMs === b.weekly.resetsAtEpochMs;
+}
 
 const props = withDefaults(defineProps<{
   activityLevel: string;
@@ -38,7 +47,13 @@ const quotaGap = computed(() => Math.max(2, Math.round(props.size * 0.12)));
 // are read off the clock here, so a quiet account is marked stale, never hidden.
 const now = useNow();
 const quota = computed(() => props.quotaUsage ?? null);
-const reading = computed(() => (quota.value ? describeQuotaUsage(quota.value, now.value) : null));
+// Rebuilt from the clock every tick, but handed on unchanged unless something a
+// row shows has moved: a fresh object each tick would re-render every session's ring.
+const reading = computed<QuotaUsageReading | null>((previous) => {
+  if (!quota.value) return null;
+  const next = describeQuotaUsage(quota.value, now.value);
+  return previous && sameQuotaReading(previous, next) ? previous : next;
+});
 const quotaStale = computed(() => reading.value !== null && !reading.value.fresh);
 const quotaAsOf = computed(() => (quotaStale.value && reading.value ? formatQuotaAsOf(reading.value.measuredAt, now.value) : undefined));
 const quotaArcs = computed(() => {

@@ -5,6 +5,9 @@ import type { QuotaHistoryPoint } from './quota-burn.js';
 import { appendQuotaHistory, QUOTA_HISTORY_SPAN_MS } from './quota-burn.js';
 import type { QuotaHistoryStore } from './quota-history-persistence.js';
 
+/** setTimeout's ceiling; a longer wait just re-arms. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 interface SessionQuotaUsageStore {
   on(event: string | symbol, listener: (...args: any[]) => void): unknown;
   off(event: string | symbol, listener: (...args: any[]) => void): unknown;
@@ -36,6 +39,7 @@ export class SessionQuotaUsageTracker {
   /** Survives a stale gap so the graph does not restart on every quiet spell. */
   private readonly histories: Map<string, QuotaHistoryPoint[]>;
   private readonly historyStore?: QuotaHistoryStore;
+  private resetTimer?: ReturnType<typeof setTimeout>;
   private started = false;
 
   private readonly onSessionAdded = (event: { id?: string }): void => {
@@ -64,6 +68,7 @@ export class SessionQuotaUsageTracker {
     // Sessions restored from disk were added before this tracker existed and
     // their rows carry no quota; the ledger still holds the last known reading.
     for (const session of this.sessionManager.getAllSessions()) this.applyHeld(session);
+    this.scheduleResetTouch();
   }
 
   /**
@@ -79,10 +84,12 @@ export class SessionQuotaUsageTracker {
 
     if (snapshot && this.ledger.record(scope, snapshot)) {
       const previous = this.histories.get(scope);
-      const history = appendQuotaHistory(previous ?? [], snapshot, this.now());
+      // Stamped with when it was measured: a re-read of an old reading must not look like new data.
+      const history = appendQuotaHistory(previous ?? [], snapshot, snapshot.measuredAtEpochMs);
       this.histories.set(scope, history);
       if (history.at(-1) !== previous?.at(-1)) this.historyStore?.save(this.histories);
       this.applyToScope(scope);
+      this.scheduleResetTouch();
       return true;
     }
     // A session that has no reading of its own still shows the account's.
@@ -102,7 +109,39 @@ export class SessionQuotaUsageTracker {
     if (!this.started) return;
     this.started = false;
     this.sessionManager.off('session:added', this.onSessionAdded);
+    if (this.resetTimer) clearTimeout(this.resetTimer);
+    this.resetTimer = undefined;
     this.histories.clear();
+  }
+
+  /**
+   * A window that resets changes what a row means without any new reading, and
+   * the phone's change feed only re-sends rows that were touched. So when the
+   * next held window is due to reset, touch the rows of each account with a
+   * reset window: the raw reading is unchanged (unknown is derived), the row is
+   * simply re-sent and rebuilt against the clock.
+   */
+  private scheduleResetTouch(): void {
+    if (this.resetTimer) clearTimeout(this.resetTimer);
+    this.resetTimer = undefined;
+    if (!this.started) return;
+    const now = this.now();
+    let next = Infinity;
+    for (const { reading } of this.ledger.accounts()) {
+      for (const resetsAt of reading ? [reading.fiveHour.resetsAtEpochMs, reading.weekly.resetsAtEpochMs] : []) {
+        if (resetsAt >= now) next = Math.min(next, resetsAt);
+      }
+    }
+    if (next === Infinity) return;
+    // +1 ms so the timer cannot land on the reset itself, where the window is still open.
+    const delay = Math.min(next - now + 1, MAX_TIMER_DELAY_MS);
+    this.resetTimer = setTimeout(() => {
+      for (const account of this.ledger.accounts()) {
+        if (account.reading && !account.reading.valid) this.applyToScope(account.scope);
+      }
+      this.scheduleResetTouch();
+    }, delay);
+    this.resetTimer.unref?.();
   }
 
   /** The ledger's reading for a scope with this tracker's history attached. */

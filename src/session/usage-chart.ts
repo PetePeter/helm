@@ -46,12 +46,19 @@ export function usageChart(
   const context = limits
     ? (samples ?? []).filter((s) => inSpan(s.at)).map((s) => ({ x: x(s.at), pct: contextPercent(s.tokens, limits)! }))
     : [];
-  const quotaPoints = quota
-    ? [...(quota.history ?? []), { at: quota.measuredAtEpochMs, fiveHour: quota.fiveHour.usedPercent, weekly: quota.weekly.usedPercent }]
-      .filter((p) => inSpan(p.at))
-    : [];
-  const fiveHour = quotaPoints.map((p) => ({ x: x(p.at), pct: p.fiveHour }));
-  const weekly = quotaPoints.map((p) => ({ x: x(p.at), pct: p.weekly }));
+  // The reading's own point is dropped for a window that has since reset: its
+  // percent is unknown now, and drawing it would contradict the "unknown" shown
+  // beside the chart. Earlier history stays; it was true when it was measured.
+  const history = (quota?.history ?? []).filter((p) => inSpan(p.at));
+  const reading = quota && inSpan(quota.measuredAtEpochMs) ? quota : undefined;
+  const fiveHour = [
+    ...history.map((p) => ({ x: x(p.at), pct: p.fiveHour })),
+    ...(reading && now <= reading.fiveHour.resetsAtEpochMs ? [{ x: x(reading.measuredAtEpochMs), pct: reading.fiveHour.usedPercent }] : []),
+  ];
+  const weekly = [
+    ...history.map((p) => ({ x: x(p.at), pct: p.weekly })),
+    ...(reading && now <= reading.weekly.resetsAtEpochMs ? [{ x: x(reading.measuredAtEpochMs), pct: reading.weekly.usedPercent }] : []),
+  ];
   if (!context.length && !fiveHour.length) return null;
 
   const peak = Math.max(100, ...context.map((p) => p.pct));

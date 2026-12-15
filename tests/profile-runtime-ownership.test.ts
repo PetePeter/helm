@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as YAML from 'yaml';
@@ -313,6 +313,91 @@ describe('profile-owned process services', () => {
     } finally {
       composition.dispose();
     }
+  });
+
+  describe('subscription quota through the composition', () => {
+    const CLI_TYPES = {
+      claude: { name: 'Claude', displayName: 'Claude', provider: 'claude' },
+      claude2: { name: 'Claude B', displayName: 'Claude B', provider: 'claude' },
+      codex: { name: 'Codex', displayName: 'Codex', provider: 'codex' },
+      test: { name: 'Test', displayName: 'Test' },
+    };
+    const window = (usedPercent: number, inMs: number) => ({ usedPercent, resetsAtEpochMs: Date.now() + inMs });
+    const reading = (fiveHour: number) => ({
+      fiveHour: window(fiveHour, 3 * 60 * 60_000),
+      weekly: window(60, 2 * 24 * 60 * 60_000),
+      measuredAtEpochMs: Date.now() - 1_000,
+    });
+
+    function noSubscriptionOverrides(): void {
+      // The account key reads the real process env; a developer's own API key must not change what this proves.
+      for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',
+        'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) vi.stubEnv(name, '');
+    }
+
+    it('shares one Claude account reading across its CLI types and survives another session reporting nothing', () => {
+      noSubscriptionOverrides();
+      const { composition, ptyManager } = makeComposition({ p1CliTypes: CLI_TYPES });
+      registerProfileServices(composition, ptyManager);
+      addSession(composition, '1', 'a', { cliType: 'claude', cliThreadId: 'ta' });
+      addSession(composition, '1', 'b', { cliType: 'Claude B', cliThreadId: 'tb' });
+      const runtime = composition.getRequiredRuntime('1');
+
+      try {
+        composition.includeStatuslineUsage('a', 'ta', { contextTokens: 1000 }, reading(41));
+        expect(runtime.sessionManager.getSession('a')?.quotaUsage?.fiveHour.usedPercent).toBe(41);
+        expect(runtime.sessionManager.getSession('b')?.quotaUsage?.fiveHour.usedPercent).toBe(41);
+
+        // A session whose statusline carries no rate_limits yet used to clear the account for everyone.
+        composition.includeStatuslineUsage('b', 'tb', { contextTokens: 500 }, null);
+        expect(runtime.sessionManager.getSession('a')?.quotaUsage?.fiveHour.usedPercent).toBe(41);
+        expect(runtime.sessionManager.getSession('b')?.quotaUsage?.fiveHour.usedPercent).toBe(41);
+
+        const accounts = composition.quotaLedgers.get('1')!.accounts();
+        expect(accounts.map(a => [a.provider, a.cliTypes.length])).toEqual([['claude', 2], ['codex', 1]]);
+        expect(accounts[0].reading).toMatchObject({ valid: true, fresh: true, fiveHour: { usedPercent: 41 } });
+        expect(composition.quotaLedgers.get('2')?.accounts().every(a => a.reading === null)).toBe(true);
+      } finally {
+        composition.dispose();
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('reads a Codex transcript on a context refresh and writes the account reading out at shutdown', () => {
+      noSubscriptionOverrides();
+      const { composition, ptyManager, p1ConfigDir, appData } = makeComposition({ p1CliTypes: CLI_TYPES });
+      registerProfileServices(composition, ptyManager);
+      const now = Date.now();
+      const line = (at: number) => JSON.stringify({
+        timestamp: new Date(at).toISOString(),
+        type: 'event_msg',
+        payload: { type: 'token_count', rate_limits: {
+          primary: { used_percent: 13, window_minutes: 300, resets_at: Math.floor(now / 1000) + 5 * 3600 },
+          secondary: { used_percent: 65, window_minutes: 10080, resets_at: Math.floor(now / 1000) + 7 * 86400 },
+        } },
+      });
+      const transcript = join(appData, 'rollout.jsonl');
+      writeFileSync(transcript, line(now - 120_000));
+      addSession(composition, '1', 'cx', { cliType: 'codex', cliTranscriptPath: transcript });
+      const savedAt = () => JSON.parse(readFileSync(join(p1ConfigDir, 'quota-snapshots.json'), 'utf8'));
+      const measuredAt = () => Object.values<{ measuredAtEpochMs: number }>(savedAt())[0].measuredAtEpochMs;
+
+      try {
+        composition.refreshContextUsage('cx');
+        expect(composition.getRequiredRuntime('1').sessionManager.getSession('cx')?.quotaUsage)
+          .toMatchObject({ fiveHour: { usedPercent: 13 }, weekly: { usedPercent: 65 }, measuredAtEpochMs: now - 120_000 });
+        expect(measuredAt()).toBe(now - 120_000);
+
+        // The same percent a minute later is not worth a write by itself...
+        writeFileSync(transcript, line(now - 60_000));
+        composition.refreshContextUsage('cx');
+        expect(measuredAt()).toBe(now - 120_000);
+      } finally {
+        composition.dispose(); // ...so quitting must write it
+        vi.unstubAllEnvs();
+      }
+      expect(measuredAt()).toBe(now - 60_000);
+    });
   });
 
   it('freezes and warms profile-two sessions using profile-two CLI policy', async () => {

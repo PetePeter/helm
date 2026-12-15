@@ -15,10 +15,9 @@ import { SessionQuotaUsageTracker } from '../session/session-quota-usage-tracker
 import { createQuotaHistoryStore } from '../session/quota-history-persistence.js';
 import { QuotaLedger } from '../session/quota-ledger.js';
 import { createQuotaSnapshotStore } from '../session/quota-snapshot-persistence.js';
-import { quotaScope } from '../session/quota-scope.js';
+import { createQuotaAccountResolver, reportCodexTranscriptQuota } from '../session/quota-wiring.js';
 import {
   isClaudeSubscriptionQuotaEnvironment,
-  readCodexTranscriptQuota,
   type SessionQuotaUsageSnapshot,
 } from '../session/quota-usage.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
@@ -311,17 +310,8 @@ export class ProfileRuntimeComposition {
       const quotaLedger = new QuotaLedger({
         store: createQuotaSnapshotStore(join(runtime.configDir, 'quota-snapshots.json')),
         cliTypes: () => runtime.configLoader.getCliTypes(),
-        accountOf: cliType => {
-          const cli = runtime.configLoader.getCliTypeEntry(cliType);
-          if (!cli || cli.api || cli.comfyUi) return null;
-          const provider = inferCliProvider(cli);
-          if (provider !== 'claude' && provider !== 'codex') return null;
-          const scope = quotaScope(userProfileId, provider, {
-            ...(process.env as Record<string, string | undefined>),
-            ...(resolveConfiguredSpawnEnv(runtime.configLoader, cliType) ?? {}),
-          });
-          return scope ? { scope, provider } : null;
-        },
+        revision: () => runtime.configLoader.getCliTypesRevision(),
+        accountOf: createQuotaAccountResolver(userProfileId, runtime.configLoader),
       });
       this.quotaLedgers.set(userProfileId, quotaLedger);
       const quotaUsageTracker = new SessionQuotaUsageTracker({
@@ -336,12 +326,7 @@ export class ProfileRuntimeComposition {
         sessionManager: runtime.sessionManager,
         resolve: session => {
           const cli = runtime.configLoader.getCliTypeEntry(session.cliType);
-          // Codex has no statusline; its subscription windows ride the same
-          // transcript the context read uses, so both refresh together.
-          if (!session.remote && cli && inferCliProvider(cli) === 'codex') {
-            const quota = readCodexTranscriptQuota(session.cliTranscriptPath);
-            if (quota !== undefined) quotaUsageTracker.report(session.id, quota);
-          }
+          reportCodexTranscriptQuota(session, cli, quotaUsageTracker);
           return resolveSessionContextSize({
             cliTranscriptPath: session.cliTranscriptPath,
             provider: cli?.provider,
@@ -576,6 +561,7 @@ export class ProfileRuntimeComposition {
     for (const driver of this.loopDrivers.values()) driver.dispose();
     for (const tracker of this.contextUsageTrackers.values()) tracker.stop();
     for (const tracker of this.quotaUsageTrackers.values()) tracker.stop();
+    for (const ledger of this.quotaLedgers.values()) ledger.flush();
     for (const freezer of this.autoFreezers.values()) freezer.dispose();
     for (const warmer of this.keepWarmers.values()) warmer.dispose();
     for (const notifier of this.messNotifiers.values()) notifier.dispose();
@@ -601,6 +587,7 @@ export class ProfileRuntimeComposition {
     this.loopDrivers.get(userProfileId)?.dispose();
     this.contextUsageTrackers.get(userProfileId)?.stop();
     this.quotaUsageTrackers.get(userProfileId)?.stop();
+    this.quotaLedgers.get(userProfileId)?.flush();
     this.autoFreezers.get(userProfileId)?.dispose();
     this.keepWarmers.get(userProfileId)?.dispose();
     this.messNotifiers.get(userProfileId)?.dispose();

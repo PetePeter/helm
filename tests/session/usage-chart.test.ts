@@ -15,7 +15,7 @@ describe('usageChart', () => {
     const c = usageChart(
       [{ at: now - USAGE_CHART_SPAN_MS / 2, tokens: 100_000 }, { at: now, tokens: 150_000 }],
       limits,
-      { fiveHour: { usedPercent: 40 }, weekly: { usedPercent: 10 }, measuredAtEpochMs: now, history: [{ at: now - USAGE_CHART_SPAN_MS, fiveHour: 0, weekly: 5 }] } as never,
+      { fiveHour: { usedPercent: 40, resetsAtEpochMs: now + 1000 }, weekly: { usedPercent: 10, resetsAtEpochMs: now + 1000 }, measuredAtEpochMs: now, history: [{ at: now - USAGE_CHART_SPAN_MS, fiveHour: 0, weekly: 5 }] } as never,
       now,
     )!;
     expect(c.ceiling).toBe(100);
@@ -24,6 +24,18 @@ describe('usageChart', () => {
     expect(c.context).toEqual([{ x: 0.5, pct: 50 }, { x: 1, pct: 75 }]);
     expect(c.fiveHour).toEqual([{ x: 0, pct: 0 }, { x: 1, pct: 40 }]);
     expect(c.weekly.at(-1)).toEqual({ x: 1, pct: 10 });
+  });
+
+  it('plots no point for a quota window that has reset since the reading, only its earlier history', () => {
+    const quota = {
+      fiveHour: { usedPercent: 80, resetsAtEpochMs: now - 1 }, // ended after the reading: the 80 is no longer true
+      weekly: { usedPercent: 10, resetsAtEpochMs: now + 1_000_000 },
+      measuredAtEpochMs: now - 60_000,
+      history: [{ at: now - 3_600_000, fiveHour: 60, weekly: 9 }],
+    };
+    const c = usageChart([], undefined, quota as never, now)!;
+    expect(c.fiveHour).toEqual([{ x: expect.any(Number), pct: 60 }]);
+    expect(c.weekly.map(p => p.pct)).toEqual([9, 10]);
   });
 
   it('lifts the ceiling when context goes past 100', () => {

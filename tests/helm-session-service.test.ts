@@ -65,7 +65,7 @@ describe('HelmSessionService.listSessions', () => {
     expect(fresh.lastPromptAtEpochMs).toBeUndefined();
   });
 
-  it('keeps a stale quota reading for the phone but flags it, and drops one whose window has reset', () => {
+  it('keeps a stale quota reading for the phone but flags it', () => {
     const now = Date.now();
     const quota = (measuredAtEpochMs: number, fiveHourResetsAt = now + 3_600_000) => ({
       fiveHour: { usedPercent: 40, resetsAtEpochMs: fiveHourResetsAt },
@@ -80,10 +80,53 @@ describe('HelmSessionService.listSessions', () => {
     const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
 
     const [fresh, stale, reset] = service.listSessions();
-    expect(fresh.quotaUsage?.fiveHour.usedPercent).toBe(40);
+    expect(fresh.quotaUsage?.fiveHour?.usedPercent).toBe(40);
     expect(fresh.quotaUsage).not.toHaveProperty('stale');
     expect(stale.quotaUsage).toMatchObject({ stale: true, fiveHour: { usedPercent: 40 } });
-    expect(reset.quotaUsage).toBeNull();
+    expect(reset.quotaUsage).toMatchObject({ stale: true, fiveHour: null, weekly: { usedPercent: 10 } });
+  });
+
+  it('sends the window that is still open and nulls only the one that reset', () => {
+    const now = Date.now();
+    const quota = (fiveHourResetsAt: number, weeklyResetsAt: number) => ({
+      fiveHour: { usedPercent: 40, resetsAtEpochMs: fiveHourResetsAt },
+      weekly: { usedPercent: 10, resetsAtEpochMs: weeklyResetsAt },
+      measuredAtEpochMs: now - 60_000,
+      history: [{ at: now - 60_000, fiveHour: 40, weekly: 10 }],
+    });
+    const sessionManager = makeSessionManager([
+      { id: 'five-reset', name: 'A', cliType: 'claude-code', quotaUsage: quota(now - 1, now + 86_400_000) } as any,
+      { id: 'week-reset', name: 'B', cliType: 'claude-code', quotaUsage: quota(now + 3_600_000, now - 1) } as any,
+      { id: 'both-reset', name: 'C', cliType: 'claude-code', quotaUsage: quota(now - 1, now - 1) } as any,
+    ]);
+    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
+
+    const [fiveReset, weekReset, bothReset] = service.listSessions();
+    expect(fiveReset.quotaUsage).toMatchObject({ fiveHour: null, weekly: { usedPercent: 10 }, history: [{ at: now - 60_000 }] });
+    expect(weekReset.quotaUsage).toMatchObject({ fiveHour: { usedPercent: 40 }, weekly: null });
+    expect(bothReset.quotaUsage).toBeNull();
+  });
+
+  it('judges resets when the list is built, so a row held across a reset is corrected on its next send', () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const sessionManager = makeSessionManager([{
+        id: 's', name: 'A', cliType: 'claude-code',
+        quotaUsage: {
+          fiveHour: { usedPercent: 40, resetsAtEpochMs: now + 60_000 },
+          weekly: { usedPercent: 10, resetsAtEpochMs: now + 86_400_000 },
+          measuredAtEpochMs: now,
+        },
+      } as any]);
+      const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
+
+      expect(service.listSessions()[0].quotaUsage?.fiveHour).toMatchObject({ usedPercent: 40 });
+      vi.setSystemTime(now + 61_000);
+      expect(service.listSessions()[0].quotaUsage).toMatchObject({ fiveHour: null, weekly: { usedPercent: 10 } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('flags scheduled rows only when the scheduler lookup says so', () => {

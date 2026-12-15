@@ -110,6 +110,26 @@ describe('ContextRing hover card quota rows', () => {
     wrapper.unmount();
   });
 
+  it('does not re-render on a clock tick unless something visible changed', async () => {
+    let renders = 0;
+    const wrapper = mount(ContextRing, {
+      props: { activityLevel: 'idle', quotaUsage: quota(10, 20, now), contextUsage: { tokens: 1000, window: 200_000 } },
+      global: { mixins: [{ updated() { renders++; } }] },
+    });
+    await wrapper.vm.$nextTick();
+    renders = 0;
+
+    vi.advanceTimersByTime(60_000); // two ticks, still fresh
+    await wrapper.vm.$nextTick();
+    expect(renders).toBe(0);
+
+    vi.advanceTimersByTime(15 * MIN); // crosses into stale
+    await wrapper.vm.$nextTick();
+    expect(renders).toBeGreaterThan(0);
+    expect(wrapper.classes()).toContain('is-stale');
+    wrapper.unmount();
+  });
+
   it('keeps a whole-pixel gap between the quota ring and the context ring', () => {
     for (const size of [14, 16]) {
       const wrapper = mount(ContextRing, { props: { activityLevel: 'idle', size, quotaUsage: quota(10, 10), contextUsage: { tokens: 1000, window: 200_000 } } });

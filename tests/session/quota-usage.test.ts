@@ -105,6 +105,7 @@ function snapshot(now = Date.now()): SessionQuotaUsageSnapshot {
 function ledger(scopeOf: (cliType: string) => string | null, now?: () => number): QuotaLedger {
   return new QuotaLedger({
     cliTypes: () => ['claude-main', 'claude-other', 'claude-second', 'claude-api', 'codex-main'],
+    revision: () => 0,
     accountOf: (cliType): QuotaAccountRef | null => {
       const scope = scopeOf(cliType);
       return scope ? { scope, provider: 'claude' } : null;

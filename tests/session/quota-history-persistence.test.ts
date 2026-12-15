@@ -24,7 +24,7 @@ function manager() {
 
 function tracker(file: string, now: () => number) {
   const sm = manager();
-  const ledger = new QuotaLedger({ cliTypes: () => ['claude-code'], accountOf: () => ({ scope: 'scope', provider: 'claude' }), now });
+  const ledger = new QuotaLedger({ cliTypes: () => ['claude-code'], revision: () => 0, accountOf: () => ({ scope: 'scope', provider: 'claude' }), now });
   const t = new SessionQuotaUsageTracker({ sessionManager: sm, ledger, now, historyStore: createQuotaHistoryStore(file) });
   return { t, sm };
 }

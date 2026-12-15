@@ -16,7 +16,8 @@ export interface StoredQuotaReading extends Omit<SessionQuotaUsageSnapshot, 'his
 
 export interface QuotaSnapshotStore {
   load(): Map<string, StoredQuotaReading>;
-  save(entries: ReadonlyMap<string, StoredQuotaReading>): void;
+  /** false when the write failed, so the caller knows the file is still behind. */
+  save(entries: ReadonlyMap<string, StoredQuotaReading>): boolean;
 }
 
 function parseWindow(value: unknown): SessionQuotaWindowSnapshot | undefined {
@@ -54,8 +55,10 @@ export function createQuotaSnapshotStore(filePath: string): QuotaSnapshotStore {
     save(entries) {
       try {
         atomicWriteFileSync(filePath, JSON.stringify(Object.fromEntries(entries)));
+        return true;
       } catch (error) {
         logger.warn(`[QuotaSnapshots] Could not save ${filePath}: ${String(error)}`);
+        return false;
       }
     },
   };
