@@ -37,6 +37,15 @@ const REFUSED_LAUNCHERS = new Map<string, string>([
   ['invoke-command', 'Invoke-Command'], ['icm', 'Invoke-Command'], ['start-job', 'Start-Job'], ['timeout', 'timeout'], ['wsl', 'wsl'],
   ['xargs', 'xargs'], ['runas', 'runas'], ['setsid', 'setsid'], ['schtasks', 'schtasks'], ['at', 'at'], ['crontab', 'crontab'], ['watch', 'watch'],
   ['parallel', 'parallel'], ['eval', 'eval'],
+  ['invoke-item', 'Invoke-Item'], ['ii', 'Invoke-Item'], ['conhost', 'conhost'], ['wt', 'wt'], ['forfiles', 'forfiles'], ['wmic', 'wmic'], ['ssh', 'ssh'],
+  ['invoke-cimmethod', 'Invoke-CimMethod'], ['invoke-wmimethod', 'Invoke-WmiMethod'],
+]);
+
+/** Remote actions an agent never takes: Helm lands work (factory_merge) and pushes it; nothing opens a pull request, publishes a package or copies files to another machine. */
+const REMOTE_ACTIONS = new Map<string, string>([
+  ['gh', 'The GitHub CLI (gh) is refused for your role: agents never push, open pull requests or call GitHub. Helm lands your work with factory_merge.'],
+  ['scp', '`scp` copies files to another machine and is refused for your role.'],
+  ['sftp', '`sftp` copies files to another machine and is refused for your role.'],
 ]);
 
 /** Defining an alias or a function can rename git, push or worktree to anything the policy never sees. */
@@ -188,6 +197,11 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   if (launcher) {
     return refuse(`\`${launcher}\` runs another command from somewhere Helm cannot read, so it is refused for your role. Run the command directly, one plain command at a time.`);
   }
+  const remote = REMOTE_ACTIONS.get(name);
+  if (remote) return refuse(remote);
+  if (PACKAGE_RUNNERS.has(name) && args.filter(arg => !arg.startsWith('-')).slice(0, 2).some(arg => arg.toLowerCase() === 'publish')) {
+    return refuse('Publishing a package is refused for your role: agents never publish. Report to your superior.');
+  }
   if (NAME_BINDERS.has(name)) {
     return refuse(`\`${name}\` defines an alias or function, which can rename git, push or worktree to anything Helm never sees, so it is refused for your role. Write the command out.`);
   }
@@ -257,7 +271,11 @@ function nestedAiCli(command: ShellCommand): string | null {
     if (PACKAGE_RUNNERS.has(name)) {
       index++;
       const verb = nextProgram();
-      if (verb !== undefined && RUNNER_VERBS.has(verb.toLowerCase())) { index++; continue; }
+      if (verb === undefined) return null;
+      // `yarn claude` and `pnpm claude` run a package's binary directly, as do the exec/dlx forms.
+      const direct = programNames(verb).find(candidate => AI_CLIS.has(candidate));
+      if (direct) return direct;
+      if (RUNNER_VERBS.has(verb.toLowerCase())) { index++; continue; }
       return null;
     }
     if (TRANSPARENT.has(name)) { index++; continue; }

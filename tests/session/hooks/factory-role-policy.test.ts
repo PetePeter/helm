@@ -348,7 +348,7 @@ describe('a nested AI CLI is refused', () => {
   const nested = [
     'claude -p "do it"', 'claude', 'codex exec "x"', 'copilot -p x', 'gemini -p x', 'opencode run x', 'aider --yes',
     '/usr/local/bin/claude -p x', 'C:\\Users\\me\\.local\\bin\\claude.exe -p x', '"codex" exec x', 'env FOO=1 claude -p x', 'sudo codex', 'nohup claude &',
-    'npx -y @anthropic-ai/claude-code -p x', 'npx @google/gemini-cli', 'pnpm dlx codex', 'npm exec claude', 'bunx opencode', 'gh copilot suggest "x"',
+    'npx -y @anthropic-ai/claude-code -p x', 'npx @google/gemini-cli', 'pnpm dlx codex', 'npm exec claude', 'bunx opencode',
     'cd sub && claude -p x', 'git status; codex exec x', 'FOO=1 BAR=2 claude', 'time codex', 'command claude', 'env X=1 sudo claude', 'time nice codex', 'FOO=1 command claude',
   ];
   it.each(nested)('denies `%s`', (command) => {
@@ -734,5 +734,37 @@ describe('an interpreter\'s inline-code flag is found wherever it sits among the
       'pwsh -NoProfile -File build.ps1', 'pwsh -File build.ps1 -Command x', 'powershell -ExecutionPolicy Bypass -File x.ps1 -c y', 'perl script.pl -e x', 'perl -I lib script.pl', 'php artisan test -r',
       'php -d memory_limit=1G artisan test', 'ruby script.rb -e x', 'cmd /d', 'cmd',
     ]);
+  });
+});
+
+describe('more launchers, and the remote actions an agent never takes', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses the known launchers that start a program from somewhere Helm cannot read', () => {
+    denied([
+      'Invoke-Item x.exe', 'ii x.exe', 'conhost git push', 'wt git push', 'wt -d . git push', 'forfiles /c "git push"', 'wmic process call create "git push"', 'ssh host git push', 'ssh -T git@github.com',
+      'Invoke-CimMethod -ClassName Win32_Process -MethodName Create', 'Invoke-WmiMethod -Class Win32_Process -Name Create', 'Start-Process git', 'Invoke-Command -ScriptBlock { git push }',
+    ]);
+  });
+
+  it('refuses a package manager that runs an AI CLI directly (yarn <bin>, pnpm <bin>), alongside the exec/dlx forms', () => {
+    denied(['yarn claude', 'pnpm claude', 'yarn codex -p x', 'pnpm codex', 'yarn gemini', 'pnpm exec claude', 'yarn dlx codex', 'npm exec claude', 'pnpm dlx opencode', 'npx -y @anthropic-ai/claude-code']);
+    allowed(['yarn build', 'yarn test', 'yarn install', 'pnpm install', 'pnpm test', 'pnpm exec tsc --noEmit', 'pnpm run build', 'npm run build', 'npm test', 'yarn workspace app test']);
+  });
+
+  it('refuses the whole of gh: an agent never pushes or opens pull requests', () => {
+    denied(['gh copilot suggest "x"', 'gh pr create', 'gh pr view 1', 'gh api repos/x/y', 'gh', 'gh repo clone x/y', 'gh auth status', 'gh issue list']);
+  });
+
+  it('refuses publishing, and copying files to another machine', () => {
+    denied(['npm publish', 'npm publish --dry-run', 'npm --silent publish', 'yarn publish', 'pnpm publish', 'pnpm -r publish', 'yarn npm publish', 'scp a.txt host:/tmp/', 'scp -r src host:/x']);
+    denied(['sftp host']);
+    allowed(['npm pack', 'npm run publish-docs', 'npm version patch --no-git-tag-version', 'yarn pack', 'cp a.txt b.txt'], ['worker']);
   });
 });

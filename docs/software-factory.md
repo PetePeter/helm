@@ -97,12 +97,22 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     For any role that is not write:any, a shell call is allowed **only if it resolves completely
     into plain commands**; otherwise it is refused with a reason. Refused: a program name or git
     subcommand made of something unresolved (`$(which git) push`, `git $(echo push)`, `$G push`,
-    PowerShell backtick escapes, cmd carets, script blocks); an interpreter on inline text (`sh -c`,
-    `bash -lc`, `pwsh -Command` / `-EncodedCommand`, `cmd /c`, `python -c`, `node -e`, `perl -e`,
-    `php -r`, `deno eval`) or fed by a pipe, heredoc or here-string (`echo ... | sh`, `sh <<EOF`);
-    the launchers `iex`, `Invoke-Expression`, `Invoke-Command`, `Start-Process`, `start`, `env -S`,
-    `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`, `runas`, scheduled-task makers;
-    any other AI CLI, looking through every launcher prefix (a nested agent runs unconfined);
+    PowerShell backtick escapes, cmd carets, script blocks, and a call operator or dot-source
+    followed by a computed name: `& ('gi'+'t') push`, `& $git push`, `. (...)`); an interpreter on
+    inline text, wherever its flag sits among the options and however it is glued or clustered
+    (`sh -c`, `bash -o pipefail -c`, `bash -lc`, `pwsh -ExecutionPolicy Bypass -Command` / `-wd . -c`
+    / `-enc`, `cmd /c` and `cmd /cgit push`, `python -W error -c` / `-c"x"`, `node -r x.js -e` /
+    `-e1` / `-pe` / `--eval=`, `perl -I lib -e`, `ruby`/`lua`/`php -d a=b -r`, `deno eval`) or fed
+    by a pipe, heredoc or here-string (`echo ... | sh`, `sh <<EOF`); `eval`, `iex`,
+    `Invoke-Expression`, defining an alias or function (`Set-Alias`, `sal`, `alias`, `function`),
+    and setting an environment variable by cmdlet with no `NAME=` to match (`Set-Item Env:GIT_DIR`,
+    `New-Item Env:...`, `sv GIT_DIR`, `setx`); the **known** launchers `Invoke-Command`,
+    `Start-Process`, `start`, `Invoke-Item`/`ii`, `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
+    `forfiles`, `ssh`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
+    `runas`, scheduled-task makers (a list, not "any launcher": a program that launches
+    programs and is not on it is a residual); remote actions an agent never takes (`gh` entirely,
+    `npm`/`yarn`/`pnpm publish`, `scp`, `sftp`); any other AI CLI, looking through every launcher
+    prefix and through `yarn <bin>` / `pnpm <bin>` (a nested agent runs unconfined);
     and ANY tool whose input carries a command string (Claude's Monitor, codex `shell_command`, a
     tool nobody has written yet) is treated as a shell. A substitution inside an ARGUMENT of an
     allowed command is fine when its inner commands pass (`git commit -m "$(cat <<'EOF' ...)"`).
@@ -110,7 +120,11 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     `Push-Location`, `Set-Location`, `popd`, `chdir`, `sl`) and from a shell that starts in the
     worktree. Script files (`bash build.sh`, `node tool.js`, `python -m pytest`, `npm test`) are
     allowed: what a script does is a documented residual.
-  - *Git detail.* Any abbreviation of three or more characters of `--open-files-in-pager`, `--exec`,
+  - *Git detail.* Short options are read as clusters with their glued values (`rebase -fx"cmd"`,
+    `grep -nO'cmd'` are refused); `checkout` restores paths only, with exact allow-listed flags and
+    at least one path after `--` (`git checkout other --` still switches branch); `branch` creates
+    a branch whenever a name is given without `--list`, whatever listing flags come with it. Any
+    abbreviation of three or more characters of `--open-files-in-pager`, `--exec`,
     `--output`, `--unsafe-paths`, `--upload-pack`, `--receive-pack` is refused (git accepts them),
     as are attached `-O...` and `rebase -x...`. `checkout` restores files only (`-- <paths>`);
     `rebase` takes no branch argument that would switch. Tags are list-only; `stash drop`, `clear`,
@@ -500,6 +514,9 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
 - A worker can rewrite its own `role-settings` file with a shell write (the docs do not say whether
   Claude Code re-reads it mid-session; it is read at launch). It cannot reach the main checkout or
   `.git` by the routes Claude Code checks.
+- **Filesystem confinement residual**: `rm -r ../x`, a junction or symlink made by a shell command
+  and similar filesystem moves are not parsed; the write limit of a role rests on the sandbox
+  (codex), the settings file (claude) and the file-tool policy, not on reading shell commands.
 - **Script residual**: a script FILE the role is allowed to run (`bash build.sh`, `node tool.js`,
   `python -m pytest`, `npm test`, a Makefile) can do anything its author wrote, git and agents
   included. The fail-closed reading covers the command line, not the program. Likewise a
