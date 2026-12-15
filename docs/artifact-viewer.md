@@ -50,7 +50,59 @@ follows the session's **recoverability**:
 - **Startup reclamation**: `pruneOrphanArtifacts` drops any stored artifact whose session is neither live nor in the bin — crash orphans, or a bin entry that expired past the 30-day window.
 - Nothing leaves the session except an explicit **Export** to a user-chosen file.
 
-Persisted to `%APPDATA%/Helm/config/artifacts.yaml` (global file, keyed by session; sessions with zero artifacts are omitted on export).
+Persisted per session under the profile config dir — see [Storage](#storage). Sessions with zero artifacts have no folder.
+
+## Storage
+
+```
+artifacts/layout.json                      format marker
+artifacts/<sessionId>/<artifactId>/meta.json   title, kind, timestamps, version list
+artifacts/<sessionId>/<artifactId>/v<N>.md|html one immutable file per version body
+artifacts/<sessionId>/<artifactId>/draft.json   the user's uncommitted edit, if any
+```
+
+**Why not one file.** Artifacts used to live in a single `artifacts.yaml`, and every
+change — an MCP `artifact_update`, a compaction snapshot, the editor's 500 ms draft
+autosave — re-serialised and synchronously rewrote *all* of it. Version history is
+never trimmed, so the file only grew (41 MB, one manifesto alone 17 MB over 138
+versions) and each change froze the main thread for seconds. Versions are immutable,
+so a change now costs one new body file plus a few-KB meta file, for that artifact only.
+
+- **A session owns a folder.** Artifacts still die with their session, exactly where
+  [Lifecycle](#lifecycle--tied-to-the-recycle-bin) says: clearing a session is one
+  directory removal. Nothing new deletes anything. Ids are never trusted as paths:
+  plain lowercase tokens are used as folder names, anything else (an empty session id
+  goes to `_unscoped`) is hashed; the real ids live in `meta.json`.
+- **Write-behind.** `ArtifactManager` hands its persist sink *what changed*
+  (`ArtifactChange`); `ArtifactStore` marks it and writes after a 1 s quiet window —
+  async, atomic (temp file + rename), per artifact — so a burst of updates is one write
+  and the hot path is a map insert. The meta file is written last, so it is the commit
+  point: it never lists a body that is not on disk, and a crash leaves the old artifact
+  or the new one, never a torn file. On quit `flushPersist()` waits out the write in
+  flight and writes the rest (waiting first matters: a blocking write racing a running
+  one could be overwritten by the older bytes landing last). A recycle-bin purge
+  (`clearSession(id, true)`) needs the removal on disk before it returns, so it is the
+  one synchronous path.
+- **Lazy bodies.** Startup reads only `meta.json` files; a version's `content` is read
+  from disk the first time something touches it (an accessor, so the `Artifact` shape
+  callers see is unchanged, and it serialises like plain data over IPC/MCP).
+- **Creation order is data.** `meta.json` carries a `seq`, so load restores artifact
+  order within a session (manifesto delivery order depends on it).
+- **Migration.** On first start with a legacy `artifacts.yaml`, `artifact-migration.ts`
+  writes the folders, reads them back through a fresh store and compares every
+  session, id, order, field, draft and version body. Only if that is identical is the
+  old file *renamed* to `artifacts.yaml.migrated-<date>` — it is never deleted, edited
+  or trimmed, and no history is dropped. Any failure leaves the old file in place (an
+  unparseable one also keeps persistence off for that run, so a damaged file is never
+  built over). A stray legacy file beside an existing store (an older build was run
+  after migrating) is set aside the same way. Attachments are a separate store keyed by
+  artifact id (`artifact-attachments/`) and are untouched. Downgrading to a build that
+  only knows `artifacts.yaml` starts it with no artifacts; the folders are not lost.
+- **Attachment index** (`artifact-attachments/index.json`) is cached in memory and
+  written behind the same way (it used to be rewritten, non-atomically, on every add and
+  delete — twice per compaction snapshot). Deleting an attachment directory is a rename
+  plus a background remove: a freshly written 100 MB transcript took up to ~2 s to
+  delete synchronously while antivirus scanned it.
 
 ## Versioning
 
@@ -186,7 +238,7 @@ stateDiagram-v2
 **Open externally** writes the version *currently on screen* to a read-only temp
 file under `<appData>/Helm/tmp` (`helm-artifact-<sessionId>--<title>-<stamp>.md|.html`)
 and hands it to the OS default app via `shell.openPath`. It is `chmod 0o444` because
-`artifacts.yaml` is the source of truth and edits to the copy would be silently lost.
+the artifact store is the source of truth and edits to the copy would be silently lost.
 `shell.openPath` *resolves* an error string rather than throwing (e.g. Windows with no
 `.md` handler registered), so the reason is shown inline in the footer instead of the
 button appearing dead.
@@ -460,7 +512,7 @@ graph TB
         IPC["artifact-handlers<br/>list/get/delete/deleteAll/reveal/export"]
         MCP["MCP tools + dispatcher<br/>caller-session scoped + ownership check"]
         SVC["HelmControlService"]
-        YAML[("artifacts.yaml")]
+        STORE[("artifacts/&lt;session&gt;/&lt;artifact&gt;/<br/>meta.json + v&lt;N&gt; files")]
         SR["session:removed"]
         BIN["Recycle bin<br/>forget / empty / restore"]
     end
@@ -472,7 +524,7 @@ graph TB
     end
 
     AI["AI"] -->|artifact_*| MCP --> SVC --> AM
-    AM -->|persist| YAML
+    AM -->|"persist (what changed)"| STORE
     AM -. "artifact:changed / artifact:reveal" .-> COMP
     COMP --> VIEW --> RENDER
     MAIN --> VIEW
@@ -487,7 +539,10 @@ graph TB
 |--------|------|
 | `src/types/artifact.ts` | `Artifact`, `ArtifactVersion`, `ArtifactKind` |
 | `src/session/artifact-manager.ts` | CRUD + versioning + reveal, `artifact:changed`/`artifact:reveal` events |
-| `src/session/artifact-persistence.ts` | YAML save/load + type-guard sanitize |
+| `src/session/artifact-store.ts` | Per-session folders: lazy version bodies, coalesced async atomic writes, flush on quit |
+| `src/session/coalesced-flusher.ts` | The write-behind scheduler (window, one write in flight, retry, drain) shared by the store and the attachment index |
+| `src/session/artifact-migration.ts` | One-time, verified move from legacy `artifacts.yaml`; opens the profile's storage |
+| `src/session/artifact-persistence.ts` | Legacy `artifacts.yaml` reader + type-guard sanitize (migration only; nothing writes it) |
 | `src/session/artifact-orphan-prune.ts` | Pure startup reclamation of artifacts with no live/binned owner |
 | `src/electron/ipc/recycle-bin-handlers.ts` | Forget/Empty clear a binned session's artifacts; restore preserves them |
 | `src/electron/ipc/artifact-handlers.ts` | IPC channels incl. `artifact:export` (native save dialog) and `artifact:openExternal` (read-only temp copy → `shell.openPath`) |

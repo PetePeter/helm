@@ -2,11 +2,13 @@
  * ArtifactManager — in-memory store of versioned, renderable session outputs.
  *
  * Mirrors the DraftManager pattern: an injected `persist` sink is invoked on
- * every mutation with the full export, and an `artifact:changed` event carries
- * the affected sessionId plus the ids that changed — the ids let a listener tell
- * WHICH artifact moved, which a session-level event alone cannot (a rename or a
- * clear changes one artifact, not all of them). The clock is injectable so
- * timestamps are deterministic in tests.
+ * every mutation with the full export AND a description of what changed (so the
+ * sink can write that and nothing else — see ArtifactStore), and an
+ * `artifact:changed` event carries the affected sessionId plus the ids that
+ * changed — the ids let a listener tell WHICH artifact moved, which a
+ * session-level event alone cannot (a rename or a clear changes one artifact,
+ * not all of them). The clock is injectable so timestamps are deterministic in
+ * tests.
  *
  * Artifacts are keyed by sessionId. Each `create()` always mints a distinct
  * artifact (its own uuid) — duplicate titles are allowed. Subsequent versions
@@ -29,13 +31,31 @@ import type { Artifact, ArtifactIntent, ArtifactKind, ArtifactSource } from '../
 /** A manifesto's latest content; `version` lets readers notice an update. */
 export interface ManifestoSnapshot { id: string; title: string; content: string; version: number }
 
+/**
+ * What one mutation touched. The persist sink uses it to write only that: an
+ * id still present in the export was upserted, an id absent from it was
+ * removed, and a session absent from the export lost every artifact it had.
+ * `durable` asks for removals to be on disk before the call returns — for a
+ * caller (the recycle-bin purge) that retries on failure and would otherwise
+ * see artifacts resurrect after a restart.
+ */
+export interface ArtifactChange {
+  sessionId: string;
+  ids: string[];
+  durable?: boolean;
+}
+
+export type ArtifactPersist = (all: Record<string, Artifact[]>, change: ArtifactChange) => void | boolean;
+
 export class ArtifactManager extends EventEmitter {
   private artifacts = new Map<string, Artifact[]>(); // sessionId -> artifacts
 
   constructor(
-    private readonly persist?: (all: Record<string, Artifact[]>) => void | boolean,
+    private readonly persist?: ArtifactPersist,
     private readonly now: () => number = Date.now,
     private readonly onDelete?: (artifactId: string) => void,
+    /** Writes whatever the persist sink coalesced; resolves once it has landed. */
+    private readonly flush?: () => void | Promise<void>,
   ) {
     super();
   }
@@ -101,7 +121,7 @@ export class ArtifactManager extends EventEmitter {
     const found = this.find(artifactId);
     if (!found) return false;
     found.artifact.draft = { content, updatedAt: this.now() };
-    this.markChanged(found.sessionId, []);
+    this.markChanged(found.sessionId, [], { persistIds: [artifactId] });
     return true;
   }
 
@@ -111,7 +131,7 @@ export class ArtifactManager extends EventEmitter {
     if (!found) return false;
     if (found.artifact.draft) {
       delete found.artifact.draft;
-      this.markChanged(found.sessionId, []);
+      this.markChanged(found.sessionId, [], { persistIds: [artifactId] });
     }
     return true;
   }
@@ -239,7 +259,7 @@ export class ArtifactManager extends EventEmitter {
     if (artifacts) {
       this.artifacts.delete(sessionId);
       for (const artifact of artifacts) this.onDelete?.(artifact.id);
-      this.markChanged(sessionId, artifacts.map(a => a.id), reportFailure);
+      this.markChanged(sessionId, artifacts.map(a => a.id), { reportFailure });
       logger.info(`[ArtifactManager] Deleted all artifacts for session ${sessionId}`);
     }
   }
@@ -284,6 +304,11 @@ export class ArtifactManager extends EventEmitter {
     return result;
   }
 
+  /** Write anything the persist sink coalesced and wait for it to land (app quit). */
+  async flushPersist(): Promise<void> {
+    await this.flush?.();
+  }
+
   /** Import persisted artifacts (called on startup); malformed entries dropped. */
   importAll(data: Record<string, Artifact[]>): void {
     this.artifacts.clear();
@@ -315,8 +340,18 @@ export class ArtifactManager extends EventEmitter {
     this.emit('artifact:reveal', sessionId, artifactId);
   }
 
-  private markChanged(sessionId: string, artifactIds: string[], reportFailure = false): void {
-    const saved = this.persist?.(this.exportAll());
+  /**
+   * `artifactIds` is what listeners are told changed; `persistIds` is what
+   * storage must rewrite. They differ for a draft, which is a quiet change to
+   * listeners (no ids) but still real data the sink must save.
+   */
+  private markChanged(
+    sessionId: string,
+    artifactIds: string[],
+    options: { reportFailure?: boolean; persistIds?: string[] } = {},
+  ): void {
+    const { reportFailure = false, persistIds = artifactIds } = options;
+    const saved = this.persist?.(this.exportAll(), { sessionId, ids: persistIds, ...(reportFailure ? { durable: true } : {}) });
     if (reportFailure && saved === false) throw new Error('Failed to persist cleared session artifacts');
     this.emit('artifact:changed', sessionId, artifactIds);
   }

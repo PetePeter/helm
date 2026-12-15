@@ -21,7 +21,6 @@ import { createProfileChatBrokerOptions } from '../../session/chat/profile-chat-
 import { setupHandoverHandlers } from './handover-handlers.js';
 import { RuntimeGroupManager } from '../../session/runtime-group-manager.js';
 import { saveRuntimeGroups, loadRuntimeGroups } from '../../session/runtime-group-persistence.js';
-import { saveArtifacts, loadArtifacts } from '../../session/artifact-persistence.js';
 import { pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
 import type { Draft } from '../../types/draft.js';
 import type { SessionInfo, SessionUpdatedEvent } from '../../types/session.js';
@@ -1313,6 +1312,11 @@ export function registerIPCHandlers(
       notificationManager.dispose();
       ptyManager.killAll();
       for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
+      // Artifact and attachment-index writes are coalesced and async: wait for the one in flight, write the rest.
+      await Promise.all(registry.all().flatMap(runtime => [
+        runtime.artifactManager.flushPersist(),
+        runtime.artifactAttachmentManager.drain(),
+      ]));
       await incomingWatcher.close();
       // Await the socket close so the next instance can bind the fixed port.
       await localhostMcpServer.close();

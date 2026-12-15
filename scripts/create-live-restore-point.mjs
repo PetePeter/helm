@@ -29,6 +29,8 @@ const files = [
   'sessions.yaml',
   'recycle-bin.yaml',
   'artifacts.yaml',
+  // Per-session artifact folders replaced artifacts.yaml; either may be present.
+  'artifacts',
   'scheduled-tasks.yaml',
   'scheduled-task-history.yaml',
   'runtime-groups.yaml',
@@ -39,7 +41,7 @@ const copied = [];
 for (const name of files) {
   const source = join(configDir, name);
   if (!existsSync(source)) continue;
-  cpSync(source, join(destination, name));
+  cpSync(source, join(destination, name), { recursive: true });
   copied.push(name);
 }
 writeFileSync(join(destination, 'manifest.json'), JSON.stringify({
