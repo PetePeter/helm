@@ -860,6 +860,11 @@ export class ConfigLoader {
     return this.cliTypeStore.list();
   }
 
+  /** Changes whenever a CLI type is added, edited, removed or the file reloaded. */
+  getCliTypesRevision(): number {
+    return this.cliTypeStore.revision;
+  }
+
   /**
    * G2 deny rules for a hook provider. A HookEvent names the CLI family, not
    * the config key, so this scans for the first CLI type whose hooks block

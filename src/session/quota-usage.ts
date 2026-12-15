@@ -4,7 +4,11 @@ export interface SessionQuotaWindowSnapshot {
   resetsAtEpochMs: number;
 }
 
-/** Runtime-only provider quota data shared between sessions using one auth scope. */
+/**
+ * Provider quota data shared between sessions using one auth scope. The raw
+ * reading is never edited with age: how old or reset it is derives from the
+ * clock (describeQuotaUsage), so a quiet account keeps its last known value.
+ */
 export interface SessionQuotaUsageSnapshot {
   fiveHour: SessionQuotaWindowSnapshot;
   weekly: SessionQuotaWindowSnapshot;
@@ -13,12 +17,12 @@ export interface SessionQuotaUsageSnapshot {
   history?: QuotaHistoryPoint[];
 }
 
-import { createHash } from 'node:crypto';
 import type { QuotaHistoryPoint } from './quota-burn.js';
 import { tailLines } from './transcript-usage.js';
 
 type JsonRecord = Record<string, unknown>;
 
+/** A reading older than this is shown as stale, not hidden: it is still the last known value. */
 export const SESSION_QUOTA_USAGE_MAX_AGE_MS = 15 * 60_000;
 export const QUOTA_AMBER_AT_PERCENT = 75;
 export const QUOTA_RED_AT_PERCENT = 90;
@@ -130,42 +134,72 @@ export function readCodexTranscriptQuota(
   return undefined;
 }
 
-/**
- * One opaque in-memory key per profile + provider + config home: sessions in a
- * scope share one subscription account. null = no subscription quota to show.
- */
-export function quotaScope(
-  userProfileId: string,
-  provider: string | undefined,
-  env: Record<string, string | undefined>,
-): string | null {
-  let home: string;
-  if (provider === 'claude') {
-    if (!isClaudeSubscriptionQuotaEnvironment(env)) return null;
-    home = env.CLAUDE_CONFIG_DIR ?? '';
-  } else if (provider === 'codex') {
-    home = env.CODEX_HOME ?? '';
-  } else {
-    return null;
-  }
-  return createHash('sha256').update(`${userProfileId}\0${provider}\0${home}`).digest('hex');
+export type QuotaProvider = 'claude' | 'codex';
+
+function usableWindow(window: SessionQuotaWindowSnapshot, now: number): boolean {
+  return Number.isFinite(window.usedPercent)
+    && window.usedPercent >= 0
+    && window.usedPercent <= 100
+    && Number.isFinite(window.resetsAtEpochMs)
+    && window.resetsAtEpochMs > now;
 }
 
-export function isFreshQuotaUsageSnapshot(
-  snapshot: SessionQuotaUsageSnapshot,
-  now: number,
-  maxAgeMs: number,
-): boolean {
+/**
+ * A reading the ledger may take: complete, in range, measured no later than
+ * now, and both windows still open. Age is NOT a criterion: an old reading
+ * that is still true is the last known value, not noise.
+ */
+export function isUsableQuotaUsage(snapshot: SessionQuotaUsageSnapshot, now: number): boolean {
   return Number.isFinite(snapshot.measuredAtEpochMs)
     && snapshot.measuredAtEpochMs > 0
     && snapshot.measuredAtEpochMs <= now
-    && now - snapshot.measuredAtEpochMs <= maxAgeMs
-    && [snapshot.fiveHour, snapshot.weekly].every(window =>
-      Number.isFinite(window.usedPercent)
-      && window.usedPercent >= 0
-      && window.usedPercent <= 100
-      && Number.isFinite(window.resetsAtEpochMs)
-      && window.resetsAtEpochMs > now);
+    && usableWindow(snapshot.fiveHour, now)
+    && usableWindow(snapshot.weekly, now);
+}
+
+/** One window as of now. usedPercent is null when the window has reset: the old number no longer describes it. */
+export interface QuotaWindowReading {
+  usedPercent: number | null;
+  resetsAtEpochMs: number;
+}
+
+/** What a stored reading means at a given moment; the one shape every consumer reads. */
+export interface QuotaUsageReading {
+  fiveHour: QuotaWindowReading;
+  weekly: QuotaWindowReading;
+  measuredAt: number;
+  /** Measured within the freshness limit; false means "as of measuredAt", still the best known value. */
+  fresh: boolean;
+  /** Both windows still open, so every percent is known. */
+  valid: boolean;
+}
+
+function windowReading(window: SessionQuotaWindowSnapshot, now: number): QuotaWindowReading {
+  return {
+    usedPercent: now > window.resetsAtEpochMs ? null : window.usedPercent,
+    resetsAtEpochMs: window.resetsAtEpochMs,
+  };
+}
+
+/**
+ * Age and window resets are derived from the clock, never written back, so a
+ * quiet account keeps its last known value instead of dropping out. Only a
+ * window past its reset time is unknown.
+ */
+export function describeQuotaUsage(
+  snapshot: SessionQuotaUsageSnapshot,
+  now: number,
+  maxAgeMs: number = SESSION_QUOTA_USAGE_MAX_AGE_MS,
+): QuotaUsageReading {
+  const fiveHour = windowReading(snapshot.fiveHour, now);
+  const weekly = windowReading(snapshot.weekly, now);
+  return {
+    fiveHour,
+    weekly,
+    measuredAt: snapshot.measuredAtEpochMs,
+    fresh: now - snapshot.measuredAtEpochMs <= maxAgeMs,
+    valid: fiveHour.usedPercent !== null && weekly.usedPercent !== null,
+  };
 }
 
 export function quotaUsageLevel(usedPercent: number): 'ok' | 'warn' | 'hot' {

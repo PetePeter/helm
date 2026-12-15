@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createQuotaHistoryStore } from '../../src/session/quota-history-persistence.js';
 import { SessionQuotaUsageTracker } from '../../src/session/session-quota-usage-tracker.js';
 import { QUOTA_HISTORY_BUCKET_MS } from '../../src/session/quota-burn.js';
+import { QuotaLedger } from '../../src/session/quota-ledger.js';
 
 vi.mock('../../src/utils/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
@@ -23,7 +24,8 @@ function manager() {
 
 function tracker(file: string, now: () => number) {
   const sm = manager();
-  const t = new SessionQuotaUsageTracker({ sessionManager: sm, scopeFor: () => 'scope', now, historyStore: createQuotaHistoryStore(file) });
+  const ledger = new QuotaLedger({ cliTypes: () => ['claude-code'], revision: () => 0, accountOf: () => ({ scope: 'scope', provider: 'claude' }), now });
+  const t = new SessionQuotaUsageTracker({ sessionManager: sm, ledger, now, historyStore: createQuotaHistoryStore(file) });
   return { t, sm };
 }
 

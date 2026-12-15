@@ -8,7 +8,7 @@ import type { ConfigLoader } from '../config/loader.js';
 import type { PlanManager } from '../session/plan-manager.js';
 import type { SessionManager } from '../session/manager.js';
 import type { SessionEta, SessionInfo } from '../types/session.js';
-import type { SessionQuotaUsageSnapshot } from '../session/quota-usage.js';
+import type { SessionQuotaUsageSnapshot, SessionQuotaWindowSnapshot } from '../session/quota-usage.js';
 import { SessionChangeFeed, type SessionFeedCursor } from '../session/session-change-feed.js';
 import type { PtyManager } from '../session/pty-manager.js';
 import type { TerminalReadMode } from '../session/terminal-output-buffer.js';
@@ -134,6 +134,13 @@ export interface SessionListChanges {
   removed: string[];
 }
 
+/** A session's quota as sent to the phone and MCP clients. */
+export type SessionQuotaSummary = Omit<SessionQuotaUsageSnapshot, 'fiveHour' | 'weekly'> & {
+  fiveHour: SessionQuotaWindowSnapshot | null;
+  weekly: SessionQuotaWindowSnapshot | null;
+  stale?: true;
+};
+
 export interface SessionSummary {
   id: string;
   name: string;
@@ -144,8 +151,13 @@ export interface SessionSummary {
   workingDir?: string;
   /** Compact current context for mobile rows; omitted when usage is unknown. */
   context?: SessionContextSummary;
-  /** Complete live subscription quota for the session's matching auth scope. */
-  quotaUsage?: SessionQuotaUsageSnapshot | null;
+  /**
+   * Last known subscription quota for the session's account. `stale` marks a
+   * reading older than the freshness limit (still the best value known). A
+   * window that has reset is null, since its old percent would be wrong; both
+   * reset means no quota at all.
+   */
+  quotaUsage?: SessionQuotaSummary | null;
   /** Current local git branch; omitted for main/master and non-repositories. */
   gitBranch?: string;
   projectId?: string;

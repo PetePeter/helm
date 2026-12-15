@@ -143,8 +143,9 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
         if (session.contextUsage !== undefined && !isContextUsageSnapshot(session.contextUsage)) {
           delete session.contextUsage;
         }
-        // Subscription quota is live provider data: never restore an old
-        // account reading after Helm restarts, even from a hand-edited file.
+        // Quota is per account, not per session: QuotaLedger persists it and the
+        // tracker re-applies it on start, so a stale per-session copy is never
+        // restored, even from a hand-edited file.
         delete session.quotaUsage;
         if (session.contextHistory !== undefined) {
           const samples = Array.isArray(session.contextHistory) ? session.contextHistory.filter(isContextUsageSample) : [];

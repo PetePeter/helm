@@ -8,12 +8,22 @@
 import { computed, ref } from 'vue';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionQuotaUsageSnapshot } from '../../../src/types/session.js';
 import { contextRing, resolveContextLimits } from '../../../src/session/context-limits.js';
-import { isFreshQuotaUsageSnapshot, quotaUsageLevel, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../../src/session/quota-usage.js';
+import { describeQuotaUsage, quotaUsageLevel, type QuotaUsageReading } from '../../../src/session/quota-usage.js';
 import { getActivityColor } from '../../state-colors.js';
 import { resolveCliTypeRecord } from '../../utils.js';
-import { formatQuotaBurn, formatQuotaResetIn, sessionContextUsageTitle } from '../../session-context-usage.js';
+import { formatQuotaAsOf, formatQuotaBurn, formatQuotaResetIn, sessionContextUsageTitle } from '../../session-context-usage.js';
+import { useNow } from '../../composables/useNow.js';
 import { quotaBurn } from '../../../src/session/quota-burn.js';
 import { contextPercent, usageChart, type UsageChartPoint } from '../../../src/session/usage-chart.js';
+
+function sameQuotaReading(a: QuotaUsageReading, b: QuotaUsageReading): boolean {
+  return a.fresh === b.fresh
+    && a.measuredAt === b.measuredAt
+    && a.fiveHour.usedPercent === b.fiveHour.usedPercent
+    && a.fiveHour.resetsAtEpochMs === b.fiveHour.resetsAtEpochMs
+    && a.weekly.usedPercent === b.weekly.usedPercent
+    && a.weekly.resetsAtEpochMs === b.weekly.resetsAtEpochMs;
+}
 
 const props = withDefaults(defineProps<{
   activityLevel: string;
@@ -33,9 +43,24 @@ const ring = computed(() => (props.contextUsage ? contextRing(props.contextUsage
 // Whole-pixel radii keep the stroke edges crisp; a fractional edge anti-aliases the gap away.
 const thickness = computed(() => Math.max(2, Math.round(props.size * 0.18)));
 const quotaGap = computed(() => Math.max(2, Math.round(props.size * 0.12)));
-const quota = computed(() => (props.quotaUsage && isFreshQuotaUsageSnapshot(props.quotaUsage, Date.now(), SESSION_QUOTA_USAGE_MAX_AGE_MS)
-  ? props.quotaUsage
-  : null));
+// The row holds the account's last known reading however old; age and resets
+// are read off the clock here, so a quiet account is marked stale, never hidden.
+const now = useNow();
+const quota = computed(() => props.quotaUsage ?? null);
+// Rebuilt from the clock every tick, but handed on unchanged unless something a
+// row shows has moved: a fresh object each tick would re-render every session's ring.
+const reading = computed<QuotaUsageReading | null>((previous) => {
+  if (!quota.value) return null;
+  const next = describeQuotaUsage(quota.value, now.value);
+  return previous && sameQuotaReading(previous, next) ? previous : next;
+});
+const quotaStale = computed(() => reading.value !== null && !reading.value.fresh);
+const quotaAsOf = computed(() => (quotaStale.value && reading.value ? formatQuotaAsOf(reading.value.measuredAt, now.value) : undefined));
+const quotaArcs = computed(() => {
+  const r = reading.value;
+  if (!r) return [];
+  return ([['fiveHour', 'left'], ['weekly', 'right']] as const).map(([key, side]) => ({ key, side, used: r[key].usedPercent }));
+});
 const indicatorSize = computed(() => props.size + (quota.value ? 2 * (quotaGap.value + thickness.value) : 0));
 const ringRadius = computed(() => (props.size - thickness.value) / 2);
 const quotaRadius = computed(() => (indicatorSize.value - thickness.value) / 2);
@@ -57,21 +82,28 @@ const style = computed(() => ({
 const cardAt = ref<{ top: number; left: number } | null>(null);
 // One row per chart line, all % USED; amber/red still win over the line hue.
 const usageRows = computed(() => {
-  const rows: { key: string; label: string; usedPercent: number; level: string; resetIn?: string; burn?: string; burnHot?: boolean }[] = [];
+  const rows: { key: string; label: string; usedPercent: number | null; level: string; resetIn?: string; burn?: string; burnHot?: boolean }[] = [];
   const last = props.contextHistory?.at(-1) ?? (props.contextUsage ? { tokens: props.contextUsage.tokens } : undefined);
   const ctxPct = last ? contextPercent(last.tokens, limits.value) : undefined;
   if (ctxPct !== undefined) rows.push({ key: 'context', label: 'Context', usedPercent: Math.round(ctxPct), level: ring.value?.level ?? 'ok' });
   const q = quota.value;
-  if (q) {
-    const now = Date.now();
+  const r = reading.value;
+  if (q && r) {
     for (const [key, label] of [['fiveHour', '5h'], ['weekly', 'Week']] as const) {
-      const burn = quotaBurn(q.history ?? [], q, key, now);
+      const used = r[key].usedPercent;
+      if (used === null) {
+        // The window ended after this reading, so its percent is no longer true.
+        rows.push({ key, label, usedPercent: null, level: 'unknown', resetIn: 'window reset, awaiting a new reading' });
+        continue;
+      }
+      // A burn rate extrapolates to now, which is meaningless from an old reading.
+      const burn = r.fresh ? quotaBurn(q.history ?? [], q, key, now.value) : null;
       rows.push({
         key,
         label,
-        usedPercent: Math.round(q[key].usedPercent),
-        level: quotaUsageLevel(q[key].usedPercent),
-        resetIn: formatQuotaResetIn(q[key].resetsAtEpochMs, now),
+        usedPercent: Math.round(used),
+        level: quotaUsageLevel(used),
+        resetIn: formatQuotaResetIn(q[key].resetsAtEpochMs, now.value),
         burn: formatQuotaBurn(burn),
         burnHot: burn?.beforeReset ?? false,
       });
@@ -81,7 +113,7 @@ const usageRows = computed(() => {
 });
 const CHART = { width: 280, height: 90 };
 const chart = computed(() => {
-  const c = usageChart(props.contextHistory, limits.value, quota.value, Date.now());
+  const c = usageChart(props.contextHistory, limits.value, quota.value, now.value);
   if (!c) return null;
   const y = (pct: number) => CHART.height * (1 - Math.min(pct, c.ceiling) / c.ceiling);
   const line = (points: UsageChartPoint[]) => points.map((p) => `${(p.x * CHART.width).toFixed(1)},${y(p.pct).toFixed(1)}`).join(' ');
@@ -104,28 +136,28 @@ function showCard(event: MouseEvent): void {
 <template>
   <span
     class="context-ring"
-    :class="{ 'has-quota': quota }"
+    :class="{ 'has-quota': quota, 'is-stale': quotaStale }"
     :style="style"
     @mouseenter="showCard"
     @mouseleave="cardAt = null"
   >
     <svg v-if="quota" class="quota-ring" :viewBox="`0 0 ${indicatorSize} ${indicatorSize}`" aria-hidden="true">
-      <path class="quota-ring__track" :d="quotaArc('left')" />
-      <path class="quota-ring__track" :d="quotaArc('right')" />
-      <path
-        class="quota-ring__arc"
-        :class="`level-${quotaUsageLevel(quota.fiveHour.usedPercent)}`"
-        pathLength="100"
-        :style="{ strokeDasharray: `${100 - quota.fiveHour.usedPercent} 100` }"
-        :d="quotaArc('left')"
-      />
-      <path
-        class="quota-ring__arc"
-        :class="`level-${quotaUsageLevel(quota.weekly.usedPercent)}`"
-        pathLength="100"
-        :style="{ strokeDasharray: `${100 - quota.weekly.usedPercent} 100` }"
-        :d="quotaArc('right')"
-      />
+      <template v-for="arc in quotaArcs" :key="arc.key">
+        <path
+          class="quota-ring__track"
+          :class="{ 'quota-ring__track--unknown': arc.used === null }"
+          pathLength="100"
+          :d="quotaArc(arc.side)"
+        />
+        <path
+          v-if="arc.used !== null"
+          class="quota-ring__arc"
+          :class="`level-${quotaUsageLevel(arc.used)}`"
+          pathLength="100"
+          :style="{ strokeDasharray: `${100 - arc.used} 100` }"
+          :d="quotaArc(arc.side)"
+        />
+      </template>
     </svg>
     <span
       class="context-ring__inner"
@@ -164,13 +196,14 @@ function showCard(event: MouseEvent): void {
         </svg>
         <div v-for="row in usageRows" :key="row.key" class="usage-row" :class="[`usage-row--${row.key}`, `level-${row.level}`]">
           <span class="usage-row__label">{{ row.label }}</span>
-          <span class="usage-row__bar"><span class="usage-row__fill" :style="{ width: `${Math.min(row.usedPercent, 100)}%` }" /></span>
-          <span class="usage-row__pct">{{ row.usedPercent }}%</span>
+          <span class="usage-row__bar"><span class="usage-row__fill" :style="{ width: `${Math.min(row.usedPercent ?? 0, 100)}%` }" /></span>
+          <span class="usage-row__pct">{{ row.usedPercent === null ? 'unknown' : `${row.usedPercent}%` }}</span>
           <span v-if="row.resetIn || row.burn" class="usage-row__reset">
             {{ row.resetIn }}<template v-if="row.resetIn && row.burn"> · </template>
             <span v-if="row.burn" :class="{ 'usage-row__burn--hot': row.burnHot }">{{ row.burn }}</span>
           </span>
         </div>
+        <div v-if="quotaAsOf" class="usage-asof">Quota as of {{ quotaAsOf }}</div>
       </div>
     </Teleport>
   </span>
@@ -211,6 +244,10 @@ function showCard(event: MouseEvent): void {
   stroke-linecap: butt;
 }
 .quota-ring__track { stroke: var(--border); }
+/* Unknown, not empty: an empty arc would read as fully used. */
+.quota-ring__track--unknown { stroke-dasharray: 3 4; }
+/* An old reading is still the best value known; dim it rather than drop it. */
+.context-ring.is-stale .quota-ring { opacity: 0.5; }
 .quota-ring__arc { --quota-color: var(--accent); stroke: var(--quota-color); }
 .quota-ring__arc.level-warn { --quota-color: var(--status-blocked); }
 .quota-ring__arc.level-hot { --quota-color: var(--danger); }
@@ -281,6 +318,7 @@ function showCard(event: MouseEvent): void {
 .usage-row__fill { display: block; height: 100%; border-radius: 3px; background: var(--row-color); }
 .usage-row__reset { grid-column: 2 / 4; color: var(--text-secondary); }
 .usage-row__burn--hot { color: var(--danger); }
+.usage-asof { margin-top: var(--spacing-xs); color: var(--text-secondary); font-size: var(--font-size-xs); }
 .usage-chart { display: block; overflow: visible; background: var(--bg-secondary); border-radius: 4px; }
 .usage-chart__guide { stroke: var(--border); vector-effect: non-scaling-stroke; }
 /* Dashes mark limits; hue tells the lines apart. */

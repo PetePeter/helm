@@ -25,11 +25,28 @@ import { deviceIdFromMobileSessionId } from '../../mobile/mobile-identity.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
-import { isFreshQuotaUsageSnapshot, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../session/quota-usage.js';
+import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
 import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
+
+/**
+ * Judged against the clock when the row is built, so a reading held across a
+ * reset is corrected on its next send. A window that has reset goes out as
+ * null (its old percent is no longer true) while the other keeps its value; an
+ * old but still-open reading is kept and flagged `stale`. With both windows
+ * reset there is nothing true to send.
+ */
+function summarizeQuotaUsage(quota: SessionQuotaUsageSnapshot | null | undefined): SessionSummary['quotaUsage'] {
+  if (!quota) return null;
+  const reading = describeQuotaUsage(quota, Date.now());
+  const fiveHour = reading.fiveHour.usedPercent === null ? null : quota.fiveHour;
+  const weekly = reading.weekly.usedPercent === null ? null : quota.weekly;
+  if (!fiveHour && !weekly) return null;
+  if (fiveHour && weekly && reading.fresh) return quota;
+  return { ...quota, fiveHour, weekly, ...(reading.fresh ? {} : { stale: true as const }) };
+}
 
 /**
  * Session lifecycle: list, get, spawn, close, read terminal.
@@ -538,9 +555,7 @@ export class HelmSessionService {
         ...(context.window !== undefined ? { window: context.window } : {}),
         ...(context.level ? { level: context.level } : {}),
       } } : {}),
-      // Stale readings are dropped here so every consumer (phone, MCP) gets the desktop's freshness rule.
-      quotaUsage: session.quotaUsage && isFreshQuotaUsageSnapshot(session.quotaUsage, Date.now(), SESSION_QUOTA_USAGE_MAX_AGE_MS)
-        ? session.quotaUsage : null,
+      quotaUsage: summarizeQuotaUsage(session.quotaUsage),
       ...(cliEntry?.noPromptCache ? { noPromptCache: true } : {}),
       ...(session.mission ? { mission: { ...session.mission } } : {}),
       ...(session.eta ? { eta: { ...session.eta } } : {}),
