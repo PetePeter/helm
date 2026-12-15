@@ -57,7 +57,6 @@ import { registerFilterPreference } from '../../stores/filter-preferences.js';
 
 const props = defineProps<{ sessionId: string }>();
 const emit = defineEmits<{
-  (e: 'pop-out'): void;
 }>();
 
 const viewer = useArtifactViewer();
@@ -729,7 +728,6 @@ watch(() => props.sessionId, (id) => { void viewer.setActiveSession(id); });
           <option value="manifesto">Manifesto</option>
         </select>
         <AppButton variant="secondary" size="sm" title="Pick a file to attach" @click="onAttachFile">📎</AppButton>
-        <button class="ap-ico" title="Pop out with terminal" @click="emit('pop-out')">⧉</button>
       </div>
     </div>
 

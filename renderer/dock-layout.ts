@@ -115,45 +115,9 @@ function createClassicLayout(): DockWorkspaceLayout {
   };
 }
 
-/**
- * Generic default for a profile: centre-homed panes tabbed in one group, every
- * other pane in the edge dock its descriptor names as home.
- */
-function createProfileLayout(profile: DockProfileId): DockWorkspaceLayout {
-  const panes = listProfilePanes(profile);
-  const centre = panes.filter(p => p.home === 'center').map(p => p.id);
-  const bySide = DOCK_SIDES
-    .map(side => ({ side, ids: panes.filter(p => p.home === side).map(p => p.id) }))
-    .filter(entry => entry.ids.length > 0);
-
-  let root: DockNode = centre.length ? group(centre, centre[0]) : { type: 'empty' };
-
-  // Horizontal edges first so the vertical ones span the finished row, matching
-  // how a dragged top/bottom edge dock lands on an existing layout.
-  for (const direction of ['horizontal', 'vertical'] as const) {
-    const edges = bySide.filter(e => ZONE_GEOMETRY[e.side].direction === direction);
-    if (!edges.length) continue;
-    const children: DockNode[] = [];
-    const sizes: number[] = [];
-    const centreShare = 1 - DEFAULT_EDGE_RATIO * edges.length;
-    for (const edge of edges.filter(e => ZONE_GEOMETRY[e.side].before)) {
-      children.push(dock(edge.side, DEFAULT_DOCK_MODES[edge.side] ?? 'pinned', group(edge.ids)));
-      sizes.push(DEFAULT_EDGE_RATIO);
-    }
-    children.push(root);
-    sizes.push(centreShare);
-    for (const edge of edges.filter(e => !ZONE_GEOMETRY[e.side].before)) {
-      children.push(dock(edge.side, DEFAULT_DOCK_MODES[edge.side] ?? 'pinned', group(edge.ids)));
-      sizes.push(DEFAULT_EDGE_RATIO);
-    }
-    root = split(direction, children, sizes);
-  }
-
-  return { version: DOCK_LAYOUT_VERSION, root, closed: [] };
-}
-
 export function createDefaultLayout(profile: DockProfileId = 'main'): DockWorkspaceLayout {
-  return profile === 'main' ? createClassicLayout() : createProfileLayout(profile);
+  void profile;
+  return createClassicLayout();
 }
 
 // ---------------------------------------------------------------------------

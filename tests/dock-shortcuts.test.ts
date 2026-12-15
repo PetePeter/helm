@@ -35,11 +35,6 @@ describe('workspace shortcuts', () => {
     expect(new Set(letters).size).toBe(letters.length);
   });
 
-  it('resolves only panes available to the selected window profile', () => {
-    expect(getDockShortcutPane(chord('t'), 'popout')).toBe(PANE_TERMINAL);
-    expect(getDockShortcutPane(chord('s'), 'popout')).toBeNull();
-  });
-
   it('matches Ctrl+Shift and Meta+Shift case-insensitively', () => {
     expect(getDockShortcutPane(chord('T'))).toBe(PANE_TERMINAL);
     expect(getDockShortcutPane({ key: 'm', ctrlKey: false, metaKey: true, shiftKey: true, altKey: false })).toBe(PANE_MEMORIES);

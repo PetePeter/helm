@@ -39,18 +39,15 @@ export interface HelmPaneContext {
   /**
    * Session list / spawn / scheduler actions.
    *
-   * Absent in the pop-out profile: none of its panes drive the session list, and
-   * the controller is rooted in the main-window bootstrap graph, so a pop-out
-   * cannot honestly construct one. Panes that need it use
-   * `useHelmMainPaneContext`, which is only satisfiable by the main shell.
+   * Optional so a window without a session list (the planner pop-out) can still
+   * provide a context. Panes that need it use `useHelmMainPaneContext`, which is
+   * only satisfiable by the main shell.
    */
   sidebar?: SidebarController;
   planWorkspace: PlanWorkspaceController;
   groups: PaneGroupActions;
   /** Activate a session and reveal its artifacts (session-card badge entry point). */
   showArtifactsForSession: (sessionId: string) => void;
-  /** Pop the active session out; its artifact panel travels with the terminal. */
-  popOutArtifacts: () => void;
 }
 
 /** Context as seen by a pane that only the main window ever hosts. */

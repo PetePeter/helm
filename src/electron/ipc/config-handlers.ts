@@ -7,7 +7,7 @@
 
 import { ipcMain, dialog, BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { type ConfigLoader, type PlanFilterConfig, type EditorPrefs, type FleetConfig, type WorkspaceLayoutProfile } from '../../config/loader.js';
+import { type ConfigLoader, type PlanFilterConfig, type EditorPrefs, type FleetConfig } from '../../config/loader.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 import type { LocalhostMcpServer } from '../../mcp/localhost-mcp-server.js';
 import type { ProjectStore } from '../../session/project-store.js';
@@ -507,18 +507,18 @@ export function setupConfigHandlers(
   // treats it as an opaque settings value so an older build can still load
   // settings written by a newer renderer; the renderer validates and falls
   // back before using it.
-  ipcMain.handle('config:getWorkspaceLayout', (_event, profile?: WorkspaceLayoutProfile) => {
+  ipcMain.handle('config:getWorkspaceLayout', () => {
     try {
-      return configLoader.getWorkspaceLayout(profile);
+      return configLoader.getWorkspaceLayout();
     } catch (error) {
       logger.error(`[IPC] Failed to get workspace layout: ${error}`);
       return undefined;
     }
   });
 
-  ipcMain.handle('config:setWorkspaceLayout', (_event, layout: unknown, profile?: WorkspaceLayoutProfile) => {
+  ipcMain.handle('config:setWorkspaceLayout', (_event, layout: unknown) => {
     try {
-      configLoader.setWorkspaceLayout(layout, profile);
+      configLoader.setWorkspaceLayout(layout);
       return { success: true };
     } catch (error) {
       logger.error(`[IPC] Failed to set workspace layout: ${error}`);

@@ -471,8 +471,6 @@ export interface SettingsConfig {
    * falls back to the default layout instead.
    */
   workspaceLayout?: unknown;
-  /** Same contract, for the shared snap-out pop-out profile. */
-  popoutWorkspaceLayout?: unknown;
   voice?: VoiceConfig;
   mcp?: McpConfig;
   fleet?: FleetConfig;
@@ -509,22 +507,6 @@ export interface SettingsConfig {
   };
   /** Pre-rename key, read-only migration input for `fleet`. Never written. */
   federation?: FleetConfig;
-}
-
-/**
- * Which window profile a stored dock layout belongs to. Mirrors the renderer's
- * `DockProfileId`; duplicated as a plain union rather than imported so main
- * keeps no dependency on renderer code.
- */
-export type WorkspaceLayoutProfile = 'main' | 'popout';
-
-const WORKSPACE_LAYOUT_FIELDS = {
-  main: 'workspaceLayout',
-  popout: 'popoutWorkspaceLayout',
-} as const;
-
-function workspaceLayoutField(profile: WorkspaceLayoutProfile): 'workspaceLayout' | 'popoutWorkspaceLayout' {
-  return WORKSPACE_LAYOUT_FIELDS[profile] ?? WORKSPACE_LAYOUT_FIELDS.main;
 }
 
 export interface SessionGroupPrefs {
@@ -1100,15 +1082,15 @@ export class ConfigLoader {
    * The main profile keeps the original `workspaceLayout` key so existing
    * settings load untouched; other profiles get their own field.
    */
-  getWorkspaceLayout(profile: WorkspaceLayoutProfile = 'main'): unknown {
+  getWorkspaceLayout(): unknown {
     this.ensureLoaded();
-    return this.settings![workspaceLayoutField(profile)];
+    return this.settings!.workspaceLayout;
   }
 
   /** Persist the renderer-owned dock tree without interpreting its schema here. */
-  setWorkspaceLayout(layout: unknown, profile: WorkspaceLayoutProfile = 'main'): void {
+  setWorkspaceLayout(layout: unknown): void {
     this.ensureLoaded();
-    this.settings![workspaceLayoutField(profile)] = layout;
+    this.settings!.workspaceLayout = layout;
     this.saveSettings();
   }
 

@@ -1414,19 +1414,18 @@ describe('ConfigLoader', () => {
       expect(onDisk.workspaceLayout).toEqual(createDefaultLayout());
     });
 
-    it('stores the pop-out profile under its own key, leaving the main layout alone', () => {
-      const mainLayout = createDefaultLayout('main');
-      const popoutLayout = createDefaultLayout('popout');
+    it('remembers grid window bounds and font per monitor, merging the two', () => {
       loader.load();
-      loader.setWorkspaceLayout(mainLayout);
-      loader.setWorkspaceLayout(popoutLayout, 'popout');
+      expect(loader.getGridMonitorPrefs('2560x1440@100')).toBeNull();
 
-      expect(loader.getWorkspaceLayout()).toEqual(mainLayout);
-      expect(loader.getWorkspaceLayout('popout')).toEqual(popoutLayout);
+      loader.setGridMonitorPrefs('2560x1440@100', { bounds: { x: 10, y: 20, width: 1200, height: 800 } });
+      loader.setGridMonitorPrefs('2560x1440@100', { font: 11 });
+      loader.setGridMonitorPrefs('1920x1080@100', { font: 16 });
 
+      expect(loader.getGridMonitorPrefs('2560x1440@100')).toEqual({ bounds: { x: 10, y: 20, width: 1200, height: 800 }, font: 11 });
+      expect(loader.getGridMonitorPrefs('1920x1080@100')).toEqual({ font: 16 });
       const onDisk = readYaml<any>('settings.yaml');
-      expect(onDisk.workspaceLayout).toEqual(mainLayout);
-      expect(onDisk.popoutWorkspaceLayout).toEqual(popoutLayout);
+      expect(onDisk.gridWindows['2560x1440@100'].font).toBe(11);
     });
 
     it('throws before configuration is loaded', () => {

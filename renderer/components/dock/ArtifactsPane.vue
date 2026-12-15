@@ -21,7 +21,6 @@ const timeActivity = useTimeActivity(() => (state.activeSessionId ? { sessionId:
   <div v-if="state.activeSessionId" class="artifacts-pane-input" @keydown="timeActivity.onKeydown">
     <ArtifactViewer
       :session-id="state.activeSessionId"
-      @pop-out="pane.popOutArtifacts"
     />
   </div>
 </template>
