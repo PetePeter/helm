@@ -28,6 +28,7 @@ import {
   joinMemberSession,
   selectAskRail,
   selectPendingBanner,
+  factoryCapView,
 } from '../../factory/factory-tree.js';
 import { factoryClient } from '../../ipc/clients.js';
 import { formatElapsed } from '../../../src/utils/time-parser.js';
@@ -80,6 +81,7 @@ const merges = computed(() => recentMerges(factory.value));
 const railVisible = computed(() => rail.value.open.length > 0 || rail.value.settled.length > 0 || merges.value.length > 0);
 const settledOpen = ref(false);
 const pausing = ref(false);
+const capView = computed(() => factory.value ? factoryCapView(factory.value.cap, now.value) : null);
 const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? [], sessionIndex.value, now.value));
 
 function open(sessionId: string, view: FactorySessionView): void {
@@ -191,6 +193,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-kv">Workers <b>{{ factory.workerCount }}/{{ factory.maxWorkers }}</b></span>
         <span class="factory-kv">Push <b>{{ factory.pushToRemote ? 'on' : 'off' }}</b></span>
         <Badge v-if="factory.paused" tone="warn" title="No new spawns or merges until you resume; running workers carry on">⏸ Paused by you</Badge>
+        <Badge v-if="capView" :tone="capView.tone" :title="capView.banner">{{ capView.label }}</Badge>
         <span v-if="factory.intakeCount > 0" class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
         <span v-if="factory.readyCount > 0" class="factory-chip factory-chip--ready" title="Plans that can be started now">{{ factory.readyCount }} ready to start</span>
 
@@ -230,6 +233,10 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           @click="settingsOpen = !settingsOpen"
         >⚙ Settings</AppButton>
       </header>
+
+      <p v-if="capView" class="factory-cap" :class="`factory-cap--${capView.tone}`" role="status">
+        <span aria-hidden="true">⚠</span> {{ capView.banner }}
+      </p>
 
       <FactorySettingsForm v-if="settingsOpen" :key="factory.id" :factory="factory" @close="settingsOpen = false" />
 
@@ -413,6 +420,17 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 .factory-quota__fill { display: block; height: 100%; background: var(--quota-color); }
 .factory-quota__pct { min-width: 3ch; text-align: right; }
 
+.factory-cap {
+  --cap-color: var(--status-blocked);
+  margin: var(--spacing-sm) var(--spacing-md) 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--cap-color);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cap-color) 9%, transparent);
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+}
+.factory-cap--error { --cap-color: var(--danger); }
 .factory-ask {
   display: flex;
   align-items: center;

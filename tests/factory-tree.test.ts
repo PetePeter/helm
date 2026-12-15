@@ -9,6 +9,7 @@ import {
   selectAskRail,
   selectPendingBanner,
   type FactorySessionLike,
+  factoryCapView,
 } from '../renderer/factory/factory-tree.js';
 import { factoryRole } from '../renderer/factory/factory-roles.js';
 import type { SessionQuotaUsageSnapshot } from '../src/session/quota-usage.js';
@@ -206,5 +207,22 @@ describe('factoryQuotaGroups', () => {
 
   it('is empty when no member reports a quota', () => {
     expect(factoryQuotaGroups(sampleTree(), indexSessions([session('fm')]), NOW)).toEqual([]);
+  });
+});
+
+describe('factoryCapView', () => {
+  const NOW = 1_800_000_000_000;
+  it('stays quiet when ok', () => {
+    expect(factoryCapView({ state: 'ok' }, NOW)).toBeNull();
+  });
+  it('winding shows the reason and when the window resets', () => {
+    const view = factoryCapView({ state: 'winding', reason: 'Claude 5h quota 92% used (cap 90%)', resumesAt: NOW + 90 * 60_000 }, NOW);
+    expect(view).toMatchObject({ tone: 'error', label: expect.stringMatching(/Winding down/) });
+    expect(view?.banner).toMatch(/^Claude 5h quota 92% used \(cap 90%\); spawning resumes when the window resets in 1h 30m/);
+  });
+  it('winding past its reset drops the countdown, stale shows the reason alone', () => {
+    expect(factoryCapView({ state: 'winding', reason: 'r', resumesAt: NOW - 1 }, NOW)?.banner).toBe('r');
+    expect(factoryCapView({ state: 'stale', reason: 'Codex quota reading is stale: 1 worker at a time' }, NOW))
+      .toEqual({ tone: 'warn', label: '◌ Stale reading · 1 worker', banner: 'Codex quota reading is stale: 1 worker at a time' });
   });
 });

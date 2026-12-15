@@ -12,6 +12,8 @@ import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, Sessi
 import type { SessionQuotaUsageSnapshot } from '../../src/session/quota-usage.js';
 import { isUsableQuotaUsage, quotaUsageLevel, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../src/session/quota-usage.js';
 import { formatSessionEta, type SessionEtaDisplay } from '../session-eta.js';
+import { formatQuotaResetIn } from '../session-context-usage.js';
+import type { FactoryCap } from '../../src/session/quota-cap.js';
 import { factoryRole, type FactoryRoleInfo } from './factory-roles.js';
 
 // ---------------------------------------------------------------------------
@@ -252,4 +254,22 @@ export function factoryQuotaGroups(
       resetsAtEpochMs: quota[key].resetsAtEpochMs,
     })),
   }));
+}
+
+export interface FactoryCapView {
+  label: string;
+  tone: 'warn' | 'error';
+  /** Banner line: the backend's reason, plus when spawning resumes if that is known. */
+  banner: string;
+}
+
+/** The header pill + banner for the quota cap; null when ok (the pill stays quiet). The state comes from main (session/quota-cap.ts). */
+export function factoryCapView(cap: FactoryCap, now: number): FactoryCapView | null {
+  if (cap.state === 'ok') return null;
+  const resumes = cap.resumesAt ? formatQuotaResetIn(cap.resumesAt, now) : undefined;
+  return {
+    label: cap.state === 'winding' ? '⏳ Winding down · quota' : '◌ Stale reading · 1 worker',
+    tone: cap.state === 'winding' ? 'error' : 'warn',
+    banner: resumes ? `${cap.reason}; spawning resumes when the window ${resumes}` : cap.reason ?? '',
+  };
 }
