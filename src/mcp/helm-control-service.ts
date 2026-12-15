@@ -1033,8 +1033,10 @@ export class HelmControlService extends EventEmitter {
       };
     }
     if (version === undefined) {
-      // The whole artifact goes back to the caller, every body included: a blank one would be read as real.
-      for (const v of artifact.versions) assertBodyReadable(artifact, v);
+      // The whole artifact goes back to the caller. Its newest body is what callers act on, so a blank
+      // one is refused; an older one that is gone for good must not lock the artifact out forever
+      // (it is still refused when asked for by version).
+      assertBodyReadable(artifact, artifact.versions[artifact.versions.length - 1]);
       return artifact;
     }
     const match = artifact.versions.find(v => v.version === version);

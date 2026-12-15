@@ -14,7 +14,7 @@ import { copyFile, readFile, stat, writeFile as fsWriteFile } from 'node:fs/prom
 import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { ArtifactManager } from '../../session/artifact-manager.js';
-import { isBodyUnreadable } from '../../session/artifact-lazy-version.js';
+import { isBodyUnreadable, unreadableMessage } from '../../session/artifact-lazy-version.js';
 import type { ArtifactIntent } from '../../types/artifact.js';
 import { MAX_ATTACHMENT_BYTES } from '../../types/artifact-attachment.js';
 import type { ArtifactAttachmentManager } from '../../session/artifact-attachment-manager.js';
@@ -109,7 +109,7 @@ export function setupArtifactHandlers(
     // A body that cannot be read right now would be exported as an empty file.
     const unreadable = artifact.versions[artifact.versions.length - 1];
     if (isBodyUnreadable(unreadable)) {
-      logger.error(`[artifact:export] ${artifactId} v${unreadable.version} cannot be read from disk right now — nothing exported`);
+      logger.error(`[artifact:export] ${unreadableMessage(artifact, unreadable)} — nothing exported`);
       return null;
     }
 
@@ -164,7 +164,7 @@ export function setupArtifactHandlers(
     const shown = artifact.versions.find(v => v.version === version)
       ?? artifact.versions[artifact.versions.length - 1];
     if (isBodyUnreadable(shown)) {
-      return { success: false, error: `Version ${shown.version} cannot be read from disk right now — try again` };
+      return { success: false, error: unreadableMessage(artifact, shown) };
     }
 
     const tmpDir = getTempDir(moduleDirname ?? '');
