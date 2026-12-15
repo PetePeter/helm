@@ -10,6 +10,7 @@ import { defineStore } from 'pinia';
 import { reactive, computed, watch } from 'vue';
 import type { NavItem, SessionGroup, SessionGroupPrefs } from '../session-groups.js';
 import { buildSessionGroups, buildFlatNavList, filterVisibleSessions } from '../session-groups.js';
+import { countHiddenSessions } from '../hidden-sessions.js';
 import { buildSessionShortcutMap } from '../utils/session-shortcut-map.js';
 import { state, type Session } from '../state.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
@@ -96,12 +97,7 @@ const visibleSessions = computed(() => filterVisibleSessions(
   sessionsState.showHiddenSessions,
 ));
 
-// Counts the active session too: it stays visible regardless, but excluding it
-// made "only hidden session is active" read as nothing hidden — the toggle
-// auto-reset and its button vanished.
-const hiddenSessionCount = computed(() => state.sessions.filter(session =>
-  !session.remote && session.hidden,
-).length);
+const hiddenSessionCount = computed(() => countHiddenSessions(state.sessions));
 
 export const sessionsState: SessionsScreenState = reactive({
   activeFocus: 'sessions',

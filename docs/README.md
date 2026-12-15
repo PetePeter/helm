@@ -34,6 +34,7 @@
 
 | Document | Content |
 |----------|---------|
+| [session-list-rows.md](session-list-rows.md) | Session List row anatomy — two lines, two-chip budget, one status icon, hover actions, slim groups, hidden footer link |
 | [session-list-previews.md](session-list-previews.md) | Session List rows — passive 5-line PTY tail, preview mode setting, message-flight envelopes (hold/ack) |
 | [chat-tab.md](chat-tab.md) | Desktop Chat pane — top-level session threads, origin tags, context header, and broker fan-out |
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |

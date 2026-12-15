@@ -6,8 +6,8 @@ it does not change the active terminal or receive input.
 
 Sessions marked hidden stay alive and keep their state across restarts, but are
 left out of the Session List and its navigation. The active session remains in
-the list while selected. Use **Show hidden (N)** in the list toolbar to reveal
-other hidden sessions; the control appears only when there are rows to reveal.
+the list while selected. Use the **Show hidden (N)** link under the list to reveal
+other hidden sessions; it appears only when there are rows to reveal.
 Each row's actions menu can hide or restore that session.
 
 ```mermaid
@@ -48,7 +48,8 @@ cancellation, completion, and deletion. Peer session lists do not load local tas
 ## Unread Chat count
 
 Local session rows show an outlined `N new` chip after the session name when
-that session has unread Chat messages. It counts incoming journal messages;
+that session has unread Chat messages (one of the row's two chips; see
+[session-list-rows.md](session-list-rows.md)). It counts incoming journal messages;
 user-originated turns and typed system records are excluded. The count comes
 from `useChatStore` and clears when that session's thread is visible in the
 active Chat pane. Peer rows do not show the local Chat count.
@@ -123,9 +124,9 @@ graph LR
 
 ## User notes (📝)
 
-The 📝 button beside 🔗 on a desktop row asks for a short note. On OK the note joins that row's notification carousel as its newest entry, so a note and any `notify_user` messages share one stack. It is stored with them (`llmNotifications` in localStorage) and survives a restart. Desktop only.
+The 📝 button beside 🔗 (shown on hover) on a desktop row asks for a short note. On OK the note joins that row's notification carousel as its newest entry, so a note and any `notify_user` messages share one stack. The stack is the row's 🔔N chip; the carousel opens on click. It is stored with them (`llmNotifications` in localStorage) and survives a restart. Desktop only.
 
-While the carousel holds a note, the carousel and the row are a solid, steady `--info` blue. They do not pulse: a note is a reminder you left yourself, not a request for attention like [flash_attention](flash-attention.md). Dismissing the note deletes it, and the blue clears once no notes remain.
+While the stack holds a note, the carousel and the row are a solid, steady `--info` blue. They do not pulse: a note is a reminder you left yourself, not a request for attention like [flash_attention](flash-attention.md). Dismissing the note deletes it, and the blue clears once no notes remain.
 
 ```mermaid
 graph LR
@@ -135,4 +136,4 @@ graph LR
   C -->|Dismiss| X[note deleted]
 ```
 
-The session ETA sits on the name line, in the slot the inline context graph used to fill.
+The session ETA takes the row's time slot on line 1 (see [session-eta.md](session-eta.md)).

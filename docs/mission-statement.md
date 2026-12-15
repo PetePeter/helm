@@ -87,9 +87,9 @@ pane (`dock/TerminalPane.vue`) and of the snapped-out terminal
 - No gamepad binding.
 
 **Session row.** `sidebar/SessionCard.vue` gives the row its own line under the
-name: the mission when set, else the CLI's terminal title. It ticker-scrolls only
-when it overflows (a short line stays still, hover pauses it, reduced-motion
-stops it), so the row stays one line tall while the full text is still readable.
+name: the mission when set, else the CLI's terminal title. It is one clipped
+line with an ellipsis (no scrolling marquee, which made a busy list restless);
+the full text is the line's tooltip.
 
 ## MCP
 

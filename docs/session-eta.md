@@ -26,7 +26,9 @@ session and are returned as `your_eta` by `session_info` and as `eta` by
 
 ## Desktop row
 
-The desktop session row shows `🏁 HH:MM` in local time, followed by `(~N)` once
+The desktop session row shows `🏁 HH:MM` in local time in the row's one time slot
+(it replaces the time since the last prompt while an ETA is set; that time moves to
+the row tooltip), followed by `(~N)` once
 the estimate carries a learned range (N = half the range, in minutes). Its tooltip includes the
 ETA, time remaining, the 80% range (or "no range yet"), set time, and optional
 note. After the ETA passes, the row
