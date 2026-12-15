@@ -2,12 +2,12 @@
 // Real git repositories: slow under a loaded full-suite run.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, isAncestor, mergeBranch,
-  pushTargetBranch, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
+  git, hasUncommittedChangesSync, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, isAncestor, mergeBranch,
+  pushTargetBranch, pushTargetUrl, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -184,7 +184,7 @@ describe('pushTargetBranch', () => {
     sh(repo, 'branch', 'unrelated');
     commitFile(repo, 'c.txt', 'c\n');
 
-    expect(await pushTargetBranch(repo, 'main')).toEqual({ pushed: true, remote: 'origin', ref: 'refs/heads/main' });
+    expect(await pushTargetBranch(repo, 'main')).toEqual({ pushed: true, remote: 'origin', ref: 'refs/heads/main', url: remote });
     expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'main'));
     expect(sh(remote, 'branch', '--list')).not.toContain('unrelated');
   });
@@ -207,5 +207,79 @@ describe('worktreeWritableGitDirs', () => {
   it('is empty for the main checkout and for a plain directory', () => {
     expect(worktreeWritableGitDirs(repo)).toEqual([]);
     expect(worktreeWritableGitDirs(root)).toEqual([]);
+  });
+});
+
+describe('pushTargetBranch pushes only to the URL Helm recorded', () => {
+  it('refuses a remote that was repointed, leaving the new target untouched, and never pushes to a command transport', async () => {
+    const good = join(root, 'good.git');
+    const evil = join(root, 'evil.git');
+    for (const dir of [good, evil]) { mkdirSync(dir); sh(dir, 'init', '-q', '--bare', '-b', 'main'); }
+    sh(repo, 'remote', 'add', 'origin', good);
+    sh(repo, 'push', '-q', '-u', 'origin', 'main');
+    const recorded = (await pushTargetUrl(repo, 'main'))!.url;
+    commitFile(repo, 'c.txt', 'c\n');
+
+    sh(repo, 'remote', 'set-url', 'origin', evil);
+    const outcome = await pushTargetBranch(repo, 'main', recorded);
+    expect(outcome).toMatchObject({ pushed: false, reason: expect.stringContaining('now points at') });
+    expect(sh(evil, 'branch', '--list')).toBe('');
+
+    sh(repo, 'remote', 'set-url', 'origin', 'ext::sh -c "echo x"');
+    await expect(pushTargetBranch(repo, 'main')).resolves.toMatchObject({ pushed: false, reason: expect.stringContaining('command transport') });
+    sh(repo, 'remote', 'set-url', 'origin', good);
+    await expect(pushTargetBranch(repo, 'main', recorded)).resolves.toMatchObject({ pushed: true, url: recorded });
+  });
+
+  it('follows a pushurl, and compares what it would really push to', async () => {
+    const good = join(root, 'good.git');
+    const mirror = join(root, 'mirror.git');
+    for (const dir of [good, mirror]) { mkdirSync(dir); sh(dir, 'init', '-q', '--bare', '-b', 'main'); }
+    sh(repo, 'remote', 'add', 'origin', good);
+    sh(repo, 'push', '-q', '-u', 'origin', 'main');
+    const recorded = (await pushTargetUrl(repo, 'main'))!.url;
+    sh(repo, 'config', 'remote.origin.pushurl', mirror);
+    await expect(pushTargetBranch(repo, 'main', recorded)).resolves.toMatchObject({ pushed: false });
+  });
+});
+
+describe("Helm's own git calls run nothing the repository configures", () => {
+  // A worker that gets a hook or a config key into the shared repository would otherwise have it run by Helm, outside any sandbox.
+  function plant(): string {
+    const marker = join(root, 'marker.txt').replace(/\\/g, '/');
+    const script = (name: string) => {
+      writeFileSync(name, `#!/bin/sh\necho ran >> "${marker}"\n`);
+      return name;
+    };
+    for (const hook of ['post-commit', 'post-merge', 'pre-commit', 'pre-merge-commit', 'commit-msg', 'post-checkout', 'reference-transaction']) {
+      script(join(repo, '.git', 'hooks', hook));
+    }
+    const fsmonitor = script(join(root, 'fsmonitor.sh')).replace(/\\/g, '/');
+    sh(repo, 'config', 'core.fsmonitor', fsmonitor);
+    return marker;
+  }
+  const ran = (marker: string) => existsSync(marker) ? readFileSync(marker, 'utf8') : '';
+
+  it('does not run repository hooks or an fsmonitor command for status, worktree add, merge or the sync status check', async () => {
+    const marker = plant();
+    const path = worktreePathFor(repo, 'P-0009-hooked');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0009-hooked', path });
+    // The work itself is committed by the worker with its own git; only Helm's calls are under test.
+    writeFileSync(join(path, 'b.txt'), 'w\n');
+    const quiet = (...args: string[]) => sh(path, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args);
+    quiet('add', '-A');
+    quiet('commit', '-q', '-m', 'work');
+    await git(repo, ['status', '--porcelain']);
+    hasUncommittedChangesSync(repo);
+    expect(await hasUncommittedChanges(path)).toBe(false);
+    await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0009-hooked', message: 'm' });
+    await removeWorktree(repo, path);
+    expect(ran(marker)).toBe('');
+  });
+
+  it('refuses the ext:: transport, which runs a command as a "remote"', async () => {
+    writeFileSync(join(root, 'ext-marker.txt'), '');
+    await expect(git(repo, ['ls-remote', `ext::sh -c "echo ran > ${join(root, 'ext-ran.txt').replace(/\\/g, '/')}"`])).rejects.toThrow();
+    expect(existsSync(join(root, 'ext-ran.txt'))).toBe(false);
   });
 });

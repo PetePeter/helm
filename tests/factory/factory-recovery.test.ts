@@ -4,7 +4,7 @@
  * factory_cleanup can still finish. Everything here is real git in a temp dir; sessions are rows.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
@@ -274,5 +274,36 @@ describe('the recycle bin keeps a factory member\'s place', () => {
     );
     expect(appended[0]).not.toHaveProperty('createdBySessionId');
     expect(appended[0]).not.toHaveProperty('factoryBranch');
+  });
+});
+
+describe('the push goes where Helm recorded, not where the remote now points', () => {
+  it('records the push URL before the first member exists and refuses a repointed remote at merge time', async () => {
+    const h = makeFactoryHarness({ git: true });
+    const remote = join(h.workDir, '..', 'good.git');
+    const evil = join(h.workDir, '..', 'evil.git');
+    for (const dir of [remote, evil]) { mkdirSync(dir); sh(dir, 'init', '-q', '--bare', '-b', 'main'); }
+    sh(h.workDir, 'remote', 'add', 'origin', remote);
+    sh(h.workDir, 'push', '-q', '-u', 'origin', 'main');
+    const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: true });
+    const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
+    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'S', cliTypeId: 'claude-code' });
+    expect(h.factories.get(factory.id)?.pushUrl).toBeTruthy();
+
+    commit(sm.worktree!.path, 'x.txt', 'x\n');
+    sh(h.workDir, 'remote', 'set-url', 'origin', evil); // a worker that got a config write in
+    const result = await h.service.factoryMerge(fm.id, sm.sessionId);
+    expect(result.steps.find(step => step.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('now points at') });
+    expect(sh(evil, 'branch', '--list')).toBe('');
+  });
+
+  it('forgets the recorded URL when the target branch or the decision to push changes', () => {
+    const h = makeFactoryHarness();
+    const factory = h.factories.create({ projectId: h.project.id, name: 'A', targetBranch: 'main', pushToRemote: true });
+    h.factories.recordPushUrl(factory.id, 'https://x/y.git');
+    expect(h.factories.update(factory.id, { name: 'Renamed' }).pushUrl).toBe('https://x/y.git');
+    expect(h.factories.update(factory.id, { targetBranch: 'develop' }).pushUrl).toBeUndefined();
+    h.factories.recordPushUrl(factory.id, 'https://x/y.git');
+    expect(h.factories.update(factory.id, { pushToRemote: false }).pushUrl).toBeUndefined();
   });
 });

@@ -25,9 +25,18 @@ export class CheckoutNotReadyError extends Error {
   }
 }
 
+/**
+ * Every git call Helm makes runs with these, so nothing the repository itself configures runs inside
+ * Helm's process: a hook (core.hooksPath at the null device disables them; checked with git 2.51 for
+ * Windows with both `NUL` and `/dev/null`), an fsmonitor command (git status runs it), or the ext::
+ * transport (a "remote" that is a command). Only Helm's calls: a worker's own git is the hook policy's.
+ */
+const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
+export const HARDENED_GIT_CONFIG = ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NULL_DEVICE}`, '-c', 'protocol.ext.allow=never'];
+
 export async function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((resolvePromise, reject) => {
-    execFile('git', args, {
+    execFile('git', [...HARDENED_GIT_CONFIG, ...args], {
       cwd,
       timeout: GIT_TIMEOUT_MS,
       windowsHide: true,
@@ -63,7 +72,7 @@ export async function hasUncommittedChanges(dir: string): Promise<boolean> {
 /** Synchronous twin for the close guard, which runs inside a synchronous remove and only on the refusal path. */
 export function hasUncommittedChangesSync(dir: string): boolean {
   try {
-    return execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, windowsHide: true }).trim().length > 0;
+    return execFileSync('git', [...HARDENED_GIT_CONFIG, 'status', '--porcelain'], { cwd: dir, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, windowsHide: true }).trim().length > 0;
   } catch {
     return true; // cannot tell: assume the worst
   }
@@ -205,16 +214,35 @@ export async function mergeBranch(options: { repoDir: string; targetBranch: stri
   return { merged: true, commit: (await git(repoDir, ['rev-parse', 'HEAD'])).trim() };
 }
 
-export type PushOutcome = { pushed: true; remote: string; ref: string } | { pushed: false; reason: string };
+export type PushOutcome = { pushed: true; remote: string; ref: string; url: string } | { pushed: false; reason: string };
 
-/** Push `targetBranch` to the branch it tracks. No upstream is a reported skip, not an error. */
-export async function pushTargetBranch(repoDir: string, targetBranch: string): Promise<PushOutcome> {
+/** The URL a push of `targetBranch` would go to (its tracked remote's push URL, rewrites applied), or null when it tracks none. */
+export async function pushTargetUrl(repoDir: string, targetBranch: string): Promise<{ remote: string; mergeRef: string; url: string } | null> {
   const config = async (key: string) => (await git(repoDir, ['config', '--get', `branch.${targetBranch}.${key}`]).catch(() => '')).trim();
   const remote = await config('remote');
   const mergeRef = await config('merge');
-  if (!remote || !mergeRef) return { pushed: false, reason: `"${targetBranch}" has no upstream branch configured` };
-  await git(repoDir, ['push', remote, `refs/heads/${targetBranch}:${mergeRef}`]);
-  return { pushed: true, remote, ref: mergeRef };
+  if (!remote || !mergeRef) return null;
+  const url = (await git(repoDir, ['remote', 'get-url', '--push', remote]).catch(() => '')).trim();
+  return url ? { remote, mergeRef, url } : null;
+}
+
+/** A "URL" that runs a command (ext::, fd::) or is not a plain remote location is never pushed to. */
+const COMMAND_TRANSPORT = /^(?:ext|fd)::/i;
+
+/**
+ * Push `targetBranch` to the branch it tracks. No upstream is a reported skip, not an error.
+ * The push goes to the URL itself, and only if it is the URL Helm recorded (`expectedUrl`): a remote
+ * whose URL was repointed since is not pushed to, whatever `branch.<x>.remote` now says.
+ */
+export async function pushTargetBranch(repoDir: string, targetBranch: string, expectedUrl?: string): Promise<PushOutcome> {
+  const target = await pushTargetUrl(repoDir, targetBranch);
+  if (!target) return { pushed: false, reason: `"${targetBranch}" has no upstream branch configured` };
+  if (COMMAND_TRANSPORT.test(target.url)) return { pushed: false, reason: `remote "${target.remote}" is a command transport (${target.url.slice(0, 20)}...), which is never pushed to` };
+  if (expectedUrl && target.url !== expectedUrl) {
+    return { pushed: false, reason: `remote "${target.remote}" now points at ${target.url}, not the ${expectedUrl} Helm recorded for this factory: not pushing. Restore it, or save the factory again to accept the new URL.` };
+  }
+  await git(repoDir, ['push', target.url, `refs/heads/${targetBranch}:${target.mergeRef}`]);
+  return { pushed: true, remote: target.remote, ref: target.mergeRef, url: target.url };
 }
 
 /** Same path, whatever its spelling: for comparing a session's workingDir with a worktree path. */

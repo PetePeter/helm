@@ -142,7 +142,23 @@ export class HelmFactoryService {
     const factory = this.factoryFor(caller, params.factoryId);
     // One spawn per factory at a time: the worker cap is read, then a worktree is made (async), then the
     // session exists. Two callers racing through that gap would both see room for the last worker.
-    return this.mutex.run(`factory:${factory.id}`, () => this.spawnLocked(caller, factory, params));
+    return this.mutex.run(`factory:${factory.id}`, async () => {
+      await this.recordPushUrl(factory);
+      return this.spawnLocked(caller, factory, params);
+    });
+  }
+
+  /** Before any member can touch the repository: remember the URL the target branch pushes to. Best effort; push time compares. */
+  private async recordPushUrl(factory: Factory): Promise<void> {
+    if (!factory.pushToRemote || this.factories().get(factory.id)?.pushUrl) return;
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) return;
+    try {
+      const target = await factoryGit.pushTargetUrl(project.canonicalPath, factory.targetBranch);
+      if (target) this.factories().recordPushUrl(factory.id, target.url);
+    } catch (error) {
+      logger.warn(`[Factory] ${factory.name}: could not record the push URL: ${error}`);
+    }
   }
 
   private async spawnLocked(caller: SessionInfo, factory: Factory, params: FactorySpawnParams): Promise<FactorySpawnResult> {
@@ -501,7 +517,10 @@ export class HelmFactoryService {
     if (!home.isTarget) return { step: 'push', ok: true, detail: `${home.branch} is not the target branch "${factory.targetBranch}": nothing to push` };
     if (!factory.pushToRemote) return { step: 'push', ok: true, detail: 'pushToRemote is off for this factory' };
     return attempt('push', async () => {
-      const outcome = await factoryGit.pushTargetBranch(home.dir, factory.targetBranch);
+      const recorded = this.factories().get(factory.id)?.pushUrl;
+      const outcome = await factoryGit.pushTargetBranch(home.dir, factory.targetBranch, recorded);
+      // Nothing was recorded before the first member existed (no remote yet): the URL pushed to now becomes the one.
+      if (outcome.pushed && !recorded) this.factories().recordPushUrl(factory.id, outcome.url);
       return outcome.pushed ? `${factory.targetBranch} -> ${outcome.remote} ${outcome.ref}` : `skipped: ${outcome.reason}`;
     });
   }

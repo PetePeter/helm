@@ -31,6 +31,7 @@ function isFactory(value: unknown): value is Factory {
     && typeof value.targetBranch === 'string'
     && typeof value.maxWorkers === 'number' && Number.isInteger(value.maxWorkers) && value.maxWorkers >= 1
     && typeof value.pushToRemote === 'boolean'
+    && (value.pushUrl === undefined || typeof value.pushUrl === 'string')
     && (value.pending === undefined || isPending(value.pending));
 }
 

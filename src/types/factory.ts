@@ -35,6 +35,8 @@ export interface Factory {
   maxWorkers: number;
   /** After a successful merge, Helm pushes targetBranch upstream. Only Helm ever pushes. */
   pushToRemote: boolean;
+  /** The push URL of targetBranch's remote, recorded before any member exists. Helm pushes only to this URL: a remote repointed since is not pushed to. Cleared when targetBranch or pushToRemote changes. */
+  pushUrl?: string;
   /** The one question a manager has put to the user (factory_ask), until it settles. */
   pending?: FactoryPending;
 }

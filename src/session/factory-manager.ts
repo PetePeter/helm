@@ -58,13 +58,27 @@ export class FactoryManager extends EventEmitter {
 
   update(id: string, update: UpdateFactoryParams): Factory {
     const existing = this.mustGet(id);
+    // The recorded push URL belongs to a branch and a decision to push: change either and it is re-learned.
+    const { pushUrl: recordedUrl, ...withoutUrl } = existing;
+    const keepUrl = recordedUrl !== undefined
+      && (update.targetBranch === undefined || update.targetBranch === existing.targetBranch)
+      && (update.pushToRemote === undefined || update.pushToRemote === existing.pushToRemote);
     const factory = this.validated({
-      ...existing,
+      ...withoutUrl,
+      ...(keepUrl ? { pushUrl: recordedUrl } : {}),
       name: update.name ?? existing.name,
       targetBranch: update.targetBranch ?? existing.targetBranch,
       maxWorkers: update.maxWorkers ?? existing.maxWorkers,
       pushToRemote: update.pushToRemote ?? existing.pushToRemote,
     });
+    this.factories.set(id, factory);
+    this.changed();
+    return { ...factory };
+  }
+
+  /** Remember where this factory pushes, so a later change of the remote's URL is noticed instead of followed. */
+  recordPushUrl(id: string, url: string): Factory {
+    const factory = { ...this.mustGet(id), pushUrl: url };
     this.factories.set(id, factory);
     this.changed();
     return { ...factory };
