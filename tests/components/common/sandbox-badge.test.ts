@@ -3,8 +3,8 @@
  * The sandbox marker must show in a sandbox and NEVER in the real instance. The real SandboxBadge
  * runs; only the IPC answer is faked.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 
 const ipc = vi.hoisted(() => ({ info: undefined as unknown, fail: false }));
 
@@ -18,6 +18,9 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 }));
 
 import SandboxBadge from '../../../renderer/components/common/SandboxBadge.vue';
+
+// An unmounted badge disconnects its title observer; a leaked one would re-prefix the next test's title.
+enableAutoUnmount(afterEach);
 
 beforeEach(() => {
   document.title = 'Helm';
