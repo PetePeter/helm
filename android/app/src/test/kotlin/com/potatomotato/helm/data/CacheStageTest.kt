@@ -19,30 +19,34 @@ class CacheStageTest {
     }
 
     @Test
-    fun `reads freeze, last prompt and the CLI's cache windows`() {
-        val s = parse("frozen" to true, "lastPromptAtEpochMs" to 1000L, "cacheWarnMinutes" to 3, "cacheExpireMinutes" to 30)
+    fun `reads freeze, last prompt and the CLI's one cache timer`() {
+        val s = parse("frozen" to true, "lastPromptAtEpochMs" to 1000L, "cacheWarnMinutes" to 30, "cacheExpireMinutes" to 30)
         assertTrue(s.frozen)
         assertEquals(1000L, s.lastPromptAtEpochMs)
-        assertEquals(3, s.cacheWarnMinutes)
         assertEquals(30, s.cacheExpireMinutes)
     }
 
     @Test
-    fun `an older desktop that sends none of it reads as fresh and live with 5 and 60 minute windows`() {
+    fun `an older desktop that sends none of it reads as fresh and live with the 60 minute default`() {
         val s = parse()
         assertFalse(s.frozen)
-        assertEquals(5, s.cacheWarnMinutes)
         assertEquals(60, s.cacheExpireMinutes)
         assertEquals(CacheStage.Fresh, s.cacheStage(nowMs = 10_000 * min))
     }
 
     @Test
-    fun `stage moves fresh to warn to expired, and frozen outranks all`() {
+    fun `stage moves fresh to expired at the timer with no warn tier, and frozen outranks all`() {
         val s = parse("lastPromptAtEpochMs" to 0L)
-        assertEquals(CacheStage.Fresh, s.cacheStage(5 * min))
-        assertEquals(CacheStage.Warn, s.cacheStage(5 * min + 1))
+        assertEquals(CacheStage.Fresh, s.cacheStage(60 * min))
         assertEquals(CacheStage.Expired, s.cacheStage(60 * min + 1))
         assertEquals(CacheStage.Frozen, s.copy(frozen = true).cacheStage(0))
+    }
+
+    @Test
+    fun `a timer of 0 is Off - never stale - not the default`() {
+        val s = parse("lastPromptAtEpochMs" to 0L, "cacheExpireMinutes" to 0)
+        assertEquals(0, s.cacheExpireMinutes)
+        assertEquals(CacheStage.Fresh, s.cacheStage(10_000 * min))
     }
 
     @Test

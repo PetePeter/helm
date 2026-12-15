@@ -45,7 +45,7 @@ function makeComposition(options: { p1CliTypes?: unknown; p2CliTypes?: unknown }
     test: { name: 'Test', displayName: 'Test' },
   }));
   write(p2ConfigDir, 'cli-types.yaml', YAML.stringify(options.p2CliTypes ?? {
-    claude: { name: 'Claude', displayName: 'Claude', provider: 'claude', cacheWarnMinutes: 1, cacheExpireMinutes: 60 },
+    claude: { name: 'Claude', displayName: 'Claude', provider: 'claude', cacheExpireMinutes: 1 },
     test: { name: 'Test', displayName: 'Test' },
   }));
   const profiles = new UserProfileStore(globalConfigDir);

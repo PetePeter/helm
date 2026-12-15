@@ -565,7 +565,7 @@ describe('ConfigLoader', () => {
       const comfyUi = cloneDefaultComfyUiConfigForKind('image');
       addCli(loader, 'comfy-tool', 'ComfyUI Image', [], 0, { comfyUi });
       expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-tool'))!.comfyUi).toEqual(comfyUi);
-      expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-tool'))!.noPromptCache).toBe(true);
+      expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-tool'))!.cacheExpireMinutes).toBe(0);
 
       const saved = new ConfigLoader(TEST_DIR);
       saved.load();
@@ -579,15 +579,31 @@ describe('ConfigLoader', () => {
       expect(fresh.getCliTypeEntry(cliRef(fresh, 'comfy-tool'))!.comfyUi).toBeUndefined();
     });
 
-    it('persists an explicit no-prompt-cache opt-out for ComfyUI tools', () => {
+    it('persists an explicit cache timer for ComfyUI tools instead of the Off default', () => {
       loader.load();
       const comfyUi = cloneDefaultComfyUiConfigForKind('image');
-      addCli(loader, 'comfy-opt-out', 'ComfyUI opt out', [], 0, { comfyUi, noPromptCache: false });
+      addCli(loader, 'comfy-opt-out', 'ComfyUI opt out', [], 0, { comfyUi, cacheExpireMinutes: 15 });
 
-      expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-opt-out'))!.noPromptCache).toBe(false);
       const saved = new ConfigLoader(TEST_DIR);
       saved.load();
-      expect(saved.getCliTypeEntry(cliRef(saved, 'comfy-opt-out'))!.noPromptCache).toBe(false);
+      expect(saved.getCliTypeEntry(cliRef(saved, 'comfy-opt-out'))!.cacheExpireMinutes).toBe(15);
+    });
+
+    it('cache timer round trip: Default (null) is absent, N is stored, 0 (Off) is stored', () => {
+      loader.load();
+      addCli(loader, 'timer', 'Timer', [], 0, { cacheExpireMinutes: 0 });
+      const id = cliRef(loader, 'timer');
+      const reread = () => { const l = new ConfigLoader(TEST_DIR); l.load(); return l.getCliTypeEntry(id)!; };
+      expect(reread().cacheExpireMinutes).toBe(0);
+
+      loader.updateCliType(id, 'Timer', [], 0, { cacheExpireMinutes: 90 });
+      expect(reread().cacheExpireMinutes).toBe(90);
+
+      loader.updateCliType(id, 'Timer', [], 0, { spawnCommand: 'x' });
+      expect(reread().cacheExpireMinutes).toBe(90);
+
+      loader.updateCliType(id, 'Timer', [], 0, { cacheExpireMinutes: null });
+      expect(reread()).not.toHaveProperty('cacheExpireMinutes');
     });
 
     it('addCliType omits helmActions entirely when all fields blank', () => {

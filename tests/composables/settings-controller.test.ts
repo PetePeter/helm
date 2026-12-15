@@ -233,7 +233,7 @@ describe('useSettingsController', () => {
       expect(api.api).toMatchObject({ baseUrl: 'http://127.0.0.1:8080/v1' });
       expect(api.comfyUi ?? null).toBeNull();
       expect(comfy.comfyUi?.profiles?.length).toBeGreaterThan(0);
-      expect(comfy.noPromptCache).toBe(true);
+      expect(comfy.cacheExpireMinutes).toBe(0);
     });
 
     it('saveTool refuses a clashing rename without writing', async () => {

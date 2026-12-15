@@ -346,23 +346,64 @@ describe('ToolEditor', () => {
     expect(deny().text()).not.toContain('AskUserQuestion');
   });
 
-  it('a ComfyUI tool defaults to no prompt cache; a CLI tool does not', async () => {
-    const comfy = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()) } });
-    await comfy.find('#te-name').setValue('x');
-    await settle();
-    expect(lastSaved()?.noPromptCache).toBe(true);
-    comfy.unmount();
-    const cli = factory();
-    await cli.find('#te-name').setValue('y');
-    await settle();
-    expect(lastSaved()?.noPromptCache).toBe(false);
-  });
+  describe('cache timer: one Default / Custom / Off control', () => {
+    const mode = (w: VueWrapper, label: string) => w.findAll('.te-seg__opt').find((b) => b.text().startsWith(label))!;
 
-  it('preserves an explicit no-cache opt-out on an existing ComfyUI type', async () => {
-    const w = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()), noPromptCache: false } });
-    await w.find('#te-name').setValue('x');
-    await settle();
-    expect(lastSaved()?.noPromptCache).toBe(false);
+    it('loads absent as Default, N as Custom N, 0 as Off', async () => {
+      const def = factory();
+      await openTab(def, 'Context & cache');
+      expect(mode(def, 'Default').attributes('aria-checked')).toBe('true');
+      expect(def.find('#te-cache-minutes').exists()).toBe(false);
+      def.unmount();
+      const custom = factory({ initialData: { ...DEFAULT_DATA, cacheExpireMinutes: 90 } });
+      await openTab(custom, 'Context & cache');
+      expect(mode(custom, 'Custom').attributes('aria-checked')).toBe('true');
+      expect((custom.find('#te-cache-minutes').element as HTMLInputElement).value).toBe('90');
+      custom.unmount();
+      const off = factory({ initialData: { ...DEFAULT_DATA, cacheExpireMinutes: 0 } });
+      await openTab(off, 'Context & cache');
+      expect(mode(off, 'Off').attributes('aria-checked')).toBe('true');
+      expect(off.find('#te-keep-warm').attributes('disabled')).toBeDefined();
+    });
+
+    it('saves Default as null, Custom as its minutes, Off as 0', async () => {
+      const w = factory();
+      await openTab(w, 'Context & cache');
+      await mode(w, 'Custom').trigger('click');
+      await w.find('#te-cache-minutes').setValue(45);
+      await settle();
+      expect(lastSaved()?.cacheExpireMinutes).toBe(45);
+      await mode(w, 'Off').trigger('click');
+      await settle();
+      expect(lastSaved()?.cacheExpireMinutes).toBe(0);
+      await mode(w, 'Default').trigger('click');
+      await settle();
+      expect(lastSaved()?.cacheExpireMinutes).toBeNull();
+    });
+
+    it('refuses Custom minutes below 1 with an inline error and saves nothing', async () => {
+      const w = factory();
+      await openTab(w, 'Context & cache');
+      await mode(w, 'Custom').trigger('click');
+      await settle();
+      const before = saves.length;
+      await w.find('#te-cache-minutes').setValue(0);
+      await settle();
+      expect(saves).toHaveLength(before);
+      expect(w.find('[role="alert"]').text()).toContain('The minimum is 1 minute. Choose Off for no timer.');
+    });
+
+    it('a ComfyUI tool with no timer set defaults to Off; a CLI tool to Default', async () => {
+      const comfy = factory({ initialData: { ...DEFAULT_DATA, comfyUi: markRaw(cloneDefaultComfyUiConfig()) } });
+      await comfy.find('#te-name').setValue('x');
+      await settle();
+      expect(lastSaved()?.cacheExpireMinutes).toBe(0);
+      comfy.unmount();
+      const cli = factory();
+      await cli.find('#te-name').setValue('y');
+      await settle();
+      expect(lastSaved()?.cacheExpireMinutes).toBeNull();
+    });
   });
 
   it('shows Helm-managed env vars read-only and never saves them', async () => {

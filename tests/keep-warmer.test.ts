@@ -1,6 +1,6 @@
 /**
  * KeepWarmer: a session with keep-warm on gets a tiny prompt 10 s before its
- * CLI's short prompt cache would lapse (4:50 for a 5-minute cache). It stops by itself after
+ * CLI's cache timer lapses (4:50 for a 5-minute timer). It stops by itself after
  * the window it was switched on for, never touches a frozen or hookless session, and
  * leaves the clock to the hooks: an unanswered ping is retried a minute later.
  */
@@ -17,7 +17,7 @@ vi.mock('../src/utils/logger.js', () => ({
 const KEEP_WARM_PROMPT = buildKeepWarmPrompt();
 const NOW = 1_000_000_000;
 const HOUR = 3_600_000;
-/** The test CLI's short cache is 5 min, so the ping is due at 4:50. */
+/** The test CLI's cache timer is 5 min, so the ping is due at 4:50. */
 const KEEP_WARM_AFTER_MS = 290_000;
 
 function setup(patch: Record<string, unknown> = {}) {
@@ -28,14 +28,15 @@ function setup(patch: Record<string, unknown> = {}) {
   });
   const sent: Array<[string, string]> = [];
   const clock = { now: NOW };
-  const warmer = new KeepWarmer(sessions, async (id, text) => { sent.push([id, text]); }, () => ({ cacheWarnMinutes: 5 }), { now: () => clock.now });
+  const warmer = new KeepWarmer(sessions, async (id, text) => { sent.push([id, text]); }, () => ({ cacheExpireMinutes: 5 }), { now: () => clock.now });
   return { sessions, warmer, sent, clock };
 }
 
 describe('KeepWarmer', () => {
-  it("pings 10 s before each CLI type's short cache lapses", () => {
-    expect(keepWarmAfterMs({ cacheWarnMinutes: 5 })).toBe(290_000);
-    expect(keepWarmAfterMs({ cacheWarnMinutes: 60 })).toBe(3_590_000);
+  it("pings 10 s before each CLI type's cache timer lapses, never when Off", () => {
+    expect(keepWarmAfterMs({ cacheExpireMinutes: 5 })).toBe(290_000);
+    expect(keepWarmAfterMs(undefined)).toBe(3_590_000);
+    expect(keepWarmAfterMs({ cacheExpireMinutes: 0 })).toBe(Infinity);
   });
 
   it('pings once its last prompt is 4:50 old and leaves the clock to the hooks', async () => {

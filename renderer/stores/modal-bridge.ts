@@ -359,10 +359,9 @@ export interface ToolEditorBridgeData {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  /** The one cache timer: null = Default, 0 = Off, N = custom minutes. */
+  cacheExpireMinutes?: number | null;
   contextWindow?: number;
   contextLimits?: ContextLimits | null;
   /** Keep-warm ping text; blank = the default. */
@@ -404,6 +403,12 @@ export function buildApiToolPayload(api: unknown): ToolEditorApiConfig | null {
   };
 }
 
+/** The editor's cache timer as a save option: a whole number >= 0, else Default (null). */
+function cacheTimerOption(value: unknown): number | null {
+  const minutes = typeof value === 'number' ? value : NaN;
+  return Number.isInteger(minutes) && minutes >= 0 ? minutes : null;
+}
+
 export function buildToolEditorOptions(values: Record<string, any>): {
   api?: ToolEditorApiConfig | null;
   comfyUi?: ToolEditorComfyUiConfig | null;
@@ -418,10 +423,8 @@ export function buildToolEditorOptions(values: Record<string, any>): {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  cacheExpireMinutes?: number | null;
   contextWindow?: number;
   contextLimits?: ContextLimits | null;
   keepWarmPrompt?: string;
@@ -460,10 +463,9 @@ export function buildToolEditorOptions(values: Record<string, any>): {
     saveMemoriesOnClose: values.saveMemoriesOnClose !== false,
     disabledHookInjections: values.disabledHookInjections ?? [],
     overrunStopPercent: Number(values.overrunStopPercent) > 0 ? Number(values.overrunStopPercent) : 0,
-    ...(Number(values.cacheWarnMinutes) > 0 ? { cacheWarnMinutes: Number(values.cacheWarnMinutes) } : {}),
-    ...(Number(values.cacheExpireMinutes) > 0 ? { cacheExpireMinutes: Number(values.cacheExpireMinutes) } : {}),
+    // Always stated: null = Default (clears the key), 0 = Off, N = custom minutes.
+    cacheExpireMinutes: cacheTimerOption(values.cacheExpireMinutes),
     mouseTracking: Boolean(values.mouseTracking),
-    noPromptCache: Boolean(values.noPromptCache),
     contextWindow: Number(values.contextWindow) > 0 ? Number(values.contextWindow) : 0,
     contextLimits: isValidContextLimits(values.contextLimits) ? { amber: values.contextLimits.amber, red: values.contextLimits.red } : null,
     keepWarmPrompt: typeof values.keepWarmPrompt === 'string' ? values.keepWarmPrompt.trim() : '',

@@ -236,7 +236,6 @@
     <string name="chat_unfreeze_send">Unfreeze &amp; send</string>
     <string name="chat_unfreeze">Unfreeze</string>
     <string name="chat_unfreeze_glyph">❄</string>
-    <string name="cache_banner_warn">⚠ %1$d min cache expired</string>
     <string name="cache_banner_expired">⚠ %1$d min cache expired — auto-freezes now</string>
     <string name="cache_banner_frozen">❄ Frozen — no input reaches this session</string>
     <string name="chat_attachment">Attachment</string>

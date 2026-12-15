@@ -186,10 +186,11 @@ export interface SessionSummary {
   frozen?: boolean;
   /** Last prompt (epoch ms) — the clock the cache thresholds count from. */
   lastPromptAtEpochMs?: number;
-  /** The CLI type's short / long prompt-cache windows, resolved to minutes. */
-  cacheWarnMinutes?: number;
+  /** The CLI type's one prompt-cache timer in minutes; 0 = Off. */
   cacheExpireMinutes?: number;
-  /** The CLI type has no prompt cache (local model): never stale. */
+  /** Legacy phone key: mirrors cacheExpireMinutes for phone builds already installed. */
+  cacheWarnMinutes?: number;
+  /** Set when the timer is Off (legacy phone key): never stale. */
   noPromptCache?: boolean;
   /** True when deliberate session closure is blocked. */
   locked?: boolean;
@@ -502,8 +503,8 @@ export class HelmControlService extends EventEmitter {
         const cli = configLoader.getCliTypeEntry(session.cliType);
         const context = this.sessionService.getSessionContextSize(sessionId);
         return {
-          // Mirrors AutoFreezer: the operator and cache-less CLIs never freeze.
-          freezeAfterMs: session.role === 'operator' || cli?.noPromptCache ? Infinity : expireAfterMs(cli),
+          // Mirrors AutoFreezer: the operator never freezes; a timer that is Off is Infinity.
+          freezeAfterMs: session.role === 'operator' ? Infinity : expireAfterMs(cli),
           ...(context?.known ? { contextLevel: context.level } : {}),
         };
       })

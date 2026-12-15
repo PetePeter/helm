@@ -58,11 +58,11 @@ describe('HelmSessionService.listSessions', () => {
       { id: 's2', name: 'B', cliType: 'claude-code', workingDir: '/r' },
     ]);
     const config = makeConfigLoader();
-    config.getCliTypeEntry.mockReturnValue({ cacheWarnMinutes: 3 } as any);
+    config.getCliTypeEntry.mockReturnValue({ cacheExpireMinutes: 90 } as any);
     const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, config as any, makePlanManager() as any);
 
     const [frozen, fresh] = service.listSessions();
-    expect(frozen).toMatchObject({ frozen: true, lastPromptAtEpochMs: 1000, cacheWarnMinutes: 3, cacheExpireMinutes: 60 });
+    expect(frozen).toMatchObject({ frozen: true, lastPromptAtEpochMs: 1000, cacheExpireMinutes: 90 });
     expect(fresh.frozen).toBeUndefined();
     expect(fresh.lastPromptAtEpochMs).toBeUndefined();
   });
@@ -162,12 +162,30 @@ describe('HelmSessionService.listSessions', () => {
     expect(service.listSessions()[0]).not.toHaveProperty('todos');
   });
 
-  it('flags a CLI type with no prompt cache, so the phone shows no staleness', () => {
-    const sessionManager = makeSessionManager([{ id: 's1', name: 'A', cliType: 'local', workingDir: '/r', lastPromptAt: 1000 } as any]);
-    const config = makeConfigLoader();
-    config.getCliTypeEntry.mockReturnValue({ noPromptCache: true } as any);
-    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, config as any, makePlanManager() as any);
-    expect(service.listSessions()[0]).toMatchObject({ noPromptCache: true });
+  // Wire contract the Android app reads (HelmSession.kt fromSummary): these key
+  // names are pinned. cacheWarnMinutes mirrors the one timer for phone builds
+  // already installed; noPromptCache marks Off for the same reason.
+  describe('cache timer wire contract (phone)', () => {
+    function summaryFor(entry: Record<string, unknown> | undefined) {
+      const sessionManager = makeSessionManager([{ id: 's1', name: 'A', cliType: 'c', workingDir: '/r', lastPromptAt: 1000 } as any]);
+      const config = makeConfigLoader();
+      config.getCliTypeEntry.mockReturnValue(entry as any);
+      const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, config as any, makePlanManager() as any);
+      const s = service.listSessions()[0] as Record<string, unknown>;
+      return { cacheExpireMinutes: s.cacheExpireMinutes, cacheWarnMinutes: s.cacheWarnMinutes, noPromptCache: s.noPromptCache };
+    }
+
+    it('Default sends 60 for both keys and no noPromptCache', () => {
+      expect(summaryFor(undefined)).toEqual({ cacheExpireMinutes: 60, cacheWarnMinutes: 60, noPromptCache: undefined });
+    });
+
+    it('Custom N sends N for both keys', () => {
+      expect(summaryFor({ cacheExpireMinutes: 90 })).toEqual({ cacheExpireMinutes: 90, cacheWarnMinutes: 90, noPromptCache: undefined });
+    });
+
+    it('Off sends 0 plus noPromptCache: true', () => {
+      expect(summaryFor({ cacheExpireMinutes: 0 })).toEqual({ cacheExpireMinutes: 0, cacheWarnMinutes: 0, noPromptCache: true });
+    });
   });
 
   it('includes ComfyUI model and size choices in the session summary', () => {

@@ -113,11 +113,10 @@ export type CliTypeOptions = {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   /** ETA overrun watchdog threshold in percent; 0 clears it (off). */
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  /** The one cache timer in minutes: null = Default (clears it), 0 = Off. */
+  cacheExpireMinutes?: number | null;
   /** Context window in tokens; 0 clears it on update. */
   contextWindow?: number;
   /** Manual amber/red token warnings; null clears them on update (back to auto). */
@@ -287,6 +286,27 @@ export function normalizeToolConfig(tool: any): boolean {
     changed = true;
   }
 
+  if (migrateCacheTimer(tool)) changed = true;
+
+  return changed;
+}
+
+/**
+ * One prompt-cache timer (cacheExpireMinutes; 0 = Off) replaced the short /
+ * long / no-cache trio. The long value wins, the short one is dropped, and
+ * noPromptCache: true becomes Off.
+ */
+function migrateCacheTimer(tool: any): boolean {
+  let changed = false;
+  if ('noPromptCache' in tool) {
+    if (tool.noPromptCache === true) tool.cacheExpireMinutes = 0;
+    delete tool.noPromptCache;
+    changed = true;
+  }
+  if ('cacheWarnMinutes' in tool) {
+    delete tool.cacheWarnMinutes;
+    changed = true;
+  }
   return changed;
 }
 
