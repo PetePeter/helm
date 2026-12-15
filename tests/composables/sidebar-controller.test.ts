@@ -15,8 +15,6 @@ const mocks = vi.hoisted(() => ({
   },
   patternCancelSchedule: vi.fn(),
   scheduledTaskDelete: vi.fn(),
-  sessionSnapOut: vi.fn(),
-  sessionSnapBack: vi.fn(),
   setDirPickerBridge: vi.fn(),
   refreshSessions: vi.fn(),
   setSortField: vi.fn(),
@@ -41,8 +39,6 @@ vi.mock('../../renderer/ipc/clients.js', () => ({
   patternsClient: { patternCancelSchedule: mocks.patternCancelSchedule },
   schedulerClient: { scheduledTaskDelete: mocks.scheduledTaskDelete },
   sessionsClient: {
-    sessionSnapOut: mocks.sessionSnapOut,
-    sessionSnapBack: mocks.sessionSnapBack,
   },
 }));
 vi.mock('../../renderer/screens/sessions-spawn.js', () => ({ setDirPickerBridge: mocks.setDirPickerBridge }));

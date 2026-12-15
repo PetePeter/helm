@@ -150,18 +150,6 @@ describe('dock pane shortcuts', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it('routes only pop-out pane shortcuts and Ctrl+G', () => {
-    const activated: PaneId[] = [];
-    createDockShortcutKeyHandlers(pane => activated.push(pane), 'popout').forEach(registerKeyHandler);
-    install({ getFocusedPane: () => PANE_TERMINAL });
-
-    press({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true });
-    press({ key: 'S', code: 'KeyS', ctrlKey: true, shiftKey: true });
-    press({ key: 'g', code: 'KeyG', ctrlKey: true });
-
-    expect(activated).toEqual([PANE_TERMINAL, PANE_DRAFT]);
-  });
-
   // Pane shortcuts are navigation, not editing: typing in the draft pad (or any
   // field) must not trap you there.
   it('Ctrl+Shift+M activates Memories while typing in a text field', () => {

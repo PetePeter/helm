@@ -9,6 +9,7 @@ const mockHas = vi.fn();
 const mockGetSessionIds = vi.fn();
 const mockGetSession = vi.fn();
 const mockHydrateFromStore = vi.fn();
+const mockDetachTerminal = vi.fn();
 
 vi.mock('../renderer/bindings.js', () => ({
   initConfigCache: vi.fn().mockResolvedValue(undefined),
@@ -33,6 +34,7 @@ vi.mock('../renderer/runtime/terminal-provider.js', () => ({
   setTerminalManager: vi.fn(),
   getTerminalManager: vi.fn(() => ({
     adoptTerminal: mockAdoptTerminal,
+    detachTerminal: mockDetachTerminal,
     switchTo: mockSwitchTo,
     has: mockHas,
     getSessionIds: mockGetSessionIds,
@@ -102,11 +104,11 @@ vi.mock('../renderer/stores/navigation.js', () => ({
   }),
 }));
 
-describe('useAppBootstrap restoreSnappedBackSession', () => {
+describe('useAppBootstrap adoptReturnedSession', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.sessions = [];
-    state.snappedOutSessions.clear();
+    state.gridSessions.clear();
 
     mockHas.mockReturnValue(false);
     mockGetSessionIds.mockReturnValue([]);
@@ -143,14 +145,15 @@ describe('useAppBootstrap restoreSnappedBackSession', () => {
     };
   });
 
-  it('refreshes sessions and re-adopts a snapped-back terminal from the main-process replay', async () => {
-    state.snappedOutSessions.add('sess-1');
+  it('refreshes sessions and re-adopts a returned terminal from the main-process replay', async () => {
+    state.gridSessions.add('sess-1');
+    state.activeSessionId = 'sess-1';
 
     const mod = await import('../renderer/composables/useAppBootstrap.js');
-    await mod.restoreSnappedBackSession('sess-1');
+    await mod.adoptReturnedSession('sess-1');
 
     expect(state.sessions.map(s => s.id)).toContain('sess-1');
-    expect(state.snappedOutSessions.has('sess-1')).toBe(false);
+    expect(state.gridSessions.has('sess-1')).toBe(false);
     expect(mockAdoptTerminal).toHaveBeenCalledWith(
       'sess-1',
       'claude-code',
@@ -163,15 +166,16 @@ describe('useAppBootstrap restoreSnappedBackSession', () => {
 
   it('does not duplicate the terminal when it is already present locally', async () => {
     mockHas.mockReturnValue(true);
+    state.activeSessionId = 'sess-1';
 
     const mod = await import('../renderer/composables/useAppBootstrap.js');
-    await mod.restoreSnappedBackSession('sess-1');
+    await mod.adoptReturnedSession('sess-1');
 
     expect(mockAdoptTerminal).not.toHaveBeenCalled();
     expect(mockSwitchTo).toHaveBeenCalledWith('sess-1');
   });
 
-  it('keeps snapped-out persisted sessions in the sidebar refresh even without a local terminal', async () => {
+  it('keeps persisted sessions that are in a grid in the sidebar refresh even without a local terminal', async () => {
     (globalThis as typeof globalThis & { window: any }).window.sessionStore.load.mockResolvedValue([
       {
         id: 'snap-1',
@@ -187,6 +191,112 @@ describe('useAppBootstrap restoreSnappedBackSession', () => {
     await mod.refreshSessions();
 
     expect(state.sessions.map((s) => s.id)).toEqual(['snap-1']);
-    expect(state.snappedOutSessions.has('snap-1')).toBe(true);
+    expect(state.gridSessions.has('snap-1')).toBe(true);
+  });
+});
+
+describe('useAppBootstrap applyGridSnapshot', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.sessions = [];
+    state.activeSessionId = null;
+    state.gridSessions.clear();
+    state.gridNumbers.clear();
+    mockHas.mockReturnValue(false);
+    mockGetSessionIds.mockReturnValue([]);
+    mockGetSession.mockReturnValue(undefined);
+    mockHydrateFromStore.mockImplementation(async () => (globalThis as any).window.sessionStore.load());
+    (globalThis as any).window = {
+      sessionStore: { load: vi.fn().mockResolvedValue([{ id: 'a', name: 'A', cliType: 'claude-code', processId: 1, workingDir: 'X:\\w' }]) },
+      gamepadCli: {
+        configGetSessionGroupPrefs: vi.fn().mockResolvedValue({ order: [], collapsed: [], bookmarked: [] }),
+        configGetCliTypes: vi.fn().mockResolvedValue(['claude-code']),
+        configGetWorkingDirs: vi.fn().mockResolvedValue([]),
+        draftList: vi.fn().mockResolvedValue([]),
+        planStartableForDir: vi.fn().mockResolvedValue([]),
+        planDoingForSession: vi.fn().mockResolvedValue([]),
+        terminalAttach: vi.fn().mockResolvedValue({ success: true, replay: 'raw replay' }),
+      },
+    };
+  });
+
+  const snap = (sessionIds: string[], inMain: string[] = []) => ({ grids: [{ id: 2, name: 'Grid 2', sessionIds, inMain }] });
+
+  it('gives up the xterm of a session newly placed in a grid, and records which grid', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    mod.applyGridSnapshot(snap(['a', 'b']));
+
+    expect(mockDetachTerminal).toHaveBeenCalledWith('a', true);
+    expect(mockDetachTerminal).toHaveBeenCalledWith('b', true);
+    expect([...state.gridSessions].sort()).toEqual(['a', 'b']);
+    expect(state.gridNumbers.get('a')).toBe(2);
+  });
+
+  it('does not detach a session twice when the same placement is announced again', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    mod.applyGridSnapshot(snap(['a']));
+    mod.applyGridSnapshot(snap(['a']));
+    expect(mockDetachTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it('a placeholder (in main) is not in a grid: the session returns and its terminal is rebuilt from the replay', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot(snap(['a'], ['a']));
+    await whenReturned('a');
+
+    expect(state.gridSessions.has('a')).toBe(false);
+    expect(mockAdoptTerminal).toHaveBeenCalledWith('a', 'claude-code', 'X:\\w', 'A', 'raw replay');
+  });
+
+  it('closing the grid returns every session but only switches to the one on screen', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    state.activeSessionId = 'a';
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockSwitchTo).toHaveBeenCalledWith('a');
+  });
+
+  it('a returned session that is not the active one is adopted without stealing the terminal pane', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    state.activeSessionId = 'other';
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockAdoptTerminal).toHaveBeenCalled();
+    expect(mockSwitchTo).not.toHaveBeenCalled();
+  });
+
+  // Main writes a session's windowId BEFORE it announces the placement, and the
+  // session:updated listener mirrors windowId into gridSessions. The snapshot must
+  // still see the move, so it diffs against its own last placement.
+  it('still detaches a session whose windowId already put it in gridSessions', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    state.gridSessions.add('a');
+
+    mod.applyGridSnapshot(snap(['a']));
+
+    expect(mockDetachTerminal).toHaveBeenCalledWith('a', true);
+  });
+
+  it('still adopts a returning session whose windowId was already cleared from gridSessions', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    mod.applyGridSnapshot(snap(['a']));
+    state.gridSessions.delete('a');
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockAdoptTerminal).toHaveBeenCalled();
   });
 });

@@ -9,7 +9,7 @@
  * one answer, and this module hands it to code that cannot inject Vue state.
  *
  * The shell installs the real predicate on bootstrap; the permissive default
- * keeps the nav modules usable in isolation (tests, snap-out windows) rather
+ * keeps the nav modules usable in isolation (tests, windows without a dock) rather
  * than making every caller null-check.
  */
 

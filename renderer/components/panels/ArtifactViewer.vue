@@ -15,8 +15,7 @@
  * via helm-img://; binary files show a metadata card with shell-open.
  *
  * The panel is bound to a single session via the `sessionId` prop; the shared
- * useArtifactViewer composable is told which session is active so a snap-out
- * window can render its own instance without cross-talk.
+ * useArtifactViewer composable is told which session is active.
  */
 import { computed, onMounted, onUnmounted, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
@@ -57,7 +56,6 @@ import { registerFilterPreference } from '../../stores/filter-preferences.js';
 
 const props = defineProps<{ sessionId: string }>();
 const emit = defineEmits<{
-  (e: 'pop-out'): void;
 }>();
 
 const viewer = useArtifactViewer();
@@ -729,7 +727,6 @@ watch(() => props.sessionId, (id) => { void viewer.setActiveSession(id); });
           <option value="manifesto">Manifesto</option>
         </select>
         <AppButton variant="secondary" size="sm" title="Pick a file to attach" @click="onAttachFile">📎</AppButton>
-        <button class="ap-ico" title="Pop out with terminal" @click="emit('pop-out')">⧉</button>
       </div>
     </div>
 

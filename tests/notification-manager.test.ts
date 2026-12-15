@@ -41,7 +41,6 @@ function createMockWindowManager(): WindowManager {
     unregisterWindow: vi.fn(),
     registerWindow: vi.fn(),
     assignSessionToWindow: vi.fn(),
-    isSessionSnappedOut: vi.fn(),
     focusWindowForSession: vi.fn(),
   } as unknown as WindowManager;
 }

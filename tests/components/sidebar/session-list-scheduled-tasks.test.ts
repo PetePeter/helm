@@ -49,7 +49,7 @@ function mountList() {
       workingPlanLabels: new Map<string, string>(),
       workingPlanTooltips: new Map<string, string>(),
       pendingSchedules: new Map<string, string>(),
-      snappedOutSessions: new Set<string>(),
+      gridSessions: new Set<string>(),
       llmNotifications: new Map(),
       getCliDisplayName: (cliType: string) => cliType,
       resolveGroupDisplayName: (dirPath: string) => dirPath,

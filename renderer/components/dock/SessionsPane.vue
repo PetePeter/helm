@@ -9,6 +9,7 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue';
 import SortBar from '../sidebar/SortBar.vue';
 import SessionList from '../sidebar/SessionList.vue';
+import SessionSelectionBar from '../sidebar/SessionSelectionBar.vue';
 import OperatorSection from '../sidebar/OperatorSection.vue';
 import { sessionsState } from '../../screens/sessions-state.js';
 import { useAppStore } from '../../stores/app.js';
@@ -82,7 +83,7 @@ const navIndexMap = computed(() => {
       :working-plan-labels="state.workingPlanLabels"
       :working-plan-tooltips="state.workingPlanTooltips"
       :pending-schedules="state.pendingSchedules"
-      :snapped-out-sessions="state.snappedOutSessions"
+      :grid-sessions="state.gridSessions"
       :llm-notifications="llmNotificationsStore.bySession"
       :flash-entries="flashAttention.entries"
       :get-cli-display-name="getCliDisplayName"
@@ -106,6 +107,7 @@ const navIndexMap = computed(() => {
       @dismiss-notification="llmNotificationsStore.dismiss"
       @dismiss-session-notifications="llmNotificationsStore.dismissSession"
     />
+    <SessionSelectionBar />
     <button
       class="recycle-bin-btn focusable"
       type="button"

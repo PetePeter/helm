@@ -8,7 +8,8 @@ const base: ContextMenuContext = {
   mode: 'terminal',
   targetSessionId: 'session-1',
   hasSelection: false,
-  isSnappedOut: false,
+  isInGrid: false,
+  canSpawn: true,
   currentGroupName: null,
   session: { locked: false, frozen: false, keepWarm: false, hidden: false, hooked: true },
 };

@@ -1,11 +1,10 @@
-import { appClient, attachmentsClient, configClient, contextsClient, deliveryClient, dialogClient, eventsClient, incomingClient, keyboardClient, patternsClient, plansClient, projectsClient, schedulerClient, sessionsClient, systemClient, terminalClient, toolsClient } from '../ipc/clients.js';
+import { appClient, attachmentsClient, configClient, contextsClient, deliveryClient, dialogClient, eventsClient, gridClient, incomingClient, keyboardClient, patternsClient, plansClient, projectsClient, schedulerClient, sessionsClient, systemClient, terminalClient, toolsClient } from '../ipc/clients.js';
 /**
  * Navigation store — centralized view routing + sidebar focus.
  *
  * Single write authority for:
  *   - Panel view (terminal / plan) — mirrors main-view-manager
- *   - Active session ID — via stores/app.ts `setActiveSessionId`, the single
- *     guard that a session-pinned window (snap-out pop-out) relies on
+ *   - Active session ID — via stores/app.ts `setActiveSessionId`
  *   - Sidebar focus (identity-based — survives navList rebuilds)
  *   - Overlay lifecycle (open/close plan, settings)
  *
@@ -32,10 +31,11 @@ import {
 import { findNavIndexBySessionId } from '../session-groups.js';
 import { getTerminalManager } from '../runtime/terminal-provider.js';
 import { useChipBarStore } from './chip-bar.js';
+import { whenReturned } from '../grid/grid-return.js';
 
 export type ActivationResult =
   | { kind: 'local-terminal'; sessionId: string }
-  | { kind: 'snapped-out'; sessionId: string }
+  | { kind: 'in-grid'; sessionId: string }
   | { kind: 'unavailable'; sessionId: string }
   | { kind: 'failed'; sessionId: string; error: unknown };
 
@@ -123,6 +123,21 @@ export const useNavigationStore = defineStore('navigation', () => {
   }
 
   /**
+   * Bring a session's terminal back from the grid window holding it. The grid
+   * announces the move before it answers, so the return is already tracked and
+   * this resolves once the main xterm exists. False when main refuses.
+   */
+  async function returnFromGrid(sessionId: string): Promise<boolean> {
+    const pulled = await gridClient.gridPullToMain(sessionId);
+    if (!pulled?.success) {
+      console.warn(`[Navigation] Could not bring ${sessionId} back from its grid:`, pulled?.error);
+      return false;
+    }
+    await whenReturned(sessionId);
+    return true;
+  }
+
+  /**
    * Full UX transition — dismiss overlays, switch terminal, sync sidebar,
    * hide draft/editor, clear chip bar.
    *
@@ -149,15 +164,12 @@ export const useNavigationStore = defineStore('navigation', () => {
     hideItemEditor();
     chipBarStore.clear();
 
-    // 3. Focus snapped-out sessions via the main process so their owning
-    // window is activated instead of assuming the terminal lives locally.
-    if (state.snappedOutSessions.has(sessionId)) {
-      await setMainActiveSession(sessionId);
+    // 3. A session in a grid is picked here on purpose: bring its terminal back
+    // to the big main terminal (its grid keeps a placeholder tile). The grid
+    // announces the move before it answers, so the return is already tracked.
+    if (state.gridSessions.has(sessionId)) {
+      if (!await returnFromGrid(sessionId)) return { kind: 'unavailable', sessionId };
       if (!isLatestRequest()) return { kind: 'failed', sessionId, error: 'stale request' };
-      setActiveSessionId(sessionId);
-      syncSidebarToSession(sessionId);
-      void chipBarStore.refresh(sessionId);
-      return { kind: 'snapped-out', sessionId };
     }
 
     // 4. Materialise terminal on-demand for remote-spawned sessions that
@@ -176,7 +188,7 @@ export const useNavigationStore = defineStore('navigation', () => {
       }
     }
 
-    // No local terminal and not snapped-out — unavailable
+    // No local terminal and not in a grid — unavailable
     return { kind: 'unavailable', sessionId };
   }
 
@@ -189,11 +201,11 @@ export const useNavigationStore = defineStore('navigation', () => {
   function activateSession(sessionId: string): ActivationResult {
     ++navigationRequestId;
 
-    if (state.snappedOutSessions.has(sessionId)) {
+    if (state.gridSessions.has(sessionId)) {
       void setMainActiveSession(sessionId);
       setActiveSessionId(sessionId);
       void useChipBarStore().refresh(sessionId);
-      return { kind: 'snapped-out', sessionId };
+      return { kind: 'in-grid', sessionId };
     }
 
     const tm = getTerminalManager();
@@ -350,6 +362,7 @@ export const useNavigationStore = defineStore('navigation', () => {
 
     // Navigation actions
     navigateToSession,
+    returnFromGrid,
     activateSession,
     reconcileTerminalSwitch,
 

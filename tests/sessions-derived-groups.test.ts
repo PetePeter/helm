@@ -3,7 +3,7 @@
  *
  * `sessionsState.groups` / `.navList` used to be plain fields rebuilt by hand
  * from three separate call sites. Any session mutation that did not go through
- * a full refresh (a lock toggle, a snap-out, an MCP/peer spawn) left the cards
+ * a full refresh (a lock toggle, a grid move, an MCP/peer spawn) left the cards
  * rendering a stale copy of the session — the lock button could set `locked`
  * but never clear it, because it read the pre-toggle value forever.
  *
@@ -56,7 +56,7 @@ function setRuntimeGroups(groups: RuntimeGroup[]): void {
 beforeEach(() => {
   state.sessions = [];
   state.activeSessionId = null;
-  state.snappedOutSessions.clear();
+  state.gridSessions.clear();
   sessionsState.groupPrefs = { order: [], collapsed: [], bookmarked: [] };
   sessionsState.sessionsFocusIndex = 0;
   setRuntimeGroups([]);
@@ -199,7 +199,7 @@ describe('derived sidebar groups', () => {
     expect(store.sessionShortcutMap.get('s3')).toBe(3);
 
     // A snapped-out session gives up its slot.
-    state.snappedOutSessions.add('s1');
+    state.gridSessions.add('s1');
     expect(store.sessionShortcutMap.has('s1')).toBe(false);
     expect(store.sessionShortcutMap.get('s2')).toBe(1);
   });

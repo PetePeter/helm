@@ -16,7 +16,7 @@ import { getCliDisplayName } from './utils.js';
 import { initConfigCache } from './bindings.js';
 import { doSpawn, doSpawnShell, switchToSession, doCloseSession,
   bootstrap, teardown, startTimerRefresh, stopTimerRefresh,
-  setPendingContextText, restoreSnappedBackSession, refreshProjects, refreshSessions,
+  setPendingContextText, refreshProjects, refreshSessions,
   cycleActiveSession,
 } from './composables/useAppBootstrap.js';
 import { createWorkspaceKeyHandlers } from './keyboard/handlers/workspace-keys.js';
@@ -130,7 +130,9 @@ import { useChipBarStore } from './stores/chip-bar.js';
 import { useNavigationStore } from './stores/navigation.js';
 import { useSessionsScreenStore } from './stores/sessions-screen.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
-import { resolveFocusSlot } from './composables/focus-slot.js';
+import { createSelectionKeyHandlers } from './keyboard/handlers/selection-keys.js';
+import { useSessionSelectionStore } from './stores/session-selection.js';
+import { useOpenGrid } from './composables/useOpenGrid.js';
 import { useLlmNotificationsStore } from './stores/llmNotifications.js';
 import { useFlashAttention } from './composables/useFlashAttention.js';
 import { listRegisteredPanes, useDockWorkspace } from './composables/useDockWorkspace.js';
@@ -183,6 +185,8 @@ const dockAwareNavigation = {
     activateSession: (id) => navStore.activateSession(id),
     syncSidebarToSession: (id) => navStore.syncSidebarToSession(id),
     navigateToSession: (id) => navStore.navigateToSession(id),
+    isInGrid: (id) => state.gridSessions.has(id),
+    returnFromGrid: (id) => navStore.returnFromGrid(id),
   }),
 };
 const inputNavigation = {
@@ -379,9 +383,6 @@ const {
 } = useItemEditor({
   saveContext: (id, updates, pendingUnbinds) => onPlanContextSave(id, updates, pendingUnbinds),
 });
-let unsubSnapOut: (() => void) | null = null;
-let unsubSnapBack: (() => void) | null = null;
-let unsubFocusSlot: (() => void) | null = null;
 let unsubContextMenuAction: (() => void) | null = null;
 let unsubLlmNotify: (() => void) | null = null;
 let unsubFlashAttention: (() => void) | null = null;
@@ -493,8 +494,8 @@ const {
   recreatePrefill,
   onSessionClick,
   onSessionRename,
-  onSessionSnapOut,
-  onSessionSnapBack,
+  onSessionMoveToGrid,
+  onSessionReturnFromGrid,
   onSpawn,
   onDirPickerSelect,
   installDirPickerBridge,
@@ -540,8 +541,8 @@ const contextMenuSessionFlags = computed(() => {
   };
 });
 
-const contextMenuIsSnappedOut = computed(() =>
-  !!contextMenu.sourceSessionId && state.snappedOutSessions.has(contextMenu.sourceSessionId),
+const contextMenuIsInGrid = computed(() =>
+  !!contextMenu.sourceSessionId && state.gridSessions.has(contextMenu.sourceSessionId),
 );
 
 watch(() => state.activeSessionId, (next, prev) => {
@@ -637,10 +638,25 @@ for (const handler of workspaceKeyHandlers) {
 }
 keyHandlerCleanups.push(registerKeyHandler(createVoiceKeyHandler(() => { void useVoiceCall().toggleTalk(); })));
 
-// ⧉ pop-out: snap the active terminal into its own window. The artifact pane
-// remains owned by the dock; SnapOutWindow renders only the terminal surface.
-function onArtifactPopOut(): void {
-  if (state.activeSessionId) void onSessionSnapOut(state.activeSessionId);
+// Session-list selection keys (Space, Esc, Shift+Enter); they act only while the list has focus.
+const sessionSelection = useSessionSelectionStore();
+const { canOpenGrid, openGrid } = useOpenGrid();
+for (const handler of createSelectionKeyHandlers({
+  selectedCount: () => sessionSelection.count,
+  clearSelection: () => sessionSelection.clear(),
+  toggleFocusedRow: () => {
+    const focused = navStore.focusedNavItem;
+    if (!focused || focused.type !== 'session-card') return false;
+    sessionSelection.toggle(focused.id);
+    return true;
+  },
+  openGrid: () => {
+    if (!canOpenGrid.value) return false;
+    void openGrid();
+    return true;
+  },
+})) {
+  keyHandlerCleanups.push(registerKeyHandler(handler));
 }
 
 // Session-card 📄 badge: an additional entry point that SHOWS (never toggles)
@@ -737,11 +753,11 @@ function onContextMenuAction(action: ContextMenuAction): void {
       if (sessionId) void runtimeGroupActions.removeFromGroup(sessionId);
       break;
     }
-    case 'snap-out':
-      if (sessionId) void onSessionSnapOut(sessionId);
+    case 'move-to-grid':
+      if (sessionId) void onSessionMoveToGrid(sessionId);
       break;
-    case 'snap-back':
-      if (sessionId) void onSessionSnapBack(sessionId);
+    case 'return-from-grid':
+      if (sessionId) void onSessionReturnFromGrid(sessionId);
       break;
   }
 }
@@ -890,7 +906,6 @@ provideHelmPaneContext({
     removeSession: onGroupRemoveSession,
   },
   showArtifactsForSession: onShowArtifactsForSession,
-  popOutArtifacts: onArtifactPopOut,
 });
 
 // Rebuild the session list whenever runtime groups change (create/rename/close,
@@ -989,32 +1004,8 @@ onMounted(async () => {
 
     installDirPickerBridge();
 
-    // Snap-out / snap-back IPC listeners
-    unsubSnapOut = eventsClient.onSnapOut
-      ? eventsClient.onSnapOut((sessionId: string) => {
-          state.snappedOutSessions.add(sessionId);
-          const tm = getTerminalManager();
-          if (tm) tm.detachTerminal(sessionId, true);
-        })
-      : null;
-    unsubSnapBack = eventsClient.onSnapBack
-      ? eventsClient.onSnapBack((sessionId: string) => {
-          void restoreSnappedBackSession(sessionId);
-        })
-      : null;
-
-    // A popout pressed Ctrl+<n>: the main window owns slot→session ordering, so
-    // it resolves the slot and raises the owning window. Snapped-out sessions
-    // are excluded from the shortcut map, so every resolved session is local
-    // and we switch the main window to its terminal.
-    unsubFocusSlot = eventsClient.onFocusSlot
-      ? eventsClient.onFocusSlot((slot: number) => {
-          const sessionId = resolveFocusSlot(slot, sessionsScreenStore.sessionShortcutMap);
-          if (!sessionId) return;
-          void navStore.navigateToSession(sessionId);
-          void sessionsClient.sessionFocusWindow(sessionId);
-        })
-      : null;
+    // Grid placement (which sessions' terminals are in a grid window) is
+    // followed by useAppBootstrap's applyGridSnapshot, not here.
 
     unsubContextMenuAction = eventsClient.onContextMenuAction
       ? eventsClient.onContextMenuAction((action: ContextMenuAction) => {
@@ -1090,12 +1081,6 @@ onUnmounted(() => {
   for (const cleanup of keyHandlerCleanups.splice(0)) cleanup();
   uninstallKeyRouter?.();
   uninstallKeyRouter = null;
-  unsubSnapOut?.();
-  unsubSnapOut = null;
-  unsubSnapBack?.();
-  unsubSnapBack = null;
-  unsubFocusSlot?.();
-  unsubFocusSlot = null;
   unsubContextMenuAction?.();
   unsubContextMenuAction = null;
   unsubLlmNotify?.();
@@ -1330,7 +1315,7 @@ onUnmounted(() => {
       :context-menu-selected-text="contextMenu.selectedText"
       :context-menu-has-selection="contextMenu.hasSelection"
       :context-menu-position="contextMenu.position"
-      :context-menu-is-snapped-out="contextMenuIsSnappedOut"
+      :context-menu-is-in-grid="contextMenuIsInGrid"
       :context-menu-group-name="contextMenuGroupName"
       :context-menu-mode="contextMenu.mode"
       :context-menu-session-flags="contextMenuSessionFlags"

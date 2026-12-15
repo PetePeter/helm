@@ -26,7 +26,8 @@ Direct `window.gamepadCli` references are allowed only in:
 | Target | Ownership |
 | --- | --- |
 | `window.helm.app` | app version and startup lifecycle readiness |
-| `window.helm.sessions` | session selection, lifetime, snap-out/snap-back, rename, and state |
+| `window.helm.sessions` | session selection, lifetime, rename, and state |
+| `window.helm.grid` | grid windows: open, snapshot, send back / take back / remove tile, focus, per-monitor font, placement events |
 | `window.helm.terminal` | PTY spawn, write, resize, scroll input, switching marks, and kill |
 | `window.helm.delivery` | queued pipeline operations |
 | `window.helm.config` | bindings, sequences, chip bar, notifications, MCP config, ESC protection, sort/filter/group prefs, working directories, spawn commands, CLI env, editor prefs, and the dock workspace layout |

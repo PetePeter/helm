@@ -183,8 +183,7 @@ renderer/
 │   │   ├── MessPane.vue        # Read-only project Mess observer pane
 │   │   ├── MissionBar.vue      # Session mission TL;DR bar above the terminal (edit, resize, plain-text render)
 │   │   ├── DraftPane.vue  # Draft tool window: plain textarea over the active session's pad
-│   │   ├── TimesheetPane.vue   # Statistics: Timesheet and Tokens tabs with folder drilldown and CSV export
-│   │   └── PopOutTerminalPane.vue # Snap-out terminal: owns its own TerminalView + PTY attach
+│   │   └── TimesheetPane.vue   # Statistics: Timesheet and Tokens tabs with folder drilldown and CSV export
 │   └── panels/
 │       ├── index.ts
 │       ├── TerminalPane.vue    # xterm.js lifecycle wrapper

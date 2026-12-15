@@ -98,7 +98,7 @@ describe('ProfileIpcController', () => {
     }
   });
 
-  it('closes snap-outs owned by the previous profile while keeping their sessions for switch-back', async () => {
+  it('closes child windows owned by the previous profile while keeping their sessions for switch-back', async () => {
     const windowManager = new WindowManager();
     const makeWindow = (id: number) => ({
       id,
@@ -107,11 +107,11 @@ describe('ProfileIpcController', () => {
       webContents: { id, send: vi.fn() },
     });
     const main = makeWindow(1);
-    const adminSnapOut = makeWindow(2);
-    const memberSnapOut = makeWindow(3);
+    const adminGrid = makeWindow(2);
+    const memberGrid = makeWindow(3);
     windowManager.setMainWindow(main as any);
-    windowManager.registerWindow(2, adminSnapOut as any);
-    windowManager.registerWindow(3, memberSnapOut as any);
+    windowManager.registerWindow(2, adminGrid as any);
+    windowManager.registerWindow(3, memberGrid as any);
     const { composition, controller, windowManager: manager } = setup(undefined, windowManager);
     try {
       const member = composition.createProfile('Member');
@@ -126,14 +126,14 @@ describe('ProfileIpcController', () => {
 
       expect(await controller.switchProfile(member.id)).toEqual({ ok: true });
 
-      expect(adminSnapOut.destroy).toHaveBeenCalledOnce();
-      expect(memberSnapOut.destroy).not.toHaveBeenCalled();
+      expect(adminGrid.destroy).toHaveBeenCalledOnce();
+      expect(memberGrid.destroy).not.toHaveBeenCalled();
       expect(manager.getWindowIdForSession('admin-terminal')).toBeUndefined();
       expect(composition.getRequiredRuntime('1').sessionManager.hasSession('admin-terminal')).toBe(true);
 
       expect(await controller.switchProfile('1')).toEqual({ ok: true });
 
-      expect(memberSnapOut.destroy).toHaveBeenCalledOnce();
+      expect(memberGrid.destroy).toHaveBeenCalledOnce();
       expect(manager.getWindowIdForSession('member-terminal')).toBeUndefined();
       expect(composition.getRequiredRuntime(member.id).sessionManager.hasSession('member-terminal')).toBe(true);
     } finally {

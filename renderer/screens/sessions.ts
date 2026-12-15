@@ -402,8 +402,8 @@ export function syncSessionHighlight(sessionId: string): void {
  * absent from navList and thus excluded.
  */
 export function getTabCycleSessionIds(): string[] {
-  const snappedOutIds = state.snappedOutSessions;
-  return getOrderedSessionIds(sessionsState.navList, snappedOutIds);
+  const gridSessionIds = state.gridSessions;
+  return getOrderedSessionIds(sessionsState.navList, gridSessionIds);
 }
 
 // ============================================================================

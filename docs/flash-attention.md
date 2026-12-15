@@ -47,7 +47,7 @@ The chain deliberately mirrors `notify_user`: MCP dispatcher →
 1. Looks the session up. **Unknown session is a graceful no-op** (`{ flashed: false }`
    + a warning) — an AI holding a stale id must not crash anything.
 2. Broadcasts `session:flashAttention` `{ sessionId }` to
-   **every** live, non-destroyed renderer — a snapped-out window must flash too.
+   **every** live, non-destroyed renderer — a grid window must flash too.
 
 Timing and rendering location are **not** decided here. The main process states the
 fact; the renderer owns the presentation, including the colour (the app's

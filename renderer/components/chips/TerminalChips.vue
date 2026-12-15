@@ -6,7 +6,7 @@
  * not of the window, so this mounts inside the terminal surface rather than as
  * a band spanning the whole shell. That is what lets it travel with the
  * terminal pane when the pane is moved, split or docked, and it is why the same
- * component serves both the docked pane and a snapped-out window.
+ * component serves the docked pane.
  *
  * Purely an adapter: `ChipBar` owns the row's markup, this owns the wiring to
  * the chip-bar store singleton. Hosts therefore mount it with no props.

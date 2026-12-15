@@ -14,7 +14,10 @@ const props = defineProps<{
   hasSelection: boolean;
   targetSessionId: string | null;
   selectedText?: string;
-  isSnappedOut: boolean;
+  /** The target session's terminal is in a grid window. */
+  isInGrid: boolean;
+  /** Inside a grid window nothing can be created, so the spawning actions are off. */
+  noSpawn?: boolean;
   currentGroupName?: string | null;
   mode?: ContextMenuContext['mode'];
   sessionFlags?: ContextMenuContext['session'];
@@ -37,7 +40,8 @@ const context = computed<ContextMenuContext>(() => ({
   mode: props.mode ?? 'terminal',
   targetSessionId: props.targetSessionId,
   hasSelection: props.hasSelection,
-  isSnappedOut: props.isSnappedOut,
+  isInGrid: props.isInGrid,
+  canSpawn: !props.noSpawn,
   currentGroupName: props.currentGroupName ?? null,
   session: props.sessionFlags ?? { locked: false, frozen: false, keepWarm: false },
 }));

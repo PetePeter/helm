@@ -25,8 +25,8 @@ describe('parseWindowIdentity', () => {
     expect(parseWindowIdentity('?foo=bar')).toEqual({ kind: 'main' });
   });
 
-  it('reads a session snap-out identity', () => {
-    expect(parseWindowIdentity('?snapOut=1&sessionId=X')).toEqual({ kind: 'session', sessionId: 'X' });
+  it('reads a grid window identity', () => {
+    expect(parseWindowIdentity('?grid=1&gridId=3')).toEqual({ kind: 'grid', gridId: 3 });
   });
 
   it('reads a planner pop-out identity', () => {
@@ -34,29 +34,31 @@ describe('parseWindowIdentity', () => {
   });
 
   it('accepts a query string without the leading question mark', () => {
-    expect(parseWindowIdentity('snapOut=1&sessionId=X')).toEqual({ kind: 'session', sessionId: 'X' });
+    expect(parseWindowIdentity('grid=1&gridId=2')).toEqual({ kind: 'grid', gridId: 2 });
   });
 
   // A pop-out with no target is not a pop-out: keying state on `planner:` with an
   // empty path would collide with every other pathless planner window.
   it('falls back to main when the identifying parameter is missing or blank', () => {
-    expect(parseWindowIdentity('?snapOut=1')).toEqual({ kind: 'main' });
-    expect(parseWindowIdentity('?snapOut=1&sessionId=')).toEqual({ kind: 'main' });
-    expect(parseWindowIdentity('?snapOut=1&sessionId=%20%20')).toEqual({ kind: 'main' });
+    expect(parseWindowIdentity('?grid=1')).toEqual({ kind: 'main' });
+    expect(parseWindowIdentity('?grid=1&gridId=')).toEqual({ kind: 'main' });
+    expect(parseWindowIdentity('?grid=1&gridId=%20%20')).toEqual({ kind: 'main' });
+    expect(parseWindowIdentity('?grid=1&gridId=abc')).toEqual({ kind: 'main' });
+    expect(parseWindowIdentity('?grid=1&gridId=0')).toEqual({ kind: 'main' });
     expect(parseWindowIdentity('?plannerPopOut=1')).toEqual({ kind: 'main' });
     expect(parseWindowIdentity('?plannerPopOut=1&dirPath=')).toEqual({ kind: 'main' });
   });
 
   it('ignores a flag that is present but not "1"', () => {
-    expect(parseWindowIdentity('?snapOut=0&sessionId=X')).toEqual({ kind: 'main' });
+    expect(parseWindowIdentity('?grid=0&gridId=1')).toEqual({ kind: 'main' });
     expect(parseWindowIdentity('?plannerPopOut=yes&dirPath=D')).toEqual({ kind: 'main' });
   });
 
-  // Both flags on one URL is malformed; the snap-out wins deterministically so
+  // Both flags on one URL is malformed; the grid wins deterministically so
   // two windows can never disagree about the same URL.
-  it('prefers the session identity when both flags are present', () => {
-    expect(parseWindowIdentity('?snapOut=1&sessionId=X&plannerPopOut=1&dirPath=D'))
-      .toEqual({ kind: 'session', sessionId: 'X' });
+  it('prefers the grid identity when both flags are present', () => {
+    expect(parseWindowIdentity('?grid=1&gridId=2&plannerPopOut=1&dirPath=D'))
+      .toEqual({ kind: 'grid', gridId: 2 });
   });
 });
 
@@ -64,12 +66,12 @@ describe('windowIdentityKey', () => {
   it('formats one stable key per identity', () => {
     expect(windowIdentityKey({ kind: 'main' })).toBe('main');
     expect(windowIdentityKey({ kind: 'planner', dirPath: 'X:\\code' })).toBe('planner:X:\\code');
-    expect(windowIdentityKey({ kind: 'session', sessionId: 'abc' })).toBe('session:abc');
+    expect(windowIdentityKey({ kind: 'grid', gridId: 4 })).toBe('grid:4');
   });
 
   it('gives distinct keys to distinct targets of the same kind', () => {
-    expect(windowIdentityKey({ kind: 'session', sessionId: 'a' }))
-      .not.toBe(windowIdentityKey({ kind: 'session', sessionId: 'b' }));
+    expect(windowIdentityKey({ kind: 'grid', gridId: 1 }))
+      .not.toBe(windowIdentityKey({ kind: 'grid', gridId: 2 }));
   });
 });
 

@@ -24,6 +24,8 @@ import { resolveNextTerminalId } from '../tab-cycling.js';
 import { sortSessions, type SessionSortField, type SortDirection } from '../sort-logic.js';
 import { findNavIndexBySessionId } from '../session-groups.js';
 import { BUILTIN_SHELL_CLI_TYPE } from '../../src/types/session.js';
+import type { GridSnapshot } from '../../src/types/grid.js';
+import { trackReturn } from '../grid/grid-return.js';
 
 // Side-effect imports — modules that call registerView() at top level
 import '../plans/plan-screen.js';
@@ -34,6 +36,7 @@ import {
   artifactsClient,
   configClient,
   eventsClient,
+  gridClient,
   plansClient,
   projectsClient,
   sessionsClient,
@@ -198,11 +201,11 @@ export async function refreshSessions(): Promise<void> {
     }
   }
 
-  // Update snapped-out tracking based on session windowId
-  state.snappedOutSessions.clear();
+  // Grid tracking: a session whose PTY a grid window holds carries that window's id
+  state.gridSessions.clear();
   for (const session of nextSessions) {
     if (session.windowId !== undefined) {
-      state.snappedOutSessions.add(session.id);
+      state.gridSessions.add(session.id);
     }
   }
 
@@ -449,7 +452,7 @@ function cleanupRendererSession(sessionId: string, detachTerminal = false): void
   state.workingPlanLabels.delete(sessionId);
   state.workingPlanTooltips.delete(sessionId);
   state.pendingSchedules.delete(sessionId);
-  state.snappedOutSessions.delete(sessionId);
+  state.gridSessions.delete(sessionId);
   // Drop any pending flash so a closed/exited session leaves no lingering singleton entry.
   useFlashAttention().clear(sessionId);
 }
@@ -482,18 +485,25 @@ export async function doCloseSession(sessionId: string): Promise<boolean> {
   return true;
 }
 
-export async function restoreSnappedBackSession(sessionId: string): Promise<void> {
-  state.snappedOutSessions.delete(sessionId);
+/**
+ * A session's terminal came back from a grid window (the user pulled it, took
+ * the tile away, or closed the grid): rebuild its xterm here from the main
+ * process's raw replay. Only the session the user is looking at is switched to,
+ * so closing a nine-session grid does not make the terminal pane jump nine times.
+ */
+export async function adoptReturnedSession(sessionId: string, options: { activate?: boolean } = {}): Promise<void> {
+  state.gridSessions.delete(sessionId);
+  state.gridNumbers.delete(sessionId);
 
   try {
     await refreshSessions();
   } catch (error) {
-    console.error('[Bootstrap] Failed to refresh sessions after snap-back:', error);
+    console.error('[Bootstrap] Failed to refresh sessions after a grid return:', error);
   }
 
   const session = state.sessions.find(s => s.id === sessionId);
   if (!session) {
-    console.warn(`[Bootstrap] Snap-back session ${sessionId} missing after refresh`);
+    console.warn(`[Bootstrap] Returned session ${sessionId} missing after refresh`);
     return;
   }
 
@@ -501,17 +511,47 @@ export async function restoreSnappedBackSession(sessionId: string): Promise<void
   if (!tm) return;
 
   if (!tm.has(sessionId)) {
-    // Rebuild from the main process's raw replay, as a pop-out does, so the
-    // new xterm gets scrollback and the CLI's screen mode back.
+    // Rebuild from the main process's raw replay so the new xterm gets
+    // scrollback and the CLI's screen mode back.
     const attach = await terminalClient.terminalAttach?.(sessionId).catch((error: unknown) => {
-      console.warn(`[Bootstrap] Snap-back replay unavailable for ${sessionId}:`, error);
+      console.warn(`[Bootstrap] Replay unavailable for returned session ${sessionId}:`, error);
       return undefined;
     });
     // adoptTerminal is a no-op if another path re-created the view during the await.
     tm.adoptTerminal(sessionId, session.cliType, session.workingDir, session.name,
       attach?.success ? attach.replay ?? '' : undefined);
   }
-  tm.switchTo(sessionId);
+  if (options.activate ?? state.activeSessionId === sessionId) tm.switchTo(sessionId);
+}
+
+/**
+ * Follow main's placement: a session newly placed in a grid gives up its xterm
+ * here (buffering output across the gap); one that came back is adopted again.
+ * The adoption is tracked so a navigation that just asked for the return can
+ * wait for the terminal instead of racing it.
+ */
+export function applyGridSnapshot(snapshot: GridSnapshot): void {
+  const placed = new Map<string, number>();
+  for (const grid of snapshot.grids) {
+    const away = new Set(grid.inMain);
+    for (const id of grid.sessionIds) if (!away.has(id)) placed.set(id, grid.id);
+  }
+
+  // Diff against what the last snapshot said, never against `gridSessions`: main updates a
+  // session's windowId (which the session:updated listener mirrors into that set) BEFORE it
+  // announces the placement, so by now the set already shows the new placement.
+  const previous = new Set(state.gridNumbers.keys());
+  state.gridNumbers = placed;
+  state.gridSessions.clear();
+  for (const id of placed.keys()) state.gridSessions.add(id);
+
+  const tm = getTerminalManager();
+  for (const id of placed.keys()) {
+    if (!previous.has(id)) tm?.detachTerminal(id, true);
+  }
+  for (const id of previous) {
+    if (!placed.has(id)) trackReturn(id, adoptReturnedSession(id));
+  }
 }
 
 // ============================================================================
@@ -528,6 +568,9 @@ function setupIpcListeners(): void {
       state.sessionActivityLevels.set(event.sessionId, event.level);
     }
   });
+
+  gridClient.onGridChanged?.(applyGridSnapshot);
+  void gridClient.gridGetSnapshot?.().then(applyGridSnapshot).catch(() => undefined);
 
   // A session leaves through its PTY exiting, or through main removing it
   // first (an MCP close), in which case no pty:exit reaches us. Both are idempotent.
@@ -583,9 +626,9 @@ function setupIpcListeners(): void {
       state.lastOutputTimes.set(session.id, session.lastOutputAt);
     }
     if (session.windowId !== undefined) {
-      state.snappedOutSessions.add(session.id);
+      state.gridSessions.add(session.id);
     } else {
-      state.snappedOutSessions.delete(session.id);
+      state.gridSessions.delete(session.id);
     }
   });
 
@@ -737,7 +780,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<void> {
   if (onTerminalEmpty) tm.setOnEmpty(onTerminalEmpty);
   // Auto-select after a close follows the sidebar's visible order — the same
   // navList-derived list Ctrl+Tab and Ctrl+N use, so collapsed-group, hidden,
-  // and snapped-out sessions are never picked.
+  // and sessions in a grid are never picked.
   tm.setVisibleOrderProvider(getTabCycleSessionIds);
   if (onTerminalSwitch) {
     tm.setOnSwitch((sessionId) => {
@@ -797,9 +840,9 @@ async function autoResumeSessions(tm: TerminalManager): Promise<void> {
 
     const terminalIds = new Set(tm.getSessionIds());
     for (const session of restoredSessions) {
-      // Skip sessions that are snapped out to child windows
+      // Skip sessions whose terminal is in a grid window
       if (session.windowId !== undefined) {
-        state.snappedOutSessions.add(session.id);
+        state.gridSessions.add(session.id);
         continue;
       }
       if (session.cliSessionName && !terminalIds.has(session.id)) {

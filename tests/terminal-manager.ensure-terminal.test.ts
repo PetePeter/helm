@@ -171,7 +171,7 @@ describe('TerminalManager.ensureTerminal', () => {
     mgr.ensureTerminal('sess-3');
 
     const t = terminalInstances[terminalInstances.length - 1];
-    expect(t.write).toHaveBeenCalledWith('line one\nline two\nline three');
+    expect(t.write).toHaveBeenCalledWith('line one\nline two\nline three', expect.any(Function));
   });
 
   it('no replay write when buffer is empty', () => {

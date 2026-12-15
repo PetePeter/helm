@@ -42,10 +42,9 @@ import {
 import {
   dockPaneRegistry,
   getPaneDescriptor,
-  listProfilePanes,
+  listDockPanes,
   PANE_TERMINAL,
   type DockMode,
-  type DockProfileId,
   type DockSide,
   type DockWorkspaceLayout,
   type DockNodePath,
@@ -116,17 +115,14 @@ export interface DockWorkspacePersistence {
 
 export interface DockWorkspaceOptions {
   persistence?: DockWorkspacePersistence;
-  /** Which pane set this window may host; panes outside it are never rendered. */
-  profile?: DockProfileId;
 }
 
 export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWorkspaceOptions = {}): DockWorkspace {
-  const profile = options.profile ?? 'main';
-  const layoutState = ref<DockWorkspaceLayout>(createDefaultLayout(profile));
+  const layoutState = ref<DockWorkspaceLayout>(createDefaultLayout());
   const sessionTabsState = ref<Record<string, PaneId[]>>({});
   if (initial) {
     try {
-      layoutState.value = validateLayout(initial, profile);
+      layoutState.value = validateLayout(initial);
     } catch {
       // A typed value can still originate from persisted or IPC data. Classic
       // remains the safe initial state when it does not satisfy the schema.
@@ -143,12 +139,12 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
 
   const paneOrder = computed(() => {
     void paneRegistryRevision.value;
-    const registered = new Set(dockPaneRegistry.list(profile).map(pane => pane.id));
+    const registered = new Set(dockPaneRegistry.list().map(pane => pane.id));
     return listPanes(layoutState.value.root).filter(id => registered.has(id));
   });
   const focusablePaneOrder = computed(() => {
     void paneRegistryRevision.value;
-    const registered = new Set(dockPaneRegistry.list(profile).map(pane => pane.id));
+    const registered = new Set(dockPaneRegistry.list().map(pane => pane.id));
     return listFocusablePanes(layoutState.value.root, revealedPanes.value).filter(id => registered.has(id));
   });
   const closedPanes = computed(() => [...layoutState.value.closed]);
@@ -164,7 +160,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
   function persist(next: DockWorkspaceLayout): void {
     const save = options.persistence?.save;
     if (!save) return;
-    const detached = serializeDockWorkspace(next, sessionTabsState.value, profile);
+    const detached = serializeDockWorkspace(next, sessionTabsState.value);
     persistQueue = persistQueue
       .catch(() => undefined)
       .then(() => save(detached))
@@ -292,7 +288,6 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     const result = loadDockLayout(raw, {
       legacy: readLegacyDockPreferences(persistence?.legacyStorage),
       viewportWidth: persistence?.viewportWidth?.(),
-      profile,
     });
     sessionTabsState.value = result.sessionTabs;
     apply(result.layout, false);
@@ -339,15 +334,15 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
       apply(forgetPaneInLayout(layoutState.value, paneId));
     },
     pruneUnregisteredPanes: () => {
-      const registered = new Set(dockPaneRegistry.list(profile).map(pane => pane.id));
+      const registered = new Set(dockPaneRegistry.list().map(pane => pane.id));
       const containsUnregistered = [...listPanes(layoutState.value.root), ...layoutState.value.closed]
         .some(id => !registered.has(id));
       if (containsUnregistered) apply(prunePanesInLayout(layoutState.value, registered));
     },
     restore: (paneId, target) => apply(restorePane(layoutState.value, paneId, target)),
     reset: () => {
-      let next = resetLayout(profile);
-      for (const descriptor of listProfilePanes(profile)) {
+      let next = resetLayout();
+      for (const descriptor of listDockPanes()) {
         if (descriptor.dynamic) next = ensurePaneInLayout(next, descriptor.id);
       }
       apply(next);
@@ -355,10 +350,10 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     resize: (path, sizes) => apply(resizeSplit(layoutState.value, path, sizes)),
     load: (raw) => {
       try {
-        apply(validateLayout(raw, profile));
+        apply(validateLayout(raw));
         return true;
       } catch {
-        apply(createDefaultLayout(profile));
+        apply(createDefaultLayout());
         return false;
       }
     },
@@ -368,9 +363,9 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
 }
 
 /** Registry view for the View menu: every pane plus whether it is currently closed. */
-export function listRegisteredPanes(layout: DockWorkspaceLayout, profile: DockProfileId = 'main') {
+export function listRegisteredPanes(layout: DockWorkspaceLayout) {
   void paneRegistryRevision.value;
-  return listProfilePanes(profile).map(descriptor => ({
+  return listDockPanes().map(descriptor => ({
     ...descriptor,
     closed: layout.closed.includes(descriptor.id),
   }));

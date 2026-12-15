@@ -41,7 +41,7 @@ export interface DockViewRoutingDeps {
   activeView: Ref<ViewName>;
   dock: DockViewRoutingWorkspace;
   navStore: DockViewRoutingNavigation;
-  /** Artifacts keeps content/session state for snapped-out windows. */
+  /** Artifacts keeps its content/session state across show and hide. */
   artifacts: { showPanel(): void; hidePanel(): void };
   getActiveSessionDir: () => string | null | undefined;
 }

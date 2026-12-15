@@ -45,6 +45,7 @@ const API_TOOL_REQUESTS_SKILL_TYPE = 'api-tool-requests';
 import { MCP_TOOLS } from '../../mcp/tools/definitions.js';
 
 import { setupSessionHandlers } from './session-handlers.js';
+import { setupGridHandlers } from './grid-handlers.js';
 import { setupConfigHandlers } from './config-handlers.js';
 import { setupAutoMemoryHandlers } from './auto-memory-handlers.js';
 import { setupDreamingHandlers } from './dreaming-handlers.js';
@@ -464,6 +465,7 @@ export function registerIPCHandlers(
     switchCli: (sessionId, cliType) => activeHelmControlService.switchSessionCli(sessionId, cliType),
     clone: (sessionId, cliType) => activeHelmControlService.cloneSession(sessionId, cliType === undefined ? {} : { cliType }),
   });
+  const grid = setupGridHandlers(sessionManager, windowManager, configLoader, registry);
   // Forward-declared so config:setFleetConfig can hot-apply the live fleet
   // stack (constructed below, ~line 460). The closure is only invoked at runtime on
   // a user config change, long after the controller exists.
@@ -655,30 +657,20 @@ export function registerIPCHandlers(
   setupMemoryHandlers(memoryManager, memoryAttachmentManager, sessionManager, windowManager, artifactTempRegistry);
 
   // Memory mutations can originate from MCP or another window. Route the
-  // invalidation only to windows that own the changed session; unscoped legacy
-  // records are broadcast so they cannot leave a stale view behind.
+  // invalidation to the windows that show the changed session (the main window,
+  // plus the grid holding its terminal); unscoped legacy records are broadcast
+  // so they cannot leave a stale view behind.
   memoryManager.on('memory:changed', (event: { sessionId?: string }) => {
     const targets = event.sessionId
-      ? [windowManager.getWindowForSession(event.sessionId)].filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()))
+      ? windowManager.getWindowsForSession(event.sessionId)
       : windowManager.getAllWindows();
     for (const win of targets) win.webContents.send('memory:changed', event);
   });
 
-  // Forward artifact mutations/reveals to the main window AND the session's own
-  // popout window (mirrors the session:updated dual-window forwarding below), so
-  // whichever window is showing the session sees the change. Channel literals are
-  // spelled out per-window so the IPC contract test can find the main sender.
-  const artifactWindowsFor = (sessionId: string): BrowserWindow[] => {
-    const targets: BrowserWindow[] = [];
-    const mainWin = windowManager.getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) targets.push(mainWin);
-    const sessionWindowId = windowManager.getWindowIdForSession(sessionId);
-    if (sessionWindowId !== undefined) {
-      const sessionWindow = windowManager.getWindow(sessionWindowId);
-      if (sessionWindow && !sessionWindow.isDestroyed()) targets.push(sessionWindow);
-    }
-    return targets;
-  };
+  // Forward artifact mutations/reveals to every window that shows the session: the
+  // main window (the artifact pane is there) and any grid holding its terminal.
+  // Channel literals are spelled out per call so the IPC contract test can find the senders.
+  const artifactWindowsFor = (sessionId: string): BrowserWindow[] => windowManager.getWindowsForSession(sessionId);
   artifactManager.on('artifact:changed', (sessionId: string) => {
     for (const win of artifactWindowsFor(sessionId)) {
       win.webContents.send('artifact:changed', { sessionId });
@@ -847,6 +839,9 @@ export function registerIPCHandlers(
   // restored session (same id) starts with clean slates.
   registerProfileSessionCleanup(profileComposition, {
     forgetSessionState: (runtime, sessionId) => {
+      // Every runtime, including ones created after launch, reports removals through here:
+      // a closed session's grid tile must leave with it.
+      grid.controller.sessionGone(sessionId);
       contextInjector.forgetSession(sessionId);
       suggestionServices.get(runtime.userProfileId)?.forgetSession(sessionId);
       suggestionUsageByProfile.get(runtime.userProfileId)?.forgetSession(sessionId);
@@ -891,12 +886,10 @@ export function registerIPCHandlers(
       win.webContents.send('session:updated', event);
     }
 
-    const sessionWindowId = windowManager.getWindowIdForSession(event.id);
-    if (sessionWindowId === undefined) return;
-    const sessionWindow = windowManager.getWindow(sessionWindowId);
-    if (sessionWindow && !sessionWindow.isDestroyed()) {
-      sessionWindow.webContents.send('session:updated', event);
-    }
+    // The grid showing this session, whether its tile is live or a placeholder:
+    // names, activity dots and chips there follow the same record.
+    const gridWindow = grid.windowForSession(event.id);
+    if (gridWindow) gridWindow.webContents.send('session:updated', event);
   });
   logger.info('[IPC] All handlers registered');
 

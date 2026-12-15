@@ -36,9 +36,9 @@ export interface TerminalKeyDeps {
    * once it is up the router gates these handlers out on `scope === 'modal'`.
    */
   openEscProtection: (sessionId: string) => void;
-  /** Absent in snap-out windows, which do not own the session list. */
+  /** Absent in a grid window, which does not own the session list. */
   renameSession?: (sessionId: string) => void;
-  /** Absent in snap-out windows. */
+  /** Absent in a grid window. */
   clearNotifications?: (sessionId: string) => void;
 }
 

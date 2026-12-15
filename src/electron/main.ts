@@ -103,7 +103,7 @@ if (sandbox) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   });
-  // Every window other than the main one (snap-out, planner, user guide) keeps its
+  // Every window other than the main one (grid, planner, user guide) keeps its
   // own title but carries the sandbox prefix, so no window can pass for the real Helm.
   app.on('browser-window-created', (_event, win) => {
     win.on('page-title-updated', (event, title) => {

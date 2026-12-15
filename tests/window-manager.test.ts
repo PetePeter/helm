@@ -34,13 +34,15 @@ describe('WindowManager terminal renderer ownership', () => {
     expect(manager.isSessionOwnedByWebContents('session-1', 11)).toBe(false);
   });
 
-  it('routes output to main while the child is detached, then restores child ownership', () => {
-    expect(manager.markSessionRendererDetached('session-1', 22)).toBe(true);
+  it('hands the session to main the moment it is unassigned, so the grid can no longer write to it', () => {
+    manager.unassignSession('session-1');
     expect(manager.getWindowForSession('session-1')).toBe(main);
     expect(manager.isSessionOwnedByWebContents('session-1', 22)).toBe(false);
+    expect(manager.isSessionOwnedByWebContents('session-1', 11)).toBe(true);
+  });
 
-    manager.markSessionRendererAttached('session-1');
-    expect(manager.getWindowForSession('session-1')).toBe(child);
-    expect(manager.isSessionOwnedByWebContents('session-1', 22)).toBe(true);
+  it('falls back to main when the owning window is destroyed', () => {
+    child.isDestroyed.mockReturnValue(true);
+    expect(manager.getWindowForSession('session-1')).toBe(main);
   });
 });

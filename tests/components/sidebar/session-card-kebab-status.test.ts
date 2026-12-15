@@ -28,7 +28,7 @@ function mountCard(session: Record<string, unknown> = {}, isFocused = false, foc
       artifactCount: 0,
       workingPlanLabel: '',
       workingPlanTooltip: '',
-      isSnappedOut: false,
+      isInGrid: false,
       llmNotifications: [],
       shortcutKey: null,
     } as never,

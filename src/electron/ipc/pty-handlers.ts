@@ -64,30 +64,14 @@ export function setupPtyHandlers(
     return false;
   };
 
-  // terminal:attach is the child-window ownership handshake. The main
+  // terminal:attach is the grid-window ownership handshake. The main
   // process owns the replay buffer, so output produced before the child
   // listener is ready is still available to the new renderer.
   ipcMain.handle('terminal:attach', (event, sessionId: string) => {
     if (!isRendererOwner(event, sessionId)) {
       return { success: false, error: 'Renderer does not own session' };
     }
-    if (typeof event?.sender?.id === 'number') windowManager.markSessionRendererAttached(sessionId);
-    const tail = ptyManager.getTerminalTail(sessionId, 500, 'raw');
-    return { success: true, replay: tail.raw?.join('\r\n') ?? '' };
-  });
-
-  // terminal:detach is intentionally explicit even though the authoritative
-  // mapping changes in session:snapBack/session window close. It prevents a
-  // stale renderer from claiming it still owns the PTY during that transition.
-  ipcMain.handle('terminal:detach', (event, sessionId: string) => {
-    if (!isRendererOwner(event, sessionId)) {
-      return { success: false, error: 'Renderer does not own session' };
-    }
-    const senderId = event?.sender?.id;
-    if (typeof senderId === 'number' && !windowManager.markSessionRendererDetached(sessionId, senderId)) {
-      return { success: false, error: 'Renderer does not own session' };
-    }
-    return { success: true };
+    return { success: true, replay: ptyManager.getReplay(sessionId) };
   });
 
   // pty:spawn - Spawn a new PTY process and register as session
@@ -262,7 +246,6 @@ export function setupPtyHandlers(
   // Forward PTY exit events to renderer
   ptyManager.on('exit', (sessionId: string, exitCode: number) => {
     const ownerManager = managerFor(sessionId);
-    const snappedWindowId = windowManager.getWindowIdForSession(sessionId);
 
     // Cancel any pending initial prompt
     const cancelPrompt = promptCancellers.get(sessionId);
@@ -286,14 +269,9 @@ export function setupPtyHandlers(
       ownerManager.removeSession(sessionId, { force: true });
     }
 
-    if (snappedWindowId !== undefined) {
-      const snappedWin = windowManager.getWindow(snappedWindowId);
-      if (snappedWin && !snappedWin.isDestroyed()) {
-        snappedWin.close();
-      } else {
-        windowManager.unassignSession(sessionId);
-      }
-    }
+    // A grid tile leaves with its session: GridController reacts to the removal
+    // above. This only guarantees no stale ownership survives a missing session.
+    windowManager.unassignSession(sessionId);
   });
 
 
@@ -380,22 +358,19 @@ export function setupPtyHandlers(
   for (const matcher of patternMatchers) {
     matcher.on('schedule-created', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-created', event);
       }
     });
     matcher.on('schedule-fired', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-fired', event);
       }
     });
     matcher.on('schedule-cancelled', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-cancelled', event);
       }
     });

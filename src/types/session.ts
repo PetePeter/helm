@@ -91,7 +91,7 @@ export interface SessionInfo {
   activityLevel?: ActivityLevel;
   /** Runtime-only reason the session is blocked before its first prompt. */
   blockedOn?: 'startup-prompt';
-  /** BrowserWindow ID if this session is snapped out to a child window. Undefined/null means main window. */
+  /** BrowserWindow ID of the grid window that holds this session's terminal. Undefined means the main window. */
   windowId?: number;
   /** Whether the user last interacted remotely or at the desktop. Ephemeral — not persisted. */
   interactionChannel?: 'remote' | 'desktop';

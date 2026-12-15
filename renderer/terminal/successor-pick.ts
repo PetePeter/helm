@@ -3,7 +3,7 @@
  *
  * Mirrors tab-cycling.ts: both resolve a target from the navList-derived visual
  * order so the choice matches what the user sees, not Map insertion order.
- * Sessions in collapsed groups (and hidden / snapped-out ones) are absent from
+ * Sessions in collapsed groups (and hidden / in-grid ones) are absent from
  * that order by construction, so they can never be auto-selected.
  */
 

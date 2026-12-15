@@ -70,8 +70,7 @@ that does nothing.
 ## UI
 
 `renderer/components/dock/MissionBar.vue`, mounted at the top of the terminal
-pane (`dock/TerminalPane.vue`) and of the snapped-out terminal
-(`dock/PopOutTerminalPane.vue`), always visible for the active session.
+pane (`dock/TerminalPane.vue`), always visible for the active session.
 
 - Label `◎ Mission`, the text, and a muted meta line `by AI/user · <relative time>`.
 - Text is plain: rendered by interpolation, never `v-html` (invariant 9 — AI

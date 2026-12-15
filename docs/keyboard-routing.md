@@ -128,13 +128,13 @@ Global shortcuts use the router's resolved context, not a component-specific
 input check. `allowInEditable` is the explicit exception for shortcuts that
 remain useful while typing. A modal always takes ownership before globals run.
 
-| Shortcut group | Terminal | Chat composer | Draft editor | Search fields | Modal fields | Artifact iframe | Mess / Memories / Plans | Snap-out |
-|----------------|----------|---------------|--------------|---------------|--------------|-----------------|-------------------------|----------|
-| `Ctrl+Shift+<pane>`, `Ctrl+G`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+digit`, `Alt+digit`, `Ctrl+Shift+N` | Yes | Yes | Yes | Yes | No | Yes, when the iframe is focused; matching handlers act | Yes | Pane-profile shortcuts, `Ctrl+G`, `Ctrl/Alt+digit`; no session cycle or spawn |
-| `Ctrl+Shift+W` close session | Yes, with an active session | Yes, with an active session | Yes, with an active session | Yes, with an active session | No | Yes, when focused and an active session exists | Yes, with an active session | Not registered |
-| `Ctrl+Shift+R` rename, `Ctrl+Shift+B` clear notifications | Yes, with an active session | Yes, when the action is registered | Yes, when the action is registered | Yes, when the action is registered | No | Yes, when focused and an action is registered | Yes, with an active session | Not registered; the pop-out has no rename/notification callbacks |
+| Shortcut group | Terminal | Chat composer | Draft editor | Search fields | Modal fields | Artifact iframe | Mess / Memories / Plans | Grid window |
+|----------------|----------|---------------|--------------|---------------|--------------|-----------------|-------------------------|-------------|
+| `Ctrl+Shift+<pane>`, `Ctrl+G`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+digit`, `Alt+digit`, `Ctrl+Shift+N` | Yes | Yes | Yes | Yes | No | Yes, when the iframe is focused; matching handlers act | Yes | No pane, session-cycle or spawn shortcuts; `Ctrl+digit` goes to the terminal |
+| `Ctrl+Shift+W` close session | Yes, with an active session | Yes, with an active session | Yes, with an active session | Yes, with an active session | No | Yes, when focused and an active session exists | Yes, with an active session | Yes, for the focused tile's session |
+| `Ctrl+Shift+R` rename, `Ctrl+Shift+B` clear notifications | Yes, with an active session | Yes, when the action is registered | Yes, when the action is registered | Yes, when the action is registered | No | Yes, when focused and an action is registered | Yes, with an active session | Not registered |
 | `Ctrl+Shift+Space` voice toggle | Yes | Yes | Yes | Yes | No | Yes, when focused and the voice handler is registered | Yes | Not registered |
-| Pane-owned keys | Terminal keys go to the PTY | `Enter` adds a line; `Ctrl+Enter` sends | Draft/editor keys stay local | Search text stays local | Modal handler owns keys | Plain keys stay in the artifact | Focused pane handler owns keys | Same pane-local rules for available panes |
+| Pane-owned keys | Terminal keys go to the PTY | `Enter` adds a line; `Ctrl+Enter` sends | Draft/editor keys stay local | Search text stays local | Modal handler owns keys | Plain keys stay in the artifact | Focused pane handler owns keys | Plain keys go to the focused tile's terminal; the HUD owns keys while open |
 
 Global handlers opt in to editable fields when their action remains useful
 while typing. Modal ownership still takes precedence, so a close confirmation
@@ -151,12 +151,11 @@ router. The registered handlers decide which shortcuts act, so there is no
 second shortcut list to keep in sync; modal ownership and editable-field rules
 still apply.
 
-The snap-out window uses the `popout` dock profile: Terminal (`T`), Plans (`P`),
-Memories (`M`), Mess (`E`), Artifacts (`A`) and Draft (`D`). Chat, Sessions,
-Scheduler, Quick Spawn and Projects are absent there. The pinned session means
-session cycling, close, rename, notification-clear and voice shortcuts are not
-registered; Ctrl/Alt+digit still use the shared session-slot and chip-action
-handlers.
+The [grid window](grid-window.md) registers only the shared `session-close` handler
+(Ctrl+Shift+W, closing the focused tile's session) with the router; its HUD, zoom
+chords run in their own capture listener
+(`renderer/grid/grid-keyboard.ts`), and every other key reaches the focused
+terminal.
 
 ## Ownership model
 
@@ -183,6 +182,7 @@ you keep looking at the same aspect of the next session.
 | `renderer/keyboard/key-context.ts` | Resolves scope once per event via `input-ownership.ts` + dock state |
 | `renderer/keyboard/router.ts` | Registry, declared precedence, the single listener, event suppression |
 | `renderer/keyboard/install.ts` | Builds the `KeyEnvironment` for the dock window and single-pane pop-outs |
+| `renderer/keyboard/handlers/selection-keys.ts` | Session-list selection: Space ticks the focused row, Esc clears, Shift+Enter opens the grid (only while the list has focus) |
 | `renderer/keyboard/handlers/workspace-keys.ts` | Dock pane shortcuts (Ctrl+Shift+&lt;letter&gt;, declared as `shortcut` on each `DockPaneDescriptor`), Ctrl+G `draft-jump`, Ctrl+Tab, spawn, close |
 | `renderer/keyboard/handlers/number-keys.ts` | Ctrl+&lt;n&gt; session jump, Alt+&lt;n&gt; chip actions |
 | `renderer/keyboard/handlers/terminal-keys.ts` | Esc, Ctrl+V, key relay → PTY |

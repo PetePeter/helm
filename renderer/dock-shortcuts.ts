@@ -1,4 +1,4 @@
-import { getPaneDescriptor, listProfilePanes, type DockProfileId, type PaneId } from './dock-types.js';
+import { getPaneDescriptor, listDockPanes, type PaneId } from './dock-types.js';
 
 /**
  * Global workspace shortcuts. Ctrl is accepted on Windows/Linux and Meta on
@@ -7,11 +7,10 @@ import { getPaneDescriptor, listProfilePanes, type DockProfileId, type PaneId } 
  */
 export function getDockShortcutPane(
   event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
-  profile: DockProfileId = 'main',
 ): PaneId | null {
   if (!event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return null;
   const key = event.key.toLowerCase();
-  return listProfilePanes(profile).find(pane => pane.shortcut === key)?.id ?? null;
+  return listDockPanes().find(pane => pane.shortcut === key)?.id ?? null;
 }
 
 export function paneShortcutHint(id: PaneId): string {

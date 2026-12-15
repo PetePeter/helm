@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { getActiveSessionDir } from '../stores/app.js';
 import { sessionsState } from '../screens/sessions-state.js';
-import { patternsClient, schedulerClient, sessionsClient } from '../ipc/clients.js';
+import { gridClient, patternsClient, schedulerClient } from '../ipc/clients.js';
 import { setDirPickerBridge } from '../screens/sessions-spawn.js';
 import { openDirPicker, dirPicker, closeConfirm, setCloseConfirmCallback } from '../stores/modal-bridge.js';
 import { usePeers } from './usePeers.js';
@@ -83,19 +83,23 @@ export function useSidebarController(deps: SidebarControllerDeps) {
     } catch { /* ignore */ }
   }
 
-  async function onSessionSnapOut(sessionId: string): Promise<void> {
+  /** Context menu "Move to new grid": a one-tile grid window for this session. */
+  async function onSessionMoveToGrid(sessionId: string): Promise<void> {
     try {
-      await sessionsClient.sessionSnapOut(sessionId);
+      const result = await gridClient.gridOpen([sessionId]);
+      if (!result?.success) console.error('Failed to move session to a grid:', result?.error);
     } catch (error) {
-      console.error('Failed to snap out session:', error);
+      console.error('Failed to move session to a grid:', error);
     }
   }
 
-  async function onSessionSnapBack(sessionId: string): Promise<void> {
+  /** Context menu "Send back to main window". */
+  async function onSessionReturnFromGrid(sessionId: string): Promise<void> {
     try {
-      await sessionsClient.sessionSnapBack(sessionId);
+      const result = await gridClient.gridPullToMain(sessionId);
+      if (!result?.success) console.error('Failed to bring session back from its grid:', result?.error);
     } catch (error) {
-      console.error('Failed to snap back session:', error);
+      console.error('Failed to bring session back from its grid:', error);
     }
   }
 
@@ -214,8 +218,8 @@ export function useSidebarController(deps: SidebarControllerDeps) {
     onGroupToggleCollapse,
     onShowPlans,
     onCancelSchedule,
-    onSessionSnapOut,
-    onSessionSnapBack,
+    onSessionMoveToGrid,
+    onSessionReturnFromGrid,
     openSchedulerPopup,
     openSchedulerHistory,
     recreateFromHistory,

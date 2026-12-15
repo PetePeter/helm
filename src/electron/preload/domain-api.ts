@@ -2,6 +2,7 @@ import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
 import type { SessionMission } from '../../types/session.js';
+import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
@@ -17,7 +18,7 @@ import type { AutoMemorySettings, AutoMemoryState, SilentRunResult } from '../..
 import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
-import type { ApiToolConfig as ApiToolOptions, WorkspaceLayoutProfile } from '../../config/loader.js';
+import type { ApiToolConfig as ApiToolOptions } from '../../config/loader.js';
 import type { VoiceConfig } from '../../config/loader.js';
 import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-manager.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
@@ -54,15 +55,52 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
    */
   sessionClose: (id: string) => ipcRenderer.invoke('session:close', id),
 
-  /**
-   * Snap out a session to a child window
-   */
-  sessionSnapOut: (id: string) => ipcRenderer.invoke('session:snapOut', id),
+  // ========================================================================
+  // Grid window (multi-session tiles). See docs/grid-window.md.
+  // ========================================================================
 
-  /**
-   * Snap back a session to the main window
-   */
-  sessionSnapBack: (id: string) => ipcRenderer.invoke('session:snapBack', id),
+  /** Open a NEW grid window with these sessions; any already in a grid move out of it. */
+  gridOpen: (sessionIds: string[]): Promise<{ success: boolean; gridId?: number; error?: string }> =>
+    ipcRenderer.invoke('grid:open', sessionIds),
+
+  /** Where every grid session lives right now. */
+  gridGetSnapshot: (): Promise<GridSnapshot> => ipcRenderer.invoke('grid:getSnapshot'),
+
+  /** From a grid window: its own id, name and remembered font for this monitor. */
+  gridGetWindowInfo: (): Promise<GridWindowInfo | null> => ipcRenderer.invoke('grid:getWindowInfo'),
+
+  /** Bring a session's terminal back to the main window; its grid tile becomes a placeholder. */
+  gridPullToMain: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:pullToMain', sessionId),
+
+  /** Take a placeholder tile's session back from the main window into its grid. */
+  gridTakeBack: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:takeBack', sessionId),
+
+  /** Drop a tile from its grid (a session still shown there returns to main). */
+  gridRemoveTile: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:removeTile', sessionId),
+
+  /** Raise a session's grid window and focus its tile. */
+  gridFocusSession: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:focusSession', sessionId),
+
+  /** Remember the grid terminal font for this window's monitor. */
+  gridSetFont: (font: number): Promise<{ success: boolean }> => ipcRenderer.invoke('grid:setFont', font),
+
+  /** Subscribe to placement changes (every window gets them). */
+  onGridChanged: (callback: (snapshot: GridSnapshot) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: GridSnapshot) => { callback(snapshot); };
+    ipcRenderer.on('grid:changed', listener);
+    return () => ipcRenderer.removeListener('grid:changed', listener);
+  },
+
+  /** In a grid window: the main window asked to focus this session's tile. */
+  onGridFocusTile: (callback: (sessionId: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, sessionId: string) => { callback(sessionId); };
+    ipcRenderer.on('grid:focus-tile', listener);
+    return () => ipcRenderer.removeListener('grid:focus-tile', listener);
+  },
 
   /**
    * Rename a session
@@ -146,18 +184,12 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   userTaskSaveAttachment: (taskId: string, attachmentId: string): Promise<string | null> =>
     ipcRenderer.invoke('userTask:saveAttachment', taskId, attachmentId),
 
-  /**
-   * From a snapped-out window: ask the main window to resolve a Ctrl+<n>
-   * display slot and focus the owning session's window.
-   */
-  sessionRequestFocusSlot: (slot: number) => ipcRenderer.invoke('session:requestFocusSlot', slot),
-
-  /** Forward an action from a popped-out terminal to the main window's shared UI. */
+  /** Forward an action from a grid tile's terminal to the main window's shared UI. */
   sessionDispatchContextMenuAction: (action: ContextMenuAction): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('session:dispatchContextMenuAction', action),
 
   /**
-   * Raise the window that owns a session (main or a child popout).
+   * Raise the window that owns a session (main or a grid).
    */
   sessionFocusWindow: (id: string) => ipcRenderer.invoke('session:focusWindow', id),
 
@@ -379,16 +411,13 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
 
 
 
-  /**
-   * Get the renderer-owned versioned dock workspace for a window profile.
-   * Omitting the profile keeps the main window's original storage key.
-   */
-  configGetWorkspaceLayout: (profile?: WorkspaceLayoutProfile) =>
-    ipcRenderer.invoke('config:getWorkspaceLayout', profile) as Promise<unknown>,
+  /** Get the renderer-owned versioned dock workspace. */
+  configGetWorkspaceLayout: () =>
+    ipcRenderer.invoke('config:getWorkspaceLayout') as Promise<unknown>,
 
-  /** Persist the renderer-owned versioned dock workspace for a window profile. */
-  configSetWorkspaceLayout: (layout: unknown, profile?: WorkspaceLayoutProfile) =>
-    ipcRenderer.invoke('config:setWorkspaceLayout', layout, profile),
+  /** Persist the renderer-owned versioned dock workspace. */
+  configSetWorkspaceLayout: (layout: unknown) =>
+    ipcRenderer.invoke('config:setWorkspaceLayout', layout),
 
   configGetEditorPrefs: () => ipcRenderer.invoke('config:getEditorPrefs') as Promise<{
     contextEditorHeight?: number;
@@ -408,10 +437,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Claim the current renderer as the terminal owner and return PTY replay. */
   terminalAttach: (sessionId: string) =>
     ipcRenderer.invoke('terminal:attach', sessionId) as Promise<{ success: boolean; replay?: string; error?: string }>,
-
-  /** Release the current renderer before a terminal moves to another window. */
-  terminalDetach: (sessionId: string) =>
-    ipcRenderer.invoke('terminal:detach', sessionId) as Promise<{ success: boolean; error?: string }>,
 
   /** Spawn a new embedded PTY terminal */
   ptySpawn: (sessionId: string, command: string, args: string[], cwd?: string, cliType?: string, contextText?: string, resumeSessionName?: string) =>
@@ -575,28 +600,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   ackSessionMessageFlight: (flightId: string): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('session:message-flight-ack', flightId),
 
-  /** Subscribe to snap-out events */
-  onSnapOut: (callback: (sessionId: string) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, sessionId: string) => { callback(sessionId); };
-    ipcRenderer.on('session:snapOut', listener);
-    return () => ipcRenderer.removeListener('session:snapOut', listener);
-  },
-
-  /** Subscribe to snap-back events */
-  onSnapBack: (callback: (sessionId: string) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, sessionId: string) => { callback(sessionId); };
-    ipcRenderer.on('session:snapBack', listener);
-    return () => ipcRenderer.removeListener('session:snapBack', listener);
-  },
-
-  /** Subscribe to Ctrl+<n> focus-slot requests forwarded from popout windows. */
-  onFocusSlot: (callback: (slot: number) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, slot: number) => { callback(slot); };
-    ipcRenderer.on('session:focusSlot', listener);
-    return () => ipcRenderer.removeListener('session:focusSlot', listener);
-  },
-
-  /** Subscribe to context-menu actions forwarded from snapped-out windows. */
+  /** Subscribe to context-menu actions forwarded from grid windows. */
   onContextMenuAction: (callback: (action: ContextMenuAction) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, action: ContextMenuAction) => { callback(action); };
     ipcRenderer.on('session:contextMenuAction', listener);
