@@ -191,6 +191,37 @@ function wrapperPrefixRefusal(command: ShellCommand): ShellRefusal | null {
   return null;
 }
 
+/** Flags whose next word is a PATH or a NAME, and flags whose next word is some other value (so it is not mistaken for the path). PowerShell takes any unambiguous prefix of a parameter name. */
+const PATH_FLAG_NAMES = ['path', 'literalpath', 'name', 'destination', 'newname', 'pspath'];
+const VALUE_FLAG_NAMES = ['value', 'itemtype', 'type', 'encoding', 'include', 'exclude', 'credential', 'attributes', 'propertytype'];
+const HOLDS_VARIABLE = /\$|%[^%\s]+%|`/;
+
+/** Does the word in a path or name position (the first positional, or what -Path/-Name/-Destination take) hold a variable? A later positional is a value, not a path. */
+function pathArgIsVariable(args: readonly string[]): boolean {
+  let positional = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.length > 1 && arg.startsWith('-') && !/^-\d/.test(arg)) {
+      const colon = arg.indexOf(':');
+      const name = (colon === -1 ? arg : arg.slice(0, colon)).slice(1).toLowerCase();
+      const glued = colon === -1 ? undefined : arg.slice(colon + 1);
+      if (name && PATH_FLAG_NAMES.some(flag => flag.startsWith(name))) {
+        const value = glued ?? args[i + 1];
+        if (value !== undefined && HOLDS_VARIABLE.test(value)) return true;
+        if (glued === undefined) i++;
+      } else if (name && glued === undefined && VALUE_FLAG_NAMES.some(flag => flag.startsWith(name)) && i + 1 < args.length && !args[i + 1].startsWith('-')) {
+        i++; // -Value x, -ItemType File: the next word is that flag's value
+      }
+      continue;
+    }
+    if (!positional) {
+      positional = true;
+      if (HOLDS_VARIABLE.test(arg)) return true;
+    }
+  }
+  return false;
+}
+
 /** `env -S` runs a string as a command line and `env -C` changes directory: neither can be followed. */
 function envRefusal(command: ShellCommand): ShellRefusal | null {
   let index = firstProgramIndex(command.words);
@@ -212,8 +243,41 @@ function envRefusal(command: ShellCommand): ShellRefusal | null {
 /** `cd`, `pushd`, `Set-Location` and the like: the rest of the call runs somewhere the policy cannot see. */
 const DIRECTORY_CHANGERS = new Set(['cd', 'chdir', 'pushd', 'popd', 'set-location', 'sl', 'push-location', 'pop-location']);
 
+/**
+ * A script block hides the commands inside it from the program-position checks: in
+ * `1 | ForEach-Object { Start-Process claude }` the words are one command whose program is
+ * ForEach-Object. So a command's words are cut at every `{` and `}` (a standalone brace, or one stuck
+ * to a word that has no partner in it: `{Start-Process`, `claude}`; `{a,b}` and `${HOME}` keep both and
+ * stay one word) and each piece is checked as a command of its own.
+ */
+export function scriptBlockSegments(words: readonly string[]): string[][] {
+  const segments: string[][] = [];
+  let current: string[] = [];
+  const flush = () => { if (current.length > 0) segments.push(current); current = []; };
+  for (const word of words) {
+    if (word === '{' || word === '}') { flush(); continue; }
+    let text = word;
+    if (/^\{[^{}]+$/.test(text)) { flush(); text = text.slice(1); }
+    const closes = /^[^{}]+\}$/.test(text);
+    if (closes) text = text.slice(0, -1);
+    current.push(text);
+    if (closes) flush();
+  }
+  flush();
+  return segments;
+}
+
+function segmentsOf(command: ShellCommand): ShellCommand[] {
+  return scriptBlockSegments(command.words).map((words, index) => ({
+    words,
+    heredoc: index === 0 && command.heredoc,
+    pipedFrom: index === 0 && command.pipedFrom,
+    ...(command.computed ? { computed: true } : {}),
+  }));
+}
+
 export function changesDirectory(commands: readonly ShellCommand[]): boolean {
-  return commands.some(command => {
+  return commands.flatMap(segmentsOf).some(command => {
     const program = effectiveProgram(command);
     return program ? DIRECTORY_CHANGERS.has(program.name) : false;
   });
@@ -224,8 +288,10 @@ const refuse = (reason: string): ShellRefusal => ({ reason });
 /** The first reason this call cannot be read completely, or null. */
 export function strictShellRefusal(commands: readonly ShellCommand[]): ShellRefusal | null {
   for (const command of commands) {
-    const refusal = commandRefusal(command);
-    if (refusal) return refusal;
+    for (const segment of segmentsOf(command)) {
+      const refusal = commandRefusal(segment);
+      if (refusal) return refusal;
+    }
   }
   return null;
 }
@@ -234,7 +300,11 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   const start = firstProgramIndex(command.words);
   const programWord = command.words[start];
   if (programWord === undefined) return null; // only assignments: `FOO=bar`
-  if (programWord.includes(OPAQUE) || !PLAIN_PROGRAM.test(programWord)) {
+  // `$_` and `$PSItem` (`ForEach-Object { $_.Name }`) are the pipeline item, not a program name; what follows them is not a command.
+  if (/^\$(?:_|psitem)(?![A-Za-z0-9])/i.test(programWord)) return null;
+  // `%` and `?` are PowerShell's own ForEach-Object and Where-Object.
+  const pipelineAlias = programWord === '%' || programWord === '?';
+  if (!pipelineAlias && (programWord.includes(OPAQUE) || !PLAIN_PROGRAM.test(programWord))) {
     return refuse(
       `Helm cannot tell which program "${programWord.replace(OPAQUE, '$(...)')}" is: a command name made of a substitution, a variable, a backtick, a caret or a script block is refused for your role. ` +
       'Write the command out as plain text.',
@@ -269,7 +339,11 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   const pathCommand = (ITEM_WRITERS.has(name) && !VARIABLE_SETTERS.has(name)) || CONTENT_WRITERS.has(name) || FILE_MOVERS.has(name) || DIRECTORY_CHANGER_NAMES.has(name);
   // A path or name that is computed (`Set-Item (Join-Path Env: X) 1`, `cd ('En'+'v:')`, `Set-Item "$('Env:')X" 1`) is unreadable, whatever it evaluates to.
   if ((pathCommand || VARIABLE_SETTERS.has(name)) && (command.computed || args.some(arg => arg.includes(OPAQUE)))) {
-    return refuse(`\`${name}\`: its path or name is computed, which Helm cannot read, so it is refused for your role. Write the path or name out as plain text.`);
+    return refuse(`\`${name}\`: its path or name is computed, which Helm cannot read, so it is refused for your role. Write the path or name out literally: for example run \`git rev-parse --show-toplevel\` first, then \`cd\` to the path it printed, and give the cmdlet that path as plain text.`);
+  }
+  // A VARIABLE in the path or name position (`Set-Item $_ 1` in `'Env:X' | ForEach-Object { ... }`) holds something this reader cannot see.
+  if ((pathCommand || VARIABLE_SETTERS.has(name)) && pathArgIsVariable(args)) {
+    return refuse(`\`${name}\`: its path or name is a variable (\`$_\`, \`$x\`), which Helm cannot read, so it is refused for your role. Write the path or name out literally, as plain text.`);
   }
   if (pathCommand && usesOtherProvider(args)) {
     return refuse(`\`${name}\` with a provider-qualified path (Environment::, Alias::, Registry::, Certificate::...) is refused for your role: only plain paths and FileSystem:: paths are allowed, because the other providers are the environment, the aliases, the registry and the rest of the machine's state.`);

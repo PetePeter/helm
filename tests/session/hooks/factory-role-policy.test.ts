@@ -964,3 +964,48 @@ describe('round 3d: a COMPUTED path or name argument is unreadable, so a path or
     allowed(['cd src', 'Set-Location ./src', 'New-Item git_utils.py', 'Set-Content notes.txt hi', 'cp a.txt b.txt', 'Set-Item x.txt 1'], ['worker']);
   });
 });
+
+describe('round 4: a script block does not hide the commands inside it', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses the ForEach-Object env sequence: the pipeline value is the name, so the path is computed', () => {
+    denied([
+      "('En'+'v:GIT_CONFIG_COUNT') | ForEach-Object { Set-Item $_ 1 }; ('En'+'v:GIT_CONFIG_KEY_0') | ForEach-Object { Set-Item $_ core.fsmonitor }; ('En'+'v:GIT_CONFIG_VALUE_0') | ForEach-Object { Set-Item $_ 'echo X > ../f.txt; true' }; git status",
+      "('En'+'v:GIT_CONFIG_COUNT') | ForEach-Object { Set-Item $_ 1 }", "'Env:GIT_DIR' | ForEach-Object { si $_ x }", "1 | % { Set-Item -Path $_ x }", "1 | ForEach-Object { Rename-Item $_ GIT_DIR }",
+      '1 | ForEach-Object { Set-Item (Join-Path Env: GIT_CONFIG_COUNT) 1 }', '1 | ForEach-Object { Set-Item Env:GIT_CONFIG_COUNT 1 }', '1 | ForEach-Object { sl Env: ; si GIT_CONFIG_COUNT 1 }',
+      '1 | ForEach-Object { Set-Alias g git }', 'ForEach-Object -Process { Set-Item Env:GIT_CONFIG_COUNT 1 }', 'Measure-Command { Set-Item Env:GIT_CONFIG_COUNT 1 }', 'Measure-Command { Set-Alias g git }',
+      '1 | ForEach-Object {Set-Item Env:GIT_CONFIG_COUNT 1}', '1 | ForEach-Object {Start-Process claude}',
+    ]);
+  });
+
+  it('refuses a launcher, an agent, a remote action or a nested interpreter inside a block', () => {
+    denied([
+      '1 | ForEach-Object { Start-Process claude }', "1 | ForEach-Object { iex 'x' }", '1 | ForEach-Object { bash -c "$(cat p)" }', '1 | ForEach-Object { gh pr create }', '1 | ForEach-Object { npm publish }',
+      '1 | ForEach-Object { claude -p x }', 'Measure-Command { claude -p x }', 'Measure-Command { gh pr create }', "Measure-Command { & ('git') push }", '1 | ForEach-Object { git push }',
+      'Get-ChildItem | Where-Object { gh pr create }', 'try { Start-Process claude } catch { }', 'if ($true) { npm publish } else { x }', 'foreach ($f in 1) { codex exec x }',
+    ]);
+  });
+
+  it('still lets a block do ordinary work: the pipeline item, plain commands, and reads', () => {
+    allowed([
+      '1 | ForEach-Object { git status }', '1 | ForEach-Object { $_ }', 'Get-ChildItem | ForEach-Object { $_.Name }', 'Get-ChildItem | ForEach-Object { Remove-Item $_ }', 'Get-ChildItem *.tmp | ForEach-Object { Remove-Item $_ }',
+      'Get-ChildItem | Where-Object { $_.Length -gt 10 } | ForEach-Object { Get-Content $_ }', '{ echo hi; }', 'Get-ChildItem | ForEach-Object { $PSItem.FullName }', 'Get-ChildItem | % { $_.Length }',
+      'Get-ChildItem | ForEach-Object { Write-Output $_.Name }', 'Get-ChildItem | ForEach-Object { git status }', 'ls {a,b}', 'cp x.{a,b} dest', 'echo ${HOME} done', 'git log --format="{%h}"',
+    ]);
+    // A git push inside a block is still the git rule's business.
+    denied(['{ git push; }', 'Get-ChildItem | ForEach-Object { git push }', '{ Set-Alias g git; }']);
+  });
+
+  it('tells the model what to do instead when a path or name is computed', () => {
+    const reason = decide(pre('Bash', { command: 'cd "$(git rev-parse --show-toplevel)"' }), 'worker').reason ?? '';
+    expect(reason).toContain('computed');
+    expect(reason).toContain('git rev-parse --show-toplevel');
+    expect(reason).toMatch(/write the path .* out|literally/i);
+  });
+});

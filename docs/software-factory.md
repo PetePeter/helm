@@ -119,7 +119,16 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     COMPUTED is refused whatever it evaluates to (`Set-Item (Join-Path Env: X) 1`, `cd ('En'+'v:')`,
     `Set-Item "$('Env:')X" 1`): the lexer marks a command whose argument holds `(`, `$(` or `${`, and
     the path/name cmdlets and directory changers refuse it (a plain `git commit -m "$(cat msg)"` is
-    not one of them); the **known** launchers `Invoke-Command`,
+    not one of them), as they refuse a VARIABLE in the path or name position (`Set-Item $_ 1` fed by
+    `'Env:X' | ForEach-Object { ... }`). A script block does not hide what is inside it: a command's
+    words are cut at every `{` and `}` and each piece is checked as a command of its own
+    (`1 | ForEach-Object { Start-Process claude }`, `Measure-Command { gh pr create }`), except that
+    a piece starting with `$_` / `$PSItem` is the pipeline item (`ForEach-Object { $_.Name }`).
+    **Known over-blocks** of the computed-argument rule, accepted because the reader cannot tell the
+    harmless from the hostile: `cd "$(git rev-parse --show-toplevel)"` (run `git rev-parse
+    --show-toplevel`, then `cd` to the printed path), `Set-Content x (Get-Date)`, `Copy-Item a
+    (Join-Path ...)`, `cp $(ls) out`, `Set-Variable x (Get-Date)`, a `cd`, `cp` or `mv` whose path is a
+    variable; the **known** launchers `Invoke-Command`,
     `Start-Process`, `start`, `Invoke-Item`/`ii`, `New-PSDrive` (an Environment drive), `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
     `forfiles`, `ssh`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
     `runas`, scheduled-task makers (a list, not "any launcher": a program that launches
