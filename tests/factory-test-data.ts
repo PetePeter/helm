@@ -14,6 +14,7 @@ export function factory(id: string, members: MemberNode[] = [], extra: Partial<F
     pushToRemote: false,
     workerCount: 0,
     readyCount: 0,
+    intake: [],
     intakeCount: 0,
     paused: false,
     cap: { state: 'ok' },

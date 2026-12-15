@@ -125,7 +125,7 @@ describe('factory:changed follows the desktop\'s active profile', () => {
         factoryStatus: () => buildFactoryStatus({
           factories: runtime.factoryManager.list(),
           sessions: runtime.sessionManager.getAllSessions(),
-          roleWrite: () => 'none', projectDir: () => undefined, readyPlans: () => 0,
+          roleWrite: () => 'none', projectDir: () => undefined, startablePlans: () => [],
         }),
         roleEnforcementTable: async () => ({}),
         factoryAttach: () => ({ ok: true as const, sessionId: '', factoryId: '' }),

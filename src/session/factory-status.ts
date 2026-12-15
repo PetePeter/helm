@@ -3,8 +3,9 @@
  * Pure over what it is given, so the MCP tool and the IPC handler build the same shape.
  */
 import { basename, dirname } from 'node:path';
-import type { Factory, FactoryNode, FactoryStatus, MemberNode, RoleWriteScope } from '../types/factory.js';
+import type { Factory, FactoryIntakeItem, FactoryNode, FactoryStatus, MemberNode, RoleWriteScope } from '../types/factory.js';
 import type { SessionInfo } from '../types/session.js';
+import type { PlanItem } from '../types/plan.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID } from './role-manager.js';
 import { samePath, worktreeRoot } from './factory-git.js';
 import { worstFactoryCap, type FactoryCap } from './quota-cap.js';
@@ -17,7 +18,7 @@ export interface FactoryStatusSource {
   /** Where the project's repository lives; absent when the project is gone. */
   projectDir: (projectId: string) => string | undefined;
   /** Plans of the project that could be started now. */
-  readyPlans: (projectId: string) => number;
+  startablePlans: (projectId: string) => readonly PlanItem[];
   /** The quota cap of the account a session bills to; null when it has none (API key, plain shell) or there is no ledger. */
   accountCap?: (session: SessionInfo) => FactoryCap | null;
 }
@@ -42,6 +43,8 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
   });
   const ids = new Set(members.map(s => s.id));
   // A member whose spawner is gone (or never a member) is a root too, so nothing drops out of the tree.
+  const startable = source.startablePlans(factory.projectId);
+  const intake = intakeOf(startable);
   const roots = members.filter(s => !s.createdBySessionId || !ids.has(s.createdBySessionId));
   return {
     id: factory.id,
@@ -51,8 +54,9 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     maxWorkers: factory.maxWorkers,
     pushToRemote: factory.pushToRemote,
     workerCount: members.filter(s => s.factoryRoleId && source.roleWrite(s.factoryRoleId) === 'worktree').length,
-    readyCount: source.readyPlans(factory.projectId),
-    intakeCount: 0,
+    readyCount: startable.length,
+    intake,
+    intakeCount: intake.length,
     paused: factory.paused === true,
     cap: worstFactoryCap(members.flatMap(s => source.accountCap?.(s) ?? [])),
     asks: (factory.asks ?? []).map(ask => ({ ...ask })),
@@ -69,4 +73,16 @@ function branchOf(session: SessionInfo, factory: Factory, projectDir: string | u
   const dir = session.workingDir;
   if (dir && projectDir && samePath(dirname(dir), worktreeRoot(projectDir))) return { branch: basename(dir) };
   return {};
+}
+
+/**
+ * The factory's intake: startable plans nobody owns yet (no sequence, no claiming session, not an
+ * operator task), oldest first. Derived, never stored: the factory manager allocates one with
+ * sequence_assign, which takes it out of here.
+ */
+export function intakeOf(startable: readonly PlanItem[]): FactoryIntakeItem[] {
+  return startable
+    .filter(plan => !plan.sequenceId && !plan.sessionId && !plan.task)
+    .map(plan => ({ planId: plan.humanId ?? plan.id, title: plan.title, dirPath: plan.dirPath, queuedAt: plan.stateUpdatedAt ?? plan.createdAt }))
+    .sort((a, b) => a.queuedAt - b.queuedAt);
 }

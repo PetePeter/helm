@@ -109,7 +109,7 @@ describe('the flag on the session', () => {
       ] as never,
       roleWrite: () => 'worktree',
       projectDir: () => undefined,
-      readyPlans: () => 0,
+      startablePlans: () => [],
     }, {});
     const manager = status.factories[0].members[0];
     expect(manager).not.toHaveProperty('roleEnforcement');

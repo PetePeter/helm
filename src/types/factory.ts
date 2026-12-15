@@ -107,6 +107,17 @@ export interface FactorySettledAsk extends FactoryPending {
   answer?: string;
 }
 
+/** A plan in the factory's intake: startable, and no sequence, session or operator task owns it yet. */
+export interface FactoryIntakeItem {
+  /** The P-id when the plan has one, else its UUID. */
+  planId: string;
+  title: string;
+  /** The plans directory, so the floor can open it in plan mode. */
+  dirPath: string;
+  /** When the plan last changed state (it became startable), else when it was created. */
+  queuedAt: number;
+}
+
 /**
  * What factory_status (MCP) and factory:status (IPC) return. Live state (activity dot,
  * mission, ETA, preview) is NOT repeated here: the UI joins on `sessionId` with the
@@ -127,7 +138,9 @@ export interface FactoryNode {
   workerCount: number;
   /** Plans of the project that could be started now. */
   readyCount: number;
-  /** Not built yet: always 0. */
+  /** Plans waiting for the factory manager to allocate them to a sequence (factory-status.ts intakeOf), oldest first. */
+  intake: FactoryIntakeItem[];
+  /** `intake.length`, for the header chip. */
   intakeCount: number;
   paused: boolean;
   /** The quota cap over the accounts its members bill to (session/quota-cap.ts, the rule factory_spawn obeys). Separate from `paused`. */

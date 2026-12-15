@@ -116,7 +116,7 @@ Chat only needs the active session to change, so it never touches the terminal.
 |------|------|
 | Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused`; a quota cap pill while `cap.state` is not `ok` |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
-| Body | The FM row, then the [board](#board); the asks rail on the right while any ask is open or settled |
+| Body | The FM row, the intake (one button per item: P-id, title, age; it opens plan mode on the plan's directory, like Queued), then the [board](#board); the asks rail on the right while any ask is open or settled |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
 | Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
@@ -200,7 +200,7 @@ flowchart TB
 ```
 
 `factory-floor-nav.ts` is pure: `floorRows` turns the board model into rows of
-stops (header, banner, managers, one row per lane, attached, rail), and
+stops (header, banner, managers, the intake as one row, one row per lane, attached, rail), and
 `nextFloorStop` moves over them. Stops are named by `floorFocusId`, the same helper
 the templates use for `data-focus-id`, so model and DOM cannot drift. Disabled
 controls (an unopenable banner, Queued/Done without a plans directory, an ask whose
