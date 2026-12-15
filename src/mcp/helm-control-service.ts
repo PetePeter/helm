@@ -37,7 +37,8 @@ import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type 
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
-import type { Factory, FactoryStatus, RoleDefinition } from '../types/factory.js';
+import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
+import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
@@ -623,7 +624,7 @@ export class HelmControlService extends EventEmitter {
    * For session_create with a factory role: how much of the role this CLI type can enforce, as the
    * level to record on the session (undefined = fully enforced). Never refuses: the UI warns instead.
    */
-  async roleEnforcementFor(cliType: string, roleId: string | undefined): Promise<'partial' | 'none' | undefined> {
+  async roleEnforcementFor(cliType: string, roleId: string | undefined): Promise<{ level: 'partial' | 'none'; warning: string } | undefined> {
     if (!roleId || roleId === ADHOC_ROLE_ID) return undefined;
     const cliTypeId = this.configLoader.resolveCliType(cliType)?.id;
     if (!cliTypeId) return undefined; // the spawn reports the unknown CLI type itself
@@ -643,6 +644,29 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.enforcementTable();
   }
 
+  /** Every subscription account of the profile with its reading and the factory's cap verdict (factory:accounts). */
+  quotaAccounts(): QuotaAccountView[] {
+    const ledger = this.quotaLedger();
+    if (!ledger) return [];
+    return ledger.accounts()
+      .filter(account => account.cliTypes.length > 0)
+      .map(account => ({
+        ...(account.provider ? { provider: account.provider } : {}),
+        cliTypes: account.cliTypes,
+        reading: account.reading,
+        cap: quotaCapVerdict(account.reading),
+      }));
+  }
+
+  /** How many of the profile's sessions run under each role (factory:role-usage). */
+  roleUsage(): RoleUsage {
+    const usage: RoleUsage = {};
+    for (const session of this.sessionManager.getAllSessions()) {
+      if (session.factoryRoleId) usage[session.factoryRoleId] = (usage[session.factoryRoleId] ?? 0) + 1;
+    }
+    return usage;
+  }
+
   /** Re-derive and record a session's role enforcement (after a clone or CLI switch moved it to another CLI). */
   async refreshRoleEnforcement(sessionId: string): Promise<void> {
     const session = this.sessionManager.getSession(sessionId);
@@ -651,7 +675,7 @@ export class HelmControlService extends EventEmitter {
     const cliTypeId = this.configLoader.resolveCliType(session.cliType)?.id;
     if (!role || !cliTypeId) return;
     const recorded = await this.factoryService.enforcementToRecord(cliTypeId, role, `session ${session.name}`);
-    this.sessionManager.updateSession(sessionId, { roleEnforcement: recorded });
+    this.sessionManager.updateSession(sessionId, { roleEnforcement: recorded?.level });
   }
 
   /** Wire the FactoryManager behind the factory_* MCP tools. */

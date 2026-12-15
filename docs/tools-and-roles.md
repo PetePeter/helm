@@ -1,0 +1,112 @@
+# Tools and Roles (Settings)
+
+Settings → **Tools** edits the active Helm profile's tools (CLI types, API tools, ComfyUI);
+Settings → **Roles**, its sibling, edits the profile's roles. Both pages carry a
+`Profile: <name>` chip because everything on them belongs to the active profile; a profile
+switch reloads the window, so the chip is read once.
+
+```mermaid
+graph LR
+  subgraph Renderer
+    TP[ToolsPage] --> TE[ToolEditor]
+    TE --> SB[ToolStatusBox]
+    TE --> AC[AccountCard]
+    RP[RolesPage]
+  end
+  subgraph Main
+    HF[hooks:getLoginFolders / install / uninstall]
+    FA[factory:accounts]
+    FE[factory:enforcement]
+    RS[factory:role-set / role-delete / role-usage]
+    QC[quota-cap.ts]
+  end
+  TP --> HF & FA & FE
+  RP --> RS & FE
+  FA --> QC
+  FS[factory_spawn] --> QC
+```
+
+## Why the status box
+
+Four facts decide how a session of a tool behaves, and before this page they lived on four
+different pages: whether Helm's hooks are installed in **that tool's** login folder, which
+subscription account it bills to, how much of a restricted role it can enforce, and its
+prompt-cache timer. The status box shows all four above the tabs, on every tab. Each cell is a
+shortcut to the tab or page that owns it. Hooks offers **Install** / **Update** for this tool's
+folder directly, because a missing hook silently turns off injections, role policy and
+thread-id resume.
+
+Hook state is per login folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), read by main. Tools that
+share a folder share the install. The renderer never names a free path: it acts on a folder
+that main listed. `tool-status-view.ts` turns the folder state into words and the one action
+to offer.
+
+A tab shows a warning count when something in it needs attention: Hooks & safety when the
+folder's hooks are missing, outdated, not installable or Python is missing; Basics when a CLI
+tool has no provider.
+
+## Account card: derived, read only
+
+The account is not configured. It is derived from provider + profile + login folder
+(`quota-scope.ts`), so the same login under two Helm profiles is two accounts. The card shows
+the latest 5h / weekly reading with reset times. A stale reading is **kept and badged, never
+blanked**: an old number with its age is more useful than nothing. A window that has reset
+shows no number. Bars turn amber at 75% and red at 90%.
+
+The factory quota cap is per account. One rule, `session/quota-cap.ts`, answers both
+`factory_spawn` (which refuses on it) and `factory:accounts` (which the card shows), so the card
+can never disagree with what a spawn does:
+
+- weekly ≥ 85% or 5h ≥ 90% → spawning paused;
+- no reading, or a stale one → 1 concurrent worker per account (a stale reading cannot prove
+  there is headroom);
+- otherwise → allowed.
+
+The thresholds are constants, shown read-only. The "runs out before reset" projection is not
+shown on this card.
+
+## Roles page: in place, no admin mode
+
+Roles are a job layered on top of a tool ([software-factory.md](software-factory.md)). The page
+autosaves like the rest of Settings. Every write goes through `RoleManager`, which re-validates
+it; `role-form.ts` gives the same answer first, so a bad name or an over-long brief shows in
+place and is never sent.
+
+- **Ad hoc** is locked: it is the contract that "no role" means "no restriction".
+- **Built-ins** (factory manager, sequence manager, worker, reviewer) can be edited, not
+  deleted: they are restored on every load, so a delete would silently come back.
+- **Custom roles** can be added, cloned and deleted. Delete asks twice, in place, and warns when
+  saved sessions use the role (`factory:role-usage`), because those sessions will not resume.
+- Desktop edits go through `factory:role-set` with no caller session. The MCP `role_set` stays
+  refused to factory members.
+
+**Runs on** lists every tool with its enforcement level for the role (`factory:enforcement`).
+The level is derived in main from what the tool offers, never set by hand. `enforcement-view.ts`
+arranges it: the tool's weakest level for the status box, the "N of M tools enforce this role
+only partly" note, and the validation state when no tool enforces a role fully. Assigning a
+restricted role to a weaker tool is allowed. `factory_spawn` and `session_create` return the
+warning as `roleWarning`, and `factory_spawn` also posts it into the manager's chat.
+
+## Gamepad and narrow
+
+The pages keep the Settings model: ◀▶ switch pane (list ⇔ detail), ▲▼ move, A activate,
+B back, LB / RB step the tool editor's tabs (`useSettingsSubTabs`). Each status-box cell is one
+stop. Clone, Move up / down and Delete sit in the header's **More** menu.
+
+Under about 760px of width (`MasterDetail` with `two-screen-when-narrow`), the list and the
+detail become two screens with a focusable Back row. The tool editor is a CSS size container:
+the status box goes 2 × 2, the tab strip becomes one horizontally scrolling row with the active
+tab kept in view, and two-column rows stack.
+
+## Files
+
+| File | Role |
+|---|---|
+| `renderer/components/settings/tools/ToolsPage.vue` | Tool list, More menu, loads hook / account / enforcement state for the status box |
+| `renderer/components/settings/tools/ToolEditor.vue` | The tabbed editor; Hooks & safety cards, Account card on Basics |
+| `renderer/components/settings/tools/ToolStatusBox.vue`, `AccountCard.vue` | The box above the tabs, and the account card |
+| `renderer/components/settings/tools/RolesPage.vue` | Roles list + detail, Runs-on matrix |
+| `renderer/components/settings/tools/{role-form,enforcement-view,account-view,tool-status-view}.ts` | Pure view logic, tested in `tests/tools-roles-view.test.ts` |
+| `renderer/components/settings/tools/tools-shared.css` | One look for both pages |
+| `src/session/quota-cap.ts` | The per-account cap rule |
+| `src/electron/ipc/factory-handlers.ts` | `factory:role-set`, `factory:role-delete`, `factory:role-usage`, `factory:accounts` |
