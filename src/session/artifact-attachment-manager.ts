@@ -8,6 +8,14 @@
  *
  * Images are rendered inline via the existing helm-img:// protocol. Binary
  * files (non-image) are presented as metadata cards with a shell-open action.
+ *
+ * Nothing here may stall the main thread on the compaction-snapshot path, which
+ * adds a (up to 100 MB) attachment and prunes older ones several times a day per
+ * worker. So: the index is cached in memory and written behind a coalescing
+ * window (async, atomic, drained on quit); a streamed add never holds the file
+ * in memory; and deleting an attachment directory is a rename plus a background
+ * remove — deleting a freshly written 100 MB file synchronously measured up to
+ * ~2 s when antivirus was scanning it.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -20,17 +28,21 @@ import {
   openSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { mkdir, open as openFile, readdir, rename as renameFile, rm } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_ATTACHMENT_BYTES, type ArtifactAttachment } from '../types/artifact-attachment.js';
 import { ARTIFACT_DOWNLOAD_MAX_DECODED_BYTES, resolveSliceWindow } from './artifact-download.js';
 import type { SliceWindow } from './artifact-download.js';
 import { logger } from '../utils/logger.js';
+import { CoalescedFlusher } from './coalesced-flusher.js';
+import { atomicWriteFile, atomicWriteFileSync } from './persistence-utils.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -48,13 +60,104 @@ export interface AddAttachmentInput {
   contentType?: string;
 }
 
+/** An attachment being written chunk by chunk; it only exists (in the index) once committed. */
+export interface StreamedAttachment {
+  write(chunk: Buffer): Promise<void>;
+  /** Finish the file and register it. Same metadata `add()` would have produced. */
+  commit(): Promise<ArtifactAttachment>;
+  /** Drop the partial file. Safe after a failed write or commit. */
+  abort(): Promise<void>;
+}
+
+/** Window over which attachment index changes are coalesced into one write. */
+export const ATTACHMENT_INDEX_COALESCE_MS = 1000;
+/** Directories awaiting background removal live under this prefix in the root. */
+const TRASH_PREFIX = '.trash-';
+
 export class ArtifactAttachmentManager {
   private readonly rootDir: string;
   private readonly indexPath: string;
+  private index: AttachmentIndex | null = null;
+  private indexDirty = false;
+  private readonly indexFlusher: CoalescedFlusher;
 
   constructor(configDir: string) {
     this.rootDir = join(configDir, 'artifact-attachments');
     this.indexPath = join(this.rootDir, INDEX_FILE);
+    this.indexFlusher = new CoalescedFlusher({
+      hasPending: () => this.indexDirty,
+      flush: () => this.flushIndexAsync(),
+      flushSync: () => this.flushIndexSync(),
+    }, { coalesceMs: ATTACHMENT_INDEX_COALESCE_MS, label: 'ArtifactAttachmentManager' });
+  }
+
+  /** Write the index now and wait for it (app quit). */
+  drain(): Promise<void> {
+    return this.indexFlusher.drain();
+  }
+
+  /**
+   * Stream an attachment to disk: the compaction snapshot copies a transcript of
+   * up to MAX_ATTACHMENT_BYTES, which must not be read whole onto the main thread.
+   * The bytes go to a `.part` file that is renamed into place on commit, so a
+   * crash never leaves a truncated attachment that the index points at.
+   */
+  async beginStreamedAttachment(
+    artifactId: string,
+    input: { filename: string; contentType?: string },
+  ): Promise<StreamedAttachment> {
+    const safeFilename = sanitizeFilename(input.filename);
+    const id = randomUUID();
+    const storageDir = this.artifactStorageDir(artifactId);
+    const storedFilename = `${id}${extname(safeFilename)}`;
+    const storagePath = join(storageDir, storedFilename);
+    this.assertInside(this.rootDir, storagePath);
+    await mkdir(storageDir, { recursive: true });
+    const partPath = `${storagePath}.part`;
+    const handle = await openFile(partPath, 'w');
+    let bytes = 0;
+    let closed = false;
+    const close = async (): Promise<void> => {
+      if (closed) return;
+      closed = true;
+      await handle.close();
+    };
+
+    return {
+      write: async (chunk: Buffer): Promise<void> => {
+        if (bytes + chunk.byteLength > MAX_ATTACHMENT_BYTES) {
+          throw new Error(`Attachment exceeds the ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB size limit`);
+        }
+        let offset = 0;
+        while (offset < chunk.byteLength) {
+          const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+          offset += bytesWritten;
+        }
+        bytes += chunk.byteLength;
+      },
+      commit: async (): Promise<ArtifactAttachment> => {
+        await close();
+        await renameFile(partPath, storagePath);
+        const attachment: ArtifactAttachment = {
+          id,
+          artifactId,
+          filename: safeFilename,
+          ...(input.contentType ? { contentType: input.contentType } : {}),
+          sizeBytes: bytes,
+          relativePath: `${artifactId}/${storedFilename}`,
+          createdAt: Date.now(),
+        };
+        const index = this.loadIndex();
+        index.attachments.push(attachment);
+        this.saveIndex(index);
+        logger.info(`[ArtifactAttachmentManager] Added attachment ${attachment.id} to artifact ${artifactId}`);
+        return attachment;
+      },
+      abort: async (): Promise<void> => {
+        await close().catch(() => undefined);
+        await rm(partPath, { force: true }).catch(() => undefined);
+      },
+    };
   }
 
   /**
@@ -226,7 +329,7 @@ export class ArtifactAttachmentManager {
     this.assertInside(this.rootDir, storagePath);
     index.attachments = index.attachments.filter(a => a.id !== attachmentId);
     this.saveIndex(index);
-    if (existsSync(storagePath)) unlinkSync(storagePath);
+    this.discardPath(storagePath);
     return true;
   }
 
@@ -239,8 +342,7 @@ export class ArtifactAttachmentManager {
     index.attachments = index.attachments.filter(a => a.artifactId !== artifactId);
     this.saveIndex(index);
 
-    const dir = this.artifactStorageDir(artifactId);
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    this.discardPath(this.artifactStorageDir(artifactId));
 
     logger.info(`[ArtifactAttachmentManager] Deleted ${owned.length} attachment(s) for artifact ${artifactId}`);
     return owned.length;
@@ -301,7 +403,15 @@ export class ArtifactAttachmentManager {
     return join(this.rootDir, artifactId);
   }
 
+  /** The index lives in memory once read; disk is written behind it (see saveIndex). */
   private loadIndex(): AttachmentIndex {
+    if (this.index) return this.index;
+    this.index = this.readIndexFile();
+    this.sweepTrash();
+    return this.index;
+  }
+
+  private readIndexFile(): AttachmentIndex {
     try {
       if (!existsSync(this.indexPath)) {
         return { version: 1, attachments: [] };
@@ -313,13 +423,72 @@ export class ArtifactAttachmentManager {
       };
     } catch (error) {
       logger.warn(`[ArtifactAttachmentManager] Failed to load index: ${error}`);
+      // Starting empty means the next write replaces this file; keep the damaged one.
+      try { renameSync(this.indexPath, `${this.indexPath}.corrupt-${Date.now()}`); } catch { /* best effort */ }
       return { version: 1, attachments: [] };
     }
   }
 
+  /** Called after every in-place change to the cached index. The write follows the coalesce window. */
   private saveIndex(index: AttachmentIndex): void {
-    mkdirSync(this.rootDir, { recursive: true });
-    writeFileSync(this.indexPath, JSON.stringify(index, null, 2), 'utf8');
+    this.index = index;
+    this.indexDirty = true;
+    this.indexFlusher.schedule();
+  }
+
+  private async flushIndexAsync(): Promise<boolean> {
+    if (!this.index) return true;
+    // The directory is gone (everything under it was removed): nothing to record it beside.
+    if (!existsSync(this.rootDir)) { this.indexDirty = false; return true; }
+    const json = JSON.stringify(this.index, null, 2);
+    this.indexDirty = false;
+    try {
+      await atomicWriteFile(this.indexPath, json);
+      return true;
+    } catch (error) {
+      this.indexDirty = true;
+      logger.error(`[ArtifactAttachmentManager] Failed to write index: ${error}`);
+      return false;
+    }
+  }
+
+  private flushIndexSync(): boolean {
+    if (!this.index) return true;
+    if (!existsSync(this.rootDir)) { this.indexDirty = false; return true; }
+    try {
+      atomicWriteFileSync(this.indexPath, JSON.stringify(this.index, null, 2));
+      this.indexDirty = false;
+      return true;
+    } catch (error) {
+      logger.error(`[ArtifactAttachmentManager] Failed to write index: ${error}`);
+      return false;
+    }
+  }
+
+  /**
+   * Remove a file or directory without waiting for the disk: rename it out of the
+   * way (instant, and the original path is gone for every caller), then delete it
+   * in the background. Falls back to a plain remove if the rename is refused.
+   */
+  private discardPath(path: string): void {
+    if (!existsSync(path)) return;
+    const trash = join(this.rootDir, `${TRASH_PREFIX}${randomUUID()}`);
+    try {
+      renameSync(path, trash);
+    } catch {
+      rmSync(path, { recursive: true, force: true });
+      return;
+    }
+    void rm(trash, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+      .catch(error => logger.warn(`[ArtifactAttachmentManager] Background removal of ${trash} failed: ${error}`));
+  }
+
+  /** A crash can leave trash behind; clear it once per run, off the hot path. */
+  private sweepTrash(): void {
+    void readdir(this.rootDir)
+      .then(names => Promise.all(names.filter(n => n.startsWith(TRASH_PREFIX))
+        .map(n => rm(join(this.rootDir, n), { recursive: true, force: true }))))
+      .catch(() => undefined);
   }
 
   private assertInside(root: string, target: string): void {
