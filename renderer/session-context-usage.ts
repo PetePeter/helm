@@ -26,7 +26,7 @@ export function sessionContextUsageTitle(usage: SessionContextUsageSnapshot | un
 }
 
 /** "3h 20m", "2d 4h", "12m", "<1m". */
-function formatSpan(ms: number): string {
+export function formatSpan(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return '<1m';
   const days = Math.floor(minutes / 1440);

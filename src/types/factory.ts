@@ -7,6 +7,12 @@
 export const ROLE_WRITE_SCOPES = ['none', 'worktree', 'any'] as const;
 export type RoleWriteScope = typeof ROLE_WRITE_SCOPES[number];
 
+/** A role id: lowercase, starts with a letter, at most 32 characters. */
+export const ROLE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+export const MAX_ROLE_BRIEF_CHARS = 4000;
+/** The shipped roles: restored on every load, so never deletable. `adhoc` is also never editable. */
+export const BUILTIN_ROLE_IDS: readonly string[] = ['adhoc', 'factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+
 export interface RoleDefinition {
   /** Stable lowercase id; what a session's `factoryRoleId` stores. */
   id: string;
