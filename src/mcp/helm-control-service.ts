@@ -1769,7 +1769,7 @@ export class HelmControlService extends EventEmitter {
    * Attach an ad hoc session to a factory so the user can talk to its managers from a
    * normal session: factoryId only. It keeps full write access, gets no worktree and no
    * close gate, and cannot spawn factory roles. `callerSessionId` is absent for the
-   * desktop UI; an LLM caller must be a manager of that same factory (never self-attach).
+   * desktop UI; a session holding a factory role may not attach, and nothing attaches itself.
    */
   factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string } {
     const factory = this.requireFactories().mustGet(factoryId);
@@ -1778,14 +1778,21 @@ export class HelmControlService extends EventEmitter {
     if (!session) throw new Error(`Session not found: ${sessionRef}`);
     if (session.factoryId) throw new Error(`"${session.name}" already belongs to a factory`);
     if (session.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) throw new Error(`"${session.name}" works under the role ${session.factoryRoleId}; only an ad hoc session can be attached`);
-    if (callerSessionId && !isMobileSessionId(callerSessionId)) {
-      const caller = this.sessionManager.getSession(callerSessionId);
-      const mayInvite = caller?.factoryId === factory.id
-        && (caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID || caller.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID);
-      if (!mayInvite) throw new Error('Only the user, or a manager of that factory, can attach a session to it');
-    }
+    this.requireNoFactoryRole(callerSessionId, 'factory_attach');
+    // Nothing joins a factory by itself: the seal is only opened by the user, or by a session that is not part of one.
+    if (callerSessionId && callerSessionId === session.id) throw new Error('A session cannot attach itself to a factory');
     this.sessionManager.updateSession(session.id, { factoryId: factory.id });
     return { ok: true, sessionId: session.id, factoryId: factory.id };
+  }
+
+  /**
+   * Roles and factories are the confinement itself: a session working under a factory role must
+   * not be able to edit them (a worker could otherwise give itself write:any). Only the user, a
+   * session outside any factory or an attached ad hoc one may.
+   */
+  private requireNoFactoryRole(callerSessionId: string | undefined, tool: string): void {
+    const roleId = callerSessionId ? this.sessionManager.getSession(callerSessionId)?.factoryRoleId : undefined;
+    if (roleId && roleId !== ADHOC_ROLE_ID) throw new Error(`${tool} is not available under the factory role "${roleId}": roles and factories are changed by the user.`);
   }
 
   listRoles(): RoleDefinition[] {
@@ -1798,7 +1805,8 @@ export class HelmControlService extends EventEmitter {
     return role;
   }
 
-  setRole(input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
+  setRole(callerSessionId: string | undefined, input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
+    this.requireNoFactoryRole(callerSessionId, 'role_set');
     return this.requireRoles().set(input);
   }
 
@@ -1810,15 +1818,18 @@ export class HelmControlService extends EventEmitter {
     return this.requireFactories().mustGet(id);
   }
 
-  createFactory(params: CreateFactoryParams): Factory {
+  createFactory(callerSessionId: string | undefined, params: CreateFactoryParams): Factory {
+    this.requireNoFactoryRole(callerSessionId, 'factory_create');
     return this.requireFactories().create(params);
   }
 
-  updateFactory(id: string, update: UpdateFactoryParams): Factory {
+  updateFactory(callerSessionId: string | undefined, id: string, update: UpdateFactoryParams): Factory {
+    this.requireNoFactoryRole(callerSessionId, 'factory_update');
     return this.requireFactories().update(id, update);
   }
 
-  deleteFactory(id: string): { ok: true } {
+  deleteFactory(callerSessionId: string | undefined, id: string): { ok: true } {
+    this.requireNoFactoryRole(callerSessionId, 'factory_delete');
     this.requireFactories().delete(id);
     return { ok: true };
   }

@@ -79,13 +79,14 @@ describe('attaching an ad hoc session', () => {
     expect(h.sessions.get('plain')).not.toHaveProperty('hidden');
   });
 
-  it('lets a manager of that factory attach, but never self-attach or attach by an outsider', async () => {
+  it('is refused to every factory role, and to a session attaching itself', async () => {
     const { h, factory, add, call } = setup();
     add('plain');
-    await expect(call('factory_attach', { sessionId: 'plain', factoryId: factory.id }, 'plain')).rejects.toThrow(/Only the user, or a manager/);
-    await expect(call('factory_attach', { sessionId: 'plain', factoryId: factory.id }, 'worker')).rejects.toThrow(/Only the user, or a manager/);
-    await call('factory_attach', { sessionId: 'plain', factoryId: factory.id }, 'sm');
-    expect(h.sessions.get('plain')?.factoryId).toBe(factory.id);
+    for (const caller of ['fm', 'sm', 'worker']) {
+      await expect(call('factory_attach', { sessionId: 'plain', factoryId: factory.id }, caller), caller).rejects.toThrow(/not available under the factory role/);
+    }
+    await expect(call('factory_attach', { sessionId: 'plain', factoryId: factory.id }, 'plain')).rejects.toThrow(/cannot attach itself/);
+    expect(h.sessions.get('plain')?.factoryId).toBeUndefined();
     expect(HARD_DENY_TOOLS.has('factory_attach')).toBe(true);
   });
 
@@ -101,5 +102,23 @@ describe('attaching an ad hoc session', () => {
     await expect(h.service.factorySpawn('attached', { factoryId: factory.id, roleId: 'reviewer', cliTypeId: 'claude-code' })).rejects.toThrow(/cannot/);
     expect(() => h.service.spawnCli('claude-code', h.workDir, 'x', { creatorSessionId: 'attached', roleId: 'reviewer' })).toThrow(/cannot spawn factory roles/);
     expect(() => h.service.spawnCli('claude-code', h.workDir, 'x', { creatorSessionId: 'attached' })).not.toThrow();
+  });
+});
+
+describe('a factory role cannot rewrite its own confinement', () => {
+  it('refuses role_set and factory_create/update/delete to every factory role, and still serves the user and plain sessions', async () => {
+    const { h, factory, call } = setup();
+    for (const caller of ['fm', 'sm', 'worker']) {
+      await expect(call('role_set', { id: 'worker', write: 'any' }, caller), caller).rejects.toThrow(/not available under the factory role/);
+      await expect(call('factory_create', { projectId: h.project.id, name: 'X', targetBranch: 'main' }, caller), caller).rejects.toThrow(/not available/);
+      await expect(call('factory_update', { factoryId: factory.id, maxWorkers: 16, pushToRemote: false }, caller), caller).rejects.toThrow(/not available/);
+      await expect(call('factory_delete', { factoryId: factory.id }, caller), caller).rejects.toThrow(/not available/);
+    }
+    expect(h.roles.get('worker')?.write).toBe('worktree');
+    expect(h.factories.get(factory.id)?.maxWorkers).toBe(3);
+    // The user (no session), an outsider and an attached ad hoc session are not role-bound.
+    await expect(call('role_set', { id: 'tester', name: 'T' })).resolves.toMatchObject({ id: 'tester' });
+    await expect(call('role_set', { id: 'tester2', name: 'T2' }, 'outsider')).resolves.toMatchObject({ id: 'tester2' });
+    await expect(call('role_set', { id: 'tester3', name: 'T3' }, 'attached')).resolves.toMatchObject({ id: 'tester3' });
   });
 });

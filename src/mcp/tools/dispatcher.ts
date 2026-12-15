@@ -1135,7 +1135,7 @@ export async function callMcpTool(
       case 'role_get':
         return service.getRole(asString(args.id, 'id is required'));
       case 'role_set':
-        return service.setRole({
+        return service.setRole(authContext.sessionId, {
           id: asString(args.id, 'id is required'),
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.skills !== undefined ? { skills: asStringArray(args.skills, 'skills must be a list of skill ids') } : {}),
@@ -1144,7 +1144,7 @@ export async function callMcpTool(
           ...(typeof args.brief === 'string' ? { brief: args.brief } : {}),
         });
       case 'factory_create':
-        return service.createFactory({
+        return service.createFactory(authContext.sessionId, {
           projectId: asString(args.projectId, 'projectId is required'),
           name: asString(args.name, 'name is required'),
           targetBranch: asString(args.targetBranch, 'targetBranch is required'),
@@ -1156,14 +1156,14 @@ export async function callMcpTool(
       case 'factory_get':
         return service.getFactory(asString(args.factoryId, 'factoryId is required'));
       case 'factory_update':
-        return service.updateFactory(asString(args.factoryId, 'factoryId is required'), {
+        return service.updateFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), {
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.targetBranch !== undefined ? { targetBranch: asString(args.targetBranch, 'targetBranch must be a string') } : {}),
           ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
           ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
         });
       case 'factory_delete':
-        return service.deleteFactory(asString(args.factoryId, 'factoryId is required'));
+        return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));
       case 'factory_spawn':
         return service.factorySpawn(requireCallerSession(authContext, 'factory_spawn'), {
           ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
