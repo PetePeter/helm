@@ -8,6 +8,7 @@ import Badge from '../common/Badge.vue';
 import FactoryMemberRow from './FactoryMemberRow.vue';
 import FactoryStageCell from './FactoryStageCell.vue';
 import { BOARD_STAGES, type BoardLane } from '../../factory/factory-board.js';
+import { floorFocusId } from '../../factory/factory-floor-nav.js';
 import type { MemberSessionView } from '../../factory/factory-tree.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
 
@@ -49,7 +50,7 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
           variant="ghost"
           size="sm"
           class="focusable"
-          :data-focus-id="`lane:${lane.id}:queued`"
+          :data-focus-id="floorFocusId.laneQueued(lane.id)"
           :disabled="!lane.dirPath"
           @click="emit('openPlans', lane)"
         >Queued {{ lane.queued.length }}</AppButton>
@@ -57,7 +58,7 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
           variant="ghost"
           size="sm"
           class="focusable"
-          :data-focus-id="`lane:${lane.id}:done`"
+          :data-focus-id="floorFocusId.laneDone(lane.id)"
           :disabled="!lane.dirPath"
           @click="emit('openPlans', lane)"
         >Done {{ lane.done.length }}</AppButton>

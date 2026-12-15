@@ -160,6 +160,28 @@ flowchart LR
 | All merged | A banner once there is work and all of it is done |
 | Opening a member | `memberPrimaryView` (factory-roles) is the one rule — FM/SM → Chat, others → terminal — shared by the tree row, the board card and the Session List's `sessionPrimaryView` |
 
+## Gamepad
+
+The dock's generic pane input walks `.focusable` in DOM order, which cannot tell a
+lane from a column. The pane registers a handler with the generic
+`registerPanePadHandler` registry; the input router asks it first and keeps the
+linear walk for every button it declines, so there is still one pane-input path.
+
+```mermaid
+flowchart TB
+    BTN[pad button] --> R[useInputRouter generic pane path]
+    R --> H{pane pad handler?}
+    H -->|D-pad, settings closed| N[nextFloorStop over floorRows] --> F[focus + reveal stop]
+    H -->|declined: A, B, X, Y| L[linear walk / A clicks the focused stop]
+```
+
+`factory-floor-nav.ts` is pure: `floorRows` turns the board model into rows of
+stops (header, banner, managers, one row per lane, attached, rail), and
+`nextFloorStop` moves over them. Stops are named by `floorFocusId`, the same helper
+the templates use for `data-focus-id`, so model and DOM cannot drift. Disabled
+controls (an unopenable banner, Queued/Done without a plans directory, an ask whose
+asker is gone) and ownerless cards are not stops. Full map: [controls.md](controls.md#factory-floor).
+
 ## Opening a factory from elsewhere
 
 ```ts
@@ -182,6 +204,8 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
 | `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
 | `renderer/factory/factory-navigator.ts` | Shell navigation seam and `openFactoryPane` |
+| `renderer/factory/factory-floor-nav.ts` | Pure gamepad model: rows of stops, `nextFloorStop`, `floorFocusId` |
+| `renderer/input/pane-pad-handlers.ts` | Generic per-pane pad handler registry the input router asks first |
 | `renderer/factory/factory-pane.ts` | Pane id and tab title |
 | `renderer/stores/factories.ts` | `useFactories`: mirror of backend status, selected factory, collapse state |
 | `renderer/composables/useFactoryPane.ts` | Registers and docks the tab |

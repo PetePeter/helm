@@ -32,7 +32,10 @@ import {
 import { factoryClient } from '../../ipc/clients.js';
 import { formatElapsed } from '../../../src/utils/time-parser.js';
 import { formatQuotaResetIn } from '../../session-context-usage.js';
-import { getCliDisplayName } from '../../utils.js';
+import { getCliDisplayName, toDirection } from '../../utils.js';
+import { floorFocusId, floorRows, nextFloorStop } from '../../factory/factory-floor-nav.js';
+import { PANE_FACTORY } from '../../factory/factory-pane.js';
+import { registerPanePadHandler } from '../../input/pane-pad-handlers.js';
 
 const appStore = useAppStore();
 const store = useFactories();
@@ -103,6 +106,54 @@ async function togglePaused(): Promise<void> {
   }
 }
 
+/**
+ * The D-pad walks the floor's rows of stops (factory-floor-nav.ts) instead of
+ * the dock's flat focus order. A, B and every other button, and the D-pad
+ * while the settings form is open, fall through to the generic pane path,
+ * so A still clicks the focused stop: the one primary-view rule of its row.
+ */
+const paneRoot = ref<HTMLElement | null>(null);
+const floor = computed(() => floorRows({
+  board: board.value,
+  managers: managers.value,
+  hasSwitcher: store.factories.length > 1,
+  bannerOpenable: bannerOpenable.value,
+  rail: railVisible.value ? rail.value : undefined,
+}));
+
+function currentStop(root: HTMLElement): string | null {
+  const ids = new Set(floor.value.flat().map(stop => stop.id));
+  for (let el = document.activeElement; el && root.contains(el); el = el.parentElement) {
+    const id = (el as HTMLElement).dataset?.focusId;
+    if (id && ids.has(id)) return id;
+  }
+  return null;
+}
+
+/** Scroll the stop into view, clear of the sticky SM head when it is a card. */
+function reveal(el: HTMLElement): void {
+  el.focus({ preventScroll: true });
+  el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  const head = el.closest('.factory-lane')?.querySelector<HTMLElement>('.factory-lane__head');
+  const scroller = el.closest<HTMLElement>('.factory-board');
+  if (!head || !scroller || head.contains(el)) return;
+  const hidden = head.getBoundingClientRect().right - el.getBoundingClientRect().left;
+  if (hidden > 0) scroller.scrollLeft -= hidden;
+}
+
+function onPad(button: string): boolean {
+  const direction = toDirection(button);
+  const root = paneRoot.value;
+  if (!direction || !root || settingsOpen.value) return false;
+  const next = nextFloorStop(floor.value, currentStop(root), direction);
+  const el = next ? [...root.querySelectorAll<HTMLElement>('[data-focus-id]')].find(node => node.dataset.focusId === next) : null;
+  if (!el) return false;
+  reveal(el);
+  return true;
+}
+const unregisterPad = registerPanePadHandler(PANE_FACTORY, onPad);
+onBeforeUnmount(unregisterPad);
+
 function ago(at: number): string {
   const elapsed = formatElapsed(now.value - at);
   return elapsed === 'just now' ? elapsed : `${elapsed} ago`;
@@ -115,7 +166,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 </script>
 
 <template>
-  <section class="factory-pane" aria-label="Factory">
+  <section ref="paneRoot" class="factory-pane" aria-label="Factory">
     <EmptyState
       v-if="!factory"
       title="No factory yet"
@@ -127,6 +178,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <select
           v-if="store.factories.length > 1"
           class="factory-head__switch focusable"
+          :data-focus-id="floorFocusId.switcher"
           aria-label="Factory"
           :value="factory.id"
           @change="store.select(($event.target as HTMLSelectElement).value)"
@@ -162,6 +214,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           :variant="factory.paused ? 'primary' : 'secondary'"
           size="sm"
           class="focusable"
+          :data-focus-id="floorFocusId.pause"
           :disabled="pausing"
           :title="factory.paused
             ? 'Resume: managers may spawn workers and merge again'
@@ -172,6 +225,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           variant="secondary"
           size="sm"
           class="focusable"
+          :data-focus-id="floorFocusId.settings"
           :aria-expanded="settingsOpen"
           @click="settingsOpen = !settingsOpen"
         >⚙ Settings</AppButton>
@@ -184,7 +238,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         type="button"
         class="factory-ask focusable"
         :data-autofocus="bannerOpenable ? '' : undefined"
-        data-focus-id="factory-pending"
+        :data-focus-id="floorFocusId.banner"
         :disabled="!bannerOpenable"
         @click="open(banner.sessionId, 'chat')"
       >
@@ -227,6 +281,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
             :key="ask.sessionId"
             type="button"
             class="factory-rail__ask focusable"
+            :data-focus-id="floorFocusId.railAsk(ask.sessionId)"
             :disabled="!ask.askerLive"
             :title="ask.askerLive ? 'Answer in Chat' : 'Asker not running'"
             @click="open(ask.sessionId, 'chat')"
@@ -242,6 +297,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
             <button
               type="button"
               class="factory-rail__toggle focusable"
+              :data-focus-id="floorFocusId.railSettled"
               :aria-expanded="settledOpen"
               @click="settledOpen = !settledOpen"
             >{{ settledOpen ? '▾' : '▸' }} Settled ({{ rail.settled.length }})</button>

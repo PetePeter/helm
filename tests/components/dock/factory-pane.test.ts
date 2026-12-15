@@ -16,6 +16,8 @@ import { setPlanDataSource, usePlansStore } from '../../../renderer/stores/plans
 import type { FactoryStatus, MemberNode } from '../../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../../src/types/plan.js';
 import { factory, member } from '../../factory-test-data.js';
+import { getPanePadHandler } from '../../../renderer/input/pane-pad-handlers.js';
+import { PANE_FACTORY } from '../../../renderer/factory/factory-pane.js';
 
 const plan = (id: string, sequenceId: string | undefined, status: PlanItem['status'] = 'planning'): PlanItem =>
   ({ id, humanId: `P-${id}`, dirPath: 'X:/repo', title: `title-${id}`, description: '', status, sequenceId, createdAt: 1, updatedAt: 1 });
@@ -189,6 +191,32 @@ describe('FactoryPane', () => {
     expect(focusOrder().filter(id => id?.startsWith('member:sm-a:'))).toHaveLength(3);
     await rowFor(w, 'sm-a').trigger('focusout', { relatedTarget: rowFor(w, 'w1').element });
     expect(focusOrder().filter(id => id?.startsWith('member:'))).toEqual(idle);
+  });
+
+  it('walks the floor with the D-pad through the registered pane handler, and drops it on unmount', async () => {
+    const w = await mountPane();
+    const pad = (button: string) => getPanePadHandler(PANE_FACTORY)!(button);
+    const focusedId = () => (document.activeElement as HTMLElement | null)?.dataset.focusId;
+
+    rowFor(w, 'sm-a').element.focus();
+    expect(pad('DPadRight')).toBe(true);
+    expect(focusedId()).toBe('lane:sm-a:queued');
+    pad('DPadRight'); pad('DPadRight');
+    expect(focusedId()).toBe('member:w1');
+    pad('DPadRight');
+    expect(focusedId()).toBe('member:r1');
+    pad('DPadDown');
+    expect(focusedId()).toBe('member:w2');
+    pad('DPadUp'); pad('DPadUp');
+    expect(focusedId()).toBe('member:fm');
+    pad('DPadUp');
+    expect(focusedId()).toBe('factory-pending');
+    // A is the generic path's click, so a card still opens through its row's one rule.
+    expect(pad('A')).toBe(false);
+
+    w.unmount();
+    wrapper = undefined;
+    expect(getPanePadHandler(PANE_FACTORY)).toBeUndefined();
   });
 
   it('opens the shared session menu from the kebab and from right-click, for any role', async () => {

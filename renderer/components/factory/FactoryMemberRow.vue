@@ -9,6 +9,7 @@ import { computed, ref } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
 import FactoryRoleTag from './FactoryRoleTag.vue';
 import { memberPrimaryView } from '../../factory/factory-roles.js';
+import { floorFocusId } from '../../factory/factory-floor-nav.js';
 import { showSessionMenu } from '../../stores/modal-bridge.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
 import type { FactoryTreeRow, MemberSessionView } from '../../factory/factory-tree.js';
@@ -69,7 +70,7 @@ function openMenu(event: MouseEvent): void {
     :aria-level="row.depth + 1"
     :aria-expanded="row.collapsible ? !row.collapsed : undefined"
     :aria-selected="active"
-    :data-focus-id="`member:${sessionId}`"
+    :data-focus-id="floorFocusId.member(sessionId)"
     :data-autofocus="autofocus ? '' : undefined"
     @click="open(primaryView)"
     @keydown.enter.self.prevent="open(primaryView)"
