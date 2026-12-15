@@ -260,6 +260,7 @@ export function registerIPCHandlers(
   helmControlService.setUserTaskManager(adminRuntime.userTaskManager);
   helmControlService.setMqttTriggerManager(adminRuntime.mqttTriggerManager);
   helmControlService.setRoleManager(adminRuntime.roleManager);
+  helmControlService.setFactoryManager(adminRuntime.factoryManager);
   // The phone's upload reassembler (protocol 4): slots opened by the gated
   // session_artifact_attachment_add, filled by binary blob records, committed
   // by session_artifact_attachment_commit into the SAME managed storage the

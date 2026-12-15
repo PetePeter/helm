@@ -32,7 +32,8 @@ import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../session/role-manager.js';
-import type { RoleDefinition } from '../types/factory.js';
+import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
+import type { Factory, RoleDefinition } from '../types/factory.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -387,6 +388,7 @@ export class HelmControlService extends EventEmitter {
   private readonly skillManager: SkillManager;
   private mqttTriggerManager: MqttTriggerManager | null = null;
   private roleManager: RoleManager | null = null;
+  private factoryManager: FactoryManager | null = null;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
   constructor(
@@ -567,6 +569,11 @@ export class HelmControlService extends EventEmitter {
   setRoleManager(manager: RoleManager): void {
     this.roleManager = manager;
     this.sessionService.setRoleManager(manager);
+  }
+
+  /** Wire the FactoryManager behind the factory_* MCP tools. */
+  setFactoryManager(manager: FactoryManager): void {
+    this.factoryManager = manager;
   }
 
   /** Wire the DraftManager behind the session_draft_* MCP tools. */
@@ -1711,6 +1718,32 @@ export class HelmControlService extends EventEmitter {
 
   setRole(input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
     return this.requireRoles().set(input);
+  }
+
+  listFactories(projectId?: string): Factory[] {
+    return this.requireFactories().list(projectId);
+  }
+
+  getFactory(id: string): Factory {
+    return this.requireFactories().mustGet(id);
+  }
+
+  createFactory(params: CreateFactoryParams): Factory {
+    return this.requireFactories().create(params);
+  }
+
+  updateFactory(id: string, update: UpdateFactoryParams): Factory {
+    return this.requireFactories().update(id, update);
+  }
+
+  deleteFactory(id: string): { ok: true } {
+    this.requireFactories().delete(id);
+    return { ok: true };
+  }
+
+  private requireFactories(): FactoryManager {
+    if (!this.factoryManager) throw new Error('Factories are not available');
+    return this.factoryManager;
   }
 
   private requireRoles(): RoleManager {

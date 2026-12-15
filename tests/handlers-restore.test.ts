@@ -223,6 +223,7 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.setUserTaskManager = vi.fn();
     this.setMqttTriggerManager = vi.fn();
     this.setRoleManager = vi.fn();
+    this.setFactoryManager = vi.fn();
     this.setArtifactUploadService = vi.fn();
     this.setMemoryManager = vi.fn();
     this.setMessManager = vi.fn();

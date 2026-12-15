@@ -1,6 +1,6 @@
 # Software Factory
 
-**Status: backend only, built in slices (roles first). No UI yet.**
+**Status: backend only, built in slices (roles, factory instances so far). No UI yet.**
 
 A Factory lets one session (the *boss*) run a small team of other sessions
 (*workers*, *reviewers*) on a project without anyone being able to wreck the
@@ -39,6 +39,20 @@ graph LR
     R -.->|enforced by| E[spawn args · hook policy · MCP gates]
 ```
 
+## A Factory is an instance
+
+A factory is one boss with its workers on one project, working toward a target
+branch. A project can run **many at once** (say, one per feature line), so a factory
+has its own id rather than being a per-project setting: `id`, `projectId`, `name`,
+`targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true).
+`factories.yaml` in the per-profile config dir holds them; `FactoryManager` follows
+the usual feature-manager shape (EventEmitter, injected `persist`).
+
+Membership is stored on the session (`factoryId`, persisted), never duplicated on
+the factory: the manager asks the session table how many live sessions a factory has,
+so the two cannot drift. That is also the delete rule: a factory with live sessions
+cannot be deleted. An adhoc session belongs to no factory.
+
 ## Why enforcement is layered
 
 A brief is a request; a model can ignore it, forget it after compaction, or be
@@ -54,6 +68,8 @@ hierarchy is stored.
 ## MCP surface so far
 
 `role_list`, `role_get`, `role_set` (local only: hard-denied to Fleet peers and
-phones, since a role is the confinement). `session_create` accepts `roleId`; a role
+phones, since a role is the confinement). `factory_create`, `factory_list`,
+`factory_get`, `factory_update`, `factory_delete` (the mutators are local only too:
+a factory decides what Helm pushes). `session_create` accepts `roleId`; a role
 without `canSpawn` cannot call `session_create`, and a `worktree` role must be
 spawned by `factory_spawn` (it needs its own worktree), not into the shared checkout.

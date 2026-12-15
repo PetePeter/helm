@@ -43,7 +43,7 @@ describe('role_* MCP tools', () => {
 
   it('role_set is hard-denied to peers and phones, and every role tool is documented', () => {
     expect(HARD_DENY_TOOLS.has('role_set')).toBe(true);
-    for (const name of ['role_list', 'role_get', 'role_set']) {
+    for (const name of ['role_list', 'role_get', 'role_set', 'factory_create', 'factory_list', 'factory_get', 'factory_update', 'factory_delete']) {
       expect(MCP_TOOLS.some(t => t.name === name)).toBe(true);
       expect(getAvailableTools().some(t => t.name === name)).toBe(true);
     }

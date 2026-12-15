@@ -1138,6 +1138,27 @@ export async function callMcpTool(
           ...(args.canSpawn !== undefined ? { canSpawn: asBoolean(args.canSpawn, 'canSpawn must be a boolean') } : {}),
           ...(typeof args.brief === 'string' ? { brief: args.brief } : {}),
         });
+      case 'factory_create':
+        return service.createFactory({
+          projectId: asString(args.projectId, 'projectId is required'),
+          name: asString(args.name, 'name is required'),
+          targetBranch: asString(args.targetBranch, 'targetBranch is required'),
+          ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
+          ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
+        });
+      case 'factory_list':
+        return service.listFactories(typeof args.projectId === 'string' ? args.projectId : undefined);
+      case 'factory_get':
+        return service.getFactory(asString(args.factoryId, 'factoryId is required'));
+      case 'factory_update':
+        return service.updateFactory(asString(args.factoryId, 'factoryId is required'), {
+          ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
+          ...(args.targetBranch !== undefined ? { targetBranch: asString(args.targetBranch, 'targetBranch must be a string') } : {}),
+          ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
+          ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
+        });
+      case 'factory_delete':
+        return service.deleteFactory(asString(args.factoryId, 'factoryId is required'));
       case 'mqtt_rule_create': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
         if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');

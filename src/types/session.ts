@@ -173,6 +173,8 @@ export interface SessionInfo {
   role?: SessionRole;
   /** Software Factory role id (docs/software-factory.md): the session's job on top of its CLI type. Absent = adhoc, i.e. unrestricted. Separate from `role` because that one is a wire contract clients match literally. Persists. */
   factoryRoleId?: string;
+  /** The Factory instance (docs/software-factory.md) this session works in. Absent = in none. Persists. */
+  factoryId?: string;
   /** An API-tool session: Helm hosts its agent loop (no CLI) and its pane
    *  defaults to the chat view. Ephemeral — re-derived from the CLI type at
    *  every (resume) spawn, so never persisted. */

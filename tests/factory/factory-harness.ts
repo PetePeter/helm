@@ -5,16 +5,18 @@
 import { vi } from 'vitest';
 import { HelmControlService } from '../../src/mcp/helm-control-service.js';
 import { RoleManager } from '../../src/session/role-manager.js';
+import { FactoryManager } from '../../src/session/factory-manager.js';
 import { ProjectStore } from '../../src/session/project-store.js';
 import { unusedPlanAttachmentManager } from '../helpers/plan-attachment-manager.js';
-import type { RoleDefinition } from '../../src/types/factory.js';
+import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 
 export function makeFactoryHarness(workDir: string = process.cwd()) {
   const sessions = new Map<string, Record<string, any>>();
   const delivered: Array<{ sessionId: string; text: string }> = [];
   const savedRoles: RoleDefinition[][] = [];
+  const savedFactories: Factory[][] = [];
   const projectStore = new ProjectStore();
-  projectStore.resolveForPath(workDir);
+  const project = projectStore.resolveForPath(workDir);
   const sessionManager = {
     getSession: (id: string) => sessions.get(id) ?? null,
     getAllSessions: () => [...sessions.values()],
@@ -63,5 +65,11 @@ export function makeFactoryHarness(workDir: string = process.cwd()) {
   );
   const roles = new RoleManager({ persist: list => savedRoles.push(list) });
   service.setRoleManager(roles);
-  return { service, roles, sessions, delivered, savedRoles, ptyManager };
+  const factories = new FactoryManager({
+    persist: list => savedFactories.push(list),
+    projectExists: id => projectStore.getById(id) !== undefined,
+    liveSessionCount: id => [...sessions.values()].filter(s => s.factoryId === id).length,
+  });
+  service.setFactoryManager(factories);
+  return { service, roles, factories, project, sessions, delivered, savedRoles, savedFactories, ptyManager };
 }

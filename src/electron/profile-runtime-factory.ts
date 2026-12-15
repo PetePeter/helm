@@ -38,6 +38,8 @@ import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { RoleManager } from '../session/role-manager.js';
 import { loadRoles, saveRoles } from '../session/role-persistence.js';
+import { FactoryManager } from '../session/factory-manager.js';
+import { loadFactories, saveFactories } from '../session/factory-persistence.js';
 import { loadMqttTriggers, saveMqttTriggers } from '../session/mqtt-trigger-persistence.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
 import { spawnConfiguredSession } from '../session/configured-session-spawn.js';
@@ -199,6 +201,12 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     persist: roles => saveRoles(roles, paths.rolesFile),
     skillExists: skillId => skillManager.get(skillId) !== null,
   });
+  const factoryManager = new FactoryManager({
+    initial: loadFactories(paths.factoriesFile),
+    persist: factories => saveFactories(factories, paths.factoriesFile),
+    projectExists: projectId => projectStore.getById(projectId) !== undefined,
+    liveSessionCount: factoryId => sessionManager.getAllSessions().filter(session => session.factoryId === factoryId).length,
+  });
   const startupPromptWatcher = new StartupPromptWatcher({
     getPrompts: cliType => configLoader.getStartupPrompts(cliType),
     updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
@@ -217,6 +225,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     scheduledTaskHistoryManager,
     mqttTriggerManager,
     roleManager,
+    factoryManager,
     messManager,
     recycleBinManager,
     runtimeGroupManager,

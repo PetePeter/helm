@@ -1,5 +1,6 @@
 import type { MqttTriggerManager } from './mqtt-trigger-manager.js';
 import type { RoleManager } from './role-manager.js';
+import type { FactoryManager } from './factory-manager.js';
 import type { ProfilePersistencePaths } from './persistence-paths.js';
 import type { ConfigLoader } from '../config/loader.js';
 import type { ArtifactAttachmentManager } from './artifact-attachment-manager.js';
@@ -42,6 +43,7 @@ export interface ProfileRuntime {
   readonly scheduledTaskHistoryManager: ScheduledTaskHistoryManager;
   readonly mqttTriggerManager: MqttTriggerManager;
   readonly roleManager: RoleManager;
+  readonly factoryManager: FactoryManager;
   readonly messManager: MessManager;
   readonly recycleBinManager: RecycleBinManager;
   readonly runtimeGroupManager: RuntimeGroupManager;

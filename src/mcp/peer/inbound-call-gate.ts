@@ -59,6 +59,10 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   // Roles carry the write/spawn limits that confine a session: a peer or phone
   // that could edit them could lift its own confinement.
   'role_set',
+  // A factory decides what Helm pushes upstream and how many workers run: owner-only.
+  'factory_create',
+  'factory_update',
+  'factory_delete',
   // Mobile pairing + grant administration: LOCAL AI ONLY. A phone that could
   // reach these would pair further devices or widen its own allow-list — the
   // gate would be handing out the keys to itself. A peer has no business

@@ -1821,6 +1821,58 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_create',
+    title: 'Create Factory',
+    description: 'Create a Software Factory instance: a boss and its workers working one project toward targetBranch. A project can run many factories at once. Workers get a git worktree cut from targetBranch and are merged back onto it by factory_merge. pushToRemote (default true) makes Helm push targetBranch upstream after each successful merge; workers can never push themselves. Local-only: this decides what Helm pushes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Helm project id (project_list).' },
+        name: { type: 'string' },
+        targetBranch: { type: 'string', description: 'Existing branch the factory lands work on, e.g. main.' },
+        maxWorkers: { type: 'integer', minimum: 1, maximum: 16, description: 'Workers running at once in this factory (default 3).' },
+        pushToRemote: { type: 'boolean', description: 'Push targetBranch after a successful merge (default true).' },
+      },
+      required: ['projectId', 'name', 'targetBranch'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_list',
+    title: 'List Factories',
+    description: 'List Software Factory instances, optionally only those of one project.',
+    inputSchema: { type: 'object', properties: { projectId: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'factory_get',
+    title: 'Get Factory',
+    description: 'Get one Software Factory instance by id.',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
+    name: 'factory_update',
+    title: 'Update Factory',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers or pushToRemote. Running sessions keep the worktrees they already have. Local-only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        factoryId: { type: 'string' },
+        name: { type: 'string' },
+        targetBranch: { type: 'string' },
+        maxWorkers: { type: 'integer', minimum: 1, maximum: 16 },
+        pushToRemote: { type: 'boolean' },
+      },
+      required: ['factoryId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_delete',
+    title: 'Delete Factory',
+    description: 'Delete a factory. Refused while it still has live sessions: merge or close them first. Local-only.',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
     name: 'mqtt_rule_create',
     title: 'Create MQTT Trigger Rule',
     description: 'Map an MQTT topic filter (+/# wildcards) to a prompt delivered to a session when a message arrives. Use mqtt_discover first to see available topics and payload paths. Placeholders: {topic}, {payload}, {payload.a.b}; payload values arrive as quoted untrusted data and never as key sequences. Target: an existing session (sessionId, or targetSession:"caller" for yourself) with onClose delete (pinned, dies with the session) or respawn (bound, falls back to a new session of the same CLI type and folder); or spawn a new session of cliType in a configured dirPath (reuse:true keeps sending to the session it spawned while it lives). minIntervalMs (default 5000) drops floods. Requires the MQTT broker to be configured and enabled in Settings.',
