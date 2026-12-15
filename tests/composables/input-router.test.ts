@@ -56,6 +56,7 @@ vi.mock('../../renderer/composables/useEscProtection.js', () => ({ useEscProtect
 vi.mock('../../renderer/stores/modal-bridge.js', () => ({ isAnyBridgeModalVisible: mocks.isAnyBridgeModalVisible }));
 
 import { useInputRouter } from '../../renderer/composables/useInputRouter.js';
+import { registerPanePadHandler } from '../../renderer/input/pane-pad-handlers.js';
 
 function createRouter(overrides: Partial<Parameters<typeof useInputRouter>[0]> = {}) {
   const navStore = {
@@ -205,6 +206,27 @@ describe('useInputRouter', () => {
     focusedPaneId.value = 'terminal';
     router.handleRelease('Y');
     expect(mocks.processConfigRelease).toHaveBeenCalledWith('Y');
+  });
+
+  it('asks a registered pane pad handler first and falls back to the linear walk when it declines', () => {
+    const pane = document.createElement('div');
+    pane.dataset.dockPaneId = 'factory:main';
+    document.body.appendChild(pane);
+    const seen: string[] = [];
+    const unregister = registerPanePadHandler('factory:main', button => { seen.push(button); return button === 'DPadUp'; });
+    const { router } = createRouter({ focusedPaneId: ref<string | null>('factory:main') });
+
+    router.handleButton('DPadUp');
+    expect(mocks.navigateFocus).not.toHaveBeenCalled();
+    router.handleButton('DPadDown');
+    expect(mocks.navigateFocus).toHaveBeenCalledWith(1, pane);
+    expect(seen).toEqual(['DPadUp', 'DPadDown']);
+
+    unregister();
+    router.handleButton('DPadUp');
+    expect(seen).toHaveLength(2);
+    expect(mocks.navigateFocus).toHaveBeenLastCalledWith(-1, pane);
+    pane.remove();
   });
 
   it('keeps modal keyboard bridge keys on the modal stack', () => {

@@ -12,6 +12,7 @@ import { useModalStack } from './useModalStack.js';
 import { useModalKeyboardBridge } from './useModalKeyboardBridge.js';
 import { isAnyBridgeModalVisible } from '../stores/modal-bridge.js';
 import type { PaneId } from '../dock-types.js';
+import { getPanePadHandler } from '../input/pane-pad-handlers.js';
 
 type MainViewState = 'terminal' | 'plan';
 
@@ -64,6 +65,7 @@ export function useInputRouter(deps: InputRouterDeps) {
     const root = focusedPaneRoot(paneId);
     if (!root) return false;
     restorePaneItemFocus(paneId, root);
+    if (getPanePadHandler(paneId)?.(button)) return true;
     const dir = toDirection(button);
     if (dir) {
       navigateFocus(dir === 'up' || dir === 'left' ? -1 : 1, root);
