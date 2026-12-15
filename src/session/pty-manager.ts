@@ -114,6 +114,8 @@ export function resolvePtyShell(
  * Events:
  * - 'data' (sessionId: string, data: string) — PTY output
  * - 'exit' (sessionId: string, exitCode: number) — PTY exited
+ * - 'exit-recovered' (sessionId: string, exitCode: number) — PTY exited, but its
+ *   exit interceptor replaced it with a new process, so no 'exit' follows
  */
 export class PtyManager extends EventEmitter {
   private ptys: Map<string, PtyProcess> = new Map();
@@ -137,6 +139,8 @@ export class PtyManager extends EventEmitter {
   private fitted = new Set<string>();
   /** Timestamp of each session's most recent PTY output, for quiet-window waits. */
   private lastOutputAt: Map<string, number> = new Map();
+  /** One-shot exit handlers, bound to the process they were set for. */
+  private exitInterceptors = new Map<string, { pty: PtyProcess; handler: (exitCode: number) => boolean }>();
 
   constructor(factory?: PtyFactory) {
     super();
@@ -254,6 +258,9 @@ export class PtyManager extends EventEmitter {
     });
 
     ptyProcess.onExit(({ exitCode }: { exitCode: number }) => {
+      const interceptor = this.exitInterceptors.get(sessionId);
+      const intercept = interceptor?.pty === ptyProcess ? interceptor.handler : undefined;
+      if (intercept) this.exitInterceptors.delete(sessionId);
       this.ptys.delete(sessionId);
       this.terminalOutputBuffer.clear(sessionId);
       this.terminalReplayBuffer.clear(sessionId);
@@ -266,8 +273,32 @@ export class PtyManager extends EventEmitter {
       // During app shutdown every PTY dies at once; those exits are not
       // session closures, so no listener may act on them.
       if (this.shuttingDown || !broadcast) return;
+      if (intercept && this.runExitInterceptor(sessionId, exitCode, intercept)) {
+        this.emit('exit-recovered', sessionId, exitCode);
+        return;
+      }
       this.emit('exit', sessionId, exitCode);
     });
+  }
+
+  /**
+   * Give the session's current process one chance to handle its own exit.
+   * The handler returns true when it replaced the process (it may spawn the
+   * same sessionId again), which suppresses the 'exit' event. A kill() or a
+   * later process for the session drops it.
+   */
+  interceptExit(sessionId: string, handler: (exitCode: number) => boolean): void {
+    const pty = this.ptys.get(sessionId);
+    if (pty) this.exitInterceptors.set(sessionId, { pty, handler });
+  }
+
+  private runExitInterceptor(sessionId: string, exitCode: number, handler: (exitCode: number) => boolean): boolean {
+    try {
+      return handler(exitCode);
+    } catch (error) {
+      logger.error(`[PTY] Exit interceptor failed for session=${sessionId}: ${error}`);
+      return false;
+    }
   }
 
   /**
@@ -437,6 +468,7 @@ export class PtyManager extends EventEmitter {
       logger.error(`[PTY] Kill failed for session=${sessionId}: ${error}`);
     }
     this.ptys.delete(sessionId);
+    this.exitInterceptors.delete(sessionId);
     this.terminalOutputBuffer.clear(sessionId);
     this.terminalReplayBuffer.clear(sessionId);
     this.terminalScreenBuffer.clear(sessionId);

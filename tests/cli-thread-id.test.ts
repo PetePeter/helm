@@ -89,6 +89,7 @@ describe('{cliThreadId} resume resolution', () => {
   let rawCommands: Array<string | undefined>;
   const ptyManager = {
     spawn: (opts: { rawCommand?: string }) => { rawCommands.push(opts.rawCommand); return { pid: 99 }; },
+    interceptExit: () => {},
     write: () => {},
   };
   const configLoader = {
