@@ -62,6 +62,20 @@ else from its role, so the question stays answerable even if the asker dropped
 out of the member list between two pushes. If the asker's session is gone the
 banner is disabled and says "asker not running" rather than opening nothing.
 
+**Every ask is in the rail; the answer is in Chat.** The banner shows only the
+oldest ask, so a right-hand rail lists all open asks (who, role tag, question,
+age), oldest first, each opening its asker's Chat; below them a collapsed
+"Settled (n)" list shows recent settled asks newest first, with the manager's
+note of the answer. There is no answer box: answering in Chat keeps one
+conversation per manager. The rail, the banner and the band highlight all read
+asks through `factory-tree.ts` (`selectAskRail`, `selectPendingBanner`,
+`askingSessionIds`, sharing one row builder), so they cannot disagree. The rail
+is hidden while nothing was ever asked.
+
+**Pause holds new work, not running work.** The header's Pause/Resume toggle
+calls `factorySetPaused`; while paused the backend refuses `factory_spawn` and
+`factory_merge`, but running workers carry on. It is separate from the quota cap.
+
 **The tab exists only while a factory does.** `useFactoryPane` registers the
 dynamic pane `factory:main` (titled `🏭 <name>`) when the backend reports a
 factory and unregisters it when none remain. Unregistering hides the tab without
@@ -81,9 +95,9 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, ⚙ Settings ; a read-only "⏸ Paused by you" pill while `paused` (no button yet) |
+| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused` |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
-| Body | The FM row, then the [board](#board) |
+| Body | The FM row, then the [board](#board); the asks rail on the right while any ask is open or settled |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), plan id, name, branch, mission line, ETA, ⌨ 💬 ⋮ |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
 | Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |

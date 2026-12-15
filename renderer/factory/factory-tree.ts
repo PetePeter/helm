@@ -7,7 +7,7 @@
  * is "asking") are testable against plain data and cannot drift into the template.
  */
 
-import type { FactoryNode, MemberNode } from '../../src/types/factory.js';
+import type { FactoryNode, FactoryPending, MemberNode } from '../../src/types/factory.js';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission } from '../../src/types/session.js';
 import type { SessionQuotaUsageSnapshot } from '../../src/session/quota-usage.js';
 import { isUsableQuotaUsage, quotaUsageLevel, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../src/session/quota-usage.js';
@@ -125,8 +125,9 @@ export function joinMemberSession(
 // Pending question
 // ---------------------------------------------------------------------------
 
-export interface PendingBanner {
-  /** The asker; the banner opens THIS session's Chat. */
+/** One ask as the floor shows it: who is asking and whether their Chat can be opened. */
+export interface AskRow {
+  /** The asker; opening the row opens THIS session's Chat. */
   sessionId: string;
   roleTag: string;
   who: string;
@@ -134,8 +135,23 @@ export interface PendingBanner {
   at: number;
   /** The asker's session exists, so its Chat can be opened. */
   askerLive: boolean;
+}
+
+export interface SettledAskRow extends AskRow {
+  settledAt: number;
+  answer?: string;
+}
+
+export interface PendingBanner extends AskRow {
   /** Open asks in the factory; the banner shows the oldest. */
   count: number;
+}
+
+export interface AskRail {
+  /** Oldest first, as the backend keeps them. */
+  open: AskRow[];
+  /** Newest first: the latest answer is the one worth seeing. */
+  settled: SettledAskRow[];
 }
 
 /** Every session with an open ask (one per manager): each one's band is highlighted. */
@@ -144,12 +160,27 @@ export function askingSessionIds(factory: FactoryNode | undefined): Set<string> 
 }
 
 /**
- * The banner for a factory's oldest open ask, or null when nobody is waiting.
- * With askingSessionIds, the only places the renderer reads `asks`, so the board and the list stay in step.
- *
  * The asker is named from the live session when it exists, else from the tree,
  * else by its role: the question must still be answerable if the asker was
  * dropped from `members` between two pushes.
+ */
+function askRow(factory: FactoryNode, ask: FactoryPending, index: ReadonlyMap<string, FactorySessionLike>): AskRow {
+  const role = factoryRole(ask.roleId);
+  const member = allMembers(factory.members).find(candidate => candidate.sessionId === ask.sessionId);
+  return {
+    sessionId: ask.sessionId,
+    roleTag: role.tag,
+    who: index.get(ask.sessionId)?.name?.trim() || member?.name || role.label,
+    question: ask.question.trim() || 'is waiting for you',
+    at: ask.at,
+    askerLive: index.has(ask.sessionId),
+  };
+}
+
+/**
+ * The banner for a factory's oldest open ask, or null when nobody is waiting.
+ * With askingSessionIds and selectAskRail, the only places the renderer reads asks,
+ * so the board, the banner and the rail stay in step.
  */
 export function selectPendingBanner(
   factory: FactoryNode | undefined,
@@ -157,17 +188,19 @@ export function selectPendingBanner(
 ): PendingBanner | null {
   const pending = factory?.asks?.[0];
   if (!factory || !pending?.sessionId) return null;
-  const role = factoryRole(pending.roleId);
-  const member = allMembers(factory.members).find(candidate => candidate.sessionId === pending.sessionId);
-  const who = index.get(pending.sessionId)?.name?.trim() || member?.name || role.label;
+  return { ...askRow(factory, pending, index), count: factory.asks.length };
+}
+
+/** The asks rail: every open ask, plus the recently settled ones. */
+export function selectAskRail(
+  factory: FactoryNode | undefined,
+  index: ReadonlyMap<string, FactorySessionLike>,
+): AskRail {
+  if (!factory) return { open: [], settled: [] };
   return {
-    sessionId: pending.sessionId,
-    roleTag: role.tag,
-    who,
-    question: pending.question.trim() || 'is waiting for you',
-    at: pending.at,
-    askerLive: index.has(pending.sessionId),
-    count: factory.asks.length,
+    open: (factory.asks ?? []).filter(ask => ask.sessionId).map(ask => askRow(factory, ask, index)),
+    settled: [...(factory.settledAsks ?? [])].reverse()
+      .map(ask => ({ ...askRow(factory, ask, index), settledAt: ask.settledAt, answer: ask.answer?.trim() || undefined })),
   };
 }
 
