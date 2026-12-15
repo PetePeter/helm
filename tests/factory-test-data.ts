@@ -16,6 +16,7 @@ export function factory(id: string, members: MemberNode[] = [], extra: Partial<F
     readyCount: 0,
     intakeCount: 0,
     paused: false,
+    cap: { state: 'ok' },
     asks: [],
     settledAsks: [],
     merges: [],

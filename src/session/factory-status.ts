@@ -7,6 +7,7 @@ import type { Factory, FactoryNode, FactoryStatus, MemberNode, RoleWriteScope } 
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID } from './role-manager.js';
 import { samePath, worktreeRoot } from './factory-git.js';
+import { worstFactoryCap, type FactoryCap } from './quota-cap.js';
 
 export interface FactoryStatusSource {
   factories: readonly Factory[];
@@ -17,6 +18,8 @@ export interface FactoryStatusSource {
   projectDir: (projectId: string) => string | undefined;
   /** Plans of the project that could be started now. */
   readyPlans: (projectId: string) => number;
+  /** The quota cap of the account a session bills to; null when it has none (API key, plain shell) or there is no ledger. */
+  accountCap?: (session: SessionInfo) => FactoryCap | null;
 }
 
 export function buildFactoryStatus(source: FactoryStatusSource, filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
@@ -51,6 +54,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     readyCount: source.readyPlans(factory.projectId),
     intakeCount: 0,
     paused: factory.paused === true,
+    cap: worstFactoryCap(members.flatMap(s => source.accountCap?.(s) ?? [])),
     asks: (factory.asks ?? []).map(ask => ({ ...ask })),
     settledAsks: (factory.settledAsks ?? []).map(ask => ({ ...ask })),
     merges: (factory.merges ?? []).map(merge => ({ ...merge })),

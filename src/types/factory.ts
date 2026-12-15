@@ -2,7 +2,7 @@
  * Software Factory types — roles layered on CLI types, and factory instances.
  * See docs/software-factory.md.
  */
-import type { QuotaCapVerdict } from '../session/quota-cap.js';
+import type { FactoryCap, QuotaCapVerdict } from '../session/quota-cap.js';
 import type { QuotaUsageReading } from '../session/quota-usage.js';
 
 /** How far a role may write: nowhere, only inside its own worktree, or anywhere. */
@@ -116,6 +116,8 @@ export interface FactoryNode {
   /** Not built yet: always 0. */
   intakeCount: number;
   paused: boolean;
+  /** The quota cap over the accounts its members bill to (session/quota-cap.ts, the rule factory_spawn obeys). Separate from `paused`. */
+  cap: FactoryCap;
   /** Open asks, oldest first; empty when nobody is waiting. */
   asks: FactoryPending[];
   settledAsks: FactorySettledAsk[];
