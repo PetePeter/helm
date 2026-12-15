@@ -1,5 +1,5 @@
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
-import { expireAfterMs, shortCacheMs } from '../../session/prompt-staleness.js';
+import { cacheTimerMinutes } from '../../session/prompt-staleness.js';
 import { logger } from '../../utils/logger.js';
 import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
@@ -620,15 +620,16 @@ export class HelmSessionService {
       ...(session.retiringAt !== undefined ? { retiring: true } : {}),
       ...(this.scheduledSessionLookup?.(session.id) ? { scheduled: true } : {}),
       ...(session.lastPromptAt != null ? { lastPromptAtEpochMs: session.lastPromptAt } : {}),
-      cacheWarnMinutes: shortCacheMs(cliEntry) / 60_000,
-      cacheExpireMinutes: expireAfterMs(cliEntry) / 60_000,
+      // Phone wire: one timer; cacheWarnMinutes mirrors it for installed phone builds.
+      cacheExpireMinutes: cacheTimerMinutes(cliEntry),
+      cacheWarnMinutes: cacheTimerMinutes(cliEntry),
+      ...(cacheTimerMinutes(cliEntry) === 0 ? { noPromptCache: true } : {}),
       ...(context.known ? { context: {
         tokens: context.tokens,
         ...(context.window !== undefined ? { window: context.window } : {}),
         ...(context.level ? { level: context.level } : {}),
       } } : {}),
       quotaUsage: summarizeQuotaUsage(session.quotaUsage),
-      ...(cliEntry?.noPromptCache ? { noPromptCache: true } : {}),
       ...(session.mission ? { mission: { ...session.mission } } : {}),
       ...(session.eta ? { eta: { ...session.eta } } : {}),
       ...(session.role ? { role: session.role } : {}),

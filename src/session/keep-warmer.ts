@@ -1,17 +1,17 @@
 import type { SessionManager } from './manager.js';
 import type { SessionInfo } from '../types/session.js';
-import { shortCacheMs, type StalenessThresholds } from './prompt-staleness.js';
+import { expireAfterMs, type StalenessThresholds } from './prompt-staleness.js';
 import { buildKeepWarmPrompt } from './keep-warm-prompt.js';
 import { logger } from '../utils/logger.js';
 
 const TICK_MS = 10_000;
 
-/** Ping this long before the CLI's short prompt cache would lapse (5 min → 4:50). */
+/** Ping this long before the CLI's cache timer lapses (60 min → 59:50). */
 export const KEEP_WARM_MARGIN_MS = 10_000;
 
-/** When to ping: the CLI type's short cache window minus the margin. Never, with no prompt cache. */
+/** When to ping: the CLI type's cache timer minus the margin. Never when the timer is Off. */
 export function keepWarmAfterMs(t: StalenessThresholds | null | undefined): number {
-  return (t?.noPromptCache ? Infinity : shortCacheMs(t)) - KEEP_WARM_MARGIN_MS;
+  return expireAfterMs(t) - KEEP_WARM_MARGIN_MS;
 }
 
 /**
@@ -32,8 +32,8 @@ export const KEEP_WARM_RETRY_MS = 60_000;
 export type KeepWarmConfig = StalenessThresholds & { keepWarmPrompt?: string };
 
 /**
- * Keeps a session's prompt cache warm on request: just before its CLI's short
- * cache lapses (cacheWarnMinutes minus 10 s) it sends one tiny prompt, so the
+ * Keeps a session's prompt cache warm on request: just before its CLI's cache
+ * timer lapses (cacheExpireMinutes minus 10 s) it sends one tiny prompt, so the
  * next real prompt still hits the cheap cache. Each ping costs a short turn,
  * so it is opt-in per session and stays on until switched off.
  *

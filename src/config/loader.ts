@@ -1,6 +1,5 @@
 import { headlessCommandProblem } from '../session/headless-command.js';
 import * as fs from 'fs';
-import { DEFAULT_CACHE_EXPIRE_MINUTES, DEFAULT_CACHE_WARN_MINUTES } from '../session/prompt-staleness.js';
 import * as path from 'path';
 import { isValidContextLimits, type ContextLimits } from '../session/context-limits.js';
 import { randomUUID } from 'crypto';
@@ -250,13 +249,10 @@ export interface CliTypeConfig {
    *  percent, Helm sends the stop action and asks it whether it is stuck.
    *  Absent/0 = off (docs/session-eta.md). */
   overrunStopPercent?: number;
-  /** Minutes after the last prompt before the short prompt cache counts as expired:
-   *  Mess pokes stop, the row has faded, an orange banner shows. Default 5. */
-  cacheWarnMinutes?: number;
-  /** Minutes after the last prompt before the long cache counts as expired (red banner). Default 60. */
+  /** The one prompt-cache timer: minutes after the last prompt at which the cache
+   *  counts as expired (row fade, keep-warm just before, auto-freeze). Absent =
+   *  Default (60), 0 = Off (no cache: never stale). See prompt-staleness.ts. */
   cacheExpireMinutes?: number;
-  /** Local model: no prompt cache, so no staleness banner, row fade or auto-freeze. */
-  noPromptCache?: boolean;
   /** The model's context window in tokens — turns a chat reply's context badge into
    *  "% full". Unset: the badge shows the count alone, unless the CLI logs its own window (Codex). */
   contextWindow?: number;
@@ -1584,12 +1580,11 @@ export class ConfigLoader {
     if (options?.saveMemoriesOnClose === false) tool.saveMemoriesOnClose = false;
     if (options?.disabledHookInjections?.length) tool.disabledHookInjections = [...options.disabledHookInjections];
     if (options?.overrunStopPercent && options.overrunStopPercent > 0) tool.overrunStopPercent = options.overrunStopPercent;
-    if (options?.cacheWarnMinutes && options.cacheWarnMinutes !== DEFAULT_CACHE_WARN_MINUTES) tool.cacheWarnMinutes = options.cacheWarnMinutes;
-    if (options?.cacheExpireMinutes && options.cacheExpireMinutes !== DEFAULT_CACHE_EXPIRE_MINUTES) tool.cacheExpireMinutes = options.cacheExpireMinutes;
+    // Default (absent/null) is omitted; a ComfyUI tool defaults to Off (0).
+    const cacheTimer = options?.cacheExpireMinutes === undefined && options?.comfyUi ? 0 : options?.cacheExpireMinutes;
+    if (typeof cacheTimer === 'number' && cacheTimer >= 0) tool.cacheExpireMinutes = cacheTimer;
     if (options?.contextWindow && options.contextWindow > 0) tool.contextWindow = options.contextWindow;
     if (options?.contextLimits && isValidContextLimits(options.contextLimits)) tool.contextLimits = { ...options.contextLimits };
-    if (options?.noPromptCache === true) tool.noPromptCache = true;
-    else if (options?.comfyUi) tool.noPromptCache = options.noPromptCache ?? true;
     if (options?.keepWarmPrompt) tool.keepWarmPrompt = options.keepWarmPrompt;
     if (options?.mouseTracking === true) tool.mouseTracking = true;
     if (options?.bindingProfileId) tool.bindingProfileId = options.bindingProfileId;
@@ -1687,13 +1682,10 @@ export class ConfigLoader {
         if (options.overrunStopPercent > 0) existing.overrunStopPercent = options.overrunStopPercent;
         else delete existing.overrunStopPercent;
       }
-      // 0 or the default clears the key, so YAML only carries overrides.
-      for (const [field, fallback] of [['cacheWarnMinutes', DEFAULT_CACHE_WARN_MINUTES], ['cacheExpireMinutes', DEFAULT_CACHE_EXPIRE_MINUTES]] as const) {
-        const val = options[field];
-        if (val === undefined) continue;
-        if (!val || val === fallback) delete existing[field];
-        else existing[field] = val;
-      }
+      // Cache timer: null = Default (key removed), N >= 0 stored (0 = Off).
+      if (options.cacheExpireMinutes === null) delete existing.cacheExpireMinutes;
+      else if (options.cacheExpireMinutes !== undefined && options.cacheExpireMinutes >= 0) existing.cacheExpireMinutes = options.cacheExpireMinutes;
+      else if (options.comfyUi && existing.cacheExpireMinutes === undefined) existing.cacheExpireMinutes = 0;
       if (options.contextWindow !== undefined) {
         if (options.contextWindow > 0) existing.contextWindow = options.contextWindow;
         else delete existing.contextWindow;
@@ -1701,13 +1693,6 @@ export class ConfigLoader {
       if (options.contextLimits !== undefined) {
         if (options.contextLimits && isValidContextLimits(options.contextLimits)) existing.contextLimits = { ...options.contextLimits };
         else delete existing.contextLimits; // null or invalid: back to auto
-      }
-      if (options.noPromptCache !== undefined) {
-        const hasComfyUi = options.comfyUi === null ? false : options.comfyUi !== undefined ? Boolean(options.comfyUi) : Boolean(existing.comfyUi);
-        if (options.noPromptCache || hasComfyUi) existing.noPromptCache = options.noPromptCache;
-        else delete existing.noPromptCache; // omit the CLI default from YAML
-      } else if (options.comfyUi && existing.noPromptCache === undefined) {
-        existing.noPromptCache = true;
       }
       if (options.mouseTracking !== undefined) {
         if (options.mouseTracking === false) {

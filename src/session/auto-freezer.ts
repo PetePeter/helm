@@ -5,8 +5,8 @@ import { logger } from '../utils/logger.js';
 const TICK_MS = 30_000;
 
 /**
- * Freezes a session once its last prompt is older than its CLI type's long
- * cache. Past that point the next prompt re-reads the whole context at full
+ * Freezes a session once its last prompt is older than its CLI type's cache
+ * timer (never when the timer is Off). Past that point the next prompt re-reads the whole context at full
  * price, so the session stays shut until the user (or another session, via
  * MCP) deliberately thaws it.
  *
@@ -42,8 +42,8 @@ export class AutoFreezer {
       if (session.keepWarm) continue;
       const thresholds = this.thresholds(session.cliType);
       if (promptStaleness(session.lastPromptAt, now, thresholds) !== 'expired') continue;
-      logger.info(`[AutoFreezer] Freezing ${session.name} (${session.id}) — long prompt cache expired`
-        + ` (age ${Math.round((now - session.lastPromptAt!) / 1000)}s, long ${expireAfterMs(thresholds) / 1000}s,`
+      logger.info(`[AutoFreezer] Freezing ${session.name} (${session.id}) — prompt cache timer expired`
+        + ` (age ${Math.round((now - session.lastPromptAt!) / 1000)}s, timer ${expireAfterMs(thresholds) / 1000}s,`
         + ` activity ${session.activityLevel ?? 'unknown'}, hooked ${session.hooked ? 'yes' : 'no'})`);
       this.sessionManager.setSessionFrozen(session.id, true);
     }

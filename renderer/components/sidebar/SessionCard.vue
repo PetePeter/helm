@@ -12,7 +12,7 @@ import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { formatHelmRef } from '../../lib/helm-ref.js';
 import { getCliDisplayName, resolveCliTypeRecord, showFormModal } from '../../utils.js';
 import { useLlmNotificationsStore } from '../../stores/llmNotifications.js';
-import { shortCacheMs } from '../../../src/session/prompt-staleness.js';
+import { expireAfterMs } from '../../../src/session/prompt-staleness.js';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
 import { contextMenu, showSessionMenu } from '../../stores/modal-bridge.js';
 import ContextRing from './ContextRing.vue';
@@ -198,7 +198,7 @@ const elapsedSince = computed(() => props.hideTimers ? undefined : props.session
 const userPromptSince = computed(() =>
   props.session.lastUserPromptSource ? props.session.lastUserPromptAt : undefined);
 
-// --- Prompt-cache fade: the fill drains over the CLI's short cache window ---
+// --- Prompt-cache fade: the fill drains over the CLI's cache timer ---
 // A CSS animation with a negative delay starts part-way through, so the fill
 // matches the session's age on render; keying the element on lastPromptAt
 // restarts it on every new prompt. No per-second re-render needed.
@@ -206,8 +206,8 @@ const fadeStyle = computed(() => {
   const at = props.session.lastPromptAt;
   if (at === undefined) return null;
   const cli = resolveCliTypeRecord(props.session.cliType) ?? undefined;
-  if (cli?.noPromptCache) return null;
-  const durationMs = shortCacheMs(cli);
+  const durationMs = expireAfterMs(cli);
+  if (durationMs === Infinity) return null;
   return { animationDuration: `${durationMs}ms`, animationDelay: `${-(Date.now() - at)}ms` };
 });
 
@@ -1160,8 +1160,8 @@ function onCardClick(e: MouseEvent): void {
   text-overflow: ellipsis;
 }
 
-/* Prompt-cache fade — a tint that drains to nothing over the CLI's short cache
-   window (cacheWarnMinutes). Behind the content, never catching clicks. */
+/* Prompt-cache fade — a tint that drains to nothing over the CLI's cache
+   timer (cacheExpireMinutes). Behind the content, never catching clicks. */
 .session-card.interaction-disabled { cursor: default; }
 /* A user note holds the row in a solid, steady blue until it is dismissed. */
 .session-card.user-noted .session-card__info {
