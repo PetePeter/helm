@@ -24,6 +24,8 @@ export interface TerminalViewOptions {
   onTitleChange?: (title: string) => void;
   /** Let the CLI capture the mouse. Off by default so plain click-drag selects text. */
   mouseTracking?: boolean;
+  /** Terminal font size in px. Defaults to the main terminal's 14. */
+  fontSize?: number;
 }
 
 /** The one xterm internal reveal() reaches for — see reveal(). */
@@ -48,7 +50,7 @@ export class TerminalView {
     this.terminal = new Terminal({
       scrollback: 10_000,
       cursorBlink: true,
-      fontSize: 14,
+      fontSize: options.fontSize ?? 14,
       fontFamily: "'Cascadia Code', 'Consolas', monospace",
       theme: {
         background: '#0a0a0a',
@@ -166,6 +168,27 @@ export class TerminalView {
     }
   }
 
+  /** Change the font size (grid zoom). Callers re-fit afterwards so the PTY learns the new cols/rows. */
+  setFontSize(px: number): void {
+    if (this.disposed || this.terminal.options.fontSize === px) return;
+    this.terminal.options.fontSize = px;
+  }
+
+  /**
+   * Allow or refuse keyboard focus. A grid tile is read-only until focused: its
+   * hidden textarea is taken out of the tab order and blurred, so no key can
+   * reach the PTY. xterm's own `disableStdin` is NOT used because it also drops
+   * the terminal's replies to the CLI's queries (cursor position, device
+   * attributes), which a CLI in an unfocused tile would then wait on forever.
+   */
+  setInteractive(enabled: boolean): void {
+    if (this.disposed) return;
+    const textarea = this.terminal.textarea;
+    if (!textarea) return;
+    textarea.tabIndex = enabled ? 0 : -1;
+    if (!enabled && document.activeElement === textarea) textarea.blur();
+  }
+
   /** Move the existing xterm DOM into a new host without recreating its buffer. */
   adoptContainer(nextContainer: HTMLElement): boolean {
     if (this.disposed || nextContainer === this.container) return false;
@@ -195,12 +218,12 @@ export class TerminalView {
    * only re-syncs on resize or buffer scroll — so relative scrolls (PageUp)
    * jump or stall until then. Force the sync, redraw, and take focus back.
    */
-  reveal(): void {
+  reveal(options: { focus?: boolean } = {}): void {
     if (this.disposed) return;
     // No public API re-syncs the viewport; queueSync is the internal hook xterm uses itself.
     (this.terminal as unknown as XtermInternals)._core?._viewport?.queueSync?.();
     this.terminal.refresh(0, this.terminal.rows - 1);
-    this.terminal.focus();
+    if (options.focus !== false) this.terminal.focus();
   }
 
   /** Paste text through xterm.js so it flows via terminal input handling to the PTY. */

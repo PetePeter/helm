@@ -2,7 +2,7 @@
  * Window identity — which of the app's windows this renderer instance is.
  *
  * The renderer runs the same bundle in the main window, a planner pop-out and a
- * session snap-out; they are told apart only by the query string the main
+ * multi-session grid; they are told apart only by the query string the main
  * process puts on the URL. Parsing that in more than one place is how a registry
  * ends up keyed differently from the component tree it is supposed to describe,
  * so this module is the single parser and the single key formatter.
@@ -11,7 +11,7 @@
 export type WindowIdentity =
   | { kind: 'main' }
   | { kind: 'planner'; dirPath: string }
-  | { kind: 'session'; sessionId: string };
+  | { kind: 'grid'; gridId: number };
 
 const MAIN: WindowIdentity = { kind: 'main' };
 
@@ -25,15 +25,15 @@ function param(params: URLSearchParams, name: string): string | undefined {
  * Parse a window identity from a query string, with or without the leading `?`.
  *
  * A pop-out flag without its target degrades to `main` rather than producing a
- * half-formed identity: an empty dirPath/sessionId would key every such window
+ * half-formed identity: an empty dirPath/gridId would key every such window
  * onto one shared bucket, which is worse than sharing the main window's.
  */
 export function parseWindowIdentity(search: string): WindowIdentity {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
 
-  if (params.get('snapOut') === '1') {
-    const sessionId = param(params, 'sessionId');
-    return sessionId ? { kind: 'session', sessionId } : MAIN;
+  if (params.get('grid') === '1') {
+    const gridId = Number(param(params, 'gridId'));
+    return Number.isInteger(gridId) && gridId > 0 ? { kind: 'grid', gridId } : MAIN;
   }
   if (params.get('plannerPopOut') === '1') {
     const dirPath = param(params, 'dirPath');
@@ -46,7 +46,7 @@ export function parseWindowIdentity(search: string): WindowIdentity {
 export function windowIdentityKey(identity: WindowIdentity): string {
   switch (identity.kind) {
     case 'planner': return `planner:${identity.dirPath}`;
-    case 'session': return `session:${identity.sessionId}`;
+    case 'grid': return `grid:${identity.gridId}`;
     default: return 'main';
   }
 }

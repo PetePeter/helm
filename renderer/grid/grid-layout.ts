@@ -8,9 +8,9 @@
  * at the default 14px font.
  */
 
-export const DEFAULT_GRID_FONT = 14;
-export const MIN_GRID_FONT = 8;
-export const MAX_GRID_FONT = 24;
+import { clampGridFont, DEFAULT_GRID_FONT, MAX_GRID_FONT, MIN_GRID_FONT } from '../../src/types/grid.js';
+
+export { DEFAULT_GRID_FONT, MAX_GRID_FONT, MIN_GRID_FONT };
 
 /** Gap between tiles and padding around the tile area, css px. */
 export const GRID_GAP = 8;
@@ -32,10 +32,7 @@ export function estimateCell(font: number): CellSize {
   return { width: Math.round(font * 0.586), height: Math.round(font * 1.3) };
 }
 
-export function clampFont(font: number): number {
-  if (!Number.isFinite(font)) return DEFAULT_GRID_FONT;
-  return Math.max(MIN_GRID_FONT, Math.min(MAX_GRID_FONT, Math.round(font)));
-}
+export const clampFont = clampGridFont;
 
 export interface GridLayoutInput {
   /** Size of the tile area's content box (inside its padding), css px. */
