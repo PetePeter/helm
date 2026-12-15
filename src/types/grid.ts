@@ -44,3 +44,13 @@ export interface GridMonitorPrefs {
 }
 
 export const EMPTY_GRID_SNAPSHOT: GridSnapshot = Object.freeze({ grids: [] }) as GridSnapshot;
+
+export const DEFAULT_GRID_FONT = 14;
+export const MIN_GRID_FONT = 8;
+export const MAX_GRID_FONT = 24;
+
+/** One clamp for both ends: the renderer zooms with it, main persists through it. */
+export function clampGridFont(font: unknown): number {
+  const n = typeof font === 'number' && Number.isFinite(font) ? Math.round(font) : DEFAULT_GRID_FONT;
+  return Math.max(MIN_GRID_FONT, Math.min(MAX_GRID_FONT, n));
+}

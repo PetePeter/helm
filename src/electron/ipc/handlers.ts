@@ -45,6 +45,7 @@ const API_TOOL_REQUESTS_SKILL_TYPE = 'api-tool-requests';
 import { MCP_TOOLS } from '../../mcp/tools/definitions.js';
 
 import { setupSessionHandlers } from './session-handlers.js';
+import { setupGridHandlers } from './grid-handlers.js';
 import { setupConfigHandlers } from './config-handlers.js';
 import { setupAutoMemoryHandlers } from './auto-memory-handlers.js';
 import { setupDreamingHandlers } from './dreaming-handlers.js';
@@ -464,6 +465,7 @@ export function registerIPCHandlers(
     switchCli: (sessionId, cliType) => activeHelmControlService.switchSessionCli(sessionId, cliType),
     clone: (sessionId, cliType) => activeHelmControlService.cloneSession(sessionId, cliType === undefined ? {} : { cliType }),
   });
+  const grid = setupGridHandlers(sessionManager, windowManager, configLoader);
   // Forward-declared so config:setFleetConfig can hot-apply the live fleet
   // stack (constructed below, ~line 460). The closure is only invoked at runtime on
   // a user config change, long after the controller exists.
@@ -891,12 +893,10 @@ export function registerIPCHandlers(
       win.webContents.send('session:updated', event);
     }
 
-    const sessionWindowId = windowManager.getWindowIdForSession(event.id);
-    if (sessionWindowId === undefined) return;
-    const sessionWindow = windowManager.getWindow(sessionWindowId);
-    if (sessionWindow && !sessionWindow.isDestroyed()) {
-      sessionWindow.webContents.send('session:updated', event);
-    }
+    // The grid showing this session, whether its tile is live or a placeholder:
+    // names, activity dots and chips there follow the same record.
+    const gridWindow = grid.windowForSession(event.id);
+    if (gridWindow) gridWindow.webContents.send('session:updated', event);
   });
   logger.info('[IPC] All handlers registered');
 
@@ -1357,6 +1357,7 @@ export function registerIPCHandlers(
       try {
         if (mcpStartTimer) clearTimeout(mcpStartTimer);
         cleanupSession();
+        grid.cleanup();
         cleanupProfiles();
         cancelAllPrompts();
         cleanupMess();

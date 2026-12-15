@@ -95,8 +95,6 @@ function createMockWindowManager(): WindowManager {
 
 function createMockConfigLoader(): ConfigLoader {
   return {
-    getSnapOutWindowPrefs: vi.fn(() => null),
-    setSnapOutWindowPrefs: vi.fn(),
   } as unknown as ConfigLoader;
 }
 
@@ -188,7 +186,7 @@ describe('session IPC handlers', () => {
     expect(windowManager.focusWindowForSession).toHaveBeenCalledWith('sess-1');
   });
 
-  it('forwards a popped-out context-menu action to the focused main window', async () => {
+  it('forwards a grid tile context-menu action to the focused main window', async () => {
     setup({
       'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 },
     });
@@ -211,89 +209,5 @@ describe('session IPC handlers', () => {
     expect(handler({}, { id: 'rename-session', targetSessionId: 'missing', selectedText: '' }))
       .toEqual({ success: false, error: 'Session not found' });
     expect(mainWindowSend).not.toHaveBeenCalled();
-  });
-
-  it('creates snap-out windows without parenting them to the main window', async () => {
-    setup({
-      'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999, workingDir: 'C:\\work\\demo-app' },
-    });
-
-    const handler = electronMockState.handlers.get('session:snapOut')!;
-    const result = await handler({}, 'sess-1');
-
-    expect(result).toEqual({ success: true, windowId: 101 });
-    expect(electronMockState.BrowserWindowMock).toHaveBeenCalledTimes(1);
-    expect(electronMockState.browserWindowInstances[0]?.options).not.toHaveProperty('parent');
-    expect(electronMockState.browserWindowInstances[0]?.options?.title).toBe('Test - claude-code - demo-app');
-    expect(windowManager.assignSessionToWindow).toHaveBeenCalledWith('sess-1', 101);
-  });
-
-  it('updates snapped-out window title and notifies its renderer on rename', async () => {
-    setup({
-      'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999, workingDir: 'C:\\work\\demo-app', windowId: 101 },
-    });
-    const updatedSession = { id: 'sess-1', name: 'Renamed', cliType: 'claude-code', processId: 9999, workingDir: 'C:\\work\\demo-app', windowId: 101 };
-    const childWindow = {
-      isDestroyed: vi.fn(() => false),
-      setTitle: vi.fn(),
-      webContents: { send: vi.fn() },
-    };
-    (sessionManager.renameSession as any).mockReturnValue(updatedSession);
-    (windowManager.getWindowIdForSession as any).mockReturnValue(101);
-    (windowManager.getWindow as any).mockReturnValue(childWindow);
-
-    const handler = electronMockState.handlers.get('session:rename')!;
-    const result = await handler({}, 'sess-1', 'Renamed');
-
-    expect(result).toEqual({ success: true, session: updatedSession });
-    expect(childWindow.setTitle).toHaveBeenCalledWith('Renamed - claude-code - demo-app');
-    expect(childWindow.webContents.send).toHaveBeenCalledWith('session:updated', updatedSession);
-  });
-
-  it('notifies the main window when an explicit snap-back closes the child window', async () => {
-    setup({
-      'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999, workingDir: 'C:\\work\\demo-app', windowId: 101 },
-    });
-
-    const snapOutHandler = electronMockState.handlers.get('session:snapOut')!;
-    const snapOutResult = await snapOutHandler({}, 'sess-1');
-    const childWindow = electronMockState.browserWindowInstances[0]!;
-    const closedHandler = childWindow.on.mock.calls.find(([event]: [string]) => event === 'closed')?.[1];
-    childWindow.close.mockImplementation(() => closedHandler?.());
-
-    (windowManager.isSessionSnappedOut as any).mockReturnValue(true);
-    (windowManager.getWindowIdForSession as any).mockReturnValue(snapOutResult.windowId);
-    (windowManager.getWindow as any).mockReturnValue(childWindow);
-    mainWindowSend.mockClear();
-    (sessionManager.updateSession as any).mockClear();
-    (windowManager.unassignSession as any).mockClear();
-    (windowManager.unregisterWindow as any).mockClear();
-
-    const snapBackHandler = electronMockState.handlers.get('session:snapBack')!;
-    const result = await snapBackHandler({}, 'sess-1');
-
-    expect(result).toEqual({ success: true });
-    expect(childWindow.close).toHaveBeenCalled();
-    expect(windowManager.unregisterWindow).toHaveBeenCalledWith(101);
-    expect(windowManager.unassignSession).toHaveBeenCalledWith('sess-1');
-    expect(sessionManager.updateSession).toHaveBeenCalledWith('sess-1', { windowId: undefined });
-    expect(mainWindowSend).toHaveBeenCalledWith('session:snapBack', 'sess-1');
-  });
-
-  it('does not notify the main window when a snapped-out session window closes after the session is gone', async () => {
-    setup({
-      'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999, workingDir: 'C:\\work\\demo-app', windowId: 101 },
-    });
-
-    const snapOutHandler = electronMockState.handlers.get('session:snapOut')!;
-    await snapOutHandler({}, 'sess-1');
-    const childWindow = electronMockState.browserWindowInstances[0]!;
-    const closedHandler = childWindow.on.mock.calls.find(([event]: [string]) => event === 'closed')?.[1];
-    mainWindowSend.mockClear();
-    (sessionManager.hasSession as any).mockReturnValue(false);
-
-    closedHandler?.();
-
-    expect(mainWindowSend).not.toHaveBeenCalledWith('session:snapBack', 'sess-1');
   });
 });

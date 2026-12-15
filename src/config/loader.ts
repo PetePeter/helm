@@ -28,6 +28,7 @@ import { migrateCliTypeIds, defaultCliTypeMigrationFiles } from './cli-type-migr
 import { defaultComfyUiMigrationFiles, migrateComfyUiToolDefaults } from './comfyui-default-migration.js';
 import { normalizeProjectPath, dirDisplayNameFromPath } from '../session/project-identity.js';
 import type { FilterPreferenceState, PlanFilterPreferences } from '../types/filter-preference.js';
+import type { GridMonitorPrefs } from '../types/grid.js';
 import {
   DEFAULT_AUTO_MEMORY_SETTINGS,
   CLI_COST_NOTE,
@@ -347,12 +348,6 @@ export interface SidebarPrefs {
 
 const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { width: 1280 };
 
-export interface SnapOutWindowPrefs {
-  width: number;
-  height: number;
-  x?: number;
-  y?: number;
-}
 
 // ============================================================================
 // Sorting Config Types
@@ -461,7 +456,8 @@ export interface SettingsConfig {
   /** Self-update: 'auto' checks GitHub at launch, 'manual' only on "Check now". */
   updateCheck?: UpdateCheckMode;
   sidebar?: SidebarPrefs;
-  snapOutWindows?: Record<string, SnapOutWindowPrefs>;
+  /** Grid window bounds and terminal font, keyed by monitor (`WxH@scale`). */
+  gridWindows?: Record<string, GridMonitorPrefs>;
   sorting?: SortingConfig;
   planFilters?: PlanFilterConfig;
   filterPreferences?: Record<string, unknown>;
@@ -1116,33 +1112,20 @@ export class ConfigLoader {
     this.saveSettings();
   }
 
-  getSnapOutWindowPrefs(sessionId: string): SnapOutWindowPrefs | null {
+  getGridMonitorPrefs(monitorKey: string): GridMonitorPrefs | null {
     this.ensureLoaded();
-    const prefs = this.settings!.snapOutWindows?.[sessionId];
-    if (!prefs) return null;
-    return {
-      width: prefs.width,
-      height: prefs.height,
-      x: prefs.x,
-      y: prefs.y,
-    };
+    const prefs = this.settings!.gridWindows?.[monitorKey];
+    return prefs ? { ...prefs, bounds: prefs.bounds ? { ...prefs.bounds } : undefined } : null;
   }
 
-  setSnapOutWindowPrefs(sessionId: string, prefs: SnapOutWindowPrefs): void {
+  /** Merge into a monitor's grid prefs: bounds and font are saved independently. */
+  setGridMonitorPrefs(monitorKey: string, patch: GridMonitorPrefs): void {
     this.ensureLoaded();
-    this.settings!.snapOutWindows = {
-      ...(this.settings!.snapOutWindows ?? {}),
-      [sessionId]: prefs,
+    const current = this.settings!.gridWindows?.[monitorKey] ?? {};
+    this.settings!.gridWindows = {
+      ...(this.settings!.gridWindows ?? {}),
+      [monitorKey]: { ...current, ...patch },
     };
-    this.saveSettings();
-  }
-
-  clearSnapOutWindowPrefs(sessionId: string): void {
-    this.ensureLoaded();
-    if (!this.settings!.snapOutWindows?.[sessionId]) return;
-    const next = { ...this.settings!.snapOutWindows };
-    delete next[sessionId];
-    this.settings!.snapOutWindows = next;
     this.saveSettings();
   }
 

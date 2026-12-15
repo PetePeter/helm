@@ -64,7 +64,7 @@ export function setupPtyHandlers(
     return false;
   };
 
-  // terminal:attach is the child-window ownership handshake. The main
+  // terminal:attach is the grid-window ownership handshake. The main
   // process owns the replay buffer, so output produced before the child
   // listener is ready is still available to the new renderer.
   ipcMain.handle('terminal:attach', (event, sessionId: string) => {
@@ -77,7 +77,7 @@ export function setupPtyHandlers(
   });
 
   // terminal:detach is intentionally explicit even though the authoritative
-  // mapping changes in session:snapBack/session window close. It prevents a
+  // mapping changes in grid:pullToMain / grid window close. It prevents a
   // stale renderer from claiming it still owns the PTY during that transition.
   ipcMain.handle('terminal:detach', (event, sessionId: string) => {
     if (!isRendererOwner(event, sessionId)) {
@@ -262,7 +262,6 @@ export function setupPtyHandlers(
   // Forward PTY exit events to renderer
   ptyManager.on('exit', (sessionId: string, exitCode: number) => {
     const ownerManager = managerFor(sessionId);
-    const snappedWindowId = windowManager.getWindowIdForSession(sessionId);
 
     // Cancel any pending initial prompt
     const cancelPrompt = promptCancellers.get(sessionId);
@@ -286,14 +285,9 @@ export function setupPtyHandlers(
       ownerManager.removeSession(sessionId, { force: true });
     }
 
-    if (snappedWindowId !== undefined) {
-      const snappedWin = windowManager.getWindow(snappedWindowId);
-      if (snappedWin && !snappedWin.isDestroyed()) {
-        snappedWin.close();
-      } else {
-        windowManager.unassignSession(sessionId);
-      }
-    }
+    // A grid tile leaves with its session: GridController reacts to the removal
+    // above. This only guarantees no stale ownership survives a missing session.
+    windowManager.unassignSession(sessionId);
   });
 
 

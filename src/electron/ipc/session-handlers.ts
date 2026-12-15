@@ -9,10 +9,7 @@ import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { WindowManager } from '../window-manager.js';
 import type { ConfigLoader } from '../../config/loader.js';
-import type { SessionInfo } from '../../types/session.js';
 import { CONTEXT_MENU_ACTION_IDS, type ContextMenuAction } from '../../types/context-menu.js';
-import { resolveWindowIconPath } from '../window-icon.js';
-import { applyNavigationPolicy } from '../navigation-policy.js';
 import { logger } from '../../utils/logger.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
 
@@ -36,38 +33,6 @@ export function setupSessionHandlers(
   configLoader?: ConfigLoader,
   sessionActions?: SessionActions,
 ): () => void {
-  const getFolderLabel = (workingDir?: string): string => {
-    if (!workingDir) return 'No Folder';
-    const parts = workingDir.split(/[\\/]+/).filter(Boolean);
-    return parts[parts.length - 1] || workingDir;
-  };
-
-  const formatSnapOutWindowTitle = (session: SessionInfo): string => {
-    return `${session.name} - ${session.cliType} - ${getFolderLabel(session.workingDir)}`;
-  };
-
-  const notifyMainWindow = (channel: 'session:snapOut' | 'session:snapBack', sessionId: string): void => {
-    const mainWin = windowManager.getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) {
-      mainWin.webContents.send(channel, sessionId);
-    }
-  };
-
-  const finalizeSnapBack = (sessionId: string, closedWindowId?: number, notifyMain = true): void => {
-    if (closedWindowId !== undefined) {
-      windowManager.unregisterWindow(closedWindowId);
-    }
-    windowManager.unassignSession(sessionId);
-    try {
-      sessionManager.updateSession(sessionId, { windowId: undefined });
-    } catch {
-      // Session may already be removed (for example after PTY exit).
-    }
-    if (notifyMain) {
-      notifyMainWindow('session:snapBack', sessionId);
-    }
-  };
-
   // --- CRUD & navigation ---------------------------------------------------
 
   ipcMain.handle('session:getAll', () => {
@@ -84,9 +49,8 @@ export function setupSessionHandlers(
     return sessionManager.getActiveSession();
   });
 
-  // A snapped-out window pressed Ctrl+<n>: forward the display slot to the
-  // main window, which is the single authority on slot→session ordering. It
-  // resolves the slot and focuses the owning window (main or another popout).
+  // A grid window pressed Ctrl+<n>: forward the display slot to the main
+  // window, which is the single authority on slot→session ordering.
   ipcMain.handle('session:requestFocusSlot', (_event, slot: number) => {
     const mainWin = windowManager.getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
@@ -118,8 +82,8 @@ export function setupSessionHandlers(
     return { success: true };
   });
 
-  // Raise the window that owns a session (main or a child popout) without
-  // changing which terminal tab is locally active.
+  // Raise the window that owns a session (main or a grid) without changing
+  // which terminal tab is locally active.
   ipcMain.handle('session:focusWindow', (_event, sessionId: string) => {
     return windowManager.focusWindowForSession(sessionId);
   });
@@ -136,14 +100,6 @@ export function setupSessionHandlers(
   ipcMain.handle('session:rename', (_event, id: string, newName: string) => {
     try {
       const updatedSession = sessionManager.renameSession(id, newName);
-      const windowId = windowManager.getWindowIdForSession(id);
-      if (windowId !== undefined) {
-        const childWindow = windowManager.getWindow(windowId);
-        if (childWindow && !childWindow.isDestroyed()) {
-          childWindow.setTitle(formatSnapOutWindowTitle(updatedSession));
-          childWindow.webContents.send('session:updated', updatedSession);
-        }
-      }
       return { success: true, session: updatedSession };
     } catch (error) {
       logger.error(`[Session] Rename failed: ${error}`);
@@ -241,155 +197,12 @@ export function setupSessionHandlers(
       const { closing } = await sessionActions.close(id);
       if (closing) return { success: true, closing: true };
 
-      const windowId = windowManager.getWindowIdForSession(id);
-      if (windowId !== undefined) {
-        const win = windowManager.getWindow(windowId);
-        if (win && !win.isDestroyed()) {
-          win.close();
-        } else {
-          finalizeSnapBack(id, windowId, false);
-        }
-      }
-
+      // A grid tile leaves with its session (GridController listens for the removal).
       if (sessionManager.hasSession(id)) sessionManager.removeSession(id);
 
       return { success: true, closing: false };
     } catch (error) {
       logger.error(`[Session] Close failed: ${error}`);
-      return { success: false, error: String(error) };
-    }
-  });
-
-  // --- Snap-out / Snap-back ------------------------------------------------
-
-  ipcMain.handle('session:snapOut', async (_event, sessionId: string) => {
-    try {
-      const session = sessionManager.getSession(sessionId);
-      if (!session) {
-        return { success: false, error: 'Session not found' };
-      }
-
-      if (windowManager.isSessionSnappedOut(sessionId)) {
-        return { success: false, error: 'Session already snapped out' };
-      }
-
-      // Create child window for snapped-out session
-      const { BrowserWindow } = await import('electron');
-      const { join, dirname } = await import('path');
-      const { fileURLToPath } = await import('url');
-      const { getRendererHtmlPath } = await import('../../utils/app-paths.js');
-
-      const __dirname = dirname(fileURLToPath(import.meta.url));
-      const preloadPath = join(__dirname, 'preload.cjs');
-      const rendererPath = getRendererHtmlPath(__dirname);
-      const savedBounds = configLoader?.getSnapOutWindowPrefs(sessionId);
-      const windowIcon = resolveWindowIconPath(__dirname);
-      const childWindow = new BrowserWindow({
-        width: savedBounds?.width ?? 800,
-        height: savedBounds?.height ?? 600,
-        x: savedBounds?.x,
-        y: savedBounds?.y,
-        minWidth: 400,
-        minHeight: 300,
-        title: formatSnapOutWindowTitle(session),
-        icon: windowIcon,
-        webPreferences: {
-          preload: preloadPath,
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: false,
-        },
-      });
-
-      // Confine this privileged snap-out window to its own app content.
-      applyNavigationPolicy(childWindow);
-
-      // Load renderer with snap-out query params
-      void Promise.resolve(childWindow.loadFile(rendererPath, {
-        query: { snapOut: '1', sessionId },
-      })).catch((error) => {
-        logger.error(`[Session] Snap-out renderer failed to load for ${sessionId}: ${error}`);
-        if (!childWindow.isDestroyed()) childWindow.close();
-      });
-
-      windowManager.registerWindow(childWindow.id, childWindow);
-      windowManager.assignSessionToWindow(sessionId, childWindow.id);
-
-      // Update session info
-      sessionManager.updateSession(sessionId, { windowId: childWindow.id });
-
-      // Notify main window
-      notifyMainWindow('session:snapOut', sessionId);
-
-      let boundsTimer: ReturnType<typeof setTimeout> | null = null;
-      const persistBounds = () => {
-        if (childWindow.isDestroyed() || childWindow.isMaximized() || !configLoader) return;
-        if (boundsTimer) clearTimeout(boundsTimer);
-        boundsTimer = setTimeout(() => {
-          if (childWindow.isDestroyed() || childWindow.isMaximized()) return;
-          const bounds = childWindow.getBounds();
-          configLoader.setSnapOutWindowPrefs(sessionId, {
-            width: bounds.width,
-            height: bounds.height,
-            x: bounds.x,
-            y: bounds.y,
-          });
-        }, 250);
-      };
-      childWindow.on('resize', persistBounds);
-      childWindow.on('move', persistBounds);
-
-      // A renderer crash does not necessarily destroy its BrowserWindow. Close
-      // it explicitly so the normal closed handler releases ownership and the
-      // main renderer can rehydrate the session.
-      childWindow.webContents.on('render-process-gone', (_event, details) => {
-        logger.error(`[Session] Snap-out renderer gone for ${sessionId}: reason=${details.reason}, exitCode=${details.exitCode}`);
-        if (!childWindow.isDestroyed()) childWindow.close();
-      });
-
-      // Handle child window close — auto snap-back
-      childWindow.on('closed', () => {
-        if (boundsTimer) {
-          clearTimeout(boundsTimer);
-          boundsTimer = null;
-        }
-        const notifyMain = sessionManager.hasSession(sessionId);
-        finalizeSnapBack(sessionId, childWindow.id, notifyMain);
-      });
-
-      logger.info(`[Session] Snapped out session ${sessionId} to window ${childWindow.id}`);
-      return { success: true, windowId: childWindow.id };
-    } catch (error) {
-      logger.error(`[Session] Snap-out failed: ${error}`);
-      return { success: false, error: String(error) };
-    }
-  });
-
-  ipcMain.handle('session:snapBack', async (_event, sessionId: string) => {
-    try {
-      const session = sessionManager.getSession(sessionId);
-      if (!session) {
-        return { success: false, error: 'Session not found' };
-      }
-
-      if (!windowManager.isSessionSnappedOut(sessionId)) {
-        return { success: false, error: 'Session not snapped out' };
-      }
-
-      const windowId = windowManager.getWindowIdForSession(sessionId);
-      if (windowId !== undefined) {
-        const win = windowManager.getWindow(windowId);
-        if (win && !win.isDestroyed()) {
-          win.close();
-        } else {
-          finalizeSnapBack(sessionId, windowId, true);
-        }
-      }
-
-      logger.info(`[Session] Snapped back session ${sessionId}`);
-      return { success: true };
-    } catch (error) {
-      logger.error(`[Session] Snap-back failed: ${error}`);
       return { success: false, error: String(error) };
     }
   });
