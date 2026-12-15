@@ -1,6 +1,6 @@
 # Software Factory
 
-**Status: backend only, built in slices (roles, factory instances, enforcement, spawning so far). No UI yet.**
+**Status: backend only, built in slices (roles, factory instances, enforcement, spawning, merging so far). No UI yet.**
 
 A Factory lets one session (the *factory manager*) run a small team of other sessions
 (*sequence managers*, *workers*, *reviewers*) on a project without anyone being able to wreck the
@@ -154,6 +154,31 @@ sequenceDiagram
   means no refusal.
 - **Rollback**: if the process cannot start or the plan cannot be claimed, the
   session, worktree, branch and project directory are removed again.
+
+## Merging and the close gate
+
+`factory_merge {sessionId}` is callable only by the session that spawned the target
+(its `createdBySessionId`). It merges the child's branch into the **caller's** branch,
+in the caller's own checkout (the main checkout for the factory manager), then closes
+the child, removes its worktree and branch, and completes a worker's plan. Each step
+is reported. Preconditions fail loudly before anything changes: the child has
+uncommitted changes, the child still has live sessions branched from it, or the
+parent's checkout is on another branch or has tracked changes (Helm never switches the
+user's branch or merges over their work).
+
+- **Conflict**: the merge is aborted, the conflicting files are returned, and the
+  child, its worktree and its branch stay exactly as they were. The parent's checkout
+  is left clean.
+- **Push**: only a merge that lands on the factory's `targetBranch` is ever pushed,
+  and only when the factory has `pushToRemote` on. A push failure is reported and
+  does not undo the merge or the cleanup. Factory roles cannot push themselves; the
+  hook policy denies raw `git push`, so Helm is the only pusher.
+- **Order**: the session is closed before its worktree is removed (a live process
+  holds its working directory on Windows), with retries while the lock clears.
+- **Close gate**: `session_close` refuses a session whose own worktree still exists,
+  clean or dirty, and names `factory_merge`. It is scoped to factory sessions with a
+  branch of their own; adhoc sessions, a factory manager and reviewers close as before.
+  Helm's internal closes (merge, rollback) bypass it.
 
 ## Known limits
 

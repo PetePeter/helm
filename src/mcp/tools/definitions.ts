@@ -1893,6 +1893,17 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_merge',
+    title: 'Merge Factory Member',
+    description: 'Land a session you spawned: merge its branch into YOUR branch (the factory manager\'s branch is the target branch, in the main checkout), then remove its worktree, delete its branch, close it and, for a worker, complete its plan. Only the session that spawned it may call this. Refused when the child has uncommitted changes or live sessions of its own. On a merge conflict nothing is changed: the conflicting files are returned and the child, worktree and branch stay. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'The child session (id or name).' } },
+      required: ['sessionId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'mqtt_rule_create',
     title: 'Create MQTT Trigger Rule',
     description: 'Map an MQTT topic filter (+/# wildcards) to a prompt delivered to a session when a message arrives. Use mqtt_discover first to see available topics and payload paths. Placeholders: {topic}, {payload}, {payload.a.b}; payload values arrive as quoted untrusted data and never as key sequences. Target: an existing session (sessionId, or targetSession:"caller" for yourself) with onClose delete (pinned, dies with the session) or respawn (bound, falls back to a new session of the same CLI type and folder); or spawn a new session of cliType in a configured dirPath (reuse:true keeps sending to the session it spawned while it lives). minIntervalMs (default 5000) drops floods. Requires the MQTT broker to be configured and enabled in Settings.',

@@ -1,0 +1,173 @@
+/** factory_merge and the close gate, against real temp git repositories. */
+import { describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
+import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
+import { branchExists } from '../../src/session/factory-git.js';
+import { makeFactoryHarness, sh } from './factory-harness.js';
+
+vi.mock('../../src/utils/logger.js', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+function commit(dir: string, file: string, content: string) {
+  writeFileSync(join(dir, file), content);
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '-m', `edit ${file}`);
+}
+
+/** FM -> SM -> worker, each on its own branch; the worker has committed a file. */
+async function team(factoryOptions: { pushToRemote?: boolean } = {}) {
+  const h = makeFactoryHarness({ git: true });
+  const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false, ...factoryOptions });
+  const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
+  const plan = h.planManager.create(h.workDir, 'Add cart', 'do it');
+  const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Checkout', cliTypeId: 'claude-code' });
+  const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
+  commit(worker.worktree!.path, 'cart.txt', 'cart\n');
+  const merge = (caller: string, sessionId: string) => h.service.factoryMerge(caller, sessionId);
+  return { h, factory, fm, plan, sm, worker, merge };
+}
+
+describe('factory_merge: a worker into its sequence manager', () => {
+  it('merges into the parent\'s branch, then removes worktree and branch, closes the worker and completes the plan', async () => {
+    const { h, plan, sm, worker, merge } = await team();
+    const result = await merge(sm.sessionId, worker.sessionId);
+
+    expect(result.ok).toBe(true);
+    expect(result.steps.map(s => [s.step, s.ok])).toEqual([
+      ['merge', true], ['push', true], ['close session', true], ['remove worktree', true], ['delete branch', true], ['complete plan', true],
+    ]);
+    expect(existsSync(join(sm.worktree!.path, 'cart.txt'))).toBe(true);
+    expect(existsSync(join(h.workDir, 'cart.txt'))).toBe(false); // main is untouched until the SM is merged
+    expect(existsSync(worker.worktree!.path)).toBe(false);
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(false);
+    expect(h.sessions.has(worker.sessionId)).toBe(false);
+    expect(h.planManager.getItem(plan.id)?.status).toBe('done');
+    expect(h.projectStore.getById(h.project.id)?.alternatePaths?.length).toBe(1); // only the SM's worktree is left
+  });
+
+  it('does not push a merge that does not land on the target branch, even with pushToRemote on', async () => {
+    const { h, sm, worker, merge } = await team({ pushToRemote: true });
+    const result = await merge(sm.sessionId, worker.sessionId);
+    expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('not the target') });
+    expect(sh(h.workDir, 'log', '-1', '--format=%s')).toBe('init');
+  });
+
+  it('is reachable only by the worker\'s parent', async () => {
+    const { h, fm, sm, worker, merge } = await team();
+    await expect(merge(fm.id, worker.sessionId)).rejects.toThrow(/only .* that spawned it/);
+    await expect(merge(worker.sessionId, worker.sessionId)).rejects.toThrow(/only .* that spawned it/);
+    expect(existsSync(worker.worktree!.path)).toBe(true);
+    expect(sm.sessionId).toBeDefined();
+    expect(HARD_DENY_TOOLS.has('factory_merge')).toBe(true);
+    void h;
+  });
+
+  it('refuses a worker with uncommitted changes and touches nothing', async () => {
+    const { h, sm, worker, merge } = await team();
+    writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
+    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/uncommitted/);
+    expect(existsSync(worker.worktree!.path)).toBe(true);
+    expect(h.sessions.has(worker.sessionId)).toBe(true);
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(true);
+  });
+
+  it('stops on a conflict, returns it, and leaves worktree, branch and session in place', async () => {
+    const { h, sm, worker, merge } = await team();
+    commit(sm.worktree!.path, 'cart.txt', 'sequence manager version\n');
+    const result = await merge(sm.sessionId, worker.sessionId);
+    expect(result).toMatchObject({ ok: false, merged: false, conflicts: ['cart.txt'] });
+    expect(result.steps).toHaveLength(1);
+    expect(existsSync(worker.worktree!.path)).toBe(true);
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(true);
+    expect(h.sessions.has(worker.sessionId)).toBe(true);
+    expect(sh(sm.worktree!.path, 'status', '--porcelain')).toBe('');
+  });
+
+  it('refuses a sequence manager that still has live workers', async () => {
+    const { fm, sm, merge } = await team();
+    await expect(merge(fm.id, sm.sessionId)).rejects.toThrow(/live session/);
+  });
+});
+
+describe('factory_merge: a sequence manager into the factory manager', () => {
+  async function landed(pushToRemote: boolean) {
+    const t = await team({ pushToRemote });
+    await t.merge(t.sm.sessionId, t.worker.sessionId);
+    return t;
+  }
+
+  it('lands on the target branch in the main checkout, and pushes it when pushToRemote is on', async () => {
+    const t = await team({ pushToRemote: true });
+    const remote = join(t.h.workDir, '..', 'remote.git');
+    mkdirSync(remote);
+    sh(remote, 'init', '-q', '--bare', '-b', 'main');
+    sh(t.h.workDir, 'remote', 'add', 'origin', remote);
+    sh(t.h.workDir, 'push', '-q', '-u', 'origin', 'main');
+    await t.merge(t.sm.sessionId, t.worker.sessionId);
+
+    const result = await t.merge(t.fm.id, t.sm.sessionId);
+    expect(result.ok).toBe(true);
+    expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('origin') });
+    expect(existsSync(join(t.h.workDir, 'cart.txt'))).toBe(true);
+    expect(sh(remote, 'rev-parse', 'main')).toBe(sh(t.h.workDir, 'rev-parse', 'main'));
+    expect(existsSync(t.sm.worktree!.path)).toBe(false);
+  });
+
+  it('leaves the remote alone when pushToRemote is off', async () => {
+    const t = await landed(false);
+    const result = await t.merge(t.fm.id, t.sm.sessionId);
+    expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('pushToRemote is off') });
+  });
+
+  it('reports a failed push but keeps the merge and finishes the cleanup', async () => {
+    const t = await landed(true);
+    sh(t.h.workDir, 'remote', 'add', 'origin', join(t.h.workDir, '..', 'does-not-exist.git'));
+    sh(t.h.workDir, 'config', 'branch.main.remote', 'origin');
+    sh(t.h.workDir, 'config', 'branch.main.merge', 'refs/heads/main');
+    const result = await t.merge(t.fm.id, t.sm.sessionId);
+    expect(result.ok).toBe(true);
+    expect(result.steps.find(s => s.step === 'push')).toMatchObject({ ok: false });
+    expect(existsSync(join(t.h.workDir, 'cart.txt'))).toBe(true);
+    expect(existsSync(t.sm.worktree!.path)).toBe(false);
+    expect(t.h.sessions.has(t.sm.sessionId)).toBe(false);
+  });
+
+  it('refuses when the main checkout is on another branch, changing nothing', async () => {
+    const t = await landed(false);
+    sh(t.h.workDir, 'checkout', '-q', '-b', 'side');
+    await expect(t.merge(t.fm.id, t.sm.sessionId)).rejects.toThrow(/is on "side"/);
+    expect(existsSync(t.sm.worktree!.path)).toBe(true);
+  });
+});
+
+describe('close gate', () => {
+  it('refuses to close a branch session while its worktree exists, naming factory_merge', async () => {
+    const { h, worker, sm } = await team();
+    await expect(h.service.closeSession(worker.sessionId)).rejects.toThrow(/factory_merge/);
+    await expect(h.service.closeSession(sm.sessionId, { force: true })).rejects.toThrow(/worktree/);
+    expect(h.sessions.has(worker.sessionId)).toBe(true);
+  });
+
+  it('says so when the worktree also has uncommitted changes', async () => {
+    const { h, worker } = await team();
+    writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
+    await expect(h.service.closeSession(worker.sessionId)).rejects.toThrow(/uncommitted changes/);
+  });
+
+  it('leaves adhoc sessions and branchless reviewers closable', async () => {
+    const { h, fm, plan } = await team();
+    const adhoc = h.service.spawnCli('claude-code', h.workDir, 'Plain', {});
+    const reviewer = await h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code' });
+    await expect(h.service.closeSession(adhoc.id, { force: true })).resolves.toMatchObject({ ok: true });
+    await expect(h.service.closeSession(reviewer.sessionId, { force: true })).resolves.toMatchObject({ ok: true });
+  });
+
+  it('reaches the same refusal through the session_close tool', async () => {
+    const { h, worker } = await team();
+    const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
+    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/factory_merge/);
+  });
+});

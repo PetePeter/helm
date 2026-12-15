@@ -1170,6 +1170,8 @@ export async function callMcpTool(
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
         });
+      case 'factory_merge':
+        return service.factoryMerge(requireCallerSession(authContext, 'factory_merge'), asString(args.sessionId ?? args.name, 'sessionId is required'));
       case 'mqtt_rule_create': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
         if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');

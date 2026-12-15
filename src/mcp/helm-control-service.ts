@@ -34,7 +34,7 @@ import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
 import type { Factory, RoleDefinition } from '../types/factory.js';
-import { HelmFactoryService, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
+import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -502,6 +502,7 @@ export class HelmControlService extends EventEmitter {
       resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
     });
+    this.sessionService.setCloseGate(session => this.factoryService.assertClosable(session));
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
@@ -1759,6 +1760,10 @@ export class HelmControlService extends EventEmitter {
 
   factorySpawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
     return this.factoryService.spawn(callerSessionId, params);
+  }
+
+  factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    return this.factoryService.merge(callerSessionId, sessionRef);
   }
 
   private requireFactories(): FactoryManager {

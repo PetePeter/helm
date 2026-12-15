@@ -146,6 +146,12 @@ export class HelmSessionService {
     this.runtimeGroupManager = manager;
   }
 
+  /** Late-bound: may refuse a close (a factory session whose worktree still exists). */
+  setCloseGate(gate: (session: SessionInfo) => Promise<void>): void {
+    this.closeGate = gate;
+  }
+  private closeGate: ((session: SessionInfo) => Promise<void>) | null = null;
+
   /** Late-bound: the profile's roles, resolved when a session is spawned with one. */
   setRoleManager(manager: RoleManager): void {
     this.roleManager = manager;
@@ -477,6 +483,7 @@ export class HelmSessionService {
    */
   async closeSession(sessionRef: string, options: { force?: boolean } = {}): Promise<{ ok: true; closing: boolean }> {
     const session = this.requireClosable(sessionRef);
+    await this.closeGate?.(session);
     const outcome = await this.retirer.close(session, options);
     return { ok: true, closing: outcome === 'retiring' };
   }

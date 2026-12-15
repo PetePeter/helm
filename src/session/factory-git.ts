@@ -95,8 +95,13 @@ export async function removeWorktree(repoDir: string, path: string): Promise<voi
   await git(repoDir, ['worktree', 'remove', path]);
 }
 
+/**
+ * Delete a branch whose work has been merged. `-D`, not `-d`: a worker merged into its
+ * sequence manager's branch is not an ancestor of the main checkout's HEAD, so `-d`
+ * would call it unmerged. The caller has just seen the merge succeed.
+ */
 export async function deleteMergedBranch(repoDir: string, branch: string): Promise<void> {
-  await git(repoDir, ['branch', '-d', branch]);
+  await git(repoDir, ['branch', '-D', branch]);
 }
 
 export type MergeOutcome =

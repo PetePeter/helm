@@ -47,6 +47,21 @@ export interface FactorySpawnResult {
   worktree?: { path: string; branch: string; baseBranch: string };
 }
 
+export interface FactoryMergeStep {
+  step: 'merge' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan';
+  ok: boolean;
+  detail: string;
+}
+
+export interface FactoryMergeResult {
+  /** False only when the merge itself did not land (a conflict); the cleanup steps report separately. */
+  ok: boolean;
+  merged: boolean;
+  /** Conflicting files, when the merge stopped on a conflict. */
+  conflicts?: string[];
+  steps: FactoryMergeStep[];
+}
+
 export interface FactoryServiceDeps {
   sessionManager: SessionManager;
   sessionService: HelmSessionService;
@@ -198,6 +213,106 @@ export class HelmFactoryService {
     return plan;
   }
 
+  /**
+   * Land a child's branch on its parent's branch (only the parent may), then clean up:
+   * the child's session, worktree and branch, and the plan of a worker. A conflict stops
+   * everything and returns the files. NEVER pushes except for a merge that lands on the
+   * factory's target branch with pushToRemote on: a push failure is reported, not undone.
+   */
+  async merge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller) throw new Error('factory_merge must be called from a session: only the parent of the session being merged may call it');
+    const child = this.findSession(sessionRef);
+    if (!child?.factoryId) throw new Error(`Session is not a factory member: ${sessionRef}`);
+    if (child.createdBySessionId !== caller.id) {
+      const parent = child.createdBySessionId ? this.deps.sessionManager.getSession(child.createdBySessionId)?.name : undefined;
+      throw new Error(`Session "${child.name}" can only be merged by the session that spawned it${parent ? ` ("${parent}")` : ''}.`);
+    }
+    const factory = this.factories().mustGet(child.factoryId);
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const projectDir = project.canonicalPath;
+    const childDir = ownWorktree(child, projectDir);
+    if (!childDir) throw new Error(`Session "${child.name}" has no branch of its own to merge (a reviewer reads from the project directory).`);
+    const childBranch = await factoryGit.currentBranch(childDir);
+    if (!childBranch) throw new Error(`The worktree of "${child.name}" is on a detached HEAD: check out its branch and commit first.`);
+    if (await factoryGit.hasUncommittedChanges(childDir)) {
+      throw new Error(`"${child.name}" has uncommitted changes in ${childDir}: it must commit them before its branch can be merged.`);
+    }
+    const live = this.deps.sessionManager.getAllSessions().filter(s => s.createdBySessionId === child.id).length;
+    if (live > 0) throw new Error(`"${child.name}" still has ${live} live session(s) working from its branch: merge or close them first.`);
+
+    const home = await this.branchHome(caller, factory, projectDir);
+    const outcome = await factoryGit.mergeBranch({
+      repoDir: home.dir, targetBranch: home.branch, branch: childBranch, message: `Merge ${childBranch} into ${home.branch} (factory ${factory.name})`,
+    });
+    if (!outcome.merged) {
+      return {
+        ok: false, merged: false, conflicts: outcome.conflicts,
+        steps: [{ step: 'merge', ok: false, detail: `Conflicts in ${outcome.conflicts.join(', ')}. The merge was aborted; the worker, its worktree and its branch are untouched. Resolve it in "${child.name}" (merge ${home.branch} into its branch) and try again.` }],
+      };
+    }
+    const steps: FactoryMergeStep[] = [{ step: 'merge', ok: true, detail: `${childBranch} -> ${home.branch} (${outcome.commit.slice(0, 8)})` }];
+    steps.push(await this.pushStep(factory, home));
+    steps.push(await attempt('close session', async () => {
+      this.deps.sessionService.hardCloseSession(child.id);
+      return `closed "${child.name}"`;
+    }));
+    steps.push(await attempt('remove worktree', async () => {
+      await removeWorktreeWhenFree(projectDir, childDir);
+      this.deps.projectStore?.removeDirectory(project.id, childDir);
+      this.deps.projectStore?.save();
+      return childDir;
+    }));
+    steps.push(await attempt('delete branch', async () => {
+      await factoryGit.deleteMergedBranch(projectDir, childBranch);
+      return childBranch;
+    }));
+    if (child.currentPlanId) {
+      const planId = child.currentPlanId;
+      steps.push(await attempt('complete plan', async () => {
+        const done = this.deps.planManager.completeItem(planId, `Merged ${childBranch} into ${home.branch} by factory_merge (${outcome.commit.slice(0, 8)}).`);
+        if (!done) throw new Error('the plan is not in a state that can be completed');
+        return done.humanId ?? planId;
+      }));
+    }
+    logger.info(`[Factory] ${factory.name}: merged ${childBranch} into ${home.branch}`);
+    return { ok: true, merged: true, steps };
+  }
+
+  private async pushStep(factory: Factory, home: BranchHome): Promise<FactoryMergeStep> {
+    if (!home.isTarget) return { step: 'push', ok: true, detail: `${home.branch} is not the target branch "${factory.targetBranch}": nothing to push` };
+    if (!factory.pushToRemote) return { step: 'push', ok: true, detail: 'pushToRemote is off for this factory' };
+    return attempt('push', async () => {
+      const outcome = await factoryGit.pushTargetBranch(home.dir, factory.targetBranch);
+      return outcome.pushed ? `${factory.targetBranch} -> ${outcome.remote} ${outcome.ref}` : `skipped: ${outcome.reason}`;
+    });
+  }
+
+  /**
+   * The close gate: a session with a branch of its own cannot be closed while its worktree is
+   * there, because closing would strand unmerged work. Its parent lands it with factory_merge.
+   * Adhoc sessions, a factory manager and a branchless reviewer have no such worktree.
+   */
+  async assertClosable(session: SessionInfo): Promise<void> {
+    if (!session.factoryId || !session.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return;
+    const factory = this.factories().get(session.factoryId);
+    const project = factory ? this.deps.projectStore?.getById(factory.projectId) : undefined;
+    const own = project ? ownWorktree(session, project.canonicalPath) : null;
+    if (!own) return;
+    const dirty = await factoryGit.hasUncommittedChanges(own).catch(() => true);
+    const parent = session.createdBySessionId ? this.deps.sessionManager.getSession(session.createdBySessionId)?.name : undefined;
+    throw new Error(
+      `Session "${session.name}" still has its worktree ${own}${dirty ? ' with uncommitted changes' : ''}. ` +
+      `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`,
+    );
+  }
+
+  private findSession(ref: string): SessionInfo | null {
+    const all = this.deps.sessionManager.getAllSessions();
+    return this.deps.sessionManager.getSession(ref) ?? all.find(s => s.name === ref) ?? null;
+  }
+
   /** Workers running in this factory: live sessions whose role writes in a worktree. */
   private checkWorkerCap(factory: Factory, role: RoleDefinition): void {
     if (role.write !== 'worktree') return;
@@ -232,6 +347,28 @@ export class HelmFactoryService {
     const factories = this.deps.factories();
     if (!factories) throw new Error('Factories are not available');
     return factories;
+  }
+}
+
+/** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */
+async function attempt(step: FactoryMergeStep['step'], run: () => Promise<string>): Promise<FactoryMergeStep> {
+  try {
+    return { step, ok: true, detail: await run() };
+  } catch (error) {
+    return { step, ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Windows keeps a directory locked for a moment after its process dies; retry before giving up. */
+async function removeWorktreeWhenFree(projectDir: string, path: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      await factoryGit.removeWorktree(projectDir, path);
+      return;
+    } catch (error) {
+      if (tries >= 8) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
   }
 }
 

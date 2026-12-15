@@ -67,6 +67,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   // merge pushes: both act with a local session as the superior, which a peer
   // or phone does not have.
   'factory_spawn',
+  'factory_merge',
   // Mobile pairing + grant administration: LOCAL AI ONLY. A phone that could
   // reach these would pair further devices or widen its own allow-list — the
   // gate would be handing out the keys to itself. A peer has no business

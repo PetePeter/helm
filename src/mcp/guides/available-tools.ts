@@ -138,6 +138,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'factory_update', title: 'Update Factory', description: 'Patch a factory\'s name, targetBranch, maxWorkers or pushToRemote.' },
     { name: 'factory_delete', title: 'Delete Factory', description: 'Delete a factory; refused while it has live sessions.' },
     { name: 'factory_spawn', title: 'Spawn Factory Member', description: 'Spawn a sequence-manager/worker/reviewer in a factory; each but a reviewer gets its own branch and worktree cut from the caller\'s branch (S-slug for a sequence, P-xxxx-slug for a plan).' },
+    { name: 'factory_merge', title: 'Merge Factory Member', description: 'As the parent: merge a child\'s branch into yours, then remove its worktree and branch, close it and complete its plan. Pushes only a merge onto the target branch.' },
     { name: 'mqtt_rule_create', title: 'Create MQTT Trigger Rule', description: 'Map an MQTT topic filter to a prompt delivered to a session (existing, caller, or spawned) when a message arrives.' },
     { name: 'mqtt_rule_update', title: 'Update MQTT Trigger Rule', description: 'Change an MQTT trigger rule; only the given fields change.' },
     { name: 'mqtt_rule_get', title: 'Get MQTT Trigger Rule', description: 'Get one MQTT trigger rule by id.' },
