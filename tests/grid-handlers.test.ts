@@ -210,6 +210,58 @@ describe('grid IPC handlers', () => {
     expect(electron.windows[0].webContents.send).toHaveBeenCalledWith('grid:focus-tile', 'a');
   });
 
+  describe('gamepad routing: which window has focus', () => {
+    it('tells every window which grid has focus, and that none has it once it blurs', () => {
+      const t = setup();
+      t.call('grid:open', t.asMain, ['a']);
+      t.call('grid:open', t.asMain, ['b']);
+      expect(t.call('grid:getPadOwner')).toBeNull();
+
+      electron.windows[0].emit('focus');
+      expect(t.call('grid:getPadOwner')).toBe(1);
+      expect(t.main.webContents.send).toHaveBeenCalledWith('grid:pad-owner', 1);
+      expect(electron.windows[1].webContents.send).toHaveBeenCalledWith('grid:pad-owner', 1);
+
+      electron.windows[0].emit('blur');
+      expect(t.call('grid:getPadOwner')).toBeNull();
+      expect(t.main.webContents.send).toHaveBeenLastCalledWith('grid:pad-owner', null);
+    });
+
+    it('moving from one grid to the next ends on the second, however the events interleave', () => {
+      const t = setup();
+      t.call('grid:open', t.asMain, ['a']);
+      t.call('grid:open', t.asMain, ['b']);
+
+      electron.windows[0].emit('focus');
+      electron.windows[1].emit('focus');
+      electron.windows[0].emit('blur');
+
+      expect(t.call('grid:getPadOwner')).toBe(2);
+    });
+
+    it('does not repeat itself when a focus event adds nothing', () => {
+      const t = setup();
+      t.call('grid:open', t.asMain, ['a']);
+      electron.windows[0].emit('focus');
+      const sends = () => t.main.webContents.send.mock.calls.filter((c: any[]) => c[0] === 'grid:pad-owner').length;
+      const before = sends();
+      electron.windows[0].emit('focus');
+      expect(sends()).toBe(before);
+    });
+
+    it('closing the focused grid hands the pad back to the main window', () => {
+      const t = setup();
+      t.call('grid:open', t.asMain, ['a']);
+      electron.windows[0].emit('focus');
+
+      electron.windows[0].close();
+
+      expect(t.call('grid:getPadOwner')).toBeNull();
+      const padOwnerSends = t.main.webContents.send.mock.calls.filter((c: any[]) => c[0] === 'grid:pad-owner');
+      expect(padOwnerSends.at(-1)).toEqual(['grid:pad-owner', null]);
+    });
+  });
+
   describe('profile gate', () => {
     it('refuses to open a session that is not in the active profile, and opens nothing', () => {
       const t = setup({}, { active: ['a'] });

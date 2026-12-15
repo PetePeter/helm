@@ -66,6 +66,9 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Where every grid session lives right now. */
   gridGetSnapshot: (): Promise<GridSnapshot> => ipcRenderer.invoke('grid:getSnapshot'),
 
+  /** Which grid window has OS focus (null when none does): the one window the gamepad drives. */
+  gridGetPadOwner: (): Promise<number | null> => ipcRenderer.invoke('grid:getPadOwner'),
+
   /** From a grid window: its own id, name and remembered font for this monitor. */
   gridGetWindowInfo: (): Promise<GridWindowInfo | null> => ipcRenderer.invoke('grid:getWindowInfo'),
 
@@ -93,6 +96,13 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: GridSnapshot) => { callback(snapshot); };
     ipcRenderer.on('grid:changed', listener);
     return () => ipcRenderer.removeListener('grid:changed', listener);
+  },
+
+  /** Subscribe to the focused grid window changing (every window gets it). */
+  onGridPadOwner: (callback: (gridId: number | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, gridId: number | null) => { callback(gridId); };
+    ipcRenderer.on('grid:pad-owner', listener);
+    return () => ipcRenderer.removeListener('grid:pad-owner', listener);
   },
 
   /** In a grid window: the main window asked to focus this session's tile. */

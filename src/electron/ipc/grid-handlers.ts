@@ -14,6 +14,7 @@ import type { ConfigLoader } from '../../config/loader.js';
 import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 import { GridRegistry } from '../../session/grid-registry.js';
 import { GridController, type GridWindowPort } from '../grid-controller.js';
+import { GridPadFocusTracker } from '../grid-pad-focus.js';
 import { monitorKey, pickGridDisplay, resolveGridBounds } from '../grid-bounds.js';
 import { resolveWindowIconPath } from '../window-icon.js';
 import { applyNavigationPolicy } from '../navigation-policy.js';
@@ -42,10 +43,18 @@ export function setupGridHandlers(
 ): GridHandlers {
   const registry = new GridRegistry();
   const browserWindows = new Map<number, BrowserWindow>();
+  const padFocus = new GridPadFocusTracker();
 
   const broadcast = (snapshot: unknown): void => {
     for (const win of windowManager.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('grid:changed', snapshot);
+    }
+  };
+
+  // The pad reaches every visible window; this is how exactly one of them acts.
+  const broadcastPadOwner = (): void => {
+    for (const win of windowManager.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('grid:pad-owner', padFocus.focusedGridId);
     }
   };
 
@@ -111,9 +120,13 @@ export function setupGridHandlers(
       if (!win.isDestroyed()) win.close();
     });
 
+    win.on('focus', () => { if (padFocus.onFocus(gridId)) broadcastPadOwner(); });
+    win.on('blur', () => { if (padFocus.onBlur(gridId)) broadcastPadOwner(); });
+
     win.on('closed', () => {
       if (boundsTimer) clearTimeout(boundsTimer);
       browserWindows.delete(gridId);
+      if (padFocus.onClosed(gridId)) broadcastPadOwner();
       controller.onWindowClosed(gridId);
     });
 
@@ -176,6 +189,9 @@ export function setupGridHandlers(
   });
 
   ipcMain.handle('grid:getSnapshot', () => controller.getSnapshot());
+
+  /** The grid window with OS focus, for a window that (re)loads after the last focus change. */
+  ipcMain.handle('grid:getPadOwner', () => padFocus.focusedGridId);
 
   ipcMain.handle('grid:getWindowInfo', (event): GridWindowInfo | null => {
     const gridId = gridIdForSender(event);

@@ -42,6 +42,7 @@ export const PRELOAD_API_DOMAINS = {
   grid: [
     'gridOpen',
     'gridGetSnapshot',
+    'gridGetPadOwner',
     'gridGetWindowInfo',
     'gridPullToMain',
     'gridTakeBack',
@@ -50,6 +51,7 @@ export const PRELOAD_API_DOMAINS = {
     'gridSetFont',
     'onGridChanged',
     'onGridFocusTile',
+    'onGridPadOwner',
   ],
   terminal: [
     'terminalAttach',
