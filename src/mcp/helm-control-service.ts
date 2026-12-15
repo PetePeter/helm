@@ -624,7 +624,7 @@ export class HelmControlService extends EventEmitter {
    * For session_create with a factory role: how much of the role this CLI type can enforce, as the
    * level to record on the session (undefined = fully enforced). Never refuses: the UI warns instead.
    */
-  async roleEnforcementFor(cliType: string, roleId: string | undefined): Promise<'partial' | 'none' | undefined> {
+  async roleEnforcementFor(cliType: string, roleId: string | undefined): Promise<{ level: 'partial' | 'none'; warning: string } | undefined> {
     if (!roleId || roleId === ADHOC_ROLE_ID) return undefined;
     const cliTypeId = this.configLoader.resolveCliType(cliType)?.id;
     if (!cliTypeId) return undefined; // the spawn reports the unknown CLI type itself
@@ -675,7 +675,7 @@ export class HelmControlService extends EventEmitter {
     const cliTypeId = this.configLoader.resolveCliType(session.cliType)?.id;
     if (!role || !cliTypeId) return;
     const recorded = await this.factoryService.enforcementToRecord(cliTypeId, role, `session ${session.name}`);
-    this.sessionManager.updateSession(sessionId, { roleEnforcement: recorded });
+    this.sessionManager.updateSession(sessionId, { roleEnforcement: recorded?.level });
   }
 
   /** Wire the FactoryManager behind the factory_* MCP tools. */

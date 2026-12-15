@@ -76,7 +76,7 @@ describe('the level per CLI type, from the real service', () => {
     expect(table['claude-code'].roles.worker.level).toBe('full');
     expect(table.codex.roles.worker.level).toBe('partial');
     expect(table.copilot.roles.reviewer.level).toBe('none');
-    expect(table.plain.name).toBe('plain');
+    expect(table.plain.name).toBe('Plain tool');
     expect(table.codex.roles.worker.reason.length).toBeGreaterThan(10);
   });
 });

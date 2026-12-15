@@ -51,6 +51,8 @@ export interface FactorySpawnResult {
   roleId: string;
   planId?: string;
   worktree?: { path: string; branch: string; baseBranch: string };
+  /** Present when the tool enforces the role only partly or not at all; also posted to the caller's chat. */
+  roleWarning?: string;
 }
 
 export interface FactoryMergeStep {
@@ -143,10 +145,13 @@ export class HelmFactoryService {
     const factory = this.factoryFor(caller, params.factoryId);
     // One spawn per factory at a time: the worker cap is read, then a worktree is made (async), then the
     // session exists. Two callers racing through that gap would both see room for the last worker.
-    return this.mutex.run(`factory:${factory.id}`, async () => {
+    const result = await this.mutex.run(`factory:${factory.id}`, async () => {
       await this.recordPushUrl(factory);
       return this.spawnLocked(caller, factory, params);
     });
+    // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
+    if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
+    return result;
   }
 
   /** Before any member can touch the repository: remember the URL the target branch pushes to. Best effort; push time compares. */
@@ -169,7 +174,8 @@ export class HelmFactoryService {
     this.requireChainOfCommand(caller, role);
     const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
     if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
-    const roleEnforcement = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
+    const weak = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
+    const roleEnforcement = weak?.level;
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
 
@@ -188,10 +194,11 @@ export class HelmFactoryService {
       // Nothing to merge, so no branch: it reads from the project directory.
       const created = this.deps.sessionService.spawnCli(cliTypeId, project.canonicalPath, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
-      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}) };
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
     const home = this.branchHome(caller, factory, project.canonicalPath);
-    return this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+    return weak ? { ...spawned, roleWarning: weak.warning } : spawned;
   }
 
   /** The org is FM -> SM -> worker/reviewer: the factory manager starts only sequence managers, and only a sequence manager starts the rest. */
@@ -220,13 +227,27 @@ export class HelmFactoryService {
     });
   }
 
-  /** What a session of `role` on `cliTypeId` should record (undefined = fully enforced), logging when it is not. */
-  async enforcementToRecord(cliTypeId: string, role: RoleDefinition, who: string): Promise<'partial' | 'none' | undefined> {
+  /**
+   * What a session of `role` on `cliTypeId` should record and the warning to show (undefined = fully
+   * enforced), logging when it is not. The session starts either way: a report, never a gate.
+   */
+  async enforcementToRecord(cliTypeId: string, role: RoleDefinition, who: string): Promise<{ level: 'partial' | 'none'; warning: string } | undefined> {
     if (role.id === ADHOC_ROLE_ID) return undefined;
     const enforcement = await this.enforcementFor(cliTypeId, role);
     const recorded = recordedEnforcement(enforcement);
-    if (recorded) logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
-    return recorded;
+    if (!recorded) return undefined;
+    logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
+    const tool = this.deps.listCliTypes().find(cli => cli.id === cliTypeId)?.name ?? cliTypeId;
+    return { level: recorded, warning: roleEnforcementWarning(tool, role.name, { level: recorded, reason: enforcement.reason }) };
+  }
+
+  /** Post a role warning into a session's Helm chat. Best effort: the warning is in the tool result regardless. */
+  async postWarning(sessionId: string, warning: string): Promise<void> {
+    try {
+      await this.deps.sendChat(sessionId, warning);
+    } catch (error) {
+      logger.warn(`[Factory] Could not post the role warning to ${sessionId}: ${error}`);
+    }
   }
 
   /** Every CLI type x every restricted role: the table the UI reads (factory:enforcement). */
@@ -672,6 +693,14 @@ export class HelmFactoryService {
     if (!factories) throw new Error('Factories are not available');
     return factories;
   }
+}
+
+/** The warning a restricted role on a weaker tool earns (docs/software-factory.md, "Enforcement levels"). */
+export function roleEnforcementWarning(toolName: string, roleName: string, enforcement: { level: 'partial' | 'none'; reason: string }): string {
+  const reason = enforcement.reason.trim().replace(/\.?$/, '.');
+  return enforcement.level === 'partial'
+    ? `${toolName} enforces the ${roleName} role only partly: ${reason} The session starts; only the lever in force stops writes outside the role's limit.`
+    : `${toolName} cannot enforce the ${roleName} role at all: ${reason} The session starts with the role's brief only; nothing stops it from writing.`;
 }
 
 /** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */
