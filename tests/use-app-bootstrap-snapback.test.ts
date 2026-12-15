@@ -275,4 +275,28 @@ describe('useAppBootstrap applyGridSnapshot', () => {
     expect(mockAdoptTerminal).toHaveBeenCalled();
     expect(mockSwitchTo).not.toHaveBeenCalled();
   });
+
+  // Main writes a session's windowId BEFORE it announces the placement, and the
+  // session:updated listener mirrors windowId into gridSessions. The snapshot must
+  // still see the move, so it diffs against its own last placement.
+  it('still detaches a session whose windowId already put it in gridSessions', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    state.gridSessions.add('a');
+
+    mod.applyGridSnapshot(snap(['a']));
+
+    expect(mockDetachTerminal).toHaveBeenCalledWith('a', true);
+  });
+
+  it('still adopts a returning session whose windowId was already cleared from gridSessions', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    mod.applyGridSnapshot(snap(['a']));
+    state.gridSessions.delete('a');
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockAdoptTerminal).toHaveBeenCalled();
+  });
 });

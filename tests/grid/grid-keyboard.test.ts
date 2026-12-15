@@ -28,8 +28,8 @@ function press(init: KeyboardEventInit & { key: string }): KeyboardEvent {
   window.dispatchEvent(down);
   return down;
 }
-function release(key: string): void {
-  window.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key }));
+function release(key: string, code = ''): void {
+  window.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key, code }));
 }
 const tapCtrl = () => { press({ key: 'Control', ctrlKey: true }); release('Control'); };
 
@@ -100,6 +100,34 @@ describe('grid keyboard', () => {
     tapCtrl();
     press({ key: 'Escape', code: 'Escape' });
     expect(t.log.actions).toEqual([{ type: 'close' }]);
+  });
+
+  it('inside the HUD a Ctrl chord is eaten too, so Ctrl+C / Ctrl+V cannot reach the owner\'s PTY', () => {
+    tapCtrl();
+    const copy = press({ key: 'c', code: 'KeyC', ctrlKey: true });
+    const paste = press({ key: 'v', code: 'KeyV', ctrlKey: true });
+    const close = press({ key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true });
+    expect([copy.defaultPrevented, paste.defaultPrevented, close.defaultPrevented]).toEqual([true, true, true]);
+    expect(t.log.actions).toEqual([]);
+  });
+
+  it('the Ctrl key itself stays free inside the HUD so a tap can close it', () => {
+    tapCtrl();
+    const ctrl = press({ key: 'Control', code: 'ControlLeft', ctrlKey: true });
+    expect(ctrl.defaultPrevented).toBe(false);
+    release('Control');
+    expect(t.log.hud).toBe(false);
+  });
+
+  it('a held HUD key does not type into the terminal that just took the keyboard', () => {
+    tapCtrl();
+    press({ key: 'a', code: 'KeyA' });
+    t.log.hud = false;
+    const repeat = press({ key: 'a', code: 'KeyA', repeat: true });
+    expect(repeat.defaultPrevented).toBe(true);
+
+    release('a', 'KeyA');
+    expect(press({ key: 'a', code: 'KeyA' }).defaultPrevented).toBe(false);
   });
 
   it('inside the HUD the terminal-ish keys do nothing and are eaten', () => {

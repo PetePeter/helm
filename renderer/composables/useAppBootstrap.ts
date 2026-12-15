@@ -537,7 +537,10 @@ export function applyGridSnapshot(snapshot: GridSnapshot): void {
     for (const id of grid.sessionIds) if (!away.has(id)) placed.set(id, grid.id);
   }
 
-  const previous = new Set(state.gridSessions);
+  // Diff against what the last snapshot said, never against `gridSessions`: main updates a
+  // session's windowId (which the session:updated listener mirrors into that set) BEFORE it
+  // announces the placement, so by now the set already shows the new placement.
+  const previous = new Set(state.gridNumbers.keys());
   state.gridNumbers = placed;
   state.gridSessions.clear();
   for (const id of placed.keys()) state.gridSessions.add(id);

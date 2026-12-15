@@ -65,8 +65,6 @@ function setup(onPtyInput = vi.fn(), isHandoverPending = (_id: string) => false)
     getWindowForSession: vi.fn(() => childWindow),
     getWindowIdForSession: vi.fn(() => undefined),
     isSessionOwnedByWebContents: vi.fn(() => true),
-    markSessionRendererAttached: vi.fn(),
-    markSessionRendererDetached: vi.fn(() => true),
   };
   let activeProfileId = 'admin';
   const runtimeRegistry = new ProfileRuntimeRegistry([{ userProfileId: 'admin', sessionManager: { ...sessionManager, hasSession: (id: string) => id === 's1' }, patternMatcher: Object.assign(new EventEmitter(), { processOutput: vi.fn() }), startupPromptWatcher: { processOutput: vi.fn(), removeSession: vi.fn() }, timeTracker: { noteAiActivity: vi.fn() } } as any], () => activeProfileId);

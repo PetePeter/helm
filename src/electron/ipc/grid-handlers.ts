@@ -128,10 +128,16 @@ export function setupGridHandlers(
     };
   };
 
+  // A grid can hold sessions of any profile runtime; find the manager that has the session.
+  const managers = [...new Set([sessionManager, ...otherSessionManagers])];
+  const managerOf = (id: string): SessionManager | undefined => managers.find(manager => manager.getSession(id));
   const controller = new GridController({
     registry,
     windowManager,
-    sessions: sessionManager,
+    sessions: {
+      getSession: (id) => managerOf(id)?.getSession(id),
+      updateSession: (id, patch) => { (managerOf(id) ?? sessionManager).updateSession(id, patch); },
+    },
     openWindow,
     broadcast,
   });
@@ -175,7 +181,7 @@ export function setupGridHandlers(
 
   // A session leaving (closed, or its process exited) takes its tile with it.
   const onSessionRemoved = ({ session }: { session: { id: string } }): void => controller.sessionGone(session.id);
-  const removalSources = [...new Set([sessionManager, ...otherSessionManagers])];
+  const removalSources = managers;
   for (const source of removalSources) source.on('session:removed', onSessionRemoved);
 
   return {

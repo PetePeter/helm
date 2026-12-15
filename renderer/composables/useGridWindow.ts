@@ -97,8 +97,11 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
     for (const id of placed) {
       if (host.has(id)) continue;
       void host.adopt(id).then((ok) => {
-        const body = ok ? bodies.get(id) : undefined;
-        if (body && grid.placedIds.includes(id)) host.mount(id, body);
+        if (!ok) return;
+        // The session may have left (or been taken away) while the attach was in flight.
+        if (!grid.placedIds.includes(id)) { host.release(id); return; }
+        const body = bodies.get(id);
+        if (body) host.mount(id, body);
       });
     }
     for (const id of host.ids()) {

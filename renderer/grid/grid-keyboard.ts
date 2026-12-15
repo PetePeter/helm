@@ -36,8 +36,17 @@ export function zoomDeltaForKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | '
   }
 }
 
+function isModifierKey(key: string): boolean {
+  return key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta' || key === 'AltGraph';
+}
+
 export function installGridKeyboard(deps: GridKeyboardDeps, target: Window = window): () => void {
   const tap = new CtrlTapTracker();
+  /**
+   * Keys the HUD acted on that are still held. Their auto-repeat must not reach
+   * the terminal that just took the keyboard as typed characters.
+   */
+  const heldHudKeys = new Set<string>();
 
   const swallow = (event: Event): void => {
     event.preventDefault();
@@ -55,6 +64,7 @@ export function installGridKeyboard(deps: GridKeyboardDeps, target: Window = win
     }
 
     if (!deps.isHudOpen()) {
+      if (heldHudKeys.has(event.code)) { swallow(event); return; }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
         swallow(event);
         deps.toggleChip(Number(event.key) - 1);
@@ -62,15 +72,22 @@ export function installGridKeyboard(deps: GridKeyboardDeps, target: Window = win
       return;
     }
 
+    // Every key is eaten while the HUD is up, chords included: the HUD owns the keyboard
+    // and a Ctrl+C or Ctrl+V must not slip through to the owner's PTY. The zoom chords
+    // were handled above. The modifier keys themselves stay free so a Ctrl tap can close it.
     const action = resolveHudKey(event, deps.hudContext());
-    // A chord is not the HUD's; the terminal is blurred while the HUD is up, so it reaches nothing.
-    if (action.type === 'pass') return;
+    if (action.type === 'pass') {
+      if (!isModifierKey(event.key)) swallow(event);
+      return;
+    }
     swallow(event);
+    heldHudKeys.add(event.code);
     if (action.type === 'swallow') return;
     deps.onHudAction(action);
   };
 
   const onKeyUp = (event: KeyboardEvent): void => {
+    heldHudKeys.delete(event.code);
     if (tap.keyUp(event.key)) deps.toggleHud();
   };
 
@@ -86,6 +103,7 @@ export function installGridKeyboard(deps: GridKeyboardDeps, target: Window = win
 
   const onBlur = (): void => {
     tap.reset();
+    heldHudKeys.clear();
     if (deps.isHudOpen()) deps.closeHud();
   };
 

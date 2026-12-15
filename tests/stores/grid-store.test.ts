@@ -67,6 +67,18 @@ describe('grid store', () => {
     expect(grid.view.tileIds).toEqual(['a', 'd', 'e', 'f']);
   });
 
+  it('a tile sent back to main can no longer hold the keyboard or stay maximised', () => {
+    const grid = openGrid();
+    grid.toggleMaximise('b');
+    expect(grid.ownerId).toBe('b');
+
+    grid.setSnapshot(snapshot(ids, ['b']));
+
+    expect(grid.ownerId).toBeNull();
+    expect(grid.maximisedId).toBeNull();
+    expect(grid.view.tileIds).toEqual(['a', 'b', 'c', 'd']);
+  });
+
   it('clamps the page when the grid shrinks to one page', () => {
     const grid = openGrid();
     grid.setPageBy(1);

@@ -75,8 +75,13 @@ export const useGridStore = defineStore('grid', () => {
     snapshot.value = next;
     const members = new Set(grid.value?.sessionIds ?? []);
     if (hidden.value.size > 0) hidden.value = new Set([...hidden.value].filter(id => members.has(id)));
-    if (ownerId.value !== null && !members.has(ownerId.value)) ownerId.value = null;
-    if (maximisedId.value !== null && !members.has(maximisedId.value)) maximisedId.value = null;
+    // A tile whose session went back to main has no terminal here, so it can neither
+    // hold the keyboard nor stay maximised (its xterm is gone and would never be
+    // re-focused when it returns).
+    const away = new Set(grid.value?.inMain ?? []);
+    const gone = (id: string | null): boolean => id !== null && (!members.has(id) || away.has(id));
+    if (gone(ownerId.value)) ownerId.value = null;
+    if (gone(maximisedId.value)) maximisedId.value = null;
     clampPage();
   }
 

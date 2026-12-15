@@ -71,23 +71,8 @@ export function setupPtyHandlers(
     if (!isRendererOwner(event, sessionId)) {
       return { success: false, error: 'Renderer does not own session' };
     }
-    if (typeof event?.sender?.id === 'number') windowManager.markSessionRendererAttached(sessionId);
     const tail = ptyManager.getTerminalTail(sessionId, 500, 'raw');
     return { success: true, replay: tail.raw?.join('\r\n') ?? '' };
-  });
-
-  // terminal:detach is intentionally explicit even though the authoritative
-  // mapping changes in grid:pullToMain / grid window close. It prevents a
-  // stale renderer from claiming it still owns the PTY during that transition.
-  ipcMain.handle('terminal:detach', (event, sessionId: string) => {
-    if (!isRendererOwner(event, sessionId)) {
-      return { success: false, error: 'Renderer does not own session' };
-    }
-    const senderId = event?.sender?.id;
-    if (typeof senderId === 'number' && !windowManager.markSessionRendererDetached(sessionId, senderId)) {
-      return { success: false, error: 'Renderer does not own session' };
-    }
-    return { success: true };
   });
 
   // pty:spawn - Spawn a new PTY process and register as session
