@@ -29,6 +29,14 @@ export const installStatus = ref('');
 /** Whether the offer is on a toast (launch check) — progress then mirrors to it. */
 let offeredByToast = false;
 
+/** Test seam: a successful install deliberately leaves `installing` set (the app is quitting). */
+export function resetUpdateStateForTesting(): void {
+  installing = false;
+  offeredByToast = false;
+  updateOffer.value = null;
+  installStatus.value = '';
+}
+
 export function checkForAppUpdate(): void {
   setTimeout(() => void runLaunchCheck(), CHECK_DELAY_MS);
 }
@@ -67,6 +75,16 @@ export async function checkForAppUpdateNow(): Promise<string> {
 /** Accept the current offer. Repeated calls while installing are no-ops. */
 export function installUpdate(): void {
   if (updateOffer.value) void runInstall(updateOffer.value.installerUrl);
+}
+
+/**
+ * Install a release the user picked from the version list (Settings → Updates).
+ * Same download → silent install → restart path as the update offer, just fed
+ * that release's own installer asset — which may be older than the running
+ * version (the caller owns the downgrade confirm). No-op without an installer.
+ */
+export async function installRelease(release: { installerUrl: string | null }): Promise<void> {
+  if (release.installerUrl) await runInstall(release.installerUrl);
 }
 
 function offerByToast(version: string, installerUrl: string): void {
