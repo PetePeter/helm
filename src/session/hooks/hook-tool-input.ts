@@ -54,7 +54,7 @@ export function isInsideReal(base: string, candidate: string): boolean {
   return isInside(realPathOf(base), realPathOf(candidate));
 }
 
-function realPathOf(target: string): string {
+export function realPathOf(target: string): string {
   const resolved = path.resolve(target);
   const missing: string[] = [];
   let probe = resolved;

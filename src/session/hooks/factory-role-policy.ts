@@ -18,7 +18,7 @@ import type { RoleDefinition } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { HookEvent } from './hook-normaliser.js';
 import type { HookPolicyDecision } from './hook-policy.js';
-import { COMMAND_KEYS, collectToolPaths, isInsideReal, toolText } from './hook-tool-input.js';
+import { COMMAND_KEYS, collectToolPaths, isInsideReal, realPathOf, toolText } from './hook-tool-input.js';
 import { shellCommands, wordVariants } from './shell-words.js';
 
 const WRITE_TOOLS = new Set([
@@ -99,9 +99,19 @@ function decideWrite(
   return null;
 }
 
-/** Any path segment named .git, inside the worktree: its `.git` file or a `.git` directory of a nested repository. */
+/**
+ * Any path segment that names git's own metadata: `.git` as the file of a linked worktree, as a
+ * directory, or in a nested repository. Read from the REAL path (an 8.3 alias such as GIT~1 resolves to
+ * the long name), with every segment normalised the way Windows would: trailing dots and spaces dropped
+ * (`.git.`, `.git `) and an NTFS stream suffix cut (`.git::$DATA`). A short-name alias that cannot be
+ * resolved because nothing exists there yet is refused by shape.
+ */
 function touchesGitMetadata(root: string, absolute: string): boolean {
-  return path.relative(root, absolute).split(/[\\/]+/).some(segment => segment.toLowerCase() === '.git');
+  const relative = path.relative(realPathOf(root), realPathOf(absolute));
+  return relative.split(/[\\/]+/).some(segment => {
+    const name = segment.replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase();
+    return name === '.git' || /^git~\d+$/.test(name);
+  });
 }
 
 function patchTargets(event: HookEvent): string[] {

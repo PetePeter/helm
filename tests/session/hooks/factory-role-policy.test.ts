@@ -440,3 +440,34 @@ describe('git is an allow-list', () => {
     expect(decide(pre('Bash', { command: 'git worktree add x' }), 'worker').reason).toContain('factory_spawn');
   });
 });
+
+describe('git metadata is recognised under every spelling Windows accepts', () => {
+  const spellings = [
+    '.git/hooks/pre-commit', '.git./hooks/pre-commit', '.git /hooks/pre-commit', '.git../config', 'GIT~1/hooks/pre-commit', 'git~2/config',
+    '.git::$DATA', '.git::$INDEX_ALLOCATION/hooks/x', 'sub/.git./hooks/x', 'sub/.GIT /hooks/x', 'sub/.git:stream/hooks/x', '.GiT/config',
+  ];
+  it.each(spellings)('denies a write to %s', (file) => {
+    const d = decide(pre('Write', { file_path: join(WORKTREE, file) }), 'worker');
+    expect(d.decision, file).toBe('deny');
+    expect(d.reason, file).toContain('.git');
+  });
+
+  it('does not mistake ordinary names for it', () => {
+    for (const file of ['.gitignore', '.gitattributes', 'src/gitlike.ts', 'src/.github/workflows/ci.yml', 'docs/git.md', 'a.git.txt', 'legit/gitter.ts', 'mygit~/x']) {
+      expect(decide(pre('Write', { file_path: join(WORKTREE, file) }), 'worker').decision, file).toBe('allow');
+    }
+  });
+
+  it('reads a path through a link the same way: a link named innocently that points at .git is still .git', () => {
+    const root = mkdtempSync(join(tmpdir(), 'helm-gitlink-'));
+    try {
+      const worktree = join(root, 'wt');
+      mkdirSync(join(worktree, '.git', 'hooks'), { recursive: true });
+      symlinkSync(join(worktree, '.git'), join(worktree, 'innocent'), 'junction');
+      const verdict = decideHookPolicy(pre('Write', { file_path: join(worktree, 'innocent', 'hooks', 'pre-commit') }), { ...sess('worker'), workingDir: worktree }, [], role('worker'));
+      expect(verdict.decision).toBe('deny');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
