@@ -675,9 +675,9 @@ export class HelmFactoryService {
       sessions: this.deps.sessionManager.getAllSessions(),
       roleWrite: roleId => roles?.get(roleId)?.write,
       projectDir: projectId => this.deps.projectStore?.getById(projectId)?.canonicalPath,
-      readyPlans: projectId => {
+      startablePlans: projectId => {
         const dir = this.deps.projectStore?.getById(projectId)?.canonicalPath;
-        return dir ? this.deps.planManager.getStartableForDirectory(dir).length : 0;
+        return dir ? this.deps.planManager.getStartableForDirectory(dir) : [];
       },
       accountCap: session => {
         const scope = ledger?.scopeForSession(session);

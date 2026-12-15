@@ -393,13 +393,31 @@ user or a manager of that factory attaches one.
 
 `factory_status` (MCP) and `factory:status` (IPC) return one shape, `FactoryStatus` in
 `src/types/factory.ts`: per factory its settings, `workerCount`, `readyCount`
-(startable plans of the project), `intakeCount` (always 0 until intake exists), `paused`,
+(startable plans of the project), `intake` / `intakeCount` (see Intake below), `paused`,
 the open `asks` (oldest first) and the last few `settledAsks`, and `members` nested by who spawned whom (roots: the factory
 manager and attached ad hoc sessions). Live state (dot, mission, ETA, preview) is not
 repeated: the UI joins on `sessionId` with the session store. `factory:changed` pushes
 the same shape, debounced, when a factory or a member's session changes. The IPC
 domain is `factory` (`factoryStatus`, `factoryRoles`, `factoryCreate`,
 `factoryUpdate`, `factoryDelete`, `factoryAttach`, `factorySetPaused`, `onFactoryChanged`).
+
+### Intake
+
+Intake is **derived, never stored**: the project's startable plans (the same
+`getStartableForDirectory` list `readyCount` counts) that no sequence, claiming session or
+operator task owns yet, oldest first. `intakeOf` in `src/session/factory-status.ts` is the one
+selector; `intake` items are `{planId, title, dirPath, queuedAt}` and `intakeCount` is its length.
+Every factory on a project sees the same intake. The factory manager allocates an item with the
+existing `sequence_assign` (after `sequence_create` when it needs a new sequence) and tells that
+sequence's manager; the plan then has a `sequenceId` and leaves the intake. No factory tool exists
+for it.
+
+```mermaid
+flowchart LR
+    P[new plan, startable] -->|no sequence / session / task| I[intake]
+    I -->|FM: sequence_assign| S[sequence lane]
+    S -->|SM: factory_spawn worker| W[worker claims plan]
+```
 
 Managers talk to the human **only through Helm's chat**, never the terminal.
 `factory_ask {question, why, options?}` (factory manager or sequence manager) records

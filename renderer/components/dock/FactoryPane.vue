@@ -90,11 +90,15 @@ function open(sessionId: string, view: FactorySessionView): void {
   void getFactoryNavigator()?.openSession(sessionId, view);
 }
 
-/** Queued / Done counters open Helm's existing plan mode on the lane's plans directory. */
+/** A lane's Queued / Done counters open its plans directory. */
 async function openPlans(lane: BoardLane): Promise<void> {
-  if (!lane.dirPath) return;
+  if (lane.dirPath) await openPlanDir(lane.dirPath);
+}
+
+/** Queued / Done counters and intake items open Helm's existing plan mode. */
+async function openPlanDir(dirPath: string): Promise<void> {
   const { showPlanScreen } = await import('../../plans/plan-screen.js');
-  await showPlanScreen(lane.dirPath);
+  await showPlanScreen(dirPath);
 }
 
 /** Pause holds spawns and merges only; the store picks the new state up from the factory push. */
@@ -122,6 +126,7 @@ const floor = computed(() => floorRows({
   managers: managers.value,
   hasSwitcher: store.factories.length > 1,
   bannerOpenable: bannerOpenable.value,
+  intake: factory.value?.intake,
   rail: railVisible.value ? rail.value : undefined,
 }));
 
@@ -276,6 +281,19 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
                 @open="open"
               />
             </template>
+          </div>
+
+          <div v-if="factory.intake.length" class="factory-intake" aria-label="Intake: plans waiting for allocation">
+            <AppButton
+              v-for="item in factory.intake"
+              :key="item.planId"
+              variant="ghost"
+              size="sm"
+              class="focusable"
+              :data-focus-id="floorFocusId.intake(item.planId)"
+              title="Waiting for the factory manager to allocate it to a sequence; opens plan mode"
+              @click="openPlanDir(item.dirPath)"
+            >📥 {{ item.planId }} {{ item.title }} · {{ ago(item.queuedAt) }}</AppButton>
           </div>
 
           <FactoryBoard
@@ -537,5 +555,12 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
   flex-direction: column;
   gap: var(--spacing-xs);
   padding: var(--spacing-sm) var(--spacing-md) 0;
+}
+
+.factory-intake {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md) 0;
 }
 </style>

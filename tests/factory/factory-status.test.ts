@@ -57,6 +57,42 @@ describe('factory_status', () => {
     expect((await call('factory_status', { factoryId: factory.id }) as FactoryStatus).factories).toHaveLength(1);
   });
 
+  it('lists intake: startable plans no sequence, session or task owns, oldest first; the count is the list', async () => {
+    const { h } = await team();
+    const pm = h.planManager;
+    const first = pm.create(h.workDir, 'First', 'x');
+    const second = pm.create(h.workDir, 'Second', 'x');
+    const sequenced = pm.create(h.workDir, 'Sequenced', 'x');
+    pm.assignSequence(sequenced.id, pm.createSequence(h.workDir, 'S-perf').id);
+    const claimed = pm.create(h.workDir, 'Claimed', 'x');
+    pm.claimPlan(claimed.id, 'someone');
+    const task = pm.create(h.workDir, 'Operator task', 'x');
+    pm.update(task.id, { task: { watchPlanId: first.id } });
+    const waiting = pm.create(h.workDir, 'Waits on first', 'x');
+    pm.addDependency(first.id, waiting.id);
+    const blocked = pm.create(h.workDir, 'Blocked', 'x');
+    pm.setState(blocked.id, 'blocked', 'why');
+
+    const node = (await callAs(h)('factory_status', {}) as FactoryStatus).factories[0];
+    expect(node.intake.map(i => i.title)).toEqual(['First', 'Second']);
+    expect(node.intake[0]).toEqual({ planId: first.humanId, title: 'First', dirPath: first.dirPath, queuedAt: expect.any(Number) });
+    expect(node.intakeCount).toBe(2);
+  });
+
+  it('drops a plan from intake once the factory manager assigns it to a sequence (sequence_assign)', async () => {
+    const { h } = await team();
+    const plan = h.planManager.create(h.workDir, 'Allocate me', 'x');
+    const sequence = h.planManager.createSequence(h.workDir, 'S-tabs');
+    const call = callAs(h);
+    expect((await call('factory_status', {}) as FactoryStatus).factories[0].intakeCount).toBe(1);
+
+    await call('sequence_assign', { planId: plan.id, sequenceId: sequence.id });
+
+    const node = (await call('factory_status', {}) as FactoryStatus).factories[0];
+    expect(node.intake).toEqual([]);
+    expect(node.intakeCount).toBe(0);
+  });
+
   it('keeps a member whose spawner is gone in the tree as a root rather than dropping it', async () => {
     const { h, fm, sm } = await team();
     h.sessions.delete(fm.id);

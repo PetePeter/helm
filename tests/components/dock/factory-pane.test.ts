@@ -45,6 +45,10 @@ const STATUS: FactoryStatus = {
     targetBranch: 'wip/ux',
     maxWorkers: 3,
     workerCount: 2,
+    intake: [
+      { planId: 'P-7', title: 'Settings pad focus', dirPath: 'X:/repo', queuedAt: 1 },
+      { planId: 'P-8', title: 'Session menu icons', dirPath: 'X:/repo', queuedAt: 2 },
+    ],
     intakeCount: 2,
     pushToRemote: true,
     asks: [{ sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge order?', at: 1 }],
@@ -208,6 +212,8 @@ describe('FactoryPane', () => {
     pad('DPadDown');
     expect(focusedId()).toBe('member:w2');
     pad('DPadUp'); pad('DPadUp');
+    expect(focusedId()).toBe('intake:P-7');
+    pad('DPadUp');
     expect(focusedId()).toBe('member:fm');
     pad('DPadUp');
     expect(focusedId()).toBe('factory-pending');
@@ -294,9 +300,13 @@ describe('FactoryPane', () => {
     expect(head.findAll('button').map(b => b.text())).not.toContain('⏸ Paused by you');
   });
 
-  it('shows the intake count once there is intake', async () => {
+  it('shows the intake count once there is intake, and lists the items as pad stops under the managers', async () => {
     const w = await mountPane();
     expect(w.find('.factory-head').text()).toContain('📥 2');
+    const items = w.findAll('[data-focus-id^="intake:"]');
+    expect(items.map(i => i.attributes('data-focus-id'))).toEqual(['intake:P-7', 'intake:P-8']);
+    expect(items[0].text()).toContain('P-7');
+    expect(items[0].text()).toContain('Settings pad focus');
   });
 
   it('renders an empty state when there are no factories', async () => {
