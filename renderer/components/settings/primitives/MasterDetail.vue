@@ -4,6 +4,7 @@
  * master/detail settings page. Selection is v-model; the page owns the data
  * and renders the detail through the slot.
  */
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import SettingsPane from './SettingsPane.vue';
 
 export interface MasterDetailItem {
@@ -13,19 +14,39 @@ export interface MasterDetailItem {
   tag?: string;
 }
 
-defineProps<{
+const props = defineProps<{
   items: ReadonlyArray<MasterDetailItem>;
   modelValue: string | null;
   listTitle: string;
   emptyText?: string;
+  /** Under NARROW_PX of width, list and detail become two screens with a Back row (Tools, Roles). */
+  twoScreenWhenNarrow?: boolean;
 }>();
 
 const emit = defineEmits<{ 'update:modelValue': [id: string] }>();
+
+const NARROW_PX = 760;
+const root = ref<HTMLElement | null>(null);
+const narrow = ref(false);
+/** Narrow only: which of the two screens is showing. */
+const showDetail = ref(false);
+let observer: ResizeObserver | null = null;
+onMounted(() => {
+  if (!props.twoScreenWhenNarrow || !root.value || typeof ResizeObserver === 'undefined') return;
+  observer = new ResizeObserver(([entry]) => { narrow.value = entry.contentRect.width < NARROW_PX; });
+  observer.observe(root.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
+
+function choose(id: string): void {
+  emit('update:modelValue', id);
+  showDetail.value = true;
+}
 </script>
 
 <template>
-  <div class="master-detail">
-    <SettingsPane class="master-detail__list">
+  <div ref="root" class="master-detail" :class="{ 'master-detail--narrow': narrow, 'master-detail--detail': narrow && showDetail }">
+    <SettingsPane v-if="!narrow || !showDetail" class="master-detail__list">
       <div class="master-detail__list-head">
         <span>{{ listTitle }}</span>
         <slot name="list-actions" />
@@ -39,7 +60,7 @@ const emit = defineEmits<{ 'update:modelValue': [id: string] }>();
           role="option"
           :aria-selected="item.id === modelValue"
           :data-focus-id="item.id"
-          @click="emit('update:modelValue', item.id)"
+          @click="choose(item.id)"
         >
           <slot name="row" :item="item">
             <span class="master-detail__avatar">{{ item.name.slice(0, 2).toUpperCase() }}</span>
@@ -53,7 +74,8 @@ const emit = defineEmits<{ 'update:modelValue': [id: string] }>();
         <p v-if="items.length === 0" class="master-detail__empty">{{ emptyText ?? 'Nothing here yet.' }}</p>
       </div>
     </SettingsPane>
-    <SettingsPane class="master-detail__detail-pane">
+    <SettingsPane v-if="!narrow || showDetail" class="master-detail__detail-pane">
+      <button v-if="narrow" type="button" class="master-detail__back focusable" @click="showDetail = false">◀ {{ listTitle }}</button>
       <slot v-if="modelValue" name="detail" />
       <p v-else class="master-detail__empty">Select an item.</p>
     </SettingsPane>
@@ -96,6 +118,13 @@ const emit = defineEmits<{ 'update:modelValue': [id: string] }>();
   margin-left: auto; font-size: var(--font-size-xs); color: var(--text-secondary);
   border: 1px solid var(--border); border-radius: 10px; padding: 1px 7px; white-space: nowrap;
 }
+.master-detail--narrow { grid-template-columns: minmax(0, 1fr); }
+.master-detail--narrow .master-detail__list { border-right: 0; }
+.master-detail__back {
+  align-self: flex-start; margin: 10px 16px 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+}
+.master-detail__back:focus { outline: none; box-shadow: var(--focus-ring); }
 .master-detail__detail-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow-y: auto; }
 .master-detail__empty { color: var(--text-dim); padding: var(--spacing-md); margin: 0; }
 </style>

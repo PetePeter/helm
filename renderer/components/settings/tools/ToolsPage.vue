@@ -159,7 +159,7 @@ async function onDelete(): Promise<void> {
 </script>
 
 <template>
-  <MasterDetail v-model="selectedKey" :items="items" list-title="Tools" :empty-text="`No tools in profile ${profileName || 'this profile'}. Add a CLI tool, an API tool or ComfyUI.`">
+  <MasterDetail v-model="selectedKey" two-screen-when-narrow :items="items" list-title="Tools" :empty-text="`No tools in profile ${profileName || 'this profile'}. Add a CLI tool, an API tool or ComfyUI.`">
     <template #list-actions>
       <div class="tools-page__add">
         <AppButton variant="primary" size="sm" class="focusable" :aria-expanded="String(addMenuOpen)" @click="addMenuOpen = !addMenuOpen">+ Add</AppButton>

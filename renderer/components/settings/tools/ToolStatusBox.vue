@@ -80,6 +80,6 @@ const HOOK_TONE: Record<ToolHookView['state'], 'ok' | 'warn' | 'error' | 'neutra
 .tool-status__btn:hover { background: var(--bg-hover); }
 .tool-status__btn:focus { outline: none; box-shadow: var(--focus-ring); }
 .tool-status__btn:disabled { color: var(--text-dim); cursor: default; }
-/* Narrow: the box is 2 x 2 (docs/tools-and-roles.md, "Gamepad and narrow"). */
-@media (max-width: 1000px) { .tool-status { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Narrow: the box is 2 x 2 (docs/tools-and-roles.md, "Gamepad and narrow"); .tool-editor is the container. */
+@container tool-editor (max-width: 760px) { .tool-status { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

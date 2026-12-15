@@ -146,7 +146,7 @@ function removeSkill(id: string): void {
 <template>
   <div class="roles-page">
     <p v-if="loadError" class="te-error" role="alert">Unable to load roles: {{ loadError }} <AppButton variant="secondary" size="sm" class="focusable" @click="refresh">Retry</AppButton></p>
-    <MasterDetail v-model="selectedId" :items="items" list-title="Roles" empty-text="No roles.">
+    <MasterDetail v-model="selectedId" two-screen-when-narrow :items="items" list-title="Roles" empty-text="No roles.">
       <template #list-actions>
         <AppButton variant="primary" size="sm" class="focusable" @click="onAdd">+ Add</AppButton>
       </template>

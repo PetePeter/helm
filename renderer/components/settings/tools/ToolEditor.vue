@@ -428,7 +428,13 @@ async function restoreScroll(): Promise<void> {
   await nextTick();
   if (bodyEl.value) bodyEl.value.scrollTop = remembered;
 }
-watch(tab, () => { void restoreScroll(); });
+const rootEl = ref<HTMLElement | null>(null);
+watch(tab, async () => {
+  void restoreScroll();
+  // Narrow layout: the tab row scrolls, so keep the active tab in view (LB / RB move it).
+  await nextTick();
+  rootEl.value?.querySelector('.pill-tabs__tab--active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+});
 
 const isOpen = (id: string) => view.open.includes(id);
 function toggleOpen(id: string): void {
@@ -647,7 +653,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="tool-editor">
+  <div ref="rootEl" class="tool-editor">
     <ToolStatusBox
       v-if="status"
       :hook="status.hook" :busy="status.hookBusy"
@@ -1074,7 +1080,13 @@ onMounted(async () => {
 
 <style src="./tools-shared.css"></style>
 <style scoped>
-.tool-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.tool-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; container: tool-editor / inline-size; }
+/* Narrow: one scrolling tab row, and two-column rows stack. */
+@container tool-editor (max-width: 760px) {
+  .tool-editor__sections { flex-wrap: nowrap; overflow-x: auto; }
+  .tool-editor__sections :deep(.pill-tabs__tab) { flex: none; }
+  .te-grid-2col { grid-template-columns: minmax(0, 1fr); }
+}
 .tool-editor__sections { padding: 8px 22px; border-bottom: 1px solid var(--border); }
 .te-cache-effects { margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: var(--font-size-sm); }
 .te-identity { margin: 0; color: var(--text-dim); font-size: 11px; font-family: var(--font-mono); user-select: text; }
