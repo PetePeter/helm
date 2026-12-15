@@ -106,18 +106,31 @@ function decideShell(event: HookEvent): HookPolicyDecision | null {
 const GIT_OPTIONS_WITH_VALUE = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path']);
 
 function gitVerdict(segment: string): HookPolicyDecision | null {
-  const tokens = segment.trim().split(/\s+/).map(token => token.replace(/^["'`]+|["'`]+$/g, ''));
+  // `$(git push)`, backticks and subshells glue the opener to the word: peel them (and closers) off.
+  const tokens = segment.trim().split(/\s+/).map(token => token.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=)?(?:\$\(|\$\{|[("'`])*|[)"'`}]+$/g, ''));
   for (let at = 0; at < tokens.length; at++) {
     if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(tokens[at])) continue;
     let next = at + 1;
-    while (next < tokens.length && tokens[next].startsWith('-')) next += GIT_OPTIONS_WITH_VALUE.has(tokens[next]) ? 2 : 1;
+    while (next < tokens.length && tokens[next].startsWith('-')) {
+      // An alias can rename push or worktree to anything, so no alias may be defined on the command line.
+      if (tokens[next] === '-c' && /^alias\./i.test(tokens[next + 1] ?? '')) {
+        return deny('Defining a git alias on the command line (`git -c alias.…`) is refused: it can hide push, worktree and branch deletion. Helm does those: factory_spawn, factory_merge.');
+      }
+      next += GIT_OPTIONS_WITH_VALUE.has(tokens[next]) ? 2 : 1;
+    }
     const subcommand = tokens[next]?.toLowerCase();
     const rest = tokens.slice(next + 1);
+    if (subcommand === 'update-ref') {
+      return deny('`git update-ref` is refused: it moves and deletes branches behind Helm\'s back. Commit normally; factory_merge lands your branch.');
+    }
     if (subcommand === 'worktree') {
       return deny(`Raw \`git worktree\` is refused: ${WORKTREE_HELP}`);
     }
     if (subcommand === 'push') {
       return deny('Raw `git push` is refused: nothing in a factory pushes except Helm, which pushes the target branch after factory_merge when the factory has pushToRemote on. Commit in your worktree and report to your superior.');
+    }
+    if (subcommand === 'branch' && rest.some(arg => arg === '--move' || /^-[A-Za-z]*[mM][A-Za-z]*$/.test(arg))) {
+      return deny('Renaming a branch is refused: Helm finds your work by its branch name, so factory_merge could no longer land it. Keep the branch you were given.');
     }
     if (subcommand === 'branch' && rest.some(arg => arg === '--delete' || /^-[A-Za-z]*[dD][A-Za-z]*$/.test(arg))) {
       return deny('Deleting branches with `git branch -d/-D` is refused: factory_merge deletes a worker branch once it is merged and its worktree removed.');

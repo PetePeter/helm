@@ -89,6 +89,29 @@ describe('git guard (every factory role)', () => {
     }
   });
 
+  // Each of these used to slip past a token match on "git push" / "git worktree" / "git branch -D".
+  const bypasses: Array<[string, string]> = [
+    ['echo $(git push)', 'command substitution'],
+    ['echo `git push origin main`', 'backticks'],
+    ['(git push)', 'subshell'],
+    ['x=$(git worktree add ../w)', 'assignment from a substitution'],
+    ['git -c alias.p=push p', 'an alias for push'],
+    ['git -c alias.wt=worktree wt add ../w', 'an alias for worktree'],
+    ['git -c alias.zz="!echo hi" zz', 'any alias definition'],
+    ['git update-ref -d refs/heads/feature', 'deleting a ref directly'],
+    ['git update-ref refs/heads/main HEAD~3', 'moving a ref directly'],
+    ['git branch -m new-name', 'renaming the current branch'],
+    ['git branch -M old new', 'force-renaming a branch'],
+    ['git branch --move old new', 'long-form rename'],
+    ['git -C ../repo branch -m x', 'rename through -C'],
+    ['echo ok && (cd .. && git push)', 'push in a nested subshell'],
+  ];
+  it.each(bypasses)('denies `%s` (%s)', (command) => {
+    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+      expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+    }
+  });
+
   it('reads a codex argv-array command and PowerShell too', () => {
     expect(decide(pre('shell', { command: ['bash', '-lc', 'git push origin HEAD'] }, { cli: 'codex' }), 'worker').decision).toBe('deny');
     expect(decide(pre('PowerShell', { command: 'git worktree list; git push' }), 'worker').decision).toBe('deny');
