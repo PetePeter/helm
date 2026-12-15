@@ -15,13 +15,20 @@ import { createHash, randomBytes } from 'node:crypto';
 import * as YAML from 'yaml';
 import { APP_NAME } from './app-paths.js';
 import {
+  assertSafeAllowDir,
+  assertSafeSandboxDir,
+  canonicalPath,
+  isPathInside,
+  pathsOverlap,
+} from './sandbox-path-guard.mjs';
+import {
   SANDBOX_SERVICES,
   getActiveSandbox,
   type SandboxContext,
   type SandboxService,
 } from './sandbox-state.js';
 
-export { SANDBOX_SERVICES };
+export { SANDBOX_SERVICES, assertSafeSandboxDir, assertSafeAllowDir, isPathInside };
 export type { SandboxContext, SandboxService };
 
 /** Ambient env a Helm-spawned shell carries; a sandbox launched from one must not inherit it. */
@@ -93,13 +100,6 @@ function defaultLocalAppData(env: NodeJS.ProcessEnv, platform: NodeJS.Platform):
   return env.XDG_DATA_HOME || path.join(home, '.local', 'share');
 }
 
-/** True when `candidate` is `root` itself or lies below it. Pure, no filesystem access. */
-export function isPathInside(root: string, candidate: string, caseInsensitive = process.platform === 'win32'): boolean {
-  const norm = (p: string) => (caseInsensitive ? path.resolve(p).toLowerCase() : path.resolve(p));
-  const relative = path.relative(norm(root), norm(candidate));
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
 /**
  * Decide whether this launch is a sandbox, and where it lives. Returns null for a
  * normal launch. Throws on a sandbox dir that would overlap the real data dir —
@@ -139,6 +139,8 @@ export function resolveSandboxContext(input: ResolveSandboxInput): SandboxContex
     ...flagValues(argv, '--sandbox-allow-dir'),
     ...(env.HELM_SANDBOX_ALLOW_DIRS ?? '').split(path.delimiter).filter(Boolean),
   ].map(entry => path.resolve(cwd, entry));
+  // An allowed dir must not hand sessions the real Helm data dir (its config, plans, memories, tokens).
+  for (const allowed of allowDirs) assertSafeAllowDir(allowed, input.realAppDataBase);
 
   const reseed = argv.includes('--sandbox-reseed');
   return {
@@ -157,22 +159,6 @@ export function resolveSandboxContext(input: ResolveSandboxInput): SandboxContex
     mobilePort: parsePort(flagValue(argv, '--sandbox-mobile-port')),
     debugPort: parsePort(flagValue(argv, '--sandbox-debug-port')),
   };
-}
-
-/**
- * The sandbox may never be, contain, or live inside the real Helm data dir, and
- * may not be a drive root. Cheap, and it turns the worst misconfiguration
- * (`--sandbox=%APPDATA%\Helm`) into a refused launch instead of a corrupted install.
- */
-export function assertSafeSandboxDir(dir: string, realAppDataBase: string): void {
-  const resolved = path.resolve(dir);
-  if (path.parse(resolved).root === resolved) {
-    throw new Error(`Refusing sandbox dir "${dir}": it is a filesystem root`);
-  }
-  const realHelmDir = path.join(realAppDataBase, APP_NAME);
-  if (isPathInside(realHelmDir, resolved) || isPathInside(resolved, realHelmDir)) {
-    throw new Error(`Refusing sandbox dir "${dir}": it overlaps the real Helm data dir (${realHelmDir})`);
-  }
 }
 
 /** Drop the real Helm session's credentials from this process's environment. Returns what was removed. */
@@ -200,25 +186,9 @@ export function prepareSandboxEnvironment(context: SandboxContext, env: NodeJS.P
 // Directory guard — sandbox sessions never run in, or write to, the real repos
 // ---------------------------------------------------------------------------
 
-/** Resolve symlinks/junctions on the part of the path that exists, so a link cannot smuggle a real repo in. */
-function resolveThroughLinks(target: string): string {
-  let current = path.resolve(target);
-  const tail: string[] = [];
-  for (;;) {
-    try {
-      return path.join(fs.realpathSync.native(current), ...tail.reverse());
-    } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return path.resolve(target);
-      tail.push(path.basename(current));
-      current = parent;
-    }
-  }
-}
-
 export function isDirAllowedInSandbox(context: SandboxContext, dirPath: string): boolean {
-  const resolved = resolveThroughLinks(dirPath);
-  return [context.dir, ...context.allowDirs].some(root => isPathInside(resolveThroughLinks(root), resolved));
+  const resolved = canonicalPath(dirPath);
+  return [context.dir, ...context.allowDirs].some(root => isPathInside(canonicalPath(root), resolved));
 }
 
 /**
@@ -301,7 +271,7 @@ export function seedSandboxSettings(
 
   const source = sandboxConfigRoots(context.realAppDataBase);
   const target = sandboxConfigRoots(context.appDataBase);
-  if (isPathInside(context.realAppDataBase, context.appDataBase) || isPathInside(context.appDataBase, context.realAppDataBase)) {
+  if (pathsOverlap(context.realAppDataBase, context.appDataBase)) {
     throw new Error('Refusing to seed: the sandbox app-data dir overlaps the real one');
   }
 

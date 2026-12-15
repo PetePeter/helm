@@ -35,6 +35,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { assertSafeSandboxDir, realAppDataBase } from '../src/utils/sandbox-path-guard.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME_FILE = 'sandbox.json';
@@ -71,10 +72,17 @@ export function parseArgs(argv) {
   return out;
 }
 
+/**
+ * The sandbox dir for these flags. Refuses a dir that is, contains or leads into the REAL Helm data dir (or a
+ * drive root) BEFORE the caller can write, clear or unlink anything there — same guard the app applies.
+ */
 export function resolveDir(flags, env = process.env, platform = process.platform) {
-  if (typeof flags.dir === 'string') return resolve(flags.dir);
-  if (env.HELM_SANDBOX_DIR) return resolve(env.HELM_SANDBOX_DIR);
-  return defaultSandboxDir(typeof flags.name === 'string' ? flags.name : env.HELM_SANDBOX_NAME || 'default', env, platform);
+  let dir;
+  if (typeof flags.dir === 'string') dir = resolve(flags.dir);
+  else if (env.HELM_SANDBOX_DIR) dir = resolve(env.HELM_SANDBOX_DIR);
+  else dir = defaultSandboxDir(typeof flags.name === 'string' ? flags.name : env.HELM_SANDBOX_NAME || 'default', env, platform);
+  assertSafeSandboxDir(dir, realAppDataBase(platform, env));
+  return dir;
 }
 
 /** The argv handed to Electron after the app path. Seeds only a dir that was never seeded. */
@@ -282,7 +290,14 @@ function clearRecords(dir) {
 }
 
 export async function start({ flags, allowDirs = [] }) {
-  const dir = resolveDir(flags);
+  let dir;
+  try {
+    dir = resolveDir(flags);
+  } catch (error) {
+    log(error.message);
+    process.stdout.write(`${JSON.stringify({ ok: false, error: error.message })}\n`);
+    return 1;
+  }
   const decision = decideLaunch(findRunningSandboxes(), dir);
   if (decision.action === 'reuse') {
     log(`already running (pid ${decision.pid}); reusing it, not starting a second copy`);
