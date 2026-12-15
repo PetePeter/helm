@@ -385,6 +385,32 @@ describe('MessNotifier: never when frozen, refused, or looping on its own poke',
     ctx.notifier.dispose();
   });
 
+  it('an entry that lands while the poke is still being written is announced by the stop that follows', async () => {
+    vi.useFakeTimers();
+    const ctx = setup();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    ctx.sendSystemReminder.mockImplementationOnce(async (_sessionId: string, text: string) => {
+      ctx.deliveries.push(text);
+      await gate;
+    });
+    ctx.manager.post('sender', 'first');
+    await flush();
+    ctx.manager.post('sender', 'second, mid-write');
+    await flush();
+    expect(ctx.deliveries).toEqual([POKE]);
+
+    release();
+    await flush();
+    work(ctx);
+    stop(ctx);
+    vi.advanceTimersByTime(MINUTE);
+    await flush();
+
+    expect(ctx.deliveries).toEqual([POKE, '[HELM_MESS] 2 new — call mess_check']);
+    ctx.notifier.dispose();
+  });
+
   it('a poke that produced no activity does not swallow a later, real stop', async () => {
     vi.useFakeTimers();
     const ctx = setup();

@@ -59,6 +59,8 @@ export class MessNotifier {
   private readonly pokedAt = new Map<string, number>();
   /** Sessions working on a turn their own poke started: its stop is not a new stop. */
   private readonly ownPokeTurn = new Set<string>();
+  /** Sessions that got a new entry while a poke was still being written: that poke never named it. */
+  private readonly lateEntry = new Set<string>();
   /** One-time join lines, pending until the session is receptive enough to take one. */
   private readonly pendingJoin = new Map<string, string>();
   private readonly inFlight = new Set<string>();
@@ -74,7 +76,8 @@ export class MessNotifier {
       this.cancelStopTimer(sessionId);
       const pokedAt = this.pokedAt.get(sessionId);
       this.pokedAt.delete(sessionId);
-      if (pokedAt !== undefined && this.now() - pokedAt <= POKE_TURN_WINDOW_MS) this.ownPokeTurn.add(sessionId);
+      const late = this.lateEntry.delete(sessionId);
+      if (pokedAt !== undefined && !late && this.now() - pokedAt <= POKE_TURN_WINDOW_MS) this.ownPokeTurn.add(sessionId);
       return;
     }
 
@@ -97,7 +100,10 @@ export class MessNotifier {
         this.ownPokeTurn.delete(session.id);
         continue;
       }
-      void this.deliver(session.id);
+      // Mid-write, deliver() is refused; the entry is then announced by the stop
+      // that ends the poke's turn instead.
+      if (this.inFlight.has(session.id)) this.lateEntry.add(session.id);
+      else void this.deliver(session.id);
     }
   };
 
@@ -161,6 +167,7 @@ export class MessNotifier {
     this.lastLevel.clear();
     this.pokedAt.clear();
     this.ownPokeTurn.clear();
+    this.lateEntry.clear();
     this.pendingJoin.clear();
     this.inFlight.clear();
   }
@@ -231,6 +238,7 @@ export class MessNotifier {
     this.lastLevel.delete(sessionId);
     this.pokedAt.delete(sessionId);
     this.ownPokeTurn.delete(sessionId);
+    this.lateEntry.delete(sessionId);
     this.pendingJoin.delete(sessionId);
     this.inFlight.delete(sessionId);
   }
