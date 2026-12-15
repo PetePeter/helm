@@ -8,11 +8,13 @@
  * other badge: a solid fill, so it can never be read as a session state or as the
  * app's normal chrome.
  */
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { appClient } from '../../ipc/clients.js';
+import { withSandboxPrefix } from '../../sandbox-title.js';
 
 const name = ref('');
 const dir = ref('');
+let titleObserver: MutationObserver | null = null;
 
 onMounted(async () => {
   try {
@@ -20,14 +22,27 @@ onMounted(async () => {
     if (info?.active) {
       name.value = info.name;
       dir.value = info.dir;
-      // The OS title already carries the prefix; the document title (what a debugger or a
-      // window list reports) should too.
-      document.title = `[SANDBOX ${info.name}] ${document.title}`;
+      // The OS title already carries the prefix; the document title (what a debugger, a
+      // window list or the sandbox driver reports) must too — including titles a window
+      // sets later (the grid window retitles itself as its set changes).
+      const prefix = `[SANDBOX ${info.name}]`;
+      const apply = (): void => {
+        const next = withSandboxPrefix(document.title, prefix);
+        if (next !== document.title) document.title = next;
+      };
+      apply();
+      const titleEl = document.querySelector('title');
+      if (titleEl) {
+        titleObserver = new MutationObserver(apply);
+        titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
+      }
     }
   } catch {
     // An older main process without the channel: no badge, nothing to break.
   }
 });
+
+onUnmounted(() => titleObserver?.disconnect());
 </script>
 
 <template>
