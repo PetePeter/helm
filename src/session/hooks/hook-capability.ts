@@ -11,7 +11,8 @@
  * - the hook block is actually on disk (installed or merely outdated — a stale
  *   block still fires; not-installed or a missing interpreter does not),
  *   read against the type's hooks block or, absent one, the provider's
- *   canonical config (hook-providers.ts).
+ *   canonical config (hook-providers.ts), in the login folder the type's
+ *   sessions run under (login-folders.ts).
  *
  * EVERY failure answers false: false means "prepend as today", so a disk error
  * can never degrade delivery, only fall back to the behaviour sessions without
@@ -21,7 +22,7 @@
 import type { CliHooksIntegration, CliTypeConfig } from '../../config/loader.js';
 import type { SessionInfo } from '../../types/session.js';
 import { type HookIntegrationStatus, type HookInstallerDeps } from './hook-installer.js';
-import { getHookProviderConfig } from './hook-providers.js';
+import { cliTypeProvider, getHookProviderConfig } from './hook-providers.js';
 import { PROMPT_INJECTION_PROVIDERS } from './context-injector.js';
 import { logger } from '../../utils/logger.js';
 
@@ -32,45 +33,48 @@ export type RulesViaHooksFn = (session: SessionInfo) => Promise<boolean>;
 export type HooksInstalledFn = (cliTypeId: string) => Promise<boolean>;
 
 type CliTypeHooksEntry = (cliTypeId: string) => Pick<CliTypeConfig, 'hooks' | 'provider'> | null;
-type ReadHookStatus = (hooks: CliHooksIntegration) => Promise<HookIntegrationStatus>;
-
-/**
- * The provider a CLI type maps to. The top-level mapping is authoritative
- * (auto-migrated, dropdown-editable); the legacy hooks block is the fallback
- * for entries that predate it. `null` is an explicit "Not mapped" — it answers
- * the question, so the legacy fallback must NOT resurrect what the user turned off.
- */
-function providerOf(entry: Pick<CliTypeConfig, 'hooks' | 'provider'> | null): string | null | undefined {
-  return entry?.provider !== undefined ? entry.provider : entry?.hooks?.provider;
-}
+type ReadHookStatus = (hooks: CliHooksIntegration, loginDir?: string) => Promise<HookIntegrationStatus>;
+/** The login folder a CLI type's sessions run under, or undefined for the CLI's default one. */
+type ResolveLoginDir = (cliTypeId: string, provider: string) => string | undefined;
 
 /**
  * Installed or merely outdated (a stale block still fires) counts; not-installed
  * or a missing interpreter does not. Every failure answers false.
  */
-export function createHooksInstalledFn(getCliTypeEntry: CliTypeHooksEntry, readStatus: ReadHookStatus): HooksInstalledFn {
-  return (cliTypeId) => checkInstalled(getCliTypeEntry, readStatus, cliTypeId, () => true);
+export function createHooksInstalledFn(
+  getCliTypeEntry: CliTypeHooksEntry,
+  readStatus: ReadHookStatus,
+  resolveLoginDir?: ResolveLoginDir,
+): HooksInstalledFn {
+  return (cliTypeId) => checkInstalled(getCliTypeEntry, readStatus, resolveLoginDir, cliTypeId, () => true);
 }
 
-export function createRulesViaHooksFn(getCliTypeEntry: CliTypeHooksEntry, readStatus: ReadHookStatus): RulesViaHooksFn {
-  return (session) => checkInstalled(getCliTypeEntry, readStatus, session.cliType, p => PROMPT_INJECTION_PROVIDERS.has(p));
+export function createRulesViaHooksFn(
+  getCliTypeEntry: CliTypeHooksEntry,
+  readStatus: ReadHookStatus,
+  resolveLoginDir?: ResolveLoginDir,
+): RulesViaHooksFn {
+  return (session) => checkInstalled(getCliTypeEntry, readStatus, resolveLoginDir, session.cliType, p => PROMPT_INJECTION_PROVIDERS.has(p));
 }
 
 async function checkInstalled(
   getCliTypeEntry: CliTypeHooksEntry,
   readStatus: ReadHookStatus,
+  resolveLoginDir: ResolveLoginDir | undefined,
   cliTypeId: string,
   providerQualifies: (provider: string) => boolean,
 ): Promise<boolean> {
   try {
     const entry = getCliTypeEntry(cliTypeId);
-    const provider = providerOf(entry);
+    const provider = cliTypeProvider(entry);
     if (!provider || !providerQualifies(provider)) return false;
     // Provider known, no hooks block: the provider's canonical config
     // (hook-providers.ts) is what would be installed — read status by it.
     const hooks = entry?.hooks ?? (getHookProviderConfig(provider) as CliHooksIntegration | null);
     if (!hooks) return false;
-    const status = await readStatus(hooks);
+    // Hooks live in the folder the CLI logs in under: a second account's folder
+    // is hooked only when IT carries them, whatever the default folder holds.
+    const status = await readStatus(hooks, resolveLoginDir?.(cliTypeId, provider));
     return status === 'installed' || status === 'outdated';
   } catch (error) {
     logger.warn(`[HookCapability] hook install check failed for ${cliTypeId}: ${String(error)}`);

@@ -25,6 +25,7 @@ Stdlib only (urllib). No pip installs, ever.
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -32,6 +33,10 @@ import urllib.request
 TIMEOUT_SECONDS = 10
 STATUSLINE_TIMEOUT_SECONDS = 1
 STATUSLINE_CONFIG = "helm-claude-statusline.json"
+# A non-default Claude login folder (CLAUDE_CONFIG_DIR) keeps its own backup;
+# its statusline command names the file as an argument. Accept only that shape —
+# the argument must never become a path the shim reads.
+STATUSLINE_BACKUP_PATTERN = re.compile(r"^helm-claude-statusline-[0-9a-f]+\.json$")
 
 
 def number(value):
@@ -84,13 +89,22 @@ def append_statusline_badge(output, badge):
     return content + separator + badge + trailing_newlines
 
 
+def statusline_config_name():
+    if len(sys.argv) < 3:
+        return STATUSLINE_CONFIG
+    return sys.argv[2] if STATUSLINE_BACKUP_PATTERN.match(sys.argv[2]) else None
+
+
 def run_original_statusline(raw, payload, helm_session):
-    config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), STATUSLINE_CONFIG)
-    try:
-        with open(config_path, "r", encoding="utf-8") as config_file:
-            original = json.load(config_file).get("command")
-    except Exception:
-        original = None
+    config_name = statusline_config_name()
+    original = None
+    if config_name:
+        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), config_name)
+        try:
+            with open(config_path, "r", encoding="utf-8") as config_file:
+                original = json.load(config_file).get("command")
+        except Exception:
+            original = None
 
     if isinstance(original, str) and original:
         result = subprocess.run(

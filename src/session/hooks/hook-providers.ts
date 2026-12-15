@@ -59,6 +59,18 @@ export function supportsPostToolUseContext(provider: string): boolean {
   return getHookProviderConfig(provider)?.postToolUseContext === true;
 }
 
+/**
+ * The provider a CLI type maps to. The top-level mapping is authoritative
+ * (auto-migrated, dropdown-editable); the legacy hooks block is the fallback
+ * for entries that predate it. `null` is an explicit "Not mapped" — it answers
+ * the question, so the legacy fallback must NOT resurrect what the user turned off.
+ */
+export function cliTypeProvider(
+  entry: { provider?: HookProvider | null; hooks?: { provider?: HookProvider } } | null | undefined,
+): HookProvider | null | undefined {
+  return entry?.provider !== undefined ? entry.provider : entry?.hooks?.provider;
+}
+
 /** The fields of a CLI type a provider can plausibly be inferred from.
  *  `provider: null` is an explicit "Not mapped" — evidence of absence, never re-inferred over. */
 export interface CliProviderHint {

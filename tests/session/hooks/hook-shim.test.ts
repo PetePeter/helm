@@ -12,10 +12,12 @@ import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-const SHIM_PATH = join(process.cwd(), 'src', 'config', 'hooks', 'helm-hook-shim.py');
+// Resolved from this file, not the cwd: the suite runs from other checkouts' roots too.
+const SHIM_PATH = fileURLToPath(new URL('../../../src/config/hooks/helm-hook-shim.py', import.meta.url));
 const CANDIDATES: Array<{ command: string; args: string[] }> = [
   { command: 'python', args: [] },
   { command: 'python3', args: [] },
@@ -65,6 +67,8 @@ function runShim(
 async function runStatusline(
   env: Record<string, string>,
   stdin: string,
+  /** The backup file name a non-default login folder's statusline command passes as its argument. */
+  backupName?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'helm-statusline-'));
   const shimPath = join(dir, 'helm-hook-shim.py');
@@ -72,9 +76,9 @@ async function runStatusline(
   copyFileSync(SHIM_PATH, shimPath);
   writeFileSync(originalPath, "import json, sys\nprint('USER:' + json.load(sys.stdin)['session_id'])\n", 'utf8');
   const originalCommand = [python!.command, ...python!.args, originalPath].map((part) => `"${part}"`).join(' ');
-  writeFileSync(join(dir, 'helm-claude-statusline.json'), JSON.stringify({ command: originalCommand }), 'utf8');
+  writeFileSync(join(dir, backupName ?? 'helm-claude-statusline.json'), JSON.stringify({ command: originalCommand }), 'utf8');
   try {
-    return await runShim(env, stdin, ['statusline'], shimPath);
+    return await runShim(env, stdin, backupName ? ['statusline', backupName] : ['statusline'], shimPath);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -264,6 +268,19 @@ describe.skipIf(python === null)('helm-hook-shim.py', () => {
     }));
 
     expect(result).toMatchObject({ code: 0, stdout: 'USER:claude-1\r\n', stderr: '' });
+  });
+
+  it('runs the original named by its argument for a non-default login folder', async () => {
+    const result = await runStatusline({}, JSON.stringify({ session_id: 'second-account' }), 'helm-claude-statusline-0a1b2c3d4e.json');
+
+    expect(result).toMatchObject({ code: 0, stdout: 'USER:second-account\r\n', stderr: '' });
+  });
+
+  it('ignores a backup argument that is not a Helm statusline backup name, so it cannot read an arbitrary file', async () => {
+    const result = await runStatusline({}, JSON.stringify({ session_id: 'x' }), 'evil.json');
+
+    // The original is stored under that name beside the shim, but the shim must not follow it.
+    expect(result).toMatchObject({ code: 0, stdout: '' });
   });
 
   it('still runs the original statusline command outside a Helm session', async () => {

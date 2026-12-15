@@ -8,8 +8,14 @@
  * the prepended header, which is today's behaviour and must stay it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHooksInstalledFn, createRulesViaHooksFn } from '../../../src/session/hooks/hook-capability';
+import { installCliHooks, readHookIntegrationStatus, type HookInstallerDeps } from '../../../src/session/hooks/hook-installer';
+import { getHookProviderConfig } from '../../../src/session/hooks/hook-providers';
+import { loginEnvFor, resolveLoginDir } from '../../../src/session/hooks/login-folders';
 import type { CliHooksIntegration } from '../../../src/config/loader';
 
 const CLAUDE: CliHooksIntegration = { provider: 'claude', configPath: '~/.claude/settings.json', events: ['UserPromptSubmit'] };
@@ -119,5 +125,53 @@ describe('createHooksInstalledFn', () => {
     expect(await createHooksInstalledFn(() => ({ hooks: CLAUDE }), async () => 'not-installed')('c')).toBe(false);
     expect(await createHooksInstalledFn(() => ({ provider: null, hooks: CLAUDE }), async () => 'installed')('c')).toBe(false);
     expect(await createHooksInstalledFn(() => ({ hooks: CLAUDE }), async () => { throw new Error('x'); })('c')).toBe(false);
+  });
+});
+
+describe('per login folder, against the real installer', () => {
+  let home: string;
+  let deps: HookInstallerDeps;
+  let work: string;
+
+  /** CLI types: one on the default folder, one pointed at a second account's folder. */
+  const cliTypes: Record<string, { provider: 'claude'; env: Record<string, string> }> = {
+    main: { provider: 'claude', env: {} },
+    second: { provider: 'claude', env: { CLAUDE_CONFIG_DIR: '' } },
+  };
+  const loginDirOf = (cliTypeId: string, provider: string): string | undefined => {
+    const resolved = resolveLoginDir(provider as 'claude', loginEnvFor(provider as 'claude', cliTypes[cliTypeId]?.env ?? {}, {}), home);
+    return resolved.isDefault ? undefined : resolved.dir;
+  };
+  const build = () => createHooksInstalledFn(
+    (id) => cliTypes[id] ?? null,
+    (hooks, dir) => readHookIntegrationStatus(hooks, deps, undefined, dir),
+    loginDirOf,
+  );
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'helm-capability-'));
+    work = join(home, 'accounts', 'work');
+    cliTypes.second.env.CLAUDE_CONFIG_DIR = work;
+    deps = {
+      homeDir: () => home,
+      shimPath: join(home, 'Helm', 'config', 'hooks', 'helm-hook-shim.py'),
+      runCommand: async (command) => ({ code: command === 'python' ? 0 : 1 }),
+    };
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('does not call a session hooked just because ANOTHER account\'s folder has hooks', async () => {
+    const claude = getHookProviderConfig('claude')!;
+    await installCliHooks(claude, deps);
+
+    const hooked = build();
+    expect(await hooked('main')).toBe(true);
+    expect(await hooked('second')).toBe(false);
+
+    await installCliHooks(claude, deps, work);
+    expect(await hooked('second')).toBe(true);
   });
 });

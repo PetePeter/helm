@@ -13,8 +13,9 @@ import type { LocalhostMcpServer } from '../../mcp/localhost-mcp-server.js';
 import type { ProjectStore } from '../../session/project-store.js';
 import type { FleetStatus } from '../../mcp/peer/fleet-controller.js';
 import type { HookInstallerDeps, HookIntegrationStatus } from '../../session/hooks/hook-installer.js';
-import { buildHookSnippet, installCliHooks, probeInterpreter, readHookIntegrationStatus, uninstallCliHooks } from '../../session/hooks/hook-installer.js';
+import { buildHookSnippet, hookConfigFile, installCliHooks, probeInterpreter, readHookIntegrationStatus, uninstallCliHooks } from '../../session/hooks/hook-installer.js';
 import { HOOK_PROVIDERS, getHookProviderConfig } from '../../session/hooks/hook-providers.js';
+import { collectLoginFolderCliTypes, groupLoginFolders, loginDirKey } from '../../session/hooks/login-folders.js';
 import { PROMPT_INJECTION_PROVIDERS } from '../../session/hooks/context-injector.js';
 import { REMINDER_IDS, isReminderDeliveryMode, type ReminderDeliveryMode, type ReminderId } from '../../session/reminder-delivery.js';
 import { summarizeSuggestionUsage, type SuggestionUsageItemResolver, type SuggestionUsageStore } from '../../session/hooks/suggestion-usage-store.js';
@@ -624,14 +625,64 @@ export function setupConfigHandlers(
     }
   });
 
-  ipcMain.handle('hooks:install', async (_event, provider: string) => {
+  /**
+   * The login folder a hooks:install / hooks:uninstall call targets. No folder
+   * means the provider's default one. A given folder must be one a configured
+   * CLI type of THAT provider actually logs in under — the renderer picks from
+   * the list hooks:getLoginFolders returned, it never supplies a free path, so
+   * these channels cannot be turned into a write-anywhere primitive.
+   */
+  const resolveTargetFolder = (provider: string, loginDir: unknown): { dir?: string } | { error: string } => {
+    if (loginDir === undefined || loginDir === null || loginDir === '') return {};
+    if (typeof loginDir !== 'string') return { error: 'Login folder must be a path' };
+    const known = groupLoginFolders(collectLoginFolderCliTypes(configLoader), hookDeps!.homeDir(), process.env).find(
+      (folder) => folder.provider === provider && folder.installable && loginDirKey(folder.dir) === loginDirKey(loginDir),
+    );
+    if (!known) return { error: `Not a login folder of any ${provider} tool: ${loginDir}` };
+    return known.isDefault ? {} : { dir: known.dir };
+  };
+
+  /**
+   * Hook state per LOGIN FOLDER: a second Claude/Codex account runs the same CLI
+   * under another CLAUDE_CONFIG_DIR / CODEX_HOME and reads its hooks from there,
+   * so each folder has its own status and its own Install. CLI types sharing a
+   * folder are grouped under it (docs/cli-hooks.md, "Login folders").
+   */
+  ipcMain.handle('hooks:getLoginFolders', async () => {
+    if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
+    try {
+      const interpreter = await probeInterpreter(hookDeps);
+      const folders = [];
+      for (const folder of groupLoginFolders(collectLoginFolderCliTypes(configLoader), hookDeps.homeDir(), process.env)) {
+        const resolved = resolveHooks(folder.provider);
+        if (!resolved) continue;
+        const dir = folder.isDefault ? undefined : folder.dir;
+        folders.push({
+          ...folder,
+          label: resolved.label,
+          canInject: PROMPT_INJECTION_PROVIDERS.has(folder.provider),
+          // A relative folder cannot be read: report it as not installable, never guess.
+          status: folder.installable ? await readHookIntegrationStatus(resolved, hookDeps, interpreter, dir) : 'not-installed',
+          configFile: folder.installable ? hookConfigFile(resolved, hookDeps, dir) : undefined,
+        });
+      }
+      return { success: true, folders };
+    } catch (error) {
+      logger.error(`[IPC] Failed to read hook login folders: ${error}`);
+      return { success: false, error: String(error) };
+    }
+  });
+
+  ipcMain.handle('hooks:install', async (_event, provider: string, loginDir?: string) => {
     if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
     try {
       requireAdmin();
       const resolved = resolveHooks(provider);
       if (!resolved) return { success: false, error: `No hooks config for provider: ${provider}` };
-      const result = await installCliHooks(resolved, hookDeps);
-      logger.info(`[IPC] Hook install for ${resolved.label}: ${result.status} (written=${result.written})`);
+      const target = resolveTargetFolder(provider, loginDir);
+      if ('error' in target) return { success: false, error: target.error };
+      const result = await installCliHooks(resolved, hookDeps, target.dir);
+      logger.info(`[IPC] Hook install for ${resolved.label}${target.dir ? ` in ${target.dir}` : ''}: ${result.status} (written=${result.written})`);
       return { success: true, ...result };
     } catch (error) {
       logger.error(`[IPC] Failed to install hooks for ${provider}: ${error}`);
@@ -639,14 +690,16 @@ export function setupConfigHandlers(
     }
   });
 
-  ipcMain.handle('hooks:uninstall', (_event, provider: string) => {
+  ipcMain.handle('hooks:uninstall', (_event, provider: string, loginDir?: string) => {
     if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
     try {
       requireAdmin();
       const resolved = resolveHooks(provider);
       if (!resolved) return { success: false, error: `No hooks config for provider: ${provider}` };
-      const result = uninstallCliHooks(resolved, hookDeps);
-      logger.info(`[IPC] Hook uninstall for ${resolved.label}: changed=${result.changed}`);
+      const target = resolveTargetFolder(provider, loginDir);
+      if ('error' in target) return { success: false, error: target.error };
+      const result = uninstallCliHooks(resolved, hookDeps, target.dir);
+      logger.info(`[IPC] Hook uninstall for ${resolved.label}${target.dir ? ` in ${target.dir}` : ''}: changed=${result.changed}`);
       return { success: true, ...result };
     } catch (error) {
       logger.error(`[IPC] Failed to uninstall hooks for ${provider}: ${error}`);

@@ -120,6 +120,7 @@ export const PRELOAD_API_DOMAINS = {
     'configSetHookInjections',
     'configResetHookInjections',
     'hooksGetStatus',
+    'hooksGetLoginFolders',
     'hooksInstall',
     'hooksUninstall',
     'hooksGetSuggestionUsage',

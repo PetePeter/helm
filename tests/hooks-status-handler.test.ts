@@ -125,3 +125,106 @@ describe('hooks:install / hooks:uninstall (by provider)', () => {
     expect(unknown.success).toBe(false);
   });
 });
+
+describe('hooks login folders (second Claude/Codex account)', () => {
+  let home: string;
+  let work: string;
+  let side: string;
+
+  /** Two Claude tools sharing one account folder, one on the default folder, one Codex on its own CODEX_HOME. */
+  function loaderWithAccounts() {
+    const entries: Record<string, any> = {
+      'claude-main': { displayName: 'Claude', provider: 'claude' },
+      'claude-work': { displayName: 'Claude (work)', provider: 'claude', env: [{ name: 'CLAUDE_CONFIG_DIR', value: work }] },
+      'claude-work-yolo': { displayName: 'Claude (work, yolo)', provider: 'claude', env: [{ name: 'CLAUDE_CONFIG_DIR', value: work }] },
+      'codex-side': { displayName: 'Codex (side)', provider: 'codex', env: [{ name: 'CODEX_HOME', value: side }] },
+      shell: { displayName: 'cmd', provider: null },
+    };
+    return {
+      getCliTypes: () => Object.keys(entries),
+      getCliTypeEntry: (key: string) => entries[key] ?? null,
+      getCliTypeLabel: (key: string) => entries[key]?.displayName ?? key,
+    } as any;
+  }
+
+  beforeEach(() => {
+    // A Helm-spawned test run may itself sit under a second account's folder.
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '');
+    vi.stubEnv('CODEX_HOME', '');
+    handleCalls.clear();
+    home = mkdtempSync(join(tmpdir(), 'helm-hooks-folders-'));
+    work = join(home, 'accounts', 'work');
+    side = join(home, 'accounts', 'side');
+    const hookDeps = {
+      homeDir: () => home,
+      shimPath: join(home, 'hooks', 'helm-hook-shim.py'),
+      runCommand: async (command: string) => (command === 'python' ? { code: 0 } : { code: 1 }),
+    };
+    setupConfigHandlers(loaderWithAccounts(), undefined, undefined, undefined, undefined,
+      hookDeps as any, undefined, undefined, testAdminGuard);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('lists each folder once with the CLI types that share it and a per-folder status', async () => {
+    await getHandler('hooks:install')({}, 'claude');
+
+    const res = await getHandler('hooks:getLoginFolders')();
+
+    expect(res.success).toBe(true);
+    const summary = res.folders.map((f: any) => [f.provider, f.dir, f.isDefault, f.status, f.cliTypes.map((t: any) => t.id)]);
+    expect(summary).toEqual([
+      ['claude', join(home, '.claude'), true, 'installed', ['claude-main']],
+      ['claude', work, false, 'not-installed', ['claude-work', 'claude-work-yolo']],
+      ['codex', join(home, '.codex'), true, 'not-installed', []],
+      ['codex', side, false, 'not-installed', ['codex-side']],
+      ['copilot', join(home, '.copilot'), true, 'not-installed', []],
+    ]);
+    expect(res.folders[1].configFile).toBe(join(work, 'settings.json'));
+    expect(res.folders[1].cliTypes[0]).toEqual({ id: 'claude-work', label: 'Claude (work)' });
+  });
+
+  it('installs into one account folder and reports it installed, leaving the default folder bare', async () => {
+    const installed = await getHandler('hooks:install')({}, 'claude', work);
+
+    expect(installed).toMatchObject({ success: true, status: 'installed', written: true });
+    expect(existsSync(join(work, 'settings.json'))).toBe(true);
+    expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+    const folders = (await getHandler('hooks:getLoginFolders')()).folders;
+    expect(folders.find((f: any) => f.dir === work).status).toBe('installed');
+    expect(folders.find((f: any) => f.provider === 'claude' && f.isDefault).status).toBe('not-installed');
+  });
+
+  it('refuses a folder no CLI type uses — the channel is not a write-anywhere primitive', async () => {
+    const elsewhere = join(home, 'somewhere-else');
+
+    const install = await getHandler('hooks:install')({}, 'claude', elsewhere);
+    const uninstall = await getHandler('hooks:uninstall')({}, 'claude', elsewhere);
+
+    expect(install.success).toBe(false);
+    expect(uninstall.success).toBe(false);
+    expect(existsSync(elsewhere)).toBe(false);
+  });
+
+  it('refuses a folder of another provider even when a CLI type uses it', async () => {
+    const res = await getHandler('hooks:install')({}, 'claude', side);
+
+    expect(res.success).toBe(false);
+    expect(existsSync(side)).toBe(false);
+  });
+
+  it('uninstalls one folder without disturbing the default', async () => {
+    await getHandler('hooks:install')({}, 'claude');
+    await getHandler('hooks:install')({}, 'claude', work);
+
+    const removed = await getHandler('hooks:uninstall')({}, 'claude', work);
+
+    expect(removed).toMatchObject({ success: true, changed: true });
+    const folders = (await getHandler('hooks:getLoginFolders')()).folders;
+    expect(folders.find((f: any) => f.dir === work).status).toBe('not-installed');
+    expect(folders.find((f: any) => f.provider === 'claude' && f.isDefault).status).toBe('installed');
+  });
+});
