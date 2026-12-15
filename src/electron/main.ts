@@ -32,6 +32,7 @@ import { migrateProfileConfig } from '../config/profile-config-migration.js';
 import { getActiveSandbox, isServiceAllowed } from '../utils/sandbox-state.js';
 import { removeSandboxRuntimeInfo, sandboxTitlePrefix } from '../utils/sandbox.js';
 import { finalizeSandboxStartup, seedSandboxIfRequested } from './sandbox-startup.js';
+import { restartApp } from './restart.js';
 
 // Register the custom schemes as privileged BEFORE app is ready.
 // standard+secure makes them behave like https for CSP/CORS; supportFetchAPI
@@ -471,12 +472,12 @@ app.whenReady().then(async () => {
   const windowManager = ipc.windowManager;
   ipc.helmControlService.on('restart-requested', () => {
     logger.info('[Main] Restart requested - relaunching with startup delay');
-    const relaunchArgs = process.argv
-      .slice(1)
-      .filter(arg => !arg.startsWith('--startup-delay=') && arg !== '--sandbox-reseed')
-      .concat([`--startup-delay=${RESTART_STARTUP_DELAY_MS}`]);
-    app.relaunch({ args: relaunchArgs });
-    app.quit();
+    restartApp(app, {
+      argv: process.argv,
+      startupDelayMs: RESTART_STARTUP_DELAY_MS,
+      // Only a sandbox takes the lock (see above); the real instance never has one to release.
+      holdsSingleInstanceLock: sandbox !== null,
+    });
   });
 
   // Start watching for incoming plan files from CLIs
