@@ -246,6 +246,8 @@ export function recordRemovedSession(
     ...(session.factoryId && session.createdBySessionId ? { createdBySessionId: session.createdBySessionId } : {}),
     ...(session.factoryId && session.reportsTo ? { reportsTo: session.reportsTo } : {}),
     ...(session.factoryId && session.factoryBranch ? { factoryBranch: session.factoryBranch } : {}),
+    ...(session.factoryId && session.factoryBaseSha ? { factoryBaseSha: session.factoryBaseSha } : {}),
+    ...(session.factoryId && session.factoryMergedSha ? { factoryMergedSha: session.factoryMergedSha } : {}),
     ...(session.factoryId && session.surfaced ? { surfaced: true } : {}),
     closedAt: event.timestamp,
     // Capture the project (id + name) so the bin's Project tree level renders

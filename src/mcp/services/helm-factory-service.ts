@@ -263,7 +263,9 @@ export class HelmFactoryService {
       store.save();
       const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.label, input.spawnOptions);
       sessionId = created.id;
-      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch });
+      // The commit the branch starts at: a tip that is still this is a branch with no work of its own.
+      const baseSha = (await factoryGit.git(path, ['rev-parse', 'HEAD'])).trim();
+      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch, factoryBaseSha: baseSha });
       if (plan && input.role.write === 'worktree') this.deps.claimPlan(sessionId, plan.id);
     } catch (error) {
       await this.rollbackBranch(projectDir, projectId, path, branch, sessionId);
@@ -405,6 +407,13 @@ export class HelmFactoryService {
         throw new Error(`"${child.name}" has uncommitted changes in ${childDir}: it must commit them before its branch can be merged.`);
       }
       if (await factoryGit.isAncestor(projectDir, recorded, home.branch)) {
+        // "Already part of the parent" is also what a branch with no commits looks like: it is only a merge that
+        // landed if the branch has work of its own, or Helm recorded the merge it made. Otherwise nothing is
+        // closed, removed or deleted: the worker has not done anything yet.
+        const tip = (await factoryGit.git(projectDir, ['rev-parse', `refs/heads/${recorded}`])).trim();
+        if (child.factoryBaseSha && tip === child.factoryBaseSha && !child.factoryMergedSha) {
+          throw new Error(`"${child.name}" has no commits on ${recorded}: its tip is still the commit it was cut from, so there is nothing to merge. It must commit its work in ${childDir} first. (To discard an empty member, the parent can use factory_cleanup.)`);
+        }
         steps.push({ step: 'merge', ok: true, detail: `${recorded} is already part of ${home.branch} (an earlier merge landed): finishing the cleanup` });
       } else {
         const outcome = await factoryGit.mergeBranch({
@@ -426,6 +435,8 @@ export class HelmFactoryService {
           };
         }
         commit = outcome.commit;
+        // Proof for a retry: if cleanup stops after this, the next call knows the merge really happened.
+        if (this.deps.sessionManager.hasSession(child.id)) this.deps.sessionManager.updateSession(child.id, { factoryMergedSha: commit });
         steps.push({ step: 'merge', ok: true, detail: `${recorded} -> ${home.branch} (${commit.slice(0, 8)})` });
       }
     } catch (error) {

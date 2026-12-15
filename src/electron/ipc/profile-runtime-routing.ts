@@ -90,6 +90,8 @@ export function createProfileRecycleBinRestorer(options: {
             ...(entry.createdBySessionId ? { createdBySessionId: entry.createdBySessionId } : {}),
             ...(entry.reportsTo ? { reportsTo: entry.reportsTo } : {}),
             ...(entry.factoryBranch ? { factoryBranch: entry.factoryBranch } : {}),
+            ...(entry.factoryBaseSha ? { factoryBaseSha: entry.factoryBaseSha } : {}),
+            ...(entry.factoryMergedSha ? { factoryMergedSha: entry.factoryMergedSha } : {}),
             ...(entry.surfaced ? { surfaced: true } : {}),
           });
         } catch (error) {

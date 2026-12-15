@@ -38,6 +38,8 @@ export interface RecycleBinEntry {
   createdBySessionId?: string;
   reportsTo?: string;
   factoryBranch?: string;
+  factoryBaseSha?: string;
+  factoryMergedSha?: string;
   surfaced?: boolean;
   /** The session's mission at close time — re-applied verbatim on restore. */
   mission?: SessionMission;

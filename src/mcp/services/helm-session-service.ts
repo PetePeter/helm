@@ -486,6 +486,8 @@ export class HelmSessionService {
       createdBySessionId: source.createdBySessionId,
       reportsTo: source.reportsTo,
       ...(source.factoryBranch ? { factoryBranch: source.factoryBranch } : {}),
+      ...(source.factoryBaseSha ? { factoryBaseSha: source.factoryBaseSha } : {}),
+      ...(source.factoryMergedSha ? { factoryMergedSha: source.factoryMergedSha } : {}),
       ...(source.surfaced ? { surfaced: true } : {}),
     });
     for (const child of this.sessionManager.getAllSessions()) {

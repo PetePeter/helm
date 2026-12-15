@@ -8,6 +8,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
+import { serializeSession } from '../../src/session/session-persistence.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
@@ -305,5 +306,42 @@ describe('the push goes where Helm recorded, not where the remote now points', (
     expect(h.factories.update(factory.id, { targetBranch: 'develop' }).pushUrl).toBeUndefined();
     h.factories.recordPushUrl(factory.id, 'https://x/y.git');
     expect(h.factories.update(factory.id, { pushToRemote: false }).pushUrl).toBeUndefined();
+  });
+});
+
+describe('a branch with no commits is not a merged branch', () => {
+  it('refuses to close, remove or delete a worker that has committed nothing, then lands it once it has', async () => {
+    const t = await team();
+    const empty = await t.h.service.factorySpawn(t.sm.sessionId, { roleId: 'worker', planId: t.h.planManager.create(t.h.workDir, 'Empty', 'x').humanId!, cliTypeId: 'claude-code' });
+    await expect(t.merge(t.sm.sessionId, empty.sessionId)).rejects.toThrow(/has no commits on .* nothing to merge/);
+    expect(t.h.sessions.has(empty.sessionId)).toBe(true);
+    expect(existsSync(empty.worktree!.path)).toBe(true);
+    expect(await branchExists(t.h.workDir, empty.worktree!.branch)).toBe(true);
+    expect(t.h.sessions.get(empty.sessionId)?.frozen).toBeFalsy();
+
+    commit(empty.worktree!.path, 'real.txt', 'work\n');
+    await expect(t.merge(t.sm.sessionId, empty.sessionId)).resolves.toMatchObject({ ok: true, merged: true });
+    expect(existsSync(join(t.sm.worktree!.path, 'real.txt'))).toBe(true);
+  });
+
+  it('records where the branch was cut, and the merge commit, on the session', async () => {
+    const t = await team();
+    const base = t.h.sessions.get(t.worker.sessionId)?.factoryBaseSha;
+    expect(base).toMatch(/^[0-9a-f]{40}$/);
+    expect(sh(t.sm.worktree!.path, 'rev-parse', t.worker.worktree!.baseBranch)).not.toBe('');
+    // The recorded merge lets a retry finish even though the branch is by then part of its parent's.
+    sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
+    t.h.sessions.set(t.worker.sessionId, { ...t.h.sessions.get(t.worker.sessionId)!, factoryBaseSha: sh(t.worker.worktree!.path, 'rev-parse', 'HEAD') });
+    await expect(t.merge(t.sm.sessionId, t.worker.sessionId)).rejects.toThrow(/no commits/);
+    t.h.sessions.set(t.worker.sessionId, { ...t.h.sessions.get(t.worker.sessionId)!, factoryMergedSha: 'abc' });
+    await expect(t.merge(t.sm.sessionId, t.worker.sessionId)).resolves.toMatchObject({ ok: true });
+  });
+
+  it('survives persistence and the recycle bin', () => {
+    const base = { id: 's', name: 'S', cliType: 'c', processId: 1, factoryId: 'f', factoryRoleId: 'worker', factoryBranch: 'P-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) };
+    expect(serializeSession(base as never)).toMatchObject({ factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
+    const appended: Array<Record<string, unknown>> = [];
+    recordRemovedSession({ sessionId: 's', timestamp: 1, session: { ...base, cliSessionName: 'c', workingDir: '/w' } } as never, { append: entry => { appended.push(entry); return { id: 'e', ...entry } as never; } }, () => {});
+    expect(appended[0]).toMatchObject({ factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
   });
 });

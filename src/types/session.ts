@@ -181,6 +181,10 @@ export interface SessionInfo {
   surfaced?: boolean;
   /** The git branch a factory session works on in its Helm worktree (case kept: workingDir is normalised). Persists. */
   factoryBranch?: string;
+  /** The commit the worktree branch was cut at (spawn time): a branch whose tip is still this has no work of its own. Persists. */
+  factoryBaseSha?: string;
+  /** The merge commit factory_merge made for this member's branch: proof a merge happened, for a retry after a half-done cleanup. Persists. */
+  factoryMergedSha?: string;
   /** An API-tool session: Helm hosts its agent loop (no CLI) and its pane
    *  defaults to the chat view. Ephemeral — re-derived from the CLI type at
    *  every (resume) spawn, so never persisted. */
