@@ -11,7 +11,7 @@
  * A member that was pulled back to the main window leaves a hatched placeholder
  * in its slot instead of a terminal.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
 import { formatSessionEta } from '../../session-eta.js';
 import { getCliDisplayName } from '../../utils.js';
@@ -40,14 +40,22 @@ const size = computed(() => ctx.dimensions.value[props.sessionId] ?? null);
 const bodyRef = ref<HTMLElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
-onMounted(() => {
-  if (!bodyRef.value) return;
-  ctx.registerBody(props.sessionId, bodyRef.value);
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => ctx.scheduleTileFit(props.sessionId));
-    resizeObserver.observe(bodyRef.value);
+/**
+ * The terminal surface exists only while the tile is live: a placeholder has no
+ * body, and a placeholder taken back gets one later, so this follows the element
+ * rather than the component's mount.
+ */
+watch(bodyRef, (el, previous) => {
+  if (previous) {
+    resizeObserver?.disconnect();
+    resizeObserver = null;
   }
-});
+  ctx.registerBody(props.sessionId, el);
+  if (el && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => ctx.scheduleTileFit(props.sessionId));
+    resizeObserver.observe(el);
+  }
+}, { flush: 'post', immediate: true });
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
@@ -56,7 +64,9 @@ onBeforeUnmount(() => {
 });
 
 /** Any press inside a live tile gives it the keyboard; a placeholder takes its session back instead. */
-function onPress(): void {
+function onPress(event: MouseEvent): void {
+  // Header and placeholder buttons act on their own; a press on one is not a focus or a take-back.
+  if ((event.target as HTMLElement).closest('button')) return;
   if (isInMain.value) void ctx.takeBack(props.sessionId);
   else ctx.focusTile(props.sessionId);
 }

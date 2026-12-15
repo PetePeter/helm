@@ -465,7 +465,7 @@ export function registerIPCHandlers(
     switchCli: (sessionId, cliType) => activeHelmControlService.switchSessionCli(sessionId, cliType),
     clone: (sessionId, cliType) => activeHelmControlService.cloneSession(sessionId, cliType === undefined ? {} : { cliType }),
   });
-  const grid = setupGridHandlers(sessionManager, windowManager, configLoader);
+  const grid = setupGridHandlers(sessionManager, windowManager, configLoader, registry.all().map(runtime => runtime.sessionManager));
   // Forward-declared so config:setFleetConfig can hot-apply the live fleet
   // stack (constructed below, ~line 460). The closure is only invoked at runtime on
   // a user config change, long after the controller exists.

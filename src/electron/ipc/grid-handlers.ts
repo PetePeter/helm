@@ -33,6 +33,8 @@ export function setupGridHandlers(
   sessionManager: SessionManager,
   windowManager: WindowManager,
   configLoader?: ConfigLoader,
+  /** Other profile runtimes' managers: a session of any of them closing must take its tile away. */
+  otherSessionManagers: readonly SessionManager[] = [],
 ): GridHandlers {
   const registry = new GridRegistry();
   const browserWindows = new Map<number, BrowserWindow>();
@@ -70,6 +72,8 @@ export function setupGridHandlers(
     });
     // A plain OS window: no dock menu and nothing to drag into the dock.
     win.setMenuBarVisibility(false);
+    // Ctrl+wheel is grid zoom here; Chromium's own page zoom must not fight it.
+    void win.webContents.setVisualZoomLevelLimits(1, 1);
     applyNavigationPolicy(win);
 
     void Promise.resolve(win.loadFile(getRendererHtmlPath(here), { query: { grid: '1', gridId: String(gridId) } }))
@@ -171,7 +175,8 @@ export function setupGridHandlers(
 
   // A session leaving (closed, or its process exited) takes its tile with it.
   const onSessionRemoved = ({ session }: { session: { id: string } }): void => controller.sessionGone(session.id);
-  sessionManager.on('session:removed', onSessionRemoved);
+  const removalSources = [...new Set([sessionManager, ...otherSessionManagers])];
+  for (const source of removalSources) source.on('session:removed', onSessionRemoved);
 
   return {
     controller,
@@ -181,7 +186,7 @@ export function setupGridHandlers(
       return win && !win.isDestroyed() ? win : undefined;
     },
     cleanup: () => {
-      sessionManager.off('session:removed', onSessionRemoved);
+      for (const source of removalSources) source.off('session:removed', onSessionRemoved);
     },
   };
 }
