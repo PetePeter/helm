@@ -97,6 +97,11 @@ const BYPASS_FLAGS: Array<{ pattern: RegExp; name: string; onlyFor?: 'none' }> =
   { pattern: /--(?:allow-)?dangerously-skip-permissions\b/, name: '--dangerously-skip-permissions' },
   { pattern: /--permission-mode[=\s]+["']?bypassPermissions/i, name: '--permission-mode bypassPermissions' },
   { pattern: /(?:--sandbox|(?:^|\s)-s)[=\s]+["']?danger-full-access/, name: '--sandbox danger-full-access' },
+  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?danger-full-access/, name: '-c sandbox_mode=danger-full-access' },
+  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?workspace-write/, name: '-c sandbox_mode=workspace-write', onlyFor: 'none' },
+  { pattern: /--allow-all-paths\b/, name: '--allow-all-paths' },
+  { pattern: /--allow-all-tools\b/, name: '--allow-all-tools' },
+  { pattern: /--allow-all\b(?!-)/, name: '--allow-all' },
   { pattern: /--full-auto\b/, name: '--full-auto', onlyFor: 'none' },
 ];
 

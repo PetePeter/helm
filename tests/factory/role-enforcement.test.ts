@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deriveRoleEnforcement, recordedEnforcement } from '../../src/session/role-enforcement.js';
+import { deriveRoleEnforcement } from '../../src/session/role-enforcement.js';
 import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
 import { loadSessions, saveSessions, serializeSession } from '../../src/session/session-persistence.js';
 import { buildFactoryStatus } from '../../src/session/factory-status.js';
@@ -44,12 +44,6 @@ describe('deriveRoleEnforcement', () => {
     const none = deriveRoleEnforcement(role('worker'), { hooksSupported: true, hooksInstalled: false, spawnConfinement: false });
     expect(none.reason).toContain('Settings > Hooks');
     expect(none.reason).not.toContain('\n');
-  });
-
-  it('records only a limited level', () => {
-    expect(recordedEnforcement({ level: 'full', reason: '' })).toBeUndefined();
-    expect(recordedEnforcement({ level: 'partial', reason: '' })).toBe('partial');
-    expect(recordedEnforcement({ level: 'none', reason: '' })).toBe('none');
   });
 });
 

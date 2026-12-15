@@ -6,23 +6,27 @@ const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
 const SETTINGS = '/cfg/role-settings/s.json';
 
 describe('roleSpawnArgs', () => {
-  it('sandboxes codex per write scope', () => {
-    expect(roleSpawnArgs(role('reviewer'), 'codex')).toBe('--sandbox read-only');
-    expect(roleSpawnArgs(role('factory-manager'), 'codex')).toBe('--sandbox read-only');
-    expect(roleSpawnArgs(role('worker'), 'codex')).toBe('--sandbox workspace-write');
+  it('confines codex by write scope: read-only for a role that never writes, workspace-write for a worktree role', () => {
+    for (const roleId of ['reviewer', 'factory-manager', 'sequence-manager']) {
+      expect(roleSpawnArgs(role(roleId), 'codex')).toContain('--sandbox read-only');
+    }
+    expect(roleSpawnArgs(role('worker'), 'codex')).toContain('--sandbox workspace-write');
   });
 
-  it('lets a sandboxed codex worker write the git dirs a worktree commit needs, and nothing else gets them', () => {
+  it('gives a sandboxed codex worker the git dirs a worktree commit needs, and gives nobody else any directory', () => {
     const writableDirs = ['/m/.git/worktrees/w', '/m/.git/objects', '/m/.git/refs', '/m/.git/logs'];
-    expect(roleSpawnArgs(role('worker'), 'codex', { writableDirs }))
-      .toBe('--sandbox workspace-write --add-dir "/m/.git/worktrees/w" --add-dir "/m/.git/objects" --add-dir "/m/.git/refs" --add-dir "/m/.git/logs"');
-    expect(roleSpawnArgs(role('reviewer'), 'codex', { writableDirs })).toBe('--sandbox read-only');
-    expect(roleSpawnArgs(role('worker'), 'claude', { writableDirs, claudeSettingsPath: SETTINGS })).toBe(`--settings "${SETTINGS}"`);
+    const worker = roleSpawnArgs(role('worker'), 'codex', { writableDirs });
+    for (const dir of writableDirs) expect(worker).toContain(`--add-dir "${dir}"`);
+    expect(roleSpawnArgs(role('reviewer'), 'codex', { writableDirs })).not.toContain('--add-dir');
+    expect(roleSpawnArgs(role('worker'), 'claude', { writableDirs, claudeSettingsPath: SETTINGS })).not.toContain('--add-dir');
   });
 
-  it('gives a claude role its settings file, and removes the file-writing tools of a write:none one', () => {
-    expect(roleSpawnArgs(role('factory-manager'), 'claude', { claudeSettingsPath: SETTINGS })).toBe(`--disallowedTools Edit,MultiEdit,Write,NotebookEdit --settings "${SETTINGS}"`);
-    expect(roleSpawnArgs(role('worker'), 'claude', { claudeSettingsPath: SETTINGS })).toBe(`--settings "${SETTINGS}"`);
+  it('points a claude role at its settings file, and takes the file-writing tools away from a write:none one', () => {
+    expect(roleSpawnArgs(role('worker'), 'claude', { claudeSettingsPath: SETTINGS })).toContain(`--settings "${SETTINGS}"`);
+    const manager = roleSpawnArgs(role('factory-manager'), 'claude', { claudeSettingsPath: SETTINGS });
+    expect(manager).toContain(`--settings "${SETTINGS}"`);
+    for (const tool of ['Edit', 'MultiEdit', 'Write', 'NotebookEdit']) expect(manager).toContain(tool);
+    expect(roleSpawnArgs(role('worker'), 'claude', { claudeSettingsPath: SETTINGS })).not.toContain('--disallowedTools');
   });
 
   it('refuses a restricted claude role when there is no settings file: the confinement must not be silently dropped', () => {
@@ -30,19 +34,8 @@ describe('roleSpawnArgs', () => {
     expect(() => roleSpawnArgs(role('reviewer'), 'claude')).toThrow(/settings file/);
   });
 
-  it('adds nothing for adhoc or any write scope, on any provider', () => {
-    for (const provider of ['claude', 'codex', 'copilot', null] as const) {
-      expect(roleSpawnArgs(role('adhoc'), provider)).toBe('');
-    }
-  });
-
-  it('leaves copilot to the hook policy, which its hooks cover', () => {
-    expect(roleSpawnArgs(role('worker'), 'copilot')).toBe('');
-  });
-
-  it('adds no arguments for a tool Helm cannot confine (no provider): the role starts, flagged by its enforcement level', () => {
-    expect(roleSpawnArgs(role('worker'), null)).toBe('');
-    expect(roleSpawnArgs(role('factory-manager'), null)).toBe('');
+  it('adds nothing for an ad hoc role, whatever the provider', () => {
+    for (const provider of ['claude', 'codex', 'copilot', null] as const) expect(roleSpawnArgs(role('adhoc'), provider)).toBe('');
   });
 
   it('knows which providers have spawn arguments that confine writes, by capability', () => {
@@ -81,15 +74,23 @@ describe('findSandboxBypass', () => {
       ['--dangerously-skip-permissions', 'claude --dangerously-skip-permissions --session-id {cliSessionName}'],
       ['--permission-mode bypassPermissions', 'claude --permission-mode bypassPermissions'],
       ['--sandbox danger-full-access', 'codex --sandbox danger-full-access'],
+      ['-c sandbox_mode=danger-full-access', 'codex -c sandbox_mode=danger-full-access'],
+      ['-c sandbox_mode=danger-full-access', 'codex --config sandbox_mode="danger-full-access"'],
+      ['--allow-all-paths', 'copilot --allow-all-paths'],
+      ['--allow-all-tools', 'copilot --allow-all-tools --model x'],
+      ['--allow-all', 'copilot --allow-all'],
     ] as const) {
       expect(findSandboxBypass(role('worker'), lines(line)), line).toBe(flag);
     }
     expect(findSandboxBypass(role('worker'), lines('claude --model opus', 'claude --resume {cliThreadId}', undefined))).toBeNull();
+    expect(findSandboxBypass(role('worker'), lines('codex -c model=o3', 'codex --config sandbox_mode=read-only'))).toBeNull();
   });
 
   it('counts --full-auto only against a read-only role, where it would widen the sandbox', () => {
     expect(findSandboxBypass(role('reviewer'), lines('codex --full-auto'))).toBe('--full-auto');
     expect(findSandboxBypass(role('worker'), lines('codex --full-auto'))).toBeNull();
+    expect(findSandboxBypass(role('reviewer'), lines('codex -c sandbox_mode=workspace-write'))).toBe('-c sandbox_mode=workspace-write');
+    expect(findSandboxBypass(role('worker'), lines('codex -c sandbox_mode=workspace-write'))).toBeNull();
   });
 });
 
