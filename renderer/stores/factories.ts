@@ -1,0 +1,82 @@
+/**
+ * Factories store — the renderer's mirror of the backend's factory status.
+ *
+ * The backend is the only authority; this store never edits a factory locally.
+ * It holds what the pane needs between pushes: which factory is shown and which
+ * managers the user collapsed (both keyed by id so a rebuilt tree keeps them).
+ */
+
+import { defineStore } from 'pinia';
+import { computed, ref } from 'vue';
+import type { FactoryNode } from '../../src/types/factory.js';
+import { bridgeFactorySource, type FactoryPatch, type FactorySource, type FactoryUpdateResult } from '../factory/factory-source.js';
+
+let source: FactorySource = bridgeFactorySource;
+
+/** Swap the backend seam. Tests use a fake bridge here; production never calls it. */
+export function setFactorySource(next: FactorySource): void {
+  source = next;
+}
+
+export const useFactories = defineStore('factories', () => {
+  const factories = ref<FactoryNode[]>([]);
+  const selectedId = ref<string | null>(null);
+  const collapsedIds = ref<string[]>([]);
+  const loaded = ref(false);
+
+  /** The factory on screen: the chosen one, else the first so the pane is never blank. */
+  const selected = computed<FactoryNode | undefined>(
+    () => factories.value.find(factory => factory.id === selectedId.value) ?? factories.value[0],
+  );
+  const collapsed = computed(() => new Set(collapsedIds.value));
+
+  // A newer status (pushed or fetched) invalidates any older fetch still in flight.
+  let revision = 0;
+  let unsubscribe: (() => void) | null = null;
+
+  function apply(next: FactoryNode[]): void {
+    factories.value = next;
+    loaded.value = true;
+  }
+
+  async function refresh(): Promise<void> {
+    const mine = ++revision;
+    const status = await source.status();
+    if (mine === revision) apply(status.factories);
+  }
+
+  /** Idempotent: load once and follow pushes until `stop()`. */
+  function start(): void {
+    if (unsubscribe) return;
+    unsubscribe = source.subscribe(status => {
+      revision++;
+      apply(status.factories);
+    });
+    void refresh();
+  }
+
+  function stop(): void {
+    unsubscribe?.();
+    unsubscribe = null;
+  }
+
+  function select(factoryId: string): void {
+    selectedId.value = factoryId;
+  }
+
+  function toggleCollapsed(sessionId: string): void {
+    collapsedIds.value = collapsedIds.value.includes(sessionId)
+      ? collapsedIds.value.filter(id => id !== sessionId)
+      : [...collapsedIds.value, sessionId];
+  }
+
+  async function update(factoryId: string, patch: FactoryPatch): Promise<FactoryUpdateResult> {
+    if (Object.keys(patch).length === 0) return { ok: true };
+    const result = await source.update(factoryId, patch);
+    // The backend's push is the normal path; re-reading covers one that never comes.
+    if (result.ok) await refresh();
+    return result;
+  }
+
+  return { factories, selectedId, selected, collapsed, loaded, start, stop, refresh, select, toggleCollapsed, update };
+});

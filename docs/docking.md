@@ -38,8 +38,8 @@ new position rather than remounted.
 `DOCK_PANES` in `dock-types.ts` defines static pane identity. The general
 `dockPaneRegistry` also accepts runtime descriptors and matching components via
 `registerDockPane()` / `unregisterDockPane()`. Dynamic ids use a namespace, such
-as `sessions:<peerId>`; the dock model does not contain fleet-specific cases.
-Static panes keep their existing registry behavior.
+as `sessions:<peerId>` or `factory:main` ([factory-pane.md](factory-pane.md)); the dock model does not contain fleet- or factory-specific cases.
+Static panes keep their existing registry and profile behavior.
 
 | Field | Meaning |
 |-------|---------|
