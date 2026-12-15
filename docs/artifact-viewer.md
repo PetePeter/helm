@@ -95,16 +95,19 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
   path; an in-flight write consults a tombstone set before touching disk, so it cannot
   write back what that purge just removed. A quit that never runs cleanup (a native crash,
   Task Manager, Windows shutdown or logoff) loses at most the write in flight plus up to
-  1 s of draft autosave.
+  1 s of draft autosave. The blocking write used at quit retries a rename a scanner
+  refuses, like the async one.
 - **The marker (`layout.json`) means "complete and authoritative".** It is what makes the
   store win over a legacy `artifacts.yaml` at the next start, so it is written only
   once that is true: by the migration *after* its read-back check, or by an ordinary
-  flush *after* the artifacts it covers are on disk — never first, and never on the
-  fallback that runs when a migration could not be verified. A start that finds a
-  legacy file and no marker therefore always means "the migration did not finish": it
-  is redone from the legacy file, and the unfinished folder is set aside
-  (`artifacts.incomplete-<date>`), not built on. A crash anywhere in a migration or
-  its fallback cannot promote a partial store.
+  flush *after* the artifacts it covers are on disk — never first. The fallback that
+  runs when a migration could not be verified rewrites everything through the ordinary
+  path and earns its marker the same way, once ALL of it has landed and been read back
+  against memory, so work done in that run is not hidden at the next start. A start
+  that finds a legacy file and no marker therefore always means "the migration did not
+  finish": it is redone from the legacy file, and the unfinished folder is set aside
+  (`artifacts.incomplete-<date>`), not built on. A crash anywhere in a migration or its
+  fallback cannot promote a partial store.
 - **Lazy bodies.** Startup reads only `meta.json` files; a version's `content` is read
   from disk the first time something touches it (an accessor, so the `Artifact` shape
   callers see is unchanged, and it serialises like plain data over IPC/MCP). A read
@@ -121,22 +124,43 @@ so a change now costs one new body file plus a few-KB meta file, for that artifa
   deleted, edited or trimmed, and no history is dropped. Any failure leaves the old
   file in place and (without a marker) keeps trusting it next start; an unparseable
   one also keeps persistence off for that run, so a damaged file is never built over.
-  The same artifact id under two sessions migrates fine (folders are per session); the
-  same id twice in ONE session cannot share a folder, so that legacy file stays
-  authoritative. A stray legacy file beside a verified store (an older build was run
-  after migrating, and wrote a new `artifacts.yaml`) is merged — artifacts the store
-  lacks are brought over, the store wins on conflicts — and then set aside.
+  The same artifact id under two sessions migrates fine (folders are per session). The
+  same id twice in ONE session cannot share a folder (and the app can only address the
+  first), so the later one is kept under a fresh `<id>-dupN` id — logged, nothing
+  dropped, and the original file still has the original ids — which keeps the migration
+  deterministic instead of failing every start. A stray legacy file beside a verified
+  store (an older build was run after migrating, and wrote a new `artifacts.yaml`) is
+  merged — artifacts the store lacks are brought over, the store wins on conflicts — and
+  then set aside. Only a file written AFTER the store went live is merged: an older one
+  is a leftover of the migration itself (its rename was refused) and would resurrect
+  artifacts deleted since, so it is only set aside, retried at each start. An artifact
+  whose folder is already on disk is never overwritten, even one that failed to load.
   Attachments are a separate store keyed by artifact id (`artifact-attachments/`) and
   are untouched.
 - **Deleting an artifact and its attachments is one ordered step.** The attachments go
   *after* the artifact's folder is removed, in the same flush (`onRemoved`, which also
   writes the attachment index): a crash in between leaves orphaned attachments, which
-  startup prunes, never an artifact whose attachments have vanished.
+  startup prunes, never an artifact whose attachments have vanished. That startup
+  prune spares the attachments of artifacts the store holds on disk but could not load
+  (`unloadedArtifactIds`): they are not orphans, they are just not loaded yet.
+- **A body that cannot be read is never exported as empty.** The accessor returns '' for
+  it (a property read cannot throw) but does not remember that, and export,
+  open-externally, the phone download and the MCP file download refuse it with an error
+  (`assertBodyReadable`) instead of writing a blank file.
+- **A saved draft goes last.** On a save the draft file is removed only after the meta
+  that lists the new version has landed: a crash in between leaves a stale draft
+  (harmless — it equals what was saved), never a lost save.
 - **Attachment index** (`artifact-attachments/index.json`) is cached in memory and
   written on the next turn, atomically and flushed to the device (it used to be
   rewritten whole, synchronously and non-atomically, on every add and delete — twice per
-  compaction snapshot). Stale `.part` files, an index temp file and trash left by a
-  crash are swept at startup. Deleting an attachment directory is a rename
+  compaction snapshot). A streamed attachment is written as
+  `<uuid><ext>.<pid>.helm-part` — a name no stored attachment can have (those are
+  `<uuid>` or `<uuid>.<ext>`) — and renamed on commit. Stale ones, an index temp file
+  and trash left by a crash are swept at startup, never a file the index references.
+  An index that cannot be READ (a scanner holding it) is not treated as damaged: it is
+  neither renamed nor replaced by an empty one cached for the run; the call fails and
+  the next one tries again. Only an index that is there and does not parse is kept
+  aside as `index.json.corrupt-<ts>`. Deleting an attachment directory is a rename
   plus a background remove: a freshly written 100 MB transcript took up to ~2 s to
   delete synchronously while antivirus scanned it.
 

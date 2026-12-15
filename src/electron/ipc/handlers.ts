@@ -25,7 +25,7 @@ import { createProfileChatBrokerOptions } from '../../session/chat/profile-chat-
 import { setupHandoverHandlers } from './handover-handlers.js';
 import { RuntimeGroupManager } from '../../session/runtime-group-manager.js';
 import { saveRuntimeGroups, loadRuntimeGroups } from '../../session/runtime-group-persistence.js';
-import { pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
+import { artifactIdsToKeep, pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
 import type { Draft } from '../../types/draft.js';
 import type { SessionInfo, SessionUpdatedEvent } from '../../types/session.js';
 import { createDraftStore } from '../../session/draft-persistence.js';
@@ -314,10 +314,7 @@ export function registerIPCHandlers(
     );
     runtime.draftManager.pruneOrphans(new Set([...liveSessionIds, ...binSessionIds]));
     runtime.todoManager.pruneOrphans(new Set([...liveSessionIds, ...binSessionIds]));
-    const allArtifactIds = new Set(
-      Object.values(runtime.artifactManager.exportAll()).flat().map(a => a.id),
-    );
-    runtime.artifactAttachmentManager.pruneOrphans(allArtifactIds);
+    runtime.artifactAttachmentManager.pruneOrphans(artifactIdsToKeep(runtime.artifactManager));
   }
 
   // PlanManager loads from disk in its constructor — no explicit importAll needed

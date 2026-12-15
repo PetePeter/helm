@@ -58,6 +58,8 @@ export type ArtifactPersist = (all: Record<string, Artifact[]>, change: Artifact
 export interface ArtifactPersistLifecycle {
   drain(): Promise<void>;
   close(): void;
+  /** Ids of artifacts that exist on disk but could not be loaded (see ArtifactStore). */
+  unloadedArtifactIds?(): string[];
 }
 
 export class ArtifactManager extends EventEmitter {
@@ -330,6 +332,14 @@ export class ArtifactManager extends EventEmitter {
   /** Write anything the persist sink has pending and wait for it to land (app quit). */
   async flushPersist(): Promise<void> {
     await this.lifecycle?.drain();
+  }
+
+  /**
+   * Ids of artifacts the store holds on disk but could not load. They are not
+   * gone, so what belongs to them (attachments) is not an orphan.
+   */
+  unloadedArtifactIds(): string[] {
+    return this.lifecycle?.unloadedArtifactIds?.() ?? [];
   }
 
   /** Write anything pending now, blocking, and write through from then on (the profile runtime is going away). */

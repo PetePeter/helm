@@ -23,8 +23,11 @@
  * The marker (layout.json) says "this store is complete and authoritative; a
  * legacy artifacts.yaml beside it is stale". It is therefore written only once
  * that is true: by a migration after its read-back check, or by an ordinary
- * flush after the artifacts it covers are on disk — never first, and never on the
- * fallback that runs when a migration could not be verified.
+ * flush after the artifacts it covers are on disk — never first. The fallback
+ * that runs when a migration could not be verified rewrites everything through
+ * the ordinary path and earns its marker the same way, after its whole rewrite
+ * has landed AND been read back against memory, so work done in that run is not
+ * hidden at the next start.
  *
  * Removal only ever touches what the store itself wrote and knows: an artifact's
  * own folder, then its session folder if that is now empty (a plain rmdir, so
@@ -43,7 +46,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, rm, rmdir, stat, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { logger } from '../utils/logger.js';
 import type { Artifact, ArtifactDraft, ArtifactKind } from '../types/artifact.js';
 import type { ArtifactChange } from './artifact-manager.js';
@@ -185,8 +188,13 @@ export class ArtifactStore {
   /** A change other than a draft autosave is pending. */
   private urgent = false;
 
-  private markerAllowed = true;
+  /** Set when the fallback rewrite failed its read-back: this run never writes the marker. */
+  private markerBlocked = false;
+  /** The fallback's whole rewrite, awaiting landing and a read-back before the marker may be written. */
+  private verifyPending: Map<string, Artifact> | null = null;
   private markerPresent: boolean | null = null;
+  /** Artifact folders that exist on disk but could not be loaded (their attachments are not orphans). */
+  private readonly unloaded = new Set<string>();
   private closed = false;
 
   private readonly flusher: CoalescedFlusher;
@@ -235,6 +243,10 @@ export class ArtifactStore {
     rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 
+  protected async makeDir(path: string): Promise<void> {
+    await mkdir(path, { recursive: true });
+  }
+
   protected async writeAtomic(path: string, data: string): Promise<void> {
     await atomicWriteFile(path, data, { durable: true });
   }
@@ -267,6 +279,15 @@ export class ArtifactStore {
     return result;
   }
 
+  /**
+   * Folder names (an artifact's folder is named for its id) of artifacts that
+   * exist on disk but could not be loaded. They are not gone, so what belongs to
+   * them — attachments — must not be treated as orphaned.
+   */
+  unloadedArtifactIds(): string[] {
+    return [...this.unloaded];
+  }
+
   private listDirs(dir: string): string[] {
     try {
       return readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
@@ -282,11 +303,15 @@ export class ArtifactStore {
       meta = parseMeta(JSON.parse(readFileSync(join(dir, META_FILE), 'utf8')));
     } catch (error) {
       // A directory without meta is a write that never committed (or stray).
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') logger.error(`[ArtifactStore] Unreadable meta in ${dir}: ${String(error)}`);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logger.error(`[ArtifactStore] Unreadable meta in ${dir}: ${String(error)}`);
+        this.unloaded.add(basename(dir));
+      }
       return null;
     }
     if (!meta) {
       logger.error(`[ArtifactStore] Invalid meta in ${dir} — artifact skipped (left on disk)`);
+      this.unloaded.add(basename(dir));
       return null;
     }
     const ext = versionExtension(meta.kind);
@@ -357,10 +382,19 @@ export class ArtifactStore {
     return true;
   }
 
-  /** Queue every artifact for writing — used when a migration could not leave the new layout in place. */
-  markAllDirty(all: Record<string, Artifact[]>): void {
+  /**
+   * Queue every artifact for writing — used when a migration could not leave the
+   * new layout in place. With `verifyBeforeMarker` the marker waits until all of
+   * them have landed and been read back against memory.
+   */
+  markAllDirty(all: Record<string, Artifact[]>, options: { verifyBeforeMarker?: boolean } = {}): void {
+    if (options.verifyBeforeMarker) this.verifyPending = new Map();
     for (const artifacts of Object.values(all)) {
-      for (const artifact of artifacts) this.dirty.set(keyOf(artifact.sessionId, artifact.id), artifact);
+      for (const artifact of artifacts) {
+        const key = keyOf(artifact.sessionId, artifact.id);
+        this.dirty.set(key, artifact);
+        this.verifyPending?.set(key, artifact);
+      }
     }
     if (this.hasPending()) {
       this.urgent = true;
@@ -413,11 +447,6 @@ export class ArtifactStore {
     this.seqs.clear();
     this.nextSeq = 1;
     this.markerPresent = null;
-  }
-
-  /** Never write the layout marker this run (a migration that could not be verified). */
-  suppressLayoutMarker(): void {
-    this.markerAllowed = false;
   }
 
   private kick(): void {
@@ -496,14 +525,18 @@ export class ArtifactStore {
     }
 
     const draft = artifact.draft;
-    if (state?.draft !== draft) {
-      ops.push(draft
-        ? { path: join(dir, DRAFT_FILE), data: JSON.stringify({ content: draft.content, updatedAt: draft.updatedAt }) }
-        : { remove: join(dir, DRAFT_FILE) });
+    const draftChanged = state?.draft !== draft;
+    if (draftChanged && draft) {
+      ops.push({ path: join(dir, DRAFT_FILE), data: JSON.stringify({ content: draft.content, updatedAt: draft.updatedAt }) });
     }
 
     const meta = JSON.stringify(metaOf(artifact, seq));
     if (meta !== state?.meta) ops.push({ path: join(dir, META_FILE), data: meta });
+
+    // A saved draft is removed only AFTER the meta that lists its new version: a
+    // crash in between then costs a stale draft (harmless: it equals what was
+    // saved), never the save itself.
+    if (draftChanged && !draft) ops.push({ remove: join(dir, DRAFT_FILE) });
 
     return {
       dir,
@@ -540,7 +573,7 @@ export class ArtifactStore {
       if (this.tombstones.has(key)) continue;
       const plan = this.plan(artifact);
       try {
-        await mkdir(plan.dir, { recursive: true });
+        await this.makeDir(plan.dir);
         for (const op of plan.ops) {
           if (this.tombstones.has(key)) break;
           if ('remove' in op) await rm(op.remove, { force: true });
@@ -555,7 +588,19 @@ export class ArtifactStore {
       }
     }
 
-    for (const sessionId of work.prune) await this.pruneSessionDir(sessionId);
+    // An artifact removed while its write was running: its folder may have been
+    // (re)created after the removal landed. It is the removed artifact's own, so go.
+    const cleanup = new Set(work.prune);
+    for (const [key, artifact] of work.dirty) {
+      if (!this.tombstones.has(key)) continue;
+      try {
+        await this.removeArtifactDir(this.artifactDir(artifact.sessionId, artifact.id));
+      } catch (error) {
+        logger.warn(`[ArtifactStore] Could not clear leftovers of removed artifact ${artifact.id}: ${String(error)}`);
+      }
+      cleanup.add(artifact.sessionId);
+    }
+    for (const sessionId of cleanup) await this.pruneSessionDir(sessionId);
     if (ok) await this.commitMarkerAsync(work);
     await this.notifyRemoved(removedIds);
     return ok;
@@ -681,14 +726,14 @@ export class ArtifactStore {
    * compared) — never before.
    */
   commitLayout(extra: Record<string, unknown> = {}): void {
-    if (!this.markerAllowed) return;
+    if (this.markerBlocked) return;
     mkdirSync(this.rootDir, { recursive: true });
     this.writeAtomicSync(this.layoutPath, JSON.stringify({ format: LAYOUT_FORMAT, createdAt: Date.now(), ...extra }));
     this.markerPresent = true;
   }
 
   private async commitMarkerAsync(work: PendingWork): Promise<void> {
-    if (!this.markerAllowed || this.hasLayout() || !this.wroteAnything(work)) return;
+    if (!this.markerDue(work)) return;
     try {
       await mkdir(this.rootDir, { recursive: true });
       await this.writeAtomic(this.layoutPath, JSON.stringify({ format: LAYOUT_FORMAT, createdAt: Date.now() }));
@@ -699,7 +744,7 @@ export class ArtifactStore {
   }
 
   private commitMarkerIfDue(work: PendingWork): void {
-    if (!this.markerAllowed || this.hasLayout() || !this.wroteAnything(work)) return;
+    if (!this.markerDue(work)) return;
     try {
       this.commitLayout();
     } catch (error) {
@@ -707,9 +752,48 @@ export class ArtifactStore {
     }
   }
 
-  /** The marker is for a store that holds something; an empty flush leaves it alone. */
-  private wroteAnything(work: PendingWork): boolean {
-    return work.dirty.size > 0;
+  /**
+   * Whether this flush may put the marker down: the store holds something, no
+   * marker exists, and — for the fallback rewrite — every artifact of it has
+   * landed and reads back identical to memory.
+   */
+  private markerDue(work: PendingWork): boolean {
+    if (this.markerBlocked || this.hasLayout() || work.dirty.size === 0) return false;
+    if (!this.verifyPending) return true;
+    for (const key of [...this.verifyPending.keys()]) {
+      if (this.tombstones.has(key)) this.verifyPending.delete(key);
+      else if (!this.states.has(key)) return false; // not all of it has landed yet
+    }
+    // One read-back, once, in the rare fallback only: reading it all is worth the pause.
+    const problems = this.verifyOnDisk(this.verifyPending);
+    this.verifyPending = null;
+    if (problems.length > 0) {
+      logger.error(`[ArtifactStore] The rewritten store does not read back identical (${problems.slice(0, 5).join('; ')}); it will not be trusted over the legacy file`);
+      this.markerBlocked = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** Compare what this store believes it wrote with the files on disk, for these artifacts. */
+  private verifyOnDisk(artifacts: Map<string, Artifact>): string[] {
+    const problems: string[] = [];
+    for (const [key, artifact] of artifacts) {
+      const state = this.states.get(key);
+      if (!state) continue;
+      const dir = this.artifactDir(artifact.sessionId, artifact.id);
+      const ext = versionExtension(artifact.kind);
+      try {
+        if (readFileSync(join(dir, META_FILE), 'utf8') !== state.meta) problems.push(`${artifact.id}: meta differs`);
+        for (const v of artifact.versions) {
+          if (v.version > state.maxVersion) continue; // appended since: not part of what was just written
+          if (readFileSync(join(dir, `v${v.version}.${ext}`), 'utf8') !== v.content) problems.push(`${artifact.id}: version ${v.version} differs`);
+        }
+      } catch (error) {
+        problems.push(`${artifact.id}: unreadable (${String(error)})`);
+      }
+    }
+    return problems;
   }
 
   /**

@@ -28,3 +28,19 @@ export function pruneOrphanArtifacts(
   }
   return pruned;
 }
+
+/**
+ * The artifact ids whose attachments must survive the startup prune: every loaded
+ * artifact AND every one the store holds on disk but could not load (damaged or
+ * transiently unreadable meta). Pruning by the loaded set alone would delete a
+ * skipped artifact's attachments — up to 100 MB each — and bring it back with
+ * dead links once it loads again.
+ */
+export function artifactIdsToKeep(manager: {
+  exportAll(): Record<string, Array<{ id: string }>>;
+  unloadedArtifactIds(): string[];
+}): Set<string> {
+  const keep = new Set<string>(manager.unloadedArtifactIds());
+  for (const artifacts of Object.values(manager.exportAll())) for (const artifact of artifacts) keep.add(artifact.id);
+  return keep;
+}

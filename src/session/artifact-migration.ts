@@ -8,20 +8,35 @@
  * identical — same sessions, ids, order, metadata, drafts and every version
  * body. Anything short of that leaves the old file exactly where it was.
  *
+ * The layout marker is what makes the new store win over a legacy file at the
+ * next start, so it is written only after that proof. When the proof fails the
+ * data is rewritten through the ordinary write path, and that rewrite earns its
+ * marker the same way — once all of it has landed and been read back — so work
+ * done in that run is not hidden. A start that finds a legacy file and NO marker
+ * therefore always means "the migration did not finish": it is redone from the
+ * legacy file (the unfinished folder is set aside, not built on). A start that
+ * finds both means the store was verified and the legacy file is stale.
+ *
  * Attachments are not part of the move: they live in their own store keyed by
  * artifact id (ArtifactAttachmentManager) and artifact ids do not change.
  */
 
 import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { logger } from '../utils/logger.js';
 import type { Artifact } from '../types/artifact.js';
 import { ArtifactStore, type ArtifactStoreOptions } from './artifact-store.js';
 import { loadLegacyArtifacts } from './artifact-persistence.js';
 
+export interface RenamedDuplicate { sessionId: string; from: string; to: string; title: string }
+
 export type MigrationResult =
   | { status: 'none' }
-  | { status: 'migrated'; sessions: number; artifacts: number; versions: number; backup?: string; ms: number }
+  | {
+    status: 'migrated'; sessions: number; artifacts: number; versions: number; backup?: string; ms: number;
+    /** Artifacts that shared an id with an earlier one in the same session and were given a fresh id. */
+    renamedDuplicates: RenamedDuplicate[];
+  }
   /**
    * The new layout was already authoritative, so the legacy file is stale. It is
    * returned (when readable) for the caller to merge what the store lacks — an
@@ -68,6 +83,41 @@ function isOccupied(path: string): boolean {
 
 function countVersions(all: Record<string, Artifact[]>): number {
   return Object.values(all).flat().reduce((sum, a) => sum + a.versions.length, 0);
+}
+
+/**
+ * Within one session an artifact id must be unique: the app addresses artifacts
+ * by id, and the store keeps one folder per id. A legacy file that lists the same
+ * id twice in a session keeps BOTH artifacts — the first (the one the app could
+ * always reach) keeps its id, each later one gets a fresh `<id>-dupN` — so the
+ * migration is deterministic and nothing is dropped or hidden. The rename is
+ * logged; the original file, set aside whole, still has the original ids.
+ */
+export function renameDuplicateIds(all: Record<string, Artifact[]>): {
+  data: Record<string, Artifact[]>;
+  renamed: RenamedDuplicate[];
+} {
+  const renamed: RenamedDuplicate[] = [];
+  const data: Record<string, Artifact[]> = {};
+  for (const [sessionId, list] of Object.entries(all)) {
+    const used = new Set(list.map(a => a.id));
+    const seen = new Set<string>();
+    data[sessionId] = list.map(artifact => {
+      if (!seen.has(artifact.id)) {
+        seen.add(artifact.id);
+        return artifact;
+      }
+      let n = 2;
+      while (used.has(`${artifact.id}-dup${n}`)) n++;
+      const id = `${artifact.id}-dup${n}`;
+      used.add(id);
+      seen.add(id);
+      renamed.push({ sessionId, from: artifact.id, to: id, title: artifact.title });
+      logger.warn(`[ArtifactMigration] Session ${sessionId} lists artifact id ${artifact.id} twice; "${artifact.title}" is kept as ${id}`);
+      return { ...artifact, id };
+    });
+  }
+  return { data, renamed };
 }
 
 /**
@@ -127,7 +177,7 @@ export function migrateLegacyArtifacts(
   if (store.hasLayout()) {
     logger.warn(`[ArtifactMigration] ${basename(legacyFile)} found beside an existing per-session store`);
     const read = loadLegacyArtifacts(legacyFile);
-    return { status: 'superseded', ...(read.status === 'ok' ? { legacy: read.data } : {}) };
+    return { status: 'superseded', ...(read.status === 'ok' ? { legacy: renameDuplicateIds(read.data).data } : {}) };
   }
 
   const started = Date.now();
@@ -137,15 +187,12 @@ export function migrateLegacyArtifacts(
     return { status: 'unreadable', error: read.error };
   }
   if (read.status === 'missing') return { status: 'none' };
-  const { data } = read;
+  const { data, renamed } = renameDuplicateIds(read.data);
 
   const fail = (reason: string): MigrationResult => {
     logger.error(`[ArtifactMigration] ${reason}; ${basename(legacyFile)} left in place`);
     if (existsSync(store.rootDir)) setAside(store.rootDir, 'failed', now());
     store.resetKnownState();
-    // Whatever the fallback now writes is not a verified store: no marker, so a
-    // restart (even one that follows a crash mid-write) trusts the legacy file.
-    store.suppressLayoutMarker();
     return { status: 'unverified', reason, data };
   };
 
@@ -179,6 +226,7 @@ export function migrateLegacyArtifacts(
     artifacts: Object.values(data).reduce((sum, list) => sum + list.length, 0),
     versions: countVersions(data),
     ms: Date.now() - started,
+    renamedDuplicates: renamed,
   };
   const backup = setAside(legacyFile, 'migrated', now());
   logger.info(
@@ -217,8 +265,9 @@ export function openArtifactStorage(options: {
     return { store: null, artifacts: {}, migration };
   }
   if (migration.status === 'unverified') {
-    // The data is whole in memory; rewrite it through the normal write path.
-    store.markAllDirty(migration.data);
+    // The data is whole in memory; rewrite it through the normal write path. That
+    // rewrite earns the marker once all of it has landed and read back identical.
+    store.markAllDirty(migration.data, { verifyBeforeMarker: true });
     return { store, artifacts: migration.data, migration };
   }
   const artifacts = store.loadAll();
@@ -232,6 +281,14 @@ export function openArtifactStorage(options: {
  * new one; its artifacts would be hidden by the store winning. Bring over what
  * the store does not have (the store wins on any conflict), write it, and only
  * then set the stale file aside. If the merge cannot be written the file stays.
+ *
+ * Only a file written AFTER the store went live can hold anything new. One older
+ * than the layout marker is a leftover of the migration itself (its rename was
+ * refused, or the process died before it): merging it would resurrect artifacts
+ * the user has deleted since, so it is just set aside — retried at every start
+ * until the rename succeeds. And an artifact whose folder is already on disk is
+ * never overwritten, even one the store could not load: the folder may hold newer
+ * versions than the stale copy.
  */
 function mergeStaleLegacy(
   store: ArtifactStore,
@@ -240,20 +297,38 @@ function mergeStaleLegacy(
   legacy: Record<string, Artifact[]> | undefined,
   now: (() => number) | undefined,
 ): void {
+  const file = basename(legacyFile);
+  const writtenAfterStoreWentLive = isNewerThanMarker(store, legacyFile);
   const missing: Record<string, Artifact[]> = {};
-  for (const [sessionId, list] of Object.entries(legacy ?? {})) {
-    const have = new Set((artifacts[sessionId] ?? []).map(a => a.id));
-    const extra = list.filter(a => !have.has(a.id));
-    if (extra.length > 0) missing[sessionId] = extra;
+  let kept = 0;
+  if (writtenAfterStoreWentLive) {
+    for (const [sessionId, list] of Object.entries(legacy ?? {})) {
+      const have = new Set((artifacts[sessionId] ?? []).map(a => a.id));
+      const extra = list.filter(a => {
+        if (have.has(a.id) || existsSync(store.artifactDir(sessionId, a.id))) { kept++; return false; }
+        return true;
+      });
+      if (extra.length > 0) missing[sessionId] = extra;
+    }
   }
   const count = Object.values(missing).reduce((sum, list) => sum + list.length, 0);
   if (count > 0) {
     if (!store.writeSync(missing)) {
-      logger.error(`[ArtifactMigration] Could not write ${count} artifact(s) found in ${basename(legacyFile)}; it was left in place`);
+      logger.error(`[ArtifactMigration] Could not write ${count} artifact(s) found in ${file}; it was left in place`);
       return;
     }
     for (const [sessionId, list] of Object.entries(missing)) (artifacts[sessionId] ??= []).push(...list);
-    logger.info(`[ArtifactMigration] Merged ${count} artifact(s) written by an older build from ${basename(legacyFile)}`);
+    logger.info(`[ArtifactMigration] Merged ${count} artifact(s) written by an older build from ${file}`);
   }
-  setAsideLegacy(legacyFile, now);
+  const backup = setAsideLegacy(legacyFile, now);
+  if (!backup) logger.warn(`[ArtifactMigration] ${file} is stale but could not be renamed; it is kept and will be retried at the next start`);
+  else if (kept > 0) logger.warn(`[ArtifactMigration] ${kept} artifact(s) in ${file} also exist in the store; the store's version was kept. The original is preserved as ${basename(backup)}`);
+}
+
+function isNewerThanMarker(store: ArtifactStore, legacyFile: string): boolean {
+  try {
+    return statSync(legacyFile).mtimeMs > statSync(join(store.rootDir, 'layout.json')).mtimeMs;
+  } catch {
+    return false;
+  }
 }

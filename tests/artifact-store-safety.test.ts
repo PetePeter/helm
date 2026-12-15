@@ -20,6 +20,9 @@ import * as YAML from 'yaml';
 import { ArtifactAttachmentManager } from '../src/session/artifact-attachment-manager.js';
 import { ArtifactManager } from '../src/session/artifact-manager.js';
 import { ArtifactStore, storageName, type ArtifactStoreOptions } from '../src/session/artifact-store.js';
+import { artifactIdsToKeep } from '../src/session/artifact-orphan-prune.js';
+import { assertBodyReadable } from '../src/session/artifact-lazy-version.js';
+import { selectArtifactVersion } from '../src/session/artifact-download.js';
 import { openArtifactStorage } from '../src/session/artifact-migration.js';
 import type { Artifact } from '../src/types/artifact.js';
 import { buildLargeStore } from './helpers/large-artifact-store.js';
@@ -47,6 +50,14 @@ class FaultyStore extends ArtifactStore {
   failRemovals = 0;
   gate: Promise<void> | null = null;
   reachedGate = false;
+  /** Holds the folder creation itself, so a removal can land between "decided to write" and "folder exists". */
+  dirGate: Promise<void> | null = null;
+  reachedDirGate = false;
+
+  protected override async makeDir(path: string): Promise<void> {
+    if (this.dirGate) { this.reachedDirGate = true; await this.dirGate; }
+    return super.makeDir(path);
+  }
 
   protected override async removeArtifactDir(path: string): Promise<void> {
     if (this.failRemovals > 0) { this.failRemovals--; throw busy(); }
@@ -123,15 +134,83 @@ describe('HIGH: a crash after a failed migration check never promotes a partial 
     expect(readdirSync(artifactsDir).length).toBeGreaterThan(0);
   });
 
-  it('the fallback rewrite never writes the marker, even when it completes', async () => {
-    const { yaml } = legacy();
-    const { store, migration } = openTampered();
+  it('the fallback writes the marker only after its whole rewrite has landed and been read back', async () => {
+    const { yaml, all } = legacy();
+    const { store, artifacts, migration } = openTampered();
     expect(migration.status).toBe('unverified');
+    expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(false); // nothing written yet
+
+    await store!.drain();
+
+    expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(true);
+    expect(Object.values(artifacts).flat()).toHaveLength(Object.values(all).flat().length);
+    // The next start finds a verified store and a stale legacy file: nothing to redo, nothing hidden.
+    const restarted = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+    expect(restarted.migration.status).toBe('superseded');
+    expect(restarted.artifacts).toEqual(YAML.parse(yaml).artifacts);
+  });
+
+  it('work done in an unverified run is still there at the next start (transient failure)', async () => {
+    const { yaml } = legacy();
+    class FailsOnce extends ArtifactStore {
+      failures = 1;
+      override importAllSync(all: Record<string, Artifact[]>, options?: { flush?: boolean }): void {
+        if (this.failures-- > 0) throw new Error('EIO: a transient write error');
+        super.importAllSync(all, options);
+      }
+    }
+    // Run 1: the migration fails once, so the data is served from the legacy file and rewritten.
+    const run1 = openArtifactStorage({
+      dir: artifactsDir, legacyFile, now: () => NOW, coalesceMs: 10,
+      createStore: (dir, options) => new FailsOnce(dir, options),
+    });
+    expect(run1.migration.status).toBe('unverified');
+    const manager1 = new ArtifactManager((a, c) => run1.store!.record(a, c), () => ++clock, undefined, run1.store!);
+    manager1.importAll(run1.artifacts);
+    const edited = manager1.getForSession('session-0')[0];
+    manager1.update(edited.id, 'edited in run 1');
+    const created = manager1.create('session-0', 'RUN1 NEW ARTIFACT', 'markdown', 'made in run 1');
+    await manager1.flushPersist();
+
+    // Run 2: a clean start. Nothing may be hidden, discarded or set aside again.
+    const run2 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+    expect(run2.migration.status).toBe('superseded');
+    const titles = run2.artifacts['session-0'].map(a => a.title);
+    expect(titles).toContain('RUN1 NEW ARTIFACT');
+    const back = run2.artifacts['session-0'].find(a => a.id === edited.id)!;
+    expect(back.versions[back.versions.length - 1].content).toBe('edited in run 1');
+    expect(run2.artifacts['session-0'].find(a => a.id === created.id)!.versions[0].content).toBe('made in run 1');
+    expect(readdirSync(root).filter(name => /^artifacts\.(incomplete|failed)-/.test(name))).toEqual([]);
+    expect(readFileSync(`${legacyFile}.migrated-2026-12-16`, 'utf8')).toBe(yaml);
+
+    // Run 3: settled.
+    const run3 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+    expect(run3.migration.status).toBe('none');
+    expect(run3.artifacts['session-0'].map(a => a.title)).toEqual(titles);
+  });
+
+  it('does not write the marker if the fallback rewrite does not read back identical', async () => {
+    legacy();
+    class LosesABody extends TamperingStore {
+      lost = false;
+      // The first version-2 body silently goes missing: the write "succeeds", the disk disagrees.
+      protected override async writeAtomic(path: string, data: string): Promise<void> {
+        if (path.endsWith('v2.md') && !this.lost) { this.lost = true; return; }
+        return super.writeAtomic(path, data);
+      }
+      protected override writeAtomicSync(path: string, data: string): void {
+        if (path.endsWith('v2.md') && !this.lost) { this.lost = true; return; }
+        super.writeAtomicSync(path, data);
+      }
+    }
+    const { store } = openArtifactStorage({
+      dir: artifactsDir, legacyFile, now: () => NOW, coalesceMs: 10,
+      createStore: (dir, options) => new LosesABody(dir, options),
+    });
 
     await store!.drain();
 
     expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(false);
-    expect(readFileSync(legacyFile, 'utf8')).toBe(yaml);
   });
 
   it('a rewrite interrupted part-way leaves the legacy file in place, and a restart redoes the migration', async () => {
@@ -165,6 +244,7 @@ describe('HIGH: a crash after a failed migration check never promotes a partial 
     });
 
     expect(first.migration.status).toBe('unverified');
+    first.store!.dispose(); // this run is "killed": its fallback rewrite never happens
     expect(readFileSync(legacyFile, 'utf8')).toBe(yaml);
     const again = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
     expect(again.migration.status).toBe('migrated');
@@ -514,8 +594,8 @@ describe('stray temp files', () => {
     const added = attachments.add('art-1', { filename: 'a.bin', content: Buffer.from('x') });
     await attachments.drain();
     const base = join(root, 'artifact-attachments');
-    const part = join(base, 'art-1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl.part');
-    const live = join(base, 'art-1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl.part');
+    const part = join(base, 'art-1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl.4242.helm-part');
+    const live = join(base, 'art-1', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl.4242.helm-part');
     const tmp = join(base, 'index.json.4242.3.tmp');
     for (const file of [part, live, tmp]) writeFileSync(file, 'partial');
     old(part); old(tmp);
@@ -552,20 +632,33 @@ describe('duplicate and stray legacy data', { timeout: 30_000 }, () => {
     expect(artifacts.b[0].versions[0].content).toBe('in b');
   });
 
-  it('keeps the legacy file when one session lists the same artifact id twice (they cannot share a folder)', () => {
+  it('keeps both when one session lists the same artifact id twice, and settles after one start', () => {
     const twin = (title: string): Artifact => ({
       id: 'twin', sessionId: 's', title, kind: 'markdown', createdAt: 1, updatedAt: 1,
-      versions: [{ version: 1, content: title, createdAt: 1 }],
+      versions: [{ version: 1, content: `body of ${title}`, createdAt: 1 }],
     });
     const yaml = YAML.stringify({ artifacts: { s: [twin('first'), twin('second')] } });
     writeFileSync(legacyFile, yaml, 'utf8');
 
-    const { migration, artifacts } = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+    const run1 = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
 
-    expect(migration.status).toBe('unverified');
-    expect(readFileSync(legacyFile, 'utf8')).toBe(yaml);
-    expect(artifacts.s.map(a => a.title)).toEqual(['first', 'second']);
-    expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(false);
+    expect(run1.migration.status).toBe('migrated');
+    expect(run1.artifacts.s.map(a => a.title)).toEqual(['first', 'second']);
+    expect(run1.artifacts.s.map(a => a.versions[0].content)).toEqual(['body of first', 'body of second']);
+    expect(new Set(run1.artifacts.s.map(a => a.id)).size).toBe(2); // each addressable on its own
+    expect(run1.artifacts.s[0].id).toBe('twin'); // the one the app could always reach keeps its id
+    expect(run1.migration.status === 'migrated' && run1.migration.renamedDuplicates).toEqual([
+      { sessionId: 's', from: 'twin', to: run1.artifacts.s[1].id, title: 'second' },
+    ]);
+    expect(readFileSync(`${legacyFile}.migrated-2026-12-16`, 'utf8')).toBe(yaml); // the original, untouched
+
+    // Restarts find a settled store: nothing redone, nothing set aside again.
+    for (let i = 0; i < 3; i++) {
+      const again = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+      expect(again.migration.status).toBe('none');
+      expect(again.artifacts.s.map(a => a.title)).toEqual(['first', 'second']);
+    }
+    expect(readdirSync(root).filter(name => /^artifacts\.(incomplete|failed)-/.test(name))).toEqual([]);
   });
 
   it('merges what an older build wrote after migration instead of hiding it', async () => {
@@ -583,6 +676,8 @@ describe('duplicate and stray legacy data', { timeout: 30_000 }, () => {
     writeFileSync(legacyFile, YAML.stringify({ artifacts: {
       'session-0': [{ ...known, title: 'would be a conflict' }, fromOldBuild],
     } }), 'utf8');
+    const later = new Date(Date.now() + 60_000); // written by the older build AFTER the store went live
+    utimesSync(legacyFile, later, later);
 
     const second = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
 
@@ -595,5 +690,179 @@ describe('duplicate and stray legacy data', { timeout: 30_000 }, () => {
     const third = openArtifactStorage({ dir: artifactsDir, legacyFile: join(root, 'none.yaml') });
     expect(third.artifacts['session-0'].find(a => a.id === 'made-by-old-build')!.versions[0].content).toBe('written while downgraded');
     await second.store!.drain();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('a durable clear leaves no empty folder behind a write that was about to create it', () => {
+  it('removes the folder an in-flight write creates after the removal', async () => {
+    const { manager, store } = openFaulty();
+    const art = manager.create('s1', 'A', 'markdown', 'v1');
+    await manager.flushPersist();
+
+    let release!: () => void;
+    store.dirGate = new Promise<void>(resolve => { release = resolve; });
+    manager.update(art.id, 'v2');
+    await vi.waitFor(() => expect(store.reachedDirGate).toBe(true), { timeout: 5000 });
+
+    manager.clearSession('s1', true); // the removal lands first…
+    release(); // …then the held mkdir recreates the artifact folder
+    await manager.flushPersist();
+    await store.flushNow();
+
+    expect(existsSync(join(artifactsDir, 's1'))).toBe(false);
+  });
+});
+
+describe('attachments of an artifact the store could not load are not orphans', () => {
+  it('keeps them through the startup prune, and still prunes the truly orphaned', async () => {
+    const attachments = new ArtifactAttachmentManager(root);
+    const { manager } = openFaulty();
+    const sound = manager.create('s1', 'Sound', 'markdown', 'a');
+    const damaged = manager.create('s1', 'Damaged', 'markdown', 'b');
+    await manager.flushPersist();
+    const keepFile = attachments.add(damaged.id, { filename: 'keep.bin', content: Buffer.from('k') });
+    const soundFile = attachments.add(sound.id, { filename: 'sound.bin', content: Buffer.from('s') });
+    const orphanFile = attachments.add('long-gone-artifact', { filename: 'orphan.bin', content: Buffer.from('o') });
+    await attachments.drain();
+    writeFileSync(join(dirOf('s1', damaged.id), 'meta.json'), '{ "format": 1, "id": "tru'); // unreadable at startup
+
+    const { manager: restarted } = openFaulty();
+    expect(restarted.count('s1')).toBe(1);
+    attachments.pruneOrphans(artifactIdsToKeep(restarted));
+
+    expect(attachments.list(damaged.id)).toEqual([keepFile]);
+    expect(attachments.list(sound.id)).toEqual([soundFile]);
+    expect(attachments.list('long-gone-artifact')).toEqual([]);
+    expect(orphanFile.artifactId).toBe('long-gone-artifact');
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('a saved draft is never lost to a crash between its body and its meta', () => {
+  it('keeps the draft until the meta that lists the saved version has landed', async () => {
+    class MetaWriteFails extends FaultyStore {
+      failMeta = false;
+      protected override async writeAtomic(path: string, data: string): Promise<void> {
+        if (this.failMeta && path.endsWith('meta.json')) throw new Error('killed before the meta landed');
+        return super.writeAtomic(path, data);
+      }
+    }
+    const { store, artifacts } = openArtifactStorage({
+      dir: artifactsDir, legacyFile, createStore: (dir, options) => new MetaWriteFails(dir, options),
+    });
+    const faulty = store as MetaWriteFails;
+    const manager = new ArtifactManager((a, c) => faulty.record(a, c), () => ++clock, undefined, faulty);
+    manager.importAll(artifacts);
+    const art = manager.create('s1', 'Plan', 'markdown', 'v1');
+    manager.setDraft(art.id, 'what I was typing');
+    await manager.flushPersist();
+
+    faulty.failMeta = true; // the process dies after the new body and before the meta
+    manager.commitDraft(art.id, 'what I saved');
+    await faulty.flushNow();
+
+    expect(existsSync(join(dirOf('s1', art.id), 'v2.md'))).toBe(true);
+    expect(JSON.parse(readFileSync(join(dirOf('s1', art.id), 'draft.json'), 'utf8')).content).toBe('what I was typing');
+    // After the "restart" the draft is still there to be saved again, and v1 is intact.
+    const back = reload().get(art.id)!;
+    expect(back.versions.map(v => v.content)).toEqual(['v1']);
+    expect(back.draft?.content).toBe('what I was typing');
+  });
+
+  it('removes the draft once the save has fully landed', async () => {
+    const { manager } = openFaulty();
+    const art = manager.create('s1', 'Plan', 'markdown', 'v1');
+    manager.setDraft(art.id, 'typing');
+    await manager.flushPersist();
+    manager.commitDraft(art.id, 'saved');
+    await manager.flushPersist();
+
+    expect(existsSync(join(dirOf('s1', art.id), 'draft.json'))).toBe(false);
+    expect(reload().get(art.id)!.versions.map(v => v.content)).toEqual(['v1', 'saved']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('a stale legacy file beside the store', () => {
+  const legacyWith = (artifacts: Artifact[]): string =>
+    YAML.stringify({ artifacts: { 'session-0': artifacts } });
+
+  function migrated(): { all: Record<string, Artifact[]> } {
+    const { all } = buildLargeStore({ sessions: 2, artifacts: 4, manifestoVersions: 3, manifestoVersionBytes: 300, smallVersionBytes: [100, 200] });
+    writeFileSync(legacyFile, YAML.stringify({ artifacts: all }), 'utf8');
+    expect(openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW }).migration.status).toBe('migrated');
+    return { all };
+  }
+
+  it('does not resurrect an artifact deleted since the migration (its rename had been refused)', async () => {
+    const { all } = migrated();
+    const doomed = all['session-0'][0];
+    const { manager } = openFaulty();
+    manager.delete(doomed.id);
+    await manager.flushPersist();
+    // The rename of the legacy file never happened: the original is still there, older than the store.
+    writeFileSync(legacyFile, YAML.stringify({ artifacts: all }), 'utf8');
+    const past = new Date(Date.now() - 3_600_000);
+    utimesSync(legacyFile, past, past);
+
+    const restarted = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+
+    expect(restarted.migration.status).toBe('superseded');
+    expect(restarted.artifacts['session-0'].map(a => a.id)).not.toContain(doomed.id);
+    expect(existsSync(legacyFile)).toBe(false); // set aside, preserved
+  });
+
+  it('never overwrites an artifact whose folder is on disk, even one the store could not load', () => {
+    const { all } = migrated();
+    const victim = all['session-0'][0];
+    const folder = dirOf('session-0', victim.id);
+    const metaBefore = readFileSync(join(folder, 'meta.json'), 'utf8');
+    writeFileSync(join(folder, 'meta.json'), '{ "format": 1, "id": "tru'); // unreadable now
+    const damaged = readFileSync(join(folder, 'meta.json'), 'utf8');
+    const stale = { ...victim, versions: victim.versions.slice(0, 1), title: 'older copy' };
+    writeFileSync(legacyFile, legacyWith([stale]), 'utf8');
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(legacyFile, later, later);
+
+    const restarted = openArtifactStorage({ dir: artifactsDir, legacyFile, now: () => NOW });
+
+    expect(restarted.artifacts['session-0'].map(a => a.id)).not.toContain(victim.id);
+    expect(readFileSync(join(folder, 'meta.json'), 'utf8')).toBe(damaged); // untouched
+    expect(metaBefore).not.toBe(damaged);
+    expect(existsSync(join(folder, `v${victim.versions.length}.md`))).toBe(true); // its newest body is still there
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('a body that cannot be read is never handed out as an empty file', () => {
+  it('assertBodyReadable names the artifact and version, and passes once readable', async () => {
+    const { manager } = openFaulty();
+    const art = manager.create('s1', 'Report', 'markdown', 'body');
+    await manager.flushPersist();
+    const back = reload();
+    const body = join(dirOf('s1', art.id), 'v1.md');
+    renameSync(body, `${body}.away`);
+
+    expect(() => assertBodyReadable(back.get(art.id)!, back.get(art.id)!.versions[0])).toThrow(/Report.*version 1 cannot be read/);
+    renameSync(`${body}.away`, body);
+    expect(() => assertBodyReadable(back.get(art.id)!, back.get(art.id)!.versions[0])).not.toThrow();
+  });
+
+  it('the phone download refuses it', async () => {
+    const { manager } = openFaulty();
+    const art = manager.create('s1', 'Report', 'markdown', 'body');
+    await manager.flushPersist();
+    const back = reload();
+    const body = join(dirOf('s1', art.id), 'v1.md');
+    renameSync(body, `${body}.away`);
+
+    expect(() => selectArtifactVersion(back.get(art.id)!)).toThrow(/cannot be read/);
+    renameSync(`${body}.away`, body);
+    expect(selectArtifactVersion(back.get(art.id)!).content).toBe('body');
   });
 });
