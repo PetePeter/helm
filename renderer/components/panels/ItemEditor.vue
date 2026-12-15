@@ -5,8 +5,8 @@ import AppButton from '../common/AppButton.vue';
  * (session plan chip, planner list, canvas, + Add): fields left, body right.
  */
 import { ref, computed, watch, nextTick, toRef } from 'vue';
-import type { PlanStatus } from '../../src/types/plan.js';
-import type { PlanAttachment } from '../../src/types/plan-attachment.js';
+import type { PlanStatus } from '../../../src/types/plan.js';
+import type { PlanAttachment } from '../../../src/types/plan-attachment.js';
 import { formatDateTime } from '../../utils/date-format.js';
 import { getDisplayTitle } from '../../types.js';
 import PromptTextarea from '../common/PromptTextarea.vue';

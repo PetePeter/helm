@@ -20,7 +20,6 @@ import { checkForAppUpdate } from './useUpdateCheck.js';
 import { TerminalManager } from '../terminal/terminal-manager.js';
 import { formatElapsed } from '../../src/utils/time-parser.js';
 import { setTerminalManager, getTerminalManager } from '../runtime/terminal-provider.js';
-import { setupKeyboardRelay } from '../paste-handler.js';
 import { resolveNextTerminalId } from '../tab-cycling.js';
 import { sortSessions, type SessionSortField, type SortDirection } from '../sort-logic.js';
 import { findNavIndexBySessionId } from '../session-groups.js';

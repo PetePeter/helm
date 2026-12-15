@@ -52,7 +52,7 @@ import {
   openRuntimeGroupMoveSubmenu,
 } from './stores/modal-bridge.js';
 import ItemEditor from './components/panels/ItemEditor.vue';
-import type { ScheduledTask } from '../../src/types/scheduled-task.js';
+import type { ScheduledTask } from '../src/types/scheduled-task.js';
 import {
   setPlanEditorOpener as setPlanEditorCompatibilityOpener,
   setItemEditorCloser as setItemEditorCompatibilityCloser,
