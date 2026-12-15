@@ -106,7 +106,7 @@ export function registerHelmArtifactProtocol(
 ): void {
   // Cached per registration (not module scope) so a re-registration — or a
   // test with a different path — never serves a stale bundle.
-  let mermaidAssetBytes: Buffer | null = null;
+  let mermaidAssetBytes: NonSharedBuffer | null = null;
 
   protocol.handle('helm-artifact', async (request) => {
     const url = new URL(request.url);

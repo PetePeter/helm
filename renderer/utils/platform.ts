@@ -15,12 +15,6 @@
 
 export type HelmPlatform = NodeJS.Platform;
 
-declare global {
-  interface Window {
-    helmPlatform?: string;
-  }
-}
-
 function sniffFromUserAgent(): HelmPlatform | undefined {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   if (!ua) return undefined;
@@ -32,7 +26,7 @@ function sniffFromUserAgent(): HelmPlatform | undefined {
 
 export function getPlatform(): HelmPlatform {
   const exposed = typeof window !== 'undefined' ? window.helmPlatform : undefined;
-  if (exposed) return exposed as HelmPlatform;
+  if (exposed) return exposed;
   return sniffFromUserAgent() ?? 'win32';
 }
 
