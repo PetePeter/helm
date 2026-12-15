@@ -67,6 +67,8 @@ onBeforeUnmount(() => {
 function onPress(event: MouseEvent): void {
   // Header and placeholder buttons act on their own; a press on one is not a focus or a take-back.
   if ((event.target as HTMLElement).closest('button')) return;
+  // Picking a tile with the mouse ends the HUD, as picking one with a letter does.
+  if (grid.hudOpen) grid.closeHud();
   if (isInMain.value) void ctx.takeBack(props.sessionId);
   else ctx.focusTile(props.sessionId);
 }
