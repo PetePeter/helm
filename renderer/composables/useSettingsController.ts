@@ -1,5 +1,4 @@
 import { computed, ref, toRaw } from 'vue';
-import { DEFAULT_CACHE_EXPIRE_MINUTES, DEFAULT_CACHE_WARN_MINUTES } from '../../src/session/prompt-staleness.js';
 import { configClient, skillsClient, systemClient, toolsClient } from '../ipc/clients.js';
 import { initConfigCache } from '../bindings.js';
 import { sessionsState } from '../screens/sessions-state.js';
@@ -244,7 +243,6 @@ export function useSettingsController(options: {
       helmPreambleForInterSession: value?.helmPreambleForInterSession !== false,
       largeTextAsTempFile: Boolean(value?.largeTextAsTempFile),
       mouseTracking: Boolean(value?.mouseTracking),
-      noPromptCache: value?.noPromptCache ?? Boolean(value?.comfyUi),
       contextWindow: value?.contextWindow ?? 0,
       contextLimits: value?.contextLimits ?? null,
       keepWarmPrompt: value?.keepWarmPrompt ?? '',
@@ -253,8 +251,7 @@ export function useSettingsController(options: {
       saveMemoriesOnClose: value?.saveMemoriesOnClose !== false,
       disabledHookInjections: value?.disabledHookInjections ?? [],
       overrunStopPercent: value?.overrunStopPercent ?? 0,
-      cacheWarnMinutes: value?.cacheWarnMinutes ?? DEFAULT_CACHE_WARN_MINUTES,
-      cacheExpireMinutes: value?.cacheExpireMinutes ?? DEFAULT_CACHE_EXPIRE_MINUTES,
+      cacheExpireMinutes: value?.cacheExpireMinutes ?? (value?.comfyUi ? 0 : null),
       submitSuffix: value?.submitSuffix ?? '\\r',
       helmActions: {
         clear: value?.helmActions?.clear ?? '',
@@ -386,15 +383,14 @@ export function useSettingsController(options: {
       saveMemoriesOnClose: true,
       disabledHookInjections: [],
       overrunStopPercent: 0,
-      cacheWarnMinutes: DEFAULT_CACHE_WARN_MINUTES,
-      cacheExpireMinutes: DEFAULT_CACHE_EXPIRE_MINUTES,
+      // A ComfyUI tool has no prompt cache: its timer starts Off.
+      cacheExpireMinutes: kind === 'comfyui' ? 0 : null,
       mouseTracking: false,
       contextWindow: 0,
       contextLimits: null,
       submitSuffix: '\\r',
       helmActions: { clear: '', compact: '', export: '', stop: '' },
       initialPrompt: [],
-      noPromptCache: kind === 'comfyui',
       api: kind === 'api'
         ? { baseUrl: 'http://127.0.0.1:8080/v1', model: '', apiKeyEnv: '', allowedTools: [], systemPrompt: '', maxToolRounds: 25, slots: 1 }
         : null,

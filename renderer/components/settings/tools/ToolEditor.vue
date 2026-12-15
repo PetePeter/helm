@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppButton from '../../common/AppButton.vue';
-import { DEFAULT_CACHE_EXPIRE_MINUTES, DEFAULT_CACHE_WARN_MINUTES } from '../../../../src/session/prompt-staleness.js';
+import { DEFAULT_CACHE_EXPIRE_MINUTES } from '../../../../src/session/prompt-staleness.js';
 import { HEARTBEAT_CLOSE, HEARTBEAT_OPEN, KEEP_WARM_DEFAULT_TEXT } from '../../../../src/session/keep-warm-prompt.js';
 /**
  * Tool editor — the detail pane of Settings → Tools. Edits one CLI type in
@@ -80,10 +80,9 @@ export interface ToolEditorData {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  /** The one cache timer: absent/null = Default, 0 = Off, N = custom minutes. */
+  cacheExpireMinutes?: number | null;
   contextWindow?: number;
   contextLimits?: ContextLimits;
   keepWarmPrompt?: string;
@@ -108,10 +107,9 @@ export interface ToolEditorValues {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  /** null = Default (60), 0 = Off, N >= 1 = custom minutes. */
+  cacheExpireMinutes: number | null;
   contextWindow: number;
   contextLimits: ContextLimits | null;
   keepWarmPrompt: string;
@@ -174,8 +172,22 @@ function setHookInjection(id: string, on: boolean): void {
 }
 const overrunWatchdog = ref(false);
 const overrunPercent = ref(DEFAULT_OVERRUN_PERCENT);
-const cacheWarnMinutes = ref(DEFAULT_CACHE_WARN_MINUTES);
-const cacheExpireMinutes = ref(DEFAULT_CACHE_EXPIRE_MINUTES);
+type CacheMode = 'default' | 'custom' | 'off';
+const CACHE_MODES: ReadonlyArray<{ id: CacheMode; label: string }> = [
+  { id: 'default', label: `Default (${DEFAULT_CACHE_EXPIRE_MINUTES} min)` },
+  { id: 'custom', label: 'Custom' },
+  { id: 'off', label: 'Off' },
+];
+const cacheMode = ref<CacheMode>('default');
+const cacheMinutes = ref(DEFAULT_CACHE_EXPIRE_MINUTES);
+const cacheOff = computed(() => cacheMode.value === 'off');
+const cacheMinutesValid = computed(() => cacheMode.value !== 'custom'
+  || (Number.isInteger(cacheMinutes.value) && cacheMinutes.value >= 1));
+/** The minutes the timer runs for, as the effect rows quote it. */
+const cacheEffectiveMinutes = computed(() => cacheMode.value === 'custom' ? cacheMinutes.value : DEFAULT_CACHE_EXPIRE_MINUTES);
+function stepCacheMinutes(delta: number): void {
+  cacheMinutes.value = Math.max(1, (Number(cacheMinutes.value) || 1) + delta);
+}
 const mouseTracking = ref(false);
 const contextWindow = ref(0);
 const manualContextLimits = ref(false);
@@ -183,7 +195,6 @@ const contextAmber = ref(0);
 const contextRed = ref(0);
 const contextLimitsValid = computed(() => !manualContextLimits.value
   || isValidContextLimits({ amber: contextAmber.value, red: contextRed.value }));
-const noPromptCache = ref(false);
 type ToolKind = 'cli' | 'api' | 'comfyui';
 const KIND_LABELS: Record<ToolKind, string> = { cli: 'CLI tool', api: 'API tool', comfyui: 'ComfyUI' };
 const keepWarmPrompt = ref('');
@@ -395,14 +406,15 @@ function initForm(): void {
   disabledHookInjections.value = [...(d.disabledHookInjections ?? [])];
   overrunWatchdog.value = (d.overrunStopPercent ?? 0) > 0;
   overrunPercent.value = d.overrunStopPercent || DEFAULT_OVERRUN_PERCENT;
-  cacheWarnMinutes.value = d.cacheWarnMinutes || DEFAULT_CACHE_WARN_MINUTES;
-  cacheExpireMinutes.value = d.cacheExpireMinutes || DEFAULT_CACHE_EXPIRE_MINUTES;
+  // A ComfyUI tool has no prompt cache: with no timer stored it reads as Off.
+  const timer = d.cacheExpireMinutes ?? (kind === 'comfyui' ? 0 : null);
+  cacheMode.value = timer === null ? 'default' : timer === 0 ? 'off' : 'custom';
+  cacheMinutes.value = timer || DEFAULT_CACHE_EXPIRE_MINUTES;
   mouseTracking.value = Boolean(d.mouseTracking);
   contextWindow.value = d.contextWindow ?? 0;
   manualContextLimits.value = Boolean(d.contextLimits);
   contextAmber.value = d.contextLimits?.amber ?? 0;
   contextRed.value = d.contextLimits?.red ?? 0;
-  noPromptCache.value = d.noPromptCache ?? kind === 'comfyui';
   provider.value = d.provider ?? '';
   providerError.value = '';
   keepWarmPrompt.value = d.keepWarmPrompt ?? '';
@@ -459,7 +471,7 @@ function removeEnvItem(index: number): void {
 /** The old Save button's checks; false leaves the edit unsaved with its error shown. */
 function validate(): boolean {
   nameError.value = props.validateName?.(name.value) ?? null;
-  if (nameError.value || !contextLimitsValid.value) return false;
+  if (nameError.value || !contextLimitsValid.value || !cacheMinutesValid.value) return false;
   if (toolKind.value === 'comfyui') {
     if (!commitComfyProfile()) return false;
     try {
@@ -493,12 +505,10 @@ function collectValues(): ToolEditorValues {
     saveMemoriesOnClose: saveMemoriesOnClose.value,
     disabledHookInjections: [...disabledHookInjections.value],
     overrunStopPercent: overrunWatchdog.value && overrunPercent.value > 0 ? overrunPercent.value : 0,
-    cacheWarnMinutes: cacheWarnMinutes.value,
-    cacheExpireMinutes: cacheExpireMinutes.value,
+    cacheExpireMinutes: cacheMode.value === 'off' ? 0 : cacheMode.value === 'custom' ? cacheMinutes.value : null,
     mouseTracking: mouseTracking.value,
     contextWindow: contextWindow.value || 0,
     contextLimits: manualContextLimits.value ? { amber: contextAmber.value, red: contextRed.value } : null,
-    noPromptCache: noPromptCache.value,
     keepWarmPrompt: keepWarmPrompt.value,
     bindingProfileId: bindingProfileId.value,
     submitSuffix: submitSuffix.value,
@@ -883,13 +893,38 @@ onMounted(async () => {
       <template v-if="tab === 'cache'">
         <fieldset class="te-section">
           <legend class="te-section__legend">Prompt cache</legend>
-          <ToggleRow :model-value="noPromptCache" label="No prompt cache (local model)" @update:model-value="noPromptCache = $event">
-            <template #hint>Minutes since the last prompt. Past the short cache the row has faded, Mess reminders stop and an orange warning shows above the terminal; past the long cache it turns red. With no prompt cache, none of this applies: no fade, no warning, no auto-freeze.</template>
-          </ToggleRow>
-          <div class="te-grid-2col">
-            <div class="te-field"><label for="te-cache-warn">Short cache (minutes)</label><input id="te-cache-warn" v-model.number="cacheWarnMinutes" :disabled="noPromptCache" type="number" min="1" step="1" class="te-input focusable" /></div>
-            <div class="te-field"><label for="te-cache-expire">Long cache (minutes)</label><input id="te-cache-expire" v-model.number="cacheExpireMinutes" :disabled="noPromptCache" type="number" min="1" step="1" class="te-input focusable" /></div>
+          <div class="te-seg" role="radiogroup" aria-label="Prompt cache">
+            <button
+              v-for="m in CACHE_MODES" :key="m.id" type="button" role="radio"
+              class="te-seg__opt focusable" :class="{ 'te-seg__opt--active': cacheMode === m.id }"
+              :aria-checked="String(cacheMode === m.id)" @click="cacheMode = m.id"
+            >{{ m.label }}</button>
           </div>
+          <p class="te-section__hint">
+            <template v-if="cacheMode === 'default'">The prompt cache is treated as expiring {{ DEFAULT_CACHE_EXPIRE_MINUTES }} minutes after the last prompt. Choose Custom to change the minutes.</template>
+            <template v-else-if="cacheMode === 'custom'">Set how many minutes after the last prompt the cache counts as expired.</template>
+            <template v-else>No prompt cache (a local model, or you do not want it managed). This tool never goes stale: no fade, no freeze, no keep-warm.</template>
+          </p>
+          <div v-if="cacheMode === 'custom'" class="te-field">
+            <label for="te-cache-minutes">Expires after (minutes)</label>
+            <div class="te-stepper">
+              <AppButton variant="secondary" size="sm" type="button" class="focusable" aria-label="One minute less" @click="stepCacheMinutes(-1)">-</AppButton>
+              <input id="te-cache-minutes" v-model.number="cacheMinutes" type="number" min="1" step="1" class="te-input focusable" />
+              <AppButton variant="secondary" size="sm" type="button" class="focusable" aria-label="One minute more" @click="stepCacheMinutes(1)">+</AppButton>
+            </div>
+            <p class="te-section__hint">Counted from the last prompt. The minimum is 1: choose Off for no timer.</p>
+          </div>
+          <p v-if="!cacheMinutesValid" class="te-error" role="alert">The minimum is 1 minute. Choose Off for no timer.</p>
+          <ul class="te-cache-effects">
+            <template v-if="cacheOff">
+              <li>Row fade off</li><li>Auto-freeze off</li><li>Keep cache warm off</li>
+            </template>
+            <template v-else>
+              <li>Row fades over {{ cacheEffectiveMinutes }} min</li>
+              <li>Auto-freeze at {{ cacheEffectiveMinutes }} min</li>
+              <li>Keep cache warm pings about 10 s before {{ cacheEffectiveMinutes }} min</li>
+            </template>
+          </ul>
         </fieldset>
         <fieldset class="te-section">
           <legend class="te-section__legend">Context</legend>
@@ -908,7 +943,7 @@ onMounted(async () => {
         </fieldset>
         <fieldset class="te-section">
           <legend class="te-section__legend">Keep-warm ping text</legend>
-          <input id="te-keep-warm" v-model="keepWarmPrompt" :disabled="noPromptCache" type="text" :placeholder="KEEP_WARM_DEFAULT_TEXT" class="te-input focusable" aria-label="Keep-warm ping text" />
+          <input id="te-keep-warm" v-model="keepWarmPrompt" :disabled="cacheOff" type="text" :placeholder="KEEP_WARM_DEFAULT_TEXT" class="te-input focusable" aria-label="Keep-warm ping text" />
           <p class="te-section__hint">What a Keep cache warm ping says, in sequence syntax. Blank uses the default shown. Helm sends it as <code>{{ HEARTBEAT_OPEN }} your text{{ HEARTBEAT_CLOSE }}</code>, so Quick Compact always strips it.</p>
         </fieldset>
       </template>
@@ -940,6 +975,17 @@ onMounted(async () => {
 .te-disclosure__caret--open { transform: rotate(90deg); }
 .te-hook-table__count { color: var(--text-secondary); white-space: nowrap; }
 .te-hook-table__item { padding-left: 28px !important; }
+.te-seg { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid var(--border); border-radius: 999px; }
+.te-seg__opt {
+  padding: 5px 11px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+}
+.te-seg__opt:hover { background: var(--bg-hover); }
+.te-seg__opt--active, .te-seg__opt--active:hover { background: var(--accent-tint); color: var(--accent); }
+.te-seg__opt:focus { outline: none; box-shadow: var(--focus-ring); }
+.te-stepper { display: flex; gap: 6px; align-items: center; }
+.te-stepper .te-input { width: 90px; text-align: center; }
+.te-cache-effects { margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: var(--font-size-sm); }
 .te-chip { display: inline-block; margin: 0 4px 2px 0; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
 .te-error { margin: 0; padding: 6px 10px; border: 1px solid rgba(255, 82, 82, 0.5); border-radius: var(--radius-sm); color: var(--danger); background: rgba(255, 82, 82, 0.08); font-size: var(--font-size-sm); }
 .te-identity { margin: 0; color: var(--text-dim); font-size: 11px; font-family: var(--font-mono); user-select: text; }

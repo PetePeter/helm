@@ -813,10 +813,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
-      cacheWarnMinutes?: number;
       overrunStopPercent?: number;
-      cacheExpireMinutes?: number;
-      noPromptCache?: boolean;
+      cacheExpireMinutes?: number | null;
       keepWarmPrompt?: string;
       mouseTracking?: boolean;
       submitSuffix?: string;
@@ -839,10 +837,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
-      cacheWarnMinutes?: number;
       overrunStopPercent?: number;
-      cacheExpireMinutes?: number;
-      noPromptCache?: boolean;
+      cacheExpireMinutes?: number | null;
       keepWarmPrompt?: string;
       mouseTracking?: boolean;
       submitSuffix?: string;
