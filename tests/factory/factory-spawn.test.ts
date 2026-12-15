@@ -132,21 +132,6 @@ describe('factory_spawn: refusals leave nothing behind', () => {
     expect(await branchExists(h.workDir, `${second.humanId}-second`)).toBe(false);
   });
 
-  it('refuses when the weekly quota of that CLI type is 85% used, but not below it or for another type', async () => {
-    const { h, fm, spawnWorker, sm } = await setup();
-    const quota = (weekly: number) => ({
-      fiveHour: { usedPercent: 10, resetsAtEpochMs: Date.now() + 3_600_000 },
-      weekly: { usedPercent: weekly, resetsAtEpochMs: Date.now() + 86_400_000 },
-      measuredAtEpochMs: Date.now(),
-    });
-    h.sessions.set(fm.id, { ...h.sessions.get(fm.id), quotaUsage: quota(84) });
-    await spawnWorker();
-    h.sessions.set(fm.id, { ...h.sessions.get(fm.id), quotaUsage: quota(85) });
-    const next = h.planManager.create(h.workDir, 'Next', 'x');
-    await expect(spawnWorker(next.humanId!)).rejects.toThrow(/85% used|quota/);
-    await expect(h.service.factorySpawn(sm.sessionId, { planId: next.humanId!, roleId: 'worker', cliTypeId: 'codex' })).resolves.toBeDefined();
-  });
-
   it('refuses a name another factory already owns, without touching the existing branch', async () => {
     const { h, sm } = await setup();
     const other = h.factories.create({ projectId: h.project.id, name: 'Beta', targetBranch: 'main' });

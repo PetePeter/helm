@@ -88,6 +88,7 @@ export function createProfileRuntimeMcpServiceSet(
   service.setUserTaskManager(runtime.userTaskManager);
   service.setMqttTriggerManager(runtime.mqttTriggerManager);
   service.setRoleManager(runtime.roleManager);
+  service.setQuotaLedger(() => options.composition.quotaLedgers.get(runtime.userProfileId) ?? null);
   service.setFactoryManager(runtime.factoryManager);
   service.setHooksInstalled(options.hooksInstalledFor(runtime));
   service.setRecycleBinService(runtime.recycleBinManager, runtime.userProfileId, options.restoreRecycleBinEntry);

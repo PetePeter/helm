@@ -17,7 +17,7 @@ import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type 
 import type { ProjectStore } from '../../session/project-store.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PlanManager } from '../../session/plan-manager.js';
-import { describeQuotaUsage } from '../../session/quota-usage.js';
+import type { QuotaLedger } from '../../session/quota-ledger.js';
 import * as factoryGit from '../../session/factory-git.js';
 import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -29,8 +29,12 @@ import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
 import type { HelmSessionService } from './helm-session-service.js';
 
-/** Refuse to start more work on an account whose weekly quota is this used. */
+/** Refuse to start more work on an account whose weekly quota is this used... */
 export const QUOTA_SPAWN_CAP_PERCENT = 85;
+/** ...or whose five-hour quota is this used. */
+export const QUOTA_FIVE_HOUR_CAP_PERCENT = 90;
+/** Workers allowed at once on an account whose quota reading is stale, invalid or missing: the cap cannot be checked, so it is not lifted. */
+export const QUOTA_UNKNOWN_MAX_WORKERS = 1;
 
 export interface FactorySpawnParams {
   /** Optional when the caller is itself in a factory; the new session joins that one. */
@@ -83,6 +87,8 @@ export interface FactoryServiceDeps {
   hooksInstalled: (cliTypeId: string) => Promise<boolean>;
   /** The hook provider a CLI type maps to, or null for a tool with no hooks Helm drives (a plain shell, an API tool). */
   providerFor: (cliTypeId: string) => HookProvider | null;
+  /** The profile's quota ledger: readings are per ACCOUNT (a CLI type's config home), not per CLI type. Null when none is wired. */
+  quotaLedger?: () => Pick<QuotaLedger, 'get' | 'scopeForCliType' | 'scopeForSession'> | null;
   /** The command lines a CLI type starts with (spawn, resume, continue), for the sandbox-bypass check. */
   commandLinesFor: (cliTypeId: string) => Array<string | undefined>;
   /** Every CLI type: id and display name, for the enforcement table. */
@@ -178,7 +184,7 @@ export class HelmFactoryService {
     const branch = this.branchNameFor(role, plan, params.sequence);
 
     this.checkWorkerCap(factory, role);
-    this.checkQuota(cliTypeId);
+    this.checkQuota(cliTypeId, role);
 
     const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence);
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
@@ -613,20 +619,33 @@ export class HelmFactoryService {
     }
   }
 
-  /** Quota is per account, and sessions of one CLI type share one: refuse when any fresh reading is over the cap. */
-  private checkQuota(cliTypeId: string): void {
-    const now = (this.deps.now ?? Date.now)();
-    let worst = 0;
-    for (const session of this.deps.sessionManager.getAllSessions()) {
-      const quota = session.quotaUsage;
-      if (session.cliType !== cliTypeId || !quota) continue;
-      // Only a reading that is current and whose windows are still open counts; the quota policy itself is being redesigned.
-      const reading = describeQuotaUsage(quota, now);
-      if (!reading.fresh || !reading.valid) continue;
-      worst = Math.max(worst, reading.weekly.usedPercent ?? 0);
+  /**
+   * Quota is per ACCOUNT (the provider and config home a CLI type bills to; several CLI types can share
+   * one), read from the profile's ledger. A current reading pauses new work at weekly >= 85% or
+   * five-hour >= 90%. A reading that is stale, invalid (a window already reset) or missing does not lift
+   * the cap, since nobody can say it is safe: it allows one running worker on the account at a time.
+   */
+  private checkQuota(cliTypeId: string, role: RoleDefinition): void {
+    const ledger = this.deps.quotaLedger?.();
+    const scope = ledger?.scopeForCliType(cliTypeId);
+    if (!ledger || !scope) return; // no subscription quota to protect (an API key, a plain shell)
+    const reading = ledger.get(scope);
+    if (reading?.fresh && reading.valid) {
+      const weekly = reading.weekly.usedPercent ?? 0;
+      const fiveHour = reading.fiveHour.usedPercent ?? 0;
+      if (weekly >= QUOTA_SPAWN_CAP_PERCENT) {
+        throw new Error(`The weekly quota of this CLI type's account is ${Math.round(weekly)}% used (cap ${QUOTA_SPAWN_CAP_PERCENT}%): not starting more work on it. Use an account with room or wait for the reset.`);
+      }
+      if (fiveHour >= QUOTA_FIVE_HOUR_CAP_PERCENT) {
+        throw new Error(`The five-hour quota of this CLI type's account is ${Math.round(fiveHour)}% used (cap ${QUOTA_FIVE_HOUR_CAP_PERCENT}%): not starting more work on it. Wait for the window to reset, or use another account.`);
+      }
+      return;
     }
-    if (worst >= QUOTA_SPAWN_CAP_PERCENT) {
-      throw new Error(`The weekly quota for this CLI type is ${Math.round(worst)}% used (cap ${QUOTA_SPAWN_CAP_PERCENT}%): not starting more work on it. Use another CLI type or wait for the reset.`);
+    if (role.write !== 'worktree') return;
+    const running = this.deps.sessionManager.getAllSessions().filter(session =>
+      session.factoryRoleId && this.roles().get(session.factoryRoleId)?.write === 'worktree' && ledger.scopeForSession(session) === scope).length;
+    if (running >= QUOTA_UNKNOWN_MAX_WORKERS) {
+      throw new Error(`There is no current quota reading for this CLI type's account (${reading ? 'it is stale or a window has reset' : 'none was ever reported'}), so the cap cannot be checked: at most ${QUOTA_UNKNOWN_MAX_WORKERS} worker runs on it at a time until a reading arrives. Merge or close the running worker, or use another account.`);
     }
   }
 

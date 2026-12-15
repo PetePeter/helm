@@ -393,6 +393,7 @@ export class HelmControlService extends EventEmitter {
   private readonly skillManager: SkillManager;
   private mqttTriggerManager: MqttTriggerManager | null = null;
   private roleManager: RoleManager | null = null;
+  private quotaLedger: () => import('../session/quota-ledger.js').QuotaLedger | null = () => null;
   private factoryManager: FactoryManager | null = null;
   private readonly factoryService: HelmFactoryService;
   private hooksInstalled: ((cliTypeId: string) => Promise<boolean>) | null = null;
@@ -509,6 +510,7 @@ export class HelmControlService extends EventEmitter {
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
+      quotaLedger: () => this.quotaLedger(),
       providerFor: cliTypeId => {
         const entry = configLoader.getCliTypeEntry(cliTypeId);
         // A Helm-hosted tool has no CLI to hook, whatever it is named.
@@ -598,6 +600,11 @@ export class HelmControlService extends EventEmitter {
   /** Wire the MqttTriggerManager behind the mqtt_rule_* MCP tools. */
   setMqttTriggerManager(manager: MqttTriggerManager): void {
     this.mqttTriggerManager = manager;
+  }
+
+  /** Wire the profile's quota ledger: the factory's spawn cap reads the account's reading from it. */
+  setQuotaLedger(ledger: () => import('../session/quota-ledger.js').QuotaLedger | null): void {
+    this.quotaLedger = ledger;
   }
 
   /** Wire the RoleManager behind the role_* MCP tools and role-aware spawns. */
