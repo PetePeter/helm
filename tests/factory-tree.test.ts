@@ -6,6 +6,7 @@ import {
   flattenFactoryTree,
   indexSessions,
   joinMemberSession,
+  selectAskRail,
   selectPendingBanner,
   type FactorySessionLike,
 } from '../renderer/factory/factory-tree.js';
@@ -147,6 +148,39 @@ describe('selectPendingBanner', () => {
   it('keeps the banner when the question text is empty', () => {
     const f = factory('f', tree, { asks: [{ sessionId: 'fm', roleId: 'factory-manager', question: '  ', at: 1 }] });
     expect(selectPendingBanner(f, new Map())?.question).toBe('is waiting for you');
+  });
+});
+
+describe('selectAskRail', () => {
+  const tree = sampleTree();
+
+  it('is empty when nothing was ever asked', () => {
+    expect(selectAskRail(factory('f', tree), new Map())).toEqual({ open: [], settled: [] });
+    expect(selectAskRail(undefined, new Map())).toEqual({ open: [], settled: [] });
+  });
+
+  it('lists every open ask oldest first, named like the banner', () => {
+    const f = factory('f', tree, { asks: [
+      { sessionId: 'sm-a', roleId: 'sequence-manager', question: ' first ', at: 1 },
+      { sessionId: 'dropped', roleId: 'factory-manager', question: '', at: 2 },
+    ] });
+    const rail = selectAskRail(f, indexSessions([session('sm-a', { name: 'tabs' })]));
+    expect(rail.open).toEqual([
+      { sessionId: 'sm-a', roleTag: 'SM', who: 'tabs', question: 'first', at: 1, askerLive: true },
+      { sessionId: 'dropped', roleTag: 'FM', who: 'Factory manager', question: 'is waiting for you', at: 2, askerLive: false },
+    ]);
+  });
+
+  it('lists settled asks newest first with their answers', () => {
+    const f = factory('f', tree, { settledAsks: [
+      { sessionId: 'sm-b', roleId: 'sequence-manager', question: 'old', at: 1, settledAt: 10, answer: 'AC only' },
+      { sessionId: 'fm', roleId: 'factory-manager', question: 'new', at: 2, settledAt: 20 },
+    ] });
+    const { settled } = selectAskRail(f, new Map());
+    expect(settled.map(row => [row.who, row.question, row.settledAt, row.answer])).toEqual([
+      ['name-fm', 'new', 20, undefined],
+      ['name-sm-b', 'old', 10, 'AC only'],
+    ]);
   });
 });
 
