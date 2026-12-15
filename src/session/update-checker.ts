@@ -15,23 +15,48 @@ export const LATEST_RELEASE_API_URL = `https://api.github.com/repos/${APK_REPO}/
 
 /**
  * `https://api.github.com/repos/PetePeter/helm/releases?per_page=100` — the
- * full list behind the version picker. 100 is GitHub's page cap; Helm has far
- * fewer releases than that, so one request is the whole history.
+ * first page of the list behind the version picker. 100 is GitHub's page cap
+ * and the repo already has about as many releases, so ReleaseListCache follows
+ * `Link: rel="next"` for the rest (src/session/release-list.ts).
  */
 export const RELEASES_LIST_API_URL = `https://api.github.com/repos/${APK_REPO}/releases?per_page=100`;
-
-/** Only installer URLs from our own release downloads are ever fetched. */
-export function isRepoDownloadUrl(url: string): boolean {
-  return typeof url === 'string' && url.startsWith(`https://github.com/${APK_REPO}/releases/download/`);
-}
 
 /** The NSIS installer name (package.json nsis.artifactName). No spaces: GitHub rewrites them to dots on upload. */
 const INSTALLER_ASSET_RE = /^Helm-Setup-[\d.]+\.exe$/i;
 
+const DOWNLOAD_PATH_PREFIX = `/${APK_REPO}/releases/download/`;
+
+/**
+ * Only the Windows installer of one of our own releases is ever fetched and
+ * run. The URL is PARSED, not prefix-matched: a `startsWith` check passes
+ * `.../releases/download/../../../evil/x.exe` and its `%2e%2e` spelling, which
+ * the HTTP client then resolves out of the repo. After normalisation the origin
+ * must be exactly https://github.com (no port, no userinfo), the path must be
+ * `/PetePeter/helm/releases/download/<tag>/<installer>`, and the file must
+ * match the installer name — so the APK, blockmap and checksums are refused
+ * too. No query or fragment: real asset URLs carry neither.
+ */
+export function isRepoDownloadUrl(url: string): boolean {
+  if (typeof url !== 'string') return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== 'https://github.com') return false;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (!parsed.pathname.startsWith(DOWNLOAD_PATH_PREFIX)) return false;
+  const [tag, file, ...extra] = parsed.pathname.slice(DOWNLOAD_PATH_PREFIX.length).split('/');
+  return extra.length === 0
+    && /^v?\d+\.\d+\.\d+$/.test(tag ?? '')
+    && INSTALLER_ASSET_RE.test(file ?? '');
+}
+
 /** A tag Helm can compare and install: plain X.Y.Z, which is all prepareDeploy.py writes. */
 const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+$/;
 
-/** Release notes are shown in a collapsible; cap them so 100 releases stay a small IPC payload. */
+/** Release notes are shown in a collapsible; cap them so a hundred releases stay a small IPC payload. */
 const MAX_NOTES_CHARS = 4000;
 
 export interface ReleaseAsset {
@@ -98,7 +123,7 @@ export function parseLatestRelease(payload: unknown, currentVersion: string): Up
 
   if (!Array.isArray(release.assets)) return null;
   const installer = pickInstallerAsset(release.assets as ReleaseAsset[]);
-  if (!installer) return null;
+  if (!installer || !isRepoDownloadUrl(installer.browser_download_url)) return null;
 
   return {
     version,
@@ -113,7 +138,7 @@ export type ReleaseRelation = 'newer' | 'current' | 'older';
 
 /** One row of the version picker. */
 export interface ReleaseListItem {
-  /** Bare version, no `v` (`4.14.5`, `4.15.0-beta.1`). */
+  /** Bare version, no `v` (`4.14.5`). */
   version: string;
   tag: string;
   /** ISO timestamp, '' when GitHub did not say. */
@@ -121,10 +146,9 @@ export interface ReleaseListItem {
   releaseUrl: string;
   /** Markdown source, length-capped. Rendered as plain text — it is untrusted. */
   notes: string;
-  /** Null when the release carries no Windows installer; such a row is not selectable. */
-  installerUrl: string | null;
+  /** The release's Windows installer, already checked by isRepoDownloadUrl. */
+  installerUrl: string;
   installerSize?: number;
-  hasInstaller: boolean;
   isCurrent: boolean;
   relation: ReleaseRelation;
 }
@@ -138,10 +162,12 @@ interface GithubListedRelease extends GithubReleasePayload {
 }
 
 /**
- * Turn the raw `/releases` array into picker rows, newest first. Drafts and
- * prereleases are excluded — the picker offers stable releases only. Entries
- * that are not objects or whose tag is not a plain X.Y.Z version are skipped,
- * and a non-array payload (rate-limit error body, HTML from a captive portal)
+ * Turn the raw `/releases` array into picker rows, newest first. Only
+ * releases Helm can actually install are listed: drafts and prereleases are
+ * excluded, and so is any release without a Windows installer asset (an
+ * APK-only or mac-only release is not a version to move to). Entries that are
+ * not objects or whose tag is not a plain X.Y.Z version are skipped, and a
+ * non-array payload (rate-limit error body, HTML from a captive portal)
  * yields an empty list.
  */
 export function parseReleaseList(payload: unknown, currentVersion: string): ReleaseListItem[] {
@@ -156,11 +182,11 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
     if (typeof release.tag_name !== 'string') continue;
     const version = release.tag_name.replace(/^v/i, '');
     if (!RELEASE_VERSION_RE.test(version) || seen.has(version)) continue;
-    seen.add(version);
 
-    const picked = Array.isArray(release.assets) ? pickInstallerAsset(release.assets as ReleaseAsset[]) : undefined;
-    // Mirror the install-time check so a row is only selectable if install would accept it.
-    const installer = picked && isRepoDownloadUrl(picked.browser_download_url) ? picked : undefined;
+    const installer = Array.isArray(release.assets) ? pickInstallerAsset(release.assets as ReleaseAsset[]) : undefined;
+    // The same check install applies, so a listed row is always one install accepts.
+    if (!installer || !isRepoDownloadUrl(installer.browser_download_url)) continue;
+    seen.add(version);
 
     const compared = compareVersions(version, currentVersion);
     const relation: ReleaseRelation = compared > 0 ? 'newer' : compared < 0 ? 'older' : 'current';
@@ -174,9 +200,8 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
       publishedAt,
       releaseUrl: typeof release.html_url === 'string' ? release.html_url : '',
       notes: body.length > MAX_NOTES_CHARS ? `${body.slice(0, MAX_NOTES_CHARS).trimEnd()}…` : body,
-      installerUrl: installer ? installer.browser_download_url : null,
-      installerSize: installer && typeof installer.size === 'number' ? installer.size : undefined,
-      hasInstaller: installer !== undefined,
+      installerUrl: installer.browser_download_url,
+      installerSize: typeof installer.size === 'number' ? installer.size : undefined,
       isCurrent: relation === 'current',
       relation,
     });
@@ -185,9 +210,9 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
   return items.sort((a, b) => compareVersions(b.version, a.version));
 }
 
-/** What the picker preselects: the newest release that can actually be installed. */
+/** What the picker preselects: the newest listed release (every listed release is installable). */
 export function defaultReleaseVersion(items: ReleaseListItem[]): string | null {
-  return items.find(item => item.hasInstaller)?.version ?? null;
+  return items[0]?.version ?? null;
 }
 
 /** The confirm shown before installing a version older than the running one. */

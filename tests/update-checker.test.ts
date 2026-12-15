@@ -109,11 +109,66 @@ describe('parseLatestRelease', () => {
 });
 
 describe('isRepoDownloadUrl', () => {
-  it('accepts only our own release download URLs', () => {
-    expect(isRepoDownloadUrl('https://github.com/PetePeter/helm/releases/download/v3.12.0/x.exe')).toBe(true);
-    expect(isRepoDownloadUrl('https://github.com/evil/helm/releases/download/v3.12.0/x.exe')).toBe(false);
-    expect(isRepoDownloadUrl('http://github.com/PetePeter/helm/releases/download/v3.12.0/x.exe')).toBe(false);
-    expect(isRepoDownloadUrl('file:///C:/evil.exe')).toBe(false);
+  const base = 'https://github.com/PetePeter/helm/releases/download';
+  const good = `${base}/v3.12.0/Helm-Setup-3.12.0.exe`;
+
+  it('accepts exactly a Helm installer asset of our own release downloads', () => {
+    expect(isRepoDownloadUrl(good)).toBe(true);
+  });
+
+  it('refuses another repo, host, scheme or file URL', () => {
+    expect(isRepoDownloadUrl('https://github.com/evil/helm/releases/download/v3.12.0/Helm-Setup-3.12.0.exe')).toBe(false);
+    expect(isRepoDownloadUrl('http://github.com/PetePeter/helm/releases/download/v3.12.0/Helm-Setup-3.12.0.exe')).toBe(false);
+    expect(isRepoDownloadUrl('file:///C:/Helm-Setup-3.12.0.exe')).toBe(false);
+    expect(isRepoDownloadUrl('')).toBe(false);
+    expect(isRepoDownloadUrl(undefined as unknown as string)).toBe(false);
+  });
+
+  // The old check was a bare startsWith: every one of these begins with the
+  // release-download prefix yet resolves somewhere else once the URL is parsed.
+  it('refuses dot-segment escapes however they are spelled', () => {
+    const escapes = [
+      `${base}/../../../../evil/repo/raw/main/Helm-Setup-3.12.0.exe`,
+      `${base}/%2e%2e/%2e%2e/%2e%2e/%2e%2e/evil/Helm-Setup-3.12.0.exe`,
+      `${base}/%2E%2E/%2E%2E/%2E%2E/%2E%2E/evil/Helm-Setup-3.12.0.exe`,
+      `${base}/.%2e/.%2e/.%2e/.%2e/evil/Helm-Setup-3.12.0.exe`,
+      `${base}/..\\..\\..\\..\\evil\\Helm-Setup-3.12.0.exe`,
+      `${base}/v3.12.0/../../../../../evil/Helm-Setup-3.12.0.exe`,
+    ];
+    for (const url of escapes) expect(isRepoDownloadUrl(url), url).toBe(false);
+  });
+
+  it('refuses encoded separators and extra path segments', () => {
+    expect(isRepoDownloadUrl(`${base}/v3.12.0%2f..%2f..%2fx/Helm-Setup-3.12.0.exe`)).toBe(false);
+    expect(isRepoDownloadUrl(`${base}/v3.12.0/extra/Helm-Setup-3.12.0.exe`)).toBe(false);
+    expect(isRepoDownloadUrl(`${base}/Helm-Setup-3.12.0.exe`)).toBe(false);
+    expect(isRepoDownloadUrl(`${base}/v3.12.0/Helm-Setup-3.12.0%2eexe`)).toBe(false);
+  });
+
+  it('refuses a host that merely starts with github.com, or smuggles one in userinfo', () => {
+    expect(isRepoDownloadUrl('https://github.com.evil.example/PetePeter/helm/releases/download/v3.12.0/Helm-Setup-3.12.0.exe')).toBe(false);
+    expect(isRepoDownloadUrl('https://github.com@evil.example/PetePeter/helm/releases/download/v3.12.0/Helm-Setup-3.12.0.exe')).toBe(false);
+    expect(isRepoDownloadUrl('https://github.com:8443/PetePeter/helm/releases/download/v3.12.0/Helm-Setup-3.12.0.exe')).toBe(false);
+  });
+
+  it('refuses assets that are not the Windows installer — the APK, the blockmap, a checksum', () => {
+    expect(isRepoDownloadUrl(`${base}/v3.12.0/helm-3.12.0.apk`)).toBe(false);
+    expect(isRepoDownloadUrl(`${base}/v3.12.0/Helm-Setup-3.12.0.exe.blockmap`)).toBe(false);
+    expect(isRepoDownloadUrl(`${base}/v3.12.0/latest.yml`)).toBe(false);
+    expect(isRepoDownloadUrl(`${base}/v3.12.0/x.exe`)).toBe(false);
+  });
+
+  it('refuses a query string or fragment on the asset URL', () => {
+    expect(isRepoDownloadUrl(`${good}?token=1`)).toBe(false);
+    expect(isRepoDownloadUrl(`${good}#frag`)).toBe(false);
+  });
+});
+
+describe('parseLatestRelease — hardened asset URL', () => {
+  it('offers no update whose installer URL escapes the repo', () => {
+    const evil = 'https://github.com/PetePeter/helm/releases/download/%2e%2e/%2e%2e/%2e%2e/%2e%2e/evil/Helm-Setup-9.9.9.exe';
+    const payload = { tag_name: 'v9.9.9', assets: [{ name: 'Helm-Setup-9.9.9.exe', browser_download_url: evil }] };
+    expect(parseLatestRelease(payload, '3.11.1')).toBeNull();
   });
 });
 
@@ -193,7 +248,6 @@ describe('parseReleaseList', () => {
     expect(item).toMatchObject({
       version: '4.0.0',
       tag: 'v4.0.0',
-      hasInstaller: true,
       installerUrl: dl('v4.0.0', 'Helm-Setup-4.0.0.exe'),
       installerSize: 100,
       releaseUrl: 'https://github.com/PetePeter/helm/releases/tag/v4.0.0',
@@ -202,15 +256,23 @@ describe('parseReleaseList', () => {
     });
   });
 
-  it('lists a release with no installer but marks it unselectable', () => {
-    const [item] = parseReleaseList([release('4.0.0', { assets: [apkFor('4.0.0')] })], '3.0.0');
-    expect(item).toMatchObject({ version: '4.0.0', hasInstaller: false, installerUrl: null });
+  it('does not list a release that has no Windows installer', () => {
+    const list = parseReleaseList([
+      release('4.2.0', { assets: [apkFor('4.2.0')] }),
+      release('4.1.0', { assets: [] }),
+      release('4.0.0'),
+    ], '3.0.0');
+    expect(list.map(r => r.version)).toEqual(['4.0.0']);
   });
 
-  it('refuses an installer whose URL is outside the Helm release downloads', () => {
+  it('does not list a release whose installer URL is outside the Helm release downloads', () => {
     const evil = { name: 'Helm-Setup-4.0.0.exe', browser_download_url: 'https://evil.example.com/Helm-Setup-4.0.0.exe' };
-    const [item] = parseReleaseList([release('4.0.0', { assets: [evil] })], '3.0.0');
-    expect(item).toMatchObject({ hasInstaller: false, installerUrl: null });
+    expect(parseReleaseList([release('4.0.0', { assets: [evil] })], '3.0.0')).toEqual([]);
+  });
+
+  it('does not list a release whose installer URL climbs out of the repo', () => {
+    const climbing = { name: 'Helm-Setup-4.0.0.exe', browser_download_url: `${dl('v4.0.0', 'x').replace('/x', '')}/%2e%2e/%2e%2e/%2e%2e/%2e%2e/evil/Helm-Setup-4.0.0.exe` };
+    expect(parseReleaseList([release('4.0.0', { assets: [climbing] })], '3.0.0')).toEqual([]);
   });
 
   it('flags the running version and relates every entry to it', () => {
@@ -230,8 +292,8 @@ describe('parseReleaseList', () => {
   });
 
   it('survives missing optional fields', () => {
-    const [item] = parseReleaseList([{ tag_name: 'v4.0.0', assets: [] }], '3.0.0');
-    expect(item).toMatchObject({ publishedAt: '', notes: '', releaseUrl: '', hasInstaller: false });
+    const [item] = parseReleaseList([{ tag_name: 'v4.0.0', assets: [installerFor('4.0.0')] }], '3.0.0');
+    expect(item).toMatchObject({ publishedAt: '', notes: '', releaseUrl: '' });
   });
 
   it('bounds release notes so 100 releases cannot bloat the IPC payload', () => {
@@ -242,22 +304,16 @@ describe('parseReleaseList', () => {
 });
 
 describe('defaultReleaseVersion', () => {
-  const item = (version: string, over: Record<string, unknown> = {}) => ({
+  const item = (version: string) => ({
     version, tag: `v${version}`, publishedAt: '', releaseUrl: '', notes: '',
-    installerUrl: 'u', hasInstaller: true, isCurrent: false, relation: 'older' as const, ...over,
+    installerUrl: 'u', isCurrent: false, relation: 'older' as const,
   });
 
-  it('is the newest release that has an installer', () => {
-    const list = [
-      item('4.2.0', { hasInstaller: false, installerUrl: null }),
-      item('4.1.0'),
-      item('4.0.0'),
-    ];
-    expect(defaultReleaseVersion(list)).toBe('4.1.0');
+  it('is the newest listed release', () => {
+    expect(defaultReleaseVersion([item('4.2.0'), item('4.1.0')])).toBe('4.2.0');
   });
 
-  it('falls back to null when nothing is installable', () => {
-    expect(defaultReleaseVersion([item('4.0.0', { hasInstaller: false, installerUrl: null })])).toBeNull();
+  it('is null for an empty list', () => {
     expect(defaultReleaseVersion([])).toBeNull();
   });
 });
