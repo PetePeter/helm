@@ -35,7 +35,7 @@ import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
-import type { Factory, RoleDefinition } from '../types/factory.js';
+import type { Factory, FactoryStatus, RoleDefinition } from '../types/factory.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
@@ -503,6 +503,7 @@ export class HelmControlService extends EventEmitter {
       factories: () => this.factoryManager,
       resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
+      sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
     });
     this.sessionService.setCloseGate(session => this.factoryService.assertClosable(session));
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
@@ -1808,6 +1809,18 @@ export class HelmControlService extends EventEmitter {
 
   factorySpawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
     return this.factoryService.spawn(callerSessionId, params);
+  }
+
+  factoryStatus(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
+    return this.factoryService.status(filter);
+  }
+
+  factoryAsk(callerSessionId: string | undefined, input: { question: string; why: string; options?: string[] }) {
+    return this.factoryService.ask(callerSessionId, input);
+  }
+
+  factorySettle(callerSessionId: string | undefined) {
+    return this.factoryService.settle(callerSessionId);
   }
 
   factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {

@@ -1904,6 +1904,37 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_status',
+    title: 'Factory Status',
+    description: 'The Software Factory tree as data: per factory its settings, worker and ready-plan counts, the question it is waiting on (if any), and its members nested by who spawned whom (factory manager -> sequence managers -> workers; attached ad hoc sessions are roots). Live state (activity, mission, ETA) is not repeated: look sessions up with session_get.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' }, factoryId: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_ask',
+    title: 'Ask the User (Factory)',
+    description: 'Factory manager / sequence manager only. Put a question to the user: it is recorded as the factory\'s pending question (factory_status shows it), you appear as your own session row, and the question is posted into YOUR Helm chat, which notifies the user. Talk to the user ONLY through chat, never the terminal. The user\'s answer arrives as a normal message; it does not settle anything. Call factory_settle when you have what you need. One open question per factory.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string' },
+        why: { type: 'string', description: 'Why you need the user to decide this.' },
+        options: { type: 'array', items: { type: 'string' }, description: 'Suggested answers, if there are clear ones.' },
+      },
+      required: ['question', 'why'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_settle',
+    title: 'Settle Factory Question',
+    description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays). Only you decide when; the user answering does not settle by itself.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'factory_merge',
     title: 'Merge Factory Member',
     description: 'Land a session you spawned: merge its branch into YOUR branch (the factory manager\'s branch is the target branch, in the main checkout), then remove its worktree, delete its branch, close it and, for a worker, complete its plan. Only the session that spawned it may call this. Refused when the child has uncommitted changes or live sessions of its own. On a merge conflict nothing is changed: the conflicting files are returned and the child, worktree and branch stay. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',

@@ -9,10 +9,11 @@
  */
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
-import type { Factory, RoleDefinition } from '../../types/factory.js';
+import type { Factory, FactoryStatus, RoleDefinition } from '../../types/factory.js';
+import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
-import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 import type { ProjectStore } from '../../session/project-store.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PlanManager } from '../../session/plan-manager.js';
@@ -71,6 +72,8 @@ export interface FactoryServiceDeps {
   factories: () => FactoryManager | null;
   resolveCliTypeId: (ref: string) => string | null;
   claimPlan: (sessionId: string, planId: string) => void;
+  /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
+  sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
   now?: () => number;
 }
 
@@ -150,7 +153,7 @@ export class HelmFactoryService {
     try {
       const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.label, input.spawnOptions);
       sessionId = created.id;
-      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id });
+      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch });
       if (plan && input.role.write === 'worktree') this.deps.claimPlan(sessionId, plan.id);
     } catch (error) {
       await this.rollbackBranch(projectDir, projectId, path, branch, sessionId);
@@ -314,6 +317,57 @@ export class HelmFactoryService {
   private findSession(ref: string): SessionInfo | null {
     const all = this.deps.sessionManager.getAllSessions();
     return this.deps.sessionManager.getSession(ref) ?? all.find(s => s.name === ref) ?? null;
+  }
+
+  /** The factory -> manager -> sequence managers -> workers tree, as data (factory_status / factory:status). */
+  status(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
+    const factories = this.deps.factories();
+    const roles = this.deps.roles();
+    return buildFactoryStatus({
+      factories: factories?.list() ?? [],
+      sessions: this.deps.sessionManager.getAllSessions(),
+      roleWrite: roleId => roles?.get(roleId)?.write,
+      projectDir: projectId => this.deps.projectStore?.getById(projectId)?.canonicalPath,
+      readyPlans: projectId => {
+        const dir = this.deps.projectStore?.getById(projectId)?.canonicalPath;
+        return dir ? this.deps.planManager.getStartableForDirectory(dir).length : 0;
+      },
+    }, filter);
+  }
+
+  /**
+   * A factory manager or sequence manager puts a question to the user: it is recorded on the
+   * factory, the caller is surfaced (its own row), and the question is posted into the
+   * caller's Helm chat, which is how the user is reached and notified. The terminal is not used.
+   */
+  async ask(callerSessionId: string | undefined, input: { question: string; why: string; options?: string[] }): Promise<{ ok: true; chatSent: boolean; chatReason?: string }> {
+    const caller = this.requireManager(callerSessionId, 'factory_ask');
+    const question = input.question.trim();
+    if (!question) throw new Error('question is required');
+    this.factories().setPending(caller.factoryId!, {
+      sessionId: caller.id, roleId: caller.factoryRoleId!, question, at: (this.deps.now ?? Date.now)(),
+      ...(input.why.trim() ? { why: input.why.trim() } : {}),
+      ...(input.options?.length ? { options: input.options } : {}),
+    });
+    this.deps.sessionManager.updateSession(caller.id, { surfaced: true });
+    const options = input.options?.length ? `\n\nOptions:\n${input.options.map((option, index) => `${index + 1}. ${option}`).join('\n')}` : '';
+    const chat = await this.deps.sendChat(caller.id, `Question for you (${caller.name}):\n${question}\n\nWhy: ${input.why.trim() || 'not given'}${options}`);
+    return { ok: true, chatSent: chat.sent, ...(chat.reason ? { chatReason: chat.reason } : {}) };
+  }
+
+  /** The manager decides when to fold back: clears its pending question and surfaced flag; the chat history stays. Answering never settles by itself. */
+  settle(callerSessionId: string | undefined): { ok: true; settled: boolean } {
+    const caller = this.requireManager(callerSessionId, 'factory_settle');
+    const settled = this.factories().clearPending(caller.factoryId!, caller.id);
+    this.deps.sessionManager.updateSession(caller.id, { surfaced: false });
+    return { ok: true, settled };
+  }
+
+  private requireManager(callerSessionId: string | undefined, tool: string): SessionInfo {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    const isManager = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID || caller?.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID;
+    if (!caller || !isManager || !caller.factoryId) throw new Error(`${tool} is for a factory manager or sequence manager of a factory`);
+    return caller;
   }
 
   /** Workers running in this factory: live sessions whose role writes in a worktree. */

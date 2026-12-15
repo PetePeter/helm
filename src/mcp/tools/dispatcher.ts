@@ -1173,6 +1173,19 @@ export async function callMcpTool(
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
         });
+      case 'factory_status':
+        return service.factoryStatus({
+          ...(typeof args.projectId === 'string' ? { projectId: args.projectId } : {}),
+          ...(typeof args.factoryId === 'string' ? { factoryId: args.factoryId } : {}),
+        });
+      case 'factory_ask':
+        return service.factoryAsk(authContext.sessionId, {
+          question: asString(args.question, 'question is required'),
+          why: asString(args.why, 'why is required'),
+          ...(args.options !== undefined ? { options: asStringArray(args.options, 'options must be a list of strings') } : {}),
+        });
+      case 'factory_settle':
+        return service.factorySettle(authContext.sessionId);
       case 'factory_attach':
         return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
       case 'factory_merge':

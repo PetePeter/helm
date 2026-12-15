@@ -35,6 +35,54 @@ export interface Factory {
   maxWorkers: number;
   /** After a successful merge, Helm pushes targetBranch upstream. Only Helm ever pushes. */
   pushToRemote: boolean;
+  /** The one question a manager has put to the user (factory_ask), until it settles. */
+  pending?: FactoryPending;
+}
+
+/** A question a factory manager or sequence manager is waiting on the user for. */
+export interface FactoryPending {
+  sessionId: string;
+  roleId: string;
+  question: string;
+  at: number;
+  why?: string;
+  options?: string[];
+}
+
+/**
+ * What factory_status (MCP) and factory:status (IPC) return. Live state (activity dot,
+ * mission, ETA, preview) is NOT repeated here: the UI joins on `sessionId` with the
+ * session store.
+ */
+export interface FactoryStatus {
+  factories: FactoryNode[];
+}
+
+export interface FactoryNode {
+  id: string;
+  projectId: string;
+  name: string;
+  targetBranch: string;
+  maxWorkers: number;
+  pushToRemote: boolean;
+  /** Live sessions whose role writes in a worktree. */
+  workerCount: number;
+  /** Plans of the project that could be started now. */
+  readyCount: number;
+  /** Not built yet: always 0. */
+  intakeCount: number;
+  pending?: { sessionId: string; roleId: string; question: string; at: number; why?: string; options?: string[] };
+  /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
+  members: MemberNode[];
+}
+
+export interface MemberNode {
+  sessionId: string;
+  name: string;
+  roleId: string;
+  planId?: string;
+  branch?: string;
+  children: MemberNode[];
 }
 
 export const DEFAULT_MAX_WORKERS = 3;

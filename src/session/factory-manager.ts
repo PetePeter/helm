@@ -8,7 +8,7 @@
  */
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory } from '../types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryPending } from '../types/factory.js';
 
 export interface FactoryManagerDeps {
   initial?: readonly Factory[];
@@ -68,6 +68,27 @@ export class FactoryManager extends EventEmitter {
     this.factories.set(id, factory);
     this.changed();
     return { ...factory };
+  }
+
+  /** Record the question a manager is waiting on; one slot per factory, so another session's open question blocks it. */
+  setPending(id: string, pending: FactoryPending): Factory {
+    const factory = this.mustGet(id);
+    if (factory.pending && factory.pending.sessionId !== pending.sessionId) {
+      throw new Error(`Another session ("${factory.pending.roleId}") already has a question open for the user: "${factory.pending.question}". It settles it with factory_settle.`);
+    }
+    this.factories.set(id, { ...factory, pending });
+    this.changed();
+    return { ...factory, pending };
+  }
+
+  /** Clear the pending question; only the session that asked it may (or anyone, when `bySessionId` is omitted). */
+  clearPending(id: string, bySessionId?: string): boolean {
+    const factory = this.mustGet(id);
+    if (!factory.pending || (bySessionId && factory.pending.sessionId !== bySessionId)) return false;
+    const { pending: _pending, ...rest } = factory;
+    this.factories.set(id, rest);
+    this.changed();
+    return true;
   }
 
   /** A factory with live sessions is still running work; deleting it would orphan them. */

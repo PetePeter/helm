@@ -1,0 +1,64 @@
+/**
+ * factory_status: the factory -> manager -> sequence managers -> workers tree, as data.
+ * Pure over what it is given, so the MCP tool and the IPC handler build the same shape.
+ */
+import { basename, dirname } from 'node:path';
+import type { Factory, FactoryNode, FactoryStatus, MemberNode, RoleWriteScope } from '../types/factory.js';
+import type { SessionInfo } from '../types/session.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID } from './role-manager.js';
+import { samePath, worktreeRoot } from './factory-git.js';
+
+export interface FactoryStatusSource {
+  factories: readonly Factory[];
+  sessions: readonly SessionInfo[];
+  /** Write scope of a role id, when the role exists. */
+  roleWrite: (roleId: string) => RoleWriteScope | undefined;
+  /** Where the project's repository lives; absent when the project is gone. */
+  projectDir: (projectId: string) => string | undefined;
+  /** Plans of the project that could be started now. */
+  readyPlans: (projectId: string) => number;
+}
+
+export function buildFactoryStatus(source: FactoryStatusSource, filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
+  const factories = source.factories.filter(f =>
+    (!filter.projectId || f.projectId === filter.projectId) && (!filter.factoryId || f.id === filter.factoryId));
+  return { factories: factories.map(factory => nodeFor(factory, source)) };
+}
+
+function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
+  const members = source.sessions.filter(s => s.factoryId === factory.id);
+  const projectDir = source.projectDir(factory.projectId);
+  const memberNode = (session: SessionInfo): MemberNode => ({
+    sessionId: session.id,
+    name: session.name,
+    roleId: session.factoryRoleId ?? ADHOC_ROLE_ID,
+    ...(session.currentPlanId ? { planId: session.currentPlanId } : {}),
+    ...branchOf(session, factory, projectDir),
+    children: members.filter(child => child.createdBySessionId === session.id).map(memberNode),
+  });
+  const ids = new Set(members.map(s => s.id));
+  // A member whose spawner is gone (or never a member) is a root too, so nothing drops out of the tree.
+  const roots = members.filter(s => !s.createdBySessionId || !ids.has(s.createdBySessionId));
+  return {
+    id: factory.id,
+    projectId: factory.projectId,
+    name: factory.name,
+    targetBranch: factory.targetBranch,
+    maxWorkers: factory.maxWorkers,
+    pushToRemote: factory.pushToRemote,
+    workerCount: members.filter(s => s.factoryRoleId && source.roleWrite(s.factoryRoleId) === 'worktree').length,
+    readyCount: source.readyPlans(factory.projectId),
+    intakeCount: 0,
+    ...(factory.pending ? { pending: { ...factory.pending } } : {}),
+    members: roots.map(memberNode),
+  };
+}
+
+/** The factory manager's branch is the target branch; a branch session's is its worktree's name (the two are the same by construction). */
+function branchOf(session: SessionInfo, factory: Factory, projectDir: string | undefined): { branch?: string } {
+  if (session.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return { branch: factory.targetBranch };
+  if (session.factoryBranch) return { branch: session.factoryBranch };
+  const dir = session.workingDir;
+  if (dir && projectDir && samePath(dirname(dir), worktreeRoot(projectDir))) return { branch: basename(dir) };
+  return {};
+}

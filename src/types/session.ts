@@ -175,6 +175,10 @@ export interface SessionInfo {
   factoryRoleId?: string;
   /** The Factory instance (docs/software-factory.md) this session works in. Absent = in none. Persists. */
   factoryId?: string;
+  /** A factory manager or sequence manager that has put a question to the user (factory_ask) and appears as its own row until factory_settle. Persists. */
+  surfaced?: boolean;
+  /** The git branch a factory session works on in its Helm worktree (case kept: workingDir is normalised). Persists. */
+  factoryBranch?: string;
   /** An API-tool session: Helm hosts its agent loop (no CLI) and its pane
    *  defaults to the chat view. Ephemeral — re-derived from the CLI type at
    *  every (resume) spawn, so never persisted. */

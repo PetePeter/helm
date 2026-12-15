@@ -30,5 +30,11 @@ function isFactory(value: unknown): value is Factory {
     && typeof value.id === 'string' && typeof value.projectId === 'string' && typeof value.name === 'string'
     && typeof value.targetBranch === 'string'
     && typeof value.maxWorkers === 'number' && Number.isInteger(value.maxWorkers) && value.maxWorkers >= 1
-    && typeof value.pushToRemote === 'boolean';
+    && typeof value.pushToRemote === 'boolean'
+    && (value.pending === undefined || isPending(value.pending));
+}
+
+function isPending(value: unknown): boolean {
+  return isRecord(value) && typeof value.sessionId === 'string' && typeof value.roleId === 'string'
+    && typeof value.question === 'string' && typeof value.at === 'number';
 }

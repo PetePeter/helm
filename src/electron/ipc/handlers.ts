@@ -60,6 +60,7 @@ import { spawnConfiguredSession } from '../../session/configured-session-spawn.j
 import { setupPtyHandlers, cancelAllPrompts, registerPromptCanceller } from './pty-handlers.js';
 import { setupPlanHandlers } from './plan-handlers.js';
 import { setupMqttHandlers } from './mqtt-handlers.js';
+import { setupFactoryHandlers } from './factory-handlers.js';
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
@@ -545,6 +546,13 @@ export function registerIPCHandlers(
   setupPlanHandlers(planManager, contextManager, windowManager, incomingWatcher, dirname, () => activeHelmControlService.getSuggestedPlanService(), activeRuntime.planAttachmentManager);
   setupScheduledTaskHandlers(scheduledTaskManager, scheduledTaskHistoryManager, windowManager);
   setupMqttHandlers(mqttTriggerManager, windowManager);
+  setupFactoryHandlers({
+    factoryManager: activeRuntime.factoryManager,
+    roleManager: activeRuntime.roleManager,
+    sessionManager,
+    getService: () => activeHelmControlService,
+    windowManager,
+  });
   // Time tracking: the session's Helm project, else its directory, gets the credit.
   const whereIsDir = (dir: string, projectId?: string) => {
     const project = (projectId ? projectStore.getById(projectId) : undefined) ?? projectStore.findByPath(dir);

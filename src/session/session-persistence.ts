@@ -63,6 +63,8 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     ...(s.role === 'operator' ? { role: s.role } : {}),
     ...(isString(s.factoryRoleId) ? { factoryRoleId: s.factoryRoleId } : {}),
     ...(isString(s.factoryId) ? { factoryId: s.factoryId } : {}),
+    ...(s.surfaced === true ? { surfaced: true } : {}),
+    ...(isString(s.factoryBranch) ? { factoryBranch: s.factoryBranch } : {}),
     // Always written, both states. The renderer folds this snapshot over its
     // cached session records with a spread merge, so an omitted key means
     // "keep whatever you had" — which would make unlocking invisible.

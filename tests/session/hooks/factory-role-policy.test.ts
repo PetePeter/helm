@@ -112,6 +112,41 @@ describe('git guard (every factory role)', () => {
   });
 });
 
+describe('factory sessions keep every Helm feature', () => {
+  // The role policy blocks file writes, raw git worktree/branch -d/push and disallowed spawns; nothing else.
+  const helmTools = [
+    'mcp__helm__session_compact', 'mcp__helm__session_quick_compact', 'mcp__helm__session_clear', 'mcp__helm__session_export',
+    'mcp__helm__memory_create', 'mcp__helm__memory_search', 'mcp__helm__session_todo_add', 'mcp__helm__session_eta_set',
+    'mcp__helm__session_mission_set', 'mcp__helm__skill_get', 'mcp__helm__plan_complete', 'mcp__helm__chat_send',
+    'mcp__helm__session_send_text', 'mcp__helm__factory_ask', 'mcp__helm__factory_merge', 'mcp__helm__scheduler_create',
+    'helm_session_compact', 'Skill', 'TodoWrite', 'Task', 'Read', 'Grep', 'Glob', 'WebFetch',
+  ];
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+
+  it.each(helmTools)('allows %s for every factory role', (tool) => {
+    for (const roleId of everyRole) {
+      expect(decide(pre(tool, { sessionId: 'x', text: 'y' }), roleId).decision, `${roleId} ${tool}`).toBe('allow');
+    }
+  });
+
+  it('allows the same through a role nobody can resolve (fail closed means no writes, not no Helm)', () => {
+    for (const tool of helmTools) {
+      expect(decideHookPolicy(pre(tool), sess('janitor'), [], null).decision, tool).toBe('allow');
+    }
+  });
+
+  it('still lets a shell command read, test and commit, which is how /compact-style workflows run', () => {
+    for (const command of ['npm test', 'git status', 'git add -A && git commit -m done', 'ls -la', 'git log --oneline -5']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
+    }
+  });
+
+  it('adds no spawn args that touch the CLI\'s own slash commands', () => {
+    // /compact, /clear and /export are typed into the CLI, not tool calls: only --sandbox / --disallowedTools Edit... are added.
+    expect(decide(pre('Bash', { command: 'echo /compact' }), 'worker').decision).toBe('allow');
+  });
+});
+
 describe('adhoc stays as it was', () => {
   it('allows git push, worktree and writes anywhere with the role absent or adhoc', () => {
     for (const s of [sess(), sess('adhoc')]) {

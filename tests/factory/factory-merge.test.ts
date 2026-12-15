@@ -5,30 +5,11 @@ import { join } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { branchExists } from '../../src/session/factory-git.js';
-import { makeFactoryHarness, sh } from './factory-harness.js';
+import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-
-function commit(dir: string, file: string, content: string) {
-  writeFileSync(join(dir, file), content);
-  sh(dir, 'add', '-A');
-  sh(dir, 'commit', '-q', '-m', `edit ${file}`);
-}
-
-/** FM -> SM -> worker, each on its own branch; the worker has committed a file. */
-async function team(factoryOptions: { pushToRemote?: boolean } = {}) {
-  const h = makeFactoryHarness({ git: true });
-  const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false, ...factoryOptions });
-  const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
-  const plan = h.planManager.create(h.workDir, 'Add cart', 'do it');
-  const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Checkout', cliTypeId: 'claude-code' });
-  const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
-  commit(worker.worktree!.path, 'cart.txt', 'cart\n');
-  const merge = (caller: string, sessionId: string) => h.service.factoryMerge(caller, sessionId);
-  return { h, factory, fm, plan, sm, worker, merge };
-}
 
 describe('factory_merge: a worker into its sequence manager', () => {
   it('merges into the parent\'s branch, then removes worktree and branch, closes the worker and completes the plan', async () => {

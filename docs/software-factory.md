@@ -1,6 +1,6 @@
 # Software Factory
 
-**Status: backend only, built in slices (roles, factory instances, enforcement, spawning, merging so far). No UI yet.**
+**Status: backend only, built in slices (roles, instances, enforcement, spawning, merging, boundary, status so far). No UI yet.**
 
 A Factory lets one session (the *factory manager*) run a small team of other sessions
 (*sequence managers*, *workers*, *reviewers*) on a project without anyone being able to wreck the
@@ -201,6 +201,37 @@ or the same service method from the UI): role `adhoc`, full write access, no wor
 no close gate, no role enforcement. It exists so the user can reach the managers from
 a normal session. It cannot spawn factory roles, and nothing can self-attach: only the
 user or a manager of that factory attaches one.
+
+## Status, and reaching the user
+
+`factory_status` (MCP) and `factory:status` (IPC) return one shape, `FactoryStatus` in
+`src/types/factory.ts`: per factory its settings, `workerCount`, `readyCount`
+(startable plans of the project), `intakeCount` (always 0 until intake exists), the
+`pending` question, and `members` nested by who spawned whom (roots: the factory
+manager and attached ad hoc sessions). Live state (dot, mission, ETA, preview) is not
+repeated: the UI joins on `sessionId` with the session store. `factory:changed` pushes
+the same shape, debounced, when a factory or a member's session changes. The IPC
+domain is `factory` (`factoryStatus`, `factoryRoles`, `factoryCreate`,
+`factoryUpdate`, `factoryDelete`, `factoryAttach`, `onFactoryChanged`).
+
+Managers talk to the human **only through Helm's chat**, never the terminal.
+`factory_ask {question, why, options?}` (factory manager or sequence manager) records
+one pending question on the factory, sets the caller `surfaced` (its own row in the
+session list) and posts the question into the caller's chat through the existing
+`sendChat` fan-out, which is what shows it in the chat view and notifies the phone.
+`factory_settle` clears the pending question and `surfaced`; the chat history stays.
+The user answering does **not** settle: the manager decides when to fold back. One open
+question per factory, so a second manager waits for the first to settle.
+
+A replacement session (quick compact, switch CLI) takes the old one's place in the
+tree: same parent, branch and `surfaced`, and its children are re-parented to it, or
+`factory_merge` would stop answering to the right session.
+
+Factory sessions are ordinary Helm sessions: compaction, `/clear`, `/export`, skills,
+memory, todos, ETA, mission, keep-warm, schedules and hook injections all apply. The
+role policy blocks file writes, raw `git worktree` / `branch -d,-D` / `push` and
+disallowed spawns, and nothing else; a test pins that Helm MCP tools pass for every
+role, including a role that cannot be resolved.
 
 ## Known limits
 

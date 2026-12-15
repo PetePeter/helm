@@ -460,9 +460,31 @@ export class HelmSessionService {
     // The notes follow the work: a replacement takes them over, while a clone
     // (or a source that stays open) starts empty so two live pads never fork.
     if (closeSource) this.copySessionDraft?.(source.id, created.id);
+    if (closeSource && source.factoryId) this.inheritFactoryPlace(source, created.id);
     if (closeSource) this.hardCloseSession(source.id);
     logger.info(`[HelmControlService] session_switch_cli "${source.name}" ${source.cliType} → ${cliType} (${created.id})`);
     return { ok: true, oldSessionId: source.id, newSessionId: created.id, transcriptFile, sourceClosed: closeSource };
+  }
+
+  /**
+   * The replacement of a factory session takes its place in the tree: the same parent (the
+   * switch's own creator would otherwise become the parent, and factory_merge answers only to
+   * the real one), and the children that were spawned from the old session.
+   */
+  private inheritFactoryPlace(source: SessionInfo, replacementId: string): void {
+    this.sessionManager.updateSession(replacementId, {
+      createdBySessionId: source.createdBySessionId,
+      reportsTo: source.reportsTo,
+      ...(source.factoryBranch ? { factoryBranch: source.factoryBranch } : {}),
+      ...(source.surfaced ? { surfaced: true } : {}),
+    });
+    for (const child of this.sessionManager.getAllSessions()) {
+      if (child.id === replacementId) continue;
+      const patch: Partial<SessionInfo> = {};
+      if (child.createdBySessionId === source.id) patch.createdBySessionId = replacementId;
+      if (child.reportsTo === source.id) patch.reportsTo = replacementId;
+      if (Object.keys(patch).length) this.sessionManager.updateSession(child.id, patch);
+    }
   }
 
   /**
