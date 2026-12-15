@@ -423,7 +423,7 @@ onUnmounted(() => {
         <div class="settings-list-item__info">
           <span class="settings-list-item__name">{{ folder.label }} — {{ folder.dir }}</span>
           <span class="settings-list-item__detail">
-            {{ folder.installable ? STATUS_TEXT[folder.status] : 'Relative folder — set an absolute path on the tool to install hooks' }}
+            {{ folder.installable ? STATUS_TEXT[folder.status] : (folder.reason ?? 'Hooks cannot be installed into this folder') }}
           </span>
           <span class="settings-list-item__detail">
             Used by: {{ folder.cliTypes.map(cliType => cliType.label).join(', ') }}

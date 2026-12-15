@@ -9,7 +9,7 @@
  * folder, and which CLI types share it — with no disk access.
  */
 
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import type { CliTypeConfig } from '../../config/loader.js';
 import { resolveCliTypeEnv } from '../../config/loader-helpers.js';
 import type { HookProvider } from './hook-normaliser.js';
@@ -25,8 +25,10 @@ export interface ResolvedLoginDir {
   /** Absolute folder (or the relative text as written when it cannot be resolved). */
   dir: string;
   isDefault: boolean;
-  /** False for a relative path: the CLI resolves it against its own cwd, which Helm cannot know. */
+  /** False for a folder Helm will not write hooks into (see `reason`). */
   installable: boolean;
+  /** Why it is not installable, for the pane to show. */
+  reason?: string;
 }
 
 export interface LoginFolderCliType {
@@ -74,8 +76,25 @@ export function loginEnvFor(
 }
 
 /**
- * The folder a CLI launched with this env uses. `env` is the CLI type's own
- * env laid over the Helm process env — a spawned CLI inherits the latter.
+ * A path that names one folder on one drive: `C:\\x` / `C:/x` or a UNC root on
+ * Windows (where `\\x` and `C:x` pass `isAbsolute` or look close to it but are
+ * relative to a drive or cwd the CLI picks for itself), `/x` elsewhere.
+ */
+function isFullyQualified(value: string): boolean {
+  return process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(value) : value.startsWith('/');
+}
+
+/** A network share: not a folder Helm writes CLI hooks into. */
+function isUncPath(value: string): boolean {
+  return process.platform === 'win32' && /^[\\/]{2}/.test(value);
+}
+
+/**
+ * The folder a CLI launched with this env uses.
+ *
+ * Only a fully qualified, non-root, non-UNC folder is installable. A relative
+ * path is resolved by the CLI against its own cwd, which Helm cannot know; a
+ * volume root or network share is not somewhere hooks belong.
  */
 export function resolveLoginDir(
   provider: HookProvider,
@@ -86,9 +105,15 @@ export function resolveLoginDir(
   const variable = LOGIN_FOLDER_ENV[provider];
   const value = variable ? env[variable]?.trim() : undefined;
   if (!value) return { dir: fallback, isDefault: true, installable: true };
-  if (!isAbsolute(value)) return { dir: value, isDefault: false, installable: false };
-  if (loginDirKey(value) === loginDirKey(fallback)) return { dir: fallback, isDefault: true, installable: true };
-  return { dir: resolve(value), isDefault: false, installable: true };
+  const refuse = (reason: string): ResolvedLoginDir => ({ dir: value, isDefault: false, installable: false, reason });
+  if (!isFullyQualified(value)) {
+    return refuse('Not an absolute folder path: set a full path such as D:\\accounts\\work on the tool to install hooks');
+  }
+  if (isUncPath(value)) return refuse('A network share cannot take hooks: use a folder on a local drive');
+  const resolved = resolve(value);
+  if (parse(resolved).root === resolved) return refuse('A drive root cannot take hooks: use a folder on it');
+  if (loginDirKey(resolved) === loginDirKey(fallback)) return { dir: fallback, isDefault: true, installable: true };
+  return { dir: resolved, isDefault: false, installable: true };
 }
 
 /**
@@ -116,7 +141,7 @@ export function groupLoginFolders(
 
   for (const cliType of cliTypes) {
     const resolved = resolveLoginDir(cliType.provider, loginEnvFor(cliType.provider, cliType.env, baseEnv), homeDir);
-    const key = resolved.installable ? keyOf(cliType.provider, resolved.dir) : `${cliType.provider}\0relative\0${resolved.dir}`;
+    const key = resolved.installable ? keyOf(cliType.provider, resolved.dir) : `${cliType.provider}\0refused\0${resolved.dir}`;
     let group = groups.get(key);
     if (!group) {
       group = { provider: cliType.provider, ...resolved, cliTypes: [] };

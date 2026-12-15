@@ -20,8 +20,10 @@ export interface LoginFolderItem {
   label: string;
   dir: string;
   isDefault: boolean;
-  /** False for a relative folder Helm cannot resolve — shown, never installable. */
+  /** False for a folder Helm will not write hooks into (relative, UNC, a drive root) — shown, never installable. */
   installable: boolean;
+  /** Why it is not installable. */
+  reason?: string;
   canInject: boolean;
   status: LoginFolderStatus;
   configFile?: string;

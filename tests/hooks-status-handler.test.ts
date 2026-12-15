@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, parse, sep } from 'node:path';
 
 const handleCalls = new Map<string, Function>();
 vi.mock('electron', () => ({
@@ -132,8 +132,9 @@ describe('hooks login folders (second Claude/Codex account)', () => {
   let side: string;
 
   /** Two Claude tools sharing one account folder, one on the default folder, one Codex on its own CODEX_HOME. */
-  function loaderWithAccounts() {
+  function loaderWithAccounts(extra: Record<string, any> = {}) {
     const entries: Record<string, any> = {
+      ...extra,
       'claude-main': { displayName: 'Claude', provider: 'claude' },
       'claude-work': { displayName: 'Claude (work)', provider: 'claude', env: [{ name: 'CLAUDE_CONFIG_DIR', value: work }] },
       'claude-work-yolo': { displayName: 'Claude (work, yolo)', provider: 'claude', env: [{ name: 'CLAUDE_CONFIG_DIR', value: work }] },
@@ -160,7 +161,9 @@ describe('hooks login folders (second Claude/Codex account)', () => {
       shimPath: join(home, 'hooks', 'helm-hook-shim.py'),
       runCommand: async (command: string) => (command === 'python' ? { code: 0 } : { code: 1 }),
     };
-    setupConfigHandlers(loaderWithAccounts(), undefined, undefined, undefined, undefined,
+    setupConfigHandlers(loaderWithAccounts({
+      'claude-root': { displayName: 'Claude (root)', provider: 'claude', env: [{ name: 'CLAUDE_CONFIG_DIR', value: parse(home).root }] },
+    }), undefined, undefined, undefined, undefined,
       hookDeps as any, undefined, undefined, testAdminGuard);
   });
 
@@ -175,7 +178,9 @@ describe('hooks login folders (second Claude/Codex account)', () => {
     const res = await getHandler('hooks:getLoginFolders')();
 
     expect(res.success).toBe(true);
-    const summary = res.folders.map((f: any) => [f.provider, f.dir, f.isDefault, f.status, f.cliTypes.map((t: any) => t.id)]);
+    const summary = res.folders
+      .filter((f: any) => f.installable)
+      .map((f: any) => [f.provider, f.dir, f.isDefault, f.status, f.cliTypes.map((t: any) => t.id)]);
     expect(summary).toEqual([
       ['claude', join(home, '.claude'), true, 'installed', ['claude-main']],
       ['claude', work, false, 'not-installed', ['claude-work', 'claude-work-yolo']],
@@ -183,8 +188,9 @@ describe('hooks login folders (second Claude/Codex account)', () => {
       ['codex', side, false, 'not-installed', ['codex-side']],
       ['copilot', join(home, '.copilot'), true, 'not-installed', []],
     ]);
-    expect(res.folders[1].configFile).toBe(join(work, 'settings.json'));
-    expect(res.folders[1].cliTypes[0]).toEqual({ id: 'claude-work', label: 'Claude (work)' });
+    const workFolder = res.folders.find((f: any) => f.dir === work);
+    expect(workFolder.configFile).toBe(join(work, 'settings.json'));
+    expect(workFolder.cliTypes[0]).toEqual({ id: 'claude-work', label: 'Claude (work)' });
   });
 
   it('installs into one account folder and reports it installed, leaving the default folder bare', async () => {
@@ -207,6 +213,50 @@ describe('hooks login folders (second Claude/Codex account)', () => {
     expect(install.success).toBe(false);
     expect(uninstall.success).toBe(false);
     expect(existsSync(elsewhere)).toBe(false);
+  });
+
+  // The folder is matched by resolved path, so spelling it differently reaches
+  // the same listed folder and nothing else.
+  describe('spelling of the folder', () => {
+    it('accepts a trailing separator and a ".." detour, and writes only into the listed folder', async () => {
+      const trailing = await getHandler('hooks:install')({}, 'claude', work + sep);
+      const detour = await getHandler('hooks:install')({}, 'claude', `${work}${sep}..${sep}${basename(work)}`);
+
+      expect(trailing).toMatchObject({ success: true, status: 'installed' });
+      expect(detour).toMatchObject({ success: true, status: 'installed', written: false });
+      expect(existsSync(join(work, 'settings.json'))).toBe(true);
+      expect(existsSync(join(home, 'accounts', 'settings.json'))).toBe(false);
+    });
+
+    it.runIf(process.platform === 'win32')('accepts a different case on a case-insensitive filesystem', async () => {
+      const res = await getHandler('hooks:install')({}, 'claude', work.toUpperCase());
+
+      expect(res).toMatchObject({ success: true, status: 'installed' });
+      expect(existsSync(join(work, 'settings.json'))).toBe(true);
+    });
+
+    it('refuses a ".." that climbs out of the listed folder', async () => {
+      const escape = `${work}${sep}..${sep}elsewhere`;
+
+      const res = await getHandler('hooks:install')({}, 'claude', escape);
+
+      expect(res.success).toBe(false);
+      expect(existsSync(join(home, 'accounts', 'elsewhere'))).toBe(false);
+    });
+
+    it('refuses a non-string folder', async () => {
+      expect((await getHandler('hooks:install')({}, 'claude', { dir: work })).success).toBe(false);
+    });
+  });
+
+  it('lists a drive-root folder as not installable and refuses to install into it', async () => {
+    const root = parse(home).root;
+    const listed = (await getHandler('hooks:getLoginFolders')()).folders.find((f: any) => f.cliTypes.some((t: any) => t.id === 'claude-root'));
+
+    expect(listed).toMatchObject({ installable: false, status: 'not-installed' });
+    expect(listed.reason).toBeTruthy();
+    expect((await getHandler('hooks:install')({}, 'claude', root)).success).toBe(false);
+    expect(existsSync(join(root, 'settings.json'))).toBe(false);
   });
 
   it('refuses a folder of another provider even when a CLI type uses it', async () => {

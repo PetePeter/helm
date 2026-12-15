@@ -283,6 +283,14 @@ describe.skipIf(python === null)('helm-hook-shim.py', () => {
     expect(result).toMatchObject({ code: 0, stdout: '' });
   });
 
+  // Needs a file whose name ends in a newline, which Windows cannot create, so
+  // the check only discriminates where the filesystem allows it.
+  it.runIf(process.platform !== 'win32')('rejects a backup name with a trailing newline — `$` would have let it through', async () => {
+    const result = await runStatusline({}, JSON.stringify({ session_id: 'x' }), 'helm-claude-statusline-0a1b2c3d4e.json\n');
+
+    expect(result).toMatchObject({ code: 0, stdout: '' });
+  });
+
   it('still runs the original statusline command outside a Helm session', async () => {
     const result = await runStatusline({}, JSON.stringify({
       session_id: 'standalone',

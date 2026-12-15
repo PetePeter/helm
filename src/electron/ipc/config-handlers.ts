@@ -628,9 +628,13 @@ export function setupConfigHandlers(
   /**
    * The login folder a hooks:install / hooks:uninstall call targets. No folder
    * means the provider's default one. A given folder must be one a configured
-   * CLI type of THAT provider actually logs in under — the renderer picks from
-   * the list hooks:getLoginFolders returned, it never supplies a free path, so
-   * these channels cannot be turned into a write-anywhere primitive.
+   * CLI type of THAT provider logs in under (compared by resolved path, so `..`,
+   * case and trailing separators cannot smuggle in another one), and the write
+   * is only that provider's hook file inside it. This bounds what the RENDERER
+   * can ask for to the folders listed by hooks:getLoginFolders. It does not
+   * bound the admin: a CLI type's env is admin-edited config, so an admin can
+   * point a tool at any local folder — which is the same trust as editing the
+   * tool. UNC shares, drive roots and relative paths are never accepted.
    */
   const resolveTargetFolder = (provider: string, loginDir: unknown): { dir?: string } | { error: string } => {
     if (loginDir === undefined || loginDir === null || loginDir === '') return {};

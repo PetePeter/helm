@@ -36,7 +36,7 @@ STATUSLINE_CONFIG = "helm-claude-statusline.json"
 # A non-default Claude login folder (CLAUDE_CONFIG_DIR) keeps its own backup;
 # its statusline command names the file as an argument. Accept only that shape —
 # the argument must never become a path the shim reads.
-STATUSLINE_BACKUP_PATTERN = re.compile(r"^helm-claude-statusline-[0-9a-f]+\.json$")
+STATUSLINE_BACKUP_PATTERN = re.compile(r"helm-claude-statusline-[0-9a-f]+\.json")
 
 
 def number(value):
@@ -92,7 +92,7 @@ def append_statusline_badge(output, badge):
 def statusline_config_name():
     if len(sys.argv) < 3:
         return STATUSLINE_CONFIG
-    return sys.argv[2] if STATUSLINE_BACKUP_PATTERN.match(sys.argv[2]) else None
+    return sys.argv[2] if STATUSLINE_BACKUP_PATTERN.fullmatch(sys.argv[2]) else None
 
 
 def run_original_statusline(raw, payload, helm_session):

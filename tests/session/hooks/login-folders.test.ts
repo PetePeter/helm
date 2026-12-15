@@ -52,6 +52,38 @@ describe('resolveLoginDir', () => {
   });
 });
 
+describe('resolveLoginDir: only a real, fully qualified folder is installable', () => {
+  const refused = (value: string) => {
+    const result = resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: value }, HOME);
+    return result.installable === false && result.isDefault === false && typeof result.reason === 'string';
+  };
+
+  it('refuses a drive or filesystem root: hooks do not belong at the top of a volume', () => {
+    expect(refused(resolve('/'))).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('refuses a drive root, a drive-relative path, and a rooted path with no drive', () => {
+    expect(refused('D:\\')).toBe(true);
+    expect(refused('D:/')).toBe(true);
+    expect(refused('D:claude')).toBe(true); // relative to the drive's own cwd
+    expect(refused('\\claude-home')).toBe(true); // Windows calls this absolute; it names no drive
+  });
+
+  it.runIf(process.platform === 'win32')('refuses a UNC share: a network folder is not one Helm writes hooks into', () => {
+    expect(refused('\\\\fileserver\\share\\claude')).toBe(true);
+    expect(refused('//fileserver/share/claude')).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('accepts a drive-letter folder in either slash spelling', () => {
+    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: 'D:\\accounts\\work' }, HOME).installable).toBe(true);
+    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: 'D:/accounts/work' }, HOME).installable).toBe(true);
+  });
+
+  it('says why a folder is refused, so the pane can show it', () => {
+    expect(resolveLoginDir('claude', { CLAUDE_CONFIG_DIR: 'accounts/work' }, HOME).reason).toMatch(/absolute/i);
+  });
+});
+
 describe('groupLoginFolders', () => {
   it('always lists the default folder of every provider, even with no CLI types', () => {
     const groups = groupLoginFolders([], HOME, {});
