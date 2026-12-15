@@ -1,0 +1,215 @@
+/**
+ * FAIL-CLOSED shell reading for a restricted role.
+ *
+ * Principle: a shell call is allowed only if the lexer (shell-words.ts) resolves it COMPLETELY into plain
+ * commands. Anything that runs text the policy cannot see, or hides what a command is, is refused, with
+ * a reason that tells the model what to do instead. Listing the bad commands one by one lost to every
+ * new spelling, so the question asked here is "can I see exactly what runs?", not "is this one on my list?".
+ *
+ * Refused:
+ *  - a command or program name that is not plain text: a command substitution, a variable, a backtick,
+ *    a PowerShell escape, a cmd caret, a script block (`$(which git) push`, `$G push`, `g`it`, `gi^t`);
+ *  - an interpreter run on inline text (`sh -c`, `bash -lc`, `pwsh -Command`, `cmd /c`, `python -c`,
+ *    `node -e`, `perl -e`, `iex`, `Invoke-Expression`), or fed text by a pipe, a heredoc or a here-string
+ *    (`echo ... | sh`, `sh <<EOF`): the text is a program this policy never reads;
+ *  - launchers that run another command from somewhere this policy cannot see: `Start-Process`, `start`,
+ *    `env -S` / `env -C`, `timeout`, `wsl`, `xargs`, `runas`, scheduled-task makers;
+ *  - another AI CLI, however it is launched.
+ * A script FILE (`bash build.sh`, `node tool.js`, `python -m pytest`) is allowed: what a script does is a
+ * documented residual, not something a command-line reader can know.
+ */
+import { OPAQUE, wordVariants, type ShellCommand } from './shell-words.js';
+
+/** The characters of a plain program word: letters, digits, path separators, drive colon, dot, dash, plus, @ and spaces of a quoted path. */
+const PLAIN_PROGRAM = /^[A-Za-z0-9_.+\-/\\: @~()]+$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+const AI_CLIS = new Set(['claude', 'codex', 'copilot', 'gemini', 'opencode', 'aider', 'cursor-agent', 'amp', 'goose', 'qwen', 'crush', 'cline', 'droid', 'kiro', 'kiro-cli', 'kimi', 'auggie', 'openhands', 'qodercli']);
+
+/** Run the next word as a program and change nothing else that matters here. They are looked through, not refused. */
+const TRANSPARENT = new Set(['env', 'sudo', 'doas', 'command', 'exec', 'nohup', 'time', 'nice', 'call', 'builtin']);
+const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+const RUNNER_VERBS = new Set(['exec', 'dlx', 'x']);
+
+/** Run another command from somewhere this policy cannot read: refused outright. */
+const REFUSED_LAUNCHERS = new Map<string, string>([
+  ['start-process', 'Start-Process'], ['saps', 'Start-Process'], ['start', 'start'], ['iex', 'iex'], ['invoke-expression', 'Invoke-Expression'],
+  ['invoke-command', 'Invoke-Command'], ['icm', 'Invoke-Command'], ['start-job', 'Start-Job'], ['timeout', 'timeout'], ['wsl', 'wsl'],
+  ['xargs', 'xargs'], ['runas', 'runas'], ['setsid', 'setsid'], ['schtasks', 'schtasks'], ['at', 'at'], ['crontab', 'crontab'], ['watch', 'watch'],
+  ['parallel', 'parallel'],
+]);
+
+const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash', 'csh', 'tcsh']);
+const POWERSHELLS = new Set(['pwsh', 'powershell', 'powershell_ise']);
+const CMD = new Set(['cmd']);
+const SCRIPT_RUNNERS: Array<{ names: RegExp; inline: RegExp; label: string }> = [
+  { names: /^(?:python[0-9.]*|py|pypy[0-9]*)$/, inline: /^-[a-z]*c$/, label: 'python -c' },
+  { names: /^(?:node|nodejs|bun|deno)$/, inline: /^(?:-e|--eval|-p|--print)$/, label: 'node -e' },
+  { names: /^(?:perl|ruby|lua|rscript)$/, inline: /^-e$/, label: 'perl/ruby -e' },
+  { names: /^php$/, inline: /^-r$/, label: 'php -r' },
+];
+
+export interface ShellRefusal { reason: string }
+
+/** The program a word names, read as written (a Windows path keeps its backslashes) and as a shell would read it. */
+function programNames(word: string): string[] {
+  return wordVariants(word).map(variant => variant.replace(/^.*[\\/]/, '').replace(/\.(?:exe|cmd|bat|ps1|com)$/i, '').toLowerCase());
+}
+
+/** Skip leading `NAME=value` assignments. */
+function firstProgramIndex(words: string[]): number {
+  let index = 0;
+  while (index < words.length && ASSIGNMENT.test(words[index])) index++;
+  return index;
+}
+
+/** The program a command actually runs, looking through transparent wrappers (`env X=1 sudo -n git ...`); null when none. */
+export function effectiveProgram(command: ShellCommand): { name: string; args: string[] } | null {
+  let index = firstProgramIndex(command.words);
+  for (let hops = 0; hops < 8 && index < command.words.length; hops++) {
+    const name = programNames(command.words[index])[0];
+    if (!TRANSPARENT.has(name)) return { name, args: command.words.slice(index + 1) };
+    index++;
+    // The wrapper's own flags and assignments, then the program.
+    while (index < command.words.length && (command.words[index].startsWith('-') || ASSIGNMENT.test(command.words[index]))) index++;
+  }
+  return null;
+}
+
+/** `env -S` runs a string as a command line and `env -C` changes directory: neither can be followed. */
+function envRefusal(command: ShellCommand): ShellRefusal | null {
+  let index = firstProgramIndex(command.words);
+  for (let hops = 0; hops < 8 && index < command.words.length; hops++) {
+    const name = programNames(command.words[index])[0];
+    if (!TRANSPARENT.has(name)) return null;
+    index++;
+    while (index < command.words.length && (command.words[index].startsWith('-') || ASSIGNMENT.test(command.words[index]))) {
+      const word = command.words[index].toLowerCase();
+      if (name === 'env' && (/^--(?:split-string|chdir)(?:=|$)/.test(word) || /^-[a-z]*[sc][a-z]*(?:=|$)/.test(word) && word !== '-i')) {
+        return refuse('`env -S` and `env -C` run text or change directory where Helm cannot follow, so they are refused for your role.');
+      }
+      index++;
+    }
+  }
+  return null;
+}
+
+/** The options before the first positional word (the script, the module, the command string): the ones that decide how the program reads its input. */
+function leadingFlags(args: readonly string[]): string[] {
+  const flags: string[] = [];
+  for (const arg of args) {
+    if (!/^[-/]/.test(arg)) break;
+    flags.push(arg.toLowerCase());
+  }
+  return flags;
+}
+
+/** `cd`, `pushd`, `Set-Location` and the like: the rest of the call runs somewhere the policy cannot see. */
+const DIRECTORY_CHANGERS = new Set(['cd', 'chdir', 'pushd', 'popd', 'set-location', 'sl', 'push-location', 'pop-location']);
+
+export function changesDirectory(commands: readonly ShellCommand[]): boolean {
+  return commands.some(command => {
+    const program = effectiveProgram(command);
+    return program ? DIRECTORY_CHANGERS.has(program.name) : false;
+  });
+}
+
+const refuse = (reason: string): ShellRefusal => ({ reason });
+
+/** The first reason this call cannot be read completely, or null. */
+export function strictShellRefusal(commands: readonly ShellCommand[]): ShellRefusal | null {
+  for (const command of commands) {
+    const refusal = commandRefusal(command);
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
+function commandRefusal(command: ShellCommand): ShellRefusal | null {
+  const start = firstProgramIndex(command.words);
+  const programWord = command.words[start];
+  if (programWord === undefined) return null; // only assignments: `FOO=bar`
+  if (programWord.includes(OPAQUE) || !PLAIN_PROGRAM.test(programWord)) {
+    return refuse(
+      `Helm cannot tell which program "${programWord.replace(OPAQUE, '$(...)')}" is: a command name made of a substitution, a variable, a backtick, a caret or a script block is refused for your role. ` +
+      'Write the command out as plain text.',
+    );
+  }
+  const program = effectiveProgram(command);
+  if (!program) return null;
+  const { name, args } = program;
+  const flags = leadingFlags(args);
+
+  const launcher = REFUSED_LAUNCHERS.get(name);
+  if (launcher) {
+    return refuse(`\`${launcher}\` runs another command from somewhere Helm cannot read, so it is refused for your role. Run the command directly, one plain command at a time.`);
+  }
+  const env = envRefusal(command);
+  if (env) return env;
+  if (name === 'find' && args.some(arg => /^-(?:exec|execdir|ok|okdir)$/.test(arg))) {
+    return refuse('`find -exec` runs another command where Helm cannot read it, so it is refused for your role. List with find, then run the command directly.');
+  }
+  const ai = nestedAiCli(command);
+  if (ai) {
+    return refuse(`Starting another AI CLI (${ai}) from a shell is refused: it would run unconfined, outside your role's limits, hooks and sandbox. Ask your superior to spawn a session with factory_spawn instead.`);
+  }
+  const fedText = command.heredoc || command.pipedFrom;
+  if (POSIX_SHELLS.has(name)) {
+    if (flags.some(flag => /^-[a-z]*c[a-z]*$/.test(flag) || flag === '--command')) return refuse(inlineReason(name));
+    if (fedText || args.length === 0) return refuse(`\`${name}\` reading commands from a pipe, a heredoc or its input is refused for your role: Helm cannot read what it would run. Put the commands in the call itself.`);
+  }
+  if (POWERSHELLS.has(name)) {
+    if (flags.some(flag => /^-(?:c|co|com|comm|comma|comman|command|e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$/.test(flag) || flag === '/c')) return refuse(inlineReason(name));
+    if (fedText) return refuse(`\`${name}\` fed by a pipe or a heredoc is refused for your role: Helm cannot read what it would run.`);
+  }
+  if (CMD.has(name)) {
+    if (flags.some(flag => /^\/[ckrs]$/.test(flag))) return refuse(inlineReason(name));
+    if (fedText) return refuse('`cmd` fed by a pipe or a heredoc is refused for your role.');
+  }
+  for (const runner of SCRIPT_RUNNERS) {
+    if (!runner.names.test(name)) continue;
+    if (flags.some(flag => runner.inline.test(flag)) || (runner.label === 'node -e' && args[0]?.toLowerCase() === 'eval')) return refuse(inlineReason(runner.label));
+    if (fedText || args[0] === '-') return refuse(`\`${name}\` reading its program from a pipe or a heredoc is refused for your role: Helm cannot read what it would run.`);
+  }
+  return null;
+}
+
+function inlineReason(what: string): string {
+  return `\`${what}\` runs text Helm cannot read, so it is refused for your role. Run the plain commands directly, or put the work in a script file in your worktree and run that.`;
+}
+
+/**
+ * The AI CLI a command starts, through launcher prefixes and package runners (`env X=1 claude`, `npx -y
+ * @anthropic-ai/claude-code`, `pnpm dlx codex`, `gh copilot`); null otherwise. A mention (`grep codex`)
+ * is not a launch: only the program position counts.
+ */
+function nestedAiCli(command: ShellCommand): string | null {
+  const words = command.words;
+  let index = firstProgramIndex(words);
+  const nextProgram = () => {
+    while (index < words.length && (ASSIGNMENT.test(words[index]) || words[index].startsWith('-'))) index++;
+    return words[index];
+  };
+  for (let hops = 0; hops < 8; hops++) {
+    const word = nextProgram();
+    if (word === undefined) return null;
+    const names = programNames(word);
+    const ai = names.find(name => AI_CLIS.has(name));
+    if (ai) return ai;
+    const name = names[0];
+    if (name === 'gh' && words.slice(index + 1).some(arg => programNames(arg).includes('copilot'))) return 'gh copilot';
+    if (name === 'npx' || name === 'pnpx' || name === 'bunx') { index++; continue; }
+    if (PACKAGE_RUNNERS.has(name)) {
+      index++;
+      const verb = nextProgram();
+      if (verb !== undefined && RUNNER_VERBS.has(verb.toLowerCase())) { index++; continue; }
+      return null;
+    }
+    if (TRANSPARENT.has(name)) { index++; continue; }
+    // A package name: @google/gemini-cli, @anthropic-ai/claude-code, @openai/codex.
+    const bare = name.replace(/^@[^/]+\//, '').replace(/-(?:cli|code)$/, '');
+    if (word.startsWith('@') && AI_CLIS.has(bare)) return bare;
+    return null;
+  }
+  return null;
+}

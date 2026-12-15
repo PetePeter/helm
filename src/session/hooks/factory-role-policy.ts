@@ -19,7 +19,8 @@ import type { SessionInfo } from '../../types/session.js';
 import type { HookEvent } from './hook-normaliser.js';
 import type { HookPolicyDecision } from './hook-policy.js';
 import { COMMAND_KEYS, collectToolPaths, isInsideReal, realPathOf, toolText } from './hook-tool-input.js';
-import { shellCommands, wordVariants } from './shell-words.js';
+import { OPAQUE, shellCommands, wordVariants, type ShellCommand } from './shell-words.js';
+import { changesDirectory, strictShellRefusal } from './shell-strict.js';
 
 const WRITE_TOOLS = new Set([
   'edit', 'multiedit', 'write', 'notebookedit', 'apply_patch', 'create', 'str_replace_editor', 'write_file', 'edit_file', 'create_file',
@@ -51,8 +52,15 @@ export function decideFactoryRole(
       return effective.write === 'any' ? null : deny(`Helm could not tell which tool this call is, so a restricted role (${effective.id}) may not make it${missingNote}.`);
     }
     if (WRITE_TOOLS.has(tool)) return decideWrite(event, session, effective, tool, missingNote);
-    if (tool.startsWith('mcp__') && !isHelmTool(tool)) return decideForeignMcp(event, session, effective, tool);
-    if (SHELL_TOOLS.has(tool)) return decideShell(event, session, effective.write === 'worktree' ? 'worktree' : 'none');
+    if (tool.startsWith('mcp__') && !isHelmTool(tool)) {
+      const foreign = decideForeignMcp(event, session, effective, tool);
+      if (foreign) return foreign;
+      // A tool the user listed for the role is allowed to exist, not to run a shell: a command it carries is read like any other.
+    }
+    // Any tool whose input carries a command string is a shell, whatever its name (Monitor, shell_command, a future one).
+    if (SHELL_TOOLS.has(tool) || (!isHelmTool(tool) && toolText(event, COMMAND_KEYS) !== undefined)) {
+      return decideShell(event, session, effective.write === 'worktree' ? 'worktree' : 'none');
+    }
     return null;
   } catch (error) {
     return deny(`Helm could not check this tool call against your role (${String(error)}); it is refused rather than guessed at.`);
@@ -86,46 +94,6 @@ function decideForeignMcp(
     );
   }
   return role.write === 'worktree' && collectToolPaths(event.toolInput).length > 0 ? decideWrite(event, session, role, tool, '') : null;
-}
-
-/** AI coding CLIs: a nested one is a second agent that no hook, sandbox or role of Helm's applies to. */
-const AI_CLIS = new Set(['claude', 'codex', 'copilot', 'gemini', 'opencode', 'aider', 'cursor-agent', 'amp', 'goose', 'qwen', 'crush', 'cline', 'droid', 'kiro', 'kiro-cli', 'kimi', 'auggie', 'openhands', 'qodercli']);
-/** Words that run the next word as a program. */
-const LAUNCHERS = new Set(['env', 'sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'start', 'call', 'npx', 'pnpx', 'bunx', 'xargs', 'doas']);
-const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
-const RUNNER_VERBS = new Set(['exec', 'dlx', 'x']);
-
-/** The program a word names, read as written (a Windows path keeps its backslashes) and as a shell would read it (`cl\\aude`). */
-function programNames(word: string): string[] {
-  return wordVariants(word).map(variant => variant.replace(/^.*[\\/]/, '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase());
-}
-const programName = (word: string): string => programNames(word)[0];
-const isAiCli = (word: string): string | undefined => programNames(word).find(name => AI_CLIS.has(name));
-
-/** The AI CLI a command line starts (`claude -p x`, `env X=1 codex`, `npx -y @google/gemini-cli`...), or null. Best effort: a script that launches one is out of reach. */
-function nestedAiCli(words: string[]): string | null {
-  let index = 0;
-  const next = () => { while (index < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]) || words[index].startsWith('-'))) index++; return words[index]; };
-  for (let hops = 0; hops < 6; hops++) {
-    const word = next();
-    if (word === undefined) return null;
-    const name = programName(word);
-    const ai = isAiCli(word);
-    if (ai) return ai;
-    if (name === 'gh' && words.slice(index + 1).some(arg => programNames(arg).includes('copilot'))) return 'gh copilot';
-    if (PACKAGE_RUNNERS.has(name)) {
-      index++;
-      const verb = next();
-      if (verb !== undefined && RUNNER_VERBS.has(verb.toLowerCase())) { index++; continue; }
-      return null;
-    }
-    if (LAUNCHERS.has(name)) { index++; continue; }
-    // @google/gemini-cli, @anthropic-ai/claude-code, @openai/codex: the package that npx runs.
-    const bare = name.replace(/^@[^/]+\//, '').replace(/-(?:cli|code)$/, '');
-    if (/^@/.test(word) && AI_CLIS.has(bare)) return bare;
-    return null;
-  }
-  return null;
 }
 
 function decideWrite(
@@ -192,23 +160,20 @@ function decideShell(event: HookEvent, session: SessionInfo, scope: 'none' | 'wo
   const command = toolText(event, COMMAND_KEYS);
   if (!command) return deny('Helm could not read this shell command, so it is refused. Send it as a plain command string.');
   const commands = shellCommands(command);
-  // A directory change in the same call moves every later git command somewhere this policy cannot see.
-  const changesDirectory = commands.some(words => words.some(word => CHANGES_DIRECTORY.test(word)));
+  // FAIL CLOSED: the call is allowed only if it resolves completely into plain commands (shell-strict.ts).
+  const unreadable = strictShellRefusal(commands);
+  if (unreadable) return deny(unreadable.reason);
+  // A directory change anywhere in the call moves every later git command somewhere this policy cannot see.
+  const moves = changesDirectory(commands);
   // Where the shell starts: a worktree role's state-changing git must run from inside its worktree.
   const base = session.workingDir;
   const inWorktree = scope !== 'worktree' || !base || !event.cwd || isInsideReal(path.resolve(base), path.resolve(event.cwd));
-  for (const words of commands) {
-    const nested = nestedAiCli(words);
-    if (nested) {
-      return deny(`Starting another AI CLI (${nested}) from a shell is refused: it would run unconfined, outside your role's limits, hooks and sandbox. Ask your superior to spawn a session with factory_spawn instead.`);
-    }
-    const verdict = gitEnvironmentVerdict(words) ?? gitVerdict(words, { scope, changesDirectory, inWorktree });
+  for (const words of commands.map(entry => entry.words)) {
+    const verdict = gitEnvironmentVerdict(words) ?? gitVerdict(words, { scope, changesDirectory: moves, inWorktree });
     if (verdict) return verdict;
   }
   return null;
 }
-
-const CHANGES_DIRECTORY = /^(?:cd|pushd|chdir|set-location|sl)$/i;
 
 /** GIT_* environment variables reconfigure git without a flag: config keys, the git dir, the work tree, helper programs. */
 const GIT_ENVIRONMENT = /(?:^|[^A-Za-z0-9_])\$?(?:env:)?GIT_[A-Z0-9_]+\s*=/i;
@@ -236,7 +201,20 @@ const GIT_READ_ONLY = new Set([
 const GIT_WORKTREE_WRITES = new Set(['add', 'commit', 'restore', 'stash', 'rm', 'mv', 'checkout', 'merge', 'rebase', 'cherry-pick', 'revert', 'reset', 'apply', 'am']);
 
 /** Flags that write a file wherever they are pointed, or run a program, on an otherwise read-only subcommand. */
-const GIT_ESCAPE_FLAGS = /^(?:--output(?:=.*)?|-O.*|--open-files-in-pager(?:=.*)?|--exec(?:=.*)?|-x|--ext-diff|--upload-pack(?:=.*)?|--receive-pack(?:=.*)?)$/;
+const GIT_ESCAPE_LONG_OPTIONS = ['open-files-in-pager', 'exec', 'output', 'unsafe-paths', 'upload-pack', 'receive-pack', 'ext-diff'];
+
+/**
+ * A flag that writes a file wherever it is pointed, runs a program, or lifts a path check. Git accepts any
+ * unambiguous abbreviation of a long option (`--out`, `--exe`, `--open`), so every prefix of three or more
+ * characters counts, and so do attached short forms (`-Ocalc`, `rebase -xcalc`).
+ */
+function isEscapeFlag(arg: string, subcommand: string): boolean {
+  if (arg.startsWith('--')) {
+    const name = arg.slice(2).split('=')[0].toLowerCase();
+    return name.length >= 3 && GIT_ESCAPE_LONG_OPTIONS.some(option => option.startsWith(name));
+  }
+  return /^-O/.test(arg) || (subcommand === 'rebase' && /^-x/.test(arg));
+}
 const GIT_BRANCH_LIST_FLAGS = new Set(['--list', '-l', '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current', '--no-color', '--color', '--column', '--no-column', '-i', '--ignore-case']);
 const GIT_BRANCH_FILTERS = /^(?:--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format)(?:=.*)?$/;
 
@@ -261,21 +239,19 @@ function gitVerdict(words: string[], context: { scope: 'none' | 'worktree'; chan
     const worktreeWrite = context.scope === 'worktree' && GIT_WORKTREE_WRITES.has(subcommand);
     if (!readOnly && !worktreeWrite) {
       return deny(
-        `\`git ${subcommand}\` is not on the list of git commands your role may run${context.scope === 'none' ? ' (read-only: status, log, diff, show, blame, grep, branch --list ...)' : ' (read-only ones, plus add, commit, restore, stash, rm, mv, checkout -- <paths>, merge, rebase, cherry-pick, revert, reset)'}. ` +
+        `\`git ${subcommand.replace(OPAQUE, '$(...)')}\` is not on the list of git commands your role may run${context.scope === 'none' ? ' (read-only: status, log, diff, show, blame, grep, branch --list ...)' : ' (read-only ones, plus add, commit, restore, stash, rm, mv, checkout -- <paths>, merge, rebase, cherry-pick, revert, reset)'}. ` +
         'Aliases, config, remotes and anything unlisted are refused. Helm creates worktrees and branches (factory_spawn), lands and pushes them (factory_merge).',
       );
     }
-    const escape = args.find(arg => GIT_ESCAPE_FLAGS.test(arg));
+    const escape = args.find(arg => isEscapeFlag(arg, subcommand));
     if (escape) return deny(`\`git ${subcommand} ${escape}\` is refused: that flag writes a file outside the repository or runs a program. Redirect output inside your worktree instead.`);
     if (subcommand === 'branch') {
       const verdict = branchVerdict(args);
       if (verdict) return verdict;
     }
     if (subcommand === 'tag') {
-      if (args.some(arg => /^(?:-d|--delete|-f|--force)$/.test(arg))) return deny('Deleting or moving a tag is refused: tags are shared. List them with `git tag --list`.');
-      if (context.scope === 'none' && args.some(arg => !arg.startsWith('-')) && !args.some(arg => arg === '-l' || arg === '--list')) {
-        return deny('Your role reads tags but does not create them: `git tag --list`.');
-      }
+      const verdict = tagVerdict(args);
+      if (verdict) return verdict;
     }
     if (subcommand === 'reflog' && args.some(arg => /^(?:expire|delete)$/.test(arg))) return deny('`git reflog expire/delete` is refused: it destroys history Helm relies on.');
     if (worktreeWrite) {
@@ -320,6 +296,21 @@ function branchVerdict(args: string[]): HookPolicyDecision | null {
   return null;
 }
 
+/** Tags are shared, and a tag named like a branch changes what a bare `git merge <name>` means: listing only. */
+const GIT_TAG_LIST_FLAGS = /^(?:-l|--list|-n\d*|--column|--no-column|--color(?:=.*)?|--no-color|-i|--ignore-case|-v|--verify|--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format)(?:=.*)?$/;
+
+function tagVerdict(args: string[]): HookPolicyDecision | null {
+  const positional: string[] = [];
+  let listing = false;
+  for (const arg of args) {
+    if (GIT_TAG_LIST_FLAGS.test(arg)) { listing = listing || /^(?:-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at)/.test(arg); continue; }
+    if (arg.startsWith('-')) return deny(`\`git tag ${arg}\` is refused: creating, moving or deleting a tag is not part of your role (tags are shared). List them with git tag --list.`);
+    positional.push(arg);
+  }
+  if (positional.length > 0 && !listing) return deny('`git tag <name>` creates a tag, which is refused: tags are shared. List them with git tag --list "<pattern>".');
+  return null;
+}
+
 function worktreeWriteVerdict(subcommand: string, args: string[], context: { changesDirectory: boolean; inWorktree: boolean }): HookPolicyDecision | null {
   if (context.changesDirectory) {
     return deny(`\`git ${subcommand}\` after a cd/pushd/Set-Location is refused: Helm cannot tell which checkout it would change. Run it from your worktree without changing directory.`);
@@ -333,6 +324,21 @@ function worktreeWriteVerdict(subcommand: string, args: string[], context: { cha
     }
   }
   if (subcommand === 'rebase' && args.some(arg => /^(?:--exec|-x)(?:=.*)?$/.test(arg))) return deny('`git rebase --exec` runs arbitrary commands and is refused.');
-  if (subcommand === 'stash' && args.some(arg => arg === 'branch')) return deny('`git stash branch` creates a branch, which is refused.');
+  if (subcommand === 'stash') {
+    const action = args.find(arg => !arg.startsWith('-')) ?? 'push';
+    if (!['push', 'pop', 'apply', 'list', 'show', 'save'].includes(action)) {
+      return deny(`\`git stash ${action}\` is refused: it deletes stashes or creates branches. push, pop, apply, list, show are allowed.`);
+    }
+  }
+  if (subcommand === 'rebase') {
+    // `git rebase <upstream> <branch>` switches to <branch> first: only the current branch is ever rebased.
+    const valueFlags = new Set(['--onto', '-s', '--strategy', '-X', '--strategy-option', '-C', '--exec', '-x']);
+    const positional: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      if (valueFlags.has(args[i])) { i++; continue; }
+      if (!args[i].startsWith('-')) positional.push(args[i]);
+    }
+    if (positional.length > 1) return deny('`git rebase <upstream> <branch>` would switch you to another branch, which is refused: rebase only your current branch, `git rebase <upstream>`.');
+  }
   return null;
 }

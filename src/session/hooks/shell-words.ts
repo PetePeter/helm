@@ -10,19 +10,37 @@
  *
  * It is NOT a shell: variables, `eval` of built strings, encoded or script-generated commands are
  * out of reach, and the docs say so. It never throws; anything it cannot read it keeps as words.
+ *
+ * It is built for a FAIL-CLOSED reader (shell-strict.ts): wherever a word is made of something this
+ * lexer cannot resolve (a command substitution, a lone backtick) the word carries OPAQUE, so a caller
+ * that needs a plain word (a program name, a git subcommand) refuses it instead of guessing. Each
+ * command also says whether a heredoc or here-string feeds it and whether a pipe does.
  */
+
+/** Stands in a word for text this lexer cannot resolve (`$(...)`, a backtick). Never a legal character of a plain word. */
+export const OPAQUE = '\u0000';
+
+export interface ShellCommand {
+  words: string[];
+  /** A heredoc or here-string is attached to this command's input. */
+  heredoc: boolean;
+  /** This command reads the output of a previous one (`a | this`). */
+  pipedFrom: boolean;
+}
 
 /** Interpreters whose string arguments are themselves command lines. */
 const INTERPRETER = /^(?:.*[\\/])?(?:eval|sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|xargs|start)(?:\.exe)?$/i;
 const MAX_DEPTH = 6;
 
-export function shellCommands(source: string, depth = 0): string[][] {
-  const commands: string[][] = [];
-  if (depth > MAX_DEPTH) return [[source]];
+export function shellCommands(source: string, depth = 0): ShellCommand[] {
+  const commands: ShellCommand[] = [];
+  if (depth > MAX_DEPTH) return [{ words: [OPAQUE], heredoc: false, pipedFrom: false }];
   let words: string[] = [];
   let word = '';
   let inWord = false;
   const pendingHeredocs: Array<{ delimiter: string; quoted: boolean; stripTabs: boolean }> = [];
+  let heredocSeen = false;
+  let piped = false;
 
   const endWord = () => {
     if (inWord) words.push(word);
@@ -31,8 +49,10 @@ export function shellCommands(source: string, depth = 0): string[][] {
   };
   const endCommand = () => {
     endWord();
-    if (words.length > 0) commands.push(words);
+    if (words.length > 0) commands.push({ words, heredoc: heredocSeen, pipedFrom: piped });
     words = [];
+    heredocSeen = false;
+    piped = false;
   };
   const nested = (text: string) => { for (const command of shellCommands(text, depth + 1)) commands.push(command); };
 
@@ -60,14 +80,18 @@ export function shellCommands(source: string, depth = 0): string[][] {
     if (ch === '$' && source[i + 1] === '(') {
       const [inner, next] = readParens(source, i + 2);
       nested(inner);
+      word += OPAQUE; // what it prints becomes part of this word: unknowable here
+      inWord = true;
       i = next;
       continue;
     }
     if (ch === '`') {
       const close = source.indexOf('`', i + 1);
-      if (close === -1) { i++; continue; } // a lone backtick is PowerShell's escape: drop it
-      nested(source.slice(i + 1, close));
-      i = close + 1;
+      // A pair is a command substitution (bash); a lone one is PowerShell's escape character. Neither resolves to a plain word.
+      if (close !== -1) nested(source.slice(i + 1, close));
+      word += OPAQUE;
+      inWord = true;
+      i = close === -1 ? i + 1 : close + 1;
       continue;
     }
     if (ch === '\\') {
@@ -77,11 +101,24 @@ export function shellCommands(source: string, depth = 0): string[][] {
       i += 2;
       continue;
     }
-    if (ch === '<' && source[i + 1] === '<' && source[i + 2] !== '<') {
+    if (ch === '<' && source[i + 1] === '<' && source[i + 2] === '<') {
+      heredocSeen = true; // a here-string: the next word is fed to this command as its input
+      i += 3;
+      continue;
+    }
+    if (ch === '<' && source[i + 1] === '<') {
+      heredocSeen = true;
       i = readHeredocStart(source, i + 2, pendingHeredocs);
       continue;
     }
-    if (ch === ';' || ch === '&' || ch === '|' || ch === '(' || ch === ')') {
+    if (ch === '|') {
+      endCommand();
+      const either = source[i + 1] === '|'; // `||` is a separator; a single `|` (or `|&`) feeds the next command
+      i += either ? 2 : source[i + 1] === '&' ? 2 : 1;
+      piped = !either;
+      continue;
+    }
+    if (ch === ';' || ch === '&' || ch === '(' || ch === ')') {
       endCommand();
       i++;
       continue;
@@ -100,12 +137,12 @@ export function shellCommands(source: string, depth = 0): string[][] {
 }
 
 /** `bash -c "git push"`: a word with whitespace in a command that runs interpreters is a command line too. */
-function expandInterpreterStrings(commands: string[][], depth: number): string[][] {
-  const extra: string[][] = [];
-  for (const words of commands) {
-    if (!words.some(word => INTERPRETER.test(unescaped(word)))) continue;
-    for (const word of words) {
-      if (/\s/.test(word)) for (const command of shellCommands(word, depth + 1)) extra.push(command);
+function expandInterpreterStrings(commands: ShellCommand[], depth: number): ShellCommand[] {
+  const extra: ShellCommand[] = [];
+  for (const command of commands) {
+    if (!command.words.some(word => INTERPRETER.test(unescaped(word)))) continue;
+    for (const word of command.words) {
+      if (/\s/.test(word)) for (const inner of shellCommands(word, depth + 1)) extra.push(inner);
     }
   }
   return [...commands, ...extra];
@@ -135,16 +172,16 @@ function readDoubleQuoted(source: string, start: number, emit: (text: string) =>
     if (ch === '$' && source[i + 1] === '(') {
       const [inner, next] = readParens(source, i + 2);
       nested(inner);
+      emit(OPAQUE);
       i = next;
       continue;
     }
     if (ch === '`') {
       const close = source.indexOf('`', i + 1);
-      if (close !== -1) {
-        nested(source.slice(i + 1, close));
-        i = close + 1;
-        continue;
-      }
+      if (close !== -1) nested(source.slice(i + 1, close));
+      emit(OPAQUE);
+      i = close === -1 ? i + 1 : close + 1;
+      continue;
     }
     emit(ch);
     i++;

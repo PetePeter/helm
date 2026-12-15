@@ -104,7 +104,7 @@ export async function createWorktree(options: { repoDir: string; baseBranch: str
   if (await branchExists(repoDir, branch)) throw new Error(`Branch "${branch}" already exists: another factory or an earlier worker owns it`);
   if (existsSync(path) || await worktreeRegistered(repoDir, path)) throw new Error(`Worktree "${path}" already exists: another factory or an earlier worker owns it`);
   mkdirSync(dirname(path), { recursive: true });
-  await git(repoDir, ['worktree', 'add', '-b', branch, path, baseBranch]);
+  await git(repoDir, ['worktree', 'add', '-b', branch, path, `refs/heads/${baseBranch}`]);
 }
 
 export async function removeWorktree(repoDir: string, path: string): Promise<void> {
@@ -192,7 +192,8 @@ export async function mergeBranch(options: { repoDir: string; targetBranch: stri
     );
   }
   try {
-    await git(repoDir, ['merge', '--no-ff', '-m', message, branch]);
+    // Fully qualified: a tag (or anything else) named like the branch must never be what `git merge <name>` picks.
+    await git(repoDir, ['merge', '--no-ff', '-m', message, `refs/heads/${branch}`]);
   } catch (error) {
     const conflicts = (await git(repoDir, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
     if (conflicts.length === 0) {

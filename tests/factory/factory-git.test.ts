@@ -174,6 +174,26 @@ describe('worktreeMainCheckout', () => {
   });
 });
 
+describe('Helm names branches by their full ref', () => {
+  it('merges the branch, not a tag that someone named like it', async () => {
+    const path = worktreePathFor(repo, 'P-0007-ambiguous');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0007-ambiguous', path });
+    commitFile(path, 'real.txt', 'branch work\n');
+    commitFile(repo, 'decoy.txt', 'decoy\n');
+    sh(repo, 'tag', 'P-0007-ambiguous', 'HEAD'); // a tag with the branch's name, pointing at something else
+    await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0007-ambiguous', message: 'm' });
+    expect(existsSync(join(repo, 'real.txt'))).toBe(true);
+  });
+
+  it('cuts a worktree from the base BRANCH even when a tag has its name', async () => {
+    commitFile(repo, 'later.txt', 'later\n');
+    sh(repo, 'tag', 'main', 'HEAD~1');
+    const path = worktreePathFor(repo, 'P-0008-from-base');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0008-from-base', path });
+    expect(existsSync(join(path, 'later.txt'))).toBe(true);
+  });
+});
+
 describe('pushTargetBranch', () => {
   it('pushes the target branch to its upstream and nothing else', async () => {
     const remote = join(root, 'remote.git');

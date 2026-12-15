@@ -349,7 +349,7 @@ describe('a nested AI CLI is refused', () => {
     'claude -p "do it"', 'claude', 'codex exec "x"', 'copilot -p x', 'gemini -p x', 'opencode run x', 'aider --yes',
     '/usr/local/bin/claude -p x', 'C:\\Users\\me\\.local\\bin\\claude.exe -p x', '"codex" exec x', 'env FOO=1 claude -p x', 'sudo codex', 'nohup claude &',
     'npx -y @anthropic-ai/claude-code -p x', 'npx @google/gemini-cli', 'pnpm dlx codex', 'npm exec claude', 'bunx opencode', 'gh copilot suggest "x"',
-    'cd sub && claude -p x', 'git status; codex exec x', 'bash -c "claude -p x"', 'FOO=1 BAR=2 claude', 'time codex', 'command claude',
+    'cd sub && claude -p x', 'git status; codex exec x', 'FOO=1 BAR=2 claude', 'time codex', 'command claude', 'env X=1 sudo claude', 'time nice codex', 'FOO=1 command claude',
   ];
   it.each(nested)('denies `%s`', (command) => {
     for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
@@ -452,7 +452,7 @@ describe('git is an allow-list', () => {
     'git add -A', 'git add src/a.ts', 'git commit -m "x"', 'git commit --amend --no-edit', 'git restore src/a.ts', 'git restore --staged .',
     'git stash', 'git stash pop', 'git rm old.ts', 'git mv a.ts b.ts', 'git checkout -- src/a.ts', 'git checkout HEAD -- .',
     'git merge main', 'git merge --abort', 'git rebase main', 'git rebase --continue', 'git cherry-pick abc123', 'git revert HEAD',
-    'git reset HEAD~1', 'git reset --hard', 'git tag v1', 'git add -A && git commit -m "x" && git log --oneline',
+    'git reset HEAD~1', 'git reset --hard', 'git add -A && git commit -m "x" && git log --oneline', 'git stash list', 'git rebase main', 'git rebase --onto main old', 'git cherry-pick -x abc123',
   ];
   it.each(writes)('allows `%s` for a worker only', (command) => {
     expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
@@ -518,6 +518,105 @@ describe('git metadata is recognised under every spelling Windows accepts', () =
       expect(verdict.decision).toBe('deny');
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the shell is read FAIL-CLOSED: a call is allowed only if it resolves completely into plain commands', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const refused = (command: string, roles: string[] = everyRole, event: Partial<HookEvent> = {}) => {
+    for (const roleId of roles) expect(decide(pre('Bash', { command }, event), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (command: string, roles: string[] = ['worker']) => {
+    for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  const substitution = [
+    'git $(echo push)', '$(which git) push', 'git `echo push`', '$G push', '${G} push', '"$(echo git)" push', 'git "$(echo pu)sh"', '$(echo git) config alias.p push',
+    'g`it push', 'g`i`t push', 'gi^t push', '& { git push }', '$env:GITBIN push', '%GITBIN% push', '"$(printf git)" status',
+  ];
+  it.each(substitution)('refuses a command or subcommand built from something unresolved: %s', (command) => refused(command));
+
+  const interpretersWithText = [
+    'bash <<EOF\ngit push\nEOF', 'sh <<< "git push"', 'python - <<EOF\nimport os\nEOF', 'pwsh <<< \'git push\'', 'cat <<EOF | sh\ngit push\nEOF',
+    'echo "git push" | sh', 'echo git push | bash', 'echo "git push" | pwsh', "echo 'git push' | iex", '"git push" | Invoke-Expression', 'cat script.txt | sh -s',
+    'printf "git push" | zsh', 'echo x | python -', 'echo "print(1)" | node -', 'type cmds.txt | cmd', 'bash', 'sh',
+  ];
+  it.each(interpretersWithText)('refuses text fed to an interpreter: %s', (command) => refused(command));
+
+  const launchers = [
+    'sh -c "git push"', 'bash -lc "git push"', 'zsh -ic "git push"', 'pwsh -c "git push"', 'powershell -Command "git push"', 'pwsh -NoProfile -Command git push',
+    'pwsh -EncodedCommand Z2l0IHB1c2g=', 'powershell -enc Z2l0', 'cmd /c git push', 'cmd /c "git push"', 'cmd.exe /k git push', 'iex "git push"', 'Invoke-Expression "git push"',
+    'Start-Process git -ArgumentList push', 'saps git push', 'env -S "git push"', 'env -C .. git commit -am x', 'env --chdir=.. git reset --hard', 'start /d C:\\repo git push',
+    'start git push', 'timeout 5 git push', 'wsl git push', 'python -c "import os; os.system(\'git push\')"', 'python3 -c "print(1)"', 'node -e "require(\'child_process\').execSync(\'git push\')"',
+    'node --eval "1"', 'perl -e \'system("git push")\'', 'ruby -e "system(%q(git push))"', 'php -r "system(\'git push\');"', 'deno eval "1"', 'xargs git push', 'find . -exec git push {} \\;',
+    'Invoke-Command -ScriptBlock { git push }', 'runas /user:x git push', 'schtasks /create /tn x /tr "git push"',
+  ];
+  it.each(launchers)('refuses a launcher that runs text or a command Helm cannot read: %s', (command) => refused(command));
+
+  it('refuses a nested AI CLI however it is launched, after every launcher prefix', () => {
+    for (const command of ['env X=1 sudo claude', 'time nice codex', 'FOO=1 command claude', 'npx -y @anthropic-ai/claude-code', 'pnpm dlx codex', 'bunx opencode', 'call gemini', 'exec copilot']) refused(command);
+  });
+
+  it('refuses a directory change in the same call as a state-changing git command, whichever way it is spelled', () => {
+    for (const command of [
+      'Push-Location ..; git reset --hard', 'Pop-Location; git add -A', 'cd /d C:\\repo && git commit -am x', 'Set-Location C:\\repo; git reset --hard', 'sl ..; git add .',
+      'popd; git add -A', 'chdir .. && git commit -am x', 'cd .. && git rebase main', 'pushd ../repo; git commit -am x',
+    ]) refused(command, ['worker']);
+    // Reading after a cd is harmless: nothing changes.
+    allowed('cd sub && git log --oneline', ['worker', 'reviewer']);
+    allowed('Set-Location sub; git status', ['worker']);
+  });
+
+  it('treats ANY tool that carries a command string as a shell, whatever it is called', () => {
+    for (const [tool, input] of [
+      ['Monitor', { command: 'git push' }], ['shell_command', { command: 'git config alias.p push' }], ['FutureShell', { cmd: 'git push' }],
+      ['run_terminal', { script: 'git push' }], ['mcp__x__run', { command: 'git push' }],
+    ] as const) {
+      const d = decideHookPolicy(pre(tool, { ...input }), sess('worker'), [], { ...role('worker'), mcpAllow: ['mcp__x__*'] });
+      expect(d.decision, tool).toBe('deny');
+    }
+    expect(decide(pre('Monitor', { command: 'git status' }), 'worker').decision).toBe('allow');
+    expect(decide(pre('mcp__helm__plan_get', { command: 'git push' }), 'worker').decision).toBe('allow'); // Helm's own tools are not shells
+  });
+
+  it('keeps ordinary work possible: scripts, package scripts, commit messages, pipes between plain commands', () => {
+    for (const command of [
+      'npm test', 'npm run build', 'npx vitest run tests/a.test.ts', 'pnpm exec tsc --noEmit', 'node build.js', 'node --test', 'python -m pytest -c pytest.ini', 'python tools/gen.py --verbose',
+      'bash scripts/test.sh', 'bash -x scripts/test.sh', 'pwsh -NoProfile -File build.ps1', 'powershell -File x.ps1', 'echo "git push" > notes.txt', 'git log | head -5', 'cat a.txt | grep x',
+      'git commit -m "$(cat <<\'EOF\'\nfix: do not call git push\n\nCo-Authored-By: someone\nEOF\n)"', 'git status $(pwd)', 'git commit -m "$(date)"', 'ls "C:\\Program Files (x86)\\x"',
+      '"C:\\Program Files (x86)\\Git\\bin\\git.exe" status', 'env FOO=1 npm test', 'FOO=1 BAR=2 npm test', 'rg copilot src', 'cargo build --release', 'make test', 'dotnet test', 'go test ./...',
+    ]) allowed(command);
+  });
+});
+
+describe('git: abbreviations, attached flags, tags, stashes and rebases', () => {
+  const denyForWorker = (commands: string[]) => {
+    for (const command of commands) expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('deny');
+  };
+  it('refuses every abbreviation of the options that write elsewhere, run a program or lift a path check', () => {
+    denyForWorker([
+      'git log --out=../x.txt', 'git diff --outp=../x', 'git diff --output ../x', 'git log --exe=calc', 'git rebase --exec=calc main', 'git rebase --exe calc main', 'git grep --open=calc foo',
+      'git grep --open-files-in-pager=calc foo', 'git grep --open-f calc foo', 'git apply --unsafe-paths p.patch', 'git apply --unsafe p.patch', 'git apply --uns p.patch',
+      'git log --ext-d', 'git log --ext', 'git grep -Ocalc foo', 'git grep -O calc foo', 'git rebase -xcalc main', 'git rebase -x calc main', 'git diff --upl=x', 'git log --rec=x',
+    ]);
+  });
+  it('lets harmless long options through: a prefix of two characters, and look-alikes', () => {
+    for (const command of ['git log --ex', 'git log --exclude=x', 'git log --oneline', 'git diff --output-indicator-new=+', 'git cherry-pick -x abc123', 'git diff --stat --name-only']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
+    }
+  });
+  it('keeps checkout, switch and rebase on the current branch', () => {
+    denyForWorker(['git checkout -b x', 'git checkout -B x', 'git checkout main', 'git checkout --orphan x', 'git checkout --detach', 'git switch other', 'git switch -c other', 'git switch -C other',
+      'git rebase main otherbranch', 'git rebase --onto main old otherbranch', 'git rebase -s ours main other']);
+    for (const command of ['git checkout -- src/a.ts', 'git checkout HEAD -- .', 'git rebase main', 'git rebase --onto main old', 'git rebase --continue', 'git rebase --abort']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
+    }
+  });
+  it('refuses to create, move or delete a tag, and to drop or clear a stash; listing and the safe stash verbs stay', () => {
+    denyForWorker(['git tag v1', 'git tag -a v1 -m x', 'git tag -d v1', 'git tag -f v1', 'git tag --delete v1', 'git tag release HEAD', 'git stash drop', 'git stash clear', 'git stash branch x', 'git stash create', 'git stash store x']);
+    for (const command of ['git tag -l', 'git tag --list', 'git tag --list "v*"', 'git tag -n', 'git tag --contains HEAD', 'git stash', 'git stash push -m wip', 'git stash pop', 'git stash apply', 'git stash list', 'git stash show']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
     }
   });
 });
