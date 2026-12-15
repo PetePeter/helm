@@ -79,6 +79,17 @@ describe('resume fallback to a fresh spawn', () => {
     expect(row?.cliThreadId).toBeUndefined();
   });
 
+  it('pushes the fresh process id to the renderer through session:updated', () => {
+    spawn(true);
+    const updates: Array<{ id: string; processId?: number }> = [];
+    sessionManager.on('session:updated', (e: { id: string; processId?: number }) => updates.push(e));
+    ptys.push = function (p: FakePty) { p.pid = 2002; return Array.prototype.push.call(this, p); };
+
+    ptys[0].exit(1);
+
+    expect(updates.at(-1)).toMatchObject({ id: 'sess-1', processId: 2002 });
+  });
+
   it('gives up after the fresh retry also fails fast', () => {
     spawn(true);
     ptys[0].exit(1);
