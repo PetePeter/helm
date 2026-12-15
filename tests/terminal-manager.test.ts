@@ -1246,7 +1246,8 @@ describe('TerminalView — native wheel handling (v6)', () => {
 
   it('a terminal made non-interactive (a grid tile) stops hover and wheel reaching a mouse-tracking CLI; focusing it restores them', () => {
     const view = new TerminalView({ sessionId: 'nwl-guard', container });
-    lastTerminal().modes = { mouseTrackingMode: 'any' };
+    // The mock copies its members onto the real instance, so set the mode where the view reads it.
+    (view as unknown as { terminal: { modes: unknown } }).terminal.modes = { mouseTrackingMode: 'any' };
     const screen = document.createElement('div');
     container.appendChild(screen);
     const wheel = vi.fn();
