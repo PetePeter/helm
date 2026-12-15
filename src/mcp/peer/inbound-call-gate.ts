@@ -62,6 +62,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   // A factory decides what Helm pushes upstream and how many workers run: owner-only.
   'factory_create',
   'factory_update',
+  'factory_set_paused',
   'factory_delete',
   // Spawning a worker creates a worktree and a process on this machine, and a
   // merge pushes: both act with a local session as the superior, which a peer

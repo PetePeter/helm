@@ -50,8 +50,12 @@ export interface Factory {
   pushToRemote: boolean;
   /** The push URL of targetBranch's remote, recorded before any member exists. Helm pushes only to this URL: a remote repointed since is not pushed to. Cleared when targetBranch or pushToRemote changes. */
   pushUrl?: string;
-  /** The one question a manager has put to the user (factory_ask), until it settles. */
-  pending?: FactoryPending;
+  /** Open questions to the user (factory_ask): at most one per manager, oldest first. */
+  asks?: FactoryPending[];
+  /** The last few settled asks, oldest first (capped; see SETTLED_ASKS_KEPT). */
+  settledAsks?: FactorySettledAsk[];
+  /** Paused by the user: factory_spawn and factory_merge are refused; running workers carry on. Separate from the quota cap. */
+  paused?: boolean;
 }
 
 /** A question a factory manager or sequence manager is waiting on the user for. */
@@ -62,6 +66,12 @@ export interface FactoryPending {
   at: number;
   why?: string;
   options?: string[];
+}
+
+/** A settled ask: when, and the manager's note of the answer, if it gave one. */
+export interface FactorySettledAsk extends FactoryPending {
+  settledAt: number;
+  answer?: string;
 }
 
 /**
@@ -86,7 +96,10 @@ export interface FactoryNode {
   readyCount: number;
   /** Not built yet: always 0. */
   intakeCount: number;
-  pending?: { sessionId: string; roleId: string; question: string; at: number; why?: string; options?: string[] };
+  paused: boolean;
+  /** Open asks, oldest first; empty when nobody is waiting. */
+  asks: FactoryPending[];
+  settledAsks: FactorySettledAsk[];
   /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
   members: MemberNode[];
 }

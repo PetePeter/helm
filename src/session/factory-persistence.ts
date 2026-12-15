@@ -18,7 +18,7 @@ export function loadFactories(filePath: string): Factory[] {
     if (!existsSync(filePath)) return [];
     const parsed = YAML.parse(readFileSync(filePath, 'utf8')) as unknown;
     if (!isRecord(parsed) || !Array.isArray(parsed.factories)) return [];
-    return parsed.factories.filter(isFactory);
+    return parsed.factories.map(migrateLegacyPending).filter(isFactory);
   } catch (err) {
     logger.error(`[Factory] Failed to load: ${err}`);
     return [];
@@ -32,7 +32,20 @@ function isFactory(value: unknown): value is Factory {
     && typeof value.maxWorkers === 'number' && Number.isInteger(value.maxWorkers) && value.maxWorkers >= 1
     && typeof value.pushToRemote === 'boolean'
     && (value.pushUrl === undefined || typeof value.pushUrl === 'string')
-    && (value.pending === undefined || isPending(value.pending));
+    && (value.paused === undefined || typeof value.paused === 'boolean')
+    && (value.asks === undefined || (Array.isArray(value.asks) && value.asks.every(isPending)))
+    && (value.settledAsks === undefined || (Array.isArray(value.settledAsks) && value.settledAsks.every(isSettled)));
+}
+
+/** Before the asks list, a factory held one `pending` question: it becomes the only open ask. */
+function migrateLegacyPending(value: unknown): unknown {
+  if (!isRecord(value) || value.pending === undefined) return value;
+  const { pending, ...rest } = value;
+  return isPending(pending) && rest.asks === undefined ? { ...rest, asks: [pending] } : rest;
+}
+
+function isSettled(value: unknown): boolean {
+  return isPending(value) && isRecord(value) && typeof value.settledAt === 'number' && (value.answer === undefined || typeof value.answer === 'string');
 }
 
 function isPending(value: unknown): boolean {

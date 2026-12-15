@@ -20,6 +20,7 @@ export interface FactoryHandlerService {
   roleUsage(): RoleUsage;
   setRole(callerSessionId: string | undefined, input: Partial<RoleDefinition> & { id: string }): RoleDefinition;
   factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string };
+  setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory;
 }
 
 const CHANGE_DEBOUNCE_MS = 250;
@@ -66,6 +67,8 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:create', (_event, params: CreateFactoryParams): Factory => deps.factoryManager.create(params));
   ipcMain.handle('factory:update', (_event, id: string, update: UpdateFactoryParams): Factory => deps.factoryManager.update(id, update));
   ipcMain.handle('factory:delete', (_event, id: string): { ok: true } => { deps.factoryManager.delete(id); return { ok: true }; });
+  // The user pauses or resumes: no caller session.
+  ipcMain.handle('factory:set-paused', (_event, id: string, paused: boolean): Factory => deps.getService().setFactoryPaused(undefined, id, paused === true));
   // The user attaches: no caller session, so the manager-only rule for LLM callers does not apply.
   ipcMain.handle('factory:attach', (_event, sessionId: string, factoryId: string) => deps.getService().factoryAttach(undefined, sessionId, factoryId));
 }

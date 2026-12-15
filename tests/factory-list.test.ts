@@ -48,7 +48,7 @@ describe('buildFactoryGroups', () => {
 
   it('shows the pending reminder only while the factory is collapsed', () => {
     const pending = { sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge now?', at: 1 };
-    const f = factory('f1', sampleTree(), { pending });
+    const f = factory('f1', sampleTree(), { asks: [pending] });
     const [expanded] = buildFactoryGroups([f], liveTree, new Set(), new Set());
     expect(expanded!.factory.pending).toBeNull();
     const [collapsed] = buildFactoryGroups([f], liveTree, new Set([factoryGroupKey('f1')]), new Set());

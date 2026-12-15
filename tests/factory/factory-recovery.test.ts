@@ -151,24 +151,26 @@ describe('a question does not outlive the session that asked it', () => {
     return t;
   }
 
-  it('is cleared when the asker is removed, freeing the factory\'s one slot', async () => {
+  it('is dropped when the asker is removed', async () => {
     const { h, factory, sm, fm } = await asked();
     h.sessionManager.removeSession(sm.sessionId, { force: true });
-    expect(h.factories.get(factory.id)?.pending).toBeUndefined();
-    expect(() => h.factories.setPending(factory.id, { sessionId: fm.id, roleId: 'factory-manager', question: 'next?', at: 2 })).not.toThrow();
+    expect(h.factories.get(factory.id)?.asks).toBeUndefined();
+    expect(h.factories.get(factory.id)?.settledAsks).toBeUndefined();
+    h.factories.setPending(factory.id, { sessionId: fm.id, roleId: 'factory-manager', question: 'next?', at: 2 });
+    expect(h.factories.get(factory.id)?.asks).toHaveLength(1);
   });
 
   it('is left alone when a different session goes', async () => {
     const { h, factory, worker } = await asked();
     h.sessionManager.removeSession(worker.sessionId, { force: true });
-    expect(h.factories.get(factory.id)?.pending?.sessionId).toBeTruthy();
+    expect(h.factories.get(factory.id)?.asks).toHaveLength(1);
   });
 
   it('moves to the replacement when a CLI switch replaces the asker', async () => {
     const { h, factory, sm } = await asked();
     h.sessions.set('replacement', { id: 'replacement', name: 'SM2', cliType: 'codex', factoryId: factory.id, factoryRoleId: 'sequence-manager' });
     (h.service as any).sessionService.inheritFactoryPlace(h.sessions.get(sm.sessionId), 'replacement');
-    expect(h.factories.get(factory.id)?.pending?.sessionId).toBe('replacement');
+    expect(h.factories.get(factory.id)?.asks?.map(ask => ask.sessionId)).toEqual(['replacement']);
   });
 });
 

@@ -1917,7 +1917,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_ask',
     title: 'Ask the User (Factory)',
-    description: 'Factory manager / sequence manager only. Put a question to the user: it is recorded as the factory\'s pending question (factory_status shows it), you appear as your own session row, and the question is posted into YOUR Helm chat, which notifies the user. Talk to the user ONLY through chat, never the terminal. The user\'s answer arrives as a normal message; it does not settle anything. Call factory_settle when you have what you need. One open question per factory.',
+    description: 'Factory manager / sequence manager only. Put a question to the user: it is recorded as the factory\'s pending question (factory_status shows it), you appear as your own session row, and the question is posted into YOUR Helm chat, which notifies the user. Talk to the user ONLY through chat, never the terminal. The user\'s answer arrives as a normal message; it does not settle anything. Call factory_settle when you have what you need. One open question per manager: asking again replaces your own.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1932,8 +1932,14 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_settle',
     title: 'Settle Factory Question',
-    description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays). Only you decide when; the user answering does not settle by itself.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays) and records it as settled, with a short note of the answer if you pass one. Only you decide when; the user answering does not settle by itself.',
+    inputSchema: { type: 'object', properties: { answer: { type: 'string', description: 'Optional: a short note of what the user decided.' } }, additionalProperties: false },
+  },
+  {
+    name: 'factory_set_paused',
+    title: 'Pause or Resume Factory',
+    description: 'The user\'s switch: pause (paused=true) or resume a factory. While paused, factory_spawn and factory_merge are refused; running workers carry on. Survives a restart. Separate from the quota cap. Local-only; not available to a session inside a factory.',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' }, paused: { type: 'boolean' } }, required: ['factoryId', 'paused'], additionalProperties: false },
   },
   {
     name: 'factory_merge',
