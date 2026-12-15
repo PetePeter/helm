@@ -44,6 +44,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   const savedFactories: Factory[][] = [];
   const roles = new RoleManager({ persist: list => savedRoles.push(list) });
   const sessions = new Map<string, Record<string, any>>();
+  let closeGuard: ((session: Record<string, any>) => string | null) | null = null;
   /** CLI types whose hooks count as installed; every test CLI type but 'plain' has them by default. */
   const hooksInstalled = new Set(['claude-code', 'codex']);
   const delivered: Array<{ sessionId: string; text: string }> = [];
@@ -59,7 +60,19 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
       sessions.set(info.id, { ...info, ...(projectId ? { projectId } : {}) });
     },
     updateSession: (id: string, update: Record<string, any>) => { sessions.set(id, { ...sessions.get(id), ...update }); },
-    removeSession: (id: string) => { sessions.delete(id); sessionManager.emit('session:removed', { sessionId: id }); },
+    // The real SessionManager's close guard: a user-driven removal asks it; force (the process is gone) and Helm's own cleanup do not.
+    setCloseGuard: (guard: (session: Record<string, any>) => string | null) => { closeGuard = guard; },
+    closeBlock: (id: string) => { const session = sessions.get(id); return session ? closeGuard?.(session) ?? null : null; },
+    removeSession: (id: string, options: { force?: boolean; skipCloseGuard?: boolean } = {}) => {
+      const session = sessions.get(id);
+      if (!session) throw new Error(`Session with id "${id}" does not exist`);
+      if (!options.force && !options.skipCloseGuard) {
+        const blocked = closeGuard?.(session);
+        if (blocked) throw new Error(blocked);
+      }
+      sessions.delete(id);
+      sessionManager.emit('session:removed', { sessionId: id });
+    },
     setSessionFrozen: (id: string, frozen: boolean) => { sessions.set(id, { ...sessions.get(id), frozen }); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),

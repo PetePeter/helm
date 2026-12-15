@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, hasUncommittedChangesSync, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, isAncestor, mergeBranch,
+  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, isAncestor, mergeBranch,
   pushTargetBranch, pushTargetUrl, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -260,7 +260,7 @@ describe("Helm's own git calls run nothing the repository configures", () => {
   }
   const ran = (marker: string) => existsSync(marker) ? readFileSync(marker, 'utf8') : '';
 
-  it('does not run repository hooks or an fsmonitor command for status, worktree add, merge or the sync status check', async () => {
+  it('does not run repository hooks or an fsmonitor command for status, worktree add or merge', async () => {
     const marker = plant();
     const path = worktreePathFor(repo, 'P-0009-hooked');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0009-hooked', path });
@@ -270,7 +270,6 @@ describe("Helm's own git calls run nothing the repository configures", () => {
     quiet('add', '-A');
     quiet('commit', '-q', '-m', 'work');
     await git(repo, ['status', '--porcelain']);
-    hasUncommittedChangesSync(repo);
     expect(await hasUncommittedChanges(path)).toBe(false);
     await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0009-hooked', message: 'm' });
     await removeWorktree(repo, path);

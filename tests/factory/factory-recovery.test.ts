@@ -153,14 +153,14 @@ describe('a question does not outlive the session that asked it', () => {
 
   it('is cleared when the asker is removed, freeing the factory\'s one slot', async () => {
     const { h, factory, sm, fm } = await asked();
-    h.sessionManager.removeSession(sm.sessionId);
+    h.sessionManager.removeSession(sm.sessionId, { force: true });
     expect(h.factories.get(factory.id)?.pending).toBeUndefined();
     expect(() => h.factories.setPending(factory.id, { sessionId: fm.id, roleId: 'factory-manager', question: 'next?', at: 2 })).not.toThrow();
   });
 
   it('is left alone when a different session goes', async () => {
     const { h, factory, worker } = await asked();
-    h.sessionManager.removeSession(worker.sessionId);
+    h.sessionManager.removeSession(worker.sessionId, { force: true });
     expect(h.factories.get(factory.id)?.pending?.sessionId).toBeTruthy();
   });
 

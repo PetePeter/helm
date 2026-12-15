@@ -20,7 +20,7 @@ import type { PlanManager } from '../../session/plan-manager.js';
 import type { QuotaLedger } from '../../session/quota-ledger.js';
 import * as factoryGit from '../../session/factory-git.js';
 import { existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
 import { deriveRoleEnforcement, recordedEnforcement } from '../../session/role-enforcement.js';
 import { findSandboxBypass, spawnConfinement } from '../../session/role-spawn-args.js';
@@ -552,11 +552,20 @@ export class HelmFactoryService {
     if (!session.factoryId || !session.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return null;
     const factory = this.deps.factories()?.get(session.factoryId);
     const project = factory ? this.deps.projectStore?.getById(factory.projectId) : undefined;
-    const own = project ? ownWorktree(session, project.canonicalPath) : null;
-    if (!own) return null;
-    const dirty = factoryGit.hasUncommittedChangesSync(own);
     const parent = session.createdBySessionId ? this.deps.sessionManager.getSession(session.createdBySessionId)?.name : undefined;
-    return `Session "${session.name}" still has its worktree ${own}${dirty ? ' with uncommitted changes' : ''}. ` +
+    if (!factory || !project) {
+      // Fail closed: Helm cannot say whether the work is merged, and the worktree it would strand is still on disk.
+      const dir = session.workingDir;
+      if (session.factoryBranch && dir && existsSync(dir) && /\.helm-worktrees$/i.test(basename(dirname(dir)))) {
+        return `Session "${session.name}" still has its worktree ${dir}, but its factory or project no longer exists, so Helm cannot tell whether its work was merged. ` +
+          'Closing it would strand that work: restore the factory or project, or clean up with factory_cleanup (the user, or the session that spawned it).';
+      }
+      return null;
+    }
+    const own = ownWorktree(session, project.canonicalPath);
+    if (!own) return null;
+    // No git here: this runs inside a synchronous removal on the main process, and whether the tree is dirty changes nothing about the answer.
+    return `Session "${session.name}" still has its worktree ${own}. ` +
       `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`;
   }
 

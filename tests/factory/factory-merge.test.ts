@@ -162,10 +162,11 @@ describe('close gate: every close path asks the same guard', () => {
     expect(() => manager.removeSession(sm.sessionId, { skipCloseGuard: true })).not.toThrow();
   });
 
-  it('is clear about uncommitted changes, and lifts once the worktree is gone', async () => {
+  it('blocks the close whether the worktree is clean or dirty, and lifts once the worktree is gone', async () => {
     const { h, sm, worker, merge } = await team();
+    expect(h.service.closeBlockFor(h.sessions.get(worker.sessionId)! as never)).toMatch(/still has its worktree/);
     writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
-    expect(h.service.closeBlockFor(h.sessions.get(worker.sessionId)! as never)).toMatch(/uncommitted changes/);
+    expect(h.service.closeBlockFor(h.sessions.get(worker.sessionId)! as never)).toMatch(/still has its worktree/);
     sh(worker.worktree!.path, 'add', '-A'); sh(worker.worktree!.path, 'commit', '-q', '-m', 'wip');
     await merge(sm.sessionId, worker.sessionId);
     expect(h.sessions.has(worker.sessionId)).toBe(false);
@@ -178,12 +179,6 @@ describe('close gate', () => {
     await expect(h.service.closeSession(worker.sessionId)).rejects.toThrow(/factory_merge/);
     await expect(h.service.closeSession(sm.sessionId, { force: true })).rejects.toThrow(/worktree/);
     expect(h.sessions.has(worker.sessionId)).toBe(true);
-  });
-
-  it('says so when the worktree also has uncommitted changes', async () => {
-    const { h, worker } = await team();
-    writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
-    await expect(h.service.closeSession(worker.sessionId)).rejects.toThrow(/uncommitted changes/);
   });
 
   it('leaves adhoc sessions and branchless reviewers closable', async () => {
@@ -200,5 +195,33 @@ describe('close gate', () => {
     // The parent is inside the seal, so it reaches the close gate; a session outside the factory is stopped by the seal first.
     await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: sm.sessionId })).rejects.toThrow(/factory_merge/);
     await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/attach a session to factory/);
+  });
+});
+
+describe('the close gate fails closed, and does not run git on the main process', () => {
+  it('stops a plain removal of a member through the harness session table, which now honours the guard like the real one', async () => {
+    const { h, worker } = await team();
+    expect(() => h.sessionManager.removeSession(worker.sessionId)).toThrow(/factory_merge/);
+    expect(h.sessions.has(worker.sessionId)).toBe(true);
+    expect(() => h.sessionManager.removeSession(worker.sessionId, { skipCloseGuard: true })).not.toThrow();
+  });
+
+  it('keeps a worktree member from being closed once its factory or project is gone, while the worktree is still on disk', async () => {
+    const { h, worker } = await team();
+    const orphan = { ...h.sessions.get(worker.sessionId)!, id: 'orphan', name: 'orphan', factoryId: 'factory-that-was-deleted' };
+    h.sessions.set('orphan', orphan);
+    expect(h.service.closeBlockFor(orphan as never)).toMatch(/factory or project no longer exists.*factory_cleanup/);
+    expect(() => h.sessionManager.removeSession('orphan')).toThrow(/no longer exists/);
+    // Without a worktree on disk, or with no factory branch, there is nothing to strand.
+    expect(h.service.closeBlockFor({ ...orphan, workingDir: join(h.workDir, 'not-a-worktree') } as never)).toBeNull();
+    expect(h.service.closeBlockFor({ ...orphan, factoryBranch: undefined } as never)).toBeNull();
+  });
+
+  it('names no dirtiness: the answer is the same for a clean and a dirty worktree, with no git call behind it', async () => {
+    const { h, worker } = await team();
+    const clean = h.service.closeBlockFor(h.sessions.get(worker.sessionId) as never);
+    writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
+    expect(h.service.closeBlockFor(h.sessions.get(worker.sessionId) as never)).toBe(clean);
+    expect(clean).not.toMatch(/uncommitted/);
   });
 });

@@ -6,7 +6,7 @@
  * through here. Arguments are always an argv array (never a shell string), and
  * names reach git only after the caller validated them.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -67,15 +67,6 @@ export async function currentBranch(dir: string): Promise<string | null> {
 /** Tracked changes or untracked files: anything that would be lost by deleting the worktree. */
 export async function hasUncommittedChanges(dir: string): Promise<boolean> {
   return (await git(dir, ['status', '--porcelain'])).trim().length > 0;
-}
-
-/** Synchronous twin for the close guard, which runs inside a synchronous remove and only on the refusal path. */
-export function hasUncommittedChangesSync(dir: string): boolean {
-  try {
-    return execFileSync('git', [...HARDENED_GIT_CONFIG, 'status', '--porcelain'], { cwd: dir, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, windowsHide: true }).trim().length > 0;
-  } catch {
-    return true; // cannot tell: assume the worst
-  }
 }
 
 /** Where a project's worktrees live: beside the repository, so the working tree itself is never touched. */
