@@ -1,4 +1,4 @@
-import type { ChartConfiguration, TooltipOptions } from 'chart.js';
+import type { ChartConfiguration } from 'chart.js';
 import { formatTokens } from '../../../src/session/format-tokens.js';
 import type { ChartAxisKind, ChartModel, ChartModelSeries } from '../../../src/session/chart-model.js';
 
@@ -45,14 +45,16 @@ function buildDatasets(model: ChartModel, kind: StatsChartKind): ChartConfigurat
   }));
 }
 
-function buildPlugins(theme: StatsChartTheme): NonNullable<ChartConfiguration['options']>['plugins'] {
+type ChartPluginOptions = NonNullable<NonNullable<ChartConfiguration['options']>['plugins']>;
+
+function buildPlugins(theme: StatsChartTheme): ChartPluginOptions {
   return {
     legend: { display: true, labels: { color: theme.text } },
     tooltip: buildTooltipOptions(theme),
   };
 }
 
-function buildTooltipOptions(theme: StatsChartTheme): TooltipOptions {
+function buildTooltipOptions(theme: StatsChartTheme): ChartPluginOptions['tooltip'] {
   return {
     backgroundColor: theme.tooltip,
     titleColor: theme.text,

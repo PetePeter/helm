@@ -532,7 +532,6 @@ export function useSettingsController(options: {
         label: 'Label',
         required: true,
         placeholder: 'e.g. 💾 Save Plan',
-        help: 'Button label shown in the chipbar (emojis recommended)',
       },
       {
         key: 'sequence',
@@ -540,7 +539,6 @@ export function useSettingsController(options: {
         type: 'textarea',
         required: true,
         placeholder: 'e.g. Write exactly one JSON file into {inboxDir}/ and do not write it anywhere else.{Enter}',
-        help: 'Sequence to send when clicked. Use {Enter}, {Ctrl+C}, and template expansions.',
       },
     ]);
     if (!result) return;
@@ -575,8 +573,8 @@ export function useSettingsController(options: {
     if (!action) return;
 
     const result = await showFormModal(`Edit Chip Bar Action: ${action.label}`, [
-      { key: 'label', label: 'Label', required: true, defaultValue: action.label, help: 'Button label shown in the chipbar' },
-      { key: 'sequence', label: 'Sequence', type: 'textarea', required: true, defaultValue: action.sequence, help: 'Sequence to send when clicked.' },
+      { key: 'label', label: 'Label', required: true, defaultValue: action.label },
+      { key: 'sequence', label: 'Sequence', type: 'textarea', required: true, defaultValue: action.sequence },
     ]);
     if (!result) return;
 

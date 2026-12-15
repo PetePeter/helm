@@ -128,7 +128,9 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
       // remains the safe initial state when it does not satisfy the schema.
     }
   }
-  const layout = computed(() => readonly(layoutState.value));
+  // readonly() is a runtime guard against consumers mutating the tree; the
+  // public type stays the plain layout so pure dock ops accept it unchanged.
+  const layout = computed(() => readonly(layoutState.value) as DockWorkspaceLayout);
   const focusedPaneId = ref<PaneId | null>(PANE_TERMINAL);
   const focusRequestId = ref(0);
   const focusedItemIds = ref<Partial<Record<PaneId, string>>>({});
@@ -148,7 +150,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     return listFocusablePanes(layoutState.value.root, revealedPanes.value).filter(id => registered.has(id));
   });
   const closedPanes = computed(() => [...layoutState.value.closed]);
-  let persistQueue = Promise.resolve();
+  let persistQueue: Promise<unknown> = Promise.resolve();
 
   /** A pane is visible when it is the active tab of a group in an uncollapsed dock. */
   function isVisible(paneId: PaneId): boolean {
@@ -173,7 +175,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     // focus back rather than strand gamepad input on something unreachable.
     revealedPanes.value = revealedPanes.value.filter(paneId => !!findPaneGroup(next.root, paneId));
     const focusable = listFocusablePanes(next.root, revealedPanes.value);
-    if (!focusable.includes(focusedPaneId.value)) {
+    if (focusedPaneId.value === null || !focusable.includes(focusedPaneId.value)) {
       focusedPaneId.value = focusable[0] ?? null;
     }
     if (shouldPersist) persist(next);
@@ -232,7 +234,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
 
   function unreveal(paneId: PaneId): void {
     revealedPanes.value = revealedPanes.value.filter(id => id !== paneId);
-    if (!focusablePaneOrder.value.includes(focusedPaneId.value)) {
+    if (focusedPaneId.value === null || !focusablePaneOrder.value.includes(focusedPaneId.value)) {
       focusedPaneId.value = focusablePaneOrder.value[0] ?? null;
     }
   }
@@ -268,7 +270,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
   function cycleFocus(direction: 1 | -1): void {
     const order = focusablePaneOrder.value;
     if (order.length <= 1) return;
-    const current = order.indexOf(focusedPaneId.value);
+    const current = focusedPaneId.value === null ? -1 : order.indexOf(focusedPaneId.value);
     const start = current === -1 ? 0 : current;
     focusPane(order[(start + direction + order.length) % order.length]);
   }

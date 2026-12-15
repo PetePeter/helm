@@ -58,7 +58,7 @@ export const preloadDomainBuilders = {
 } satisfies Record<PreloadApiDomain, <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => object>;
 
 export type HelmPreloadApi<TMethodMap extends PreloadMethodMap> = {
-  [TDomain in keyof typeof preloadDomainBuilders]: ReturnType<(typeof preloadDomainBuilders)[TDomain]>;
+  [TDomain in PreloadApiDomain]: DomainApi<TMethodMap, TDomain>;
 };
 
 export function createPreloadDomains<TMethodMap extends PreloadMethodMap>(

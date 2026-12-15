@@ -5,7 +5,7 @@ import { SELECTION_KEYS, useModalStack } from '../../composables/useModalStack.j
 import { toDirection } from '../../utils.js';
 import { jumpKeyLabel, jumpButtonToPosition } from '../../utils/jump-keys.js';
 import { buildContextMenuGroups, type ContextMenuContext, type ContextMenuItem } from '../../modals/context-menu-items.js';
-import type { ContextMenuAction } from '../../../src/types/context-menu.js';
+import { CONTEXT_MENU_ACTION_IDS, type ContextMenuAction, type ContextMenuActionId } from '../../../src/types/context-menu.js';
 
 const MODAL_ID = 'context-menu';
 
@@ -154,12 +154,17 @@ function executeItem(index: number): void {
     dismiss();
     return;
   }
+  if (!isActionId(item.id)) return;
   emit('action', {
     id: item.id,
     targetSessionId: context.value.targetSessionId,
     selectedText: props.selectedText ?? '',
   });
   emit('update:visible', false);
+}
+
+function isActionId(id: string): id is ContextMenuActionId {
+  return (CONTEXT_MENU_ACTION_IDS as readonly string[]).includes(id);
 }
 
 function dismiss(): void {

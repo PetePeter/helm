@@ -5,8 +5,8 @@ import AppButton from '../common/AppButton.vue';
  * (session plan chip, planner list, canvas, + Add): fields left, body right.
  */
 import { ref, computed, watch, nextTick, toRef } from 'vue';
-import type { PlanStatus } from '../../src/types/plan.js';
-import type { PlanAttachment } from '../../src/types/plan-attachment.js';
+import type { PlanStatus } from '../../../src/types/plan.js';
+import type { PlanAttachment } from '../../../src/types/plan-attachment.js';
 import { formatDateTime } from '../../utils/date-format.js';
 import { getDisplayTitle } from '../../types.js';
 import PromptTextarea from '../common/PromptTextarea.vue';
@@ -194,7 +194,8 @@ const hasUnsavedChanges = computed(() => {
   return label.value !== origLabel.value || text.value !== origText.value || status.value !== origStatus.value || stateInfo.value !== origStateInfo.value || type.value !== origType.value || autoImplement.value !== origAutoImplement.value || completionRecap.value !== origCompletionRecap.value;
 });
 
-const saveStatusText = computed(() => ({ unsaved: '● Unsaved', saving: '◑ Saving…', saved: '✓ Saved' }[saveStatus.value] ?? ''));
+const SAVE_STATUS_TEXT: Record<typeof saveStatus.value, string> = { clean: '', unsaved: '● Unsaved', saving: '◑ Saving…', saved: '✓ Saved' };
+const saveStatusText = computed(() => SAVE_STATUS_TEXT[saveStatus.value]);
 
 const planMetaText = computed(() => {
   if (!isPlan.value) return '';

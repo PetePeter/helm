@@ -1,5 +1,5 @@
 import { reactive, watch } from 'vue';
-import type { PlanDependency, PlanItem, PlanSequence, PlanStatus, PlanType } from '../../src/types/plan.js';
+import { isSettablePlanStatus, type PlanDependency, type PlanItem, type PlanSequence, type PlanStatus, type PlanType } from '../../src/types/plan.js';
 import type { ContextBindingTargetType, ContextNode } from '../../src/types/context.js';
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
@@ -93,7 +93,7 @@ export const planScreenState = reactive({
   relatedFocusRootId: null as string | null,
   relatedFocusIds: new Set<string>(),
   relatedTransientIds: new Set<string>(),
-  filters: persistedPlanFilters.value,
+  filters: persistedPlanFilters.value.value,
   /** Free-text title / plan-number filter; session-only, not persisted. */
   textFilter: '',
   attachmentHasAny: {} as Record<string, boolean>,
@@ -146,9 +146,15 @@ function cycleTriState(current: TriState): TriState {
   return current === 'either' ? 'yes' : current === 'yes' ? 'no' : 'either';
 }
 
-watch(persistedPlanFilters, (filters) => {
+// A remote change (another window) replaces the preference value; mirror it.
+watch(persistedPlanFilters.value, (filters) => {
   planScreenState.filters = filters;
 });
+
+function persistPlanFilters(): void {
+  persistedPlanFilters.value.value = planScreenState.filters;
+  void persistedPlanFilters.persist();
+}
 
 export function setPlanScreenFitCallback(fn: () => void): void { fitActiveCallback = fn; }
 export function setPlanScreenCloseCallback(fn: () => void): void { closeCallback = fn; }
@@ -796,7 +802,7 @@ async function handleSave(planId: string, updates: { title: string; description:
         showBriefNotice('Select or open a session in this directory before marking a plan as coding');
         return;
       }
-      await plansClient.planSetState(planId, updates.status, updates.stateInfo);
+      if (isSettablePlanStatus(updates.status)) await plansClient.planSetState(planId, updates.status, updates.stateInfo);
     }
     await refreshCanvas();
   } catch (err) {
@@ -1209,22 +1215,22 @@ export function toggleRelatedFocus(): void {
 export function toggleTypeFilter(type: 'bug' | 'feature' | 'research' | 'untyped'): void {
   planScreenState.filters.types[type] = cycleTriState(planScreenState.filters.types[type]);
   refreshLayout();
-  void persistedPlanFilters.persist();
+  persistPlanFilters();
 }
 
 export function toggleStatusFilter(status: StatusFilterKey): void {
   planScreenState.filters.statuses[status] = cycleTriState(planScreenState.filters.statuses[status]);
   refreshLayout();
-  void persistedPlanFilters.persist();
+  persistPlanFilters();
 }
 
 export function toggleStatusGroup(group: 'active' | 'terminal' | 'planning'): void {
-  const groups = {
+  const groups: Record<typeof group, StatusFilterKey[]> = {
     active: ['coding', 'review', 'blocked'],
     terminal: ['done'],
     planning: ['planning', 'ready'],
   };
-  const statuses = groups[group] ?? [];
+  const statuses = groups[group];
   const currentValues = statuses.map(s => planScreenState.filters.statuses[s]);
   const allYes = currentValues.every(v => v === 'yes');
   const newValue: TriState = allYes ? 'either' : 'yes';
@@ -1232,7 +1238,7 @@ export function toggleStatusGroup(group: 'active' | 'terminal' | 'planning'): vo
     planScreenState.filters.statuses[status] = newValue;
   }
   refreshLayout();
-  void persistedPlanFilters.persist();
+  persistPlanFilters();
 }
 
 export function setTextFilter(text: string): void {
@@ -1243,21 +1249,20 @@ export function setTextFilter(text: string): void {
 export function resetFilters(): void {
   planScreenState.textFilter = '';
   planScreenState.filters = makeDefaultFilters();
-  persistedPlanFilters.value = planScreenState.filters;
   refreshLayout();
-  void persistedPlanFilters.persist();
+  persistPlanFilters();
 }
 
 export function toggleHasAttachmentFilter(value: 'yes' | 'no'): void {
   planScreenState.filters.hasAttachment[value] = cycleTriState(planScreenState.filters.hasAttachment[value]);
   refreshLayout();
-  void persistedPlanFilters.persist();
+  persistPlanFilters();
 }
 
 export function toggleAutoFilter(): void {
   planScreenState.filters.auto = cycleTriState(planScreenState.filters.auto);
   refreshLayout();
-  void persistedPlanFilters.persist();
+  persistPlanFilters();
 }
 
 function refreshLayout(): void {

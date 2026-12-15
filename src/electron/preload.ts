@@ -36,8 +36,9 @@ try {
  */
 declare global {
   interface Window {
-    helmPlatform: NodeJS.Platform;
-    sessionStore: typeof sessionStoreAPI;
+    // Optional: absent in unit tests / browser mode, where no preload runs.
+    helmPlatform?: NodeJS.Platform;
+    sessionStore?: typeof sessionStoreAPI;
     helm: typeof helmAPI;
     gamepadCli: typeof gamepadCliAPI;
   }

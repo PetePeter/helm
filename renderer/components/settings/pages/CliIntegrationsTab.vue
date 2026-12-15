@@ -348,7 +348,7 @@ onUnmounted(() => {
             size="sm"
             v-if="item.status === 'not-installed' || item.status === 'outdated'"
             class="focusable"
-            :disabled="hooksLocked || busyId === item.provider || item.status === 'interpreter-missing'"
+            :disabled="hooksLocked || busyId === item.provider"
             @click="install(item)"
           >
             {{ item.status === 'outdated' ? 'Update' : 'Install' }}

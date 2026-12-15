@@ -1,4 +1,5 @@
 import type { SessionQuotaUsageSnapshot } from '../session/quota-usage.js';
+export type { SessionQuotaUsageSnapshot };
 
 /**
  * Pipeline state for an AI CLI session.

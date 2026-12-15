@@ -130,7 +130,7 @@ let groupPrefsLoaded = false;
 async function initSessionGroupPrefs(): Promise<void> {
   if (groupPrefsLoaded) return;
   try {
-        const prefs = await configClient.configGetSessionGroupPrefs();
+    const prefs = await configClient.configGetSessionGroupPrefs();
     if (prefs) {
       sessionsState.groupPrefs = normalizeGroupPrefs(prefs);
     }
@@ -140,7 +140,11 @@ async function initSessionGroupPrefs(): Promise<void> {
   groupPrefsLoaded = true;
 }
 
-function normalizeGroupPrefs(prefs: Partial<typeof sessionsState.groupPrefs>): typeof sessionsState.groupPrefs {
+/** Persisted prefs are raw: the line count is validated and legacy mode migrated here. */
+type StoredGroupPrefs = Partial<Omit<typeof sessionsState.groupPrefs, 'sessionPreviewLines'>>
+  & Parameters<typeof resolveSessionPreviewLines>[0];
+
+function normalizeGroupPrefs(prefs: StoredGroupPrefs): typeof sessionsState.groupPrefs {
   return {
     order: prefs.order ?? [],
     collapsed: prefs.collapsed ?? [],

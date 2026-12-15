@@ -57,7 +57,7 @@ defineExpose({ handleButton, selectedIndex });
     :visible="visible"
     :modal-id="MODAL_ID"
     :title="`Close group “${groupName}”?`"
-    aria-label="Close runtime group confirmation"
+    ariaLabel="Close runtime group confirmation"
     :buttons="buttons"
     v-model:selected-index="selectedIndex"
     cancel-action-id="cancel"

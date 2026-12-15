@@ -24,7 +24,7 @@ function stateText(state: FilterState): string {
   return 'Any';
 }
 
-function ariaPressed(state: FilterState): string {
+function ariaPressed(state: FilterState): 'true' | 'false' | 'mixed' {
   if (state === 'yes') return 'true';
   if (state === 'no') return 'false';
   return 'mixed';

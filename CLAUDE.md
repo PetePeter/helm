@@ -86,6 +86,7 @@ npm run build    # Vite: renderer (dist/renderer/) + esbuild: electron (dist-ele
 npm run start    # Build and launch
 npm run package  # Build + package portable Windows EXE to release/
 npm test         # Vitest suite
+npm run typecheck # tsc (main/preload, tsconfig.electron.json) + vue-tsc (renderer incl. .vue, tsconfig.renderer.json) — gates every merge
 ```
 
 ### Release Workflow (two-step)

@@ -11,10 +11,10 @@ function getSubmitSuffix(sessionId: string): string {
   return configured ? parseSubmitSuffix(configured) : '\r';
 }
 
-function writePty(sessionId: string, data: string, options?: PtyWriteOptions): Promise<unknown> {
-  return options
+async function writePty(sessionId: string, data: string, options?: PtyWriteOptions): Promise<void> {
+  await (options
     ? terminalClient.ptyWrite(sessionId, data, options)
-    : terminalClient.ptyWrite(sessionId, data);
+    : terminalClient.ptyWrite(sessionId, data));
 }
 
 /**

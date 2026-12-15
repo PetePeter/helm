@@ -288,7 +288,7 @@ function formatReviewDate(timestamp: string): string {
         <button
           class="skill-tab focusable"
           :class="{ 'skill-tab--active': activeTab === 'definition' }"
-          :aria-selected="String(activeTab === 'definition')"
+          :aria-selected="activeTab === 'definition'"
           @click="activeTab = 'definition'"
         >
           Definition
@@ -296,7 +296,7 @@ function formatReviewDate(timestamp: string): string {
         <button
           class="skill-tab focusable"
           :class="{ 'skill-tab--active': activeTab === 'reviews' }"
-          :aria-selected="String(activeTab === 'reviews')"
+          :aria-selected="activeTab === 'reviews'"
           @click="activeTab = 'reviews'"
         >
           Reviews

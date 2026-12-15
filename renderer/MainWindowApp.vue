@@ -52,7 +52,7 @@ import {
   openRuntimeGroupMoveSubmenu,
 } from './stores/modal-bridge.js';
 import ItemEditor from './components/panels/ItemEditor.vue';
-import type { ScheduledTask } from '../../src/types/scheduled-task.js';
+import type { ScheduledTask } from '../src/types/scheduled-task.js';
 import {
   setPlanEditorOpener as setPlanEditorCompatibilityOpener,
   setItemEditorCloser as setItemEditorCompatibilityCloser,
@@ -1010,7 +1010,7 @@ onMounted(async () => {
 
     unsubContextMenuAction = eventsClient.onContextMenuAction
       ? eventsClient.onContextMenuAction((action: ContextMenuAction) => {
-          contextMenu.sourceSessionId = action.targetSessionId;
+          contextMenu.sourceSessionId = action.targetSessionId ?? '';
           contextMenu.selectedText = action.selectedText;
           contextMenu.hasSelection = !!action.selectedText;
           onContextMenuAction(action);

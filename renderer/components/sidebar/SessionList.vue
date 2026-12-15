@@ -15,7 +15,7 @@ import EmptyState from '../common/EmptyState.vue';
 import { isNavItemFocused } from '../../session-groups.js';
 import { DEFAULT_SESSION_PREVIEW_LINES, SESSION_LIST_WIDE_MIN_PX } from '../../session-preview-lines.js';
 import { hiddenFooterLabel } from '../../hidden-sessions.js';
-import { pickGroupFlashEntry } from '../../composables/useFlashAttention.js';
+import { pickGroupFlashEntry, type FlashEntry } from '../../composables/useFlashAttention.js';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { useSessionPreviews } from '../../composables/useSessionPreviews.js';
 import { useMessageFlights } from '../../composables/useMessageFlights.js';
@@ -28,11 +28,6 @@ import { isKeyboardModalOpen } from '../../keyboard/install.js';
 import { updateSessionsFocus } from '../../screens/sessions.js';
 import { createWheelStepAccumulator } from './wheel-step-accumulator.js';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
-
-interface FlashEntry {
-  phase: 'pulse' | 'solid';
-  startedAt: number;
-}
 
 interface SessionListDirectory {
   name: string;

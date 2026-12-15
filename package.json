@@ -20,6 +20,7 @@
     "sandbox:drive": "node scripts/sandbox-drive.mjs",
     "pretest": "node scripts/create-live-restore-point.mjs",
     "test": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.electron.json && vue-tsc --noEmit -p tsconfig.renderer.json",
     "test:ui": "vitest --ui"
   },
   "keywords": [

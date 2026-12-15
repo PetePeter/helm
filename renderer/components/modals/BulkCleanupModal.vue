@@ -55,7 +55,7 @@ defineExpose({ handleButton, selectedIndex });
     :visible="visible"
     :modal-id="MODAL_ID"
     :title="title"
-    :aria-label="title"
+    :ariaLabel="title"
     :buttons="buttons"
     v-model:selected-index="selectedIndex"
     cancel-action-id="cancel"

@@ -146,6 +146,7 @@ export function releaseAllHeldKeys(): void {
 }
 
 async function executeCliBinding(button: string, binding: Binding, target: BindingTarget): Promise<void> {
+  const action: string = binding.action;
   try {
     switch (binding.action) {
       case 'keyboard': {
@@ -215,7 +216,7 @@ async function executeCliBinding(button: string, binding: Binding, target: Bindi
         break;
       }
       default:
-        console.warn(`[Renderer] Unknown CLI action: ${binding.action}`);
+        console.warn(`[Renderer] Unknown CLI action: ${action}`);
     }
   } catch (error) {
     console.error(`[Renderer] CLI binding failed for ${button}:`, error);
