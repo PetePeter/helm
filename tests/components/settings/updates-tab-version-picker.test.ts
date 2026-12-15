@@ -142,6 +142,13 @@ describe('installing a chosen version', () => {
     expect(ipc.updateInstall).toHaveBeenCalledWith('3.12.0');
   });
 
+  it('offers no picker in a dev build, which cannot install a release', async () => {
+    answer({ packaged: false, releases: [], defaultVersion: null });
+    await open();
+    expect(wrapper!.find('select.updates-version-select').exists()).toBe(false);
+    expect(wrapper!.find('.updates-version-install').exists()).toBe(false);
+  });
+
   it('is disabled while the running version is selected', async () => {
     await open();
     await picker().setValue('3.11.1');

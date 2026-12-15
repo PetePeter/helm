@@ -105,7 +105,8 @@ async function onCheckNow(): Promise<void> {
 
     <div class="updates-versions">
       <div class="updates-versions__title">Install a specific version</div>
-      <div class="updates-setting">
+      <!-- A dev build cannot install a release: no picker, only the notice saying so. -->
+      <div v-if="packaged" class="updates-setting">
         <select
           v-model="selectedVersion"
           class="app-select app-select--secondary app-select--sm focusable updates-version-select"
