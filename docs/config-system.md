@@ -207,6 +207,26 @@ No `terminal` field — all CLIs run as embedded PTY sessions (no external windo
 
 `renameCommand` runs **before** the `initialPrompt` items, onto a guaranteed-empty composer, and only once the PTY's output has been quiet for a beat (`waitForQuiet`): a full-screen TUI re-render landing mid-paste (e.g. a SessionStart hook reply) splits the paste and submits its tail as a stray user message. A wedge-proof second CR follows the rename for composers that swallow the submit after a paste. For Codex, the caller's spawn-time context prompt is delivered after these configured items through hook-based verification; `onComplete` means the startup Enter was written, not that its turn finished.
 
+### Resume fallback
+
+A resume can fail for a session that never held a conversation (Claude answers "No conversation found" for a
+session that was never prompted). When a resume spawn exits with a non-zero code within `RESUME_FAST_EXIT_MS`
+(5 s), Helm respawns it **once** on the fresh chain (`spawnCommand → command`) under the same `cliSessionName`,
+drops the stale `cliThreadId`, keeps the row, and tells the user through the notify path ("Resume failed").
+Every CLI type gets this. Only the observed failure decides; prompt evidence (`lastPromptAt`) cannot, because
+hooks touch it on SessionStart and a fresh `--session-id` on an id that does hold a conversation errors.
+
+```mermaid
+graph LR
+  R[resume spawn] -->|exit 0, or after 5 s| X[exit: row removed as before]
+  R -->|exit ≠ 0 within 5 s| F[fresh spawn, same cliSessionName]
+  F -->|exits| X
+```
+
+The policy lives in `armResumeFallback` (`src/session/configured-session-spawn.ts`), on a one-shot
+`PtyManager.interceptExit` bound to that process; a `kill()` drops it. A handled exit emits `exit-recovered`
+instead of `exit`. The fresh spawn arms nothing, so there is exactly one retry.
+
 > **Note:** The legacy per-CLI `sequences:` block and its successor, the global prompt-template library, are both gone. A `sequences:` block in an old profile is ignored.
 
 ## Pattern Rules (`patterns`)
