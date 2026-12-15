@@ -99,6 +99,9 @@ import FirstRunOnboarding from './components/modals/FirstRunOnboarding.vue';
 // Settings tab components
 import BindingsTab from './components/settings/pages/BindingsTab.vue';
 import ToolsPage from './components/settings/tools/ToolsPage.vue';
+import RolesPage from './components/settings/tools/RolesPage.vue';
+import ProfileChip from './components/settings/tools/ProfileChip.vue';
+import { toolsNavRequest } from './components/settings/tools/tool-editor-view-state.js';
 import SessionListSettings from './components/settings/pages/SessionListSettings.vue';
 import ScheduledTasksTab from './components/settings/pages/ScheduledTasksTab.vue';
 import ProjectsTab from './components/settings/pages/ProjectsTab.vue';
@@ -796,6 +799,12 @@ watch(settingsTab, () => {
   state.settingsTab = settingsTab.value;
 });
 
+/** Roles → "Open tool": land on the Tools page with that tool selected. */
+function openToolFromRoles(toolKey: string): void {
+  toolsNavRequest.selectKey = toolKey;
+  settingsTab.value = 'tools';
+}
+
 function onCloseSettings(): void {
   settingsVisible.value = false;
   navStore.closeSettings();
@@ -1192,10 +1201,16 @@ onUnmounted(() => {
             <SettingsPage
               :key="activeTab"
               :title="resolveSettingsPage(activeTab).label"
-              :flush="activeTab === 'tools'"
+              :flush="activeTab === 'tools' || activeTab === 'roles'"
+              :subtitle="activeTab === 'tools' ? 'CLI tools, API tools and ComfyUI' : activeTab === 'roles' ? 'What a session may do, on top of its tool' : undefined"
             >
+              <template v-if="activeTab === 'tools' || activeTab === 'roles'" #actions><ProfileChip /></template>
+              <RolesPage
+                v-if="activeTab === 'roles'"
+                @open-tool="openToolFromRoles"
+              />
               <ToolsPage
-                v-if="activeTab === 'tools'"
+                v-else-if="activeTab === 'tools'"
                 :tools="settingsTools"
                 :binding-profiles="toolEditorBindingProfiles"
                 :validate-name="validateCliTypeName"
@@ -1206,6 +1221,7 @@ onUnmounted(() => {
                 :clone="onToolClone"
                 :remove="onToolDelete"
                 :move="onToolReorder"
+                @open-roles="settingsTab = 'roles'"
               />
               <ProjectsTab
                 v-else-if="activeTab === 'projects'"

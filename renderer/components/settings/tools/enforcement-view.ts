@@ -5,6 +5,8 @@
 import type { EnforcementLevel, RoleEnforcement, RoleEnforcementTable } from '../../../../src/types/factory.js';
 
 export const ENFORCEMENT_LABELS: Record<EnforcementLevel, string> = { full: 'Full', partial: 'Partial', none: 'None' };
+/** Badge tones: the level reads as ok / warn / error, never a hand-picked colour. */
+export const ENFORCEMENT_TONES: Record<EnforcementLevel, 'ok' | 'warn' | 'error'> = { full: 'ok', partial: 'warn', none: 'error' };
 const RANK: Record<EnforcementLevel, number> = { full: 2, partial: 1, none: 0 };
 
 /** A tool's level for the status box: its weakest over the restricted roles. null = not in the table. */

@@ -18,6 +18,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = ['Sessions', 'Knowledge
 
 export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
   { id: 'tools', label: 'Tools', group: 'Sessions', icon: 'terminal' },
+  { id: 'roles', label: 'Roles', group: 'Sessions', icon: 'shield' },
   { id: 'session-list', label: 'Session list', group: 'Sessions', icon: 'list' },
   { id: 'bindings', label: 'Bindings', group: 'Sessions', icon: 'gamepad' },
   { id: 'chipbar-actions', label: 'Chip actions', group: 'Sessions', icon: 'bolt' },
@@ -74,6 +75,7 @@ export const SETTINGS_ICONS: Record<string, string> = {
   phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01',
   link: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
   plug: 'M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4',
+  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
   hook: 'M18 6a3 3 0 1 0-4 2.83V15a4 4 0 0 1-8 0v-3M6 12l-3 3M6 12l3 3',
   mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
   speaker: 'M11 5L6 9H2v6h4l5 4zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14',

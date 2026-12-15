@@ -10,6 +10,7 @@ import MasterDetail from '../primitives/MasterDetail.vue';
 import ToolEditor, { type ToolEditorValues, type ToolProvider } from './ToolEditor.vue';
 import type { ToolEditorBridgeData } from '../../../stores/modal-bridge.js';
 import type { NewToolKind } from '../../../composables/useSettingsController.js';
+import { toolsNavRequest } from './tool-editor-view-state.js';
 
 /** The kind is chosen here, once: a tool cannot change kind after creation. */
 const ADD_KINDS: Array<{ kind: NewToolKind; label: string }> = [
@@ -39,7 +40,11 @@ const props = defineProps<{
   move: (key: string, direction: 'up' | 'down') => Promise<void>;
 }>();
 
-const selectedKey = ref<string | null>(null);
+const emit = defineEmits<{ 'open-roles': [] }>();
+
+/** A tool asked for from another page (Roles → Open tool) wins over the first row, once. */
+const selectedKey = ref<string | null>(toolsNavRequest.selectKey);
+toolsNavRequest.selectKey = null;
 /** Clear the prior form before loading so it cannot outlive its selection. */
 const editing = ref<{ key: string; data: ToolEditorBridgeData } | null>(null);
 const loadFailed = ref(false);
@@ -131,29 +136,5 @@ async function onDelete(): Promise<void> {
   </MasterDetail>
 </template>
 
-<style scoped>
-.tools-page__add { position: relative; }
-.tools-page__add-menu {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; min-width: 220px;
-  display: flex; flex-direction: column; padding: 4px;
-  background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
-}
-.tools-page__add-item {
-  padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left;
-  color: var(--text-primary); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
-}
-.tools-page__add-item:hover { background: var(--bg-hover); }
-.tools-page__add-item:focus { outline: none; box-shadow: var(--focus-ring); }
-.tools-page__kind {
-  padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px;
-  color: var(--text-secondary); font-size: var(--font-size-sm); white-space: nowrap;
-}
-.tools-page__head {
-  display: flex; align-items: center; gap: var(--spacing-sm);
-  padding: 14px 22px; border-bottom: 1px solid var(--border);
-}
-.tools-page__title {
-  flex: 1; min-width: 0; margin: 0; font-size: var(--font-size-lg); font-weight: 600;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-</style>
+<style src="./tools-shared.css"></style>
+

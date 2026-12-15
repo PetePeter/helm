@@ -965,29 +965,11 @@ onMounted(async () => {
   </div>
 </template>
 
+<style src="./tools-shared.css"></style>
 <style scoped>
 .tool-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .tool-editor__sections { padding: 8px 22px; border-bottom: 1px solid var(--border); }
-.tool-editor__body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--spacing-md); padding: var(--spacing-md) 22px; }
-.te-disclosure { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; font-weight: 600; cursor: pointer; }
-.te-disclosure:focus { outline: none; box-shadow: var(--focus-ring); }
-.te-disclosure__caret { display: inline-block; color: var(--text-dim); transition: transform 0.12s; }
-.te-disclosure__caret--open { transform: rotate(90deg); }
-.te-hook-table__count { color: var(--text-secondary); white-space: nowrap; }
-.te-hook-table__item { padding-left: 28px !important; }
-.te-seg { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid var(--border); border-radius: 999px; }
-.te-seg__opt {
-  padding: 5px 11px; border: 0; border-radius: 999px; background: transparent;
-  color: var(--text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
-}
-.te-seg__opt:hover { background: var(--bg-hover); }
-.te-seg__opt--active, .te-seg__opt--active:hover { background: var(--accent-tint); color: var(--accent); }
-.te-seg__opt:focus { outline: none; box-shadow: var(--focus-ring); }
-.te-stepper { display: flex; gap: 6px; align-items: center; }
-.te-stepper .te-input { width: 90px; text-align: center; }
 .te-cache-effects { margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: var(--font-size-sm); }
-.te-chip { display: inline-block; margin: 0 4px 2px 0; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
-.te-error { margin: 0; padding: 6px 10px; border: 1px solid rgba(255, 82, 82, 0.5); border-radius: var(--radius-sm); color: var(--danger); background: rgba(255, 82, 82, 0.08); font-size: var(--font-size-sm); }
 .te-identity { margin: 0; color: var(--text-dim); font-size: 11px; font-family: var(--font-mono); user-select: text; }
 .te-env-list { display: flex; flex-direction: column; gap: var(--spacing-sm); }
 .te-env-item { align-items: center; }
@@ -995,24 +977,6 @@ onMounted(async () => {
 .te-env-list--managed { margin-bottom: var(--spacing-xs); }
 .te-env-value-row { display: flex; align-items: center; gap: var(--spacing-sm); }
 .te-env-value-row .te-input { flex: 1; }
-.te-section { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-primary); padding: var(--spacing-md); margin: 0; display: flex; flex-direction: column; gap: var(--spacing-sm); }
-.te-hook-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
-.te-hook-table th, .te-hook-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-.te-hook-table th { color: var(--text-dim); font-weight: 600; }
-.te-hook-table__desc { color: var(--text-dim); }
-.te-hook-table tbody tr:hover, .te-hook-table tbody tr:focus-within { background: var(--bg-hover); }
-.te-section__hint { margin: 0; font-size: var(--font-size-sm); color: var(--text-dim); line-height: 1.4; }
-.te-section__legend { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); padding: 0 var(--spacing-xs); user-select: none; }
-.te-grid-2col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-sm); }
-.te-grid-3col { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--spacing-sm); align-items: center; }
-.te-input--mode { width: 90px; padding: 4px 6px; font-size: 11px; background: var(--bg-primary); color: var(--text-secondary, #aaa); border: 1px solid var(--border, #444); border-radius: 4px; }
-.te-field { display: flex; flex-direction: column; gap: var(--spacing-xs); }
-.te-field label { font-size: var(--font-size-sm); color: var(--text-secondary); font-weight: 500; }
-.te-input, .te-select { background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--spacing-sm) var(--spacing-md); color: var(--text-primary); font-size: var(--font-size-md); font-family: inherit; width: 100%; }
-.te-input:focus, .te-select:focus { border-color: var(--accent); outline: none; }
-.te-input--mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
-.te-input--sm { font-size: 11px; padding: var(--spacing-xs) var(--spacing-sm); }
-.te-section--prompts .te-prompts-list { display: flex; flex-direction: column; gap: var(--spacing-xs); min-height: 60px; padding-right: var(--spacing-xs); }
 .te-prompts-actions { display: flex; gap: var(--spacing-xs); flex-wrap: wrap; }
 .te-prompt-item { display: flex; flex-direction: column; gap: var(--spacing-xs); padding: var(--spacing-sm); background: var(--bg-secondary); border-radius: var(--radius-sm); }
 .te-prompt-item__header { display: flex; align-items: center; gap: 6px; }

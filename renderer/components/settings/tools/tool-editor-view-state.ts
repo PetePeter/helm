@@ -15,6 +15,12 @@ export const toolEditorViewState = reactive({
   scroll: {} as Record<string, number>,
 });
 
+/**
+ * Cross-page hand-off: Roles → "Open tool" sets the tool to select, and the Tools page
+ * takes it when it mounts. A one-shot request, not remembered state.
+ */
+export const toolsNavRequest = reactive({ selectKey: null as string | null });
+
 export function resetToolEditorViewState(): void {
   toolEditorViewState.tab = 'basics';
   toolEditorViewState.open = [];
