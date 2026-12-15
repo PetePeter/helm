@@ -145,6 +145,11 @@ export class QuotaLedger {
     return true;
   }
 
+  /** The account a CLI type bills to; null when it has no subscription quota (API key, plain shell, ...). */
+  scopeForCliType(cliType: string): string | null {
+    return this.account(cliType)?.scope ?? null;
+  }
+
   /** The account a session draws on; null for rows with no subscription of their own. */
   scopeForSession(session: SessionInfo): string | null {
     if (session.remote || session.apiTool || session.comfyUiTool) return null;

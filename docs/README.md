@@ -51,6 +51,7 @@
 | [session-eta.md](session-eta.md) | LLM-set session finish estimate, persisted MCP record, desktop row timer with learned (~N) range, Statistics → Estimates accuracy tab, hook reminder |
 | [handover.md](handover.md) | Compaction handover — a note carried across a session's own `/compact`, pasted back on the next lull |
 | [quick-compact-switch-cli.md](quick-compact-switch-cli.md) | Quick Compact + Switch CLI — strip the hook-reported transcript, reload it into a cleared session or a different CLI |
+| [software-factory.md](software-factory.md) | Software Factory (backend) — roles layered on CLI types (write scope, canSpawn, brief), factory instances, layered enforcement, worktree-per-plan workers, merge/close gates, `role_*` / `factory_*` |
 | [mess.md](mess.md) | Durable local project conversation, ordered cursors, best-effort reminders, and read-only observer pane |
 | [artifact-viewer.md](artifact-viewer.md) | Ephemeral per-session versioned md/html reports, per-session on-disk store (write-behind, lazy bodies, verified migration from artifacts.yaml), sanitized render, `helm-img://` protocol |
 | [flash-attention.md](flash-attention.md) | The grab-the-user session flash — accent colour, contrast, pulse/solid phases |

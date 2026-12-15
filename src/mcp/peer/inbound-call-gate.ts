@@ -56,6 +56,22 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   'mqtt_rule_create',
   'mqtt_rule_update',
   'mqtt_rule_delete',
+  // Roles carry the write/spawn limits that confine a session: a peer or phone
+  // that could edit them could lift its own confinement.
+  'role_set',
+  // A factory decides what Helm pushes upstream and how many workers run: owner-only.
+  'factory_create',
+  'factory_update',
+  'factory_delete',
+  // Spawning a worker creates a worktree and a process on this machine, and a
+  // merge pushes: both act with a local session as the superior, which a peer
+  // or phone does not have.
+  'factory_spawn',
+  'factory_merge',
+  'factory_cleanup',
+  'factory_attach',
+  'factory_ask',
+  'factory_settle',
   // Mobile pairing + grant administration: LOCAL AI ONLY. A phone that could
   // reach these would pair further devices or widen its own allow-list — the
   // gate would be handing out the keys to itself. A peer has no business

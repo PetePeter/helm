@@ -1,0 +1,111 @@
+/**
+ * Software Factory types — roles layered on CLI types, and factory instances.
+ * See docs/software-factory.md.
+ */
+
+/** How far a role may write: nowhere, only inside its own worktree, or anywhere. */
+export const ROLE_WRITE_SCOPES = ['none', 'worktree', 'any'] as const;
+export type RoleWriteScope = typeof ROLE_WRITE_SCOPES[number];
+
+export interface RoleDefinition {
+  /** Stable lowercase id; what a session's `factoryRoleId` stores. */
+  id: string;
+  name: string;
+  /** Skill ids the role's brief points the session at. */
+  skills: string[];
+  write: RoleWriteScope;
+  /** May this role create further sessions (session_create / factory_spawn)? */
+  canSpawn: boolean;
+  /** Text injected at the start of every session spawned with the role. */
+  brief: string;
+  /**
+   * Foreign MCP tools (another server than Helm) a restricted role may call, as exact names or `prefix*`
+   * patterns over `mcp__<server>__<tool>`. Default: none. Helm's own tools are never listed here.
+   */
+  mcpAllow?: string[];
+}
+
+/**
+ * A Factory is an INSTANCE: one manager with its workers, working a project toward
+ * a target branch. A project can run many at once. A session belongs to at most
+ * one (`SessionInfo.factoryId`); adhoc sessions belong to none.
+ */
+export interface Factory {
+  id: string;
+  projectId: string;
+  name: string;
+  /** Branch workers' worktrees are cut from and merged back onto. */
+  targetBranch: string;
+  /** Cap on workers running at once in this factory. */
+  maxWorkers: number;
+  /** After a successful merge, Helm pushes targetBranch upstream. Only Helm ever pushes. */
+  pushToRemote: boolean;
+  /** The push URL of targetBranch's remote, recorded before any member exists. Helm pushes only to this URL: a remote repointed since is not pushed to. Cleared when targetBranch or pushToRemote changes. */
+  pushUrl?: string;
+  /** The one question a manager has put to the user (factory_ask), until it settles. */
+  pending?: FactoryPending;
+}
+
+/** A question a factory manager or sequence manager is waiting on the user for. */
+export interface FactoryPending {
+  sessionId: string;
+  roleId: string;
+  question: string;
+  at: number;
+  why?: string;
+  options?: string[];
+}
+
+/**
+ * What factory_status (MCP) and factory:status (IPC) return. Live state (activity dot,
+ * mission, ETA, preview) is NOT repeated here: the UI joins on `sessionId` with the
+ * session store.
+ */
+export interface FactoryStatus {
+  factories: FactoryNode[];
+}
+
+export interface FactoryNode {
+  id: string;
+  projectId: string;
+  name: string;
+  targetBranch: string;
+  maxWorkers: number;
+  pushToRemote: boolean;
+  /** Live sessions whose role writes in a worktree. */
+  workerCount: number;
+  /** Plans of the project that could be started now. */
+  readyCount: number;
+  /** Not built yet: always 0. */
+  intakeCount: number;
+  pending?: { sessionId: string; roleId: string; question: string; at: number; why?: string; options?: string[] };
+  /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
+  members: MemberNode[];
+}
+
+/**
+ * How much of a restricted role a CLI type can enforce: `full` (hooks installed, so the write/git gate runs),
+ * `partial` (some of it, e.g. spawn arguments but no hooks) or `none` (advice only). Reported, never a gate.
+ */
+export type EnforcementLevel = 'full' | 'partial' | 'none';
+export interface RoleEnforcement {
+  level: EnforcementLevel;
+  /** One line the UI can show beside the warning. */
+  reason: string;
+}
+/** What factory:enforcement (IPC) returns: per CLI type id, per role id. */
+export type RoleEnforcementTable = Record<string, { name: string; roles: Record<string, RoleEnforcement> }>;
+
+export interface MemberNode {
+  sessionId: string;
+  name: string;
+  roleId: string;
+  /** Present only when the session's role is not fully enforced on its CLI: the UI shows a warning. */
+  roleEnforcement?: 'partial' | 'none';
+  planId?: string;
+  branch?: string;
+  children: MemberNode[];
+}
+
+export const DEFAULT_MAX_WORKERS = 3;
+export const MAX_FACTORY_WORKERS = 16;

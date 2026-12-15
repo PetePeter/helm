@@ -624,6 +624,7 @@ export class HelmSessionDeliveryService {
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,
+      literal: true,
       verifyDelivery: {
         label: 'session_clear context',
         delayMs: getDeliveryVerifyDelayMs(),
@@ -775,7 +776,7 @@ export class HelmSessionDeliveryService {
       return { ok: true, action: 'compact', sessionId: session.id, handoverPending: false, note: ALREADY_COMPACTED_NOTE };
     }
     const template = this.requireActionTemplate(session.cliType, 'compact');
-    const sequence = fillTemplate(template, { instruction: options?.instruction?.trim() ?? '' });
+    const sequence = fillTemplate(template, { instruction: options?.instruction?.trim() ?? '' }, { sequence: true });
 
     const handoverText = options?.handover?.trim();
     const handover = this.handover;
@@ -845,7 +846,7 @@ export class HelmSessionDeliveryService {
     }
     const session = this.requireRunningSession(sessionRef);
     const template = this.requireActionTemplate(session.cliType, 'export');
-    const sequence = fillTemplate(template, { path: exportPath });
+    const sequence = fillTemplate(template, { path: exportPath }, { sequence: true });
 
     logger.info(`[HelmSessionDelivery] session_export for "${session.name}" (${session.id}) → ${exportPath}`);
     await this.deliverActionSequence(session.id, sequence);
@@ -902,17 +903,20 @@ export class HelmSessionDeliveryService {
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,
       impliedSubmit: true,
+      rawSequence: true,
     });
   }
 
   private findSession(sessionRef: string): SessionInfo | null {
+    // An id first, then a unique name: a name can never shadow an id. A session renamed to another's
+    // id would otherwise intercept what is sent to that id, and the factory messaging gate resolves
+    // in this same order, so the session it checks is the session that is reached.
+    const byId = this.sessionManager.getSession(sessionRef);
+    if (byId) return byId;
     const nameMatches = this.sessionManager.getAllSessions().filter((session) => session.name === sessionRef);
     if (nameMatches.length > 1) {
       throw new Error(`Multiple sessions found with name: ${sessionRef}. Use sessionId instead.`);
     }
-    // Names are user-facing handles, so resolve exact names before IDs to avoid
-    // routing a handoff to an unrelated session when a ref could be interpreted both ways.
-    if (nameMatches.length === 1) return nameMatches[0];
-    return this.sessionManager.getSession(sessionRef);
+    return nameMatches[0] ?? null;
   }
 }

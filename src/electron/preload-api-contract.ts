@@ -297,6 +297,15 @@ export const PRELOAD_API_DOMAINS = {
     'mqttDeleteRule',
     'mqttDiscover',
   ],
+  factory: [
+    'factoryStatus',
+    'factoryRoles',
+    'factoryEnforcement',
+    'factoryCreate',
+    'factoryUpdate',
+    'factoryDelete',
+    'factoryAttach',
+  ],
   recycleBin: [
     'recycleBinList',
     'recycleBinRestore',
@@ -443,6 +452,7 @@ export const PRELOAD_API_DOMAINS = {
     'onPatternScheduleCancelled',
     'onScheduledTaskChanged',
     'onMqttChanged',
+    'onFactoryChanged',
     'onScheduledTaskHistoryChanged',
     'onRecycleBinChanged',
     'onRuntimeGroupChanged',

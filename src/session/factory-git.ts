@@ -1,0 +1,285 @@
+/**
+ * The git operations a Factory performs on a project's repository.
+ *
+ * Helm, not the models, owns worktrees, branches, merges and pushes: the hook
+ * policy denies the raw commands to every factory role, so everything goes
+ * through here. Arguments are always an argv array (never a shell string), and
+ * names reach git only after the caller validated them.
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+
+const GIT_TIMEOUT_MS = 60_000;
+
+export class GitError extends Error {
+  constructor(message: string, readonly stderr: string) {
+    super(message);
+  }
+}
+
+/** The checkout a merge must land in is not in a state Helm may merge into (wrong branch, or tracked changes). */
+export class CheckoutNotReadyError extends Error {
+  constructor(message: string, readonly fix: string) {
+    super(message);
+  }
+}
+
+/**
+ * Every git call Helm makes runs with these, so nothing the repository itself configures runs inside
+ * Helm's process: a hook (core.hooksPath at the null device disables them; checked with git 2.51 for
+ * Windows with both `NUL` and `/dev/null`), an fsmonitor command (git status runs it), or the ext::
+ * transport (a "remote" that is a command). Only Helm's calls: a worker's own git is the hook policy's.
+ */
+const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
+export const HARDENED_GIT_CONFIG = ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NULL_DEVICE}`, '-c', 'protocol.ext.allow=never'];
+
+export async function git(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    execFile('git', [...HARDENED_GIT_CONFIG, ...args], {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+      // A push that wants credentials must fail, not hang the main process.
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    }, (error, stdout, stderr) => {
+      if (error) reject(new GitError(`git ${args[0]} failed: ${(stderr || error.message).trim()}`, stderr));
+      else resolvePromise(stdout);
+    });
+  });
+}
+
+export async function branchExists(repoDir: string, branch: string): Promise<boolean> {
+  try {
+    await git(repoDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function currentBranch(dir: string): Promise<string | null> {
+  const name = (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+  return name === 'HEAD' ? null : name;
+}
+
+/** Tracked changes or untracked files: anything that would be lost by deleting the worktree. */
+export async function hasUncommittedChanges(dir: string): Promise<boolean> {
+  return (await git(dir, ['status', '--porcelain'])).trim().length > 0;
+}
+
+/** Where a project's worktrees live: beside the repository, so the working tree itself is never touched. */
+export function worktreeRoot(repoDir: string): string {
+  const repo = resolve(repoDir);
+  return join(dirname(repo), `${basename(repo)}.helm-worktrees`);
+}
+
+export function worktreePathFor(repoDir: string, name: string): string {
+  return join(worktreeRoot(repoDir), name);
+}
+
+async function registeredWorktrees(repoDir: string): Promise<string[]> {
+  const listing = await git(repoDir, ['worktree', 'list', '--porcelain']);
+  return listing.split('\n').filter(line => line.startsWith('worktree ')).map(line => normalize(line.slice('worktree '.length).trim()));
+}
+
+function normalize(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export async function worktreeRegistered(repoDir: string, path: string): Promise<boolean> {
+  return (await registeredWorktrees(repoDir)).includes(normalize(path));
+}
+
+/**
+ * Cut `branch` from `baseBranch` (the parent's branch) into a new worktree at `path`. Refuses to
+ * reuse anything: an existing branch, path or registered worktree means another
+ * factory (or an earlier run) owns that name.
+ */
+export async function createWorktree(options: { repoDir: string; baseBranch: string; branch: string; path: string }): Promise<void> {
+  const { repoDir, baseBranch, branch, path } = options;
+  if (!(await branchExists(repoDir, baseBranch))) throw new Error(`Base branch "${baseBranch}" does not exist in ${repoDir}`);
+  if (await branchExists(repoDir, branch)) throw new Error(`Branch "${branch}" already exists: another factory or an earlier worker owns it`);
+  if (existsSync(path) || await worktreeRegistered(repoDir, path)) throw new Error(`Worktree "${path}" already exists: another factory or an earlier worker owns it`);
+  mkdirSync(dirname(path), { recursive: true });
+  await git(repoDir, ['worktree', 'add', '-b', branch, path, `refs/heads/${baseBranch}`]);
+}
+
+export async function removeWorktree(repoDir: string, path: string): Promise<void> {
+  await git(repoDir, ['worktree', 'remove', path]);
+}
+
+/**
+ * Remove a worktree and report what was there. Idempotent: a worktree that is not registered and
+ * whose directory is gone is already removed. Windows keeps a directory locked for a moment after
+ * its process dies, so a failure is retried before it is believed.
+ */
+export async function removeWorktreeWhenFree(repoDir: string, path: string, options: { tries?: number; delayMs?: number } = {}): Promise<'removed' | 'absent'> {
+  const tries = options.tries ?? 8;
+  const delayMs = options.delayMs ?? 250;
+  for (let attempt = 1; ; attempt++) {
+    const registered = await worktreeRegistered(repoDir, path);
+    if (!registered && !existsSync(path)) return 'absent';
+    try {
+      if (registered) await removeWorktree(repoDir, path);
+      else await pruneWorktrees(repoDir);
+      if (!existsSync(path)) return 'removed';
+      throw new Error(`"${path}" is still on disk after git removed it`);
+    } catch (error) {
+      if (attempt >= tries) throw error;
+      await new Promise(resolvePromise => setTimeout(resolvePromise, delayMs));
+    }
+  }
+}
+
+/** Is every commit of `ancestor` already in `descendant`? (`git merge-base --is-ancestor`: exit 1 is a plain no, anything else is an error.) */
+export async function isAncestor(repoDir: string, ancestor: string, descendant: string): Promise<boolean> {
+  try {
+    await git(repoDir, ['merge-base', '--is-ancestor', `refs/heads/${ancestor}`, `refs/heads/${descendant}`]);
+    return true;
+  } catch (error) {
+    if (error instanceof GitError && !error.stderr.trim()) return false;
+    throw error;
+  }
+}
+
+/**
+ * Delete a branch whose work has been merged into `into`, and ONLY then. `-D`, not `-d`: a worker
+ * merged into its sequence manager's branch is not an ancestor of the main checkout's HEAD, so `-d`
+ * would call it unmerged. The ancestor check is the proof; without it nothing is deleted, so an
+ * unmerged branch can never be thrown away by a retry or a stale record. A branch that is already
+ * gone is a success (retries are idempotent).
+ */
+export async function deleteMergedBranch(repoDir: string, branch: string, into: string): Promise<'deleted' | 'absent'> {
+  if (!(await branchExists(repoDir, branch))) return 'absent';
+  if (!(await isAncestor(repoDir, branch, into))) {
+    throw new Error(`Branch "${branch}" is not merged into "${into}": it is kept, so no work is lost.`);
+  }
+  await git(repoDir, ['branch', '-D', branch]);
+  return 'deleted';
+}
+
+/** Drop the admin records of worktrees whose directory is gone. */
+export async function pruneWorktrees(repoDir: string): Promise<void> {
+  await git(repoDir, ['worktree', 'prune']);
+}
+
+export type MergeOutcome =
+  | { merged: true; commit: string }
+  | { merged: false; conflicts: string[] };
+
+/**
+ * Merge `branch` into `targetBranch` in the main checkout. That checkout must
+ * already be on the target branch and clean: Helm never switches the user's
+ * branch or merges over their uncommitted work. A conflict is returned, and the
+ * merge is aborted so the checkout is exactly as it was.
+ */
+export async function mergeBranch(options: { repoDir: string; targetBranch: string; branch: string; message: string }): Promise<MergeOutcome> {
+  const { repoDir, targetBranch, branch, message } = options;
+  const onBranch = await currentBranch(repoDir);
+  if (onBranch !== targetBranch) {
+    throw new CheckoutNotReadyError(
+      `The checkout at ${repoDir} is on "${onBranch ?? 'a detached HEAD'}", not the target branch "${targetBranch}".`,
+      `switch ${repoDir} to "${targetBranch}" (git switch ${targetBranch})`,
+    );
+  }
+  if ((await git(repoDir, ['status', '--porcelain', '--untracked-files=no'])).trim()) {
+    throw new CheckoutNotReadyError(
+      `The checkout at ${repoDir} has uncommitted changes to tracked files.`,
+      `commit or stash the uncommitted changes in ${repoDir} (git stash), so "${targetBranch}" can be merged into`,
+    );
+  }
+  try {
+    // Fully qualified: a tag (or anything else) named like the branch must never be what `git merge <name>` picks.
+    await git(repoDir, ['merge', '--no-ff', '-m', message, `refs/heads/${branch}`]);
+  } catch (error) {
+    const conflicts = (await git(repoDir, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
+    if (conflicts.length === 0) {
+      await git(repoDir, ['merge', '--abort']).catch(() => undefined);
+      throw error;
+    }
+    await git(repoDir, ['merge', '--abort']);
+    return { merged: false, conflicts };
+  }
+  return { merged: true, commit: (await git(repoDir, ['rev-parse', 'HEAD'])).trim() };
+}
+
+export type PushOutcome = { pushed: true; remote: string; ref: string; url: string } | { pushed: false; reason: string };
+
+/** The URL a push of `targetBranch` would go to (its tracked remote's push URL, rewrites applied), or null when it tracks none. */
+export async function pushTargetUrl(repoDir: string, targetBranch: string): Promise<{ remote: string; mergeRef: string; url: string } | null> {
+  const config = async (key: string) => (await git(repoDir, ['config', '--get', `branch.${targetBranch}.${key}`]).catch(() => '')).trim();
+  const remote = await config('remote');
+  const mergeRef = await config('merge');
+  if (!remote || !mergeRef) return null;
+  const url = (await git(repoDir, ['remote', 'get-url', '--push', remote]).catch(() => '')).trim();
+  return url ? { remote, mergeRef, url } : null;
+}
+
+/** A "URL" that runs a command (ext::, fd::) or is not a plain remote location is never pushed to. */
+const COMMAND_TRANSPORT = /^(?:ext|fd)::/i;
+
+/**
+ * Push `targetBranch` to the branch it tracks. No upstream is a reported skip, not an error.
+ * The push goes to the URL itself, and only if it is the URL Helm recorded (`expectedUrl`): a remote
+ * whose URL was repointed since is not pushed to, whatever `branch.<x>.remote` now says.
+ */
+export async function pushTargetBranch(repoDir: string, targetBranch: string, expectedUrl?: string): Promise<PushOutcome> {
+  const target = await pushTargetUrl(repoDir, targetBranch);
+  if (!target) return { pushed: false, reason: `"${targetBranch}" has no upstream branch configured` };
+  if (COMMAND_TRANSPORT.test(target.url)) return { pushed: false, reason: `remote "${target.remote}" is a command transport (${target.url.slice(0, 20)}...), which is never pushed to` };
+  if (expectedUrl && target.url !== expectedUrl) {
+    return { pushed: false, reason: `remote "${target.remote}" now points at ${target.url}, not the ${expectedUrl} Helm recorded for this factory: not pushing. Restore it, or save the factory again to accept the new URL.` };
+  }
+  await git(repoDir, ['push', target.url, `refs/heads/${targetBranch}:${target.mergeRef}`]);
+  return { pushed: true, remote: target.remote, ref: target.mergeRef, url: target.url };
+}
+
+/** Same path, whatever its spelling: for comparing a session's workingDir with a worktree path. */
+export function samePath(left: string, right: string): boolean {
+  const canon = (path: string) => {
+    try { return normalize(realpathSync.native(path)); } catch { return normalize(path); }
+  };
+  return canon(left) === canon(right);
+}
+
+/**
+ * The git directories a commit from a linked worktree must write, which sit OUTSIDE the worktree
+ * (its `.git` is a file pointing at `<main>/.git/worktrees/<name>`): that admin dir, plus the
+ * shared object store, refs and reflogs. Hooks and config are deliberately not among them, so a
+ * sandboxed worker can commit but not plant a hook that Helm's own git calls would later run.
+ * Empty for anything that is not a linked worktree.
+ */
+export function worktreeWritableGitDirs(worktreeDir: string): string[] {
+  try {
+    const dotGit = join(worktreeDir, '.git');
+    if (!statSync(dotGit).isFile()) return [];
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'))?.[1];
+    if (!pointer) return [];
+    const adminDir = resolve(worktreeDir, pointer);
+    const commonPointer = existsSync(join(adminDir, 'commondir')) ? readFileSync(join(adminDir, 'commondir'), 'utf8').trim() : '';
+    const commonDir = commonPointer ? resolve(adminDir, commonPointer) : dirname(dirname(adminDir));
+    if (!isAbsolute(commonDir)) return [];
+    return [adminDir, join(commonDir, 'objects'), join(commonDir, 'refs'), join(commonDir, 'logs')];
+  } catch {
+    return [];
+  }
+}
+
+/** The main checkout a linked worktree belongs to (the parent of the shared git dir), or null when `worktreeDir` is not a linked worktree. */
+export function worktreeMainCheckout(worktreeDir: string): string | null {
+  try {
+    const dotGit = join(worktreeDir, '.git');
+    if (!statSync(dotGit).isFile()) return null;
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'))?.[1];
+    if (!pointer) return null;
+    const adminDir = resolve(worktreeDir, pointer);
+    const commonPointer = existsSync(join(adminDir, 'commondir')) ? readFileSync(join(adminDir, 'commondir'), 'utf8').trim() : '';
+    const commonDir = commonPointer ? resolve(adminDir, commonPointer) : dirname(dirname(adminDir));
+    return basename(commonDir) === '.git' ? dirname(commonDir) : null;
+  } catch {
+    return null;
+  }
+}

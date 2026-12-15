@@ -133,7 +133,7 @@ function buildPromptCompleteHandler(
         const target = params.sessionManager.getSession(params.sessionId);
         const cliEntry = target ? params.configLoader.getCliTypeEntry(target.cliType) : undefined;
         const isCodex = cliEntry?.provider === 'codex' || cliEntry?.hooks?.provider === 'codex';
-        void deliverPromptSequenceToSession({
+        void Promise.resolve(deliverPromptSequenceToSession({
           sessionId: params.sessionId,
           text: contextText,
           ...(params.contextTextLiteral ? { literal: true } : {}),
@@ -152,6 +152,9 @@ function buildPromptCompleteHandler(
               writeLog(`[ConfiguredSessionSpawn] Initial prompt verification ${result.status} for ${params.sessionId}: ${result.detail}`);
             },
           },
+        })).catch((error) => {
+          // A session closed before its first prompt lands (a factory merge can do that) has nowhere to deliver it.
+          logger.warn(`[ConfiguredSessionSpawn] Initial prompt for ${params.sessionId} not delivered: ${error}`);
         });
       } else {
         void deliverText(params.sessionId, contextText);

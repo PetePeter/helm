@@ -20,6 +20,8 @@ vi.mock('../src/session/manager.js', () => ({
     this.hasSession = vi.fn();
     this.addSession = vi.fn();
     this.removeSession = vi.fn();
+    this.setRoleResolver = vi.fn();
+    this.setRoleSettingsDir = vi.fn();
     this.setActiveSession = vi.fn();
   }),
 }));
@@ -222,6 +224,9 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.setTodoManager = vi.fn();
     this.setUserTaskManager = vi.fn();
     this.setMqttTriggerManager = vi.fn();
+    this.setRoleManager = vi.fn();
+    this.setHooksInstalled = vi.fn();
+    this.setFactoryManager = vi.fn();
     this.setArtifactUploadService = vi.fn();
     this.setMemoryManager = vi.fn();
     this.setMessManager = vi.fn();

@@ -61,6 +61,13 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     // System role (docs/voice-operator.md): the operator must survive a restart
     // or a second "Helm" would be spawned next launch.
     ...(s.role === 'operator' ? { role: s.role } : {}),
+    ...(isString(s.factoryRoleId) ? { factoryRoleId: s.factoryRoleId } : {}),
+    ...(s.roleEnforcement === 'partial' || s.roleEnforcement === 'none' ? { roleEnforcement: s.roleEnforcement } : {}),
+    ...(isString(s.factoryId) ? { factoryId: s.factoryId } : {}),
+    ...(s.surfaced === true ? { surfaced: true } : {}),
+    ...(isString(s.factoryBranch) ? { factoryBranch: s.factoryBranch } : {}),
+    ...(isString(s.factoryBaseSha) ? { factoryBaseSha: s.factoryBaseSha } : {}),
+    ...(isString(s.factoryMergedSha) ? { factoryMergedSha: s.factoryMergedSha } : {}),
     // Always written, both states. The renderer folds this snapshot over its
     // cached session records with a spread merge, so an omitted key means
     // "keep whatever you had" — which would make unlocking invisible.
@@ -167,6 +174,15 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
         }
         if (session.role !== undefined && session.role !== 'operator') {
           delete session.role;
+        }
+        if (session.factoryRoleId !== undefined && !isString(session.factoryRoleId)) {
+          delete session.factoryRoleId;
+        }
+        if (session.factoryId !== undefined && !isString(session.factoryId)) {
+          delete session.factoryId;
+        }
+        if (session.roleEnforcement !== undefined && session.roleEnforcement !== 'partial' && session.roleEnforcement !== 'none') {
+          delete session.roleEnforcement;
         }
         // G10 removed SessionInfo.loopDriving (the per-session loop-driving
         // opt-in). A stale key in pre-G10 sessions.yaml is not an error — the

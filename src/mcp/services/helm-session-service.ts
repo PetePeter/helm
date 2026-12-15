@@ -32,6 +32,7 @@ import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
+import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 
 /**
  * Judged against the clock when the row is built, so a reading held across a
@@ -145,6 +146,24 @@ export class HelmSessionService {
     this.runtimeGroupManager = manager;
   }
 
+  /** Late-bound: may refuse a close (a factory session whose worktree still exists). */
+  setCloseGate(gate: (session: SessionInfo) => string | null): void {
+    this.closeGate = gate;
+  }
+  private closeGate: ((session: SessionInfo) => string | null) | null = null;
+
+  /** Late-bound: a replaced factory session hands the question it asked to its replacement. */
+  setPendingMover(mover: (fromSessionId: string, toSessionId: string) => void): void {
+    this.pendingMover = mover;
+  }
+  private pendingMover: ((fromSessionId: string, toSessionId: string) => void) | null = null;
+
+  /** Late-bound: the profile's roles, resolved when a session is spawned with one. */
+  setRoleManager(manager: RoleManager): void {
+    this.roleManager = manager;
+  }
+  private roleManager: RoleManager | null = null;
+
   /** Late-bound: scores ETAs and snapshots their learned range (docs/session-eta.md). */
   setEtaTracker(tracker: EtaTracker): void {
     this.etaTracker = tracker;
@@ -257,6 +276,12 @@ export class HelmSessionService {
       initialPrompt?: string;
       /** The envelope asks the new session to reply to its creator. */
       expectsResponse?: boolean;
+      /** Factory role the session works as (docs/software-factory.md). Absent = adhoc. */
+      roleId?: string;
+      /** Factory instance the session works in (set by factory_spawn / session_create). */
+      factoryId?: string;
+      /** The role is not fully enforced on this CLI: recorded so the UI can warn (docs/software-factory.md). */
+      roleEnforcement?: 'partial' | 'none';
       prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
     } = {},
   ): { id: string; runtimeGroupId?: string; runtimeGroupName?: string } {
@@ -278,6 +303,9 @@ export class HelmSessionService {
     // Enveloped like session_send_text so the new session knows who sent the
     // work and where to reply. A phone creator has no session row: its proxy id
     // is its name, as on every other phone message.
+    this.assertRoleKnown(opts.roleId);
+    // The role's brief is not repeated here: the SessionStart hook injection carries it (and again
+    // after a compaction), so only the task travels in the prompt.
     const initialPrompt = !opts.initialPrompt?.trim()
       ? undefined
       : opts.creatorSessionId
@@ -294,6 +322,9 @@ export class HelmSessionService {
       ...(createdByPeerId ? { createdByPeerId } : {}),
       ...(createdByMobileDeviceId ? { createdByMobileDeviceId } : {}),
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
+      ...(opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? { factoryRoleId: opts.roleId } : {}),
+      ...(opts.factoryId ? { factoryId: opts.factoryId } : {}),
+      ...(opts.roleEnforcement ? { roleEnforcement: opts.roleEnforcement } : {}),
       ...(initialPrompt ? { contextText: initialPrompt } : {}),
       ...(opts.prepareSession ? { prepareSession: opts.prepareSession } : {}),
     });
@@ -323,6 +354,13 @@ export class HelmSessionService {
         ? { runtimeGroupId: placement.runtimeGroupId, runtimeGroupName: placement.runtimeGroupName }
         : {}),
     };
+  }
+
+  /** Throws for a role that does not exist, so nothing spawns half-configured. */
+  private assertRoleKnown(roleId: string | undefined): void {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return;
+    if (!this.roleManager) throw new Error('Roles are not available in this context');
+    this.roleManager.resolve(roleId);
   }
 
   // ---------------------------------------------------------------------------
@@ -392,6 +430,8 @@ export class HelmSessionService {
     const created = this.spawnCli(cliType, source.workingDir, opts.name ?? source.name, {
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
       runtimeGroupId: group?.id ?? 'none',
+      ...(source.factoryRoleId ? { roleId: source.factoryRoleId } : {}),
+      ...(source.factoryId ? { factoryId: source.factoryId } : {}),
       initialPrompt: buildTranscriptResumePrompt(transcriptFile, opts.handover),
       prepareSession: (targetSessionId) => {
         const rollbacks: Array<() => void> = [];
@@ -429,9 +469,34 @@ export class HelmSessionService {
     // The notes follow the work: a replacement takes them over, while a clone
     // (or a source that stays open) starts empty so two live pads never fork.
     if (closeSource) this.copySessionDraft?.(source.id, created.id);
+    if (closeSource && source.factoryId) this.inheritFactoryPlace(source, created.id);
     if (closeSource) this.hardCloseSession(source.id);
     logger.info(`[HelmControlService] session_switch_cli "${source.name}" ${source.cliType} → ${cliType} (${created.id})`);
     return { ok: true, oldSessionId: source.id, newSessionId: created.id, transcriptFile, sourceClosed: closeSource };
+  }
+
+  /**
+   * The replacement of a factory session takes its place in the tree: the same parent (the
+   * switch's own creator would otherwise become the parent, and factory_merge answers only to
+   * the real one), and the children that were spawned from the old session.
+   */
+  private inheritFactoryPlace(source: SessionInfo, replacementId: string): void {
+    this.pendingMover?.(source.id, replacementId);
+    this.sessionManager.updateSession(replacementId, {
+      createdBySessionId: source.createdBySessionId,
+      reportsTo: source.reportsTo,
+      ...(source.factoryBranch ? { factoryBranch: source.factoryBranch } : {}),
+      ...(source.factoryBaseSha ? { factoryBaseSha: source.factoryBaseSha } : {}),
+      ...(source.factoryMergedSha ? { factoryMergedSha: source.factoryMergedSha } : {}),
+      ...(source.surfaced ? { surfaced: true } : {}),
+    });
+    for (const child of this.sessionManager.getAllSessions()) {
+      if (child.id === replacementId) continue;
+      const patch: Partial<SessionInfo> = {};
+      if (child.createdBySessionId === source.id) patch.createdBySessionId = replacementId;
+      if (child.reportsTo === source.id) patch.reportsTo = replacementId;
+      if (Object.keys(patch).length) this.sessionManager.updateSession(child.id, patch);
+    }
   }
 
   /**
@@ -452,6 +517,8 @@ export class HelmSessionService {
    */
   async closeSession(sessionRef: string, options: { force?: boolean } = {}): Promise<{ ok: true; closing: boolean }> {
     const session = this.requireClosable(sessionRef);
+    const blocked = this.closeGate?.(session);
+    if (blocked) throw new Error(blocked);
     const outcome = await this.retirer.close(session, options);
     return { ok: true, closing: outcome === 'retiring' };
   }
@@ -469,7 +536,8 @@ export class HelmSessionService {
       logger.warn(`[HelmControlService] Failed to kill PTY for session ${session.id}: ${killError}`);
     }
     if (this.sessionManager.hasSession(session.id)) {
-      this.sessionManager.removeSession(session.id);
+      // Helm's own close (merge, rollback, switch CLI, the retirer's last step): the user-facing guard already had its say.
+      this.sessionManager.removeSession(session.id, { skipCloseGuard: true });
     }
   }
 
@@ -678,14 +746,16 @@ export class HelmSessionService {
   }
 
   private findSession(sessionRef: string): SessionInfo | null {
+    // An id first, then a unique name: a name can never shadow an id. A session renamed to another's
+    // id would otherwise intercept what is sent to that id, and the factory messaging gate resolves
+    // in this same order, so the session it checks is the session that is reached.
+    const byId = this.sessionManager.getSession(sessionRef);
+    if (byId) return byId;
     const nameMatches = this.sessionManager.getAllSessions().filter((session) => session.name === sessionRef);
     if (nameMatches.length > 1) {
       throw new Error(`Multiple sessions found with name: ${sessionRef}. Use sessionId instead.`);
     }
-    // Names are user-facing handles, so resolve exact names before IDs to avoid
-    // routing a handoff to an unrelated session when a ref could be interpreted both ways.
-    if (nameMatches.length === 1) return nameMatches[0];
-    return this.sessionManager.getSession(sessionRef);
+    return nameMatches[0] ?? null;
   }
 
   /**

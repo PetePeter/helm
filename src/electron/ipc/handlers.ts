@@ -60,6 +60,8 @@ import { spawnConfiguredSession } from '../../session/configured-session-spawn.j
 import { setupPtyHandlers, cancelAllPrompts, registerPromptCanceller } from './pty-handlers.js';
 import { setupPlanHandlers } from './plan-handlers.js';
 import { setupMqttHandlers } from './mqtt-handlers.js';
+import { setupFactoryHandlers } from './factory-handlers.js';
+import { resolveRoleContext } from '../../session/hooks/role-context.js';
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
@@ -259,6 +261,8 @@ export function registerIPCHandlers(
   helmControlService.setTodoManager(adminRuntime.todoManager);
   helmControlService.setUserTaskManager(adminRuntime.userTaskManager);
   helmControlService.setMqttTriggerManager(adminRuntime.mqttTriggerManager);
+  helmControlService.setRoleManager(adminRuntime.roleManager);
+  helmControlService.setFactoryManager(adminRuntime.factoryManager);
   // The phone's upload reassembler (protocol 4): slots opened by the gated
   // session_artifact_attachment_add, filled by binary blob records, committed
   // by session_artifact_attachment_commit into the SAME managed storage the
@@ -355,6 +359,7 @@ export function registerIPCHandlers(
   const hookReceiver = new HookReceiver({
     getSession: (sessionId) => registry.findSessionOwner(sessionId)?.sessionManager.getSession(sessionId) ?? null,
     getDenyRules: (provider) => configLoader.getHookDenyRules(provider),
+    getRole: (sessionId, roleId) => registry.findSessionOwner(sessionId)?.roleManager.get(roleId) ?? null,
   });
   // G4 dual-path capability: does a recipient session inject its inter-session
   // rules via hooks (so the prepended header can be skipped)? Read live, on
@@ -542,6 +547,14 @@ export function registerIPCHandlers(
   setupPlanHandlers(planManager, contextManager, windowManager, incomingWatcher, dirname, () => activeHelmControlService.getSuggestedPlanService(), activeRuntime.planAttachmentManager);
   setupScheduledTaskHandlers(scheduledTaskManager, scheduledTaskHistoryManager, windowManager);
   setupMqttHandlers(mqttTriggerManager, windowManager);
+  setupFactoryHandlers({
+    factoryManager: activeRuntime.factoryManager,
+    roleManager: activeRuntime.roleManager,
+    sessionManager,
+    getService: () => activeHelmControlService,
+    windowManager,
+    onActiveProfileChanged: listener => { activeRuntimeView.onSelect(listener); },
+  });
   // Time tracking: the session's Helm project, else its directory, gets the credit.
   const whereIsDir = (dir: string, projectId?: string) => {
     const project = (projectId ? projectStore.getById(projectId) : undefined) ?? projectStore.findByPath(dir);
@@ -563,6 +576,7 @@ export function registerIPCHandlers(
     (hooks, loginDir) => readHookIntegrationStatus(hooks, hookDeps, undefined, loginDir),
     loginDirOf,
   );
+  helmControlService.setHooksInstalled(hooksInstalled);
   for (const runtime of registry.all()) {
     trackHookedSessions(runtime.sessionManager, stateDetector, hooksInstalled);
     // Every context reading feeds its profile's token ledger; unchanged readings add nothing.
@@ -825,6 +839,15 @@ export function registerIPCHandlers(
       const owner = registry.getRequiredRuntime(session.userProfileId ?? '1');
       const cli = owner.configLoader.getCliTypeEntry(session.cliType);
       return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow);
+    },
+    getRoleContext: (session) => {
+      const owner = registry.findSessionOwner(session.id);
+      return owner ? resolveRoleContext(session, {
+        getRole: roleId => owner.roleManager.get(roleId),
+        getFactory: factoryId => owner.factoryManager.get(factoryId),
+        getSession: sessionId => owner.sessionManager.getSession(sessionId),
+        getClaimedPlan: sessionId => owner.planManager.claimedPlanFor(sessionId),
+      }) : null;
     },
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>
@@ -1135,6 +1158,10 @@ export function registerIPCHandlers(
       tempDir: getTempDir(dirname ?? process.cwd()),
       remoteServiceForRuntime,
       currentPeerLinkManager: () => fleetController?.currentLinkManager() ?? null,
+      hooksInstalledFor: runtime => createHooksInstalledFn(
+        cliTypeId => runtime.configLoader.getCliTypeEntry(cliTypeId),
+        hooks => readHookIntegrationStatus(hooks, hookDeps),
+      ),
     }),
   });
   profileMcpServiceFactory = profileDomain.serviceFactory;

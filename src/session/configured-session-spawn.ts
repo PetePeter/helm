@@ -16,6 +16,13 @@ import { assertCwdInProfileProjects, getDefaultProfileProjectCwd } from './profi
 import { scheduleSessionReloadPrompt } from './session-reload-prompt.js';
 import { getActiveSandbox } from '../utils/sandbox-state.js';
 import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
+import { ADHOC_ROLE_ID } from './role-manager.js';
+import type { RoleDefinition } from '../types/factory.js';
+import { claudeRoleSettings, roleSpawnArgs, splitArgs } from './role-spawn-args.js';
+import { worktreeMainCheckout, worktreeWritableGitDirs } from './factory-git.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inferCliProvider } from './hooks/hook-providers.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
 
@@ -69,6 +76,12 @@ export interface ConfiguredSessionSpawnParams {
   creatorSessionId?: string;
   /** Born with its role/lock so no listener ever sees it as a plain session (the operator). */
   role?: SessionInfo['role'];
+  /** Software Factory role id; absent = adhoc (a resume keeps the one its row already has). */
+  factoryRoleId?: string;
+  /** The factory instance the session works in. */
+  factoryId?: string;
+  /** Set when the role is not fully enforced on this CLI (see role-enforcement.ts): recorded on the row so the UI can warn. */
+  roleEnforcement?: 'partial' | 'none';
   locked?: boolean;
   /** Seed session-scoped reload context before its first CLI hook can run. */
   prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
@@ -111,6 +124,11 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
     ? params.resumeThreadId ?? params.sessionManager.getSession(sessionId)?.cliThreadId
     : undefined;
   const normalizedCwd = normalizeProjectPath(cwd);
+  // A restart or bin-restore resume names no role of its own: the row (or the
+  // caller, for a bin entry) carries it, and it must keep applying.
+  const factoryRoleId = params.factoryRoleId
+    ?? (isResume ? params.sessionManager.getSession(sessionId)?.factoryRoleId : undefined);
+  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd, sessionId);
   if (cfg?.api && cfg?.comfyUi) throw new Error('A tool type cannot be both API and ComfyUI');
 
   // An API tool has no CLI: Helm hosts the agent loop and adopts it like a Remote row.
@@ -146,7 +164,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
         ...(params.creatorSessionId ? { creatorSessionId: params.creatorSessionId } : {}),
       });
       startNotified = true;
-      launched = spawnCliProcess(params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd });
+      launched = spawnCliProcess(roleArgs ? { ...params, extraArgs: [params.extraArgs, roleArgs].filter(Boolean).join(' ') } : params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd });
     }
     const { pty } = launched;
     const sessionInfo = {
@@ -162,6 +180,9 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       ...(params.createdByPeerId ? { createdByPeerId: params.createdByPeerId } : {}),
       ...(params.createdByMobileDeviceId ? { createdByMobileDeviceId: params.createdByMobileDeviceId } : {}),
       ...(params.role ? { role: params.role } : {}),
+      ...(factoryRoleId ? { factoryRoleId } : {}),
+      ...(params.factoryId ? { factoryId: params.factoryId } : {}),
+      ...(params.roleEnforcement && factoryRoleId ? { roleEnforcement: params.roleEnforcement } : {}),
       ...(params.locked ? { locked: true } : {}),
       ...(preparation?.sessionContext ?? {}),
       ...(apiProcess ? { apiTool: true } : {}),
@@ -206,7 +227,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
 
   let cancelPrompt: (() => void) | undefined;
   if (isResume && !apiProcess && !comfyUiProcess && !isShellSession) {
-    armResumeFallback(params, sessionId, cliSessionName, () => cancelPrompt?.());
+    armResumeFallback({ ...params, factoryRoleId }, sessionId, cliSessionName, () => cancelPrompt?.());
   }
 
   scheduleSessionReloadPrompt({
@@ -226,6 +247,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
  * under the same cliSessionName, so the row survives. Only the observed
  * failure decides: prompt evidence cannot tell whether the CLI holds a
  * conversation. The fresh spawn arms nothing, so there is exactly one retry.
+ * params carries the resolved factory role, so the fresh spawn keeps its limits.
  */
 function armResumeFallback(
   params: ConfiguredSessionSpawnParams,
@@ -247,6 +269,45 @@ function armResumeFallback(
     });
     return true;
   });
+}
+
+/**
+ * The command-line limits a factory role puts on the session. Throws before
+ * anything spawns when the role is unknown or cannot be confined on this CLI
+ * type: a session that names a role never starts without its limits.
+ */
+function resolveRoleArgs(
+  params: ConfiguredSessionSpawnParams,
+  roleId: string | undefined,
+  cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
+  cwd: string | undefined,
+  sessionId: string,
+): string {
+  if (!roleId || roleId === ADHOC_ROLE_ID) return '';
+  const role = params.sessionManager.getRoleResolver?.()?.(roleId) ?? null;
+  if (!role) throw new Error(`Role "${roleId}" is not defined, so the session cannot start under it. Define it with role_set first.`);
+  // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
+  const provider = cfg && !cfg.api && !cfg.comfyUi ? inferCliProvider(cfg) : null;
+  const claudeSettingsPath = provider === 'claude' && role.write !== 'any'
+    ? writeClaudeRoleSettings(params.sessionManager.getRoleSettingsDir?.() ?? null, params.sessionManager.getRoleProtectedDirs?.() ?? [], sessionId, role, cwd)
+    : undefined;
+  return roleSpawnArgs(role, provider, {
+    writableDirs: role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : [],
+    ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
+  });
+}
+
+/** One settings file per session under the profile's config dir (never the repo tree); rewritten on every start so a resume keeps its limits. */
+function writeClaudeRoleSettings(dir: string | null, protectedDirs: readonly string[], sessionId: string, role: RoleDefinition, cwd: string | undefined): string {
+  if (!dir) throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
+  const settings = claudeRoleSettings(role, {
+    ...(role.write === 'worktree' && cwd ? { mainCheckout: worktreeMainCheckout(cwd) } : {}),
+    protectedDirs: protectedDirs,
+  });
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${sessionId}.json`);
+  writeFileSync(file, JSON.stringify(settings, null, 2), 'utf8');
+  return file;
 }
 
 function rollbackSessionPreparation(preparation: SessionSpawnPreparation | undefined, sessionId: string): void {
@@ -281,7 +342,7 @@ function spawnCliProcess(
   const extraArgs = params.extraArgs?.trim();
   if (extraArgs) {
     if (rawCommand) rawCommand = `${rawCommand} ${extraArgs}`;
-    else args = [...(args ?? []), ...extraArgs.split(/\s+/)];
+    else args = [...(args ?? []), ...splitArgs(extraArgs)];
   }
   let env = resolveConfiguredSpawnEnv(params.configLoader, params.cliType, {
     sessionId: ctx.sessionId,

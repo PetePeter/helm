@@ -14,6 +14,10 @@ export interface ProfilePersistencePaths {
   planContextBindingsFile: string;
   scheduledTasksFile: string;
   mqttTriggersFile: string;
+  rolesFile: string;
+  /** Per-session claude settings files that carry a factory role's path-scoped permission rules. */
+  roleSettingsDir: string;
+  factoriesFile: string;
   scheduledTaskHistoryFile: string;
   recycleBinFile: string;
   runtimeGroupsFile: string;
@@ -73,6 +77,9 @@ export function getProfilePersistencePaths(configDir: string): ProfilePersistenc
     planContextBindingsFile: join(configDir, 'plan-context-bindings.json'),
     scheduledTasksFile: join(configDir, 'scheduled-tasks.yaml'),
     mqttTriggersFile: join(configDir, 'mqtt-triggers.yaml'),
+    rolesFile: join(configDir, 'roles.yaml'),
+    roleSettingsDir: join(configDir, 'role-settings'),
+    factoriesFile: join(configDir, 'factories.yaml'),
     scheduledTaskHistoryFile: join(configDir, 'scheduled-task-history.yaml'),
     recycleBinFile: join(configDir, 'recycle-bin.yaml'),
     runtimeGroupsFile: join(configDir, 'runtime-groups.yaml'),

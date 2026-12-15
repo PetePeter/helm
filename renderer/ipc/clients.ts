@@ -37,6 +37,7 @@ export const memoryClient = domainClient('memory');
 export const attachmentsClient = domainClient('attachments');
 export const incomingClient = domainClient('incoming');
 export const mqttClient = domainClient('mqtt');
+export const factoryClient = domainClient('factory');
 const baseSchedulerClient = domainClient('scheduler');
 
 /**

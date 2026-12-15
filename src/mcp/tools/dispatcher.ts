@@ -9,7 +9,10 @@ import type { UserTaskAttachRequest } from '../services/helm-user-task-service.j
 import type { UserTaskChecklistItemInput } from '../../types/user-task.js';
 import type { ScheduledTaskFrozenPolicy } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
+import { ROLE_WRITE_SCOPES } from '../../types/factory.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
+import { isProxySessionId } from '../peer/proxy-identity.js';
+import { assertFactoryToolAllowed } from '../factory-tool-gate.js';
 import { deviceIdFromMobileSessionId, isMobileSessionId } from '../../mobile/mobile-identity.js';
 import { parsePlanTask } from '../../session/operator-tasks.js';
 import { parseSessionFeedCursor } from '../../session/session-change-feed.js';
@@ -178,6 +181,8 @@ function draftTarget(service: HelmControlService, authContext: AuthContext, args
   }
   const target = service.lookupSession(args.sessionId);
   if (!target) throw new Error(`Session not found: ${args.sessionId}`);
+  // A draft is a pad the target reads: the factory messaging boundary applies to writing and reading it.
+  if (target.id !== caller) service.assertMayDeliver(caller, target.id);
   return target.id;
 }
 
@@ -297,7 +302,9 @@ function resolveSenderIdentity(
   if (authContext.sharedBearer) {
     throw new Error('Helm could not identify the sending session — this call needs a signed session token.');
   }
-  if (explicitSenderId && isFleetSessionId(explicitSenderId)) {
+  // Only a call that came in over the peer proxy may name a Fleet reply address as its sender. A local
+  // session typing one would otherwise send as an unknown outsider and walk past the factory boundary.
+  if (explicitSenderId && isFleetSessionId(explicitSenderId) && isProxySessionId(authContext.sessionId)) {
     return { senderSessionId: explicitSenderId, senderSessionName: authContext.sessionName ?? explicitSenderId };
   }
   if (authContext.sessionId) {
@@ -364,6 +371,8 @@ export async function callMcpTool(
     getMainProcessAdminGuard().requireAdmin(deps.userProfileId);
   }
   const { service, setPlanStateWithValidation, completePlanWithValidation } = deps;
+  // The factory's seal and a role holder's reach, decided in one place for every tool (a batch re-enters here per item).
+  assertFactoryToolAllowed(service, name, args, authContext);
 
   const batch = BATCH_ARGS[name];
   if (batch && args[batch.plural] !== undefined) {
@@ -722,6 +731,7 @@ export async function callMcpTool(
               'A session opened without it sits idle with nothing to do.',
           );
         }
+        const roleEnforcement = typeof args.roleId === 'string' ? await service.roleEnforcementFor(asString(args.cliType, 'cliType is required'), args.roleId) : undefined;
         const created = service.spawnCli(
           asString(args.cliType, 'cliType is required'),
           asString(args.dirPath, 'dirPath is required'),
@@ -734,6 +744,9 @@ export async function callMcpTool(
             ...(typeof args.runtimeGroupId === 'string' ? { runtimeGroupId: args.runtimeGroupId } : {}),
             ...(typeof args.initialPrompt === 'string' ? { initialPrompt: args.initialPrompt } : {}),
             ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
+            ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
+            ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
+            ...(roleEnforcement ? { roleEnforcement } : {}),
           },
         );
         return operatorTask ? { ...created, ...trackOperatorTask(service, operatorTask, created.id) } : created;
@@ -806,6 +819,8 @@ export async function callMcpTool(
         );
         const peerTarget = resolvePeerSendTarget(service, args.sessionId);
         if (peerTarget) {
+          // A forward leaves the machine, so it is a send out of any factory the sender belongs to.
+          service.assertMayDeliver(senderSessionId, asString(args.sessionId, 'sessionId is required'));
           if (typeof args.comfyInputImagePath === 'string') {
             throw new Error('ComfyUI image inputs must target a session running on this desktop');
           }
@@ -868,6 +883,7 @@ export async function callMcpTool(
         return service.compactSession(asString(args.sessionId, 'sessionId is required'), {
           ...(typeof args.instruction === 'string' ? { instruction: args.instruction } : {}),
           ...(typeof args.handover === 'string' ? { handover: args.handover } : {}),
+          ...(authContext.sessionId ? { senderSessionId: authContext.sessionId } : {}),
         });
       case 'session_quick_compact':
         return service.quickCompactSession(asString(args.sessionId, 'sessionId is required'), {
@@ -1022,6 +1038,7 @@ export async function callMcpTool(
         return service.renameSession(
           asString(args.sessionId ?? args.name, 'sessionId or name is required'),
           asString(args.newName, 'newName is required'),
+          authContext.sessionId,
         );
       case 'session_close':
         return service.closeSession(asString(args.sessionId ?? args.name, 'sessionId or name is required'), { force: args.force === true });
@@ -1100,7 +1117,7 @@ export async function callMcpTool(
           mode: args.mode as 'spawn' | 'direct' | undefined,
           targetSessionId,
           onFrozen: args.onFrozen as ScheduledTaskFrozenPolicy | undefined,
-        });
+        }, authContext.sessionId);
       }
       case 'scheduler_list':
         return projectSchedulerList(service.listScheduledTasks());
@@ -1117,12 +1134,77 @@ export async function callMcpTool(
         }
         delete updates.targetSession;
         if (typeof updates.planIds === 'undefined') delete updates.planIds;
-        return service.updateScheduledTask(id, updates as Parameters<typeof service.updateScheduledTask>[1]);
+        return service.updateScheduledTask(id, updates as Parameters<typeof service.updateScheduledTask>[1], authContext.sessionId);
       }
       case 'scheduler_cancel':
         return service.cancelScheduledTask(asString(args.id, 'id is required'));
       case 'scheduler_delete':
         return service.deleteScheduledTask(asString(args.id, 'id is required'));
+      case 'role_list':
+        return service.listRoles();
+      case 'role_get':
+        return service.getRole(asString(args.id, 'id is required'));
+      case 'role_set':
+        return service.setRole(authContext.sessionId, {
+          id: asString(args.id, 'id is required'),
+          ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
+          ...(args.skills !== undefined ? { skills: asStringArray(args.skills, 'skills must be a list of skill ids') } : {}),
+          ...(args.write !== undefined ? { write: asEnum(args.write, ROLE_WRITE_SCOPES, 'write') } : {}),
+          ...(args.canSpawn !== undefined ? { canSpawn: asBoolean(args.canSpawn, 'canSpawn must be a boolean') } : {}),
+          ...(typeof args.brief === 'string' ? { brief: args.brief } : {}),
+          ...(args.mcpAllow !== undefined ? { mcpAllow: asStringArray(args.mcpAllow, 'mcpAllow must be a list of tool names') } : {}),
+        });
+      case 'factory_create':
+        return service.createFactory(authContext.sessionId, {
+          projectId: asString(args.projectId, 'projectId is required'),
+          name: asString(args.name, 'name is required'),
+          targetBranch: asString(args.targetBranch, 'targetBranch is required'),
+          ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
+          ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
+        });
+      case 'factory_list':
+        return service.listFactories(typeof args.projectId === 'string' ? args.projectId : undefined);
+      case 'factory_get':
+        return service.getFactory(asString(args.factoryId, 'factoryId is required'));
+      case 'factory_update':
+        return service.updateFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), {
+          ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
+          ...(args.targetBranch !== undefined ? { targetBranch: asString(args.targetBranch, 'targetBranch must be a string') } : {}),
+          ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
+          ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
+        });
+      case 'factory_delete':
+        return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));
+      case 'factory_spawn':
+        return service.factorySpawn(requireCallerSession(authContext, 'factory_spawn'), {
+          ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
+          ...(args.planId !== undefined ? { planId: asString(args.planId, 'planId must be a string') } : {}),
+          ...(args.sequence !== undefined ? { sequence: asString(args.sequence, 'sequence must be a string') } : {}),
+          roleId: asString(args.roleId, 'roleId is required'),
+          cliTypeId: asString(args.cliTypeId, 'cliTypeId is required'),
+          ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
+          ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
+        });
+      case 'factory_status':
+        return service.factoryStatus({
+          ...(typeof args.projectId === 'string' ? { projectId: args.projectId } : {}),
+          ...(typeof args.factoryId === 'string' ? { factoryId: args.factoryId } : {}),
+        });
+      case 'factory_ask':
+        return service.factoryAsk(authContext.sessionId, {
+          question: asString(args.question, 'question is required'),
+          why: asString(args.why, 'why is required'),
+          ...(args.options !== undefined ? { options: asStringArray(args.options, 'options must be a list of strings') } : {}),
+        });
+      case 'factory_settle':
+        return service.factorySettle(authContext.sessionId);
+      case 'factory_attach':
+        return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
+      case 'factory_merge':
+        return service.factoryMerge(requireCallerSession(authContext, 'factory_merge'), asString(args.sessionId ?? args.name, 'sessionId is required'));
+      case 'factory_cleanup':
+        // The user (no session) or the parent; the service decides which.
+        return service.factoryCleanup(authContext.sessionId, asString(args.sessionId ?? args.name, 'sessionId is required'));
       case 'mqtt_rule_create': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_create');
         if (!target) throw new Error('Give exactly one target: targetSession:"caller", sessionId, or cliType + dirPath');
@@ -1132,7 +1214,7 @@ export async function callMcpTool(
           prompt: asString(args.prompt, 'prompt is required'),
           target,
           ...mqttOptionalFields(args),
-        });
+        }, authContext.sessionId);
       }
       case 'mqtt_rule_update': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_update');
@@ -1142,7 +1224,7 @@ export async function callMcpTool(
           ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
           ...(target ? { target } : {}),
           ...mqttOptionalFields(args),
-        });
+        }, authContext.sessionId);
       }
       case 'mqtt_rule_get': {
         const id = asString(args.id, 'id is required');

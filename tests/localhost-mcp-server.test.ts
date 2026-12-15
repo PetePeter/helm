@@ -1187,7 +1187,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     expect((service.createScheduledTask as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Follow up',
       scheduledTime: '2026-05-04T10:00:00Z',
-    }));
+    }), undefined); // the second argument is the calling session: a shared-bearer caller has none (it is the user)
 
     await rpc(port, 'secret-token', {
       jsonrpc: '2.0',
@@ -1211,7 +1211,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       scheduleKind: 'cron',
       cronExpression: '0 9 * * 1-5',
       endDate: '2026-12-31T23:59:59Z',
-    }));
+    }), undefined);
 
     await rpc(port, 'secret-token', {
       jsonrpc: '2.0',
@@ -1227,7 +1227,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       method: 'tools/call',
       params: { name: 'scheduler_update', arguments: { id: 'task-1', scheduleKind: 'none' } },
     });
-    expect((service.updateScheduledTask as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('task-1', { scheduleKind: 'none' });
+    expect((service.updateScheduledTask as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('task-1', { scheduleKind: 'none' }, undefined);
 
     await rpc(port, 'secret-token', {
       jsonrpc: '2.0',

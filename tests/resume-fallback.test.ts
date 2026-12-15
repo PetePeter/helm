@@ -124,6 +124,29 @@ describe('resume fallback to a fresh spawn', () => {
     expect(exits).toEqual(['sess-1']);
   });
 
+  it('keeps the row\'s factory role limits on the fresh retry of a restart resume', () => {
+    // A restart resume names no role itself; the role comes from the stored row.
+    sessionManager.addSession({ id: 'sess-1', name: 'Codex', cliType: 'codex', processId: 1, cliSessionName: NAME, factoryRoleId: 'reviewer' });
+    sessionManager.setRoleResolver((id) => ({ id, name: 'Reviewer', skills: [], write: 'none', canSpawn: false, brief: '' }));
+    const codexLoader = {
+      resolveCliType: () => ({
+        id: 'codex',
+        config: { name: 'Codex', spawnCommand: 'codex --name {cliSessionName}', resumeCommand: 'codex resume {cliThreadId}' },
+      }),
+      getCliTypeEntry: () => undefined,
+    };
+    spawnConfiguredSession({
+      ptyManager, sessionManager, configLoader: codexLoader as never, sessionId: 'sess-1', cliType: 'codex',
+      resumeSessionName: NAME, resumeThreadId: 'thread-old',
+    });
+    expect(ptys[0].commandLine).toContain('--sandbox read-only');
+
+    ptys[0].exit(1);
+
+    expect(ptys).toHaveLength(2);
+    expect(ptys[1].commandLine).toContain('--sandbox read-only');
+  });
+
   it('does not retry a resume the user killed', () => {
     spawn(true);
     ptyManager.kill('sess-1');
