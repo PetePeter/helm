@@ -23,6 +23,7 @@ let modes: Record<string, string> = {};
 const providerCalls: Array<{ key: string; provider: string }> = [];
 const role = vi.hoisted(() => ({ isAdmin: true }));
 const loginFolders = vi.hoisted(() => ({ folders: [] as unknown[] }));
+const hookStatus = vi.hoisted(() => ({ sandboxNote: '' }));
 
 const CLAUDE_SNIPPET = '{\n  "hooks": { "SessionStart": [] }\n}';
 const CODEX_SNIPPET = '{\n  "hooks": { "SessionStart": [] }\n}';
@@ -35,6 +36,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
   configClient: {
     hooksGetStatus: vi.fn(async () => ({
       success: true,
+      ...(hookStatus.sandboxNote ? { sandboxNote: hookStatus.sandboxNote } : {}),
       items: [
         { provider: 'claude', label: 'Claude Code', status: 'installed', canInject: true, configPath: '~/.claude/settings.json', snippet: CLAUDE_SNIPPET },
         { provider: 'codex', label: 'Codex', status: 'not-installed', canInject: true, configPath: '~/.codex/hooks.json', snippet: CODEX_SNIPPET },
@@ -78,6 +80,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 beforeEach(() => {
   role.isAdmin = true;
   loginFolders.folders = [];
+  hookStatus.sandboxNote = '';
   injectionSetCalls.length = 0;
   resetInjectionCalls.length = 0;
 });
@@ -189,6 +192,16 @@ describe('CliIntegrationsTab — copy-ready hook registration code', () => {
     expect(install?.element).toHaveProperty('disabled', true);
     expect(remove?.element).toHaveProperty('disabled', true);
     expect(wrapper.text()).toContain('Admin only');
+  });
+
+  it('disables hook install and removal in a sandbox, whose hooks belong to the real install', async () => {
+    hookStatus.sandboxNote = 'Sandbox: hooks come from your real install.';
+    const wrapper = await factory();
+    const install = wrapper.findAll('button').find(button => button.text().trim() === 'Install');
+    const remove = wrapper.findAll('button').find(button => button.text().trim() === 'Remove');
+    expect(install?.element).toHaveProperty('disabled', true);
+    expect(remove?.element).toHaveProperty('disabled', true);
+    expect(wrapper.get('[data-testid="sandbox-hook-note"]').text()).toContain('Sandbox:');
   });
 
   it('disables machine-wide hook injection editing and reset for non-admins', async () => {

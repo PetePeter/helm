@@ -82,6 +82,8 @@ const busyId = ref<string | null>(null);
 const errorText = ref('');
 /** Set only in a sandbox build: hooks come from the real install and cannot be changed here. */
 const sandboxNote = ref('');
+/** Hook files may be written only by an admin, and never from a sandbox (it refuses anyway). */
+const hooksLocked = computed(() => !isAdmin.value || sandboxNote.value !== '');
 
 /** Tool mapping: which CLI family each configured tool speaks (drives capability). */
 interface ToolMappingEntry {
@@ -383,7 +385,7 @@ onUnmounted(() => {
             size="sm"
             v-if="item.status === 'not-installed' || item.status === 'outdated'"
             class="focusable"
-            :disabled="!isAdmin || busyId === item.provider || item.status === 'interpreter-missing'"
+            :disabled="hooksLocked || busyId === item.provider || item.status === 'interpreter-missing'"
             @click="install(item)"
           >
             {{ item.status === 'outdated' ? 'Update' : 'Install' }}
@@ -393,7 +395,7 @@ onUnmounted(() => {
             size="sm"
             v-if="item.status !== 'not-installed' && item.status !== 'interpreter-missing'"
             class="focusable"
-            :disabled="!isAdmin || busyId === item.provider"
+            :disabled="hooksLocked || busyId === item.provider"
             @click="remove(item)"
           >
             Remove
@@ -441,7 +443,7 @@ onUnmounted(() => {
             variant="primary"
             size="sm"
             class="focusable"
-            :disabled="!isAdmin || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
+            :disabled="hooksLocked || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
             @click="loginFolders.install(folder)"
           >
             {{ folder.status === 'outdated' ? 'Update hooks' : 'Install hooks' }}
@@ -451,7 +453,7 @@ onUnmounted(() => {
             variant="secondary"
             size="sm"
             class="focusable"
-            :disabled="!isAdmin || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
+            :disabled="hooksLocked || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
             @click="loginFolders.remove(folder)"
           >
             Remove
