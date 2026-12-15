@@ -112,7 +112,7 @@ count, and a toast shows before/after. Remembered per monitor.
 
 Tap **Ctrl alone** (down and up with no key, click or wheel between; the window
 losing focus cancels it) to toggle the HUD. While it is up its keys are the
-HUD's and nothing reaches a terminal:
+HUD's (Ctrl chords included) and nothing reaches a terminal:
 
 | Key | Does |
 |-----|------|
