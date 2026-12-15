@@ -31,5 +31,6 @@ function isRole(value: unknown): value is RoleDefinition {
     && (value.write === 'none' || value.write === 'worktree' || value.write === 'any')
     && typeof value.canSpawn === 'boolean'
     && typeof value.brief === 'string'
-    && Array.isArray(value.skills) && value.skills.every(skill => typeof skill === 'string');
+    && Array.isArray(value.skills) && value.skills.every(skill => typeof skill === 'string')
+    && (value.mcpAllow === undefined || (Array.isArray(value.mcpAllow) && value.mcpAllow.every(entry => typeof entry === 'string')));
 }

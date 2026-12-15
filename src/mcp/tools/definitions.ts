@@ -1816,6 +1816,7 @@ export const MCP_TOOLS: McpTool[] = [
         write: { type: 'string', enum: ['none', 'worktree', 'any'] },
         canSpawn: { type: 'boolean' },
         brief: { type: 'string', description: 'Text injected at the start of every session with this role.' },
+        mcpAllow: { type: 'array', items: { type: 'string' }, description: 'Foreign MCP tools (not Helm\'s own) a restricted role may call: mcp__<server>__<tool> or mcp__<server>__prefix*. Default none.' },
       },
       required: ['id'],
       additionalProperties: false,

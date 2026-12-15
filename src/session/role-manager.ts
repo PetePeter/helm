@@ -114,6 +114,7 @@ export class RoleManager extends EventEmitter {
       write: input.write ?? existing?.write ?? 'none',
       canSpawn: input.canSpawn ?? existing?.canSpawn ?? false,
       brief: input.brief ?? existing?.brief ?? '',
+      ...((input.mcpAllow ?? existing?.mcpAllow) ? { mcpAllow: input.mcpAllow ?? existing?.mcpAllow } : {}),
     });
     this.roles.set(role.id, role);
     this.deps.persist(this.list());
@@ -131,10 +132,13 @@ export class RoleManager extends EventEmitter {
     if (!Array.isArray(role.skills) || role.skills.some(skill => typeof skill !== 'string' || !skill)) throw new Error('skills must be a list of skill ids');
     const unknown = role.skills.find(skill => this.deps.skillExists && !this.deps.skillExists(skill));
     if (unknown) throw new Error(`Unknown skill: ${unknown}`);
-    return { ...role, name, skills: [...new Set(role.skills)] };
+    if (role.mcpAllow !== undefined && (!Array.isArray(role.mcpAllow) || role.mcpAllow.some(entry => typeof entry !== 'string' || !/^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_*-]+$|^mcp__[A-Za-z0-9_-]+__\*$/.test(entry) || entry.startsWith('mcp__helm__')))) {
+      throw new Error('mcpAllow must be a list of foreign MCP tool names (mcp__<server>__<tool>, or mcp__<server>__prefix*); Helm\'s own tools are always allowed and are not listed');
+    }
+    return { ...role, name, skills: [...new Set(role.skills)], ...(role.mcpAllow ? { mcpAllow: [...new Set(role.mcpAllow)] } : {}) };
   }
 }
 
 function copy(role: RoleDefinition): RoleDefinition {
-  return { ...role, skills: [...role.skills] };
+  return { ...role, skills: [...role.skills], ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}) };
 }

@@ -18,6 +18,11 @@ export interface RoleDefinition {
   canSpawn: boolean;
   /** Text injected at the start of every session spawned with the role. */
   brief: string;
+  /**
+   * Foreign MCP tools (another server than Helm) a restricted role may call, as exact names or `prefix*`
+   * patterns over `mcp__<server>__<tool>`. Default: none. Helm's own tools are never listed here.
+   */
+  mcpAllow?: string[];
 }
 
 /**

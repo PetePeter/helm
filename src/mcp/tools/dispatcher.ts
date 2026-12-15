@@ -1152,6 +1152,7 @@ export async function callMcpTool(
           ...(args.write !== undefined ? { write: asEnum(args.write, ROLE_WRITE_SCOPES, 'write') } : {}),
           ...(args.canSpawn !== undefined ? { canSpawn: asBoolean(args.canSpawn, 'canSpawn must be a boolean') } : {}),
           ...(typeof args.brief === 'string' ? { brief: args.brief } : {}),
+          ...(args.mcpAllow !== undefined ? { mcpAllow: asStringArray(args.mcpAllow, 'mcpAllow must be a list of tool names') } : {}),
         });
       case 'factory_create':
         return service.createFactory(authContext.sessionId, {

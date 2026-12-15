@@ -310,16 +310,66 @@ describe('tool calls the policy cannot classify', () => {
     }
   });
 
-  it('path-checks an MCP write for a worker, and denies one that names no path', () => {
-    expect(decide(pre('mcp__filesystem__write_file', { path: join(WORKTREE, 'a.ts'), content: 'x' }), 'worker').decision).toBe('allow');
-    expect(decide(pre('mcp__filesystem__write_file', { path: join(process.cwd(), 'elsewhere', 'a.ts') }), 'worker').decision).toBe('deny');
-    expect(decide(pre('mcp__filesystem__write_file', { content: 'x' }), 'worker').decision).toBe('deny');
+  it('denies every foreign MCP tool by default, by what it is and not by what its name suggests', () => {
+    for (const tool of ['mcp__filesystem__read_file', 'mcp__github__list_issues', 'mcp__browser__navigate', 'mcp__db__query', 'mcp__shell__run', 'mcp__x__helpful_thing']) {
+      for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+        const d = decide(pre(tool, { q: 1 }), roleId);
+        expect(d.decision, `${roleId} ${tool}`).toBe('deny');
+        expect(d.reason).toContain('mcpAllow');
+      }
+    }
   });
 
-  it('never touches Helm\'s own tools or a read-only foreign MCP tool', () => {
-    for (const tool of ['mcp__helm__plan_create', 'mcp__helm__artifact_update', 'mcp__helm__factory_spawn', 'mcp__filesystem__read_file', 'mcp__github__list_issues']) {
-      expect(decide(pre(tool, { x: 1 }), 'factory-manager').decision, tool).toBe('allow');
+  const withAllow = (roleId: string, mcpAllow: string[]) => ({ ...role(roleId), mcpAllow });
+  const decideAllowing = (event: HookEvent, roleId: string, mcpAllow: string[]) => decideHookPolicy(event, sess(roleId), [], withAllow(roleId, mcpAllow));
+
+  it('lets a role use the foreign tools the user listed for it: exact names or a prefix pattern', () => {
+    expect(decideAllowing(pre('mcp__github__list_issues', { repo: 'x' }), 'reviewer', ['mcp__github__list_issues']).decision).toBe('allow');
+    expect(decideAllowing(pre('mcp__github__get_pr', { repo: 'x' }), 'reviewer', ['mcp__github__*']).decision).toBe('allow');
+    expect(decideAllowing(pre('mcp__github__MERGE_PR', {}), 'reviewer', ['mcp__github__list_issues']).decision).toBe('deny');
+    expect(decideAllowing(pre('mcp__gitlab__list_issues', {}), 'reviewer', ['mcp__github__*']).decision).toBe('deny');
+  });
+
+  it('still holds a listed tool of a worker to its worktree when the call names a path', () => {
+    const allow = ['mcp__filesystem__*'];
+    expect(decideAllowing(pre('mcp__filesystem__write_file', { path: join(WORKTREE, 'a.ts'), content: 'x' }), 'worker', allow).decision).toBe('allow');
+    expect(decideAllowing(pre('mcp__filesystem__write_file', { path: join(process.cwd(), 'elsewhere', 'a.ts') }), 'worker', allow).decision).toBe('deny');
+    expect(decideAllowing(pre('mcp__filesystem__read_file', { query: 'x' }), 'worker', allow).decision).toBe('allow');
+  });
+
+  it('never touches Helm\'s own tools', () => {
+    for (const tool of ['mcp__helm__plan_create', 'mcp__helm__artifact_update', 'mcp__helm__factory_spawn', 'mcp__helm__session_send_text']) {
+      for (const roleId of ['factory-manager', 'worker', 'reviewer']) expect(decide(pre(tool, { x: 1 }), roleId).decision, `${roleId} ${tool}`).toBe('allow');
     }
+  });
+});
+
+describe('a nested AI CLI is refused', () => {
+  const nested = [
+    'claude -p "do it"', 'claude', 'codex exec "x"', 'copilot -p x', 'gemini -p x', 'opencode run x', 'aider --yes',
+    '/usr/local/bin/claude -p x', 'C:\\Users\\me\\.local\\bin\\claude.exe -p x', '"codex" exec x', 'env FOO=1 claude -p x', 'sudo codex', 'nohup claude &',
+    'npx -y @anthropic-ai/claude-code -p x', 'npx @google/gemini-cli', 'pnpm dlx codex', 'npm exec claude', 'bunx opencode', 'gh copilot suggest "x"',
+    'cd sub && claude -p x', 'git status; codex exec x', 'bash -c "claude -p x"', 'FOO=1 BAR=2 claude', 'time codex', 'command claude',
+  ];
+  it.each(nested)('denies `%s`', (command) => {
+    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+      const d = decide(pre('Bash', { command }), roleId);
+      expect(d.decision, `${roleId}: ${command}`).toBe('deny');
+      expect(d.reason).toMatch(/another AI CLI/);
+    }
+  });
+
+  it('does not mistake a mention for a launch', () => {
+    for (const command of ['grep -rn codex src', 'git log --grep claude', 'echo "ask claude"', 'ls claude-notes', 'cat docs/codex.md', 'npm test -- claude.test.ts', 'git commit -m "wire up copilot"', 'rg copilot']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
+    }
+  });
+});
+
+describe('a write path that leans on shell expansion is refused', () => {
+  it.each(['~/x.ts', '~\\x.ts', '~root/x', '$HOME/x.ts', '${HOME}/x.ts', '%USERPROFILE%\\x.ts', '$env:USERPROFILE\\x.ts', '`pwd`/x'])('denies %s', (file) => {
+    const d = decide(pre('Write', { file_path: file }), 'worker');
+    expect(d.decision, file).toBe('deny');
   });
 });
 

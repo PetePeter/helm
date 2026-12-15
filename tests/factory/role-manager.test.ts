@@ -84,3 +84,31 @@ describe('role persistence', () => {
     expect(loadRoles(join(process.cwd(), 'src', 'config', 'roles.yaml'))).toEqual(BUILTIN_ROLES);
   });
 });
+
+describe('mcpAllow: the foreign MCP tools a restricted role may call', () => {
+  const manager = () => new RoleManager({ persist: () => {} });
+
+  it('stores exact names and prefix patterns, keeps them through a patch, and copies them out', () => {
+    const roles = manager();
+    roles.set({ id: 'researcher', name: 'R', write: 'none', mcpAllow: ['mcp__github__list_issues', 'mcp__docs__*'] });
+    roles.set({ id: 'researcher', brief: 'changed' });
+    const stored = roles.get('researcher')!;
+    expect(stored.mcpAllow).toEqual(['mcp__github__list_issues', 'mcp__docs__*']);
+    stored.mcpAllow!.push('mcp__evil__x');
+    expect(roles.get('researcher')!.mcpAllow).toHaveLength(2);
+    expect(BUILTIN_ROLES.every(role => role.mcpAllow === undefined)).toBe(true);
+  });
+
+  it('rejects anything that is not a foreign MCP tool name, and Helm\'s own tools (they are always allowed, not listed)', () => {
+    const roles = manager();
+    for (const bad of [['*'], ['write_file'], ['mcp__helm__plan_create'], ['mcp__x'], [''], 'mcp__a__b' as never, [3 as never]]) {
+      expect(() => roles.set({ id: 'bad', name: 'B', mcpAllow: bad as string[] }), JSON.stringify(bad)).toThrow(/mcpAllow/);
+    }
+  });
+
+  it('survives roles.yaml', () => {
+    const file = join(dir, 'roles.yaml');
+    saveRoles([{ id: 'r', name: 'R', skills: [], write: 'none', canSpawn: false, brief: '', mcpAllow: ['mcp__a__b'] }], file);
+    expect(loadRoles(file)[0].mcpAllow).toEqual(['mcp__a__b']);
+  });
+});

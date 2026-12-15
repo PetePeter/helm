@@ -51,7 +51,7 @@ export function decideFactoryRole(
       return effective.write === 'any' ? null : deny(`Helm could not tell which tool this call is, so a restricted role (${effective.id}) may not make it${missingNote}.`);
     }
     if (WRITE_TOOLS.has(tool)) return decideWrite(event, session, effective, tool, missingNote);
-    if (tool.startsWith('mcp__') && !isHelmTool(tool) && MCP_WRITE_WORD.test(tool)) return decideWrite(event, session, effective, tool, missingNote);
+    if (tool.startsWith('mcp__') && !isHelmTool(tool)) return decideForeignMcp(event, session, effective, tool);
     if (SHELL_TOOLS.has(tool)) return decideShell(event, session, effective.write === 'worktree' ? 'worktree' : 'none');
     return null;
   } catch (error) {
@@ -59,10 +59,74 @@ export function decideFactoryRole(
   }
 }
 
-/** Helm's own MCP tools (plan_create, factory_spawn, ...) are how a factory works; only other servers' write tools are file writes. */
+/** Helm's own MCP tools (plan_create, factory_spawn, ...) are how a factory works; they are gated by Helm's own MCP gates. */
 const isHelmTool = (tool: string): boolean => tool.startsWith('mcp__helm__');
-/** A tool of a foreign MCP server that looks like it changes files. Deliberately broad: a miss is a hole. */
-const MCP_WRITE_WORD = /(?:write|edit|create|delete|remove|move|rename|patch|save|append|mkdir|touch|copy|upload|truncate|replace)/;
+
+/**
+ * Another MCP server's tool is a program Helm cannot see into (a file writer, a shell, a browser): a
+ * restricted role gets none of them unless the role lists them in `mcpAllow` (exact names, or `prefix*`).
+ * Guessing from a tool's name which ones write files was a list of holes. A listed tool that carries a
+ * path is still held to the worktree for a worker.
+ */
+function decideForeignMcp(
+  event: HookEvent,
+  session: SessionInfo,
+  role: Pick<RoleDefinition, 'id' | 'write'> & { mcpAllow?: string[] },
+  tool: string,
+): HookPolicyDecision | null {
+  if (role.write === 'any') return null;
+  const allowed = (role.mcpAllow ?? []).some(entry => {
+    const pattern = entry.toLowerCase();
+    return pattern.endsWith('*') ? tool.startsWith(pattern.slice(0, -1)) : tool === pattern;
+  });
+  if (!allowed) {
+    return deny(
+      `The tool ${event.toolName} belongs to an MCP server other than Helm, and your role "${role.id}" has not been given it: Helm cannot see what it does. ` +
+      'Ask the user to list it in the role (role_set, mcpAllow), or use Helm\'s own tools.',
+    );
+  }
+  return role.write === 'worktree' && collectToolPaths(event.toolInput).length > 0 ? decideWrite(event, session, role, tool, '') : null;
+}
+
+/** AI coding CLIs: a nested one is a second agent that no hook, sandbox or role of Helm's applies to. */
+const AI_CLIS = new Set(['claude', 'codex', 'copilot', 'gemini', 'opencode', 'aider', 'cursor-agent', 'amp', 'goose', 'qwen', 'crush', 'cline', 'droid', 'kiro', 'kiro-cli', 'kimi', 'auggie', 'openhands', 'qodercli']);
+/** Words that run the next word as a program. */
+const LAUNCHERS = new Set(['env', 'sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'start', 'call', 'npx', 'pnpx', 'bunx', 'xargs', 'doas']);
+const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+const RUNNER_VERBS = new Set(['exec', 'dlx', 'x']);
+
+/** The program a word names, read as written (a Windows path keeps its backslashes) and as a shell would read it (`cl\\aude`). */
+function programNames(word: string): string[] {
+  return wordVariants(word).map(variant => variant.replace(/^.*[\\/]/, '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase());
+}
+const programName = (word: string): string => programNames(word)[0];
+const isAiCli = (word: string): string | undefined => programNames(word).find(name => AI_CLIS.has(name));
+
+/** The AI CLI a command line starts (`claude -p x`, `env X=1 codex`, `npx -y @google/gemini-cli`...), or null. Best effort: a script that launches one is out of reach. */
+function nestedAiCli(words: string[]): string | null {
+  let index = 0;
+  const next = () => { while (index < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]) || words[index].startsWith('-'))) index++; return words[index]; };
+  for (let hops = 0; hops < 6; hops++) {
+    const word = next();
+    if (word === undefined) return null;
+    const name = programName(word);
+    const ai = isAiCli(word);
+    if (ai) return ai;
+    if (name === 'gh' && words.slice(index + 1).some(arg => programNames(arg).includes('copilot'))) return 'gh copilot';
+    if (PACKAGE_RUNNERS.has(name)) {
+      index++;
+      const verb = next();
+      if (verb !== undefined && RUNNER_VERBS.has(verb.toLowerCase())) { index++; continue; }
+      return null;
+    }
+    if (LAUNCHERS.has(name)) { index++; continue; }
+    // @google/gemini-cli, @anthropic-ai/claude-code, @openai/codex: the package that npx runs.
+    const bare = name.replace(/^@[^/]+\//, '').replace(/-(?:cli|code)$/, '');
+    if (/^@/.test(word) && AI_CLIS.has(bare)) return bare;
+    return null;
+  }
+  return null;
+}
 
 function decideWrite(
   event: HookEvent,
@@ -86,6 +150,10 @@ function decideWrite(
   // EVERY path the call names must be inside (a second key can carry a second file), by real path
   // (a link inside the worktree must not lead out of it), and none may be git's own metadata.
   for (const target of targets) {
+    // Whether the CLI expands `~`, `$HOME` or `%USERPROFILE%` itself is not something this policy can know: a path that leans on it is refused.
+    if (/^~|\$|%[^%]+%|`/.test(target)) {
+      return deny(`"${target}" uses a shell shorthand (~, $VAR, %VAR%) that Helm cannot resolve the way your CLI would: write the full path inside your worktree (${base}).`);
+    }
     const absolute = path.resolve(resolveFrom, target);
     if (!isInsideReal(root, absolute)) {
       return deny(
@@ -130,6 +198,10 @@ function decideShell(event: HookEvent, session: SessionInfo, scope: 'none' | 'wo
   const base = session.workingDir;
   const inWorktree = scope !== 'worktree' || !base || !event.cwd || isInsideReal(path.resolve(base), path.resolve(event.cwd));
   for (const words of commands) {
+    const nested = nestedAiCli(words);
+    if (nested) {
+      return deny(`Starting another AI CLI (${nested}) from a shell is refused: it would run unconfined, outside your role's limits, hooks and sandbox. Ask your superior to spawn a session with factory_spawn instead.`);
+    }
     const verdict = gitEnvironmentVerdict(words) ?? gitVerdict(words, { scope, changesDirectory, inWorktree });
     if (verdict) return verdict;
   }
