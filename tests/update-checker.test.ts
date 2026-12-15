@@ -28,14 +28,7 @@ describe('compareVersions', () => {
     ['3.12', '3.11.9', 1, 'shorter version padded'],
     ['3.12', '3.12.0', 0, 'shorter version equal when padded'],
     ['3.11.1', '3.11.2', -1, 'negative when remote is older'],
-    ['4.15.0-beta.1', '4.15.0', -1, 'a prerelease sorts before its own release'],
-    ['4.15.0', '4.15.0-rc.3', 1, 'a release sorts after its own prereleases'],
-    ['4.15.0-beta.1', '4.14.9', 1, 'a prerelease of a higher core still beats the older release'],
-    ['4.15.0-beta.2', '4.15.0-beta.1', 1, 'prerelease numbers compare numerically'],
-    ['4.15.0-beta.10', '4.15.0-beta.2', 1, 'beta.10 is newer than beta.2, not lexically older'],
-    ['4.15.0-rc.1', '4.15.0-beta.9', 1, 'alphabetic identifiers compare lexically'],
-    ['4.15.0-beta', '4.15.0-beta.1', -1, 'a shorter prerelease is lower when otherwise equal'],
-    ['4.15.0-beta.1', '4.15.0-beta.1', 0, 'identical prereleases are equal'],
+    ['nightly', '3.11.1', -1, 'a non-numeric tag is never newer'],
   ];
 
   for (const [a, b, expected, label] of cases) {
@@ -152,16 +145,6 @@ describe('buildUpdateScript', () => {
 });
 
 
-describe('pickInstallerAsset — prerelease installers', () => {
-  it('matches a prerelease installer name but never its blockmap', () => {
-    const assets = [
-      { name: 'Helm-Setup-4.15.0-beta.1.exe.blockmap', browser_download_url: 'bm' },
-      { name: 'Helm-Setup-4.15.0-beta.1.exe', browser_download_url: 'exe' },
-    ];
-    expect(pickInstallerAsset(assets)?.browser_download_url).toBe('exe');
-  });
-});
-
 describe('parseReleaseList', () => {
   const dl = (tag: string, file: string) => `https://github.com/PetePeter/helm/releases/download/${tag}/${file}`;
   const installerFor = (v: string, size = 100) => ({
@@ -190,14 +173,19 @@ describe('parseReleaseList', () => {
     expect(list.map(r => r.version)).toEqual(['4.0.0']);
   });
 
-  it('keeps prereleases and marks them', () => {
-    const list = parseReleaseList([release('4.1.0-beta.1', { prerelease: true }), release('4.0.0')], '4.0.0');
-    expect(list.map(r => [r.version, r.prerelease])).toEqual([['4.1.0-beta.1', true], ['4.0.0', false]]);
+  it('excludes prereleases, and tags that are not plain X.Y.Z', () => {
+    const list = parseReleaseList([
+      release('4.1.0-beta.1', { prerelease: true }),
+      release('4.0.5', { prerelease: true }),
+      release('4.0.1-rc1'),
+      release('4.0.0'),
+    ], '4.0.0');
+    expect(list.map(r => r.version)).toEqual(['4.0.0']);
   });
 
   it('sorts newest first whatever order GitHub returned', () => {
-    const list = parseReleaseList([release('4.0.0'), release('4.2.0'), release('4.10.0'), release('4.1.0-beta.1', { prerelease: true })], '4.0.0');
-    expect(list.map(r => r.version)).toEqual(['4.10.0', '4.2.0', '4.1.0-beta.1', '4.0.0']);
+    const list = parseReleaseList([release('4.0.0'), release('4.2.0'), release('4.10.0'), release('4.1.0')], '4.0.0');
+    expect(list.map(r => r.version)).toEqual(['4.10.0', '4.2.0', '4.1.0', '4.0.0']);
   });
 
   it('selects the Windows installer and ignores the APK', () => {
@@ -243,7 +231,7 @@ describe('parseReleaseList', () => {
 
   it('survives missing optional fields', () => {
     const [item] = parseReleaseList([{ tag_name: 'v4.0.0', assets: [] }], '3.0.0');
-    expect(item).toMatchObject({ publishedAt: '', notes: '', releaseUrl: '', prerelease: false, hasInstaller: false });
+    expect(item).toMatchObject({ publishedAt: '', notes: '', releaseUrl: '', hasInstaller: false });
   });
 
   it('bounds release notes so 100 releases cannot bloat the IPC payload', () => {
@@ -255,13 +243,12 @@ describe('parseReleaseList', () => {
 
 describe('defaultReleaseVersion', () => {
   const item = (version: string, over: Record<string, unknown> = {}) => ({
-    version, tag: `v${version}`, publishedAt: '', prerelease: false, releaseUrl: '', notes: '',
+    version, tag: `v${version}`, publishedAt: '', releaseUrl: '', notes: '',
     installerUrl: 'u', hasInstaller: true, isCurrent: false, relation: 'older' as const, ...over,
   });
 
-  it('is the newest stable release with an installer', () => {
+  it('is the newest release that has an installer', () => {
     const list = [
-      item('4.3.0-beta.1', { prerelease: true }),
       item('4.2.0', { hasInstaller: false, installerUrl: null }),
       item('4.1.0'),
       item('4.0.0'),

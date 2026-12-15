@@ -270,17 +270,16 @@ describe('update:listReleases + installing a chosen version', () => {
   }
   const listOk = () => new Response(JSON.stringify(RELEASES), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
-  it('lists releases newest first with drafts dropped and the running version marked', async () => {
+  it('lists releases newest first with drafts and prereleases dropped and the running version marked', async () => {
     boot(listOk);
     const result = await handlers.get('update:listReleases')!({}, undefined);
     expect(result).toMatchObject({ packaged: true, current: '3.11.1', stale: false });
     expect(result.error).toBeUndefined();
-    expect(result.releases.map((r: any) => [r.version, r.prerelease, r.relation, r.hasInstaller])).toEqual([
-      ['3.13.0-beta.1', true, 'newer', true],
-      ['3.12.0', false, 'newer', true],
-      ['3.11.1', false, 'current', true],
-      ['3.10.0', false, 'older', true],
-      ['3.9.0', false, 'older', false],
+    expect(result.releases.map((r: any) => [r.version, r.relation, r.hasInstaller])).toEqual([
+      ['3.12.0', 'newer', true],
+      ['3.11.1', 'current', true],
+      ['3.10.0', 'older', true],
+      ['3.9.0', 'older', false],
     ]);
     expect(result.defaultVersion).toBe('3.12.0');
     expect(fetched).toEqual([RELEASES_LIST_API_URL]);
@@ -327,6 +326,25 @@ describe('update:listReleases + installing a chosen version', () => {
     const scriptPath = join(testDir, 'helm-update-run.cmd');
     expect(readFileSync(scriptPath, 'utf-8')).toBe(buildUpdateScript(installerPath, 'C:\\Program Files\\Helm\\Helm.exe'));
     expect(spawnCalls).toEqual([{ command: 'cmd.exe', args: ['/c', scriptPath] }]);
+  });
+
+  it('lets any profile list versions but only an admin install one', async () => {
+    boot(listOk);
+    handlers.clear();
+    const nonAdmin = { isAdmin: () => false, requireAdmin() { throw new Error('Admin profile required'); } };
+    setupUpdateHandlers({
+      adminGuard: nonAdmin, tempDir: testDir, modeStore, execPath: 'x',
+      fetchFn: (async (url: string) => { fetched.push(url); return url === RELEASES_LIST_API_URL ? listOk() : new Response('x'); }) as unknown as typeof fetch,
+      spawnFn: ((command: string, args: string[]) => { spawnCalls.push({ command, args }); return { unref: vi.fn() }; }) as never,
+      sendProgress: () => {}, quit,
+    });
+    const { releases } = await handlers.get('update:listReleases')!({}, undefined);
+    expect(releases.length).toBeGreaterThan(0);
+
+    const result = await handlers.get('update:install')!({}, releases.find((r: any) => r.version === '3.10.0').installerUrl);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('Admin') });
+    expect(fetched).toEqual([RELEASES_LIST_API_URL]);
+    expect(spawnCalls).toEqual([]);
   });
 
   it('has nothing to install for a release without a Windows installer', async () => {

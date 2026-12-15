@@ -26,10 +26,10 @@ export function isRepoDownloadUrl(url: string): boolean {
 }
 
 /** The NSIS installer name (package.json nsis.artifactName). No spaces: GitHub rewrites them to dots on upload. */
-const INSTALLER_ASSET_RE = /^Helm-Setup-[\d.]+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?\.exe$/i;
+const INSTALLER_ASSET_RE = /^Helm-Setup-[\d.]+\.exe$/i;
 
-/** A tag Helm can compare and install: X.Y.Z with an optional prerelease suffix. */
-const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/;
+/** A tag Helm can compare and install: plain X.Y.Z, which is all prepareDeploy.py writes. */
+const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 /** Release notes are shown in a collapsible; cap them so 100 releases stay a small IPC payload. */
 const MAX_NOTES_CHARS = 4000;
@@ -49,48 +49,22 @@ export interface UpdateInfo {
 }
 
 /**
- * Semver-style comparison of Helm versions (`v` prefix and `+build` tolerated).
- * The numeric core decides first; on a tie a prerelease sorts BEFORE its own
- * release (`4.15.0-beta.1 < 4.15.0`) and prerelease identifiers compare per
- * semver (numeric < alphabetic, numbers numerically). Unparseable parts count
- * as 0 so a junk tag can never compare as "newer".
+ * Numeric comparison of dotted versions (`v` prefix tolerated, prerelease
+ * suffixes ignored — prepareDeploy.py only ever writes plain `X.Y.Z` tags).
+ * A non-numeric part counts as 0, so a junk tag can never compare as newer
+ * (it used to yield NaN, and `NaN <= 0` is false).
  * Returns >0 when `a` is newer, 0 when equal, <0 when `b` is newer.
  */
 export function compareVersions(a: string, b: string): number {
-  const pa = parseVersion(a);
-  const pb = parseVersion(b);
-  const len = Math.max(pa.core.length, pb.core.length);
+  const parse = (v: string) => v.trim().replace(/^v/i, '').split('-')[0].split('.').map(part => Number(part) || 0);
+  const [pa, pb] = [parse(a), parse(b)];
+  const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i++) {
-    const da = pa.core[i] ?? 0;
-    const db = pb.core[i] ?? 0;
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
     if (da !== db) return da - db;
   }
-  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
-  if (pa.pre.length === 0) return 1;
-  if (pb.pre.length === 0) return -1;
-  const preLen = Math.max(pa.pre.length, pb.pre.length);
-  for (let i = 0; i < preLen; i++) {
-    const ia = pa.pre[i];
-    const ib = pb.pre[i];
-    if (ia === undefined) return -1; // fewer identifiers = lower precedence
-    if (ib === undefined) return 1;
-    if (ia === ib) continue;
-    const na = /^\d+$/.test(ia);
-    const nb = /^\d+$/.test(ib);
-    if (na && nb) return Number(ia) - Number(ib);
-    if (na) return -1;
-    if (nb) return 1;
-    return ia < ib ? -1 : 1;
-  }
   return 0;
-}
-
-function parseVersion(version: string): { core: number[]; pre: string[] } {
-  const bare = version.trim().replace(/^v/i, '').split('+')[0];
-  const dash = bare.indexOf('-');
-  const core = (dash === -1 ? bare : bare.slice(0, dash)).split('.').map(part => Number(part) || 0);
-  const pre = dash === -1 ? [] : bare.slice(dash + 1).split('.');
-  return { core, pre };
 }
 
 /**
@@ -144,7 +118,6 @@ export interface ReleaseListItem {
   tag: string;
   /** ISO timestamp, '' when GitHub did not say. */
   publishedAt: string;
-  prerelease: boolean;
   releaseUrl: string;
   /** Markdown source, length-capped. Rendered as plain text — it is untrusted. */
   notes: string;
@@ -165,11 +138,11 @@ interface GithubListedRelease extends GithubReleasePayload {
 }
 
 /**
- * Turn the raw `/releases` array into picker rows, newest first. Drafts are
- * dropped (GitHub only shows them to push-access tokens, and they have no
- * public assets); prereleases stay, marked. Entries that are not objects or
- * whose tag is not a comparable version are skipped, and a non-array payload
- * (rate-limit error body, HTML from a captive portal) yields an empty list.
+ * Turn the raw `/releases` array into picker rows, newest first. Drafts and
+ * prereleases are excluded — the picker offers stable releases only. Entries
+ * that are not objects or whose tag is not a plain X.Y.Z version are skipped,
+ * and a non-array payload (rate-limit error body, HTML from a captive portal)
+ * yields an empty list.
  */
 export function parseReleaseList(payload: unknown, currentVersion: string): ReleaseListItem[] {
   if (!Array.isArray(payload)) return [];
@@ -179,7 +152,7 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
   for (const entry of payload) {
     if (typeof entry !== 'object' || entry === null) continue;
     const release = entry as GithubListedRelease;
-    if (release.draft === true) continue;
+    if (release.draft === true || release.prerelease === true) continue;
     if (typeof release.tag_name !== 'string') continue;
     const version = release.tag_name.replace(/^v/i, '');
     if (!RELEASE_VERSION_RE.test(version) || seen.has(version)) continue;
@@ -199,7 +172,6 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
       version,
       tag: release.tag_name,
       publishedAt,
-      prerelease: release.prerelease === true,
       releaseUrl: typeof release.html_url === 'string' ? release.html_url : '',
       notes: body.length > MAX_NOTES_CHARS ? `${body.slice(0, MAX_NOTES_CHARS).trimEnd()}…` : body,
       installerUrl: installer ? installer.browser_download_url : null,
@@ -213,9 +185,9 @@ export function parseReleaseList(payload: unknown, currentVersion: string): Rele
   return items.sort((a, b) => compareVersions(b.version, a.version));
 }
 
-/** What the picker preselects: the newest stable release that can actually be installed. */
+/** What the picker preselects: the newest release that can actually be installed. */
 export function defaultReleaseVersion(items: ReleaseListItem[]): string | null {
-  return items.find(item => !item.prerelease && item.hasInstaller)?.version ?? null;
+  return items.find(item => item.hasInstaller)?.version ?? null;
 }
 
 /** The confirm shown before installing a version older than the running one. */
