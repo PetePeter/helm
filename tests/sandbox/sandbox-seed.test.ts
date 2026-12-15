@@ -8,7 +8,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import * as YAML from 'yaml';
-import { SANDBOX_SEED_MARKER, SEED_DROPPED_SETTINGS_KEYS, seedSandboxSettings } from '../../src/utils/sandbox.js';
+import {
+  SANDBOX_SEED_MARKER,
+  SEED_ALLOWED_SETTINGS_KEYS,
+  redactSeededSecrets,
+  seedSandboxSettings,
+} from '../../src/utils/sandbox.js';
 
 let root: string;
 let realBase: string;
@@ -124,7 +129,10 @@ describe('sandbox seed', () => {
     seed();
     const text = readFileSync(join(sandboxBase, 'Helm', 'config', 'settings.yaml'), 'utf8');
     const copied = YAML.parse(text) as Record<string, unknown>;
-    for (const key of SEED_DROPPED_SETTINGS_KEYS) expect(copied, key).not.toHaveProperty(key);
+    for (const key of ['mcp', 'mobileLan', 'fleet', 'operator', 'sessionGroups', 'workspaceLayout', 'sidebar', 'filterPreferences']) {
+      expect(copied, key).not.toHaveProperty(key);
+    }
+    expect(Object.keys(copied).every(key => (SEED_ALLOWED_SETTINGS_KEYS as readonly string[]).includes(key))).toBe(true);
     expect(text).not.toContain('REAL-SHARED-BEARER-TOKEN');
     // ...but keeps the settings the user asked for (themes, tool/injection settings).
     expect(copied).toMatchObject({
@@ -182,5 +190,65 @@ describe('sandbox seed', () => {
   it('a missing real install seeds nothing and does not throw', () => {
     rmSync(realBase, { recursive: true, force: true });
     expect(seed()).toMatchObject({ seeded: true, copied: [] });
+  });
+
+  it('copies settings by ALLOW-LIST: a key nobody has reviewed (or added next release) is not carried over', () => {
+    write(join(realBase, 'Helm', 'config', 'settings.yaml'), YAML.stringify({
+      ...REAL_SETTINGS,
+      brandNewIntegration: { endpoint: 'https://example.invalid', apiKey: 'sk-live-should-never-travel-0123456789' },
+      telegramBotToken: '123456:ABC-should-never-travel',
+    }));
+    seed();
+    const text = readFileSync(join(sandboxBase, 'Helm', 'config', 'settings.yaml'), 'utf8');
+    expect(text).not.toContain('brandNewIntegration');
+    expect(text).not.toContain('should-never-travel');
+    expect(YAML.parse(text)).toMatchObject({ notifications: true, editorPrefs: { theme: 'solarized' } });
+  });
+
+  it('redacts secrets in the copied tool settings, keeps the non-secret ones, and the secret appears in NO sandbox file', () => {
+    write(join(realBase, 'Helm', 'profiles', '1', 'config', 'cli-types.yaml'), YAML.stringify({
+      cliTypes: {
+        a: {
+          name: 'cloud', spawnCommand: 'cloudcli --api-key sk-live-abcdefghijklmnop1234 --model x',
+          env: [
+            { name: 'ANTHROPIC_API_KEY', value: 'sk-ant-api03-REALSECRETVALUE0123456789' },
+            { name: 'MY_SERVICE_TOKEN', value: 'plain-but-secret' },
+            { name: 'INNOCUOUS_NAME', value: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' },
+            { name: 'CLAUDE_CONFIG_DIR', value: '${HOME}\\.claude-second' },
+            { name: 'CLAUDE_CODE_ATTRIBUTION_HEADER', value: '0' },
+          ],
+          api: { baseUrl: 'http://127.0.0.1:8080', apiKey: 'local-key-value', model: 'm' },
+        },
+      },
+    }));
+    seed();
+    const copiedText = readFileSync(join(sandboxBase, 'Helm', 'profiles', '1', 'config', 'cli-types.yaml'), 'utf8');
+    const tool = (YAML.parse(copiedText) as { cliTypes: { a: any } }).cliTypes.a;
+
+    const env = Object.fromEntries(tool.env.map((e: { name: string; value: string }) => [e.name, e.value]));
+    expect(env.ANTHROPIC_API_KEY).toBe('');
+    expect(env.MY_SERVICE_TOKEN).toBe('');
+    expect(env.INNOCUOUS_NAME).toBe('');                  // a secret-looking VALUE is caught whatever the name
+    expect(env.CLAUDE_CONFIG_DIR).toBe('${HOME}\\.claude-second'); // references and benign values are kept
+    expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe('0');
+    expect(tool.api).toMatchObject({ baseUrl: 'http://127.0.0.1:8080', apiKey: '', model: 'm' });
+    expect(tool.spawnCommand).toBe('cloudcli --api-key <redacted> --model x');
+
+    // Not only the file we parsed: nothing anywhere under the sandbox may hold any of the secrets.
+    const walkText = (dir: string): string => readdirSync(dir, { withFileTypes: true })
+      .map(entry => (entry.isDirectory() ? walkText(join(dir, entry.name)) : readFileSync(join(dir, entry.name), 'utf8'))).join('\n');
+    const everything = walkText(sandboxDir);
+    for (const secret of ['sk-ant-api03-REALSECRETVALUE', 'plain-but-secret', 'ghp_abcdefghijkl', 'sk-live-abcdefghijklmnop', 'local-key-value']) {
+      expect(everything).not.toContain(secret);
+    }
+  });
+});
+
+describe('redactSeededSecrets', () => {
+  it('counts what it removed and leaves a clean document identical', () => {
+    const clean = { a: 1, env: [{ name: 'PATH_HINT', value: 'C:\\tools' }], note: 'nothing secret here' };
+    expect(redactSeededSecrets(clean)).toEqual({ value: clean, redacted: 0 });
+    expect(redactSeededSecrets({ password: 'hunter2', nested: { Authorization: 'Bearer abcdefghijklmnopqrstuvwxyz' } }))
+      .toEqual({ value: { password: '', nested: { Authorization: '' } }, redacted: 2 });
   });
 });

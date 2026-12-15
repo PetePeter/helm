@@ -63,11 +63,19 @@ Everything that could collide with the real instance, and how each is handled:
 
 `--sandbox-seed` copies, read-only, from the real install:
 
-- `settings.yaml` (themes, injections, tool/voice paths, …) with these keys **removed**: `mcp`, `mobileLan`,
-  `fleet`, `operator`, `sessionGroups`, `workspaceLayout`, `popoutWorkspaceLayout`, `snapOutWindows`, `sidebar`,
-  `filterPreferences`
+- `settings.yaml`, reduced to an **allow-list** of keys — `activeProfile`, `hapticFeedback`, `notifications`,
+  `onboardingCompleted`, `escProtectionEnabled`, `sorting`, `editorPrefs`, `voice` (tool paths), `suggestionScoring`,
+  `reminderDelivery`, `hookInjections`, `autoMemory`, `dreaming`, `hooks`. Everything else — `mcp`, `mobileLan`,
+  `fleet`, `operator`, `sessionGroups`, layouts, `sidebar`, `filterPreferences`, and any key added in a later
+  release — stays behind until someone reviews it
 - `input-config.yaml`, `bindings.yaml`
 - profile 1's `cli-types.yaml` (tool settings) and its binding `profiles/*.yaml`
+
+Every copied file is parsed and **scrubbed of secrets**: an `env` entry or object key whose name says
+key/token/secret/password/credential/authorization is blanked, a value shaped like a secret (`sk-…`, `ghp_…`, JWT,
+`Bearer …`) is blanked whatever its name, and one embedded in a command line is replaced in place. `${VAR}`
+references and ordinary values (`CLAUDE_CONFIG_DIR`, base URLs) are kept so tools still resolve. A file that does
+not parse is not copied. The marker records how many values were blanked, never the values.
 
 It never copies projects, project dirs, plans, sequences, contexts, memories, sessions, scheduled tasks, MQTT
 rules, artifacts, attachments, logs, user-profile registry, hooks, **or any secret/pairing store**. They are

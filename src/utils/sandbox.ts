@@ -209,20 +209,27 @@ export function assertDirAllowedInSandbox(dirPath: string): void {
 // Seeding — copy SETTINGS only, never data
 // ---------------------------------------------------------------------------
 
-/** Settings keys that are machine state, identity or secrets — never carried into a sandbox. */
-export const SEED_DROPPED_SETTINGS_KEYS = [
-  'mcp', // port + shared bearer token: the sandbox mints its own
-  'mobileLan',
-  'fleet',
-  'federation',
-  'operator',
-  'telegram',
-  'sessionGroups', // reference the real instance's session ids
-  'workspaceLayout',
-  'popoutWorkspaceLayout',
-  'snapOutWindows',
-  'sidebar', // window bounds: a copy would sit exactly on top of the real window
-  'filterPreferences', // reference real project ids
+/**
+ * Settings keys a seed may carry: appearance and behaviour preferences, tool paths and the editable text
+ * injections. An ALLOW-list on purpose — a deny-list ships whatever key is added next release, including
+ * the next integration's token. Everything else (mcp, mobileLan, fleet, operator, sessionGroups, layouts,
+ * sidebar bounds, filterPreferences, planFilters, any unknown key) stays behind.
+ */
+export const SEED_ALLOWED_SETTINGS_KEYS = [
+  'activeProfile', // the binding profile name
+  'hapticFeedback',
+  'notifications',
+  'onboardingCompleted',
+  'escProtectionEnabled',
+  'sorting',
+  'editorPrefs',
+  'voice', // tool PATHS only (OpenWhispr, Piper, ffmpeg)
+  'suggestionScoring',
+  'reminderDelivery',
+  'hookInjections',
+  'autoMemory',
+  'dreaming',
+  'hooks', // loop-driving switches
 ] as const;
 
 /**
@@ -235,14 +242,75 @@ const SEED_PROFILE_FILES = ['cli-types.yaml'] as const;
 const SEED_PROFILE_YAML_DIRS = ['profiles'] as const; // binding profiles
 
 export function sanitizeSeededSettings(raw: Record<string, unknown>): Record<string, unknown> {
-  const copy: Record<string, unknown> = { ...raw };
-  for (const key of SEED_DROPPED_SETTINGS_KEYS) delete copy[key];
-  return copy;
+  const kept: Record<string, unknown> = {};
+  for (const key of SEED_ALLOWED_SETTINGS_KEYS) if (key in raw) kept[key] = raw[key];
+  return kept;
+}
+
+const SECRET_NAME = /(api[_-]?key|apikey|token|secret|passw(?:or)?d|credential|authorization|bearer|private[_-]?key|cookie)/i;
+const SECRET_VALUES: RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{16,}/g, // OpenAI / Anthropic style keys
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}/g, // Slack
+  /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g, // JWT
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
+];
+
+function scrubString(value: string): { text: string; hits: number } {
+  let hits = 0;
+  let text = value;
+  for (const pattern of SECRET_VALUES) {
+    text = text.replace(pattern, () => { hits += 1; return '<redacted>'; });
+  }
+  return { text, hits };
+}
+
+/**
+ * Blank secrets in a parsed config before it is copied into a sandbox. CLI-type `env` entries and API blocks can
+ * hold live keys. A value is blanked when its NAME says secret (env `name`, or the object key) or when the VALUE
+ * is shaped like one (sk-…, ghp_…, JWT, Bearer …); a secret embedded in a longer string (a command line) is
+ * replaced in place. `${VAR}` references and ordinary values are kept, so tools still resolve.
+ */
+export function redactSeededSecrets(input: unknown): { value: unknown; redacted: number } {
+  let redacted = 0;
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      const { text, hits } = scrubString(node);
+      redacted += hits;
+      return text;
+    }
+    if (Array.isArray(node)) return node.map(walk);
+    if (!node || typeof node !== 'object') return node;
+    const record = node as Record<string, unknown>;
+    // An env entry: { name, value } — the NAME decides, the value shape backs it up.
+    if (typeof record.name === 'string' && typeof record.value === 'string') {
+      const looksSecret = scrubString(record.value).hits > 0;
+      if (record.value !== '' && (SECRET_NAME.test(record.name) || looksSecret)) {
+        redacted += 1;
+        return { ...walkObject(record, 'value'), value: '' };
+      }
+    }
+    return walkObject(record);
+  };
+  const walkObject = (record: Record<string, unknown>, skip?: string): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(record)) {
+      if (key === skip) continue;
+      if (typeof child === 'string' && child !== '' && SECRET_NAME.test(key)) { redacted += 1; out[key] = ''; continue; }
+      out[key] = walk(child);
+    }
+    return out;
+  };
+  return { value: walk(input), redacted };
 }
 
 export interface SeedResult {
   seeded: boolean;
   copied: string[];
+  /** How many secret values were blanked while copying (never the values themselves). */
+  redacted: number;
   reason?: string;
 }
 
@@ -267,7 +335,7 @@ export function seedSandboxSettings(
   options: { force?: boolean } = {},
 ): SeedResult {
   const marker = path.join(context.dir, SANDBOX_SEED_MARKER);
-  if (fs.existsSync(marker) && !options.force) return { seeded: false, copied: [], reason: 'already seeded' };
+  if (fs.existsSync(marker) && !options.force) return { seeded: false, copied: [], redacted: 0, reason: 'already seeded' };
 
   const source = sandboxConfigRoots(context.realAppDataBase);
   const target = sandboxConfigRoots(context.appDataBase);
@@ -276,18 +344,23 @@ export function seedSandboxSettings(
   }
 
   const copied: string[] = [];
-  const copyFile = (from: string, to: string, label: string, transform?: (text: string) => string | null) => {
+  let redacted = 0;
+  /** Every file is parsed, optionally reduced, and scrubbed of secrets; one that does not parse is not copied. */
+  const copyFile = (from: string, to: string, label: string, reduce: (raw: Record<string, unknown>) => Record<string, unknown> = raw => raw) => {
     if (!fs.existsSync(from) || !fs.statSync(from).isFile()) return;
     if (fs.existsSync(to) && !options.force) return;
-    const content = transform ? transform(fs.readFileSync(from, 'utf8')) : fs.readFileSync(from);
-    if (content === null) return;
-    writeSeedFile(to, content);
+    let parsed: unknown;
+    try { parsed = YAML.parse(fs.readFileSync(from, 'utf8')); } catch { return; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    const scrubbed = redactSeededSecrets(reduce(parsed as Record<string, unknown>));
+    redacted += scrubbed.redacted;
+    writeSeedFile(to, YAML.stringify(scrubbed.value));
     copied.push(label);
   };
 
   for (const file of SEED_GLOBAL_FILES) {
-    const transform = file === 'settings.yaml' ? seedSettingsTransform : undefined;
-    copyFile(path.join(source.global, file), path.join(target.global, file), `config/${file}`, transform);
+    copyFile(path.join(source.global, file), path.join(target.global, file), `config/${file}`,
+      file === 'settings.yaml' ? sanitizeSeededSettings : undefined);
   }
   for (const file of SEED_PROFILE_FILES) {
     copyFile(path.join(source.profile, file), path.join(target.profile, file), `profiles/1/config/${file}`);
@@ -302,19 +375,8 @@ export function seedSandboxSettings(
   }
 
   fs.mkdirSync(context.dir, { recursive: true });
-  fs.writeFileSync(marker, JSON.stringify({ seededAt: new Date().toISOString(), copied }, null, 2));
-  return { seeded: true, copied };
-}
-
-/** A settings file that does not parse is skipped whole — copying raw text could carry secrets past the key filter. */
-function seedSettingsTransform(text: string): string | null {
-  try {
-    const parsed: unknown = YAML.parse(text);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return YAML.stringify(sanitizeSeededSettings(parsed as Record<string, unknown>));
-  } catch {
-    return null;
-  }
+  fs.writeFileSync(marker, JSON.stringify({ seededAt: new Date().toISOString(), copied, redacted }, null, 2));
+  return { seeded: true, copied, redacted };
 }
 
 // ---------------------------------------------------------------------------
