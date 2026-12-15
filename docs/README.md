@@ -11,7 +11,7 @@
 | [user-profiles.md](user-profiles.md) | User profiles — per-profile config dirs + runtimes, MCP/phone routing, admin role, PIN, spawn-cwd confinement, active-profile event gating; not an OS sandbox |
 | [css-architecture.md](css-architecture.md) | CSS ownership, global exceptions, tokens, primitives, and selection states |
 | [config-boundary.md](config-boundary.md) | Where writable config/logs/temp live, seeding, legacy migration |
-| [self-update.md](self-update.md) | Launch-time GitHub release check, silent NSIS self-update + relaunch |
+| [self-update.md](self-update.md) | Launch-time GitHub release check, silent NSIS self-update + relaunch, version picker (incl. downgrade) |
 | [preload-api-boundary.md](preload-api-boundary.md) | IPC/contextBridge boundary rules |
 | [settings.md](settings.md) | Full-screen settings — page registry, grouped nav, gamepad pane model, autosave, tinted-fill selection |
 | [onboarding.md](onboarding.md) | First-run flow, Configure hub, completion persistence, and extension points |

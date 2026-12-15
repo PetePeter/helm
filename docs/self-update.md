@@ -56,7 +56,7 @@ release so the user can move to (or back to) any of them, not just the latest.
   `parseReleaseList`. Drafts and prereleases are excluded (the repo ships
   stable `X.Y.Z` tags only); newest first. Each row carries tag, date,
   release notes (capped at 4000 chars, shown as plain text in a collapsible —
-  never rendered as markup), whether the current version it is, and whether
+  never rendered as markup), whether it is the running version, and whether
   it has a Windows installer. A release with no `Helm-Setup-X.Y.Z.exe` asset
   is listed but disabled.
 - **Manners with GitHub** — the list is reused for 5 min; after that it
