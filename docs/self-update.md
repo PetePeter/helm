@@ -46,6 +46,40 @@ sequenceDiagram
   `{ update: null }` — a failed check must never look like an update, or a
   phantom one.
 
+## Version picker
+
+**Settings → ⬆ Updates → Install a specific version** lists every published
+release so the user can move to (or back to) any of them, not just the latest.
+
+- **List** — `update:listReleases` reads `releases?per_page=100` through
+  `ReleaseListCache` (`src/session/release-list.ts`) and parses it with
+  `parseReleaseList`. Drafts and prereleases are excluded (the repo ships
+  stable `X.Y.Z` tags only); newest first. Each row carries tag, date,
+  release notes (capped at 4000 chars, shown as plain text in a collapsible —
+  never rendered as markup), whether the current version it is, and whether
+  it has a Windows installer. A release with no `Helm-Setup-X.Y.Z.exe` asset
+  is listed but disabled.
+- **Manners with GitHub** — the list is reused for 5 min; after that it
+  revalidates with the ETag (a 304 does not cost quota). A 403 with no quota
+  left, or a 429, stops all requests until the reset time. Offline, rate
+  limits, 5xx and junk bodies never throw: the last good list is still served,
+  flagged `stale`, with an `error` the tab turns into a one-line notice.
+  Refresh forces revalidation but not past a rate-limit block.
+- **Manual mode** — opening the tab makes no GitHub request when
+  `updateCheck: manual`; the button reads **Load versions** until pressed.
+- **Selection** — defaults to the newest release with an installer; the
+  running version is labelled `(current)` and is not installable.
+- **Install** — the same `update:install` as the update offer, handed that
+  release's own asset URL (so the same URL check, streamed download, detached
+  script and restart apply). It already requires an admin profile, so a chosen
+  version does too; listing is open to every profile.
+- **Downgrade** — picking a version older than the running one asks first:
+  *"Downgrade to vX? Settings written by newer versions may not be read."*
+  Nothing is downloaded until the user confirms.
+- **Phone** — unaffected. The APK flow (`mobile:apkRelease`) shares only the
+  repo constant and always addresses the running version's tag, never a
+  picked one.
+
 ## The install
 
 1. **Validate** — the URL handed back by the renderer must be a
@@ -81,6 +115,7 @@ Backstops:
 | Method | Channel | Effect |
 |--------|---------|--------|
 | `updateCheck` | `update:check` | Release check result (never rejects) |
+| `updateListReleases` | `update:listReleases` | Release list for the version picker (never rejects; `{ force }` skips the cache) |
 | `updateInstall` | `update:install` | Download + silent install + restart |
 | `updateGetMode` / `updateSetMode` | `update:getMode` / `update:setMode` | Read / persist the auto/manual launch-check setting |
 | `onUpdateProgress` | `update:progress` | `{ stage, percent, … }` push |
@@ -92,7 +127,9 @@ Domain `update` in the preload contract; renderer client
 
 | Module | Role |
 |--------|------|
-| `src/session/update-checker.ts` | Pure decisions: version compare, asset pick, release parse, update script text |
+| `src/session/update-checker.ts` | Pure decisions: version compare, asset pick, release parse (latest + list), downgrade message, update script text |
+| `src/session/release-list.ts` | `ReleaseListCache`: TTL, ETag revalidation, rate-limit backoff, stale fallback for the release list |
 | `src/electron/ipc/update-handlers.ts` | `update:check` / `update:install` handlers, streamed download, detached spawn |
 | `renderer/composables/useUpdateCheck.ts` | Mode-gated launch check (toast offer), Check now (in-place `updateOffer`), install with progress |
-| `renderer/components/settings/pages/UpdatesTab.vue` | Settings tab: mode select + Check now + Update button + running version |
+| `renderer/composables/useReleasePicker.ts` | Version picker state: default selection, installable rule, downgrade confirm, option labels |
+| `renderer/components/settings/pages/UpdatesTab.vue` | Settings tab: mode select + Check now + Update button + version picker + running version |
