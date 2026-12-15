@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
-import { resolveEnvWithMode, type ConfigLoader, type ResolvedCliType } from '../config/loader.js';
+import type { ConfigLoader, ResolvedCliType } from '../config/loader.js';
+import { resolveCliTypeEnv } from '../config/loader-helpers.js';
 import { mintSessionAuthToken } from '../mcp/session-auth.js';
 import type { SessionManager } from './manager.js';
 import { BUILTIN_SHELL_CLI_TYPE, type SessionInfo } from '../types/session.js';
@@ -308,7 +309,7 @@ export function resolveConfiguredSpawnEnv(
   helmSession?: { sessionId: string; sessionName: string },
 ): Record<string, string> | undefined {
   const envEntries = resolveCliType(configLoader, cliType)?.config.env;
-  const env = resolveEnvWithMode(envEntries ?? [], process.env as Record<string, string | undefined>, resolveEnvValue);
+  const env = resolveCliTypeEnv(envEntries);
   if (helmSession) {
     const mcpConfig = configLoader?.getMcpConfig?.();
     const mcpPort = mcpConfig?.port ?? 47373;
@@ -340,10 +341,4 @@ export function resolveConfiguredSpawnEnv(
 function resolveCliType(configLoader: ConfigLoader | undefined, cliType: string | undefined): ResolvedCliType | undefined {
   if (!configLoader || !cliType) return undefined;
   return configLoader.resolveCliType?.(cliType) ?? undefined;
-}
-
-function resolveEnvValue(value: string): string {
-  return value
-    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => process.env[name] ?? '')
-    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (_match, name: string) => process.env[name] ?? '');
 }

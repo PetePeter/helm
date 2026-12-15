@@ -17,7 +17,7 @@ message into a live PTY.
 when a live session must act now, but it is the wrong shape for routine
 coordination: the recipient may be offline, busy, or not yet created. Mess stores
 bounded messages first, makes them available to future members, and optionally
-issues one small best-effort reminder when a session appears idle.
+issues one small best-effort reminder when a session has stopped with mail unread.
 
 Mess adds durable project history, offline queueing, batching of reminders, and a
 human-readable observer pane. It does not replace plans, memories, drafts,
@@ -186,34 +186,68 @@ one line only:
 [HELM_MESS] 3 new — call mess_check
 ```
 
-The notifier checks unread visibility, receptiveness, and whether the PTY is
-running. It listens for both activity transitions and new appends, because a
-post made while a session is already quiet produces no new transition.
+A session is reminded in exactly two situations, and each reminds **at most
+once**:
+
+1. **It stopped.** It went from working (`active`) to not working and stayed
+   that way for **1 minute**, and it has unread Mess **that no poke has
+   announced yet**. The minute is a timer started by the stop; if the session
+   starts working again before it ends the timer is void, and the next stop
+   starts a fresh minute.
+2. **A new entry affects it while it is not working.** The entry is poked at
+   once, one poke per entry (a targeted entry affects only its target; a
+   session never hears about its own entries). An entry that arrives while the
+   session is working waits for that session's stop.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Working
+    Working --> Stopped: active to inactive/idle
+    Stopped --> Working: starts work (timer void)
+    Stopped --> Poked: 1 min elapsed AND an unannounced entry AND unread
+    Stopped --> Poked: new entry affects it
+    Poked --> Working: the poke is a prompt
+    Stopped --> Frozen: frozen before the minute is up
+    Frozen --> Poked: thawed, reminder was due (once)
+```
+
+"Unannounced" is the guard against a loop. A poke is itself a prompt: the
+session works on it and stops again, possibly with quiet blips mid-turn. If a
+stop alone were enough, a session that ignores its mail would be re-poked after
+every turn. So a stop reminder needs an entry that arrived **since the last
+poke**; a poke clears that, a new entry sets it, and a session that has been
+told and chooses not to read is left alone until something new lands. A write
+that fails announces nothing, so the mail stays owed.
+
+Nothing else pokes. There is **no cooldown and no retry timer**: a failed or
+unconfirmed write is dropped, and the next stop or new entry is the next
+chance. A poke that has just told the session about everything unread also
+cancels the stop reminder still waiting for its minute, so one stop never pokes
+twice. An entry that lands while a poke is still being written is announced by
+a fresh minute timer once the write settles.
 
 **Receptive means `inactive` or `idle`** — 10 seconds of PTY silence, not 5
 minutes. Requiring full `idle` meant a post arriving moments after a session
 printed anything waited up to five minutes, and a session that kept working
 never heard about it at all. `inactive` is the same best-effort bet made far
-sooner.
+sooner. A *stop* is the `active` to not-active edge only: `inactive` to `idle` is
+the same quiet deepening, not a second stop.
 
-**Mail that has never been announced is never delayed.** Every append pokes
-every receptive session in the project — or only `toSessionId` when the post is
-targeted. A session that is busy at post time cannot be woken, so the notifier
-records that it is *owed* an announcement and delivers on its next transition
-into `inactive`, bypassing the cooldown. Without that debt the message would
-inherit the full cooldown window and sit undelivered for up to fifteen minutes
-despite nobody having seen it.
+**A frozen session is never poked.** The check runs when the reminder would
+fire, so freezing inside the minute silences it — but a reminder that came due
+while frozen is **delivered once on thaw** (the session's own `session:updated`
+event), provided mail is still unread. The reminder is **not** tied to the
+prompt cache: a session unprompted for hours is still reminded when it stops
+with mail unread. (Mess dormancy used to ride the short cache window; that tie
+is gone — see [session-freeze.md](session-freeze.md).)
 
-The debt is tracked as a flag rather than an unread count, because unread
-returning to the same number is not evidence it is the same mail — read one,
-receive one, and the count is unchanged while the message is entirely new.
+**After a restart or profile switch** the notifier has not seen these sessions
+work, so the first quiet state it observes of a session counts as its stop: any
+unread mail is treated as unannounced and the 1-minute timer is armed.
 
-The cooldown therefore guards exactly one thing: re-announcing mail already
-delivered. The poke is itself PTY output, which drives the session back through
-`active` to `inactive`; without the throttle that bounce would re-poke every few
-seconds forever. The guard is the cooldown, never the activity level.
-
-**A stale or frozen session is never poked.** Past its CLI type's short cache (`cacheWarnMinutes`, default 5) since the last prompt the session is dormant; any real prompt re-arms it. See [session-freeze.md](session-freeze.md).
+The join line is the one exception to "only with unread": a newcomer gets one
+`[HELM_MESS] joining` line, held until it is not working. It is separate from
+the unread reminder and is sent once.
 
 **A CLI type can refuse the poke entirely.** The reminder is prose written into
 stdin: for an LLM that is a nudge, for a plain shell it is a stray command. The
@@ -223,10 +257,6 @@ no existing profile changes behaviour. The gate sits on the single path every
 poke funnels through, so it covers fresh posts, idle transitions and the
 one-time join line alike. It silences only the push — `mess_check` and the
 observer pane are pull-side and stay available.
-
-A retry timer rechecks the conditions after cooldown. Cooldown is recorded only
-after successful delivery; a failed or unverified write does not acknowledge
-anything.
 
 ## Observer pane
 
@@ -250,8 +280,9 @@ agent cursor.
 
 ## Lifecycle and limits
 
-Default project settings are 30 days of retention and a 15-minute poke cooldown
-(mail that has never been announced ignores it). Project rename and path changes are safe
+The default project setting is 30 days of retention. (A per-project poke
+cooldown existed until the reminder became stop- and entry-driven; it is gone.)
+Project rename and path changes are safe
 because records and filenames use the project UUID. Project deletion purges its
 Mess data. Cursor lifetime follows session identity: recoverable close preserves
 it, while ephemeral close, forget, and expiry remove it.
@@ -268,7 +299,7 @@ targeting protocol rather than guessing from a proxy identity.
 | `MessManager` | Project membership, ordered cursors, visibility, and domain events. |
 | `MessPersistence` | Per-project JSONL entries plus atomic cursor/metadata persistence. |
 | `HelmMessService` | Authenticated MCP validation and compact wire shapes. |
-| `MessNotifier` | Best-effort quiet-session reminders; per-post fan-out plus transition-driven catch-up, cooldown, and retry policy. |
+| `MessNotifier` | Best-effort reminders: one poke 1 minute after a session stops with unread Mess, and one per new entry that reaches an idle session. No cooldown, no retry. |
 | `mess-handlers` | Cursor-neutral renderer history and project-scoped append push. |
 | `useMessPane` / `MessPane.vue` | Reactive observer projection and read-only UI. |
 

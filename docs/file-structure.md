@@ -55,7 +55,7 @@ src/
 │   ├── mess-manager.ts         # Project-scoped durable coordination, ordered unread cursors, bounded history, and mess:appended events
 │   ├── operator-session-manager.ts # Keeps exactly one locked role=operator "Helm" session (voice router); ensure() on startup + settings save
 │   ├── mess-persistence.ts     # Per-project JSONL log plus atomic cursor metadata, retention pruning, compaction recovery, and corruption diagnostics
-│   ├── mess-notifier.ts        # Best-effort idle reminders with append-while-idle detection, cooldown, retry, and system delivery verification
+│   ├── mess-notifier.ts        # Best-effort reminders: once 1 min after a stop with unread Mess, once per new entry while idle; never frozen
 │   ├── persistence-paths.ts    # Stable per-user app-data paths, including the UUID-keyed Mess directory and log/cursor files
 │   ├── session-alert.ts        # States ONCE which session transitions are worth a buzz, and the `kind` each maps to. Used by desktop and phone notification paths
 │   ├── hooks/
@@ -379,7 +379,7 @@ tests/
 ├── mcp-session-draft.test.ts # session_draft_get/_set/_append through the dispatcher
 ├── mess-manager.test.ts        # Project membership, ordered unread cursors, visibility, and cursor-neutral history
 ├── mess-persistence.test.ts    # JSONL persistence, atomic metadata, sequence recovery, pruning, and diagnostics
-├── mess-notifier.test.ts       # Append/idle reminder gating, cooldown, retry, verification, and cleanup
+├── mess-notifier.test.ts       # Stop timer, new-entry pokes, once-per-stop, own-poke-turn exemption, frozen/opt-out gating, cleanup
 ├── mess-mcp.test.ts            # Authenticated Mess service validation and compact wire responses
 ├── mess-ipc.test.ts            # Renderer history bounds, project routing, and IPC cleanup
 ├── mess-pane.test.ts           # Pure observer labels, unread projection, and filters

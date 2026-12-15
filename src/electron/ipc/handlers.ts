@@ -153,6 +153,8 @@ import { createHooksInstalledFn, createRulesViaHooksFn } from '../../session/hoo
 import { trackHookedSessions } from '../../session/hooks/hooked-sessions.js';
 import { createReminderDeliveryFn } from '../../session/reminder-delivery.js';
 import { readHookIntegrationStatus, type HookInstallerDeps } from '../../session/hooks/hook-installer.js';
+import { cliTypeLoginDir } from '../../session/hooks/login-folders.js';
+import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import { hostname } from 'node:os';
 import { ProfileRuntimeComposition } from '../profile-runtime-composition.js';
 import { UserProfileStore } from '../../config/user-profile-store.js';
@@ -349,9 +351,14 @@ export function registerIPCHandlers(
   // rules via hooks (so the prepended header can be skipped)? Read live, on
   // disk, shared by the MCP delivery service. A check
   // that fails answers false — prepend as today, never break delivery.
+  // Both reads follow the CLI type's LOGIN folder: a second account's folder is
+  // hooked only when it carries the hooks itself, whatever the default one holds.
+  const loginDirOf = (cliTypeId: string, provider: string): string | undefined =>
+    cliTypeLoginDir(configLoader, cliTypeId, provider as HookProvider, hookDeps.homeDir(), process.env);
   const rulesViaHooks = createRulesViaHooksFn(
     (cliTypeId) => configLoader.getCliTypeEntry(cliTypeId),
-    (hooks) => readHookIntegrationStatus(hooks, hookDeps),
+    (hooks, loginDir) => readHookIntegrationStatus(hooks, hookDeps, undefined, loginDir),
+    loginDirOf,
   );
   const suggestionUsageByProfile = profileComposition.suggestionUsageByProfile;
   const suggestionServices = profileComposition.suggestionServices;
@@ -538,7 +545,8 @@ export function registerIPCHandlers(
   // Hooked sessions: hook events alone drive their dot and cache timer.
   const hooksInstalled = createHooksInstalledFn(
     (cliTypeId) => configLoader.getCliTypeEntry(cliTypeId),
-    (hooks) => readHookIntegrationStatus(hooks, hookDeps),
+    (hooks, loginDir) => readHookIntegrationStatus(hooks, hookDeps, undefined, loginDir),
+    loginDirOf,
   );
   for (const runtime of registry.all()) {
     trackHookedSessions(runtime.sessionManager, stateDetector, hooksInstalled);

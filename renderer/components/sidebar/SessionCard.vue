@@ -12,7 +12,7 @@ import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { formatHelmRef } from '../../lib/helm-ref.js';
 import { getCliDisplayName, resolveCliTypeRecord, showFormModal } from '../../utils.js';
 import { useLlmNotificationsStore } from '../../stores/llmNotifications.js';
-import { warnAfterMs } from '../../../src/session/prompt-staleness.js';
+import { shortCacheMs } from '../../../src/session/prompt-staleness.js';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
 import { contextMenu, showSessionMenu } from '../../stores/modal-bridge.js';
 import ContextRing from './ContextRing.vue';
@@ -198,7 +198,7 @@ const fadeStyle = computed(() => {
   if (at === undefined) return null;
   const cli = resolveCliTypeRecord(props.session.cliType) ?? undefined;
   if (cli?.noPromptCache) return null;
-  const durationMs = warnAfterMs(cli);
+  const durationMs = shortCacheMs(cli);
   return { animationDuration: `${durationMs}ms`, animationDelay: `${-(Date.now() - at)}ms` };
 });
 

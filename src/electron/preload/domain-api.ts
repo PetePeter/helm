@@ -613,11 +613,21 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
    */
   hooksGetStatus: () => ipcRenderer.invoke('hooks:getStatus'),
 
-  /** Install (or bring current) Helm's hook block in a CLI's user-level config. */
-  hooksInstall: (cliTypeId: string) => ipcRenderer.invoke('hooks:install', cliTypeId),
+  /**
+   * Hook install state per LOGIN FOLDER — a second Claude/Codex account runs the
+   * same CLI under another CLAUDE_CONFIG_DIR / CODEX_HOME. One entry per folder,
+   * with the CLI types that share it; default folders are always listed.
+   */
+  hooksGetLoginFolders: () => ipcRenderer.invoke('hooks:getLoginFolders'),
 
-  /** Remove Helm's hook block from a CLI's user-level config. Reversible. */
-  hooksUninstall: (cliTypeId: string) => ipcRenderer.invoke('hooks:uninstall', cliTypeId),
+  /**
+   * Install (or bring current) Helm's hook block in a CLI's user-level config.
+   * `loginDir` selects a non-default login folder and must be one hooksGetLoginFolders listed.
+   */
+  hooksInstall: (provider: string, loginDir?: string) => ipcRenderer.invoke('hooks:install', provider, loginDir),
+
+  /** Remove Helm's hook block from a CLI's user-level config (optionally one login folder). Reversible. */
+  hooksUninstall: (provider: string, loginDir?: string) => ipcRenderer.invoke('hooks:uninstall', provider, loginDir),
 
   /** Auto memory: the recording model, the two switches, and the models the picker lists. */
   configGetAutoMemory: (): Promise<AutoMemoryState> => ipcRenderer.invoke('config:getAutoMemory'),

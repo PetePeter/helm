@@ -764,6 +764,10 @@ flowchart TD
 | Codex | `~/.codex/hooks.json` | nested matcher-groups |
 | Copilot | `~/.copilot/hooks/helm.json` (Helm-owned file) | flat entries, `version: 1` |
 
+Those are the default login folders. A CLI type whose env sets
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` logs in elsewhere and needs its own install —
+see [Login folders](#login-folders-second-accounts).
+
 All three merge config layers, so Helm writes ONE owned block and never
 touches the rest. Helm-owned entries are identified by the shim path inside
 their `command` — not a marker field — so nothing depends on the CLIs
@@ -790,6 +794,71 @@ and Claude-only `StopFailure` (G3's reported stall; the normaliser rejects it
 from any other provider). Copilot entries run in native camelCase mode; Codex
 non-managed hooks must be reviewed via `/hooks` before they run — trust is
 keyed to the hook's hash, so changes re-trigger review.
+
+## Login folders (second accounts)
+
+Hooks live in the folder the CLI logs in under. A second Claude or Codex
+account is the same CLI pointed at another folder through env set on a CLI
+type — `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex — so installing
+into `~/.claude` / `~/.codex` leaves it unhooked. Install state is therefore a
+fact about the **folder**, not the provider.
+
+```mermaid
+flowchart LR
+    T1["CLI type: Claude<br/>(no env)"] --> D["~/.claude<br/>default folder"]
+    T2["CLI type: Claude (work)<br/>CLAUDE_CONFIG_DIR=D:\acc\work"] --> W["D:\acc\work"]
+    T3["CLI type: Claude (work, yolo)<br/>CLAUDE_CONFIG_DIR=D:\acc\work"] --> W
+    D --> S1["status read off disk<br/>settings.json"]
+    W --> S2["status read off disk<br/>one Install covers T2 + T3"]
+```
+
+- **Derivation** (`src/session/hooks/login-folders.ts`, pure): a CLI type's
+  folder is its own env value, else the Helm process env (a spawned CLI
+  inherits it), else the CLI default. A blank value means default; the default
+  path written out (trailing slash, other case on Windows) is still the default.
+  Only a fully qualified folder (a drive letter, or `/x` off Windows) that is
+  not a drive root and not a UNC share is installable. Anything else — relative
+  (the CLI resolves it against its own cwd, which Helm cannot know), `\\x` or
+  `C:x` (which Windows half-qualifies), a network share, a volume root — is
+  listed with the reason but never installable. Copilot has no such variable.
+- **Grouping**: CLI types that resolve to the same folder share one entry; each
+  provider's default folder is always listed, even with no type on it.
+- **Per-folder everything**: the installer takes an optional login folder
+  (`installCliHooks` / `uninstallCliHooks` / `readHookIntegrationStatus`), so
+  install stays idempotent per folder and only Helm's own entries in that
+  folder's file are touched. The user's other hooks and keys survive verbatim.
+- **Capability follows the folder**: the `hooked` flag and the rules-via-hooks
+  check read status in the CLI type's own folder (`hook-capability.ts`). A
+  session on a second account is not treated as hooked just because the
+  default folder is — which used to leave its dot and cache timer waiting on
+  events that never came.
+- **Statusline backup per folder**: the default folder keeps
+  `helm-claude-statusline.json`; any other Claude folder gets
+  `helm-claude-statusline-<hash>.json`, and its statusline command passes that
+  name to the shim (`... helm-hook-shim.py statusline <name>`). The shim only
+  accepts that exact filename shape, so the argument cannot become an arbitrary
+  path. Without this the second account's wrapper would overwrite the first
+  account's saved original status line. A wrapper that arrives naming another
+  backup (a settings file copied between accounts, a moved or re-spelled folder)
+  has its original carried across to the folder's own backup on install, and
+  uninstall falls back to the backup the wrapper names — the key is only dropped
+  when no original exists anywhere.
+
+IPC (preload `config` domain): `hooks:getLoginFolders`
+(`hooksGetLoginFolders`) returns one entry per folder — provider, `dir`,
+`isDefault`, `installable`, `status`, `configFile` and the `cliTypes` sharing
+it. `hooks:install` / `hooks:uninstall` take `(provider, loginDir?)`; no
+`loginDir` means the provider's default folder. A given `loginDir` must be a
+folder a configured CLI type of that provider actually uses, matched by resolved
+path (`..`, case and trailing separators reach the listed folder or nothing).
+That bounds what the renderer can ask for; it does not bound the admin, whose
+tool env can name any local folder. The same admin guard (and, in a sandbox, the
+same refusal) applies as for the default-folder install. The renderer mirror
+is `useHookLoginFolders` (`renderer/composables/`); Settings → CLI integrations
+shows a **Login folders** section, only when a second-account folder exists,
+with Install hooks / Remove per folder. `folderOfCliType` / `needsHooks` are
+there for the tools page to put an "Install hooks" button on a CLI type whose
+folder lacks them.
 
 ## Python detection
 
@@ -863,6 +932,7 @@ that value.
 | `src/session/intersession-directive.ts` | the inter-session rules in both delivery forms — prepended builder + static injected blocks |
 | `src/session/hooks/hook-tracker.ts` | G3: the `hook` stream's first subscriber — activity edges, durable `hookStall`, plan progress, the PreCompact snapshot (composed by Helm, transcript attached) |
 | `src/session/hooks/hook-installer.ts` | interpreter probe; install/update/remove of the Helm-owned block; status from disk; the copy-ready snippet builder |
+| `src/session/hooks/login-folders.ts` | PURE: a CLI type's login folder from its env, and the grouping of types that share one |
 | `src/session/hooks/hook-providers.ts` | the canonical hookable providers (code-owned, not config-derived) + the CLI-type→provider inference the auto-migration uses |
 | `src/config/hooks/helm-hook-shim.py` | the shared transport shim (fail-open) |
 | `src/mcp/localhost-mcp-server.ts` | `POST /hooks` route, session-token auth |

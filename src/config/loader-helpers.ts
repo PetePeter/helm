@@ -211,6 +211,23 @@ export function resolveEnvWithMode(
   return env;
 }
 
+/** Expand `${NAME}` and `%NAME%` references against the Helm process environment. */
+function expandEnvReferences(value: string): string {
+  return value
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => process.env[name] ?? '')
+    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (_match, name: string) => process.env[name] ?? '');
+}
+
+/**
+ * A CLI type's own env entries as the flat record its sessions are spawned with
+ * (references expanded, append/prepend merged against the process env). The ONE
+ * resolution both the spawn path and the hook login-folder derivation read, so
+ * "which CLAUDE_CONFIG_DIR does this tool run under" has a single answer.
+ */
+export function resolveCliTypeEnv(entries: EnvVarEntry[] | undefined): Record<string, string> {
+  return resolveEnvWithMode(entries ?? [], process.env as Record<string, string | undefined>, expandEnvReferences);
+}
+
 export function isCliTypeOptions(value: unknown): value is CliTypeOptions {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

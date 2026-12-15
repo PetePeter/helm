@@ -17,11 +17,13 @@
  */
 
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 import type { CliHooksIntegration } from '../../config/loader.js';
 import type { HookProvider } from './hook-normaliser.js';
+import { defaultLoginDir, loginDirKey } from './login-folders.js';
 import { logger } from '../../utils/logger.js';
 
 const execFileAsync = promisify(execFile);
@@ -129,18 +131,55 @@ function ownerMarker(deps: HookInstallerDeps): string {
   return path.join(path.dirname(deps.shimPath), 'helm-hook');
 }
 
-function statuslineCommand(deps: HookInstallerDeps, interpreter: ResolvedInterpreter): string {
-  return [interpreter.command, ...interpreter.args, deps.shimPath, 'statusline']
+/**
+ * Where one login folder's hook config lives and which statusline backup is its
+ * own. The default folder keeps the historical backup name; every other folder
+ * gets a name derived from its path, passed to the shim as the statusline
+ * argument — two accounts wrapping two different original status lines must
+ * not share one backup.
+ */
+interface HookTarget {
+  configFile: string;
+  /** Extra shim argument naming this folder's backup; absent for the default folder. */
+  statuslineArg?: string;
+  statuslineBackupName: string;
+}
+
+function resolveTarget(hooks: CliHooksIntegration, deps: HookInstallerDeps, loginDir?: string): HookTarget {
+  // A relative folder is resolved by the CLI against its own cwd, which Helm cannot know.
+  if (loginDir && !path.isAbsolute(loginDir)) throw new Error(`Login folder must be an absolute path: ${loginDir}`);
+  const relative = hooks.configPath.replace(/^~[\\/]/, '').split(/[\\/]/);
+  const home = deps.homeDir();
+  const isDefault = !loginDir || loginDirKey(loginDir) === loginDirKey(defaultLoginDir(hooks.provider, home));
+  if (isDefault) {
+    return { configFile: path.join(home, ...relative), statuslineBackupName: CLAUDE_STATUSLINE_CONFIG };
+  }
+  const digest = createHash('sha1').update(loginDirKey(loginDir)).digest('hex').slice(0, 10);
+  const name = `${CLAUDE_STATUSLINE_CONFIG.replace(/\.json$/, '')}-${digest}.json`;
+  return {
+    configFile: path.join(loginDir, ...relative.slice(1)),
+    statuslineArg: name,
+    statuslineBackupName: name,
+  };
+}
+
+/** The config file a login folder's hooks are written to (default folder when none given). */
+export function hookConfigFile(hooks: CliHooksIntegration, deps: HookInstallerDeps, loginDir?: string): string {
+  return resolveTarget(hooks, deps, loginDir).configFile;
+}
+
+function statuslineCommand(deps: HookInstallerDeps, interpreter: ResolvedInterpreter, target: HookTarget): string {
+  return [interpreter.command, ...interpreter.args, deps.shimPath, 'statusline', ...(target.statuslineArg ? [target.statuslineArg] : [])]
     .map((part) => (part === deps.shimPath || /\s/.test(part) ? `"${part}"` : part))
     .join(' ');
 }
 
-function statuslineConfigPath(deps: HookInstallerDeps): string {
-  return path.join(path.dirname(deps.shimPath), CLAUDE_STATUSLINE_CONFIG);
+function statuslineConfigPath(deps: HookInstallerDeps, target: HookTarget): string {
+  return path.join(path.dirname(deps.shimPath), target.statuslineBackupName);
 }
 
-function readStatuslineBackup(deps: HookInstallerDeps): { command: string } | undefined {
-  const file = statuslineConfigPath(deps);
+function readBackupNamed(deps: HookInstallerDeps, name: string): { command: string } | undefined {
+  const file = path.join(path.dirname(deps.shimPath), name);
   if (!existsSync(file)) return undefined;
   try {
     const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
@@ -152,14 +191,28 @@ function readStatuslineBackup(deps: HookInstallerDeps): { command: string } | un
   }
 }
 
-function writeStatuslineBackup(deps: HookInstallerDeps, command: string): void {
-  const file = statuslineConfigPath(deps);
+function readStatuslineBackup(deps: HookInstallerDeps, target: HookTarget): { command: string } | undefined {
+  return readBackupNamed(deps, target.statuslineBackupName);
+}
+
+/**
+ * The backup a Helm statusline wrapper points at: its argument, or the default
+ * name when it has none. A settings file copied between accounts, or a folder
+ * that moved or is spelled another way (junction, 8.3), carries a wrapper
+ * naming a backup that is not this folder's own.
+ */
+function backupNameOf(command: string): string {
+  return /(?:^|\s)statusline\s+"?(helm-claude-statusline-[0-9a-f]+\.json)"?(?:\s|$)/.exec(command)?.[1] ?? CLAUDE_STATUSLINE_CONFIG;
+}
+
+function writeStatuslineBackup(deps: HookInstallerDeps, target: HookTarget, command: string): void {
+  const file = statuslineConfigPath(deps, target);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ command }, null, 2));
 }
 
-function removeStatuslineBackup(deps: HookInstallerDeps): void {
-  const file = statuslineConfigPath(deps);
+function removeStatuslineBackup(deps: HookInstallerDeps, target: HookTarget): void {
+  const file = statuslineConfigPath(deps, target);
   if (existsSync(file)) unlinkSync(file);
 }
 
@@ -173,6 +226,7 @@ function installClaudeStatusline(
   obj: JsonRecord,
   deps: HookInstallerDeps,
   interpreter: ResolvedInterpreter,
+  target: HookTarget,
 ): boolean {
   const statusLine = obj.statusLine;
   if (!statusLine || typeof statusLine !== 'object' || Array.isArray(statusLine)) return false;
@@ -180,41 +234,51 @@ function installClaudeStatusline(
   const command = status.command;
   if (typeof command !== 'string' || command.trim().length === 0) return false;
 
-  const desired = statuslineCommand(deps, interpreter);
+  const desired = statuslineCommand(deps, interpreter, target);
   if (isOurStatusline(command, deps)) {
     if (command === desired) return false;
+    // Re-pointing the wrapper must not strand the user's original status line:
+    // bring it across from the backup the old wrapper named, so uninstall can
+    // still restore it. The old backup stays — another folder may still use it.
+    if (!existsSync(statuslineConfigPath(deps, target))) {
+      const carried = readBackupNamed(deps, backupNameOf(command));
+      if (carried) writeStatuslineBackup(deps, target, carried.command);
+    }
     status.command = desired;
     return true;
   }
 
-  writeStatuslineBackup(deps, command);
+  writeStatuslineBackup(deps, target, command);
   status.command = desired;
   return true;
 }
 
-function statuslineIsCurrent(obj: JsonRecord, deps: HookInstallerDeps, interpreter: ResolvedInterpreter): boolean {
+function statuslineIsCurrent(obj: JsonRecord, deps: HookInstallerDeps, interpreter: ResolvedInterpreter, target: HookTarget): boolean {
   const statusLine = obj.statusLine;
   if (!statusLine || typeof statusLine !== 'object' || Array.isArray(statusLine)) return true;
   const command = (statusLine as JsonRecord).command;
   if (typeof command !== 'string' || command.trim().length === 0) return true;
   return isOurStatusline(command, deps)
-    && command === statuslineCommand(deps, interpreter);
+    && command === statuslineCommand(deps, interpreter, target);
 }
 
-function uninstallClaudeStatusline(obj: JsonRecord, deps: HookInstallerDeps): boolean {
+function uninstallClaudeStatusline(obj: JsonRecord, deps: HookInstallerDeps, target: HookTarget): boolean {
   const statusLine = obj.statusLine;
   const command = statusLine && typeof statusLine === 'object' && !Array.isArray(statusLine)
     ? (statusLine as JsonRecord).command
     : undefined;
-  const backup = readStatuslineBackup(deps);
+  const ownBackup = readStatuslineBackup(deps, target);
   let changed = false;
   if (isOurStatusline(command, deps)) {
+    // Never drop the key while an original is known: fall back to the backup
+    // the wrapper itself names when this folder has none of its own.
+    const backup = ownBackup ?? readBackupNamed(deps, backupNameOf(command));
     if (backup) (statusLine as JsonRecord).command = backup.command;
     else delete obj.statusLine;
     changed = true;
   }
-  if (backup || existsSync(statuslineConfigPath(deps))) {
-    removeStatuslineBackup(deps);
+  if (ownBackup || existsSync(statuslineConfigPath(deps, target))) {
+    removeStatuslineBackup(deps, target);
     changed = true;
   }
   return changed;
@@ -240,11 +304,6 @@ function desiredCopilotEntry(command: string): Record<string, unknown> {
 
 function isCopilot(hooks: CliHooksIntegration): boolean {
   return hooks.provider === 'copilot';
-}
-
-function resolveConfigFile(hooks: CliHooksIntegration, deps: HookInstallerDeps): string {
-  const relative = hooks.configPath.replace(/^~[\\/]/, '');
-  return path.join(deps.homeDir(), ...relative.split(/[\\/]/));
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -292,20 +351,21 @@ function sameJson(a: unknown, b: unknown): boolean {
  * Install or update Helm's hook block. Idempotent: an already-current file is
  * left untouched (written=false). Never installs without a working interpreter.
  */
-export async function installCliHooks(hooks: CliHooksIntegration, deps: HookInstallerDeps): Promise<HookInstallResult> {
+export async function installCliHooks(hooks: CliHooksIntegration, deps: HookInstallerDeps, loginDir?: string): Promise<HookInstallResult> {
   const interpreter = await probeInterpreter(deps);
   if (!interpreter) {
     logger.warn(`[HookInstaller] No Python interpreter found — installing nothing for ${hooks.provider}`);
     return { status: 'interpreter-missing', written: false };
   }
 
-  const file = resolveConfigFile(hooks, deps);
+  const target = resolveTarget(hooks, deps, loginDir);
+  const file = target.configFile;
   const obj = readConfigFile(file) ?? {};
   const hooksBlock = (obj.hooks as JsonRecord | undefined) ?? {};
   obj.hooks = hooksBlock;
   if (isCopilot(hooks) && obj.version === undefined) obj.version = 1;
 
-  let changed = hooks.provider === 'claude' ? installClaudeStatusline(obj, deps, interpreter) : false;
+  let changed = hooks.provider === 'claude' ? installClaudeStatusline(obj, deps, interpreter, target) : false;
   for (const event of hooks.events) {
     const command = hookCommand(deps, interpreter, hooks.provider, event);
     const desired = isCopilot(hooks) ? desiredCopilotEntry(command) : desiredGroup(command);
@@ -326,12 +386,13 @@ export async function installCliHooks(hooks: CliHooksIntegration, deps: HookInst
 }
 
 /** Remove Helm's hook block and ONLY that block. Never throws on a clean state. */
-export function uninstallCliHooks(hooks: CliHooksIntegration, deps: HookInstallerDeps): HookUninstallResult {
-  const file = resolveConfigFile(hooks, deps);
+export function uninstallCliHooks(hooks: CliHooksIntegration, deps: HookInstallerDeps, loginDir?: string): HookUninstallResult {
+  const target = resolveTarget(hooks, deps, loginDir);
+  const file = target.configFile;
   const obj = readConfigFile(file);
   if (!obj) {
-    const backupExists = hooks.provider === 'claude' && existsSync(statuslineConfigPath(deps));
-    if (backupExists) removeStatuslineBackup(deps);
+    const backupExists = hooks.provider === 'claude' && existsSync(statuslineConfigPath(deps, target));
+    if (backupExists) removeStatuslineBackup(deps, target);
     return { changed: backupExists };
   }
   let changed = false;
@@ -350,7 +411,7 @@ export function uninstallCliHooks(hooks: CliHooksIntegration, deps: HookInstalle
 
     if (Object.keys(hooksBlock as JsonRecord).length === 0) delete obj.hooks;
   }
-  if (hooks.provider === 'claude') changed = uninstallClaudeStatusline(obj, deps) || changed;
+  if (hooks.provider === 'claude') changed = uninstallClaudeStatusline(obj, deps, target) || changed;
   if (!changed) return { changed: false };
 
   // The Helm-owned Copilot file goes away entirely only when it holds nothing
@@ -377,11 +438,13 @@ export async function readHookIntegrationStatus(
   hooks: CliHooksIntegration,
   deps: HookInstallerDeps,
   interpreter?: ResolvedInterpreter | null,
+  loginDir?: string,
 ): Promise<HookIntegrationStatus> {
   const resolved = interpreter === undefined ? await probeInterpreter(deps) : interpreter;
   if (!resolved) return 'interpreter-missing';
 
-  const file = resolveConfigFile(hooks, deps);
+  const target = resolveTarget(hooks, deps, loginDir);
+  const file = target.configFile;
   const obj = readConfigFile(file);
   const hooksBlock = obj?.hooks;
   if (!hooksBlock || typeof hooksBlock !== 'object' || Array.isArray(hooksBlock)) return 'not-installed';
@@ -404,7 +467,7 @@ export async function readHookIntegrationStatus(
     if (!ours.some((entry) => sameJson(entry, desired))) complete = false;
   }
   if (!foundAny) return 'not-installed';
-  if (hooks.provider === 'claude' && !statuslineIsCurrent(obj ?? {}, deps, resolved)) complete = false;
+  if (hooks.provider === 'claude' && !statuslineIsCurrent(obj ?? {}, deps, resolved, target)) complete = false;
   return complete ? 'installed' : 'outdated';
 }
 

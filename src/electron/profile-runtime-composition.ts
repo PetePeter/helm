@@ -23,7 +23,6 @@ import {
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import { resolveSessionContextSize, type ApiSessionContextSize } from '../session/context-size.js';
 import { sharedTranscriptUsageCache } from '../session/transcript-usage-cache.js';
-import { dormantAfterMs } from '../session/prompt-staleness.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
@@ -351,7 +350,6 @@ export class ProfileRuntimeComposition {
         runtime.messManager,
         runtime.sessionManager,
         stateDetector,
-        runtime.projectStore,
         delivery,
         sessionId => this.ptyManager.has(sessionId),
         sessionId => {
@@ -360,10 +358,6 @@ export class ProfileRuntimeComposition {
           const entry = runtime.configLoader.getCliTypeEntry(session?.cliType ?? '');
           return entry?.messReminders !== false && (!entry?.api || entry.api.allowedTools.includes('mess_check'));
         },
-        { dormantAfterMs: sessionId => {
-          const cliType = runtime.sessionManager.getSession(sessionId)?.cliType ?? '';
-          return dormantAfterMs(runtime.configLoader.getCliTypeEntry(cliType));
-        } },
       ));
 
       const syncSessionFreeze = (session: { id: string; frozen?: boolean }) => {
