@@ -2,9 +2,10 @@
  * The driver's pure parts: key parsing for `press`, MCP result unwrapping for `mcp`. The CDP/UI
  * half is exercised end-to-end against a real sandbox window (docs/sandbox-mode.md), not mocked.
  */
+import { createServer } from 'node:net';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script, no types
-import { DEFAULT_DEBUG_PORT, parseKey, parseToolResult } from '../../scripts/sandbox-drive.mjs';
+import { DEFAULT_DEBUG_PORT, findFreePort, parseKey, parseToolResult, pickWindow } from '../../scripts/sandbox-drive.mjs';
 
 describe('press <key>', () => {
   it('maps named keys to CDP key events', () => {
@@ -59,5 +60,46 @@ describe('mcp result unwrapping', () => {
 describe('debug port', () => {
   it('defaults to the documented fixed port', () => {
     expect(DEFAULT_DEBUG_PORT).toBe(9333);
+  });
+});
+
+describe('which window the driver attaches to', () => {
+  const win = (index: number, title: string) => ({ index, title, url: 'file:///x', ws: `ws://127.0.0.1:9333/${index}` });
+
+  it('only ever a window titled [SANDBOX …] — never "the first page", which could be another app on that port', () => {
+    const windows = [win(0, 'Some other Chromium app'), win(1, '[SANDBOX ux] Helm — steer your fleet of agents')];
+    expect(pickWindow(windows, undefined)?.index).toBe(1);
+    expect(pickWindow([win(0, 'Helm — steer your fleet of agents')], undefined)).toBeNull();
+    expect(pickWindow([], undefined)).toBeNull();
+  });
+
+  it('an explicit --window must also be a sandbox window', () => {
+    const windows = [win(0, 'Some other app'), win(1, '[SANDBOX ux] Planner')];
+    expect(pickWindow(windows, '1')?.index).toBe(1);
+    expect(pickWindow(windows, '0')).toBeNull();
+    expect(pickWindow(windows, '5')).toBeNull();
+  });
+});
+
+describe('findFreePort', () => {
+  it('fails when no port in the range is free, instead of handing back one that is busy', async () => {
+    await expect(findFreePort(9333, 4, async () => false)).rejects.toThrow(/No free port in 9333-9336/);
+  });
+
+  it('walks past busy ports', async () => {
+    expect(await findFreePort(9333, 4, async port => port >= 9335)).toBe(9335);
+  });
+
+  it('really skips a port something is listening on', async () => {
+    const squatter = createServer();
+    await new Promise<void>(resolve => squatter.listen(0, '127.0.0.1', resolve));
+    const busy = (squatter.address() as { port: number }).port;
+    try {
+      const found = await findFreePort(busy, 5);
+      expect(found).not.toBe(busy);
+      expect(found).toBeGreaterThan(busy);
+    } finally {
+      await new Promise(resolve => squatter.close(resolve));
+    }
   });
 });

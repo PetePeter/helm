@@ -168,11 +168,27 @@ async function listWindows(runtime) {
   return targets.map((target, index) => ({ index, title: target.title, url: target.url, ws: target.webSocketDebuggerUrl }));
 }
 
+/**
+ * The window to drive: ONLY one titled `[SANDBOX …]`. Falling back to "the first page" could attach to a different
+ * app that happens to own the debug port. Pure; null when there is none.
+ */
+export function pickWindow(windows, windowFlag) {
+  const isSandbox = (w) => w.title.startsWith('[SANDBOX');
+  if (windowFlag === undefined) return windows.find(isSandbox) ?? null;
+  const wanted = windows[Number(windowFlag)];
+  return wanted && isSandbox(wanted) ? wanted : null;
+}
+
 async function attach(runtime, flags) {
-  const windows = await listWindows(runtime);
-  if (windows.length === 0) throw new Error('no windows on the sandbox debug port yet');
-  const wanted = flags.window === undefined ? windows.find((w) => w.title.startsWith('[SANDBOX')) ?? windows[0] : windows[Number(flags.window)];
-  if (!wanted) throw new Error(`no window ${flags.window} (have ${windows.length})`);
+  // The title prefix appears once the renderer has mounted; give a freshly launched window a few seconds.
+  const deadline = Date.now() + 10_000;
+  let wanted = null;
+  for (;;) {
+    wanted = pickWindow(await listWindows(runtime), flags.window);
+    if (wanted || Date.now() >= deadline) break;
+    await sleep(500);
+  }
+  if (!wanted) throw new Error(`no sandbox window to drive (a window titled "[SANDBOX …]"${flags.window === undefined ? '' : `, index ${flags.window}`}) on debug port ${runtime.debugPort}`);
   const cdp = await new CdpSession(wanted.ws).open();
   // The sandbox window is usually behind the user's own windows. Emulated focus makes the page behave
   // as focused (key events, :focus, xterm's textarea) WITHOUT raising it or taking the real keyboard focus.
@@ -229,22 +245,24 @@ async function withPage(flags, run) {
 
 const timeoutOf = (flags, fallback = 3000) => (flags.timeout ? Number(flags.timeout) : fallback);
 
-function freePort(start) {
+function portIsFree(port) {
   return new Promise((done) => {
-    const tryPort = (port) => {
-      if (port > start + 30) return done(start);
-      const probe = createServer();
-      probe.once('error', () => tryPort(port + 1));
-      probe.listen(port, '127.0.0.1', () => probe.close(() => done(port)));
-    };
-    tryPort(start);
+    const probe = createServer();
+    probe.once('error', () => done(false));
+    probe.listen(port, '127.0.0.1', () => probe.close(() => done(true)));
   });
+}
+
+/** The first free port in [start, start+count). Throws when there is none — never returns a busy one. */
+export async function findFreePort(start, count = 31, isFree = portIsFree) {
+  for (let port = start; port < start + count; port++) if (await isFree(port)) return port;
+  throw new Error(`No free port in ${start}-${start + count - 1}`);
 }
 
 const COMMANDS = {
   async launch({ flags, allowDirs }) {
     const launchFlags = { ...flags, detach: true, wait: true };
-    launchFlags['debug-port'] = typeof flags['debug-port'] === 'string' ? flags['debug-port'] : String(await freePort(DEFAULT_DEBUG_PORT));
+    launchFlags['debug-port'] = typeof flags['debug-port'] === 'string' ? flags['debug-port'] : String(await findFreePort(DEFAULT_DEBUG_PORT));
     // The driver never seeds unless asked: an agent's test sandbox starts clean.
     if (flags.seed !== true) launchFlags['no-seed'] = true;
     // Building is the launcher's decision (--build, or nothing built yet); never implicit.
