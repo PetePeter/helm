@@ -434,7 +434,9 @@ a CLI whose hooks are installed.
 
   A role on a `partial` or `none` CLI **still starts**: `factory_spawn` and `session_create`
   record `roleEnforcement: 'partial' | 'none'` on the session (persisted; absent = fully enforced
-  or ad hoc) and log a warning. It is recomputed when a clone or CLI switch moves the session to
+  or ad hoc), log a warning, and return it as `roleWarning` in the tool result. `factory_spawn` also
+  posts that line into the spawning manager's Helm chat, since nobody clicks a dialog there
+  (`session_create` takes a role only from the user, so the result is enough). It is recomputed when a clone or CLI switch moves the session to
   another CLI. The refusals that are not about CLI capability stay: the chain of command, the
   messaging seal and an unknown role. A CLI type that runs with a sandbox-bypass flag is level `none`
   ("CLI type runs with <flag>"), whatever its hooks. The UI reads the level from `factory:enforcement` (IPC, `factoryEnforcement()` in preload):
