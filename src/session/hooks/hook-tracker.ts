@@ -29,12 +29,20 @@
  * missing or over the attachment cap the summary stands alone — never a
  * truncated attachment.
  *
+ * The transcript can be hundreds of MB, so the heavy half of a snapshot is
+ * async and streamed: everything Helm-held is captured synchronously at the hook
+ * (so the snapshot describes THAT moment), then the log is read once, in chunks,
+ * and each chunk is copied to the attachment and fed to the strip — never read
+ * whole, never parsed in one go. The log is read only up to the size it had at
+ * the hook: the CLI keeps appending, and a compaction's own boundary record
+ * must not leak into a "before compaction" copy.
+ *
  * Handler failures are swallowed: a throwing tracker must not break the
  * /hooks endpoint (whose no-op 200 is what keeps every CLI session working).
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import type { EventEmitter } from 'node:events';
 import type { HookEvent } from './hook-normaliser.js';
 import type { StateDetector } from '../state-detector.js';
@@ -42,9 +50,9 @@ import type { SessionManager } from '../manager.js';
 import type { PlanManager } from '../plan-manager.js';
 import type { HandoverDelivery } from '../handover-delivery.js';
 import type { ArtifactManager } from '../artifact-manager.js';
-import type { ArtifactAttachmentManager } from '../artifact-attachment-manager.js';
+import type { ArtifactAttachmentManager, StreamedAttachment } from '../artifact-attachment-manager.js';
 import { MAX_ATTACHMENT_BYTES } from '../artifact-attachment-manager.js';
-import { stripTranscript } from '../transcript-strip.js';
+import { CooperativeSlicer, readFileChunks, stripTranscriptChunks } from '../transcript-strip.js';
 import { promptSubmitSignal, type PromptSubmitSignal } from '../prompt-submit-signal.js';
 import { logger } from '../../utils/logger.js';
 
@@ -89,7 +97,7 @@ export interface HookTrackerDeps {
   flashAttention: FlashSink;
   handoverDelivery: Pick<HandoverDelivery, 'deliverFromPreCompact' | 'peek'>;
   artifactManager: Pick<ArtifactManager, 'create' | 'pruneKind'>;
-  artifactAttachments: Pick<ArtifactAttachmentManager, 'add'>;
+  artifactAttachments: Pick<ArtifactAttachmentManager, 'beginStreamedAttachment' | 'deleteForArtifact'>;
   /** A turn of the session's own agent finished (Stop); auto memory judges it. */
   onTurnEnded?: (sessionId: string) => void;
   /** A real tool invocation proves agent work, even when the prompt was system-originated. */
@@ -97,6 +105,8 @@ export interface HookTrackerDeps {
   now?: () => number;
   /** Overridable for tests; production uses the process-wide signal. */
   promptSubmitSignal?: PromptSubmitSignal;
+  /** Transcript read/copy chunk size. Tests shrink it to exercise chunk boundaries. */
+  transcriptChunkBytes?: number;
 }
 
 export interface PreCompactSnapshotInput {
@@ -122,6 +132,9 @@ export class HookTracker {
   private receiver: EventEmitter | null = null;
   private readonly now: () => number;
   private readonly submitSignal: PromptSubmitSignal;
+  /** Snapshots run one at a time: each holds a parsed transcript, and N workers compacting at once must not hold N. */
+  private snapshotQueue: Promise<void> = Promise.resolve();
+  private disposed = false;
 
   constructor(private readonly deps: HookTrackerDeps) {
     this.now = deps.now ?? Date.now;
@@ -136,6 +149,7 @@ export class HookTracker {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.receiver?.off('hook', this.handle);
     this.deps.sessionManager.off('session:removed', this.onSessionRemoved);
     this.facts.clear();
@@ -210,8 +224,10 @@ export class HookTracker {
         break;
 
       case 'PreCompact':
-        // Snapshot BEFORE delivery: peek() must still see the pending note.
-        this.snapshot(sessionId, event.trigger, event.transcriptPath);
+        // Snapshot BEFORE delivery: peek() must still see the pending note. The
+        // Helm-held half is captured synchronously inside snapshot(); only the
+        // transcript streaming continues after this returns.
+        void this.snapshot(sessionId, event.trigger, event.transcriptPath);
         this.deps.handoverDelivery.deliverFromPreCompact(sessionId);
         this.deps.sessionManager.updateSession(sessionId, { lastCliCompactAt: this.now() });
         this.touchCache(sessionId, event.event);
@@ -336,25 +352,23 @@ export class HookTracker {
    * Compose the "Compaction snapshot" artifact. PreCompact calls it for a CLI
    * compaction; Quick Compact calls it before its /clear, which fires no
    * PreCompact. The transcript defaults to the one hooks last reported.
+   *
+   * Returns once the snapshot is stored; it never rejects (a failed snapshot is
+   * logged, and the hook it rode in on must not notice). Callers that do not
+   * need to wait should not: the work is paced so it never blocks the main thread.
    */
-  snapshot(sessionId: string, trigger?: string, transcriptPath?: string): void {
+  snapshot(sessionId: string, trigger?: string, transcriptPath?: string): Promise<void> {
     const session = this.deps.sessionManager.getSession(sessionId);
-    if (!session) return;
+    if (!session) return Promise.resolve();
 
     const facts = this.getOrCreateFacts(sessionId);
     // The snapshot carries the claim whatever its status — a ready item the
     // session claimed is exactly what post-compaction context needs.
     const claimed = this.deps.planManager.claimedItemFor(sessionId);
-    const pendingHandover = this.deps.handoverDelivery.peek(sessionId);
-
-    // The attachment must exist BEFORE the artifact: the manager documents that
-    // a pre-minted id lets version 1 be born holding real content.
-    const artifactId = randomUUID();
-    const path = transcriptPath ?? session.cliTranscriptPath;
-    const raw = path ? readTranscript(path, sessionId) : undefined;
-    const transcriptAttached = raw ? this.attachTranscript(artifactId, raw, sessionId) : false;
-
-    const content = composePreCompactSnapshot({
+    // Everything Helm-held is read NOW, before the first await: a SessionStart
+    // (resetting the facts) or delivery (consuming the note) may land while the
+    // transcript streams, and the snapshot must describe the moment of the hook.
+    const captured: CapturedFacts = {
       sessionName: session.name,
       trigger,
       turns: facts.turns,
@@ -362,50 +376,130 @@ export class HookTracker {
       plan: claimed ? { title: claimed.title, status: claimed.status } : null,
       toolCounts: [...facts.toolCounts.entries()],
       filesTouched: [...facts.filesTouched],
-      pendingHandover,
-      transcriptAttached,
-      transcript: raw ? stripTranscript(raw.toString('utf8')) : undefined,
-    });
+      pendingHandover: this.deps.handoverDelivery.peek(sessionId),
+    };
+    const path = transcriptPath ?? session.cliTranscriptPath;
+    const bytes = path ? transcriptSize(path, sessionId) : undefined;
 
+    const run = this.snapshotQueue
+      .then(() => this.composeSnapshot(sessionId, captured, path, bytes))
+      .catch((error: unknown): void => { logger.warn(`[HookTracker] Snapshot for ${sessionId} failed: ${String(error)}`); });
+    this.snapshotQueue = run;
+    return run;
+  }
+
+  /** Resolves when every snapshot requested so far has been stored (or has failed). */
+  settled(): Promise<void> {
+    return this.snapshotQueue;
+  }
+
+  private async composeSnapshot(
+    sessionId: string,
+    captured: CapturedFacts,
+    path: string | undefined,
+    bytes: number | undefined,
+  ): Promise<void> {
+    // The attachment must exist BEFORE the artifact: the manager documents that
+    // a pre-minted id lets version 1 be born holding real content.
+    const artifactId = randomUUID();
+    const { transcript, attached } = path !== undefined && bytes !== undefined
+      ? await this.streamTranscript(artifactId, path, bytes, sessionId)
+      : { transcript: undefined, attached: false };
+
+    // The session may have been closed, or the profile torn down, while the
+    // log streamed; an artifact created now would be an orphan nothing clears.
+    if (this.disposed || !this.deps.sessionManager.hasSession(sessionId)) {
+      if (attached) this.deps.artifactAttachments.deleteForArtifact(artifactId);
+      logger.info(`[HookTracker] Snapshot for ${captured.sessionName} dropped: session closed while composing`);
+      return;
+    }
+
+    const content = composePreCompactSnapshot({ ...captured, transcriptAttached: attached, transcript });
+    // Persisting is write-behind, so create + prune cost one coalesced write.
     this.deps.artifactManager.create(sessionId, SNAPSHOT_TITLE, 'compact', content, undefined, artifactId);
     this.deps.artifactManager.pruneKind(sessionId, 'compact', MAX_COMPACT_SNAPSHOTS);
     logger.info(
-      `[HookTracker] PreCompact snapshot composed for ${session.name}` +
-        ` (trigger: ${trigger ?? 'unknown'}, transcript ${transcriptAttached ? 'attached' : 'absent'})`,
+      `[HookTracker] PreCompact snapshot composed for ${captured.sessionName}` +
+        ` (trigger: ${captured.trigger ?? 'unknown'}, transcript ${attached ? 'attached' : 'absent'})`,
     );
   }
 
   /**
-   * Attach the CLI's raw transcript alongside the stripped copy in the body:
-   * the body is the readable version, the attachment the lossless one. Over
-   * the cap the attachment is dropped and the body says so (no silent loss).
+   * One pass over the log: each chunk is copied to the attachment (the lossless
+   * copy) and fed to the strip (the readable one in the body), so the two are
+   * the same bytes. Over the attachment cap there is no copy and the body says
+   * so (no silent loss). A copy that fails costs the attachment, never the
+   * strip; a read that fails costs both.
    */
-  private attachTranscript(artifactId: string, raw: Buffer, sessionId: string): boolean {
-    try {
-      if (raw.length > MAX_ATTACHMENT_BYTES) {
-        logger.warn(
-          `[HookTracker] Transcript for ${sessionId} is ${raw.length} bytes — over the ${MAX_ATTACHMENT_BYTES}` +
-            ` attachment cap; snapshot inlines it without the attachment`,
-        );
-        return false;
+  private async streamTranscript(
+    artifactId: string,
+    path: string,
+    bytes: number,
+    sessionId: string,
+  ): Promise<{ transcript?: string; attached: boolean }> {
+    let sink: StreamedAttachment | undefined;
+    if (bytes > MAX_ATTACHMENT_BYTES) {
+      logger.warn(
+        `[HookTracker] Transcript for ${sessionId} is ${bytes} bytes — over the ${MAX_ATTACHMENT_BYTES}` +
+          ` attachment cap; snapshot inlines it without the attachment`,
+      );
+    } else {
+      sink = await this.openAttachment(artifactId, sessionId);
+    }
+
+    const failCopy = async (error: unknown): Promise<void> => {
+      logger.warn(`[HookTracker] Could not attach transcript for ${sessionId}: ${String(error)}`);
+      const failed = sink;
+      sink = undefined;
+      await failed?.abort();
+    };
+    const chunkBytes = this.deps.transcriptChunkBytes;
+    const teed = async function* (source: AsyncIterable<Buffer>): AsyncGenerator<Buffer, void, void> {
+      for await (const chunk of source) {
+        if (sink) await sink.write(chunk).catch(failCopy);
+        yield chunk;
       }
-      this.deps.artifactAttachments.add(artifactId, {
+    };
+
+    let transcript: string;
+    try {
+      transcript = await stripTranscriptChunks(teed(readFileChunks(path, bytes, chunkBytes)), new CooperativeSlicer());
+    } catch (error) {
+      logger.warn(`[HookTracker] Could not read transcript for ${sessionId}: ${String(error)}`);
+      await sink?.abort();
+      return { attached: false };
+    }
+
+    if (!sink) return { transcript, attached: false };
+    try {
+      await sink.commit();
+      return { transcript, attached: true };
+    } catch (error) {
+      await failCopy(error);
+      return { transcript, attached: false };
+    }
+  }
+
+  private async openAttachment(artifactId: string, sessionId: string): Promise<StreamedAttachment | undefined> {
+    try {
+      return await this.deps.artifactAttachments.beginStreamedAttachment(artifactId, {
         filename: 'transcript.jsonl',
-        content: raw,
         contentType: 'text/plain',
       });
-      return true;
     } catch (error) {
       logger.warn(`[HookTracker] Could not attach transcript for ${sessionId}: ${String(error)}`);
-      return false;
+      return undefined;
     }
   }
 }
 
-/** The CLI's transcript bytes, or undefined (logged) when missing or unreadable. */
-function readTranscript(transcriptPath: string, sessionId: string): Buffer | undefined {
+/** The Helm-held facts a snapshot is composed from, captured at the hook. */
+type CapturedFacts = Omit<PreCompactSnapshotInput, 'transcriptAttached' | 'transcript'>;
+
+/** The transcript's size now, or undefined (logged) when it is missing or unreadable. */
+function transcriptSize(transcriptPath: string, sessionId: string): number | undefined {
   try {
-    if (existsSync(transcriptPath)) return readFileSync(transcriptPath);
+    if (existsSync(transcriptPath)) return statSync(transcriptPath).size;
     logger.warn(`[HookTracker] Transcript for ${sessionId} not found at ${transcriptPath} — snapshot keeps the summary alone`);
   } catch (error) {
     logger.warn(`[HookTracker] Could not read transcript for ${sessionId}: ${String(error)}`);
