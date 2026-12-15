@@ -696,3 +696,43 @@ describe('shell holes that need no interpreter: env writes, a dynamic call opera
     denied(['eval "git push"', 'eval git push', 'eval $x', 'eval $(echo git push)', 'eval "$CMD"', 'EVAL "git push"']);
   });
 });
+
+describe('an interpreter\'s inline-code flag is found wherever it sits among the options, and however it is glued', () => {
+  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const denied = (commands: string[], roles: string[] = everyRole) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+  };
+  const allowed = (commands: string[], roles: string[] = ['worker']) => {
+    for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+  };
+
+  it('refuses the inline flag after other options', () => {
+    denied([
+      'powershell -ExecutionPolicy Bypass -Command "git push"', 'pwsh -wd . -c "git push"', 'pwsh -NoProfile -NonInteractive -Command x', 'pwsh -ExecutionPolicy Bypass -EncodedCommand Z2l0',
+      'python -W error -c "print(1)"', 'python3 -u -c "x"', 'python -X dev -c "x"', 'bash -o pipefail -c "git push"', 'bash -e -x -c "x"', 'bash +o history -c "x"', 'zsh -f -c "x"',
+      'perl -I lib -e "print 1"', 'perl -Mstrict -e "x"', 'perl -le "x"', 'ruby -w -e "x"', 'node -r x.js -e "1"', 'node --require x.js --eval "1"', 'php -d a=b -r "echo 1;"',
+      'bun -r x.js -e "1"', 'cmd /d /c git push', 'cmd /v:on /c git push',
+    ]);
+  });
+
+  it('refuses the inline flag glued to its code, or clustered with other letters', () => {
+    denied([
+      'python -c"print(1)"', 'python -c"import os"', 'node --eval="1"', 'node -e1', 'node -pe "1"', 'node -p1', 'cmd /cgit push', 'cmd /Cx', 'cmd /c"git push"', 'cmd /kgit push',
+      'bash -c"git push"', 'sh -ec "x"', 'bash -lc "x"', 'perl -e1', 'perl -E"say 1"', 'php -r"echo 1;"', 'pwsh -Command:"git push"', 'pwsh -c:"x"', 'powershell -com "x"', 'powershell -ec Z2l0', 'pwsh -enc Z2l0',
+      'python -Ic "x"', 'python -uc "x"',
+    ]);
+  });
+
+  it('refuses an inline $(...) inner text the same way: the flag is the refusal', () => {
+    denied(['bash -c "$(echo git) push"', 'sh -c "$(echo git push)"', 'python -c "$X"', 'pwsh -Command "$(Get-Command git) push"', 'node -e "$(echo 1)"']);
+  });
+
+  it('still lets an interpreter run a script or module, with that script\'s own -c / -e / -r arguments', () => {
+    allowed([
+      'python -m pytest -c cfg.ini', 'python script.py -c x', 'python -W error script.py', 'python -X dev -m pytest -k x', 'python -m pip install -e .', 'python -u script.py', 'node build.js -e prod',
+      'node --max-old-space-size=4096 build.js', 'node -r ./setup.js build.js', 'node --test', 'bash scripts/test.sh -c', 'bash -x scripts/test.sh -e', 'bash -o pipefail scripts/test.sh',
+      'pwsh -NoProfile -File build.ps1', 'pwsh -File build.ps1 -Command x', 'powershell -ExecutionPolicy Bypass -File x.ps1 -c y', 'perl script.pl -e x', 'perl -I lib script.pl', 'php artisan test -r',
+      'php -d memory_limit=1G artisan test', 'ruby script.rb -e x', 'cmd /d', 'cmd',
+    ]);
+  });
+});

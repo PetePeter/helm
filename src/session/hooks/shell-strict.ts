@@ -50,12 +50,59 @@ const CONTENT_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac']);
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash', 'csh', 'tcsh']);
 const POWERSHELLS = new Set(['pwsh', 'powershell', 'powershell_ise']);
 const CMD = new Set(['cmd']);
-const SCRIPT_RUNNERS: Array<{ names: RegExp; inline: RegExp; label: string }> = [
-  { names: /^(?:python[0-9.]*|py|pypy[0-9]*)$/, inline: /^-[a-z]*c$/, label: 'python -c' },
-  { names: /^(?:node|nodejs|bun|deno)$/, inline: /^(?:-e|--eval|-p|--print)$/, label: 'node -e' },
-  { names: /^(?:perl|ruby|lua|rscript)$/, inline: /^-e$/, label: 'perl/ruby -e' },
-  { names: /^php$/, inline: /^-r$/, label: 'php -r' },
+/**
+ * How to find an interpreter's inline-code flag among its options. The options come BEFORE the script
+ * or module, in any order, with values of their own (`python -W error -c`, `node -r x.js -e`,
+ * `perl -I lib -e`, `bash -o pipefail -c`), and the flag can be glued to its code or clustered with
+ * other letters (`-c"x"`, `-e1`, `-pe`, `-lc`). `valueFlags` take the next word as their value;
+ * `glued` prefixes carry their value in the same word (`-Wignore`, `-Mstrict`); `stop` ends the options
+ * (`python -m mod`: what follows is the module's own).
+ */
+interface InlineSpec {
+  label: string;
+  inlineLetters: string;
+  inlineLong?: RegExp;
+  valueFlags: Set<string>;
+  glued: string[];
+  stop?: Set<string>;
+  stopLetters?: string;
+  plusOptions?: boolean;
+}
+const INTERPRETERS: Array<{ names: RegExp; spec: InlineSpec }> = [
+  { names: /^(?:sh|bash|zsh|dash|ksh|fish|ash|csh|tcsh)$/, spec: { label: 'sh -c', inlineLetters: 'c', valueFlags: new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']), glued: [], plusOptions: true } },
+  { names: /^(?:python[0-9.]*|py|pypy[0-9]*)$/, spec: { label: 'python -c', inlineLetters: 'c', valueFlags: new Set(['-W', '-X', '-Q']), glued: ['-W', '-X', '-Q'], stop: new Set(['-m']), stopLetters: 'm' } },
+  { names: /^(?:node|nodejs|bun|deno)$/, spec: { label: 'node -e', inlineLetters: 'ep', inlineLong: /^--(?:eval|print)(?:=|$)/, valueFlags: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--input-type', '--env-file']), glued: [] } },
+  { names: /^(?:perl|ruby|lua|rscript)$/, spec: { label: 'perl/ruby -e', inlineLetters: 'eE', valueFlags: new Set(['-I', '-r', '-C']), glued: ['-M', '-m', '-I', '-r', '-x', '-C', '-d'] } },
+  { names: /^php$/, spec: { label: 'php -r', inlineLetters: 'rRBE', valueFlags: new Set(['-d', '-c', '-z', '-f']), glued: ['-d', '-c', '-z', '-f'] } },
 ];
+
+function hasInlineFlag(args: readonly string[], spec: InlineSpec): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (spec.stop?.has(arg)) return false;
+    if (!(arg.startsWith('-') || (spec.plusOptions && arg.startsWith('+')))) return false; // the script or code: the rest is its own
+    if (spec.valueFlags.has(arg)) { i++; continue; }
+    if (spec.inlineLong?.test(arg)) return true;
+    if (arg.startsWith('--') || arg.startsWith('+')) continue;
+    if (spec.glued.some(prefix => arg.startsWith(prefix) && arg.length > prefix.length)) continue;
+    for (const letter of arg.slice(1)) {
+      if (spec.inlineLetters.includes(letter)) return true;
+      if (spec.stopLetters?.includes(letter)) return false;
+    }
+  }
+  return false;
+}
+
+/** PowerShell takes any unambiguous prefix of -Command and -EncodedCommand (`-c`, `-com`, `-e`, `-ec`, `-enc`), with an optional `:value`. */
+function powershellInline(args: readonly string[]): boolean {
+  for (const arg of args) {
+    const name = arg.toLowerCase().replace(/^[-/]/, '').replace(/:.*$/s, '');
+    if (!/^[-/]/.test(arg) || name === '') continue;
+    if ('file'.startsWith(name)) return false; // -File <script> [its own arguments]
+    if ('command'.startsWith(name) || 'encodedcommand'.startsWith(name) || name === 'ec') return true;
+  }
+  return false;
+}
 
 export interface ShellRefusal { reason: string }
 
@@ -102,16 +149,6 @@ function envRefusal(command: ShellCommand): ShellRefusal | null {
   return null;
 }
 
-/** The options before the first positional word (the script, the module, the command string): the ones that decide how the program reads its input. */
-function leadingFlags(args: readonly string[]): string[] {
-  const flags: string[] = [];
-  for (const arg of args) {
-    if (!/^[-/]/.test(arg)) break;
-    flags.push(arg.toLowerCase());
-  }
-  return flags;
-}
-
 /** `cd`, `pushd`, `Set-Location` and the like: the rest of the call runs somewhere the policy cannot see. */
 const DIRECTORY_CHANGERS = new Set(['cd', 'chdir', 'pushd', 'popd', 'set-location', 'sl', 'push-location', 'pop-location']);
 
@@ -146,7 +183,6 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   const program = effectiveProgram(command);
   if (!program) return null;
   const { name, args } = program;
-  const flags = leadingFlags(args);
 
   const launcher = REFUSED_LAUNCHERS.get(name);
   if (launcher) {
@@ -174,21 +210,21 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
   }
   const fedText = command.heredoc || command.pipedFrom;
   if (POSIX_SHELLS.has(name)) {
-    if (flags.some(flag => /^-[a-z]*c[a-z]*$/.test(flag) || flag === '--command')) return refuse(inlineReason(name));
     if (fedText || args.length === 0) return refuse(`\`${name}\` reading commands from a pipe, a heredoc or its input is refused for your role: Helm cannot read what it would run. Put the commands in the call itself.`);
   }
   if (POWERSHELLS.has(name)) {
-    if (flags.some(flag => /^-(?:c|co|com|comm|comma|comman|command|e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$/.test(flag) || flag === '/c')) return refuse(inlineReason(name));
+    if (powershellInline(args)) return refuse(inlineReason(name));
     if (fedText) return refuse(`\`${name}\` fed by a pipe or a heredoc is refused for your role: Helm cannot read what it would run.`);
   }
   if (CMD.has(name)) {
-    if (flags.some(flag => /^\/[ckrs]$/.test(flag))) return refuse(inlineReason(name));
+    // /c, /k, /r (and /s with them) run the rest of the line; the code is often glued (`cmd /cgit push`).
+    if (args.some(arg => /^\/[ckrs]/i.test(arg))) return refuse(inlineReason(name));
     if (fedText) return refuse('`cmd` fed by a pipe or a heredoc is refused for your role.');
   }
-  for (const runner of SCRIPT_RUNNERS) {
-    if (!runner.names.test(name)) continue;
-    if (flags.some(flag => runner.inline.test(flag)) || (runner.label === 'node -e' && args[0]?.toLowerCase() === 'eval')) return refuse(inlineReason(runner.label));
-    if (fedText || args[0] === '-') return refuse(`\`${name}\` reading its program from a pipe or a heredoc is refused for your role: Helm cannot read what it would run.`);
+  for (const { names, spec } of INTERPRETERS) {
+    if (!names.test(name)) continue;
+    if (hasInlineFlag(args, spec) || (spec.label === 'node -e' && args[0]?.toLowerCase() === 'eval')) return refuse(inlineReason(spec.label));
+    if (fedText || (args[0] === '-' && !POSIX_SHELLS.has(name))) return refuse(`\`${name}\` reading its program from a pipe or a heredoc is refused for your role: Helm cannot read what it would run.`);
   }
   return null;
 }
