@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { getOrderedSessionIds, buildSessionShortcutMap } from '../renderer/utils/session-shortcut-map.js';
+import { getOrderedSessionIds, buildSessionShortcutMap, stepNavIndex } from '../renderer/utils/session-shortcut-map.js';
 import type { NavItem } from '../renderer/session-groups.js';
 
 // ============================================================================
@@ -177,5 +177,43 @@ describe('ordering consistency', () => {
 
     // Map keys follow insertion order, which is navList display order
     expect([...map.keys()]).toEqual(orderedIds);
+  });
+});
+
+
+// ============================================================================
+// stepNavIndex — the D-pad / wheel step that skips sessions in a grid
+// ============================================================================
+
+describe('stepNavIndex', () => {
+  const navList: NavItem[] = [
+    makeGroupHeader('/dir/a'),
+    makeSessionCard('s1'),
+    makeSessionCard('s2'),
+    makeGroupHeader('/dir/b'),
+    makeSessionCard('s3'),
+  ];
+
+  it('steps one row at a time when nothing is in a grid', () => {
+    expect(stepNavIndex(navList, 1, 1, new Set())).toBe(2);
+    expect(stepNavIndex(navList, 2, -1, new Set())).toBe(1);
+  });
+
+  it('steps over a session that is in a grid, in both directions', () => {
+    const inGrid = new Set(['s2']);
+    expect(stepNavIndex(navList, 1, 1, inGrid)).toBe(3);
+    expect(stepNavIndex(navList, 3, -1, inGrid)).toBe(1);
+  });
+
+  it('still lands on group headers, which are never in a grid', () => {
+    const inGrid = new Set(['s1', 's2']);
+    expect(stepNavIndex(navList, 0, 1, inGrid)).toBe(3);
+    expect(stepNavIndex(navList, 3, -1, inGrid)).toBe(0);
+  });
+
+  it('is null at either end, including when only grid sessions remain beyond it', () => {
+    expect(stepNavIndex(navList, 4, 1, new Set())).toBeNull();
+    expect(stepNavIndex(navList, 0, -1, new Set())).toBeNull();
+    expect(stepNavIndex(navList, 3, 1, new Set(['s3']))).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ const mockHas = vi.fn();
 const mockGetSessionIds = vi.fn();
 const mockGetSession = vi.fn();
 const mockHydrateFromStore = vi.fn();
+const mockDetachTerminal = vi.fn();
 
 vi.mock('../renderer/bindings.js', () => ({
   initConfigCache: vi.fn().mockResolvedValue(undefined),
@@ -33,6 +34,7 @@ vi.mock('../renderer/runtime/terminal-provider.js', () => ({
   setTerminalManager: vi.fn(),
   getTerminalManager: vi.fn(() => ({
     adoptTerminal: mockAdoptTerminal,
+    detachTerminal: mockDetachTerminal,
     switchTo: mockSwitchTo,
     has: mockHas,
     getSessionIds: mockGetSessionIds,
@@ -190,5 +192,87 @@ describe('useAppBootstrap adoptReturnedSession', () => {
 
     expect(state.sessions.map((s) => s.id)).toEqual(['snap-1']);
     expect(state.gridSessions.has('snap-1')).toBe(true);
+  });
+});
+
+describe('useAppBootstrap applyGridSnapshot', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.sessions = [];
+    state.activeSessionId = null;
+    state.gridSessions.clear();
+    state.gridNumbers.clear();
+    mockHas.mockReturnValue(false);
+    mockGetSessionIds.mockReturnValue([]);
+    mockGetSession.mockReturnValue(undefined);
+    mockHydrateFromStore.mockImplementation(async () => (globalThis as any).window.sessionStore.load());
+    (globalThis as any).window = {
+      sessionStore: { load: vi.fn().mockResolvedValue([{ id: 'a', name: 'A', cliType: 'claude-code', processId: 1, workingDir: 'X:\\w' }]) },
+      gamepadCli: {
+        configGetSessionGroupPrefs: vi.fn().mockResolvedValue({ order: [], collapsed: [], bookmarked: [] }),
+        configGetCliTypes: vi.fn().mockResolvedValue(['claude-code']),
+        configGetWorkingDirs: vi.fn().mockResolvedValue([]),
+        draftList: vi.fn().mockResolvedValue([]),
+        planStartableForDir: vi.fn().mockResolvedValue([]),
+        planDoingForSession: vi.fn().mockResolvedValue([]),
+        terminalAttach: vi.fn().mockResolvedValue({ success: true, replay: 'raw replay' }),
+      },
+    };
+  });
+
+  const snap = (sessionIds: string[], inMain: string[] = []) => ({ grids: [{ id: 2, name: 'Grid 2', sessionIds, inMain }] });
+
+  it('gives up the xterm of a session newly placed in a grid, and records which grid', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    mod.applyGridSnapshot(snap(['a', 'b']));
+
+    expect(mockDetachTerminal).toHaveBeenCalledWith('a', true);
+    expect(mockDetachTerminal).toHaveBeenCalledWith('b', true);
+    expect([...state.gridSessions].sort()).toEqual(['a', 'b']);
+    expect(state.gridNumbers.get('a')).toBe(2);
+  });
+
+  it('does not detach a session twice when the same placement is announced again', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    mod.applyGridSnapshot(snap(['a']));
+    mod.applyGridSnapshot(snap(['a']));
+    expect(mockDetachTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it('a placeholder (in main) is not in a grid: the session returns and its terminal is rebuilt from the replay', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot(snap(['a'], ['a']));
+    await whenReturned('a');
+
+    expect(state.gridSessions.has('a')).toBe(false);
+    expect(mockAdoptTerminal).toHaveBeenCalledWith('a', 'claude-code', 'X:\\w', 'A', 'raw replay');
+  });
+
+  it('closing the grid returns every session but only switches to the one on screen', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    state.activeSessionId = 'a';
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockSwitchTo).toHaveBeenCalledWith('a');
+  });
+
+  it('a returned session that is not the active one is adopted without stealing the terminal pane', async () => {
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    const { whenReturned } = await import('../renderer/grid/grid-return.js');
+    state.activeSessionId = 'other';
+    mod.applyGridSnapshot(snap(['a']));
+
+    mod.applyGridSnapshot({ grids: [] });
+    await whenReturned('a');
+
+    expect(mockAdoptTerminal).toHaveBeenCalled();
+    expect(mockSwitchTo).not.toHaveBeenCalled();
   });
 });
