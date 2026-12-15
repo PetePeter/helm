@@ -19,8 +19,10 @@ export interface SessionGroupData {
   /** Member activity used to render one dot per session in the header. */
   sessions?: Array<{ id: string; name: string; activityLevel: string }>;
   /** 'peer' groups render read-only controls for a remote Sessions source. */
-  kind?: 'directory' | 'runtime' | 'peer';
-  /** Runtime group id (kind === 'runtime'). Equals dirPath for runtime groups. */
+  kind?: 'directory' | 'runtime' | 'peer' | 'factory';
+  /** Collapsed factory only: the manager waiting on the user, and how many messages wait. */
+  pending?: { sessionId: string; who: string; question: string; count: number } | null;
+  /** Runtime group id (kind === 'runtime'), or factory id (kind === 'factory'). */
   groupId?: string;
   /** Box colour; absent = the neutral grey. */
   color?: string;
@@ -47,10 +49,15 @@ const emit = defineEmits<{
   closeGroup: [groupId: string];
   addSession: [groupId: string, sessionId: string];
   removeSession: [sessionId: string];
+  /** The 🏭 name was tapped: show this factory in the dock. */
+  openFactory: [factoryId: string];
+  /** The pending reminder was tapped: open the asker's Chat. */
+  openChat: [sessionId: string];
 }>();
 
 const isRuntime = computed(() => props.group.kind === 'runtime');
 const isPeer = computed(() => props.group.kind === 'peer');
+const isFactory = computed(() => props.group.kind === 'factory');
 
 const activitySummary = computed(() => {
   const sessions = props.group.sessions ?? [];
@@ -106,7 +113,7 @@ function verdictFor(sessionId: string) {
 }
 
 function onDragOver(e: DragEvent): void {
-  if (isPeer.value) return;
+  if (isPeer.value || isFactory.value) return;
   const sid = draggedSessionId.value;
   if (!sid) return;
   const v = verdictFor(sid);
@@ -123,7 +130,7 @@ function onDragLeave(e: DragEvent): void {
 }
 
 function onDrop(e: DragEvent): void {
-  if (isPeer.value) return;
+  if (isPeer.value || isFactory.value) return;
   const sid = draggedSessionId.value;
   dropState.value = null;
   if (!sid) return;
@@ -157,9 +164,17 @@ function onDrop(e: DragEvent): void {
     <span v-if="!isPeer" class="group-chevron">{{ group.collapsed ? '▸' : '▾' }}</span>
     <span v-if="isRuntime" class="group-icon" aria-hidden="true">🗂️</span>
     <span v-else-if="isPeer" class="group-icon" aria-hidden="true" title="Sessions on this computer">🖥️</span>
+    <span v-else-if="isFactory" class="group-icon" aria-hidden="true">🏭</span>
 
     <span class="group-name" :title="headerTitle">
-      {{ group.displayName }}<template v-if="showCount"> ({{ group.sessionCount }})</template>
+      <button
+        v-if="isFactory"
+        type="button"
+        class="group-name-link"
+        title="Open the Factory pane"
+        @click.stop="emit('openFactory', group.groupId ?? group.dirPath)"
+      >{{ group.displayName }}</button>
+      <template v-else>{{ group.displayName }}</template><template v-if="showCount"> ({{ group.sessionCount }})</template>
     </span>
 
     <div class="group-header-trailing">
@@ -196,7 +211,7 @@ function onDrop(e: DragEvent): void {
           @click.stop="emit('closeGroup', group.groupId ?? group.dirPath)"
         >✕</button>
       </div>
-      <div v-else-if="!isPeer" class="group-header-actions">
+      <div v-else-if="!isPeer && !isFactory" class="group-header-actions">
         <button
           class="group-header-action"
           title="Close all sessions in this folder"
@@ -205,6 +220,13 @@ function onDrop(e: DragEvent): void {
       </div>
     </div>
   </div>
+  <button
+    v-if="isFactory && group.collapsed && group.pending"
+    type="button"
+    class="group-pending"
+    :title="`Open ${group.pending.who}'s Chat`"
+    @click="emit('openChat', group.pending.sessionId)"
+  >💬 {{ group.pending.who }}: {{ group.pending.question }} ({{ group.pending.count }})</button>
   <slot />
   </div>
 </template>
@@ -285,6 +307,39 @@ function onDrop(e: DragEvent): void {
   border-radius: 999px;
   background: rgba(10, 11, 13, 0.3);
 }
+
+/* ── Factory groups ─────────────────────────────────────────── */
+
+/* The name opens the Factory pane; the rest of the header still toggles. */
+.group-name-link {
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-name-link:hover { text-decoration: underline; }
+
+/* Amber chat-pending reminder on a collapsed factory: full border + tint. */
+.group-pending {
+  margin: 0 var(--spacing-sm) 2px;
+  padding: 2px var(--spacing-sm);
+  border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.group-pending:hover { background: color-mix(in srgb, var(--warning) 22%, transparent); }
 
 /* ── Runtime (custom) groups ──────────────────────────────── */
 

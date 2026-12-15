@@ -20,13 +20,17 @@ import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { useSessionPreviews } from '../../composables/useSessionPreviews.js';
 import { useMessageFlights } from '../../composables/useMessageFlights.js';
 import { useTodosStore } from '../../stores/todos.js';
-import { sessionsState, toggleShowHiddenSessions } from '../../stores/sessions-screen.js';
+import { sessionsState, setSessionListFilter, toggleShowHiddenSessions } from '../../stores/sessions-screen.js';
 import { useNavigationStore } from '../../stores/navigation.js';
 import { useSessionSelectionStore } from '../../stores/session-selection.js';
 import { state } from '../../state.js';
 import { isKeyboardModalOpen } from '../../keyboard/install.js';
 import { updateSessionsFocus } from '../../screens/sessions.js';
 import { createWheelStepAccumulator } from './wheel-step-accumulator.js';
+import type { FactoryGroupInfo } from '../../factory/factory-list.js';
+import { getFactoryNavigator, openFactoryPane } from '../../factory/factory-navigator.js';
+import { useFactories } from '../../stores/factories.js';
+import type { SessionListFilter } from '../../factory/factory-list.js';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
 
 interface SessionListDirectory {
@@ -83,9 +87,10 @@ interface SessionListGroup {
   collapsed: boolean;
   sessions: SessionListGroupSession[];
   totalSessionCount?: number;
-  kind?: 'directory' | 'runtime' | 'peer';
+  kind?: 'directory' | 'runtime' | 'peer' | 'factory';
   groupId?: string;
   color?: string;
+  factory?: FactoryGroupInfo;
 }
 
 const props = defineProps<{
@@ -183,7 +188,40 @@ function onSelectRow(sessionId: string, mode: 'toggle' | 'range'): void {
   else selection.toggle(sessionId);
 }
 
+const factories = useFactories();
+
+const LIST_FILTERS: ReadonlyArray<{ id: SessionListFilter; label: string; title: string }> = [
+  { id: 'all', label: 'All', title: 'Every session' },
+  { id: 'factory', label: '🏭 Factory', title: 'Factories only' },
+  { id: 'normal', label: 'Normal', title: 'Everything except factory members' },
+];
+/** Shown while there is a factory, or while a filter other than All would otherwise strand the list. */
+const showListFilter = computed(() => factories.factories.length > 0 || sessionsState.listFilter !== 'all');
+
+/** The factory row behind a card, if the session is a factory member. */
+function factoryRowOf(group: SessionListGroup, sessionId: string) {
+  return group.factory?.rows.get(sessionId) ?? null;
+}
+
+/** A collapsed factory's reminder; the count is the asker's unread chat, at least the question itself. */
+function pendingOf(group: SessionListGroup) {
+  const pending = group.factory?.pending;
+  if (!pending) return null;
+  const count = Math.max(1, props.unreadChatCountFor?.(pending.sessionId) ?? 0);
+  return { sessionId: pending.sessionId, who: pending.who, question: pending.question, count };
+}
+
+function openChat(sessionId: string): void {
+  void getFactoryNavigator()?.openSession(sessionId, 'chat');
+}
+
 function onSessionClick(sessionId: string): void {
+  // Factory managers talk to the user in Chat only: never switch to their terminal.
+  const row = props.groups.map(group => factoryRowOf(group, sessionId)).find(Boolean);
+  if (row?.role.opensChat) {
+    openChat(sessionId);
+    return;
+  }
   if (props.source === 'peer') {
     const session = props.groups.flatMap(group => group.sessions).find(row => row.id === sessionId);
     if (!session?.peerAttached && session?.peerSessionId) {
@@ -364,6 +402,15 @@ function onNewGroupDrop(e: DragEvent): void {
     <!-- Shared list actions. -->
     <div v-if="source !== 'peer'" class="runtime-list-actions">
       <button
+        v-for="filter in showListFilter ? LIST_FILTERS : []"
+        :key="filter.id"
+        class="runtime-action list-filter"
+        :class="{ 'list-filter--on': sessionsState.listFilter === filter.id }"
+        :aria-pressed="sessionsState.listFilter === filter.id"
+        :title="filter.title"
+        @click="setSessionListFilter(filter.id)"
+      >{{ filter.label }}</button>
+      <button
         class="runtime-action"
         :class="{ 'drop-ok': newGroupDropActive }"
         title="Create a new runtime group"
@@ -401,6 +448,7 @@ function onNewGroupDrop(e: DragEvent): void {
               kind: source === 'peer' ? 'peer' : group.kind,
               groupId: group.groupId,
               color: group.color,
+              pending: pendingOf(group),
             }"
             :nav-index="navIndexMap.get(group.dirPath) ?? -1"
             :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'group-header', group.dirPath)"
@@ -410,6 +458,8 @@ function onNewGroupDrop(e: DragEvent): void {
             @close-group="emit('groupClose', $event)"
             @add-session="(gid, sid) => emit('groupAddSession', gid, sid)"
             @remove-session="emit('groupRemoveSession', $event)"
+            @open-factory="openFactoryPane"
+            @open-chat="openChat"
           >
 
           <template v-if="!group.collapsed">
@@ -455,7 +505,8 @@ function onNewGroupDrop(e: DragEvent): void {
               :llm-notifications="llmNotifications.get(session.id) ?? NO_NOTIFICATIONS"
               :flash-entry="flashEntries?.get(session.id) ?? null"
               :shortcut-key="sessionShortcutMap.get(session.id) ?? null"
-              :depth="session.depth ?? 0"
+              :depth="factoryRowOf(group, session.id)?.depth ?? session.depth ?? 0"
+              :factory-row="factoryRowOf(group, session.id)"
               :preview-source="hasLocalTerminal(session) ? previewSource : null"
               :preview-placeholder="previewSource && !hasLocalTerminal(session) ? 'Attach to preview' : undefined"
               :message-landed="landedSessionIds.has(session.id)"
@@ -464,6 +515,7 @@ function onNewGroupDrop(e: DragEvent): void {
               :interaction-disabled="source === 'peer' && peerOffline && !session.peerAttached"
               :stale="peerStale"
               @click="onSessionClick($event)"
+              @toggle-member="factories.toggleCollapsed"
               @select="onSelectRow"
               @commit-rename="onCommitRename"
               @cancel-rename="emit('cancelRename')"
@@ -577,6 +629,10 @@ function onNewGroupDrop(e: DragEvent): void {
   cursor: pointer;
   font-size: 12px;
   user-select: none;
+}
+.runtime-list-actions .list-filter--on {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 .runtime-list-actions .runtime-action:hover { background: var(--bg-tertiary); }
 .runtime-list-actions .runtime-action.drop-ok {

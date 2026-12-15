@@ -6,7 +6,7 @@
  * should use useSessionsScreenStore() for computed helpers and actions.
  */
 
-import { defineStore } from 'pinia';
+import { defineStore, getActivePinia } from 'pinia';
 import { reactive, computed, watch } from 'vue';
 import type { NavItem, SessionGroup, SessionGroupPrefs } from '../session-groups.js';
 import { buildSessionGroups, buildFlatNavList, filterVisibleSessions } from '../session-groups.js';
@@ -15,6 +15,8 @@ import { buildSessionShortcutMap } from '../utils/session-shortcut-map.js';
 import { state, type Session } from '../state.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import type { ProjectDirectoryItem } from '../screens/planner-directories.js';
+import { useFactories } from './factories.js';
+import { applySessionListFilter, type SessionListFilter } from '../factory/factory-list.js';
 
 export type SessionsFocus = 'sessions' | 'spawn' | 'plans';
 
@@ -35,6 +37,8 @@ export interface SessionsScreenState {
   renameSelectionEnd: number;
   /** In-memory Session List filter toggle. */
   showHiddenSessions: boolean;
+  /** Session List filter: All | Factory | Normal. In memory, like the hidden toggle. */
+  listFilter: SessionListFilter;
   /** Hidden local sessions not already visible as the active row. */
   readonly hiddenSessionCount: number;
   /** Shared session source for grouped rendering and sidebar navigation. */
@@ -71,14 +75,22 @@ export function setSessionCwdResolver(resolver: (sessionId: string) => string): 
  * snapshot, so any session change that skipped a full refresh — a lock toggle,
  * a grid move, an MCP/peer spawn — left the cards showing stale data.
  */
+/** The factory tree feed; empty without Pinia so the store stays usable standalone. */
+function factoryTree() {
+  if (!getActivePinia()) return undefined;
+  const factories = useFactories();
+  return { factories: factories.factories, collapsedMembers: factories.collapsed };
+}
+
 const derivedGroups = computed<SessionGroup[]>(() => {
   const visibleIds = new Set(sessionsState.visibleSessions.map(session => session.id));
-  return buildSessionGroups(
+  return applySessionListFilter(buildSessionGroups(
     state.sessions,
     sessionId => resolveSessionCwd(sessionId),
     sessionsState.groupPrefs,
     useRuntimeGroups().groups.value,
-  ).map(group => ({
+    factoryTree(),
+  ), sessionsState.listFilter).map(group => ({
     ...group,
     totalSessionCount: group.sessions.length,
     sessions: group.sessions.filter(session => visibleIds.has(session.id)),
@@ -113,6 +125,7 @@ export const sessionsState: SessionsScreenState = reactive({
   renameSelectionStart: 0,
   renameSelectionEnd: 0,
   showHiddenSessions: false,
+  listFilter: 'all',
   get hiddenSessionCount() { return hiddenSessionCount.value; },
   get visibleSessions() { return visibleSessions.value; },
   get navList() { return derivedNavList.value; },
@@ -124,6 +137,19 @@ export const sessionsState: SessionsScreenState = reactive({
 watch(hiddenSessionCount, count => {
   if (count === 0) sessionsState.showHiddenSessions = false;
 });
+
+export function setSessionListFilter(filter: SessionListFilter): void {
+  sessionsState.listFilter = filter;
+}
+
+/** The factory row behind a session card, when the session is a factory member. */
+export function factoryRowFor(sessionId: string) {
+  for (const group of sessionsState.groups) {
+    const row = group.factory?.rows.get(sessionId);
+    if (row) return row;
+  }
+  return undefined;
+}
 
 export function toggleShowHiddenSessions(): void {
   sessionsState.showHiddenSessions = !sessionsState.showHiddenSessions;

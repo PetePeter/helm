@@ -10,6 +10,8 @@ import { state } from '../state.js';
 import { VALID_SESSION_STATES } from '../../src/types/session.js';
 import { buildPlannerDirectories, buildPlannerDirectorySource } from './planner-directories.js';
 import { sessionsState } from './sessions-state.js';
+import { factoryRowFor } from '../stores/sessions-screen.js';
+import { getFactoryNavigator } from '../factory/factory-navigator.js';
 import { logEvent, getCliDisplayName, toDirection } from '../utils.js';
 import type { Session } from '../state.js';
 import { closeConfirm, setCloseConfirmCallback, showSessionMenu } from '../stores/modal-bridge.js';
@@ -545,6 +547,11 @@ function handleSessionsZoneButton(button: string, closeSession?: CloseSession): 
     }
     if (sessionsState.cardColumn === 3) {
       confirmCloseSession(closeSession);
+      return true;
+    }
+    // A factory manager answers in Chat, never its terminal.
+    if (factoryRowFor(navItem.id)?.role.opensChat) {
+      void getFactoryNavigator()?.openSession(navItem.id, 'chat');
       return true;
     }
     // col=0: fall through to config bindings
