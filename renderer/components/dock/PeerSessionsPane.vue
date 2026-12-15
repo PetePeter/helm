@@ -103,7 +103,6 @@ function sessionClick(sessionId: string): void {
       :llm-notifications="emptyNotifications"
       :get-cli-display-name="getCliDisplayName"
       :resolve-group-display-name="resolveGroupDisplayName"
-      :session-elapsed-text="() => ''"
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
       :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
       source="peer"

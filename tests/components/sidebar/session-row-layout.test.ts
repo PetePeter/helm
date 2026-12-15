@@ -27,7 +27,6 @@ function cardProps(extra: Record<string, unknown> = {}) {
     loopContinues: 0,
     pendingSubagents: 0,
     artifactCount: 0,
-    elapsedText: '',
     workingPlanLabel: '',
     workingPlanTooltip: '',
     ...extra,
@@ -97,7 +96,6 @@ describe('SessionList navigation anchors', () => {
         llmNotifications: new Map(),
         getCliDisplayName: (c: string) => c,
         resolveGroupDisplayName: (p: string) => p,
-        sessionElapsedText: () => '',
         sessionShortcutMap: new Map(),
       },
     });

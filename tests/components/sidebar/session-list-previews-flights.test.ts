@@ -67,7 +67,6 @@ function mountList(overrides: Record<string, unknown> = {}) {
       llmNotifications: new Map(),
       getCliDisplayName: (t: string) => t,
       resolveGroupDisplayName: (p: string) => p,
-      sessionElapsedText: () => '',
       sessionShortcutMap: new Map(),
       ...overrides,
     },

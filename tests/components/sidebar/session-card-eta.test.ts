@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import SessionCard from '../../../renderer/components/sidebar/SessionCard.vue';
+import { state } from '../../../renderer/state.js';
 
 function localTime(at: number): string {
   return new Intl.DateTimeFormat(undefined, {
@@ -11,7 +13,7 @@ function localTime(at: number): string {
   }).format(new Date(at));
 }
 
-function mountCard(eta: { at: number; setAt: number; note?: string; range?: { lo: number; hi: number; samples: number } }, elapsedText = '0:00:00:00') {
+function mountCard(eta: { at: number; setAt: number; note?: string; range?: { lo: number; hi: number; samples: number } }) {
   return mount(SessionCard, {
     props: {
       session: { id: 's1', name: 'worker', cliType: 'claude-code', eta },
@@ -23,7 +25,6 @@ function mountCard(eta: { at: number; setAt: number; note?: string; range?: { lo
       unreadChatCount: 0,
       loopContinues: 0,
       pendingSubagents: 0,
-      elapsedText,
       workingPlanLabel: '',
       workingPlanTooltip: '',
       isActive: false,
@@ -54,7 +55,7 @@ describe('SessionCard ETA timer', () => {
     );
   });
 
-  it('turns amber and ticks to a late timer using the existing elapsed-text update', async () => {
+  it('turns amber and ticks to a late timer on the app\'s one-second tick', async () => {
     const now = Date.now();
     const etaAt = now + 60_000;
     const wrapper = mountCard({ at: etaAt, setAt: now });
@@ -62,7 +63,8 @@ describe('SessionCard ETA timer', () => {
     expect(timer.text()).toBe(`🏁 ${localTime(etaAt)}`);
 
     vi.setSystemTime(new Date(now + 13 * 60_000));
-    await wrapper.setProps({ elapsedText: '0:00:00:13' } as never);
+    state.lastOutputTimes.set('__tick__', Date.now());
+    await nextTick();
 
     expect(timer.text()).toBe('🏁 late 12m');
     expect(timer.classes()).toContain('session-eta-timer--late');

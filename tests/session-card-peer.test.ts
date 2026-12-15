@@ -18,7 +18,6 @@ function baseProps(session: Record<string, unknown>) {
     activityLevel: 'idle',
     displayName: 'Session',
     artifactCount: 0,
-    elapsedText: '',
     workingPlanLabel: '',
     workingPlanTooltip: '',
     loopContinues: 0,

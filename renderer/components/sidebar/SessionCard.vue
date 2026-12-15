@@ -21,7 +21,9 @@ import type { SessionTodo } from '../../../src/types/todo.js';
 import Badge from '../common/Badge.vue';
 import { placeDropdown, planRowChips, rowStatusIcons } from '../../session-row.js';
 import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-indicators.js';
-import { describeEta, formatSessionEta } from '../../session-eta.js';
+import { describeEta } from '../../session-eta.js';
+import ElapsedClock from './ElapsedClock.vue';
+import EtaTimer from './EtaTimer.vue';
 import { sessionsState } from '../../stores/sessions-screen.js';
 import { VALID_SESSION_STATES } from '../../../src/types/session.js';
 
@@ -85,8 +87,13 @@ export interface SessionCardProps {
   loopContinues: number;
   /** Subagents this session is waiting on. 0 = none. */
   pendingSubagents: number;
-  elapsedText: string;
-  userPromptElapsedText?: string;
+  /**
+   * Peer rows have no timers of their own to show. Everything a timer needs
+   * (`createdAt`, `lastPromptAt`, `lastUserPromptAt`, `eta`) rides on `session`:
+   * a card is given timestamps, never ticking text, so a tick re-renders the
+   * clock spans and not the list.
+   */
+  hideTimers?: boolean;
   workingPlanLabel: string;
   workingPlanTooltip: string;
   isActive: boolean;
@@ -176,13 +183,11 @@ const userPromptTimerTooltip = computed(() => {
   return `Time since your last submitted prompt from ${origin}${at !== undefined ? `\nSubmitted: ${formatClockTime(at)}` : ''}`;
 });
 
-const etaTimer = computed(() => {
-  const eta = props.session.eta;
-  if (!eta) return null;
-  // The parent's existing one-second elapsed timer refreshes this computed too.
-  void props.elapsedText;
-  return formatSessionEta(eta);
-});
+/** Since when the age clock counts: the last prompt, else the spawn. */
+const elapsedSince = computed(() => props.hideTimers ? undefined : props.session.lastPromptAt ?? props.session.createdAt);
+/** Only a prompt with a known origin gets its own clock. */
+const userPromptSince = computed(() =>
+  props.session.lastUserPromptSource ? props.session.lastUserPromptAt : undefined);
 
 // --- Prompt-cache fade: the fill drains over the CLI's short cache window ---
 // A CSS animation with a negative delay starts part-way through, so the fill
@@ -349,7 +354,7 @@ const rowTooltip = computed(() => {
   // carries them. Nothing here ticks: the live ETA/age text lives in the timer itself.
   if (props.session.eta) lines.push(describeEta(props.session.eta));
   lines.push(timerTooltip.value);
-  if (props.userPromptElapsedText && props.session.lastUserPromptSource) lines.push(userPromptTimerTooltip.value);
+  if (userPromptSince.value !== undefined) lines.push(userPromptTimerTooltip.value);
   if (props.shortcutKey != null) lines.push(`Jump to this session: ^${props.shortcutKey}`);
   return lines.join('\n');
 });
@@ -360,7 +365,7 @@ const stateIcon = computed(() => stateLabel.value.split(' ')[0] ?? '');
 
 /** The selected row gets a third line for everything that did not fit above. */
 const showExtras = computed(() =>
-  props.isActive && (chipPlan.value.overflow.length > 0 || !!props.workingPlanLabel || !!props.userPromptElapsedText),
+  props.isActive && (chipPlan.value.overflow.length > 0 || !!props.workingPlanLabel || userPromptSince.value !== undefined),
 );
 
 // A flash on a row with no other cue still has to read: the chips go outline-only while flashing.
@@ -570,18 +575,13 @@ function onCardClick(e: MouseEvent): void {
           >{{ interactionDisabled ? 'Offline' : 'Attach' }}</button>
 
           <!-- One time slot: the ETA when one is set, else the time since the last prompt. -->
-          <span
-            v-if="etaTimer"
-            class="session-timer session-eta-timer"
-            :class="{ 'session-eta-timer--late': etaTimer.isLate }"
-            :title="etaTimer.title"
-          >{{ etaTimer.text }}</span>
-          <span v-else class="session-timer session-timer-with-icon" :title="timerTooltip">
+          <EtaTimer v-if="session.eta" :eta="session.eta" />
+          <span v-else-if="elapsedSince !== undefined" class="session-timer session-timer-with-icon" :title="timerTooltip">
             <svg class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.25" />
               <path d="M10 5.5v4.7l3 1.8" />
             </svg>
-            <span>{{ elapsedText }}</span>
+            <ElapsedClock :since="elapsedSince" />
           </span>
 
           <!-- Hover / keyboard / gamepad focus only; the row stays quiet otherwise. -->
@@ -676,7 +676,7 @@ function onCardClick(e: MouseEvent): void {
         />
         <span v-if="workingPlanLabel" class="session-working-plan" :title="workingPlanTooltip">{{ workingPlanLabel }}</span>
         <span
-          v-if="userPromptElapsedText && session.lastUserPromptSource"
+          v-if="userPromptSince !== undefined"
           class="session-timer session-timer-with-icon session-user-prompt-timer"
           :class="`source-${session.lastUserPromptSource}`"
           :title="userPromptTimerTooltip"
@@ -692,7 +692,7 @@ function onCardClick(e: MouseEvent): void {
             <rect x="2.5" y="3.5" width="15" height="13" rx="1.8" />
             <path d="m5.5 7 2.2 2-2.2 2M9.5 11h4" />
           </svg>
-          <span>{{ userPromptElapsedText }}</span>
+          <ElapsedClock :since="userPromptSince" />
         </span>
       </div>
 

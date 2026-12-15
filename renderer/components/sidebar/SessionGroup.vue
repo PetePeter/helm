@@ -27,7 +27,7 @@ export interface SessionGroupData {
 }
 
 import { computed, ref } from 'vue';
-import { state } from '../../state.js';
+import { useSessionsById } from '../../composables/useSessionsById.js';
 import ContextRing from './ContextRing.vue';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { useRuntimeGroups } from '../../composables/useRuntimeGroups.js';
@@ -85,12 +85,14 @@ const dropTarget = computed<DropTarget>(() => ({
   id: isRuntime.value ? (props.group.groupId ?? props.group.dirPath) : props.group.dirPath,
 }));
 
+const sessionsById = useSessionsById();
+
 /** The full session behind a header dot, for its context ring (the group data carries only id/name/activity). */
-const stateSession = (sessionId: string) => state.sessions.find(s => s.id === sessionId);
+const stateSession = (sessionId: string) => sessionsById.value.get(sessionId);
 
 /** Resolve a verdict for the currently dragged session against this header. */
 function verdictFor(sessionId: string) {
-  const session = state.sessions.find(s => s.id === sessionId);
+  const session = sessionsById.value.get(sessionId);
   const dir = session?.projectPath ?? session?.workingDir ?? '';
   const currentGroup = runtimeGroups.value.find(g => g.sessionIds.includes(sessionId)) ?? null;
   return dropVerdict(

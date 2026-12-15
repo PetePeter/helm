@@ -109,3 +109,23 @@ row with none. Gamepad and keyboard navigation are unaffected: the row root is
 still the single element carrying `data-session-id` and `data-nav-index`, which
 focus scrolling and message flights look up.
 
+## Render discipline
+
+A list of dozens of sessions must not repaint every row each second or on every
+50 ms `session:updated` batch; that was most of the renderer's idle cost. The
+rules, each pinned by `session-list-rerender.test.ts`:
+
+- **The tick is read where time is shown.** `ElapsedClock` (age, last user
+  prompt) and `EtaTimer` read the 1 Hz `__tick__` themselves. The list used to
+  take ticking text from its parent, so the list re-rendered every second and
+  gave every card a new prop. A card is now given timestamps (`session.lastPromptAt`,
+  `createdAt`, `lastUserPromptAt`, `eta`), never text that changes.
+- **Props are stable references.** `:session` is the session object itself
+  (the batcher replaces only the changed row, so every other row keeps its
+  identity), empty collections are shared constants, and only the focused row
+  receives the gamepad column. Vue then skips every card whose props are equal.
+- **Lookups are maps.** A header's per-member ring finds its session through
+  `useSessionsById`, not a `find` per dot.
+- **Previews skip no-op updates.** `useSessionPreviews` bumps a row only when
+  its tail text actually changed, and hands back the same array otherwise.
+

@@ -26,7 +26,6 @@ function mountCard(session: Record<string, unknown> = {}, isFocused = false, foc
       loopContinues: 0,
       pendingSubagents: 0,
       artifactCount: 0,
-      elapsedText: '0:00:00:00',
       workingPlanLabel: '',
       workingPlanTooltip: '',
       isSnappedOut: false,
@@ -183,10 +182,10 @@ describe('SessionCard — ETA placement and user note', () => {
     expect(withEta.findAll('.session-name-line .session-timer')).toHaveLength(1);
     expect(withEta.find('.session-name-line .session-eta-timer').exists()).toBe(true);
 
-    const without = mountCard();
+    const without = mountCard({ lastPromptAt: Date.now() - 61_000 });
     expect(without.findAll('.session-name-line .session-timer')).toHaveLength(1);
     expect(without.find('.session-eta-timer').exists()).toBe(false);
-    expect(without.get('.session-timer').text()).toBe('0:00:00:00');
+    expect(without.get('.session-timer').text()).toMatch(/^0:00:01:0[1-3]$/);
   });
 
   it('📝 → OK adds a note as the newest notification; Cancel adds nothing', async () => {

@@ -26,7 +26,7 @@ import { state } from '../../state.js';
 import { isKeyboardModalOpen } from '../../keyboard/install.js';
 import { updateSessionsFocus } from '../../screens/sessions.js';
 import { createWheelStepAccumulator } from './wheel-step-accumulator.js';
-import type { ContextUsageSample, SessionContextUsageSnapshot, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
+import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
 
 interface FlashEntry {
   phase: 'pulse' | 'solid';
@@ -57,6 +57,17 @@ interface SessionListGroupSession {
   loopContinues?: number;
   /** Subagents this session is waiting on — the 🔥 badge. */
   pendingSubagents?: number;
+  /** Epoch ms of first spawn; with `lastPromptAt` it feeds the row's age clock. */
+  createdAt?: number;
+  lastActiveAt?: number;
+  createdByPeerId?: string;
+  locked?: boolean;
+  frozen?: boolean;
+  retiringAt?: number;
+  lastPromptAt?: number;
+  keepWarm?: boolean;
+  eta?: SessionEta;
+  mission?: SessionMission;
   lastUserPromptAt?: number;
   lastUserPromptSource?: UserPromptSource;
   peerSessionId?: string;
@@ -104,8 +115,6 @@ const props = defineProps<{
   flashEntries?: Map<string, FlashEntry>;
   getCliDisplayName: (cliType: string) => string;
   resolveGroupDisplayName: (dirPath: string, directories: SessionListDirectory[], projects?: SessionListProject[]) => string;
-  sessionElapsedText: (sessionId: string) => string;
-  userPromptElapsedText?: (sessionId: string) => string;
   sessionShortcutMap: Map<string, number>;
   /** PTY tail lines per row when the list is wide; 0 = Off (always compact). Absent = the default. */
   previewLines?: number;
@@ -134,6 +143,16 @@ const emit = defineEmits<{
   dismissSessionNotifications: [sessionId: string];
   attachPeerSession: [sessionId: string];
 }>();
+
+/**
+ * Props must be the same reference render to render, or the card re-renders for
+ * nothing: a fresh `[]` per row per list render defeats Vue's prop comparison.
+ * Same reason `:session` is the session object itself, not a copy built here,
+ * and why the 1 Hz clock tick is read inside the clock spans (see ElapsedClock.vue)
+ * and not in this template.
+ */
+const NO_TODOS: readonly never[] = Object.freeze([]);
+const NO_NOTIFICATIONS: readonly never[] = Object.freeze([]);
 
 const scheduledTaskIndicators = useScheduledTaskIndicatorsStore();
 const todosStore = useTodosStore();
@@ -401,28 +420,27 @@ function onNewGroupDrop(e: DragEvent): void {
             <SessionCard
               v-for="session in group.sessions"
               :key="session.id"
-              :session="{ id: session.id, name: session.name, cliType: session.cliType, contextUsage: session.contextUsage, quotaUsage: session.quotaUsage, contextHistory: session.contextHistory, title: session.title, cliSessionName: session.cliSessionName, createdAt: session.createdAt, lastActiveAt: session.lastActiveAt, createdByPeerId: session.createdByPeerId, remote: session.remote, locked: session.locked, frozen: session.frozen, retiringAt: session.retiringAt, lastPromptAt: session.lastPromptAt, lastUserPromptAt: session.lastUserPromptAt, lastUserPromptSource: session.lastUserPromptSource, keepWarm: session.keepWarm, eta: session.eta, mission: session.mission }"
+              :session="session"
               :nav-index="navIndexMap.get(session.id) ?? -1"
               :session-state="source === 'peer' ? (session.state || 'idle') : (sessionStates.get(session.id) || 'idle')"
               :activity-level="session.activityLevel || sessionActivityLevels.get(session.id) || 'idle'"
               :display-name="session.name !== session.cliType ? session.name : getCliDisplayName(session.cliType)"
               :artifact-count="artifactCounts.get(session.id) ?? 0"
               :unread-chat-count="source === 'peer' ? 0 : unreadChatCountFor?.(session.id) ?? 0"
-              :todos="source === 'peer' ? [] : todosStore.todosFor(session.id)"
+              :todos="source === 'peer' ? NO_TODOS : todosStore.todosFor(session.id)"
               :loop-continues="session.loopContinues ?? 0"
               :pending-subagents="session.pendingSubagents ?? 0"
-              :elapsed-text="sessionElapsedText(session.id)"
-              :user-prompt-elapsed-text="userPromptElapsedText?.(session.id) ?? ''"
+              :hide-timers="source === 'peer'"
               :working-plan-label="workingPlanLabels.get(session.id) || ''"
               :working-plan-tooltip="workingPlanTooltips.get(session.id) || ''"
               :is-active="activeSessionId === session.id"
               :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id)"
-              :focus-column="focusColumn"
+              :focus-column="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id) ? focusColumn : 0"
               :is-editing="editingSessionId === session.id"
               :scheduled-at="pendingSchedules.get(session.id) ?? null"
               :scheduled-task-indicator-enabled="usesScheduledTaskIndicators"
               :is-snapped-out="snappedOutSessions.has(session.id)"
-              :llm-notifications="llmNotifications.get(session.id) ?? []"
+              :llm-notifications="llmNotifications.get(session.id) ?? NO_NOTIFICATIONS"
               :flash-entry="flashEntries?.get(session.id) ?? null"
               :shortcut-key="sessionShortcutMap.get(session.id) ?? null"
               :depth="session.depth ?? 0"

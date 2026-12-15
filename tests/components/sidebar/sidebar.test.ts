@@ -38,7 +38,6 @@ function makeCardProps(overrides: Record<string, any> = {}) {
     todos: [],
     loopContinues: 0,
     pendingSubagents: 0,
-    elapsedText: '',
     workingPlanLabel: '',
     workingPlanTooltip: '',
     isActive: false,
@@ -84,9 +83,37 @@ describe('SessionCard', () => {
     expect(w.find('.session-card').classes()).toContain('focused');
   });
 
-  it('shows elapsed text', () => {
-    const w = mount(SessionCard, { props: makeCardProps({ elapsedText: '2m ago' }) });
-    expect(w.find('.session-timer').text()).toBe('2m ago');
+  it('shows the time since the last prompt as a d:hh:mm:ss clock, ticking with the app tick', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 9, 18, 11, 0, 0));
+      const now = Date.now();
+      const w = mount(SessionCard, {
+        props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', lastPromptAt: now - 125_000, createdAt: now - 999_000 } }),
+      });
+      expect(w.find('.session-timer').text()).toBe('0:00:02:05');
+
+      vi.setSystemTime(now + 5_000);
+      const { state } = await import('../../../renderer/state.js');
+      state.lastOutputTimes.set('__tick__', Date.now());
+      await nextTick();
+      expect(w.find('.session-timer').text()).toBe('0:00:02:10');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts from the spawn time until a first prompt, and shows no clock for a peer row', () => {
+    const now = Date.now();
+    const spawned = mount(SessionCard, {
+      props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', createdAt: now - 61_000 } }),
+    });
+    expect(spawned.find('.session-timer').text()).toBe('0:00:01:01');
+
+    const peer = mount(SessionCard, {
+      props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', createdAt: now - 61_000 }, hideTimers: true }),
+    });
+    expect(peer.find('.session-timer').exists()).toBe(false);
   });
 
   it('shows meta line when title differs from displayName', () => {
@@ -610,7 +637,6 @@ function makeSessionListProps(overrides: Record<string, any> = {}) {
     llmNotifications: new Map(),
     getCliDisplayName: vi.fn((cliType: string) => cliType === 'claude-code' ? 'Claude' : cliType),
     resolveGroupDisplayName: vi.fn((dirPath: string) => dirPath.split('/').pop() || dirPath),
-    sessionElapsedText: vi.fn(() => '2m ago'),
     sessionShortcutMap: new Map<string, number>([['s1', 1]]),
     ...overrides,
   };
