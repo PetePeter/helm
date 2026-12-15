@@ -10,7 +10,7 @@
 import type { FactoryNode, MemberNode } from '../../src/types/factory.js';
 import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission } from '../../src/types/session.js';
 import type { SessionQuotaUsageSnapshot } from '../../src/session/quota-usage.js';
-import { isFreshQuotaUsageSnapshot, quotaUsageLevel, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../src/session/quota-usage.js';
+import { isUsableQuotaUsage, quotaUsageLevel, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../src/session/quota-usage.js';
 import { formatSessionEta, type SessionEtaDisplay } from '../session-eta.js';
 import { factoryRole, type FactoryRoleInfo } from './factory-roles.js';
 
@@ -196,7 +196,7 @@ export function factoryQuotaGroups(
   for (const member of allMembers(members)) {
     const session = index.get(member.sessionId);
     const quota = session?.quotaUsage;
-    if (!session || !quota || !isFreshQuotaUsageSnapshot(quota, now, SESSION_QUOTA_USAGE_MAX_AGE_MS)) continue;
+    if (!session || !quota || !isUsableQuotaUsage(quota, now) || now - quota.measuredAtEpochMs > SESSION_QUOTA_USAGE_MAX_AGE_MS) continue;
     const current = freshest.get(session.cliType);
     if (!current || quota.measuredAtEpochMs > current.measuredAtEpochMs) freshest.set(session.cliType, quota);
   }
