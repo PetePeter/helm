@@ -27,7 +27,7 @@ describe('tiles per page', () => {
   it('fits more tiles as the font shrinks and fewer as it grows', () => {
     const area = windowArea(2560, 1440);
     const at = (font: number) => computeLayout({ ...area, font }).perPage;
-    expect(at(10)).toBe(20);
+    expect(at(10)).toBe(16); // 4 x 4: each 80-column tile is 14px wider than the mock assumed
     expect(at(10)).toBeGreaterThan(at(14));
     expect(at(18)).toBeLessThan(at(14));
   });
@@ -38,11 +38,43 @@ describe('tiles per page', () => {
     expect(computeLayout({ ...windowArea(1920, 1080), font: 14 }).belowMinimum).toBe(false);
   });
 
-  it('keeps every tile at least 80x20 cells', () => {
+  it('pins the minimum tile at 14px: 664x398 css px, which is the 80x20 cells plus the real chrome', () => {
     const layout = computeLayout({ ...windowArea(2560, 1440), font: 14 });
-    const tileWidth = (windowArea(2560, 1440).areaWidth - (layout.cols - 1) * 8) / layout.cols;
-    expect(tileWidth).toBeGreaterThanOrEqual(layout.tileMinWidth);
-    expect(layout.tileMinWidth).toBe(80 * estimateCell(14).width + 10);
+    // 80 x 8 + 4+4 padding + 1+1 border + 14 xterm scrollbar; 20 x 18 + 28 header + 8 padding + 2 border.
+    expect(layout.tileMinWidth).toBe(664);
+    expect(layout.tileMinHeight).toBe(398);
+  });
+
+  /**
+   * The terminal inside a tile is sized the way FitAddon sizes it: the body minus
+   * its padding and border, minus the 14px scrollbar xterm reserves, divided by the
+   * cell. Every tile the layout can produce must still hold 80x20.
+   */
+  function fittedCells(tileW: number, tileH: number, cell: { width: number; height: number }) {
+    const SCROLLBAR = 14;
+    const BODY_PADDING_AND_BORDER = 2 * 4 + 2 * 1;
+    const HEADER = 28;
+    return {
+      cols: Math.floor((tileW - BODY_PADDING_AND_BORDER - SCROLLBAR) / cell.width),
+      rows: Math.floor((tileH - HEADER - BODY_PADDING_AND_BORDER) / cell.height),
+    };
+  }
+
+  it.each([
+    [1920, 1080, 14], [2560, 1440, 14], [3840, 2160, 14], [2560, 1440, 10], [3840, 2160, 18], [1920, 1080, 12],
+  ])('every tile in a %ix%i window at %ipx holds at least 80x20 terminal cells', (w, h, font) => {
+    const area = windowArea(w, h);
+    const layout = computeLayout({ ...area, font });
+    const tileW = (area.areaWidth - (layout.cols - 1) * 8) / layout.cols;
+    const tileH = (area.areaHeight - (layout.rows - 1) * 8) / layout.rows;
+    const { cols, rows } = fittedCells(tileW, tileH, layout.cell);
+    expect(cols).toBeGreaterThanOrEqual(80);
+    expect(rows).toBeGreaterThanOrEqual(20);
+  });
+
+  it('the minimum tile is exactly 80 columns wide, not 78 (the scrollbar is not free)', () => {
+    const layout = computeLayout({ ...windowArea(1920, 1080), font: 14 });
+    expect(fittedCells(layout.tileMinWidth, layout.tileMinHeight, layout.cell)).toEqual({ cols: 80, rows: 20 });
   });
 
   it('prefers a measured cell over the estimate', () => {

@@ -4,8 +4,9 @@
  * Pure and DOM-free. The window measures its tile area and the terminal font and
  * hands both here; nothing in this file knows about xterm, Vue or Electron. The
  * numbers (80x20 cells minimum, 8px gaps, 10px/38px tile padding) are the
- * approved mock-up's, so a 1080p window gives 2x2 and a 1440p window gives 3x3
- * at the default 14px font.
+ * approved mock-up's (the horizontal chrome adds the scrollbar the mock left out,
+ * so a minimum tile really holds 80 columns), so a 1080p window gives 2x2 and a
+ * 1440p window gives 3x3 at the default 14px font.
  */
 
 import { clampGridFont, DEFAULT_GRID_FONT, MAX_GRID_FONT, MIN_GRID_FONT } from '../../src/types/grid.js';
@@ -17,8 +18,13 @@ export const GRID_GAP = 8;
 /** Smallest terminal a tile may hold. TUIs break below this, so tiles never shrink past it. */
 export const MIN_TILE_COLS = 80;
 export const MIN_TILE_ROWS = 20;
-/** Tile chrome around the terminal cells: 4px padding + 1px border each side, plus the 28px header. */
-const TILE_CHROME_X = 10;
+/**
+ * Tile chrome around the terminal cells. Horizontally: 4px padding and 1px border
+ * each side, plus the 14px scrollbar FitAddon reserves whenever there is
+ * scrollback. Vertically: the 28px header, 4px padding and 1px border top and bottom.
+ */
+const XTERM_SCROLLBAR = 14;
+const TILE_CHROME_X = 10 + XTERM_SCROLLBAR;
 const TILE_CHROME_Y = 38;
 
 export interface CellSize { width: number; height: number }

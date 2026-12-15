@@ -114,7 +114,7 @@ describe('grid store', () => {
 
     expect(grid.font).toBe(10);
     expect(grid.view.pages).toBe(1);
-    expect(grid.zoomToast).toMatchObject({ font: 10, perPage: 20, fromPerPage: 9, fromFont: 14 });
+    expect(grid.zoomToast).toMatchObject({ font: 10, perPage: 16, fromPerPage: 9, fromFont: 14 });
   });
 
   it('zoom stops at the font limits and reports nothing when nothing changed', () => {

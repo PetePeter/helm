@@ -91,7 +91,7 @@ Automatic, from the measured terminal cell and the tile area, no cap:
 
 ```
 cell    = 8x18 css px at 14px (estimateCell)
-tileMin = (80 cols x cellW + 10) x (20 rows x cellH + 38)
+tileMin = (80 cols x cellW + 24) x (20 rows x cellH + 38)   // 24 = 10 padding/border + 14 xterm scrollbar
 cols    = max(1, floor((areaW + gap) / (tileMinW + gap)))   gap = 8
 rows    = max(1, floor((areaH + gap) / (tileMinH + gap)))
 perPage = cols x rows
