@@ -10,6 +10,10 @@
  *
  * A member that was pulled back to the main window leaves a hatched placeholder
  * in its slot instead of a terminal.
+ *
+ * The gamepad's cursor is a softer ring (accent at 40%, no glow, grey `pad`
+ * badge) so it never reads as the keyboard owner; it greys out while the grid is
+ * not the window the pad drives.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
@@ -34,6 +38,8 @@ const cliName = computed(() => (session.value ? getCliDisplayName(session.value.
 const isInMain = computed(() => grid.inMain.has(props.sessionId));
 const isOwner = computed(() => grid.ownerId === props.sessionId && !isInMain.value);
 const isMaximised = computed(() => grid.view.maximisedId === props.sessionId);
+/** The pad cursor sits here. The keyboard owner already wears the stronger ring, so it keeps just that. */
+const isPadCursor = computed(() => grid.padCursor === props.sessionId && !isOwner.value);
 const eta = computed(() => (session.value?.eta ? formatSessionEta(session.value.eta) : null));
 const size = computed(() => ctx.dimensions.value[props.sessionId] ?? null);
 
@@ -82,7 +88,12 @@ function onHeaderDoubleClick(event: MouseEvent): void {
 <template>
   <div
     class="grid-tile"
-    :class="{ 'grid-tile--own': isOwner, 'grid-tile--inmain': isInMain }"
+    :class="{
+      'grid-tile--own': isOwner,
+      'grid-tile--inmain': isInMain,
+      'grid-tile--pad': isPadCursor,
+      'grid-tile--pad-idle': isPadCursor && !grid.padActive,
+    }"
     :data-session-id="sessionId"
     @mousedown.capture="onPress"
   >
@@ -99,6 +110,7 @@ function onHeaderDoubleClick(event: MouseEvent): void {
       <span class="grid-pill">{{ cliName }}</span>
       <span class="grid-tile__spacer" />
       <span v-if="isOwner" class="grid-tile__badge">typing</span>
+      <span v-else-if="isPadCursor" class="grid-tile__badge grid-tile__badge--pad">pad</span>
       <span v-if="eta" class="grid-tile__eta" :class="{ 'grid-tile__eta--late': eta.isLate }" :title="eta.title">{{ eta.text }}</span>
       <div class="grid-tile__actions">
         <button type="button" title="Send back to main window" @click.stop="ctx.sendBack(sessionId)">
@@ -153,6 +165,11 @@ function onHeaderDoubleClick(event: MouseEvent): void {
 }
 .grid-tile--own::after { content: ''; position: absolute; inset: 0; background: rgba(var(--accent-rgb), 0.05); pointer-events: none; }
 .grid-tile--own .grid-tile__head { background: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary)); }
+.grid-tile--pad {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.grid-tile--pad-idle { border-color: var(--border); box-shadow: 0 0 0 2px var(--bg-tertiary); }
 .grid-tile--inmain { border-style: dashed; border-color: #555; cursor: pointer; }
 .grid-tile--inmain .grid-tile__head { opacity: 0.65; }
 .grid-tile--inmain .grid-tile__actions { opacity: 0.35; }
@@ -175,6 +192,7 @@ function onHeaderDoubleClick(event: MouseEvent): void {
   font-size: 10px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase; padding: 0 6px; border-radius: 3px;
   background: var(--accent); color: var(--accent-contrast); flex: none; line-height: 16px;
 }
+.grid-tile__badge--pad { background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid #444; line-height: 14px; }
 .grid-tile__eta { font-size: 12px; color: var(--text-secondary); white-space: nowrap; flex: none; }
 .grid-tile__eta--late { color: var(--warning); }
 

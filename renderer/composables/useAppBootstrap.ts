@@ -11,8 +11,8 @@ import { state, type Session } from '../state.js';
 import { sessionsState } from '../screens/sessions-state.js';
 import { setSessionCwdResolver } from '../stores/sessions-screen.js';
 import { initConfigCache } from '../bindings.js';
-import { browserGamepad } from '../gamepad.js';
 import { setupGamepad, teardownGamepad } from './useGamepadBootstrap.js';
+import { loadRepeatConfig } from './useGamepadRepeatConfig.js';
 import { startTimerRefresh, stopTimerRefresh } from './useTimerRefresh.js';
 import { useFlashAttention } from './useFlashAttention.js';
 import { checkForAppUpdate } from './useUpdateCheck.js';
@@ -671,28 +671,6 @@ function setupIpcListeners(): void {
     eventsClient.onPatternScheduleCancelled(({ sessionId }) => {
       state.pendingSchedules.delete(sessionId);
     });
-  }
-}
-
-async function loadRepeatConfig(): Promise<void> {
-  try {
-    if (!configClient.configGetDpadConfig || !configClient.configGetStickConfig) return;
-    const dpadConfig = await configClient.configGetDpadConfig();
-    const leftStick = await configClient.configGetStickConfig('left');
-    const rightStick = await configClient.configGetStickConfig('right');
-
-    browserGamepad.setRepeatConfig({
-      dpad: {
-        initialDelay: dpadConfig?.initialDelay ?? 400,
-        repeatRate: dpadConfig?.repeatRate ?? 120,
-      },
-      sticks: {
-        left: { deadzone: leftStick?.deadzone ?? 0.25, repeatRate: leftStick?.repeatRate ?? 100 },
-        right: { deadzone: rightStick?.deadzone ?? 0.25, repeatRate: rightStick?.repeatRate ?? 150 },
-      },
-    });
-  } catch (error) {
-    console.error('[Bootstrap] Failed to load repeat config:', error);
   }
 }
 

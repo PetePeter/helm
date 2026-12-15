@@ -30,6 +30,7 @@ export interface GridTerminalViewLike {
   reveal(options?: { focus?: boolean }): void;
   getSelection(): string;
   hasSelection(): boolean;
+  scroll(direction: 'up' | 'down', lines: number): void;
 }
 
 export interface GridViewOptions {
@@ -181,6 +182,11 @@ export class GridTerminalHost {
 
   focus(sessionId: string): void {
     this.entries.get(sessionId)?.view.focus();
+  }
+
+  /** A scroll binding on the focused tile: its own buffer, or page keys for a full-screen TUI. */
+  scroll(sessionId: string, direction: 'up' | 'down', lines: number): void {
+    this.entries.get(sessionId)?.view.scroll(direction, lines);
   }
 
   /** Grid zoom: every xterm changes size, then the mounted ones re-fit. */

@@ -16,6 +16,7 @@ vi.mock('../../../renderer/terminal/terminal-view.js', () => ({
     replayed: string[] = [];
     disposed = false;
     interactive = false;
+    scrolled: Array<[string, number]> = [];
     constructor(public options: any) { (this.constructor as any).instances.push(this); }
     fit(): void {}
     focus(): void {}
@@ -28,13 +29,26 @@ vi.mock('../../../renderer/terminal/terminal-view.js', () => ({
     setInteractive(enabled: boolean): void { this.interactive = enabled; }
     getSelection(): string { return ''; }
     hasSelection(): boolean { return false; }
+    scroll(direction: string, lines: number): void { this.scrolled.push([direction, lines]); }
   },
 }));
-vi.mock('../../../renderer/bindings.js', () => ({ initConfigCache: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../renderer/bindings.js', () => ({
+  initConfigCache: vi.fn().mockResolvedValue(undefined),
+  processBindingForSession: vi.fn(),
+  processConfigRelease: vi.fn(),
+}));
+// The Browser Gamepad poll is the hardware edge: capture the handlers the window registers and drive them directly.
+const pad = vi.hoisted(() => ({ press: (_button: string) => {}, release: (_button: string) => {}, installed: false }));
+vi.mock('../../../renderer/composables/useGamepadBootstrap.js', () => ({
+  setupGamepad: (press: (b: string) => void, release: (b: string) => void) => { pad.press = press; pad.release = release; pad.installed = true; },
+  teardownGamepad: () => { pad.installed = false; },
+}));
 
 import GridWindow from '../../../renderer/components/grid/GridWindow.vue';
 import { TerminalView } from '../../../renderer/terminal/terminal-view.js';
 import { useGridStore } from '../../../renderer/stores/grid.js';
+import { processBindingForSession, processConfigRelease } from '../../../renderer/bindings.js';
+import { setPadFocusedGridId } from '../../../renderer/grid/pad-focus.js';
 import { resetKeyHandlers } from '../../../renderer/keyboard/router.js';
 import type { GridSnapshot } from '../../../src/types/grid.js';
 
@@ -280,5 +294,184 @@ describe('GridWindow', () => {
     await flushPromises();
     expect(useGridStore().font).toBe(11);
     void bridge;
+  });
+});
+
+describe('GridWindow gamepad', () => {
+  let wrapper: VueWrapper | null = null;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    resetKeyHandlers();
+    setPadFocusedGridId(null);
+    pad.installed = false;
+    vi.mocked(processBindingForSession).mockClear();
+    vi.mocked(processConfigRelease).mockClear();
+    (TerminalView as any).instances.length = 0;
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    document.body.innerHTML = '';
+    resetKeyHandlers();
+  });
+
+  /** Main announces this grid (id 1) as the focused window, as it does on the OS focus event. */
+  async function focusGrid(t: { listeners: Record<string, (arg: any) => void> }) {
+    t.listeners.onGridPadOwner!(1);
+    await flushPromises();
+  }
+  const press = async (...buttons: string[]) => {
+    for (const button of buttons) pad.press(button);
+    await flushPromises();
+  };
+
+  it('polls the pad itself and lets go of it when it closes', async () => {
+    const t = await open(snapshotOf(['a']));
+    wrapper = t.wrapper;
+    expect(pad.installed).toBe(true);
+    wrapper.unmount();
+    wrapper = null;
+    expect(pad.installed).toBe(false);
+  });
+
+  it('ignores the pad until main says this grid has focus; then the D-pad draws a cursor on the tile and in the footer', async () => {
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+
+    await press('DPadRight');
+    expect(wrapper.find('.grid-tile--pad').exists()).toBe(false);
+
+    await focusGrid(t);
+    await press('DPadRight', 'DPadRight');
+
+    const tile = wrapper.find('.grid-tile[data-session-id="b"]');
+    expect(tile.classes()).toContain('grid-tile--pad');
+    expect(tile.find('.grid-tile__badge--pad').text()).toBe('pad');
+    expect(wrapper.find('.grid-footer').text()).toContain('Pad cursor → sess-b');
+  });
+
+  it('A gives the cursor tile the keyboard like a click, and B hands it back to the cursor', async () => {
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+
+    await press('DPadRight', 'A');
+    const instances = (TerminalView as any).instances;
+    expect(wrapper.find('.grid-tile[data-session-id="a"]').classes()).toContain('grid-tile--own');
+    expect(wrapper.find('.grid-tile[data-session-id="a"] .grid-tile__badge').text()).toBe('typing');
+    expect(instances.map((v: any) => v.interactive)).toEqual([true, false]);
+    expect(wrapper.find('.grid-footer').text()).toContain('Keyboard → sess-a');
+    expect(wrapper.find('.grid-footer').text()).toContain('Pad → sess-a');
+
+    await press('B');
+    expect(instances.map((v: any) => v.interactive)).toEqual([false, false]);
+    expect(wrapper.find('.grid-tile[data-session-id="a"]').classes()).toContain('grid-tile--pad');
+    expect(wrapper.find('.grid-footer').text()).toContain('Pad cursor → sess-a');
+  });
+
+  it('on a focused tile every other button is that session\'s binding, scrolling its own terminal', async () => {
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+    vi.mocked(processBindingForSession).mockImplementation((_id, _button, scroll) => scroll('down', 5));
+
+    await press('DPadRight', 'DPadRight', 'A');
+    await press('X');
+
+    expect(processBindingForSession).toHaveBeenCalledWith('b', 'X', expect.any(Function));
+    const view = (TerminalView as any).instances.find((v: any) => v.options.sessionId === 'b');
+    expect(view.scrolled).toEqual([['down', 5]]);
+  });
+
+  it('LB/RB page and Y maximises without taking the keyboard', async () => {
+    const t = await open(snapshotOf(['a', 'b', 'c', 'd', 'e']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+
+    await press('DPadRight', 'RightBumper');
+    expect(wrapper.find('.grid-pager__n').text()).toBe('2 / 2');
+    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['e']);
+
+    await press('Y');
+    expect(useGridStore().view.maximisedId).toBe('e');
+    expect(useGridStore().ownerId).toBeNull();
+    await press('Y', 'LeftBumper');
+    expect(wrapper.find('.grid-pager__n').text()).toBe('1 / 2');
+  });
+
+  it('X hides the cursor tile and the spawn triggers do nothing', async () => {
+    const t = await open(snapshotOf(['a', 'b', 'c']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+
+    await press('DPadRight', 'X', 'LeftTrigger', 'RightTrigger');
+
+    expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['b', 'c']);
+    expect(wrapper.find('[data-chip="a"]').classes()).toContain('grid-chip--off');
+    expect(processBindingForSession).not.toHaveBeenCalled();
+  });
+
+  it('A on a placeholder asks main to give the session back', async () => {
+    const t = await open(snapshotOf(['a', 'b'], ['b']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+
+    await press('DPadRight', 'DPadRight', 'A');
+
+    expect(t.calls.gridTakeBack).toEqual([['b']]);
+    expect(useGridStore().ownerId).toBeNull();
+  });
+
+  it('losing OS focus greys the cursor and stops the pad; the cursor is still there on return', async () => {
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+    await press('DPadRight', 'DPadRight');
+
+    t.listeners.onGridPadOwner!(null);
+    await flushPromises();
+    expect(wrapper.find('.grid-tile--pad').classes()).toContain('grid-tile--pad-idle');
+    await press('DPadLeft', 'A');
+    expect(useGridStore().padCursor).toBe('b');
+    expect(useGridStore().ownerId).toBeNull();
+
+    await focusGrid(t);
+    expect(wrapper.find('.grid-tile--pad').classes()).not.toContain('grid-tile--pad-idle');
+    await press('DPadLeft');
+    expect(useGridStore().padCursor).toBe('a');
+  });
+
+  it('another grid taking focus stops this one too', async () => {
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+    t.listeners.onGridPadOwner!(2);
+    await flushPromises();
+
+    await press('DPadRight');
+    expect(wrapper.find('.grid-tile--pad').exists()).toBe(false);
+  });
+
+  it('a button released after focus moved on still ends a held binding', async () => {
+    const t = await open(snapshotOf(['a']));
+    wrapper = t.wrapper;
+    pad.release('RightTrigger');
+    expect(processConfigRelease).toHaveBeenCalledWith('RightTrigger');
+  });
+
+  it('a pad press does not reach the terminal while the HUD is up, but B still steps back', async () => {
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+    await focusGrid(t);
+    await press('DPadRight', 'A');
+    tapCtrl();
+    await flushPromises();
+    expect(wrapper.find('.grid-hud').exists()).toBe(true);
+    expect(wrapper.find('.grid-hud').text()).toContain('Pad → sess-a');
+
+    await press('X');
+    expect(processBindingForSession).not.toHaveBeenCalled();
+    await press('B');
+    expect(useGridStore().ownerId).toBeNull();
   });
 });
