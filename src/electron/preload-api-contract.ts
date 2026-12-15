@@ -309,6 +309,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryUpdate',
     'factoryDelete',
     'factoryAttach',
+    'factorySetPaused',
   ],
   recycleBin: [
     'recycleBinList',

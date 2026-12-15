@@ -1,0 +1,56 @@
+/** The user's pause switch: no spawn, no merge, running workers untouched, persisted, user-only. */
+import { describe, expect, it, vi } from 'vitest';
+import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
+import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
+import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
+import { makeFactoryHarness, team } from './factory-harness.js';
+import type { FactoryStatus } from '../../src/types/factory.js';
+
+vi.mock('../../src/utils/logger.js', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const callAs = (h: ReturnType<typeof makeFactoryHarness>) => {
+  const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
+  return (tool: string, args: Record<string, unknown>, sessionId?: string) => callMcpTool(deps, tool, args, sessionId ? { sessionId } : {});
+};
+
+describe('factory pause', () => {
+  it('refuses spawn and merge with a reason while paused, leaves running workers alone, and resume lifts it', async () => {
+    const { h, factory, fm, sm, worker, merge } = await team();
+    const call = callAs(h);
+    await call('factory_set_paused', { factoryId: factory.id, paused: true });
+
+    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Other', cliTypeId: 'claude-code' })).rejects.toThrow(/paused by the user/);
+    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/paused by the user/);
+    expect(h.sessions.has(worker.sessionId)).toBe(true);
+    expect(h.ptyManager.kill).not.toHaveBeenCalled();
+    expect(((await call('factory_status', {})) as FactoryStatus).factories[0].paused).toBe(true);
+
+    await call('factory_set_paused', { factoryId: factory.id, paused: false });
+    expect(h.factories.get(factory.id)).not.toHaveProperty('paused');
+    expect((await merge(sm.sessionId, worker.sessionId)).ok).toBe(true);
+  });
+
+  it('survives a restart', async () => {
+    const { h, factory } = await team();
+    h.service.setFactoryPaused(undefined, factory.id, true);
+    const file = `${h.workDir}.factories.yaml`;
+    saveFactories(h.factories.list(), file);
+    expect(loadFactories(file).find(f => f.id === factory.id)?.paused).toBe(true);
+  });
+
+  it('is the user\'s switch: refused for factory members, an attached ad hoc session included, and for peers', async () => {
+    const { h, factory, fm, sm, worker } = await team();
+    const call = callAs(h);
+    for (const caller of [fm.id, sm.sessionId, worker.sessionId]) {
+      await expect(call('factory_set_paused', { factoryId: factory.id, paused: true }, caller)).rejects.toThrow(/changed by the user/);
+    }
+    h.sessions.set('adhoc', { id: 'adhoc', name: 'adhoc', cliType: 'claude-code', factoryId: factory.id });
+    await expect(call('factory_set_paused', { factoryId: factory.id, paused: true }, 'adhoc')).rejects.toThrow(/changed by the user/);
+    expect(HARD_DENY_TOOLS.has('factory_set_paused')).toBe(true);
+    expect(h.factories.get(factory.id)?.paused).toBeUndefined();
+  });
+});

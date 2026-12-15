@@ -1200,7 +1200,9 @@ export async function callMcpTool(
           ...(args.options !== undefined ? { options: asStringArray(args.options, 'options must be a list of strings') } : {}),
         });
       case 'factory_settle':
-        return service.factorySettle(authContext.sessionId);
+        return service.factorySettle(authContext.sessionId, args.answer !== undefined ? asString(args.answer, 'answer must be a string') : undefined);
+      case 'factory_set_paused':
+        return service.setFactoryPaused(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), asBoolean(args.paused, 'paused must be a boolean'));
       case 'factory_attach':
         return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
       case 'factory_merge':

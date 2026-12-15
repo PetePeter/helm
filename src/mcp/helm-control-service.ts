@@ -1894,8 +1894,12 @@ export class HelmControlService extends EventEmitter {
     return matches[0] ?? null;
   }
 
+  /** A refused send is an error back to the sender, never a silent drop, and it leaves a trace in the log. */
   private assertVerdict(verdict: ReturnType<typeof canDeliver>): void {
-    if (!verdict.allowed) throw new Error(verdict.reason);
+    if (!verdict.allowed) {
+      logger.warn(`[Factory] Send refused by the messaging boundary: ${verdict.reason}`);
+      throw new Error(verdict.reason);
+    }
   }
 
   private isFactoryMember(session: SessionInfo | undefined | null): boolean {
@@ -1976,7 +1980,7 @@ export class HelmControlService extends EventEmitter {
     const roleId = caller?.factoryRoleId;
     if (roleId && roleId !== ADHOC_ROLE_ID) throw new Error(`${tool} is not available under the factory role "${roleId}": roles and factories are changed by the user.`);
     // An ad hoc session attached to a factory has no role but is inside the seal, and a role or a factory setting is the confinement.
-    if (caller?.factoryId && (tool === 'role_set' || tool === 'factory_update')) {
+    if (caller?.factoryId && (tool === 'role_set' || tool === 'factory_update' || tool === 'factory_set_paused')) {
       throw new Error(`${tool} is not available to a session that belongs to a factory (an attached ad hoc session included): roles and factories are changed by the user.`);
     }
   }
@@ -2037,8 +2041,14 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.ask(callerSessionId, input);
   }
 
-  factorySettle(callerSessionId: string | undefined) {
-    return this.factoryService.settle(callerSessionId);
+  factorySettle(callerSessionId: string | undefined, answer?: string) {
+    return this.factoryService.settle(callerSessionId, answer);
+  }
+
+  /** Pause or resume a factory. The user's switch: no session inside a factory may flip it. */
+  setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory {
+    this.requireNoFactoryRole(callerSessionId, 'factory_set_paused');
+    return this.requireFactories().setPaused(id, paused);
   }
 
   factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {

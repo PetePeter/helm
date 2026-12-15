@@ -366,24 +366,50 @@ user or a manager of that factory attaches one.
 
 `factory_status` (MCP) and `factory:status` (IPC) return one shape, `FactoryStatus` in
 `src/types/factory.ts`: per factory its settings, `workerCount`, `readyCount`
-(startable plans of the project), `intakeCount` (always 0 until intake exists), the
-`pending` question, and `members` nested by who spawned whom (roots: the factory
+(startable plans of the project), `intakeCount` (always 0 until intake exists), `paused`,
+the open `asks` (oldest first) and the last few `settledAsks`, and `members` nested by who spawned whom (roots: the factory
 manager and attached ad hoc sessions). Live state (dot, mission, ETA, preview) is not
 repeated: the UI joins on `sessionId` with the session store. `factory:changed` pushes
 the same shape, debounced, when a factory or a member's session changes. The IPC
 domain is `factory` (`factoryStatus`, `factoryRoles`, `factoryCreate`,
-`factoryUpdate`, `factoryDelete`, `factoryAttach`, `onFactoryChanged`).
+`factoryUpdate`, `factoryDelete`, `factoryAttach`, `factorySetPaused`, `onFactoryChanged`).
 
 Managers talk to the human **only through Helm's chat**, never the terminal.
 `factory_ask {question, why, options?}` (factory manager or sequence manager) records
-one pending question on the factory, sets the caller `surfaced` (its own row in the
+the caller's ask on the factory (asking again replaces its own), sets the caller `surfaced` (its own row in the
 session list) and posts the question into the caller's chat through the existing
 `sendChat` fan-out, which is what shows it in the chat view and notifies the phone.
-`factory_settle` clears the pending question and `surfaced`; the chat history stays.
-The user answering does **not** settle: the manager decides when to fold back. One open
-question per factory, so a second manager waits for the first to settle. The slot is freed when
-the asker's session is removed, and it moves to the replacement when a CLI switch replaces the
-asker, so a closed session can never wedge the factory's one question.
+`factory_settle {answer?}` moves the caller's ask into `settledAsks` (with `settledAt` and the
+manager's note of the answer, last 10 kept) and clears `surfaced`; the chat history stays.
+The user answering does **not** settle: the manager decides when to fold back. Asks are a list,
+one open ask per manager, so the factory manager and every sequence manager can wait on the
+user at once. An ask is dropped when the asker's session is removed, and it moves to the
+replacement when a CLI switch replaces the asker. The renderer reads asks only through
+`selectPendingBanner` (`renderer/factory/factory-tree.ts`): the oldest ask, plus the count.
+A factory saved with the old single `pending` question loads with it as its only ask.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: factory_ask
+    Open --> Open: factory_ask again (replaces own)
+    Open --> Settled: factory_settle {answer?}
+    Open --> Moved: CLI switch
+    Moved --> Open
+    Open --> [*]: asker removed
+    Settled --> [*]: pushed out after 10
+```
+
+### Pause
+
+The user pauses a factory with `factory_set_paused {factoryId, paused}` (MCP) or
+`factorySetPaused` (IPC). While paused, `factory_spawn` and `factory_merge` are refused with a
+reason; running workers keep running, so nothing in flight is lost. Resuming clears it. The flag
+is stored on the factory (it survives a restart) and is shown as `paused` in status. It is
+separate from the quota cap, which Helm decides by itself. Only the user flips it: it is refused
+to any session inside a factory (attached ad hoc ones included) and hard-denied to peers and phones.
+
+A send the messaging boundary refuses is an error returned to the sender, with the reason, and a
+log line; it is never silently dropped.
 
 A replacement session (quick compact, switch CLI) takes the old one's place in the
 tree: same parent, branch and `surfaced`, and its children are re-parented to it, or
@@ -578,7 +604,7 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
 `role_list`, `role_get`, `role_set` (local only: hard-denied to Fleet peers and
 phones, and to any session that belongs to a factory, since a role is the confinement; it also
 takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
-`factory_get`, `factory_update`, `factory_delete` (the mutators are local only too:
+`factory_get`, `factory_update`, `factory_delete`, `factory_set_paused` (the mutators are local only too:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
 `factory_attach`, `factory_ask`, `factory_settle` are hard-denied to peers and phones too.
 `session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");

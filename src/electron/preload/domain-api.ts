@@ -1371,6 +1371,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   factoryCreate: (params: CreateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:create', params),
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
   factoryDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:delete', id),
+  factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
   factoryAttach: (sessionId: string, factoryId: string): Promise<{ ok: true; sessionId: string; factoryId: string }> => ipcRenderer.invoke('factory:attach', sessionId, factoryId),
   onFactoryChanged: (callback: (status: FactoryStatus) => void) => {
     const listener = (_e: unknown, status: FactoryStatus) => { callback(status); };

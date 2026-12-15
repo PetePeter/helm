@@ -143,6 +143,7 @@ export class HelmFactoryService {
     if (!callerRole?.canSpawn) throw new Error(`Your role "${caller.factoryRoleId}" may not create sessions. Ask your superior.`);
 
     const factory = this.factoryFor(caller, params.factoryId);
+    assertNotPaused(factory, 'spawned');
     // One spawn per factory at a time: the worker cap is read, then a worktree is made (async), then the
     // session exists. Two callers racing through that gap would both see room for the last worker.
     const result = await this.mutex.run(`factory:${factory.id}`, async () => {
@@ -382,6 +383,7 @@ export class HelmFactoryService {
       throw new Error(`Session "${child.name}" can only be merged by the session that spawned it${parent ? ` ("${parent}")` : ''}.`);
     }
     const factory = this.factories().mustGet(child.factoryId);
+    assertNotPaused(factory, 'merged');
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
     const projectDir = project.canonicalPath;
@@ -630,10 +632,13 @@ export class HelmFactoryService {
     return { ok: true, chatSent: chat.sent, ...(chat.reason ? { chatReason: chat.reason } : {}) };
   }
 
-  /** The manager decides when to fold back: clears its pending question and surfaced flag; the chat history stays. Answering never settles by itself. */
-  settle(callerSessionId: string | undefined): { ok: true; settled: boolean } {
+  /**
+   * The manager decides when to fold back: its ask moves to the factory's settled history (with its
+   * note of the answer, if given) and its surfaced flag clears; the chat history stays. Answering never settles by itself.
+   */
+  settle(callerSessionId: string | undefined, answer?: string): { ok: true; settled: boolean } {
     const caller = this.requireManager(callerSessionId, 'factory_settle');
-    const settled = this.factories().clearPending(caller.factoryId!, caller.id);
+    const settled = this.factories().clearPending(caller.factoryId!, caller.id, answer, (this.deps.now ?? Date.now)());
     this.deps.sessionManager.updateSession(caller.id, { surfaced: false });
     return { ok: true, settled };
   }
@@ -735,4 +740,11 @@ function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: st
   return plan
     ? `Your task concerns plan ${plan.humanId} "${plan.title}". Read it with plan_get, do your part, and report to the session that spawned you.`
     : 'Do your part and report to the session that spawned you.';
+}
+
+/** A paused factory starts and lands nothing; what is already running keeps running. */
+function assertNotPaused(factory: Factory, what: string): void {
+  if (factory.paused) {
+    throw new Error(`Factory "${factory.name}" is paused by the user: nothing is ${what} until the user resumes it. Running workers carry on; wait, or ask the user with factory_ask.`);
+  }
 }
