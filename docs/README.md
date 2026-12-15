@@ -36,6 +36,7 @@
 |----------|---------|
 | [session-list-previews.md](session-list-previews.md) | Session List rows — passive 5-line PTY tail, preview mode setting, message-flight envelopes (hold/ack) |
 | [chat-tab.md](chat-tab.md) | Desktop Chat pane — top-level session threads, origin tags, context header, and broker fan-out |
+| [factory-pane.md](factory-pane.md) | Factory dock pane — one factory's FM → SM → worker tree, pending-question banner, quota meters, settings, shared session menu, `openFactoryPane` |
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |
 | [session-close-memories.md](session-close-memories.md) | Save memories on close — retiring state, X row, self-close / re-close / 5-min fallback, per-CLI toggle |
 | [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 7-day rolling bin, restore-with-resume |

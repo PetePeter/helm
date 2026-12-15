@@ -135,6 +135,9 @@ import { useLlmNotificationsStore } from './stores/llmNotifications.js';
 import { useFlashAttention } from './composables/useFlashAttention.js';
 import { listRegisteredPanes, useDockWorkspace } from './composables/useDockWorkspace.js';
 import { usePeerSessionPanes } from './composables/usePeerSessionPanes.js';
+import { useFactoryPane } from './composables/useFactoryPane.js';
+import { createFactoryNavigator, installFactoryNavigator } from './factory/factory-navigator.js';
+import { PANE_FACTORY } from './factory/factory-pane.js';
 import { createDockViewRouting } from './composables/useDockViewRouting.js';
 import DockViewMenu from './components/dock/DockViewMenu.vue';
 import DockWorkspace from './components/dock/DockWorkspace.vue';
@@ -455,6 +458,19 @@ const {
 });
 const { settingsVoiceConfig, loadVoiceConfig, onVoiceUpdateField } = useVoiceSettingsController();
 const peerSessionPanes = usePeerSessionPanes(dockWorkspace);
+const factoryPane = useFactoryPane(dockWorkspace);
+// The Factory pane moves the main area through the shell, never the dock directly.
+const uninstallFactoryNavigator = installFactoryNavigator(createFactoryNavigator({
+  navigateToSession: (id) => navStore.navigateToSession(id),
+  activateSession: (id) => navStore.activateSession(id),
+  syncSidebarToSession: (id) => navStore.syncSidebarToSession(id),
+  activatePane: async (paneId) => {
+    // Registration is watcher-driven; a pane opened in the same tick as the
+    // factory was selected must exist before it can be activated.
+    if (paneId === PANE_FACTORY) factoryPane.ensureOpen();
+    await activateDockPane(paneId);
+  },
+}));
 
 const firstRunOnboarding = useFirstRunOnboarding({
   getCompleted: () => configClient.configGetOnboardingCompleted(),
@@ -929,6 +945,7 @@ onMounted(async () => {
   // Subscribe app-wide, NOT from the Peers tab: an inbound pairing request must
   // raise its dialog even when Settings has never been opened this session.
   peerSessionPanes.start();
+  factoryPane.start();
   void artifactViewer.setActiveSession(state.activeSessionId ?? null);
 
   // One listener for the whole window. Workspace keys and the modal bridge
@@ -1087,6 +1104,8 @@ onMounted(async () => {
 onUnmounted(() => {
   stopNewItemPulses?.();
   peerSessionPanes.stop();
+  factoryPane.stop();
+  uninstallFactoryNavigator();
   for (const cleanup of keyHandlerCleanups.splice(0)) cleanup();
   uninstallKeyRouter?.();
   uninstallKeyRouter = null;
