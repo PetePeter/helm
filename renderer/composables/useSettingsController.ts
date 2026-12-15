@@ -14,6 +14,27 @@ import { trackSave } from './useAutosave.js';
 import { isWindows } from '../utils/platform.js';
 import { headlessCommandToEdit } from '../../src/session/headless-command.js';
 import { resolveSettingsPage } from '../components/settings/settings-registry.js';
+import { cloneDefaultComfyUiConfig } from '../../src/session/comfyui/comfyui-config.js';
+import type { HookDenyRule } from '../../src/session/hooks/hook-policy.js';
+
+/** A new tool's kind; fixed for the tool's life. */
+export type NewToolKind = 'cli' | 'api' | 'comfyui';
+const NEW_TOOL_NAMES: Record<NewToolKind, string> = { cli: 'New CLI type', api: 'New API tool', comfyui: 'New ComfyUI tool' };
+
+/**
+ * Deny rules in force per provider: the first CLI type whose hooks block names
+ * that provider, the same lookup the hook policy uses at run time.
+ */
+export function denyRulesByProvider(cliTypes: Record<string, any>): Record<string, HookDenyRule[]> {
+  const out: Record<string, HookDenyRule[]> = {};
+  for (const config of Object.values(cliTypes ?? {})) {
+    const provider = config?.hooks?.provider;
+    if (typeof provider === 'string' && !(provider in out)) {
+      out[provider] = Array.isArray(config.hooks.denyRules) ? config.hooks.denyRules : [];
+    }
+  }
+  return out;
+}
 
 export interface SettingsBindingProfile {
   id: string;
@@ -350,9 +371,9 @@ export function useSettingsController(options: {
   }
 
   /** Add creates the type at once (autosave model); returns the new id to select. */
-  async function onToolAdd(): Promise<string | null> {
+  async function onToolAdd(kind: NewToolKind = 'cli'): Promise<string | null> {
     return addToolFrom({
-      name: makeUniqueName('New CLI type'),
+      name: makeUniqueName(NEW_TOOL_NAMES[kind]),
       env: [],
       initialPromptDelay: 0,
       spawnCommand: '',
@@ -373,7 +394,11 @@ export function useSettingsController(options: {
       submitSuffix: '\\r',
       helmActions: { clear: '', compact: '', export: '', stop: '' },
       initialPrompt: [],
-      api: null,
+      noPromptCache: kind === 'comfyui',
+      api: kind === 'api'
+        ? { baseUrl: 'http://127.0.0.1:8080/v1', model: '', apiKeyEnv: '', allowedTools: [], systemPrompt: '', maxToolRounds: 25, slots: 1 }
+        : null,
+      comfyUi: kind === 'comfyui' ? cloneDefaultComfyUiConfig() : null,
     }, 'Added');
   }
 
@@ -418,7 +443,11 @@ export function useSettingsController(options: {
       const value = toolsData?.cliTypes?.[key];
       if (!value) return null;
       await loadToolEditorProfiles();
-      return buildToolEditorData(value, key);
+      return {
+        ...buildToolEditorData(value, key),
+        provider: value.provider ?? '',
+        denyRulesByProvider: denyRulesByProvider(toolsData.cliTypes),
+      };
     } catch (error) {
       console.error('Failed to load tool for edit:', error);
       return null;
@@ -439,6 +468,17 @@ export function useSettingsController(options: {
       buildToolEditorOptions(values),
     );
     if (!result.success) throw new Error(result.error || 'Could not save the CLI type');
+    await refreshAfterToolChange();
+    return true;
+  }
+
+  /** Provider mapping is written at once on its own channel, then the list refreshes. */
+  async function setToolProvider(key: string, provider: 'claude' | 'codex' | 'copilot' | null): Promise<boolean> {
+    const result = await toolsClient.toolsSetCliTypeProvider(key, provider);
+    if (!result.success) {
+      logEvent(`Could not save the provider: ${result.error || 'unknown error'}`);
+      return false;
+    }
     await refreshAfterToolChange();
     return true;
   }
@@ -899,6 +939,7 @@ export function useSettingsController(options: {
     loadBindingProfiles,
     validateCliTypeName,
     onToolAdd,
+    setToolProvider,
     loadToolForEdit,
     saveTool,
     toolEditorBindingProfiles,

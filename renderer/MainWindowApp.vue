@@ -418,6 +418,7 @@ const {
   loadToolForEdit,
   saveTool,
   onToolAdd,
+  setToolProvider,
   onToolClone,
   onToolDelete,
   onToolReorder,
@@ -1201,6 +1202,7 @@ onUnmounted(() => {
                 :load="loadToolForEdit"
                 :save="saveTool"
                 :add="onToolAdd"
+                :set-provider="setToolProvider"
                 :clone="onToolClone"
                 :remove="onToolDelete"
                 :move="onToolReorder"

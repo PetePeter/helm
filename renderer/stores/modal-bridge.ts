@@ -9,6 +9,7 @@
  */
 
 import { reactive } from 'vue';
+import type { HookDenyRule } from '../../src/session/hooks/hook-policy.js';
 import { isValidContextLimits, type ContextLimits } from '../../src/session/context-limits.js';
 import { getTerminalManager } from '../runtime/terminal-provider.js';
 import { useEscProtection } from '../composables/useEscProtection.js';
@@ -337,6 +338,10 @@ export interface ToolEditorComfyUiConfig {
 }
 
 export interface ToolEditorBridgeData {
+  /** Which CLI family this tool speaks; absent = not mapped. Saved on its own channel. */
+  provider?: string;
+  /** Deny rules in force per provider, shown read only. */
+  denyRulesByProvider?: Record<string, HookDenyRule[]>;
   /** Present = API tool; null/absent = a CLI spawned in a PTY. */
   api?: ToolEditorApiConfig | null;
   comfyUi?: ToolEditorComfyUiConfig | null;
