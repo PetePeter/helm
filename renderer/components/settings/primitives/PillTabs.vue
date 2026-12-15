@@ -19,7 +19,7 @@ useSettingsSubTabs(() => props.tabs.map((tab) => tab.id), () => props.modelValue
       class="pill-tabs__tab focusable"
       :class="{ 'pill-tabs__tab--active': tab.id === modelValue }"
       role="tab"
-      :aria-selected="String(tab.id === modelValue)"
+      :aria-selected="tab.id === modelValue"
       @click="emit('update:modelValue', tab.id)"
     >{{ tab.label }}</button>
   </div>

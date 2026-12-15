@@ -845,7 +845,7 @@ onMounted(async () => {
               <template v-for="g in HOOK_INJECTION_GROUPS" :key="g.group">
                 <tr class="te-hook-table__group">
                   <td>
-                    <button type="button" class="te-disclosure focusable" :aria-expanded="String(isOpen(`hooks:${g.group}`))" @click="toggleOpen(`hooks:${g.group}`)">
+                    <button type="button" class="te-disclosure focusable" :aria-expanded="isOpen(`hooks:${g.group}`)" @click="toggleOpen(`hooks:${g.group}`)">
                       <span class="te-disclosure__caret" :class="{ 'te-disclosure__caret--open': isOpen(`hooks:${g.group}`) }">▸</span>{{ g.group }}
                     </button>
                   </td>
@@ -897,7 +897,7 @@ onMounted(async () => {
             <button
               v-for="m in CACHE_MODES" :key="m.id" type="button" role="radio"
               class="te-seg__opt focusable" :class="{ 'te-seg__opt--active': cacheMode === m.id }"
-              :aria-checked="String(cacheMode === m.id)" @click="cacheMode = m.id"
+              :aria-checked="cacheMode === m.id" @click="cacheMode = m.id"
             >{{ m.label }}</button>
           </div>
           <p class="te-section__hint">

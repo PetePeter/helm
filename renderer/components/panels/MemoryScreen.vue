@@ -347,7 +347,7 @@ onUnmounted(disposeMemoryChangedSubscription);
       :visible="true"
       modal-id="memory-delete-confirm"
       title="Delete memory?"
-      aria-label="Confirm memory deletion"
+      ariaLabel="Confirm memory deletion"
       :buttons="[{ id: 'delete', label: 'Delete', variant: 'danger' }, { id: 'cancel', label: 'Cancel', variant: 'secondary' }]"
       :selected-index="0"
       cancel-action-id="cancel"

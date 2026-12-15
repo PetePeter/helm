@@ -137,7 +137,7 @@ async function onCheckNow(): Promise<void> {
       :visible="confirmingDowngrade"
       modal-id="confirm-version-downgrade"
       title="Downgrade Helm?"
-      aria-label="Confirm downgrade"
+      ariaLabel="Confirm downgrade"
       :buttons="[{ id: 'cancel', label: 'Keep current version', variant: 'secondary' }, { id: 'downgrade', label: 'Downgrade', variant: 'danger' }]"
       :selected-index="confirmIndex"
       cancel-action-id="cancel"
