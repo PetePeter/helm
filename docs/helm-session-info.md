@@ -28,7 +28,12 @@ multi-step request; see [session-eta.md](session-eta.md).
 
 When Helm cannot report a value, `context` is `{ "known": false, "reason": ... }`. Reasons include `no-transcript` (no transcript path or it cannot be read), `no-usage-yet` (a readable transcript has no usage record yet), `unsupported-cli` (the CLI does not report live context usage), `remote` (the session is hosted by a peer), and `api-unavailable` (an API session process is not available). Helm omits `context` when a global-token caller has no session. It never reports zero as a known size.
 
-Context lookup is deliberately limited to `session_info` and `session_get`: reading a CLI transcript may inspect up to 1 MB, so `session_list` and the session feed do not include it.
+Context comes from a CLI's transcript tail (up to 1 MB), and `session_list` is polled about once a second by the phone and by every manager session, so the two paths differ:
+
+- `session_info` and `session_get` are exact. They `stat` the transcript and re-read its tail only when its size or modification time changed (`TranscriptUsageCache.read`).
+- `session_list` and the session feed carry a compact `context` (tokens, window, level) per row and do **no file I/O on the call**. `TranscriptUsageCache.latest` answers from memory and, when an entry is missing or older than 2 s, refreshes it in the background with an async `stat` plus an async tail read only if the file changed. A row can therefore lag the transcript by a couple of seconds. Before an entry exists, the row shows the snapshot the hook-driven `SessionContextUsageTracker` persisted on the session (`contextUsage`), or no `context` at all.
+
+The tracker's hook refreshes go through the same shared cache (`sharedTranscriptUsageCache`), so a transcript read by either is not read again by the other.
 
 ### Session Identity (Optional)
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readTranscriptUsage, readTranscriptUsageDetails } from '../../src/session/transcript-usage';
+import { readTranscriptUsage, readTranscriptUsageDetails, readTranscriptUsageDetailsAsync } from '../../src/session/transcript-usage';
 
 let dir: string;
 
@@ -123,5 +123,22 @@ describe('readTranscriptUsage', () => {
     expect(readTranscriptUsage(undefined)).toBeUndefined();
     expect(readTranscriptUsage(join(dir, 'absent.jsonl'))).toBeUndefined();
     expect(readTranscriptUsage(transcript([{ type: 'user', message: { role: 'user', content: 'hi' } }]))).toBeUndefined();
+  });
+});
+
+describe('readTranscriptUsageDetailsAsync', () => {
+  it('finds the same usage as the sync reader, including behind a large tool result', async () => {
+    const path = transcript([
+      claudeReply({ input_tokens: 777, output_tokens: 0 }),
+      { type: 'user', message: { role: 'user', content: 'x'.repeat(300_000) } },
+    ]);
+    expect(await readTranscriptUsageDetailsAsync(path)).toEqual(readTranscriptUsageDetails(path));
+    expect(await readTranscriptUsageDetailsAsync(path)).toMatchObject({ status: 'usage', usage: { contextTokens: 777 } });
+  });
+
+  it('reports unavailable for a missing file and honours the tail limit', async () => {
+    expect(await readTranscriptUsageDetailsAsync(join(dir, 'absent.jsonl'))).toEqual({ status: 'unavailable' });
+    const path = transcript([claudeReply({ input_tokens: 5, output_tokens: 0 }), { type: 'user', message: { role: 'user', content: 'x'.repeat(10_000) } }]);
+    expect(await readTranscriptUsageDetailsAsync(path, 4096)).toEqual({ status: 'no-usage' });
   });
 });

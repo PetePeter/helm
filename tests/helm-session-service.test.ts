@@ -3,12 +3,13 @@
  */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HelmSessionService } from '../src/mcp/services/helm-session-service.js';
 import { SessionManager } from '../src/session/manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
+import { TranscriptUsageCache, fsTranscriptIo, type TranscriptUsageIo } from '../src/session/transcript-usage-cache.js';
 
 let contextDir: string;
 
@@ -402,6 +403,106 @@ describe('HelmSessionService context size', () => {
     service.setApiContextSizeLookup(() => ({ available: true, tokens: 2_500 }));
 
     expect(service.getSession('hot')?.context).toMatchObject({ limits: { amber: 1_000, red: 2_000 }, level: 'hot' });
+  });
+});
+
+describe('HelmSessionService session_list does not read transcripts on the call path', () => {
+  const claudeReply = (tokens: number) => JSON.stringify({
+    type: 'assistant',
+    timestamp: '2026-12-16T00:00:00Z',
+    message: { role: 'assistant', content: [], usage: { input_tokens: tokens, output_tokens: 0 } },
+  }) + '\n';
+
+  /** Real transcripts and a real SessionManager; the cache's filesystem calls are counted. */
+  function setup(sessionCount = 3, snapshotTokens?: number) {
+    const calls = { statSync: 0, readSync: 0, stat: 0, read: 0 };
+    const io: TranscriptUsageIo = {
+      statSync: (path) => { calls.statSync++; return fsTranscriptIo.statSync(path); },
+      readSync: (path, tail) => { calls.readSync++; return fsTranscriptIo.readSync(path, tail); },
+      stat: (path) => { calls.stat++; return fsTranscriptIo.stat(path); },
+      read: (path, tail) => { calls.read++; return fsTranscriptIo.read(path, tail); },
+    };
+    let now = 1_000_000;
+    const cache = new TranscriptUsageCache({ io, now: () => now, revalidateAfterMs: 2_000 });
+    const sessionManager = new SessionManager();
+    const paths: string[] = [];
+    for (let i = 0; i < sessionCount; i++) {
+      const cliTranscriptPath = join(contextDir, `t${i}.jsonl`);
+      writeFileSync(cliTranscriptPath, claudeReply(10_000 * (i + 1)));
+      paths.push(cliTranscriptPath);
+      sessionManager.addSession({
+        id: `s${i}`, name: `S${i}`, cliType: 'claude', cliTranscriptPath,
+        ...(snapshotTokens !== undefined
+          ? { contextUsage: { tokens: snapshotTokens, window: 200_000, source: 'transcript' as const } }
+          : {}),
+      } as any, true);
+    }
+    const config = { getCliTypeEntry: () => ({ contextWindow: 200_000 }), getCliTypeLabel: (cliType: string) => cliType };
+    const service = new HelmSessionService(
+      sessionManager, makePtyManager() as any, config as any, makePlanManager() as any, undefined, cache,
+    );
+    const tokens = () => service.listSessions().map((row) => row.context?.tokens);
+    const total = () => calls.statSync + calls.readSync + calls.stat + calls.read;
+    return { service, cache, calls, total, paths, tokens, advance: (ms: number) => { now += ms; } };
+  }
+
+  it('answers a cold list from the persisted snapshot without any sync file I/O, then catches up', async () => {
+    const { tokens, calls, cache } = setup(3, 4_242);
+
+    expect(tokens()).toEqual([4_242, 4_242, 4_242]);
+    expect(calls.statSync + calls.readSync).toBe(0);
+
+    await cache.whenIdle();
+    expect(tokens()).toEqual([10_000, 20_000, 30_000]);
+  });
+
+  it('leaves the row without a context, rather than blocking, when nothing is known yet', async () => {
+    const { tokens, calls, cache } = setup(2);
+
+    expect(tokens()).toEqual([undefined, undefined]);
+    expect(calls.statSync + calls.readSync).toBe(0);
+    await cache.whenIdle();
+    expect(tokens()).toEqual([10_000, 20_000]);
+  });
+
+  it('does no file I/O when nothing changed, however often it is polled', async () => {
+    const { tokens, total, cache, paths, advance } = setup(5);
+    tokens();
+    await cache.whenIdle();
+    const warm = total();
+    for (const path of paths) rmSync(path); // the next answers cannot come from disk
+
+    for (let i = 0; i < 100; i++) {
+      advance(5);
+      expect(tokens()).toEqual([10_000, 20_000, 30_000, 40_000, 50_000]);
+    }
+    await cache.whenIdle();
+    expect(total()).toBe(warm);
+  });
+
+  it('serves the old value at once when a transcript changed, and the new one after the background refresh', async () => {
+    const { tokens, calls, cache, paths, advance } = setup(2);
+    tokens();
+    await cache.whenIdle();
+
+    appendFileSync(paths[0], claudeReply(99_000));
+    advance(2_000);
+    expect(tokens()).toEqual([10_000, 20_000]);
+    await cache.whenIdle();
+
+    expect(tokens()).toEqual([99_000, 20_000]);
+    // Only the changed transcript was read again; the unchanged one cost a stat.
+    expect(calls.read).toBe(3);
+    expect(calls.stat).toBe(4);
+    expect(calls.readSync).toBe(0);
+  });
+
+  it('keeps session_get exact: a changed transcript is read on the call, without waiting for the interval', () => {
+    const { service, paths } = setup(1);
+    expect(service.getSession('s0')?.context).toMatchObject({ known: true, tokens: 10_000 });
+
+    appendFileSync(paths[0], claudeReply(77_000));
+    expect(service.getSession('s0')?.context).toMatchObject({ known: true, tokens: 77_000 });
   });
 });
 

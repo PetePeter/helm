@@ -5,7 +5,7 @@ import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { TerminalReadMode, TerminalTail } from '../../session/terminal-output-buffer.js';
-import type { SessionInfo } from '../../types/session.js';
+import type { SessionContextUsageSnapshot, SessionInfo } from '../../types/session.js';
 import type { SessionTodo } from '../../types/todo.js';
 import type { SessionEtaInput } from '../../session/session-eta.js';
 import { createSessionEta } from '../../session/session-eta.js';
@@ -26,6 +26,8 @@ import { keepWarmFor } from '../../session/keep-warmer.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
 import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
+import { sharedTranscriptUsageCache, type TranscriptUsageCache } from '../../session/transcript-usage-cache.js';
+import type { TranscriptUsageResult } from '../../session/transcript-usage.js';
 import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
@@ -68,6 +70,8 @@ export class HelmSessionService {
     private readonly configLoader: ConfigLoader,
     planManager: import('../../session/plan-manager.js').PlanManager,
     private readonly projectStore?: ProjectStore,
+    /** Shared with the hook-driven context tracker, so a read by either serves both. */
+    private readonly transcriptUsage: TranscriptUsageCache = sharedTranscriptUsageCache,
   ) {
     this.planService = new HelmSessionPlanService(sessionManager, planManager, configLoader);
     this.retirer = new SessionRetirer({
@@ -158,9 +162,13 @@ export class HelmSessionService {
     return { ...this.toSessionSummary(session, context), context };
   }
 
-  /** The context size plus the amber/red limits the session row draws, so an LLM sees what the user sees. */
-  private contextWithLevel(session: SessionInfo): SessionContextSize {
-    const context = this.contextSizeFor(session);
+  /**
+   * The context size plus the amber/red limits the session row draws, so an LLM sees what the user sees.
+   * `fresh` checks the transcript's size/mtime and re-reads it if it moved (one session: session_get,
+   * session_info). `cached` never touches the disk (every row of session_list); see contextSizeFor.
+   */
+  private contextWithLevel(session: SessionInfo, source: ContextSource = 'fresh'): SessionContextSize {
+    const context = this.contextSizeFor(session, source);
     if (!context.known) return context;
     const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), context.window);
     return {
@@ -509,7 +517,7 @@ export class HelmSessionService {
     return this.planService.claimPlan(sessionRef, planId);
   }
 
-  private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session)): SessionSummary {
+  private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session, 'cached')): SessionSummary {
     // While the dot is green, the session is active right now, so report "now".
     // Otherwise report the frozen last-active moment (fall back to createdAt).
     const isActive = session.activityLevel === 'active';
@@ -570,7 +578,7 @@ export class HelmSessionService {
     };
   }
 
-  private contextSizeFor(session: SessionInfo): SessionContextSize {
+  private contextSizeFor(session: SessionInfo, source: ContextSource): SessionContextSize {
     if (session.contextUsage?.source === 'statusline' && session.contextUsage.tokens > 0) {
       const window = session.contextUsage.window;
       return {
@@ -594,6 +602,13 @@ export class HelmSessionService {
     }, {
       contextWindow: cliEntry?.contextWindow,
       ...(apiContext ? { apiContext } : {}),
+      // A list is polled about once a second by the phone and every manager, and a
+      // transcript tail is a 1 MB read: rows answer from memory (refreshed in the
+      // background) and, before anything is cached, from the snapshot the hook-driven
+      // tracker persisted on the session.
+      readUsage: source === 'fresh'
+        ? (path) => this.transcriptUsage.read(path)
+        : (path) => this.transcriptUsage.latest(path) ?? usageFromSnapshot(session.contextUsage),
     });
   }
 
@@ -624,4 +639,17 @@ export class HelmSessionService {
   private requireWorkingDirectory(dirPath: string) {
     return resolveWorkingDirectory(this.configLoader, this.projectStore, dirPath);
   }
+}
+
+/** How a context size is obtained: validated against the file now, or from memory only. */
+type ContextSource = 'fresh' | 'cached';
+
+/** The tracker's persisted reading, shaped like a transcript read, for rows whose cache is still cold. */
+function usageFromSnapshot(snapshot: SessionContextUsageSnapshot | undefined): TranscriptUsageResult {
+  if (!snapshot || !(snapshot.tokens > 0)) return { status: 'no-usage' };
+  return {
+    status: 'usage',
+    usage: { contextTokens: snapshot.tokens, ...(snapshot.window ? { contextWindow: snapshot.window } : {}) },
+    ...(snapshot.measuredAtIso ? { measuredAtIso: snapshot.measuredAtIso } : {}),
+  };
 }

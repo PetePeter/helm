@@ -22,6 +22,7 @@ import {
 } from '../session/quota-usage.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import { resolveSessionContextSize, type ApiSessionContextSize } from '../session/context-size.js';
+import { sharedTranscriptUsageCache } from '../session/transcript-usage-cache.js';
 import { dormantAfterMs } from '../session/prompt-staleness.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
@@ -336,6 +337,8 @@ export class ProfileRuntimeComposition {
           }, {
             contextWindow: cli?.contextWindow,
             ...(session.apiTool ? { apiContext: apiContextSize(session.id) } : {}),
+            // The session list reads the same cache, so what a hook refresh learns is what rows show.
+            readUsage: path => sharedTranscriptUsageCache.read(path),
           });
         },
       });
