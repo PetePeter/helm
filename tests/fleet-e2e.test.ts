@@ -87,6 +87,10 @@ class FakeControlService {
     return this.sessions.find((s) => s.id === ref || s.name === ref) ?? null;
   }
 
+  lookupSession(ref: string) {
+    return this.getSession(ref);
+  }
+
   sendTextToSession(sessionRef: string, text: string, options: { senderSessionId?: string }) {
     this.writes.push({ sessionId: sessionRef, text, senderSessionId: options?.senderSessionId });
     return { delivered: true, sessionId: sessionRef };

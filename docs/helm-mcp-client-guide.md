@@ -369,7 +369,7 @@ See [session-eta.md](session-eta.md) for the record and display details.
 
 `session_info` includes your context size at startup. For routine checks, call `session_get` with `{ "sessionId": process.env.HELM_SESSION_ID }`; it returns the same positive token count, source, and transcript timestamp in a smaller response. If the count is not available, inspect `context.reason`; do not infer a size from earlier chat badges.
 
-These calls read a bounded transcript tail for CLI sessions. `session_list` and its change feed intentionally omit context size so listing sessions does not read up to 1 MB per row.
+`session_get` and `session_info` check the transcript's size and modification time and read a bounded tail only if it changed. `session_list` and its change feed carry a compact `context` per row from an in-memory cache that refreshes in the background (see [helm-session-info.md](helm-session-info.md)), so listing never reads a transcript and a row can lag a couple of seconds.
 
 ## Restarting Helm: the `helm_restart` ritual
 

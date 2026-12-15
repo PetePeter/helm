@@ -74,6 +74,7 @@ export function createProfileRuntimeMcpServiceSet(
   );
   service.setRestartAllowed(getMainProcessAdminGuard().isAdmin(runtime.userProfileId));
   service.sessionChangeFeed.attach(runtime.sessionManager);
+  service.watchSessionContext();
   service.setNotificationManager(options.notificationManager);
   service.setChatBroker(options.chatBroker);
   service.setMessageFlightSink(options.messageFlightSink);

@@ -5,12 +5,12 @@ import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { TerminalReadMode, TerminalTail } from '../../session/terminal-output-buffer.js';
-import type { SessionInfo } from '../../types/session.js';
+import type { SessionContextUsageSnapshot, SessionInfo, SessionRemovedEvent } from '../../types/session.js';
 import type { SessionTodo } from '../../types/todo.js';
 import type { SessionEtaInput } from '../../session/session-eta.js';
 import { createSessionEta } from '../../session/session-eta.js';
 import { etaWhereOf, type EtaTracker } from '../../session/eta-tracker.js';
-import type { SessionDetails, SessionSummary, SessionTerminalTailResponse } from '../helm-control-service.js';
+import type { SessionDetails, SessionLookup, SessionSummary, SessionTerminalTailResponse } from '../helm-control-service.js';
 import { spawnConfiguredSession, type SessionSpawnPreparation } from '../../session/configured-session-spawn.js';
 import { HelmSessionPlanService } from './helm-session-plan-service.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
@@ -26,6 +26,8 @@ import { keepWarmFor } from '../../session/keep-warmer.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
 import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
+import { sharedTranscriptUsageCache, type TranscriptUsageCache } from '../../session/transcript-usage-cache.js';
+import type { TranscriptUsageResult } from '../../session/transcript-usage.js';
 import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
@@ -68,6 +70,8 @@ export class HelmSessionService {
     private readonly configLoader: ConfigLoader,
     planManager: import('../../session/plan-manager.js').PlanManager,
     private readonly projectStore?: ProjectStore,
+    /** Shared with the hook-driven context tracker, so a read by either serves both. */
+    private readonly transcriptUsage: TranscriptUsageCache = sharedTranscriptUsageCache,
   ) {
     this.planService = new HelmSessionPlanService(sessionManager, planManager, configLoader);
     this.retirer = new SessionRetirer({
@@ -80,8 +84,61 @@ export class HelmSessionService {
   }
 
   dispose(): void {
+    this.unwatchContext();
     this.retirer.dispose();
   }
+
+  /**
+   * Keep the transcript cache and the change feed honest about context.
+   *
+   * A row's context is refreshed in the background (see TranscriptUsageCache), and
+   * nothing in the session manager moves when that read lands, so a CLI with a
+   * transcript but no hooks would never re-send its row to a `since=` caller.
+   * `onRowChanged` is told which rows a background read changed. The same
+   * watch forgets a closed session's transcript, and the old path of one whose
+   * transcript moved, so the cache holds only what is in use.
+   */
+  watchContext(onRowChanged: (sessionId: string) => void): void {
+    this.unwatchContext();
+    const sessions = this.sessionManager;
+    const pathOf = new Map<string, string>();
+    for (const session of sessions.getAllSessions()) {
+      if (session.cliTranscriptPath) pathOf.set(session.id, session.cliTranscriptPath);
+    }
+
+    const offChange = this.transcriptUsage.onChange((path) => {
+      for (const session of sessions.getAllSessions()) {
+        if (session.cliTranscriptPath === path) onRowChanged(session.id);
+      }
+    });
+    const onSession = (session: SessionInfo) => {
+      const previous = pathOf.get(session.id);
+      if (session.cliTranscriptPath) pathOf.set(session.id, session.cliTranscriptPath);
+      else pathOf.delete(session.id);
+      if (previous && previous !== session.cliTranscriptPath) this.transcriptUsage.forget(previous);
+    };
+    const onRemoved = (event: SessionRemovedEvent) => {
+      const path = pathOf.get(event.sessionId) ?? event.session?.cliTranscriptPath;
+      pathOf.delete(event.sessionId);
+      if (path) this.transcriptUsage.forget(path);
+    };
+    sessions.on('session:added', onSession);
+    sessions.on('session:updated', onSession);
+    sessions.on('session:removed', onRemoved);
+    this.stopWatchingContext = () => {
+      offChange();
+      sessions.off('session:added', onSession);
+      sessions.off('session:updated', onSession);
+      sessions.off('session:removed', onRemoved);
+    };
+  }
+
+  /** Stop what `watchContext` started. Safe to call when nothing is watching. */
+  unwatchContext(): void {
+    this.stopWatchingContext?.();
+    this.stopWatchingContext = undefined;
+  }
+  private stopWatchingContext?: () => void;
 
   /** Late-bound: the RuntimeGroupManager lives in the main process orchestrator. */
   setRuntimeGroupManager(manager: RuntimeGroupManager): void {
@@ -151,6 +208,17 @@ export class HelmSessionService {
       .map((session) => this.toSessionSummary(session));
   }
 
+  /**
+   * Who a reference (id or exact name) names, without building a row: no git
+   * branch, todos or context, so no transcript is touched. For callers that
+   * only need to know the session exists, its id, or whether it lives on a peer.
+   */
+  lookupSession(sessionRef: string): SessionLookup | null {
+    const session = this.findSession(sessionRef);
+    if (!session) return null;
+    return { id: session.id, name: session.name, ...(session.remote ? { remote: { ...session.remote } } : {}) };
+  }
+
   getSession(sessionRef: string): SessionDetails | null {
     const session = this.findSession(sessionRef);
     if (!session) return null;
@@ -158,9 +226,13 @@ export class HelmSessionService {
     return { ...this.toSessionSummary(session, context), context };
   }
 
-  /** The context size plus the amber/red limits the session row draws, so an LLM sees what the user sees. */
-  private contextWithLevel(session: SessionInfo): SessionContextSize {
-    const context = this.contextSizeFor(session);
+  /**
+   * The context size plus the amber/red limits the session row draws, so an LLM sees what the user sees.
+   * `fresh` checks the transcript's size/mtime and re-reads it if it moved (one session: session_get,
+   * session_info). `cached` never touches the disk (every row of session_list); see contextSizeFor.
+   */
+  private contextWithLevel(session: SessionInfo, source: ContextSource = 'fresh'): SessionContextSize {
+    const context = this.contextSizeFor(session, source);
     if (!context.known) return context;
     const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), context.window);
     return {
@@ -509,7 +581,7 @@ export class HelmSessionService {
     return this.planService.claimPlan(sessionRef, planId);
   }
 
-  private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session)): SessionSummary {
+  private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session, 'cached')): SessionSummary {
     // While the dot is green, the session is active right now, so report "now".
     // Otherwise report the frozen last-active moment (fall back to createdAt).
     const isActive = session.activityLevel === 'active';
@@ -570,7 +642,7 @@ export class HelmSessionService {
     };
   }
 
-  private contextSizeFor(session: SessionInfo): SessionContextSize {
+  private contextSizeFor(session: SessionInfo, source: ContextSource): SessionContextSize {
     if (session.contextUsage?.source === 'statusline' && session.contextUsage.tokens > 0) {
       const window = session.contextUsage.window;
       return {
@@ -594,6 +666,13 @@ export class HelmSessionService {
     }, {
       contextWindow: cliEntry?.contextWindow,
       ...(apiContext ? { apiContext } : {}),
+      // A list is polled about once a second by the phone and every manager, and a
+      // transcript tail is a 1 MB read: rows answer from memory (refreshed in the
+      // background) and, before anything is cached, from the snapshot the hook-driven
+      // tracker persisted on the session.
+      readUsage: source === 'fresh'
+        ? (path) => this.transcriptUsage.read(path)
+        : (path) => this.transcriptUsage.latest(path) ?? usageFromSnapshot(session.contextUsage),
     });
   }
 
@@ -624,4 +703,17 @@ export class HelmSessionService {
   private requireWorkingDirectory(dirPath: string) {
     return resolveWorkingDirectory(this.configLoader, this.projectStore, dirPath);
   }
+}
+
+/** How a context size is obtained: validated against the file now, or from memory only. */
+type ContextSource = 'fresh' | 'cached';
+
+/** The tracker's persisted reading, shaped like a transcript read, for rows whose cache is still cold. */
+function usageFromSnapshot(snapshot: SessionContextUsageSnapshot | undefined): TranscriptUsageResult {
+  if (!snapshot || !(snapshot.tokens > 0)) return { status: 'no-usage' };
+  return {
+    status: 'usage',
+    usage: { contextTokens: snapshot.tokens, ...(snapshot.window ? { contextWindow: snapshot.window } : {}) },
+    ...(snapshot.measuredAtIso ? { measuredAtIso: snapshot.measuredAtIso } : {}),
+  };
 }

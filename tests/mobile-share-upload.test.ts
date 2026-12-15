@@ -46,6 +46,7 @@ function build(allow: string[] = ['*']) {
   });
   const service = {
     getSession: (id: string) => (id === SESSION ? { id } : null),
+    lookupSession: (id: string) => (id === SESSION ? { id } : null),
     openShareUpload: (target: string, deviceId: string, input: Record<string, unknown>) =>
       uploads.openShare(deviceId, { ...(input as { filename: string; sizeBytes: number; sha256: string }), sessionId: target }),
     commitShareUpload: (deviceId: string, uploadId: string) => uploads.commitShare(deviceId, uploadId),

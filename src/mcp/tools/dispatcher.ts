@@ -172,11 +172,11 @@ function requireCallerSession(authContext: AuthContext, tool: string): string {
 function draftTarget(service: HelmControlService, authContext: AuthContext, args: Record<string, unknown>, tool: string): string {
   const caller = requireCallerSession(authContext, tool);
   if (typeof args.sessionId !== 'string' || !args.sessionId.trim()) return caller;
-  // getSession also matches names: compare ids so a row named "mobile:x" is no pass.
-  if (tool !== 'session_draft_get' && service.getSession(caller)?.id !== caller) {
+  // lookupSession also matches names: compare ids so a row named "mobile:x" is no pass.
+  if (tool !== 'session_draft_get' && service.lookupSession(caller)?.id !== caller) {
     throw new Error(`${tool}: only Helm sessions can write another session's draft.`);
   }
-  const target = service.getSession(args.sessionId);
+  const target = service.lookupSession(args.sessionId);
   if (!target) throw new Error(`Session not found: ${args.sessionId}`);
   return target.id;
 }
@@ -235,7 +235,7 @@ function requireOwnEta(authContext: AuthContext, args: Record<string, unknown>, 
  */
 function requireTargetSession(service: HelmControlService, args: Record<string, unknown>): string {
   const ref = asString(args.sessionId, 'sessionId is required');
-  if (!service.getSession(ref)) throw new Error(`Session not found: ${ref}`);
+  if (!service.lookupSession(ref)) throw new Error(`Session not found: ${ref}`);
   return ref;
 }
 
@@ -250,7 +250,7 @@ function forwardIfRemoteRow(
   tool: string,
   args: Record<string, unknown>,
 ): Promise<unknown> | undefined {
-  const remote = service.getSession(sessionId)?.remote;
+  const remote = service.lookupSession(sessionId)?.remote;
   return remote ? Promise.resolve(service.peerCall(remote.peerId, tool, { ...args, sessionId: remote.sessionId })) : undefined;
 }
 
@@ -346,7 +346,7 @@ function resolvePeerSendTarget(service: HelmControlService, ref: unknown): { pee
     if (!fleetTarget) throw new Error(`Malformed fleet session id: "${ref}". Expected fleet:<peerId>:<sessionId>.`);
     return { peerId: fleetTarget.peerId, sessionId: fleetTarget.realSessionId };
   }
-  return service.getSession(ref)?.remote ?? null;
+  return service.lookupSession(ref)?.remote ?? null;
 }
 
 export async function callMcpTool(
@@ -836,7 +836,7 @@ export async function callMcpTool(
               : {}),
           },
         );
-        const builderId = operatorTask ? service.getSession(targetRef)?.id : undefined;
+        const builderId = operatorTask ? service.lookupSession(targetRef)?.id : undefined;
         return operatorTask && builderId ? { ...sent, ...trackOperatorTask(service, operatorTask, builderId) } : sent;
       }
       case 'session_send_input': {

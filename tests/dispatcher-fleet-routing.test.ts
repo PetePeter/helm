@@ -53,6 +53,10 @@ class FakeService {
     return this.sessions.find((s) => s.id === ref || s.name === ref) ?? null;
   }
 
+  lookupSession(ref: string) {
+    return this.getSession(ref);
+  }
+
   sendTextToSession(sessionRef: string, text: string, options: SendCall['options']) {
     this.sends.push({ sessionRef, text, options });
     return { delivered: true, sessionId: sessionRef };
@@ -242,6 +246,7 @@ describe('session_artifact_* — Remote rows forward to the owning peer', () => 
       super([], (_peer, tool) => ({ forwarded: tool }));
     }
     getSession(id: string) { return this.rows[id] ? { id, ...this.rows[id] } : null; }
+    lookupSession(id: string) { return this.getSession(id); }
     listArtifacts(id: string) { this.localReads.push(id); return []; }
     readArtifact(id: string) { this.localReads.push(id); return {}; }
   }

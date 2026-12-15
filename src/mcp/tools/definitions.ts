@@ -955,7 +955,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_list',
     title: 'List Sessions',
-    description: 'List currently known Helm sessions, optionally filtered to one working directory or project. Context size is omitted so this does not read each transcript; use session_get for one session or session_info for your own. Call this before sending text so you can target an existing session instead of spawning blindly. Pass since (and the epoch a previous reply returned) to get only what changed: the reply is then {epoch, seq, full, sessions, removed} — merge sessions by id and drop removed, or replace everything when full is true.',
+    description: 'List currently known Helm sessions, optionally filtered to one working directory or project. Each row carries a compact context (tokens, window, level) when known; it comes from memory the main process keeps current in the background, so this call never reads a transcript and a row can lag a couple of seconds behind it. Use session_get for an exact reading of one session or session_info for your own. Call this before sending text so you can target an existing session instead of spawning blindly. Pass since (and the epoch a previous reply returned) to get only what changed: the reply is then {epoch, seq, full, sessions, removed} — merge sessions by id and drop removed, or replace everything when full is true.',
     inputSchema: {
       type: 'object',
       properties: {
