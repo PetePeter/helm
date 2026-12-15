@@ -177,9 +177,22 @@ When a button is pressed, the navigation system checks handlers in this order:
 8. Context menu (Arrow keys + Tab/Shift+Tab for button cycling)
 9. Screen-specific routing (sessions / settings — inside settings, `SettingsScreen` owns ◀▶ panes, ▲▼, A, B-back and LB/RB sub-tabs; see [settings.md](settings.md))
     - **Sessions case:** Plan screen overlay (when visible, B exits) → Session/spawn navigation
+    - **Other dock panes:** the pane's registered pad handler (`registerPanePadHandler`), if any, then the generic walk: D-pad steps through `.focusable` in DOM order, A clicks the focused one
 10. Config binding fallback (the active tool's binding profile)
 
 The first handler that returns `true` (consumed) stops the chain.
+
+## Factory Floor
+
+The Factory pane registers a pad handler, so its D-pad moves in two dimensions instead of the flat focus order. Everything else (A, B, X, Y) stays on the generic pane path, and X/Y stay pane-local.
+
+| Input | Action |
+|-------|--------|
+| D-Pad Up/Down | Next row: header buttons → ask banner → factory managers → one row per SM lane → attached sessions → rail (live asks, Settled toggle). Keeps the board column where the target lane has one, else the nearest to its left. Up from the top lane reaches the header. Edges hold, no wrap |
+| D-Pad Left/Right | Along the row. In a lane: SM row → Queued → Done → In progress → Review → Ready cards; empty columns are skipped, cards in column order |
+| A | Clicks the focused stop: a card or member row opens its primary view (FM/SM → Chat, others → terminal); Queued / Done open plan mode |
+
+Focus on a card shows its terminal preview. The board scrolls to keep focus in view on both axes, clear of the sticky SM column. While the settings form is open the D-pad uses the generic walk. See [factory-pane.md](factory-pane.md#gamepad).
 
 ## Draft
 
