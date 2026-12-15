@@ -11,6 +11,7 @@ import type { ScheduledTaskFrozenPolicy } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import { ROLE_WRITE_SCOPES } from '../../types/factory.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
+import { isProxySessionId } from '../peer/proxy-identity.js';
 import { deviceIdFromMobileSessionId, isMobileSessionId } from '../../mobile/mobile-identity.js';
 import { parsePlanTask } from '../../session/operator-tasks.js';
 import { parseSessionFeedCursor } from '../../session/session-change-feed.js';
@@ -300,7 +301,9 @@ function resolveSenderIdentity(
   if (authContext.sharedBearer) {
     throw new Error('Helm could not identify the sending session — this call needs a signed session token.');
   }
-  if (explicitSenderId && isFleetSessionId(explicitSenderId)) {
+  // Only a call that came in over the peer proxy may name a Fleet reply address as its sender. A local
+  // session typing one would otherwise send as an unknown outsider and walk past the factory boundary.
+  if (explicitSenderId && isFleetSessionId(explicitSenderId) && isProxySessionId(authContext.sessionId)) {
     return { senderSessionId: explicitSenderId, senderSessionName: authContext.sessionName ?? explicitSenderId };
   }
   if (authContext.sessionId) {
@@ -812,6 +815,8 @@ export async function callMcpTool(
         );
         const peerTarget = resolvePeerSendTarget(service, args.sessionId);
         if (peerTarget) {
+          // A forward leaves the machine, so it is a send out of any factory the sender belongs to.
+          service.assertMayDeliver(senderSessionId, asString(args.sessionId, 'sessionId is required'));
           if (typeof args.comfyInputImagePath === 'string') {
             throw new Error('ComfyUI image inputs must target a session running on this desktop');
           }
@@ -1029,6 +1034,7 @@ export async function callMcpTool(
         return service.renameSession(
           asString(args.sessionId ?? args.name, 'sessionId or name is required'),
           asString(args.newName, 'newName is required'),
+          authContext.sessionId,
         );
       case 'session_close':
         return service.closeSession(asString(args.sessionId ?? args.name, 'sessionId or name is required'), { force: args.force === true });
@@ -1107,7 +1113,7 @@ export async function callMcpTool(
           mode: args.mode as 'spawn' | 'direct' | undefined,
           targetSessionId,
           onFrozen: args.onFrozen as ScheduledTaskFrozenPolicy | undefined,
-        });
+        }, authContext.sessionId);
       }
       case 'scheduler_list':
         return projectSchedulerList(service.listScheduledTasks());
@@ -1124,7 +1130,7 @@ export async function callMcpTool(
         }
         delete updates.targetSession;
         if (typeof updates.planIds === 'undefined') delete updates.planIds;
-        return service.updateScheduledTask(id, updates as Parameters<typeof service.updateScheduledTask>[1]);
+        return service.updateScheduledTask(id, updates as Parameters<typeof service.updateScheduledTask>[1], authContext.sessionId);
       }
       case 'scheduler_cancel':
         return service.cancelScheduledTask(asString(args.id, 'id is required'));
@@ -1200,7 +1206,7 @@ export async function callMcpTool(
           prompt: asString(args.prompt, 'prompt is required'),
           target,
           ...mqttOptionalFields(args),
-        });
+        }, authContext.sessionId);
       }
       case 'mqtt_rule_update': {
         const target = mqttTargetFromArgs(args, authContext, 'mqtt_rule_update');
@@ -1210,7 +1216,7 @@ export async function callMcpTool(
           ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
           ...(target ? { target } : {}),
           ...mqttOptionalFields(args),
-        });
+        }, authContext.sessionId);
       }
       case 'mqtt_rule_get': {
         const id = asString(args.id, 'id is required');

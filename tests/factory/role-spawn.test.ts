@@ -42,14 +42,15 @@ describe('spawning a session with a role', () => {
     expect(h.ptyManager.spawn).not.toHaveBeenCalled();
   });
 
-  it('stops a role without canSpawn from creating sessions, but not adhoc or manager callers', () => {
+  it('stops every factory role from creating sessions with session_create, but not an ad hoc caller', () => {
     const h = makeFactoryHarness();
     h.sessions.set('reviewer-1', { id: 'reviewer-1', name: 'R', cliType: 'claude-code', factoryRoleId: 'reviewer' });
     h.sessions.set('manager-1', { id: 'manager-1', name: 'B', cliType: 'claude-code', factoryRoleId: 'factory-manager' });
     h.sessions.set('plain-1', { id: 'plain-1', name: 'P', cliType: 'claude-code' });
 
-    expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'reviewer-1' })).toThrow(/may not create sessions/);
-    expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'manager-1' })).not.toThrow();
+    expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'reviewer-1' })).toThrow(/factory_spawn/);
+    // A manager spawns members with factory_spawn only; session_create is not its way.
+    expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'manager-1' })).toThrow(/factory_spawn/);
     expect(() => h.service.spawnCli('claude-code', process.cwd(), 'x', { creatorSessionId: 'plain-1' })).not.toThrow();
   });
 

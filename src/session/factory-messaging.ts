@@ -5,13 +5,14 @@
  * A factory is sealed both ways: nothing outside may talk in, and its members may
  * not talk out. Inside, role sessions speak freely; an attached ad hoc session (the
  * user's own way to reach the managers) may address only the factory manager or a
- * sequence manager. The user (desktop, phone, chat, the scheduler acting for them) is
- * not a session sender and is never restricted: pass `null` for them.
+ * sequence manager, and only a manager may answer one: attached ad hoc and manager are the
+ * only pair, in both directions. The user (desktop, phone, chat) is not a session sender and is
+ * never restricted: pass `null` for them; the voice operator speaks for the user and counts as them.
  */
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 
-export type MessagingParty = Pick<SessionInfo, 'id' | 'name' | 'factoryId' | 'factoryRoleId'>;
+export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role'>>;
 export type DeliveryVerdict = { allowed: true } | { allowed: false; reason: string };
 
 const ALLOWED: DeliveryVerdict = { allowed: true };
@@ -27,7 +28,7 @@ export function canDeliver(
   target: MessagingParty,
   factoryName: (factoryId: string) => string,
 ): DeliveryVerdict {
-  if (!sender || sender.id === target.id) return ALLOWED;
+  if (!sender || sender.id === target.id || sender.role === 'operator') return ALLOWED;
   if (!sender.factoryId && !target.factoryId) return ALLOWED;
 
   if (sender.factoryId !== target.factoryId) {
@@ -36,8 +37,11 @@ export function canDeliver(
     }
     return deny(`You work in factory ${factoryName(sender.factoryId!)} and may only message sessions inside it ("${target.name}" is outside).`);
   }
-  if (isAttachedAdhoc(sender) && !isManager(target) && !isAttachedAdhoc(target)) {
+  if (isAttachedAdhoc(sender) && !isManager(target)) {
     return deny(`An attached ad hoc session may message only the factory manager or a sequence manager of factory ${factoryName(sender.factoryId!)}, not "${target.name}".`);
+  }
+  if (isAttachedAdhoc(target) && !isManager(sender)) {
+    return deny(`"${target.name}" is an ad hoc session attached to factory ${factoryName(target.factoryId!)}: only its factory manager or a sequence manager may message it, not "${sender.name}". Report to your superior instead.`);
   }
   return ALLOWED;
 }

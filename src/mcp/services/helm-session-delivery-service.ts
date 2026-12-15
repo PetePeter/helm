@@ -906,13 +906,15 @@ export class HelmSessionDeliveryService {
   }
 
   private findSession(sessionRef: string): SessionInfo | null {
+    // An id first, then a unique name: a name can never shadow an id. A session renamed to another's
+    // id would otherwise intercept what is sent to that id, and the factory messaging gate resolves
+    // in this same order, so the session it checks is the session that is reached.
+    const byId = this.sessionManager.getSession(sessionRef);
+    if (byId) return byId;
     const nameMatches = this.sessionManager.getAllSessions().filter((session) => session.name === sessionRef);
     if (nameMatches.length > 1) {
       throw new Error(`Multiple sessions found with name: ${sessionRef}. Use sessionId instead.`);
     }
-    // Names are user-facing handles, so resolve exact names before IDs to avoid
-    // routing a handoff to an unrelated session when a ref could be interpreted both ways.
-    if (nameMatches.length === 1) return nameMatches[0];
-    return this.sessionManager.getSession(sessionRef);
+    return nameMatches[0] ?? null;
   }
 }

@@ -15,6 +15,7 @@ const attached = party('attached', 'f1');
 const attachedExplicit = party('attached2', 'f1', 'adhoc');
 const otherFm = party('fm2', 'f2', 'factory-manager');
 const plain = party('plain');
+const operator: MessagingParty = { ...party('operator'), role: 'operator' };
 
 describe('canDeliver', () => {
   const table: Array<[string, MessagingParty | null, MessagingParty, boolean]> = [
@@ -38,7 +39,13 @@ describe('canDeliver', () => {
     ['an attached ad hoc member reaches a sequence manager', attachedExplicit, sm, true],
     ['an attached ad hoc member cannot reach a worker', attached, worker, false],
     ['an attached ad hoc member cannot reach a reviewer', attached, reviewer, false],
-    ['managers and workers may answer an attached ad hoc member', worker, attached, true],
+    ['a manager may answer an attached ad hoc member', fm, attached, true],
+    ['a sequence manager may answer an attached ad hoc member', sm, attachedExplicit, true],
+    ['a worker may NOT message an attached ad hoc member', worker, attached, false],
+    ['a reviewer may NOT message an attached ad hoc member', reviewer, attached, false],
+    ['two attached ad hoc members may not message each other', attached, attachedExplicit, false],
+    ['the voice operator counts as the user, into a factory', operator, worker, true],
+    ['the voice operator counts as the user, to an attached member', operator, attached, true],
     ['a session may message itself', worker, worker, true],
   ];
 

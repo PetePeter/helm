@@ -91,6 +91,8 @@ class FakeControlService {
     return this.getSession(ref);
   }
 
+  assertMayDeliver() {}
+
   sendTextToSession(sessionRef: string, text: string, options: { senderSessionId?: string }) {
     this.writes.push({ sessionId: sessionRef, text, senderSessionId: options?.senderSessionId });
     return { delivered: true, sessionId: sessionRef };
