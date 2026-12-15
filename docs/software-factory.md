@@ -61,15 +61,29 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
 
 - **Spawn arguments** per provider (`role-spawn-args.ts`): codex runs
   `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
-  worker; claude gets `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for
-  write:none. A restricted role on a tool Helm can neither flag nor hook (a plain
-  shell, an API tool) does not start.
+  worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
+  `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for write:none. A restricted role on a
+  tool Helm can neither flag nor hook (a plain shell, an API tool) does not start, and neither
+  does one whose CLI type's own command line carries a sandbox-bypass flag (`--yolo`,
+  `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-skip-permissions`,
+  `--permission-mode bypassPermissions`, `--sandbox danger-full-access`, and `--full-auto` for a
+  read-only role): the role would confine nothing. Extra arguments are split quote-aware, so a
+  path with a space stays one argument.
 - **Hook policy** (`hooks/factory-role-policy.ts`): PreToolUse denies write tools
-  whose target is outside the worker's worktree (or any write for write:none) and
-  raw `git worktree`, `git branch -d/-D` and `git push` for every factory role.
-  Each reason names the Helm tool to use instead (`factory_spawn`,
-  `factory_merge`), since the CLI feeds it back to the model.
-- **MCP gates**: who may spawn, merge or close.
+  whose target is outside the worker's worktree (by REAL path, so a link inside the worktree
+  does not lead out; every path key of the call is checked, not the first; anything under a
+  `.git` is refused) or any write for write:none, plus raw `git worktree`, `git branch -d/-D`,
+  `git update-ref`, `git push` and command-line git aliases for every factory role. A call that
+  names no tool is denied for a restricted role. A foreign MCP server's write-looking tool
+  (`mcp__fs__write_file`...) is denied for write:none and path-checked for a worker; Helm's own
+  `mcp__helm__*` tools are never touched. Shell commands go through a quote-aware lexer
+  (`hooks/shell-words.ts`): `git commit -m "explain git push"` passes, `bash -c "git push"`,
+  `$(git push)` inside double quotes, and a heredoc body that expands `$(...)` do not.
+  Each reason names the Helm tool to use instead (`factory_spawn`, `factory_merge`), since the CLI
+  feeds it back to the model. If the session itself cannot be looked up, the hook receiver also
+  fails closed, unless that session was already seen as ad hoc.
+- **MCP gates**: who may spawn, merge or close, who may message whom, and how sessions are
+  created (below).
 
 ```mermaid
 flowchart LR
@@ -152,20 +166,40 @@ sequenceDiagram
   The quota cap is per account and CLI type (sessions of one CLI type share an
   account): any fresh reading at or above 85% weekly refuses the spawn. No reading
   means no refusal.
-- **Rollback**: if the process cannot start or the plan cannot be claimed, the
-  session, worktree, branch and project directory are removed again.
+- **Rollback**: if registering the directory, starting the process or claiming the plan
+  fails, the session, project directory, worktree and branch are removed again, each step on its
+  own (one failure strands nothing the others could remove) and with the same Windows lock retry
+  as a merge.
+- **Home by role**: only the factory manager works in the main checkout on the target branch.
+  Any other role's children are cut from the branch Helm recorded for it, in its own Helm
+  worktree; a session without one (a sequence manager started by hand into the main checkout)
+  cannot spawn.
 
 ## Merging and the close gate
 
 `factory_merge {sessionId}` is callable only by the session that spawned the target
-(its `createdBySessionId`). It merges the child's branch into the **caller's** branch,
-in the caller's own checkout (the main checkout for the factory manager), then closes
-the child, removes its worktree and branch, and completes a worker's plan. Each step
-is reported. Preconditions fail loudly before anything changes: the child has
-uncommitted changes, the child still has live sessions branched from it, or the
-parent's checkout is on another branch or has tracked changes (Helm never switches the
-user's branch or merges over their work).
+(its `createdBySessionId`). It merges the branch Helm **recorded** for the child
+(`factoryBranch`) into the **caller's** recorded branch (the target branch, in the main
+checkout, for the factory manager), then closes the child, removes its worktree and branch,
+and completes a worker's plan. Each step is reported. Preconditions fail loudly before
+anything changes: the child's worktree is on a different branch than the recorded one (or
+detached), it is not idle, it has uncommitted changes, it still has live sessions branched
+from it, or the parent's checkout is on another branch or has tracked changes (Helm never
+switches the user's branch or merges over their work).
 
+- **The recorded branch**: what is merged and deleted is `factoryBranch`, never whatever the
+  worktree happens to have checked out. A child that moved to another branch is refused.
+- **Frozen and idle**: the child must not be mid-turn (its dot is not green), and Helm freezes it
+  (the existing `frozen` flag: it accepts no input) while it merges, so nothing is committed under
+  the merge. It is thawed again on a conflict or any refusal, so it can take the resolve message;
+  a child the user had frozen stays frozen.
+- **Merged before deleted**: the branch is deleted only after
+  `git merge-base --is-ancestor <branch> <parent branch>` says it is part of its parent's.
+- **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
+  next `factory_merge` finds the branch already merged and finishes the cleanup.
+- **Serialised**: merges, worktree creation and removal in one repository run one at a time
+  (an async mutex per repository), and `factory_spawn` runs one at a time per factory, so two
+  callers cannot both take the last worker slot or fight over git's index lock.
 - **The main checkout**: a manager lands on the target branch in the user's own checkout,
   so Helm needs it **on `targetBranch`, with no uncommitted changes to tracked files**. Helm
   never switches branches or stashes for the user. When it is not ready, `factory_merge`
@@ -180,7 +214,16 @@ user's branch or merges over their work).
   does not undo the merge or the cleanup. Factory roles cannot push themselves; the
   hook policy denies raw `git push`, so Helm is the only pusher.
 - **Order**: the session is closed before its worktree is removed (a live process
-  holds its working directory on Windows), with retries while the lock clears.
+  holds its working directory on Windows), with retries while the lock clears. Closing it
+  *last* would be tidier for retries but cannot work on Windows, and the PTY exit handler removes
+  the row anyway; `factory_cleanup` is the answer to a cleanup that stops after the close.
+- **`factory_cleanup {sessionId}`**: for a merge or spawn that stopped halfway. Callable by the
+  user or by the session that spawned it, idempotent, and it never discards work: it stops the
+  session if it is still open, removes the worktree (git refuses one with uncommitted changes),
+  and deletes the branch only once it is part of its parent's. The session may already be
+  closed: the recycle bin keeps `factoryBranch`, `createdBySessionId`, `reportsTo` and `surfaced`
+  of a factory member, which is what it works from (and what a restore puts back). A bin record
+  is data, so a directory that is not one of Helm's worktrees of the project is left alone.
 - **Close gate**: a session whose own worktree still exists, clean or dirty, cannot be
   closed, and the refusal names `factory_merge`. It lives in one place,
   `SessionManager.setCloseGuard`, which every user-driven close ends in: the desktop UI
@@ -203,7 +246,22 @@ session's draft, and a Mess poke to a named session.
 | a factory member | a session outside its factory | refused |
 | role session | role session, same factory | allowed |
 | attached ad hoc member | factory manager / sequence manager | allowed |
-| attached ad hoc member | worker / reviewer | refused |
+| factory manager / sequence manager | attached ad hoc member | allowed |
+| attached ad hoc member | worker / reviewer / another attached member | refused |
+| worker / reviewer | attached ad hoc member | refused (report to your superior) |
+| the voice operator (role `operator`) | anyone | allowed: it speaks for the user |
+
+How a send is checked: the target is resolved **once** (an id first, then a unique name; an
+ambiguous name is refused) and that session is both checked and delivered to, so a session
+renamed to another's id cannot intercept it. Names of factory members can be changed only by the
+user or by the member itself. A `fleet:` sender address is honoured only on a call that came in
+through the peer proxy; a local session typing one is still itself. A send forwarded to a peer
+(or to a remote row) leaves the machine, so it passes the boundary first.
+
+Scheduled tasks and MQTT rules created by a session deliver **as that session**: a direct target
+must pass the same check as a send (itself, or its own factory), and a factory member may not
+make a delivery that spawns or respawns a session (it would be unconfined and outside the
+factory). Retargeting an existing task or rule is held to the same rule.
 
 An **attached ad hoc member** is a normal session with `factoryId` set (`factory_attach`,
 or the same service method from the UI): role `adhoc`, full write access, no worktree,
@@ -230,7 +288,9 @@ session list) and posts the question into the caller's chat through the existing
 `sendChat` fan-out, which is what shows it in the chat view and notifies the phone.
 `factory_settle` clears the pending question and `surfaced`; the chat history stays.
 The user answering does **not** settle: the manager decides when to fold back. One open
-question per factory, so a second manager waits for the first to settle.
+question per factory, so a second manager waits for the first to settle. The slot is freed when
+the asker's session is removed, and it moves to the replacement when a CLI switch replaces the
+asker, so a closed session can never wedge the factory's one question.
 
 A replacement session (quick compact, switch CLI) takes the old one's place in the
 tree: same parent, branch and `surfaced`, and its children are re-parented to it, or
@@ -281,19 +341,61 @@ a CLI whose hooks are installed.
   outside the workspace at all, so that the `--add-dir` set is *sufficient* under an enforcing
   sandbox is verified for `codex sandbox` denial only, not the allow case.
 
+## Creating sessions
+
+`session_create` makes ordinary sessions. With `roleId` or `factoryId` it is refused to any
+session (the message points at `factory_spawn`); only the user (desktop, phone, no caller session)
+starts a factory manager that way. A factory role calling plain `session_create` is refused too:
+members are created through `factory_spawn`, which brings the worktree, the parent link and the
+chain of command. `session_clone` and `session_switch_cli` copy a role and its place onto a new
+process, so on a factory member, or by one, they are for the user only.
+
+## Claude roles
+
+Claude Code's path-scoped permissions exist only in settings, so a claude role gets a settings
+file per session (`<profile config>/role-settings/<sessionId>.json`, rewritten on every start)
+passed with `--settings`, which merges with the user's own settings (hooks included). Checked
+against claude 2.1.346 on Windows with real `claude -p` runs:
+
+- worker: `permissions.blockWritesOutsideWorkingDirectories: true` (the file tools refuse a write
+  outside the launch directory, in every permission mode) and `Edit` deny rules for `**/.git/**`,
+  `**/.git` and the main checkout (`Edit(//c/Users/me/repo/**)`; absolute paths are `//` plus the
+  POSIX path, a drive as `/c/`). An `Edit` rule also stops shell redirects and `cp` into those
+  paths. A deny cannot be carved out by an allow, so "deny everything but the worktree" is not
+  expressible; this is why the worktree limit is the working-directory block.
+- write:none: `Edit(//**)` (no write by any route Claude Code checks, shell redirects and `cp`
+  included) on top of the removed `Edit`/`Write`/`MultiEdit`/`NotebookEdit` tools.
+- `--restricted` (confines file tools to the working directories) was not used: it ignores user
+  settings, which is where Helm's hooks are installed.
+
 ## Known limits
 
+- **Claude, soft**: shell writes Claude Code cannot parse (a script, `python -c`, a tool's own
+  output files) outside the worktree and the main checkout are not blocked for a worker; the
+  OS-level sandbox Claude Code offers does not run on native Windows. Hooks still deny raw git.
+- **Codex on this Windows machine**: `--sandbox workspace-write` did not stop a write outside
+  the workspace (see above); the hook policy is the only lever there.
+- A worker can rewrite its own `role-settings` file with a shell write (the docs do not say whether
+  Claude Code re-reads it mid-session; it is read at launch). It cannot reach the main checkout or
+  `.git` by the routes Claude Code checks.
+- The lexer does not expand variables or run `eval` of built strings: `$G push`, base64, a
+  script that calls git, `python -c "import os; os.system('git push')"` all get past it. It also
+  treats the word `git` anywhere in a command as git (`echo git push` is refused).
+- The hook policy reads shell commands through that lexer (it sees through `$(...)`, backticks,
+  subshells, `bash -c "..."` and `git -c alias.…`, and denies `update-ref` and branch renames),
+  but it is not a shell parser: an encoded or script-generated command can still get around it.
+- **Quota** (finding deferred): the weekly quota cap is being redesigned and is unchanged here.
+
 - A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are
-  sandboxed by their spawn args, claude write:none by its disallowed tools.
-- The hook policy reads shell commands token by token (it sees through `$(...)`, backticks,
-  subshells and `git -c alias.…`, and denies `update-ref` and branch renames), but it is not a
-  shell parser: an encoded or script-generated command can still get around it.
+  sandboxed by their spawn args, claude roles by the settings above.
 
 ## MCP surface so far
 
 `role_list`, `role_get`, `role_set` (local only: hard-denied to Fleet peers and
 phones, since a role is the confinement). `factory_create`, `factory_list`,
 `factory_get`, `factory_update`, `factory_delete` (the mutators are local only too:
-a factory decides what Helm pushes). `session_create` accepts `roleId`; a role
-without `canSpawn` cannot call `session_create`, and a `worktree` role must be
-spawned by `factory_spawn` (it needs its own worktree), not into the shared checkout.
+a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
+`factory_attach`, `factory_ask`, `factory_settle` are hard-denied to peers and phones too.
+`session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");
+a `worktree` role must be spawned by `factory_spawn` (it needs its own worktree), not into the
+shared checkout.
