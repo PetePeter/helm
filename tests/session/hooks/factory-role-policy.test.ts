@@ -322,3 +322,121 @@ describe('tool calls the policy cannot classify', () => {
     }
   });
 });
+
+describe('git is an allow-list', () => {
+  // Each of these gets through a deny-list: an alias, a config route, an env route, a subcommand nobody listed.
+  const deniedEverywhere = [
+    'git config alias.p push && git p',
+    'git config alias.p push',
+    'git p',
+    'X=push git --config-env=alias.p=X p',
+    'git --config-env=core.fsmonitor=X status',
+    'git config core.fsmonitor "calc.exe"',
+    'git config --global user.name x',
+    'git remote set-url origin https://evil.example/x.git',
+    'git remote add evil https://evil.example/x.git',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p',
+    'export GIT_CONFIG_COUNT=1; git status',
+    'GIT_DIR=../repo/.git git status',
+    'GIT_WORK_TREE=/ git status',
+    'env GIT_EXEC_PATH=/x git status',
+    '$env:GIT_CONFIG_COUNT = 1; git status',
+    'set GIT_DIR=C:\\other&& git status',
+    'git -c core.fsmonitor=calc status',
+    'git -ccore.fsmonitor=calc status',
+    'git -c user.name=x status',
+    'git send-pack origin main',
+    'git update-ref refs/heads/main HEAD',
+    'git worktree add ../x',
+    'git push',
+    'git clean -fdx',
+    'git clean -n',
+    'git branch -m x',
+    'git branch -M x',
+    'git branch -d x',
+    'git branch -D x',
+    'git branch -f main HEAD~5',
+    'git branch --force main HEAD~5',
+    'git branch newbranch',
+    'git branch -c old new',
+    'git branch --set-upstream-to=origin/x',
+    'git fetch origin',
+    'git pull',
+    'git submodule update --init',
+    'git gc',
+    'git maintenance run',
+    'git symbolic-ref HEAD refs/heads/other',
+    'git init x',
+    'git clone https://x/y.git',
+    'git filter-branch --all',
+    'git -C ../repo status',
+    'git --git-dir=../repo/.git status',
+    'git --work-tree=.. status',
+    'git --exec-path=/x status',
+    'git reflog expire --expire=now --all',
+    'git grep -O"calc" foo',
+    'git diff --output=../../escaped.txt',
+    'git log --output=../../escaped.txt',
+    'git tag -d v1',
+  ];
+  it.each(deniedEverywhere)('denies `%s` for every factory role', (command) => {
+    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+      expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+    }
+  });
+
+  const readOnly = [
+    'git status', 'git status --short', 'git log --oneline -5', 'git log --grep="git push"', 'git diff main...HEAD', 'git diff --stat',
+    'git show HEAD', 'git blame src/a.ts', 'git grep -n foo', 'git ls-files', 'git rev-parse HEAD', 'git branch', 'git branch --list',
+    'git branch -a', 'git branch -v', 'git branch --show-current', 'git branch --list "P-*"', 'git branch --contains HEAD', 'git --no-pager log',
+    'git diff | head', 'git log && git status', 'git merge-base main HEAD', 'git rev-list --count main..HEAD', 'git describe --tags',
+    'git cat-file -p HEAD', 'git for-each-ref refs/heads', 'git reflog', 'git tag', 'git tag --list',
+  ];
+  it.each(readOnly)('allows `%s` for every factory role', (command) => {
+    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+      expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
+    }
+  });
+
+  const writes = [
+    'git add -A', 'git add src/a.ts', 'git commit -m "x"', 'git commit --amend --no-edit', 'git restore src/a.ts', 'git restore --staged .',
+    'git stash', 'git stash pop', 'git rm old.ts', 'git mv a.ts b.ts', 'git checkout -- src/a.ts', 'git checkout HEAD -- .',
+    'git merge main', 'git merge --abort', 'git rebase main', 'git rebase --continue', 'git cherry-pick abc123', 'git revert HEAD',
+    'git reset HEAD~1', 'git reset --hard', 'git tag v1', 'git add -A && git commit -m "x" && git log --oneline',
+  ];
+  it.each(writes)('allows `%s` for a worker only', (command) => {
+    expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
+    for (const roleId of ['factory-manager', 'sequence-manager', 'reviewer']) {
+      expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
+    }
+  });
+
+  it('refuses a worker its way onto another branch, an exec hook, or a cd out of its worktree before a destructive command', () => {
+    for (const command of [
+      'git checkout -b other', 'git checkout -B other', 'git checkout main', 'git checkout --orphan x', 'git switch other', 'git switch -c other',
+      'git rebase --exec "calc" main', 'git rebase -x calc main', 'git stash branch other',
+      'cd ../repo && git reset --hard', 'pushd ../repo; git commit -am x', 'Set-Location C:\\repo; git reset --hard HEAD~3',
+    ]) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('deny');
+    }
+  });
+
+  it('refuses a state-changing git call whose shell is not in the worktree, but still lets it read', () => {
+    const outside = { cwd: join(process.cwd(), 'elsewhere') };
+    expect(decide(pre('Bash', { command: 'git reset --hard' }, outside), 'worker').decision).toBe('deny');
+    expect(decide(pre('Bash', { command: 'git status' }, outside), 'worker').decision).toBe('allow');
+    expect(decide(pre('Bash', { command: 'git commit -m x' }, { cwd: join(WORKTREE, 'sub') }), 'worker').decision).toBe('allow');
+  });
+
+  it('reads an obfuscated git the same way: quotes, backslashes and a full path do not hide a subcommand', () => {
+    for (const command of ['g"i"t config alias.p push', '"git" config x y', "'/usr/bin/git' remote add x y", 'g\\it clean -fd', 'bash -c "git config alias.p push"', '$(git config alias.p push)']) {
+      expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('deny');
+    }
+  });
+
+  it('tells the model what it may do, naming the Helm tool for what Helm does', () => {
+    expect(decide(pre('Bash', { command: 'git config alias.p push' }), 'worker').reason).toMatch(/not on the list|allow-list|allowed/i);
+    expect(decide(pre('Bash', { command: 'git push' }), 'worker').reason).toContain('factory_merge');
+    expect(decide(pre('Bash', { command: 'git worktree add x' }), 'worker').reason).toContain('factory_spawn');
+  });
+});

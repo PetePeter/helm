@@ -52,7 +52,7 @@ export function decideFactoryRole(
     }
     if (WRITE_TOOLS.has(tool)) return decideWrite(event, session, effective, tool, missingNote);
     if (tool.startsWith('mcp__') && !isHelmTool(tool) && MCP_WRITE_WORD.test(tool)) return decideWrite(event, session, effective, tool, missingNote);
-    if (SHELL_TOOLS.has(tool)) return decideShell(event);
+    if (SHELL_TOOLS.has(tool)) return decideShell(event, session, effective.write === 'worktree' ? 'worktree' : 'none');
     return null;
   } catch (error) {
     return deny(`Helm could not check this tool call against your role (${String(error)}); it is refused rather than guessed at.`);
@@ -110,51 +110,147 @@ function patchTargets(event: HookEvent): string[] {
   return [...text.matchAll(PATCH_FILE), ...text.matchAll(PATCH_MOVE)].map(match => match[1].replace(/^["']|["']$/g, ''));
 }
 
-function decideShell(event: HookEvent): HookPolicyDecision | null {
+function decideShell(event: HookEvent, session: SessionInfo, scope: 'none' | 'worktree'): HookPolicyDecision | null {
   const command = toolText(event, COMMAND_KEYS);
   if (!command) return deny('Helm could not read this shell command, so it is refused. Send it as a plain command string.');
-  for (const words of shellCommands(command)) {
-    const verdict = gitVerdict(words);
+  const commands = shellCommands(command);
+  // A directory change in the same call moves every later git command somewhere this policy cannot see.
+  const changesDirectory = commands.some(words => words.some(word => CHANGES_DIRECTORY.test(word)));
+  // Where the shell starts: a worktree role's state-changing git must run from inside its worktree.
+  const base = session.workingDir;
+  const inWorktree = scope !== 'worktree' || !base || !event.cwd || isInsideReal(path.resolve(base), path.resolve(event.cwd));
+  for (const words of commands) {
+    const verdict = gitEnvironmentVerdict(words) ?? gitVerdict(words, { scope, changesDirectory, inWorktree });
     if (verdict) return verdict;
   }
   return null;
 }
 
-/** Git options that take a separate value, so the value is not mistaken for the subcommand. */
-const GIT_OPTIONS_WITH_VALUE = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path']);
+const CHANGES_DIRECTORY = /^(?:cd|pushd|chdir|set-location|sl)$/i;
+
+/** GIT_* environment variables reconfigure git without a flag: config keys, the git dir, the work tree, helper programs. */
+const GIT_ENVIRONMENT = /(?:^|[^A-Za-z0-9_])\$?(?:env:)?GIT_[A-Z0-9_]+\s*=/i;
+const GIT_ENVIRONMENT_NAME = /^\$env:GIT_[A-Z0-9_]+$/i;
+
+function gitEnvironmentVerdict(words: string[]): HookPolicyDecision | null {
+  if (words.some(word => GIT_ENVIRONMENT.test(word) || GIT_ENVIRONMENT_NAME.test(word))) {
+    return deny('Setting a GIT_* environment variable (GIT_CONFIG_*, GIT_DIR, GIT_WORK_TREE, ...) is refused: it reconfigures git behind the policy. Run git plainly in your worktree.');
+  }
+  return null;
+}
+
 const GIT_WORD = /^(?:.*[\\/])?git(?:\.exe)?$/i;
 
-/** `words` are one command's words with quotes already resolved (see shell-words.ts). */
-function gitVerdict(words: string[]): HookPolicyDecision | null {
+/** Global options that only change how output is shown. Every other option before the subcommand is refused (`-c`, `-C`, `--config-env`, `--git-dir`, ...). */
+const GIT_SAFE_GLOBAL_OPTIONS = new Set(['--no-pager', '-P', '--paginate', '-p', '--no-optional-locks', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-replace-objects', '--version', '--help']);
+
+/** Read-only subcommands: every factory role may run them (a reviewer reads diffs; a manager reads status). */
+const GIT_READ_ONLY = new Set([
+  'status', 'log', 'diff', 'show', 'blame', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'rev-list', 'describe', 'shortlog', 'cat-file',
+  'for-each-ref', 'show-ref', 'name-rev', 'merge-base', 'diff-tree', 'diff-index', 'diff-files', 'whatchanged', 'count-objects', 'check-ignore',
+  'check-attr', 'version', 'help', 'branch', 'tag', 'reflog', 'range-diff', 'cherry', 'verify-commit',
+]);
+/** What a role with its own worktree adds: it changes its own checkout and branch, nothing shared. */
+const GIT_WORKTREE_WRITES = new Set(['add', 'commit', 'restore', 'stash', 'rm', 'mv', 'checkout', 'merge', 'rebase', 'cherry-pick', 'revert', 'reset', 'apply', 'am']);
+
+/** Flags that write a file wherever they are pointed, or run a program, on an otherwise read-only subcommand. */
+const GIT_ESCAPE_FLAGS = /^(?:--output(?:=.*)?|-O.*|--open-files-in-pager(?:=.*)?|--exec(?:=.*)?|-x|--ext-diff|--upload-pack(?:=.*)?|--receive-pack(?:=.*)?)$/;
+const GIT_BRANCH_LIST_FLAGS = new Set(['--list', '-l', '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current', '--no-color', '--color', '--column', '--no-column', '-i', '--ignore-case']);
+const GIT_BRANCH_FILTERS = /^(?:--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format)(?:=.*)?$/;
+
+function gitVerdict(words: string[], context: { scope: 'none' | 'worktree'; changesDirectory: boolean; inWorktree: boolean }): HookPolicyDecision | null {
   const tokens = words.map(word => wordVariants(word));
+  const text = (index: number): string => tokens[index]?.[tokens[index].length - 1] ?? '';
   for (let at = 0; at < tokens.length; at++) {
     if (!tokens[at].some(variant => GIT_WORD.test(variant))) continue;
-    const text = (index: number): string => tokens[index]?.[tokens[index].length - 1] ?? '';
     let next = at + 1;
     while (next < tokens.length && text(next).startsWith('-')) {
-      // An alias can rename push or worktree to anything, so no alias may be defined on the command line.
-      if (text(next) === '-c' && /^alias\./i.test(text(next + 1))) {
-        return deny('Defining a git alias on the command line (`git -c alias.…`) is refused: it can hide push, worktree and branch deletion. Helm does those: factory_spawn, factory_merge.');
+      if (!GIT_SAFE_GLOBAL_OPTIONS.has(text(next))) {
+        return deny(`The git option \`${text(next)}\` before the subcommand is refused: -c, -C, --config-env, --git-dir and --work-tree reconfigure git or point it at another repository. Run git plainly from your worktree.`);
       }
-      next += GIT_OPTIONS_WITH_VALUE.has(text(next)) ? 2 : 1;
+      next++;
     }
     const subcommand = text(next).toLowerCase();
-    const rest = tokens.slice(next + 1).map((_, index) => text(next + 1 + index));
-    if (subcommand === 'update-ref') {
-      return deny('`git update-ref` is refused: it moves and deletes branches behind Helm\'s back. Commit normally; factory_merge lands your branch.');
+    const args = tokens.slice(next + 1).map((_, index) => text(next + 1 + index));
+    if (!subcommand) continue; // `git`, `git --version`: nothing to run
+    const refused = refusedByName(subcommand);
+    if (refused) return refused;
+    const readOnly = GIT_READ_ONLY.has(subcommand);
+    const worktreeWrite = context.scope === 'worktree' && GIT_WORKTREE_WRITES.has(subcommand);
+    if (!readOnly && !worktreeWrite) {
+      return deny(
+        `\`git ${subcommand}\` is not on the list of git commands your role may run${context.scope === 'none' ? ' (read-only: status, log, diff, show, blame, grep, branch --list ...)' : ' (read-only ones, plus add, commit, restore, stash, rm, mv, checkout -- <paths>, merge, rebase, cherry-pick, revert, reset)'}. ` +
+        'Aliases, config, remotes and anything unlisted are refused. Helm creates worktrees and branches (factory_spawn), lands and pushes them (factory_merge).',
+      );
     }
-    if (subcommand === 'worktree') {
-      return deny(`Raw \`git worktree\` is refused: ${WORKTREE_HELP}`);
+    const escape = args.find(arg => GIT_ESCAPE_FLAGS.test(arg));
+    if (escape) return deny(`\`git ${subcommand} ${escape}\` is refused: that flag writes a file outside the repository or runs a program. Redirect output inside your worktree instead.`);
+    if (subcommand === 'branch') {
+      const verdict = branchVerdict(args);
+      if (verdict) return verdict;
     }
-    if (subcommand === 'push') {
-      return deny('Raw `git push` is refused: nothing in a factory pushes except Helm, which pushes the target branch after factory_merge when the factory has pushToRemote on. Commit in your worktree and report to your superior.');
+    if (subcommand === 'tag') {
+      if (args.some(arg => /^(?:-d|--delete|-f|--force)$/.test(arg))) return deny('Deleting or moving a tag is refused: tags are shared. List them with `git tag --list`.');
+      if (context.scope === 'none' && args.some(arg => !arg.startsWith('-')) && !args.some(arg => arg === '-l' || arg === '--list')) {
+        return deny('Your role reads tags but does not create them: `git tag --list`.');
+      }
     }
-    if (subcommand === 'branch' && rest.some(arg => arg === '--move' || /^-[A-Za-z]*[mM][A-Za-z]*$/.test(arg))) {
-      return deny('Renaming a branch is refused: Helm finds your work by its branch name, so factory_merge could no longer land it. Keep the branch you were given.');
-    }
-    if (subcommand === 'branch' && rest.some(arg => arg === '--delete' || /^-[A-Za-z]*[dD][A-Za-z]*$/.test(arg))) {
-      return deny('Deleting branches with `git branch -d/-D` is refused: factory_merge deletes a worker branch once it is merged and its worktree removed.');
+    if (subcommand === 'reflog' && args.some(arg => /^(?:expire|delete)$/.test(arg))) return deny('`git reflog expire/delete` is refused: it destroys history Helm relies on.');
+    if (worktreeWrite) {
+      const verdict = worktreeWriteVerdict(subcommand, args, context);
+      if (verdict) return verdict;
     }
   }
+  return null;
+}
+
+/** Subcommands with a specific, useful refusal (the Helm tool that does the job). Everything else unlisted gets the generic allow-list message. */
+function refusedByName(subcommand: string): HookPolicyDecision | null {
+  switch (subcommand) {
+    case 'update-ref':
+      return deny('`git update-ref` is refused: it moves and deletes branches behind Helm\'s back. Commit normally; factory_merge lands your branch.');
+    case 'worktree':
+      return deny(`Raw \`git worktree\` is refused: ${WORKTREE_HELP}`);
+    case 'push':
+      return deny('Raw `git push` is refused: nothing in a factory pushes except Helm, which pushes the target branch after factory_merge when the factory has pushToRemote on. Commit in your worktree and report to your superior.');
+    case 'clean':
+      return deny('`git clean` is refused: it deletes untracked files, and it is not on the list of git commands your role may run.');
+    case 'config': case 'remote': case 'send-pack': case 'alias': case 'fetch': case 'pull': case 'clone': case 'init':
+      return deny(`\`git ${subcommand}\` is not on the list of git commands your role may run: it changes configuration or talks to a remote. Helm does that (factory_spawn, factory_merge).`);
+    default:
+      return null;
+  }
+}
+
+function branchVerdict(args: string[]): HookPolicyDecision | null {
+  let listing = false;
+  const positional: string[] = [];
+  for (const arg of args) {
+    if (GIT_BRANCH_LIST_FLAGS.has(arg) || GIT_BRANCH_FILTERS.test(arg)) { listing = listing || arg !== '--no-color'; continue; }
+    if (arg.startsWith('-')) {
+      return deny(`\`git branch ${arg}\` is refused: renaming, copying, deleting, forcing or re-pointing a branch is Helm's job (factory_merge removes a merged worker branch). Listing is allowed: git branch --list, -a, -v.`);
+    }
+    positional.push(arg);
+  }
+  if (positional.length > 0 && !listing) {
+    return deny('`git branch <name>` creates a branch, which is refused: Helm gives you your branch (factory_spawn). To list: git branch --list "<pattern>".');
+  }
+  return null;
+}
+
+function worktreeWriteVerdict(subcommand: string, args: string[], context: { changesDirectory: boolean; inWorktree: boolean }): HookPolicyDecision | null {
+  if (context.changesDirectory) {
+    return deny(`\`git ${subcommand}\` after a cd/pushd/Set-Location is refused: Helm cannot tell which checkout it would change. Run it from your worktree without changing directory.`);
+  }
+  if (!context.inWorktree) {
+    return deny(`\`git ${subcommand}\` is refused because your shell is not inside your worktree: it could change the user's own checkout. Start the shell in your worktree.`);
+  }
+  if (subcommand === 'checkout') {
+    if (args.some(arg => /^(?:-b|-B|--orphan|-t|--track|--detach|-d)$/.test(arg)) || !args.includes('--')) {
+      return deny('`git checkout` may only restore files in your worktree: `git checkout [<tree-ish>] -- <paths>`. Switching or creating branches is refused: Helm records your branch and factory_merge lands only that one.');
+    }
+  }
+  if (subcommand === 'rebase' && args.some(arg => /^(?:--exec|-x)(?:=.*)?$/.test(arg))) return deny('`git rebase --exec` runs arbitrary commands and is refused.');
+  if (subcommand === 'stash' && args.some(arg => arg === 'branch')) return deny('`git stash branch` creates a branch, which is refused.');
   return null;
 }
