@@ -443,8 +443,8 @@ function onNewGroupDrop(e: DragEvent): void {
       :style="{ '--session-preview-lines': previewLineCount }"
     >
       <template v-for="group in groups" :key="group.dirPath">
-        <!-- Runtime groups always render (even empty); directory groups only when non-empty. -->
-        <template v-if="group.sessions.length > 0 || group.kind === 'runtime' || group.totalSessionCount">
+        <!-- Runtime groups always render (even empty); directory groups only with a visible session (all-hidden groups vanish until Show hidden). -->
+        <template v-if="group.sessions.length > 0 || group.kind === 'runtime'">
           <SessionGroup
             :group="{
               dirPath: group.dirPath,

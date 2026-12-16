@@ -128,6 +128,16 @@ describe('SessionList highlight rendering', () => {
     expect(w.get('.session-list-hidden-toggle').text()).toBe('Hide hidden (1)');
   });
 
+  it('drops a directory group whose sessions are all hidden (no empty header)', () => {
+    const w = mountList({
+      groups: [
+        { dirPath: '/repo', collapsed: false, sessions: [{ id: 'sA', name: 'A', cliType: 'claude' }], totalSessionCount: 1 },
+        { dirPath: '/all-hidden', collapsed: false, sessions: [], totalSessionCount: 2 },
+      ],
+    });
+    expect(w.findAll('.group-header')).toHaveLength(1);
+  });
+
   it('has no footer link when nothing is hidden', () => {
     state.sessions = [{ id: 'shown', name: 'Shown', cliType: 'claude-code', processId: 1 }];
     expect(mountList().find('.session-list-hidden-toggle').exists()).toBe(false);

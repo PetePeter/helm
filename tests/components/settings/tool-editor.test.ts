@@ -229,11 +229,11 @@ describe('ToolEditor', () => {
     expect(tabs(comfy)).toEqual(['Basics', 'Workflows', 'Advanced']);
   });
 
-  it('the rename command lives on Advanced, not with the launch commands', async () => {
+  it('the rename command lives with the launch commands, not on Advanced', async () => {
     const w = factory();
-    await openTab(w, 'Launch & resume');
-    expect(w.find('#te-rename').exists()).toBe(false);
     await openTab(w, 'Advanced');
+    expect(w.find('#te-rename').exists()).toBe(false);
+    await openTab(w, 'Launch & resume');
     await w.find('#te-rename').setValue('/rename {cliSessionName}');
     await settle();
     expect(lastSaved()?.renameCommand).toBe('/rename {cliSessionName}');
