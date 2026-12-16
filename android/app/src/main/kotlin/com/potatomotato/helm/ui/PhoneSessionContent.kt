@@ -149,7 +149,7 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
 internal fun sessionHeaderDetails(session: HelmSession, nowMs: Long): String {
     val labels = SessionRowText.Labels(
         working = stringResource(R.string.sessions_sub_working),
-        waitingApproval = stringResource(R.string.sessions_sub_waiting),
+        waiting = stringResource(R.string.sessions_sub_waiting),
         idle = stringResource(R.string.sessions_sub_idle),
     )
     val status = SessionRowText.subLine(
