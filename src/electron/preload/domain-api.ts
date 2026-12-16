@@ -991,7 +991,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   planDelete: (id: string) =>
     ipcRenderer.invoke('plan:delete', id),
 
-  /** Delete all completed (done) plan items for a directory */
+  /** Archive all completed (done) plan items for a directory (P-2600) */
   planClearCompleted: (dirPath: string): Promise<number> =>
     ipcRenderer.invoke('plan:clearCompleted', dirPath),
   planCleanupCounts: (dirPath: string): Promise<{ donePlans: number; emptySequences: number; unreferencedContexts: number; unusedContexts: number }> =>

@@ -474,7 +474,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_cleanup_counts',
     title: 'Plan Cleanup Counts',
-    description: 'Count what a directory cleanup would remove: donePlans, emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced deletes). Read-only.',
+    description: 'Count what a directory cleanup would remove: donePlans, emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced archives). Read-only.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -485,7 +485,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_clear_completed',
     title: 'Clear Completed Plans',
-    description: 'Delete every done plan in the directory, with its attachments and context bindings. First step of "Clear unused", before sequence_clear_empty. Returns { deleted }.',
+    description: 'Archive every done plan in the directory (not deleted: keeps its P-number and attachments; releases its context bindings). Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. First step of "Clear unused", before sequence_clear_empty. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -496,7 +496,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_clear_empty',
     title: 'Clear Empty Sequences',
-    description: 'Delete every sequence in the directory that has no member plans, releasing its context bindings. Run before context_clear_unreferenced to also remove contexts bound only to those sequences. Returns { deleted }.',
+    description: 'Archive every sequence in the directory that has no live member plans, releasing its context bindings. Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. Run before context_clear_unreferenced to also archive contexts bound only to those sequences. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -507,7 +507,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'context_clear_unreferenced',
     title: 'Clear Unreferenced Contexts',
-    description: 'Delete every context node in the directory project that has no plan or sequence bindings. Returns { deleted }.',
+    description: 'Archive every context node in the directory project that has no plan or sequence bindings. Archived contexts leave context_list but stay readable via context_get. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },

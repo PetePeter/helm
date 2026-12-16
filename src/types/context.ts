@@ -15,6 +15,8 @@ export interface ContextNode {
   y: number | null;
   createdAt: number;
   updatedAt: number;
+  /** Set when a Clear action archived the context: hidden from lists, still found by id. */
+  archivedAt?: number;
 }
 
 export type ContextBindingTargetType = 'sequence' | 'plan';

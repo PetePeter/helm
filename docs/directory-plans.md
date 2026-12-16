@@ -264,10 +264,11 @@ Sequences have no stored colour. All of them use the one neutral `PLAN_SEQUENCE_
 
 ### Bulk Cleanup
 
-The header's **Clear unused** button deletes stale records in the current project in one click, always behind a confirmation that lists what will go (completed plans, empty sequences, unreferenced contexts; zero counts are omitted):
+The header's **Clear unused** button archives stale records in the current project in one click, always behind a confirmation that lists what will go (completed plans, empty sequences, unreferenced contexts; zero counts are omitted):
 
-- **Order:** completed plans, then empty sequences, then unreferenced contexts. Deleting a sequence releases its context bindings, so a context bound only to empty sequences is counted and cleared in the same pass.
-- The preview counts are taken before anything is deleted, so sequences or contexts freed only by removing completed plans are cleared but not yet in the count.
+- **Archive, not delete (P-2600):** each item gets an `archivedAt` stamp. Archived items leave every planner list, the phone boards, cleanup counts and the dependency graph (an archived plan's blockers are rewired to its dependents, as on delete), but stay reachable by id and P-number (`plan_get`, `plan_get_id`, `context_get`) and are read-only. Their P-numbers are never reused. Archived plans keep their attachments; context bindings are released. Each batch is logged with its count and ids. History is the point: what P-number X was is never lost.
+- **Order:** completed plans, then empty sequences, then unreferenced contexts. Archiving a sequence releases its context bindings, so a context bound only to empty sequences is counted and cleared in the same pass. A sequence whose only members are archived plans counts as empty.
+- The preview counts are taken before anything is archived, so sequences or contexts freed only by archiving completed plans are cleared but not yet in the count.
 
 ```mermaid
 flowchart LR

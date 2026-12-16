@@ -973,8 +973,8 @@ async function handleExportDirectory(): Promise<void> {
 }
 
 /**
- * One-click "Clear unused": completed plans, then empty sequences, then
- * unreferenced contexts. The order matters — deleting a sequence releases its
+ * One-click "Clear unused": archives completed plans, then empty sequences, then
+ * unreferenced contexts (P-2600). The order matters — archiving a sequence releases its
  * context bindings, which is what makes those contexts unreferenced.
  */
 async function handleCleanup(): Promise<void> {
@@ -991,7 +991,7 @@ async function handleCleanup(): Promise<void> {
       return;
     }
     const parts = dirPath.replace(/\\/g, '/').split('/');
-    bulkCleanup.title = 'Clear unused items?';
+    bulkCleanup.title = 'Archive unused items?';
     bulkCleanup.lines = lines;
     bulkCleanup.dirName = parts[parts.length - 1] || dirPath;
     bulkCleanup.visible = true;

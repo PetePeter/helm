@@ -410,9 +410,11 @@ phones can never invoke `helm_restart` (hard-denied in both gates).
 The same bulk cleanup as the desktop planner (P-0805), exposed as MCP tools so the phone can drive it. All take `{ dirPath }`.
 
 - `plan_cleanup_counts` — read-only `{ donePlans, emptySequences, unreferencedContexts, unusedContexts }`. `unusedContexts` is what a full "Clear unused" removes.
-- `plan_clear_completed` — deletes done plans with their attachments and context bindings; run first. Returns `{ deleted }`.
-- `sequence_clear_empty` — deletes sequences with no member plans and releases their context bindings. Returns `{ deleted }`.
-- `context_clear_unreferenced` — deletes the project's context nodes with no bindings. Returns `{ deleted }`.
+- `plan_clear_completed` — archives done plans (keeps P-number and attachments, releases context bindings); run first. Returns `{ archived }`.
+- `sequence_clear_empty` — archives sequences with no live member plans and releases their context bindings. Returns `{ archived }`.
+- `context_clear_unreferenced` — archives the project's context nodes with no bindings. Returns `{ archived }`.
+
+Clears archive rather than delete (P-2600): archived items carry `archivedAt`, drop out of lists and dependency logic, and stay readable by id / P-number.
 
 Call them in that order: clearing sequences first is what turns contexts bound only to empty sequences into unreferenced ones. Replies stay tiny on purpose — large replies have broken the phone link.
 

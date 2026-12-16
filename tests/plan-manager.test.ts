@@ -247,7 +247,7 @@ describe('PlanManager', () => {
       expect(assigned?.sequenceId).toBe(sequence.id);
     });
 
-    it('deletes only the empty sequences of the directory', () => {
+    it('archives only the empty sequences of the directory', () => {
       const item = pm.create('/d', 'Step', 'Do it');
       const used = pm.createSequence('/d', 'Used');
       pm.assignSequence(item.id, used.id);
@@ -255,9 +255,10 @@ describe('PlanManager', () => {
       const elsewhere = pm.createSequence('/other', 'Elsewhere');
 
       expect(pm.getEmptySequencesForDirectory('/d').map((s) => s.id)).toEqual([empty.id]);
-      expect(pm.deleteEmptySequencesForDirectory('/d').map((s) => s.id)).toEqual([empty.id]);
+      expect(pm.archiveEmptySequencesForDirectory('/d').map((s) => s.id)).toEqual([empty.id]);
 
-      expect(pm.getSequence(empty.id)).toBeNull();
+      expect(pm.getSequence(empty.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getSequencesForDirectory('/d').map((s) => s.id)).toEqual([used.id]);
       expect(pm.getSequence(used.id)).not.toBeNull();
       expect(pm.getSequence(elsewhere.id)).not.toBeNull();
       expect(pm.getItem(item.id)?.sequenceId).toBe(used.id);
@@ -1138,16 +1139,16 @@ describe('PlanManager', () => {
     });
   });
 
-  // ─── deleteCompletedForDirectory ──────────────────────
+  // ─── archiveCompletedForDirectory ──────────────────────
 
-  describe('deleteCompletedForDirectory', () => {
+  describe('archiveCompletedForDirectory', () => {
     let pm: PlanManager;
 
     beforeEach(() => {
       pm = new PlanManager();
     });
 
-    it('deletes only done items, leaves non-done items', () => {
+    it('archives only done items, leaves non-done items', () => {
       const done1 = pm.create('/proj', 'Done1', '');
       pm.applyItem(done1.id);
       pm.completeItem(done1.id, 'Completed this task successfully');
@@ -1157,14 +1158,15 @@ describe('PlanManager', () => {
 
       const startable1 = pm.create('/proj', 'Startable1', '');
 
-      pm.deleteCompletedForDirectory('/proj');
+      pm.archiveCompletedForDirectory('/proj');
 
-      expect(pm.getItem(done1.id)).toBeNull();
+      expect(pm.getItem(done1.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getForDirectory('/proj').map(i => i.id)).toEqual([doing1.id, startable1.id]);
       expect(pm.getItem(doing1.id)).not.toBeNull();
       expect(pm.getItem(startable1.id)).not.toBeNull();
     });
 
-    it('returns count of deleted items', () => {
+    it('returns the archived items', () => {
       const a = pm.create('/proj', 'A', '');
       pm.applyItem(a.id);
       pm.completeItem(a.id, 'Completed this task successfully');
@@ -1175,7 +1177,7 @@ describe('PlanManager', () => {
 
       pm.create('/proj', 'C', '');
 
-      expect(pm.deleteCompletedForDirectory('/proj')).toBe(2);
+      expect(pm.archiveCompletedForDirectory('/proj')).toHaveLength(2);
     });
 
     it('returns 0 when no done items exist', () => {
@@ -1183,11 +1185,11 @@ describe('PlanManager', () => {
       const doing = pm.create('/proj', 'Doing', '');
       pm.applyItem(doing.id);
 
-      expect(pm.deleteCompletedForDirectory('/proj')).toBe(0);
+      expect(pm.archiveCompletedForDirectory('/proj')).toEqual([]);
     });
 
     it('returns 0 for empty directory', () => {
-      expect(pm.deleteCompletedForDirectory('/empty')).toBe(0);
+      expect(pm.archiveCompletedForDirectory('/empty')).toEqual([]);
     });
 
     it('emits plan:changed event', () => {
@@ -1198,12 +1200,12 @@ describe('PlanManager', () => {
       const handler = vi.fn();
       pm.on('plan:changed', handler);
 
-      pm.deleteCompletedForDirectory('/proj');
+      pm.archiveCompletedForDirectory('/proj');
 
       expect(handler).toHaveBeenCalledWith('/proj');
     });
 
-    it('does not delete done items in other directories', () => {
+    it('does not archive done items in other directories', () => {
       const inTarget = pm.create('/proj', 'Target', '');
       pm.applyItem(inTarget.id);
       pm.completeItem(inTarget.id, 'Completed this task successfully');
@@ -1212,10 +1214,10 @@ describe('PlanManager', () => {
       pm.applyItem(inOther.id);
       pm.completeItem(inOther.id, 'Completed this task successfully');
 
-      pm.deleteCompletedForDirectory('/proj');
+      pm.archiveCompletedForDirectory('/proj');
 
-      expect(pm.getItem(inTarget.id)).toBeNull();
-      expect(pm.getItem(inOther.id)).not.toBeNull();
+      expect(pm.getItem(inTarget.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getItem(inOther.id)?.archivedAt).toBeUndefined();
       expect(pm.getItem(inOther.id)!.status).toBe('done');
     });
   });

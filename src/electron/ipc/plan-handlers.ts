@@ -120,7 +120,7 @@ export function setupPlanHandlers(
   });
 
   ipcMain.handle('plan:clearCompleted', (_event, dirPath: string) =>
-    clearCompletedPlans(planManager, contextManager, attachmentManager, dirPath));
+    clearCompletedPlans(planManager, contextManager, dirPath));
 
   // Bulk cleanup (P-0805) — logic shared with the MCP tools in plan-cleanup.ts.
   ipcMain.handle('plan:cleanup-counts', (_event, dirPath: string) =>

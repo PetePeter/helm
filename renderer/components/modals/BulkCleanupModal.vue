@@ -64,13 +64,13 @@ defineExpose({ handleButton, selectedIndex });
     @update:visible="emit('update:visible', $event)"
   >
     <div id="bulkCleanupBody">
-      <div>In <strong>{{ dirName }}</strong>, clear:</div>
+      <div>In <strong>{{ dirName }}</strong>, archive:</div>
       <ul class="bulk-cleanup__lines">
         <li v-for="line in lines" :key="line.noun">
           <strong>{{ line.count }}</strong> {{ line.noun }}{{ line.count === 1 ? '' : 's' }}
         </li>
       </ul>
-      <div class="modal-warning">This cannot be undone.</div>
+      <div>Archived items leave the planner but stay findable by id and P-number.</div>
     </div>
   </ConfirmDialog>
 </template>

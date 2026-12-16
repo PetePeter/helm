@@ -1610,17 +1610,17 @@ export class HelmControlService extends EventEmitter {
     return getPlanCleanupCounts(this.planManager, this.contextManager, dirPath);
   }
 
-  /** Small `{ deleted }` reply on purpose: large MCP replies have broken the phone link. */
-  clearCompletedPlans(dirPath: string): { deleted: number } {
-    return { deleted: clearCompletedPlans(this.planManager, this.contextManager, this.attachmentManager, dirPath) };
+  /** Small `{ archived }` reply on purpose: large MCP replies have broken the phone link. Clears archive (P-2600). */
+  clearCompletedPlans(dirPath: string): { archived: number } {
+    return { archived: clearCompletedPlans(this.planManager, this.contextManager, dirPath) };
   }
 
-  clearEmptySequences(dirPath: string): { deleted: number } {
-    return { deleted: clearEmptySequences(this.planManager, this.contextManager, dirPath) };
+  clearEmptySequences(dirPath: string): { archived: number } {
+    return { archived: clearEmptySequences(this.planManager, this.contextManager, dirPath) };
   }
 
-  clearUnreferencedContexts(dirPath: string): { deleted: number } {
-    return { deleted: clearUnreferencedContexts(this.planManager, this.contextManager, dirPath) };
+  clearUnreferencedContexts(dirPath: string): { archived: number } {
+    return { archived: clearUnreferencedContexts(this.planManager, this.contextManager, dirPath) };
   }
 
   assignPlanSequence(planRef: string, sequenceId: string | null): { ok: true } {
