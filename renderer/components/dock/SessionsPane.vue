@@ -24,6 +24,8 @@ import { resolveGroupDisplayName } from '../../session-groups.js';
 import { getCliDisplayName } from '../../utils.js';
 import { useHelmMainPaneContext } from '../../dock-pane-context.js';
 
+defineProps<{ /** The dock has keyboard focus on this pane. */ paneFocused?: boolean }>();
+
 const SORT_OPTIONS = [
   { value: 'name', label: 'Name' },
   { value: 'cliType', label: 'CLI Type' },
@@ -107,7 +109,7 @@ const navIndexMap = computed(() => {
       @dismiss-notification="llmNotificationsStore.dismiss"
       @dismiss-session-notifications="llmNotificationsStore.dismissSession"
     />
-    <SessionSelectionBar />
+    <SessionSelectionBar :keys-live="paneFocused" />
     <button
       class="recycle-bin-btn focusable"
       type="button"
