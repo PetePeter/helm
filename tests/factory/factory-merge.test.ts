@@ -53,9 +53,35 @@ describe('factory_merge: a worker into its sequence manager', () => {
     void h;
   });
 
+  it('merges past untracked and ignored leftovers, notes them, and force-removes the merged worktree (UAT U6/U7)', async () => {
+    const { h, sm, worker, merge } = await team();
+    const dir = worker.worktree!.path;
+    commit(dir, '.gitignore', '__pycache__/\n');
+    mkdirSync(join(dir, '__pycache__'));
+    writeFileSync(join(dir, '__pycache__', 'mod.pyc'), 'x');
+    writeFileSync(join(dir, 'scratch.txt'), 'x');
+    const result = await merge(sm.sessionId, worker.sessionId);
+    expect(result.ok).toBe(true);
+    expect(result.steps.every(step => step.ok)).toBe(true);
+    expect(result.steps.find(s => s.step === 'untracked files')?.detail).toContain('scratch.txt');
+    const removed = result.steps.find(s => s.step === 'remove worktree')?.detail;
+    expect(removed).toContain('__pycache__/');
+    expect(removed).toContain('scratch.txt');
+    expect(existsSync(dir)).toBe(false);
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(false);
+  });
+
+  it('treats a plan the worker already marked done as completed (UAT U8)', async () => {
+    const { h, plan, sm, worker, merge } = await team();
+    h.planManager.setState(plan.id, 'coding');
+    expect(h.planManager.completeItem(plan.id, 'worker finished it')).not.toBeNull();
+    const result = await merge(sm.sessionId, worker.sessionId);
+    expect(result.steps.find(s => s.step === 'complete plan')).toMatchObject({ ok: true, detail: expect.stringContaining('already done') });
+  });
+
   it('refuses a worker with uncommitted changes and touches nothing', async () => {
     const { h, sm, worker, merge } = await team();
-    writeFileSync(join(worker.worktree!.path, 'wip.txt'), 'x');
+    writeFileSync(join(worker.worktree!.path, 'cart.txt'), 'wip');
     await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/uncommitted/);
     expect(existsSync(worker.worktree!.path)).toBe(true);
     expect(h.sessions.has(worker.sessionId)).toBe(true);

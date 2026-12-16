@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasUncommittedChanges, isAncestor, mergeBranch,
+  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
   pushTargetBranch, pushTargetUrl, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -58,14 +58,34 @@ describe('worktrees', () => {
     await expect(createWorktree({ repoDir: repo, baseBranch: 'nope', branch: 'P-1-x', path: worktreePathFor(repo, 'P-1-x') })).rejects.toThrow(/Base branch "nope"/);
   });
 
-  it('sees tracked edits and untracked files as uncommitted, and clean after a commit', async () => {
+  it('counts only tracked changes as uncommitted; untracked and ignored files are listed apart', async () => {
     const path = worktreePathFor(repo, 'P-0001-thing');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
-    expect(await hasUncommittedChanges(path)).toBe(false);
+    commitFile(path, '.gitignore', '__pycache__/\n');
+    mkdirSync(join(path, '__pycache__'));
+    writeFileSync(join(path, '__pycache__', 'x.pyc'), 'x');
     writeFileSync(join(path, 'new.txt'), 'x');
-    expect(await hasUncommittedChanges(path)).toBe(true);
-    sh(path, 'add', '-A'); sh(path, 'commit', '-q', '-m', 'add');
-    expect(await hasUncommittedChanges(path)).toBe(false);
+    expect(await hasTrackedChanges(path)).toBe(false);
+    expect(await untrackedPaths(path)).toEqual(['new.txt']);
+    expect((await untrackedPaths(path, { ignored: true })).sort()).toEqual(['__pycache__/', 'new.txt']);
+    writeFileSync(join(path, 'a.txt'), 'changed');
+    expect(await hasTrackedChanges(path)).toBe(true);
+  });
+
+  it('caps a listed path set', () => {
+    const paths = Array.from({ length: 25 }, (_, i) => `f${i}`);
+    expect(describePaths(paths)).toMatch(/^f0, .*f19 and 5 more$/);
+    expect(describePaths(['a', 'b'])).toBe('a, b');
+  });
+
+  it('force-removes a worktree holding untracked files, which a plain remove refuses', async () => {
+    const path = worktreePathFor(repo, 'P-0001-thing');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
+    mkdirSync(join(path, '__pycache__'));
+    writeFileSync(join(path, '__pycache__', 'x.pyc'), 'x');
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).rejects.toThrow();
+    expect(await removeWorktreeWhenFree(repo, path, { force: true, tries: 1 })).toBe('removed');
+    expect(existsSync(path)).toBe(false);
   });
 });
 
@@ -290,7 +310,7 @@ describe("Helm's own git calls run nothing the repository configures", () => {
     quiet('add', '-A');
     quiet('commit', '-q', '-m', 'work');
     await git(repo, ['status', '--porcelain']);
-    expect(await hasUncommittedChanges(path)).toBe(false);
+    expect(await hasTrackedChanges(path)).toBe(false);
     await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0009-hooked', message: 'm' });
     await removeWorktree(repo, path);
     expect(ran(marker)).toBe('');

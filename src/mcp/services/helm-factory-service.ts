@@ -56,7 +56,7 @@ export interface FactorySpawnResult {
 }
 
 export interface FactoryMergeStep {
-  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze';
+  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze' | 'untracked files';
   ok: boolean;
   detail: string;
 }
@@ -426,9 +426,12 @@ export class HelmFactoryService {
     const steps: FactoryMergeStep[] = [];
     let commit = '';
     try {
-      if (await factoryGit.hasUncommittedChanges(childDir)) {
-        throw new Error(`"${child.name}" has uncommitted changes in ${childDir}: it must commit them before its branch can be merged.`);
+      if (await factoryGit.hasTrackedChanges(childDir)) {
+        throw new Error(`"${child.name}" has uncommitted changes to tracked files in ${childDir}: it must commit them before its branch can be merged.`);
       }
+      // Untracked files (a test run's __pycache__) are not work: a note, never a block.
+      const untracked = await factoryGit.untrackedPaths(childDir);
+      if (untracked.length) steps.push({ step: 'untracked files', ok: true, detail: `not merged, left in the worktree: ${factoryGit.describePaths(untracked)}` });
       if (await factoryGit.isAncestor(projectDir, recorded, home.branch)) {
         // "Already part of the parent" is also what a branch with no commits looks like: it is only a merge that
         // landed if the branch has work of its own, or Helm recorded the merge it made. Otherwise nothing is
@@ -481,6 +484,8 @@ export class HelmFactoryService {
     if (child.currentPlanId) {
       const planId = child.currentPlanId;
       steps.push(await attempt('complete plan', async () => {
+        const item = this.deps.planManager.getItem(planId);
+        if (item?.status === 'done') return `${item.humanId ?? planId} was already done`;
         const done = this.deps.planManager.completeItem(planId, `Merged ${recorded} into ${home.branch} by factory_merge${commit ? ` (${commit.slice(0, 8)})` : ''}.`);
         if (!done) throw new Error('the plan is not in a state that can be completed');
         return done.humanId ?? planId;
@@ -507,10 +512,16 @@ export class HelmFactoryService {
       return `closed "${session.name}"`;
     }));
     steps.push(await attempt('remove worktree', async () => {
-      const outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir);
+      // Merged and no tracked changes: nothing of value is left, so untracked and ignored files go too
+      // (git refuses a plain remove over them). Otherwise a plain remove, which git refuses over any work.
+      const force = existsSync(dir) && await factoryGit.branchExists(projectDir, branch)
+        && await factoryGit.isAncestor(projectDir, branch, into) && !(await factoryGit.hasTrackedChanges(dir));
+      const dropped = force ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
+      const outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
       this.deps.projectStore?.removeDirectory(projectId, dir);
       this.deps.projectStore?.save();
-      return outcome === 'absent' ? `${dir} was already removed` : dir;
+      if (outcome === 'absent') return `${dir} was already removed`;
+      return dropped.length ? `${dir} (dropped untracked/ignored: ${factoryGit.describePaths(dropped)})` : dir;
     }));
     steps.push(await attempt('delete branch', async () => {
       const outcome = await factoryGit.deleteMergedBranch(projectDir, branch, into);
