@@ -112,6 +112,11 @@ interface ContextMenuBinding extends BaseBinding {
 export interface SequenceListItem {
   label: string;
   sequence: string;
+  /**
+   * Initial-prompt items only: skip this item for factory roles (unattended sessions).
+   * Unset = derived from the text (see initial-prompt-audience.ts).
+   */
+  interactiveOnly?: boolean;
 }
 
 export type Binding = KeyboardBinding | VoiceBinding | VoiceTalkBinding | VoiceCallBinding | ScrollBinding | ContextMenuBinding;

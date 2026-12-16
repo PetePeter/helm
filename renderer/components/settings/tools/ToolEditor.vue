@@ -22,7 +22,8 @@ import type { QuotaAccountView, RoleEnforcement } from '../../../../src/types/fa
 import type { ToolHookView } from './tool-status-view.js';
 import { ENFORCEMENT_LABELS, ENFORCEMENT_TONES } from './enforcement-view.js';
 import { accountCardView } from './account-view.js';
-import { HOOK_INJECTION_DEFINITIONS } from '../../../../src/session/hooks/hook-injections.js';
+import { FACTORY_VARIANTS, HOOK_INJECTION_DEFINITIONS } from '../../../../src/session/hooks/hook-injections.js';
+import { derivedInteractiveOnly, isInteractiveOnly } from '../../../../src/config/initial-prompt-audience.js';
 import { useAutosave } from '../../../composables/useAutosave.js';
 import { toolsClient } from '../../../ipc/clients.js';
 import type { ToolEditorApiConfig, ToolEditorComfyUiConfig } from '../../../stores/modal-bridge.js';
@@ -97,7 +98,7 @@ export interface ToolEditorData {
   bindingProfileId?: string;
   submitSuffix: string;
   helmActions: { clear: string; compact: string; export: string; stop: string };
-  initialPrompt: Array<{ label: string; sequence: string }>;
+  initialPrompt: Array<{ label: string; sequence: string; interactiveOnly?: boolean }>;
 }
 
 export interface ToolStatus {
@@ -135,7 +136,7 @@ export interface ToolEditorValues {
   bindingProfileId: string;
   submitSuffix: string;
   helmActions: { clear: string; compact: string; export: string; stop: string };
-  _promptItems: Array<{ label: string; sequence: string }>;
+  _promptItems: Array<{ label: string; sequence: string; interactiveOnly?: boolean }>;
   api: ToolEditorApiConfig | null;
   comfyUi: ToolEditorComfyUiConfig | null;
 }
@@ -174,8 +175,12 @@ const DEFAULT_OVERRUN_PERCENT = 50;
 const messReminders = ref(true);
 const saveMemoriesOnClose = ref(true);
 const disabledHookInjections = ref<string[]>([]);
-/** closeSaveMemories is a PTY prompt with its own toggle above, not a hook injection. */
-const HOOK_INJECTION_ROWS = HOOK_INJECTION_DEFINITIONS.filter(item => item.id !== 'closeSaveMemories');
+/**
+ * closeSaveMemories is a PTY prompt with its own toggle above, not a hook injection. A factory
+ * variant has no row: its base injection's switch turns both wordings on and off.
+ */
+const FACTORY_VARIANT_IDS = new Set<string>(Object.values(FACTORY_VARIANTS));
+const HOOK_INJECTION_ROWS = HOOK_INJECTION_DEFINITIONS.filter(item => item.id !== 'closeSaveMemories' && !FACTORY_VARIANT_IDS.has(item.id));
 const HOOK_INJECTION_GROUPS = [...new Set(HOOK_INJECTION_ROWS.map(item => item.group))]
   .map(group => ({ group, items: HOOK_INJECTION_ROWS.filter(item => item.group === group) }));
 function injectionOnCount(items: ReadonlyArray<{ id: string }>): number {
@@ -361,7 +366,17 @@ function setApiGroup(source: 'native' | 'helm', on: boolean): void {
   apiAllowed.value = next;
 }
 
-interface SeqItem { label: string; sequence: string }
+interface SeqItem { label: string; sequence: string; interactiveOnly?: boolean }
+
+/** The toggle shows the explicit flag, else the value derived from the text. */
+function promptInteractiveOnly(item: SeqItem): boolean {
+  return isInteractiveOnly(item);
+}
+
+/** Store the flag only when it differs from the derived value, so edited text re-derives. */
+function setPromptInteractiveOnly(item: SeqItem, on: boolean): void {
+  item.interactiveOnly = on === derivedInteractiveOnly(item.sequence) ? undefined : on;
+}
 const promptItems = ref<SeqItem[]>([]);
 
 let nextEnvId = 1;
@@ -501,6 +516,7 @@ function initForm(): void {
     ? d.initialPrompt.map(item => ({
         label: typeof item?.label === 'string' ? item.label : '',
         sequence: typeof item?.sequence === 'string' ? item.sequence : '',
+        ...(typeof item?.interactiveOnly === 'boolean' ? { interactiveOnly: item.interactiveOnly } : {}),
       }))
     : [];
 }
@@ -508,6 +524,8 @@ function initForm(): void {
 const HELM_INIT_PROMPT = {
   label: 'Helm session init',
   sequence: 'Call session_info to get Helm MCP initial information.{Enter}',
+  // Every role needs Helm's start information, unattended factory roles included.
+  interactiveOnly: false,
 };
 
 function addPromptItem(): void {
@@ -580,7 +598,10 @@ function collectValues(): ToolEditorValues {
       export: helmActionExport.value.trim(),
       stop: helmActionStop.value.trim(),
     },
-    _promptItems: promptItems.value.map(i => ({ label: i.label, sequence: i.sequence })),
+    _promptItems: promptItems.value.map(i => ({
+      label: i.label, sequence: i.sequence,
+      ...(i.interactiveOnly !== undefined ? { interactiveOnly: i.interactiveOnly } : {}),
+    })),
     api: toolKind.value === 'api'
       ? {
           baseUrl: apiBaseUrl.value,
@@ -898,6 +919,9 @@ onMounted(async () => {
                 <AppButton variant="danger" size="sm" type="button" class="focusable" title="Remove" @click="removePromptItem(idx)">✕</AppButton>
               </div>
               <PromptTextarea v-model="item.sequence" placeholder="Sequence, e.g. use skill(commit){Send}" :rows="2" :min-rows="2" :max-rows="10" />
+              <ToggleRow :model-value="promptInteractiveOnly(item)" label="Interactive only" @update:model-value="setPromptInteractiveOnly(item, $event)">
+                <template #hint>Skipped for factory roles, which run unattended. Defaults on for free text, off for slash commands and keys.</template>
+              </ToggleRow>
             </div>
             <p v-if="promptItems.length === 0" class="te-section__hint">None. Hooked CLIs get Helm's start context from the "Session instructions" injection instead.</p>
           </div>
