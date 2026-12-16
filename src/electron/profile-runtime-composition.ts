@@ -173,6 +173,14 @@ export class ProfileRuntimeComposition {
         });
       },
       cli => configLoader.getCliTypeEntry(cli),
+      {
+        managerSleep: {
+          escape: id => { this.ptyManager.write(id, '\x1b'); },
+          quickCompact: async (id, handover) => { await delivery.quickCompactSession(id, { handover }); },
+          factoryName: factoryId => runtime.factoryManager.get(factoryId)?.name,
+          compactInFlight: id => delivery.isQuickCompactInFlight(id),
+        },
+      },
     ));
     this.registerSuggestions(runtime);
     this.subagentIngestors.set(profile.id, new SubagentTokenIngest(runtime.timeTracker, !runtime.timeTracker.hasSavedBaselines));

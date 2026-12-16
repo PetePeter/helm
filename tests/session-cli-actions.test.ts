@@ -26,7 +26,7 @@ vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
+import { HelmSessionDeliveryService, QUICK_COMPACT_IN_FLIGHT_MAX_MS } from '../src/mcp/services/helm-session-delivery-service.js';
 import type { CliTypeConfig } from '../src/config/loader.js';
 
 /** Compacts the fake gate let through; await them before asserting delivery. */
@@ -380,6 +380,25 @@ describe('session_quick_compact', () => {
     await afterIdle();
     expect(deliverSpy).toHaveBeenCalledTimes(deliveriesAfterFirst);
     rmSync((first as { transcriptFile: string }).transcriptFile, { force: true });
+  });
+
+  it('a quick compact whose reload never lands stops counting as in flight after 5 min', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, session } = makeService({ helmActions: { clear: '/clear{Enter}' } }, true, { holdIdle: true });
+      const log = join(dir, 'log.jsonl');
+      writeFileSync(log, JSON.stringify({ type: 'user', message: { content: 'x' } }));
+      Object.assign(session, { cliTranscriptPath: log });
+      const result = await service.quickCompactSession('s1', {});
+      expect(service.isQuickCompactInFlight('s1')).toBe(true);
+      vi.advanceTimersByTime(QUICK_COMPACT_IN_FLIGHT_MAX_MS - 1);
+      expect(service.isQuickCompactInFlight('s1')).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(service.isQuickCompactInFlight('s1')).toBe(false);
+      rmSync((result as { transcriptFile: string }).transcriptFile, { force: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a second compaction asked while the first still waits for idle is answered as done', async () => {
