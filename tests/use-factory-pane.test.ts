@@ -60,7 +60,7 @@ describe('useFactoryPane', () => {
     begin(dock, new PushSource({ factories: [factory('a', [], { name: 'ux-fix' })] }));
     await flush();
 
-    expect(getPaneDescriptor(PANE_FACTORY)).toMatchObject({ kind: 'view', title: '🏭 ux-fix', home: 'center', dynamic: true });
+    expect(getPaneDescriptor(PANE_FACTORY)).toMatchObject({ kind: 'view', title: 'ux-fix', home: 'center', dynamic: true });
     expect(getPaneComponent(PANE_FACTORY)).toBeDefined();
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
   });
@@ -70,15 +70,15 @@ describe('useFactoryPane', () => {
     const source = new PushSource({ factories: [factory('a', [], { name: 'one' }), factory('b', [], { name: 'two' })] });
     begin(dock, source);
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 one');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('one');
 
     useFactories().select('b');
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 two');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('two');
 
     source.push({ factories: [factory('a', [], { name: 'one' }), factory('b', [], { name: 'two renamed' })] });
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 two renamed');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('two renamed');
   });
 
   it('with no factory, still docks the tab titled Factory (its empty state offers New factory), so a mouse user can start one', async () => {
@@ -86,16 +86,16 @@ describe('useFactoryPane', () => {
     const source = new PushSource({ factories: [] });
     begin(dock, source);
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)).toMatchObject({ title: '🏭 Factory', closable: true });
+    expect(getPaneDescriptor(PANE_FACTORY)).toMatchObject({ title: 'Factory', closable: true });
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
 
     source.push({ factories: [factory('a', [], { name: 'one' })] });
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 one');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('one');
 
     source.push({ factories: [] });
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 Factory');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('Factory');
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
   });
 
@@ -130,7 +130,7 @@ describe('useFactoryPane', () => {
     useFactories().start();
     await flush();
     owner.ensureOpen();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 one');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('one');
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
   });
 
@@ -142,12 +142,12 @@ describe('useFactoryPane', () => {
 
     store.openCreate('p1');
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 New factory');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('New factory');
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
 
     store.closeCreate();
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 Factory');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('Factory');
   });
 
   it('creating selects the new factory and leaves create mode', async () => {
@@ -162,6 +162,6 @@ describe('useFactoryPane', () => {
 
     expect(result.ok).toBe(true);
     expect(store.createFor).toBeNull();
-    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 two');
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('two');
   });
 });
