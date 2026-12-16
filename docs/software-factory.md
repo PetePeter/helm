@@ -264,7 +264,7 @@ second worktree per review and its own cleanup; the user chose the simpler shape
 the new session's superior (`createdBySessionId`, plus `reportsTo` so the child
 reports to it). It is refused when the caller's role has `canSpawn: false`, and a
 child joins the caller's factory (naming a different one is refused). The factory
-manager itself is the root: it is made with `session_create` (`roleId` + `factoryId`).
+manager itself is the root: it is made with `session_create` (`roleId` + `factoryId`). From the app it is started by New factory, or by the pane's **Start factory manager** row when a factory has none running; over MCP, `session_create` may start it only for a factory with no manager running and only from a session outside every factory.
 
 **Tool pools.** The user sets, per factory and per spawned role (sequence manager, worker,
 reviewer), the tools that role may run, each with its own cap (`Factory.toolPools`, e.g.

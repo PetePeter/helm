@@ -1898,6 +1898,7 @@ export class HelmControlService extends EventEmitter {
    */
   private requireCallerMaySpawn(callerSessionId: string | undefined, opts: { roleId?: string; factoryId?: string } = {}): void {
     if (!callerSessionId || isMobileSessionId(callerSessionId)) return;
+    if (this.mayStartMissingManager(callerSessionId, opts)) return;
     if ((opts.roleId && opts.roleId !== ADHOC_ROLE_ID) || opts.factoryId) {
       throw new Error('session_create cannot spawn factory roles or place a session in a factory: a factory manager or sequence manager uses factory_spawn; the user starts a factory manager from the app.');
     }
@@ -1905,6 +1906,18 @@ export class HelmControlService extends EventEmitter {
     if (roleId && roleId !== ADHOC_ROLE_ID) {
       throw new Error(`Your role "${roleId}" creates team members with factory_spawn (a role that cannot spawn: ask the session that spawned you); session_create is not available to it.`);
     }
+  }
+
+  /**
+   * The one factory role a session may start with session_create: the factory manager of a factory
+   * that has none running, by a session outside every factory (factory_add_sequence's rule). It is
+   * the root, so no worktree or chain of command is skipped; a second manager is still refused.
+   */
+  private mayStartMissingManager(callerSessionId: string, opts: { roleId?: string; factoryId?: string }): boolean {
+    if (opts.roleId !== FACTORY_MANAGER_ROLE_ID || !opts.factoryId) return false;
+    if (this.sessionManager.getSession(callerSessionId)?.factoryId) return false;
+    if (!this.factoryManager?.get(opts.factoryId)) return false;
+    return !this.sessionManager.getAllSessions().some(s => s.factoryId === opts.factoryId && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
   }
 
   /** The party a send, schedule or rule acts as: null for the user (no session, a phone), else the calling session. */

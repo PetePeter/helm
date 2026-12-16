@@ -102,6 +102,22 @@ const availableSequences = computed(() => {
     .filter(sequence => sequence.total === 0 || sequence.done < sequence.total)
     .sort((a, b) => a.title.localeCompare(b.title));
 });
+const fmTool = ref(appStore.state.cliTypes[0] ?? '');
+const startingFm = ref(false);
+const startFmFailure = ref('');
+/** The user starts a factory's manager: session:create-with-role, the same path New factory uses. */
+async function startManager(): Promise<void> {
+  if (!factory.value?.projectDir || !fmTool.value) return;
+  startingFm.value = true;
+  startFmFailure.value = '';
+  try {
+    await factoryClient.createSessionWithRole({ cliType: fmTool.value, dirPath: factory.value.projectDir, roleId: 'factory-manager', factoryId: factory.value.id });
+  } catch (error) {
+    startFmFailure.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    startingFm.value = false;
+  }
+}
 const handing = ref<string | null>(null);
 const handFailure = ref('');
 async function handSequence(sequenceId: string): Promise<void> {
@@ -362,6 +378,15 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 
       <div class="factory-body">
         <div class="factory-main">
+          <!-- A factory made without one (or whose manager closed) needs its manager started here. -->
+          <div v-if="!managers.length && factory.projectDir" class="factory-managers factory-start-fm">
+            <span>No factory manager is running.</span>
+            <select v-model="fmTool" class="focusable" aria-label="Factory manager tool">
+              <option v-for="tool in appStore.state.cliTypes" :key="tool" :value="tool">{{ getCliDisplayName(tool) }}</option>
+            </select>
+            <AppButton variant="primary" size="sm" class="focusable" :disabled="!fmTool || startingFm" @click="startManager">Start factory manager</AppButton>
+            <span v-if="startFmFailure" class="factory-cap factory-cap--warn" role="status">{{ startFmFailure }}</span>
+          </div>
           <div v-if="managers.length" class="factory-managers">
             <template v-for="(row, index) in managers" :key="row.member.sessionId">
               <FactoryMemberRow
@@ -729,6 +754,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
   padding: var(--spacing-sm) var(--spacing-md) 0;
 }
 
+.factory-start-fm { flex-direction: row; align-items: center; gap: var(--spacing-sm); }
 .factory-intake {
   display: flex;
   flex-wrap: wrap;

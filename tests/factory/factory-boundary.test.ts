@@ -123,6 +123,15 @@ describe('attaching an ad hoc session', () => {
     expect(() => h.service.factoryAttach(undefined, 'rev', factory.id)).toThrow(/only an ad hoc session/);
   });
 
+  it('lets a session outside every factory start a factory manager only for a factory with none running', () => {
+    const { h, factory } = setup();
+    const start = (caller: string) => h.service.spawnCli('claude-code', h.workDir, 'FM', { creatorSessionId: caller, roleId: 'factory-manager', factoryId: factory.id });
+    expect(() => start('outsider')).toThrow(/cannot spawn factory roles/);
+    h.sessions.delete('fm');
+    expect(() => start('attached')).toThrow(/cannot spawn factory roles/);
+    expect(start('outsider').id).toBeTruthy();
+  });
+
   it('cannot spawn factory roles, by factory_spawn or session_create', async () => {
     const { h, factory } = setup();
     await expect(h.service.factorySpawn('attached', { factoryId: factory.id, roleId: 'reviewer', cliTypeId: 'claude-code' })).rejects.toThrow(/cannot/);
