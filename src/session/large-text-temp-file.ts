@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { logger } from '../utils/logger.js';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getTempDir } from '../utils/app-paths.js';
+import { logger } from '../utils/logger.js';
 
 const DEFAULT_LARGE_TEXT_THRESHOLD = 1024;
 const FILE_PREFIX = 'helm-large-text-';
-/** How long a large-text file outlives its delivery: long enough for a slow or queued recipient to read it. */
 /** Tells the recipient not to try: a worktree-confined CLI cannot delete outside its dir. */
 export const LARGE_TEXT_CLEANUP_LINE = 'Helm deletes this file itself; do not delete it.';
+/** How long a large-text file outlives its delivery: long enough for a slow or queued recipient to read it. */
 export const LARGE_TEXT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function getLargeTextThreshold(): number {
