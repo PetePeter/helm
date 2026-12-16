@@ -453,6 +453,10 @@ memories are scored against the prompt — **BM25 (MiniSearch, the same
 engine as `memory_search`) over name + description + declared triggers**,
 with typo/prefix slack on longer words and stop words dropped — no model, no
 download, no worker; the index is built per prompt and discarded. The
+query is the prompt after the transcript strip (`cleanText` in
+`transcript-strip.ts`): the `[HELM_MSG]` envelope JSON, injected `HELM_*`
+blocks, hook lines and `<system-reminder>` text are removed, because their
+ids and JSON keys out-voted the human text on partial matches. The
 payload is `(type/id (name))` TUPLES ONLY:
 
 ```

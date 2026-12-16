@@ -269,6 +269,18 @@ describe('UserPromptSubmit', () => {
     expect(calls.suggest[0]).toEqual(['s1', 'turn this repo into a knowledge graph', 'project-1']);
   });
 
+  it('queries the suggester with the message body, not the envelope or hook boilerplate', async () => {
+    const { injector, calls } = makeInjector();
+    const prompt = [
+      '[HELM_MSG]{"type":"inter_llm_message","fromSessionId":"f475e59d","fromSessionName":"helm plan","expectsResponse":false}Rebuild the charger firmware',
+      '<system-reminder>possibly related: skill/release</system-reminder>',
+      '[HELM_MSG_RULES]reply with session_send_text[/HELM_MSG_RULES]',
+      'possibly related: skill/video',
+    ].join('\n');
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt }));
+    expect(calls.suggest[0]![1]).toBe('Rebuild the charger firmware');
+  });
+
   it('passes the rules AND the pointer together for an envelope prompt', async () => {
     const { injector } = makeInjector({ suggest: async () => 'possibly related: memory/x' });
     const result = await injector.respond(

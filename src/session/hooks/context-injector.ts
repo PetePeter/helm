@@ -46,6 +46,7 @@ import type { ManifestoSnapshot } from '../artifact-manager.js';
 import { contextLevel, type ContextLimits } from '../context-limits.js';
 import { renderHookInjection, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
 import { renderSessionTodoContext } from '../todo-context.js';
+import { cleanText } from '../transcript-strip.js';
 import type { SessionTodo } from '../../types/todo.js';
 
 /** A claimed plan reduced to what a nudge names. */
@@ -357,7 +358,7 @@ export class ContextInjector {
     if (queue && queue.length === 0) this.subagentPrompts.delete(session.id);
     if (!prompt) return null;
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
-    const pointer = await this.deps.suggest(session.id, prompt, projectId);
+    const pointer = await this.suggest(session.id, prompt, projectId);
     logger.debug(`[HookInject] SubagentStart session=${session.id} agent=${event.agentType ?? '?'}`);
     return this.pointerResponse(event, session, pointer);
   }
@@ -376,6 +377,15 @@ export class ContextInjector {
     const hookCanCarryStandingRules = PROMPT_INJECTION_PROVIDERS.has(event.cli);
     const context = await this.userPromptContext(session, event.prompt ?? '', () => true, true, hookCanCarryStandingRules);
     return context ? { statusCode: 200, body: encodeAdditionalContext(event, context) } : null;
+  }
+
+  /**
+   * Hint on what the human wrote. The Helm envelope, injected rule blocks and
+   * system reminders are mostly ids and JSON keys: left in, they out-vote the
+   * body on partial BM25 matches. Same strip the transcript compactor uses.
+   */
+  private suggest(sessionId: string, prompt: string, projectId: string | null): Promise<string | null> {
+    return this.deps.suggest(sessionId, cleanText(prompt), projectId);
   }
 
   private pointerResponse(event: HookEvent, session: SessionInfo, pointer: string | null): InjectorResponse {
@@ -458,7 +468,7 @@ export class ContextInjector {
     }
 
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
-    const pointer = await this.deps.suggest(session.id, prompt, projectId);
+    const pointer = await this.suggest(session.id, prompt, projectId);
     if (pointer && (can('memory_get') || can('skill_get'))) parts.push(this.injection(session, 'suggestionPointer', { content: pointer }));
 
     const nudge = this.oneShotNudges(session, can);
