@@ -14,12 +14,25 @@ import type { WindowManager } from '../window-manager.js';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
+import { lastTerminalTitle } from '../../utils/terminal-title.js';
 import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 
 // Track cancel functions for initial prompt pre-loading per session
 const promptCancellers: Map<string, () => void> = new Map();
 
 /** Cancel all pending initial prompts (used during shutdown). */
+/** Record the CLI's terminal title on the session, so every window's row shows it. */
+function trackTerminalTitle(manager: SessionManager | undefined, sessionId: string, data: string): void {
+  const title = lastTerminalTitle(data);
+  if (title === undefined || !manager?.hasSession(sessionId)) return;
+  if (manager.getSession(sessionId)?.title === title) return;
+  try {
+    manager.updateSession(sessionId, { title });
+  } catch (error) {
+    logger.error(`[PTY IPC] title update failed for session=${sessionId}: ${error}`);
+  }
+}
+
 export function cancelAllPrompts(): void {
   for (const cancel of promptCancellers.values()) cancel();
   promptCancellers.clear();
@@ -239,6 +252,7 @@ export function setupPtyHandlers(
       if (cliType) sessionPatternMatcher.processOutput(sessionId, cliType, data);
     }
     owner?.startupPromptWatcher.processOutput(sessionId, data);
+    trackTerminalTitle(ownerManager, sessionId, data);
 
     // Forward to renderer for xterm.js rendering
     if (!belongsToActiveProfile(sessionId)) return;

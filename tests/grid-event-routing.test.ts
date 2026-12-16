@@ -15,6 +15,7 @@ vi.mock('../src/session/initial-prompt.js', () => ({ scheduleInitialPrompt: vi.f
 import { WindowManager } from '../src/electron/window-manager';
 import { setupHandoverHandlers } from '../src/electron/ipc/handover-handlers';
 import { setupPtyHandlers } from '../src/electron/ipc/pty-handlers';
+import { SessionManager } from '../src/session/manager';
 
 function fakeWindow(id: number) {
   return { id, webContents: { id: id + 1000, send: vi.fn() }, isDestroyed: vi.fn(() => false) } as any;
@@ -106,5 +107,22 @@ describe('pattern schedule events', () => {
 
     expect(grid.webContents.send).toHaveBeenCalledWith('pty:data', 'held', 'hello');
     expect(main.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it('records the terminal title on the session, so a view created later (returned from a grid) still has it', () => {
+    const { windowManager } = setupWindows();
+    const sessionManager = new SessionManager();
+    sessionManager.addSession({ id: 'held', name: 's4', cliType: 'shell', processId: 1 }, true);
+    const updates: Array<string | undefined> = [];
+    sessionManager.on('session:updated', e => updates.push(e.title));
+    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn() });
+    const stateDetector = Object.assign(new EventEmitter(), { markActive: vi.fn(), processOutput: vi.fn(), isHooked: () => false });
+    setupPtyHandlers(ptyManager as any, stateDetector as any, sessionManager, new EventEmitter() as any, windowManager);
+
+    ptyManager.emit('data', 'held', '\x1b]0;C:\\WINDOWS\\SYSTEM32\\cmd.exe - cmd.exe\x07');
+    ptyManager.emit('data', 'held', '\x1b]0;C:\\WINDOWS\\SYSTEM32\\cmd.exe - cmd.exe\x07dir\r\n');
+
+    expect(sessionManager.getSession('held')?.title).toBe('C:\\WINDOWS\\SYSTEM32\\cmd.exe - cmd.exe');
+    expect(updates).toHaveLength(1); // an unchanged title is not re-broadcast
   });
 });

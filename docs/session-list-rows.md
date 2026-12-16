@@ -44,6 +44,9 @@ graph TB
   title, with the full text as tooltip. It does not scroll: a marquee on every
   row of a list makes the whole list restless. A non-idle session state shows
   as a small flag at the start of the line, so sorting by state stays legible.
+  The terminal title is tracked by main from PTY output (`SessionInfo.title`),
+  not read from an xterm: a CLI announces it once, so a view created later (a
+  session moved to a grid window and back) would otherwise show no line 2.
 - **One time slot.** The ETA when one is set, else the time since the last
   prompt; the other is in the row tooltip.
 - **Groups are one slim line.** `▾ name` expanded, `▸ name (n)` collapsed
