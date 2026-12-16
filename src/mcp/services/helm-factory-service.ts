@@ -274,8 +274,7 @@ export class HelmFactoryService {
       logger.info(`[Factory] ${factory.name}: sequence ${sequenceId} added by factory_spawn of ${spawned}`);
     }
     if (result.roleId === SEQUENCE_MANAGER_ROLE_ID) await this.handOverDirectMembers(caller, result.sessionId);
-    // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
-    if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
+    // The warning stays in the result only: posting it to the manager's chat reached the user's phone as unactionable noise.
     return result;
   }
 
@@ -417,15 +416,6 @@ export class HelmFactoryService {
     logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
     const tool = this.deps.listCliTypes().find(cli => cli.id === cliTypeId)?.name ?? cliTypeId;
     return { level: recorded, warning: roleEnforcementWarning(tool, role.name, { level: recorded, reason: enforcement.reason }) };
-  }
-
-  /** Post a role warning into a session's Helm chat. Best effort: the warning is in the tool result regardless. */
-  async postWarning(sessionId: string, warning: string): Promise<void> {
-    try {
-      await this.deps.sendChat(sessionId, warning);
-    } catch (error) {
-      logger.warn(`[Factory] Could not post the role warning to ${sessionId}: ${error}`);
-    }
   }
 
   /** Every CLI type x every restricted role: the table the UI reads (factory:enforcement). */

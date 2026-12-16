@@ -57,7 +57,7 @@ describe('session_create with a restricted role on a weaker tool', () => {
 
 describe('factory_spawn on a weaker tool', () => {
   // Copilot has no spawn flag, and its hooks are not installed in the harness: level None.
-  it('starts the worker, returns the warning, and posts it into the spawning manager\'s chat', async () => {
+  it('starts the worker and returns the warning, without posting it to the manager\'s chat (it reached the phone as noise)', async () => {
     const { h, sm } = await team();
     const { posted } = harness(h);
     const plan = h.planManager.create(h.workDir, 'Docs', 'x');
@@ -65,7 +65,7 @@ describe('factory_spawn on a weaker tool', () => {
 
     expect(h.sessions.get(result.sessionId)).toMatchObject({ factoryRoleId: 'worker' });
     expect(result.roleWarning).toMatch(/^Copilot cannot enforce the Worker role at all: /);
-    expect(posted).toEqual([{ sessionId: sm.sessionId, text: result.roleWarning }]);
+    expect(posted).toEqual([]);
   });
 
   it('adds nothing when the tool enforces the role fully', async () => {

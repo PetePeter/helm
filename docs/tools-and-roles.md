@@ -86,7 +86,7 @@ The level is derived in main from what the tool offers, never set by hand. `enfo
 arranges it: the tool's weakest level for the status box, the "N of M tools enforce this role
 only partly" note, and the validation state when no tool enforces a role fully. Assigning a
 restricted role to a weaker tool is allowed. `factory_spawn` and `session_create` return the
-warning as `roleWarning`, and `factory_spawn` also posts it into the manager's chat.
+warning as `roleWarning`; it is not posted to any chat, and managers do not relay it.
 
 ## Role picker (New session)
 
