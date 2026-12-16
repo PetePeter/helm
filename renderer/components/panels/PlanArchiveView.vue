@@ -96,15 +96,15 @@ function onKeydown(event: KeyboardEvent): void {
 .pa-row--selected { background: var(--accent-tint); box-shadow: var(--focus-ring); }
 .pa-row__head { display: flex; align-items: center; gap: var(--spacing-sm); padding: 5px var(--spacing-sm); }
 .pa-kind {
-  flex: none; width: 72px; text-align: center; font-size: 11px; padding: 1px 6px; border-radius: 3px;
+  flex: none; width: 72px; text-align: center; font-size: var(--font-size-xs); padding: 1px 6px; border-radius: var(--radius-sm);
   background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-secondary);
 }
-.pa-id { color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; width: 56px; flex: none; }
+.pa-id { color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--font-size-sm); width: 56px; flex: none; }
 .pa-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
-.pa-date { flex: none; color: var(--text-dim); font-family: var(--font-mono); font-size: 12px; }
+.pa-date { flex: none; color: var(--text-dim); font-family: var(--font-mono); font-size: var(--font-size-sm); }
 .pa-body {
   margin: 0 var(--spacing-sm) var(--spacing-sm); padding: var(--spacing-sm); white-space: pre-wrap; word-break: break-word;
-  font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary);
+  font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--text-secondary);
   background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-sm);
   max-height: 320px; overflow-y: auto; cursor: default;
 }
