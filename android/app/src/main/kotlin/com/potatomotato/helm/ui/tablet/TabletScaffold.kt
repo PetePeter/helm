@@ -176,6 +176,9 @@ private fun ExpandedSession(
             sessions = { modifier ->
                 SessionListScreen(
                     sessions = state.listedSessions,
+                    filter = state.sessionFilter,
+                    collapsed = state.homeState.collapsedSessionGroups,
+                    onToggleGroup = state.homeState::toggleSessionGroup,
                     linkState = state.linkState,
                     reach = state.reach,
                     capabilities = state.capabilities,

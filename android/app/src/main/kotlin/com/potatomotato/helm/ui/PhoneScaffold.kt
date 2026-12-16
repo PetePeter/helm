@@ -77,6 +77,7 @@ internal data class PhoneScaffoldState(
     val pulls: Map<String, PullState>,
     val listedSessions: List<HelmSession>,
     val listedSessionIds: List<String>,
+    val sessionFilter: com.potatomotato.helm.ui.sessions.SessionListFilterUi,
     val contextHistories: Map<String, ContextHistory>,
     val linkState: LinkState,
     val reach: Reach,

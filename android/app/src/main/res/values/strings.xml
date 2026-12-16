@@ -76,6 +76,15 @@
     <string name="share_cancelled">Upload cancelled</string>
     <string name="group_expanded_glyph">▾</string>
     <string name="group_collapsed_glyph">▸</string>
+    <string name="factory_enforcement_warning_glyph">⚠</string>
+    <string name="factory_enforcement_partial">Role only partly enforced on this CLI</string>
+    <string name="factory_enforcement_none">Role not enforced on this CLI</string>
+    <string name="factory_surfaced_glyph">❓</string>
+    <string name="factory_surfaced">Has a question for you</string>
+    <string name="sessions_filter_all">All</string>
+    <string name="sessions_filter_factory">Factory</string>
+    <string name="sessions_filter_normal">Normal</string>
+    <string name="sessions_none_match_filter">No sessions match this filter</string>
 
     <plurals name="sessions_group_count">
         <item quantity="one">%1$d session</item>

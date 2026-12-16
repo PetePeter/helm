@@ -8,6 +8,7 @@ import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.components.HomeTabHistory
 import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.plans.PlanSpawn
+import com.potatomotato.helm.ui.sessions.SessionListFilter
 import com.potatomotato.helm.ui.sessions.SessionRows
 
 /**
@@ -76,6 +77,11 @@ internal class HelmHomeState {
      * otherwise rotation reopens the lanes, and the board cannot stay stateless.
      */
     var collapsedLanes by mutableStateOf(emptySet<String>())
+    /** Folded session-list groups; shared with navigation so a swipe never lands on a hidden row. */
+    var collapsedSessionGroups by mutableStateOf(emptySet<String>())
+
+    /** The session-list filter; HelmHome seeds it from the device store on first composition. */
+    var sessionListFilter by mutableStateOf(SessionListFilter.All)
     var openSequenceId by mutableStateOf<String?>(null)
     var openContextId by mutableStateOf<String?>(null)
 
@@ -249,6 +255,10 @@ internal class HelmHomeState {
         collapsedLanes = if (laneId in collapsedLanes) collapsedLanes - laneId else collapsedLanes + laneId
     }
 
+    fun toggleSessionGroup(key: String) {
+        collapsedSessionGroups = SessionRows.toggle(collapsedSessionGroups, key)
+    }
+
     fun selectProject(projectId: String?) {
         chosenProjectId = projectId
     }
@@ -298,6 +308,7 @@ internal class HelmHomeState {
                     it.planSpawn?.dirPath.orEmpty(), it.planSpawn?.name.orEmpty(), it.planSpawn?.prompt.orEmpty(),
                     it.collapsedLanes.sorted().joinToString("\u0000"),
                     it.openSequenceId.orEmpty(), it.openContextId.orEmpty(),
+                    it.collapsedSessionGroups.sorted().joinToString("\u0000"), it.sessionListFilter.name,
                 )
             },
             restore = { saved ->
@@ -316,6 +327,8 @@ internal class HelmHomeState {
                     collapsedLanes = saved[15].split('\u0000').filter(String::isNotEmpty).toSet()
                     openSequenceId = saved[16].ifEmpty { null }
                     openContextId = saved[17].ifEmpty { null }
+                    collapsedSessionGroups = saved[18].split('\u0000').filter(String::isNotEmpty).toSet()
+                    sessionListFilter = SessionListFilter.entries.firstOrNull { it.name == saved[19] } ?: SessionListFilter.All
                 }
             },
         )
