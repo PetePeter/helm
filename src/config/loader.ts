@@ -493,6 +493,8 @@ export interface SessionGroupPrefs {
   bookmarked?: string[];
   /** Lines of PTY tail each Session List row previews when wide (0 = Off). Absent = the renderer's default. */
   sessionPreviewLines?: number;
+  /** List width (px) from which rows show the preview cell. Absent = the renderer's default. */
+  sessionPreviewMinWidth?: number;
   /** Legacy density setting; the renderer migrates it to sessionPreviewLines and stops writing it. */
   sessionPreviewMode?: 'on' | 'off' | 'selected-only';
 }

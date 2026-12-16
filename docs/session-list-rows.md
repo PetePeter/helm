@@ -67,20 +67,21 @@ A row is two cells: the **info cell** (everything above) and a **preview cell**
 
 ```mermaid
 graph LR
-  subgraph "Wide list (>= 420px): the row is the full list width"
+  subgraph "Wide list (>= setting, default 420px): the row is the full list width"
     I["info cell<br/>margin-left = depth x 12px"] --- P["preview cell<br/>46% of the row, same left edge on every row"]
   end
-  subgraph "Compact list (< 420px)"
+  subgraph "Compact list (< setting)"
     I2["info cell only"]
   end
 ```
 
-- **The list's own width decides, not the window's.** `.sessions-list` is a named
-  CSS container (`session-list`), and the preview cell appears under
-  `@container session-list (min-width: 420px)`. The same list lives in a dock
-  pane, a pop-out and a phone-width peer view, and each resizes independently of
-  the window, so a window breakpoint would be wrong in all of them. Below the
-  breakpoint rows are compact, with no preview cell at all.
+- **The list's own width decides, not the window's.** SessionList measures its own
+  box (ResizeObserver) against the *Show preview from* setting (Settings → Session
+  List, default 420px) and renders no preview cell below it. The same list lives in
+  a dock pane, a pop-out and a phone-width peer view, and each resizes
+  independently of the window, so a window breakpoint would be wrong in all of them.
+- **The active ring wraps the whole row.** The selected session's accent ring and
+  glow are drawn on the row (info + preview cells), indented only by its depth.
 - **Previews are aligned on purpose.** Every row's preview cell has the same left
   edge and the same width, whatever the row's nesting. The cell is a *sibling* of
   the info cell, sized as a share of the **row** (`--session-preview-width`,

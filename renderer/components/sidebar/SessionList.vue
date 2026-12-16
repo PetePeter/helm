@@ -13,7 +13,7 @@ import SessionGroup from './SessionGroup.vue';
 import SessionCard from './SessionCard.vue';
 import EmptyState from '../common/EmptyState.vue';
 import { isNavItemFocused } from '../../session-groups.js';
-import { DEFAULT_SESSION_PREVIEW_LINES, SESSION_LIST_WIDE_MIN_PX } from '../../session-preview-lines.js';
+import { DEFAULT_SESSION_PREVIEW_LINES, DEFAULT_SESSION_PREVIEW_MIN_WIDTH } from '../../session-preview-lines.js';
 import { hiddenFooterLabel } from '../../hidden-sessions.js';
 import { pickGroupFlashEntry, type FlashEntry } from '../../composables/useFlashAttention.js';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
@@ -119,6 +119,8 @@ const props = defineProps<{
   sessionShortcutMap: Map<string, number>;
   /** PTY tail lines per row when the list is wide; 0 = Off (always compact). Absent = the default. */
   previewLines?: number;
+  /** List width (px) from which rows show the preview cell (setting). Default 420. */
+  previewMinWidth?: number;
   source?: 'local' | 'peer';
   listId?: string;
   peerOffline?: boolean;
@@ -271,17 +273,18 @@ const previewLineCount = computed(() => props.previewLines ?? DEFAULT_SESSION_PR
  */
 // Assume compact until measured: the first measurement lands before paint, and a compact
 // list (the common sidebar) then never builds preview spans at all.
-const listWide = ref(typeof ResizeObserver === 'undefined');
+const listWidth = ref(typeof ResizeObserver === 'undefined' ? Number.POSITIVE_INFINITY : 0);
+const listWide = computed(() => listWidth.value >= (props.previewMinWidth ?? DEFAULT_SESSION_PREVIEW_MIN_WIDTH));
 let widthObserver: ResizeObserver | null = null;
 
 function observeListWidth(): void {
   const el = listEl.value;
   if (!el || typeof ResizeObserver === 'undefined') return;
   // Content-box width, like the container query's.
-  listWide.value = el.clientWidth >= SESSION_LIST_WIDE_MIN_PX;
+  listWidth.value = el.clientWidth;
   widthObserver = new ResizeObserver(entries => {
     const width = entries[entries.length - 1]?.contentRect.width;
-    if (width !== undefined) listWide.value = width >= SESSION_LIST_WIDE_MIN_PX;
+    if (width !== undefined) listWidth.value = width;
   });
   widthObserver.observe(el);
 }
@@ -581,11 +584,9 @@ function onNewGroupDrop(e: DragEvent): void {
 }
 
 .sessions-list {
-  /* The rows' preview column switches on by THIS box's width, not the window's:
-     the list sits in a dock pane, a pop-out, or a phone-width peer view, and all
-     of them resize independently of the window. The 420px breakpoint lives in
-     SessionCard.vue, which owns the row layout. */
-  container: session-list / inline-size;
+  /* The rows' preview column switches on by THIS box's width, not the window's (measured in
+     script against the user's setting): the list sits in a dock pane, a pop-out, or a
+     phone-width peer view, and all of them resize independently of the window. */
   display: flex;
   flex-direction: column;
   gap: 2px;

@@ -99,6 +99,7 @@ const navIndexMap = computed(() => {
       :resolve-group-display-name="resolveGroupDisplayName"
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
       :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
+      :preview-min-width="sessionsState.groupPrefs.sessionPreviewMinWidth"
       @new-group="pane.groups.newGroup"
       @new-factory="newFactory"
       @new-group-with-session="pane.groups.newGroupWithSession"

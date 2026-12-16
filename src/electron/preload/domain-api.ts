@@ -398,6 +398,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       collapsed: string[];
       bookmarked?: string[];
       sessionPreviewLines?: number;
+      sessionPreviewMinWidth?: number;
       sessionPreviewMode?: 'on' | 'off' | 'selected-only';
     }>,
 
@@ -406,6 +407,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     collapsed: string[];
     bookmarked?: string[];
     sessionPreviewLines?: number;
+    sessionPreviewMinWidth?: number;
     sessionPreviewMode?: 'on' | 'off' | 'selected-only';
   }) =>
     ipcRenderer.invoke('config:setSessionGroupPrefs', prefs),

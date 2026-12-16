@@ -817,11 +817,18 @@ function onCardClick(e: MouseEvent): void {
 }
 .session-card:hover .session-card__info,
 .session-card.focused .session-card__info { background: var(--bg-tertiary); }
-.session-card.active .session-card__info {
-  border-color: var(--accent);
-  background: var(--bg-hover);
-  /* 3px ring (1px border + 2px inset) plus an outer glow: selection must read at a glance. */
+.session-card.active .session-card__info { background: var(--bg-hover); }
+/* The active ring wraps the whole row, info AND preview cells (depth still indents its left edge):
+   3px ring (1px border + 2px inset) plus an outer glow, so selection reads at a glance. */
+.session-card.active::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 calc(var(--row-depth, 0) * var(--session-row-indent, 12px));
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md, 8px);
   box-shadow: inset 0 0 0 2px var(--accent), 0 0 12px 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+  z-index: 1;
 }
 .session-card.in-grid .session-card__info {
   border-style: dashed;
@@ -1233,16 +1240,12 @@ function onCardClick(e: MouseEvent): void {
 /* Compact by default. The cell appears once the LIST (the named container on
    .sessions-list, not the window) is wide enough to give it a useful width. */
 .session-card__preview {
-  display: none;
-}
-@container session-list (min-width: 420px) {
-  .session-card__preview {
-    display: flex;
-    /* A share of the ROW, identical for every row: the one fixed geometry. */
-    flex: 0 0 var(--session-preview-width, 46%);
-    width: var(--session-preview-width, 46%);
-    min-width: 0;
-  }
+  /* Rendered only when the list is wide enough (SessionList measures against the setting).
+     A share of the ROW, identical for every row: the one fixed geometry. */
+  display: flex;
+  flex: 0 0 var(--session-preview-width, 46%);
+  width: var(--session-preview-width, 46%);
+  min-width: 0;
 }
 
 /* An envelope just landed here: a short accent flash before the paste shows. */

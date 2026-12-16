@@ -8,12 +8,18 @@
  */
 
 /**
- * The list width (px) from which rows show a preview cell. The same number is
- * the `@container session-list (min-width: 420px)` in SessionCard.vue, which
- * lays the cell out; this copy lets SessionList stop reading previews at all
- * while the CSS hides them (CSS cannot import a constant, hence the pair).
+ * The list width (px) from which rows show a preview cell (user setting). SessionList measures
+ * its own box and renders no preview cell below it, so there is no CSS twin to keep in step.
  */
-export const SESSION_LIST_WIDE_MIN_PX = 420;
+export const SESSION_PREVIEW_MIN_WIDTH_OPTIONS = [320, 420, 520, 640, 800, 1000] as const;
+export const DEFAULT_SESSION_PREVIEW_MIN_WIDTH = 420;
+
+/** A stored width when it is a sane pixel count, else the default. */
+export function resolveSessionPreviewMinWidth(prefs: { sessionPreviewMinWidth?: unknown }): number {
+  const value = prefs.sessionPreviewMinWidth;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 200 && value <= 4000
+    ? Math.round(value) : DEFAULT_SESSION_PREVIEW_MIN_WIDTH;
+}
 
 /** 0 is "Off": rows stay compact at every width. */
 export const SESSION_PREVIEW_LINE_OPTIONS = [0, 1, 2, 3, 5, 8] as const;

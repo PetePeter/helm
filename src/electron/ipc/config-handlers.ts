@@ -443,6 +443,7 @@ export function setupConfigHandlers(
     collapsed: string[];
     bookmarked?: string[];
     sessionPreviewLines?: number;
+    sessionPreviewMinWidth?: number;
     sessionPreviewMode?: 'on' | 'off' | 'selected-only';
   }) => {
     try {

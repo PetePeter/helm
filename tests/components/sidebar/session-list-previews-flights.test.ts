@@ -234,6 +234,17 @@ describe('Session List preview width gate', () => {
     expect(list.find('.preview').exists()).toBe(false);
   });
 
+  it('follows the user\'s width setting, live', async () => {
+    buffer.append('sA', 'out\n');
+    clientWidth = 500;
+    const list = mountList({ previewMinWidth: 640 });
+    await nextTick();
+    expect(list.find('.preview').exists()).toBe(false);
+
+    await list.setProps({ previewMinWidth: 480 });
+    expect(list.get('[data-session-id="sA"] .preview').text()).toBe('out');
+  });
+
   it('shows no placeholder either while narrow: the cell is not there at all', () => {
     clientWidth = 300;
     const list = mountList({

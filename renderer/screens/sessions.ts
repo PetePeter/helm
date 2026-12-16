@@ -21,7 +21,7 @@ import {
   toggleCollapse,
   findNavIndexBySessionId,
 } from '../session-groups.js';
-import { resolveSessionPreviewLines, type SessionPreviewLines } from '../session-preview-lines.js';
+import { resolveSessionPreviewLines, resolveSessionPreviewMinWidth, type SessionPreviewLines } from '../session-preview-lines.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import { useNavigationStore } from '../stores/navigation.js';
 import { isPlanScreenVisible, hidePlanScreen } from '../plans/plan-screen.js';
@@ -153,6 +153,7 @@ function normalizeGroupPrefs(prefs: StoredGroupPrefs): typeof sessionsState.grou
     bookmarked: prefs.bookmarked ?? [],
     // Settings files from before the line count carry only the old mode; migrate on load.
     sessionPreviewLines: resolveSessionPreviewLines(prefs),
+    sessionPreviewMinWidth: resolveSessionPreviewMinWidth(prefs),
   };
 }
 
@@ -163,6 +164,7 @@ async function saveGroupPrefs(): Promise<void> {
       order: [...sessionsState.groupPrefs.order],
       collapsed: [...sessionsState.groupPrefs.collapsed],
       sessionPreviewLines: resolveSessionPreviewLines(sessionsState.groupPrefs),
+      sessionPreviewMinWidth: resolveSessionPreviewMinWidth(sessionsState.groupPrefs),
     });
   } catch (e) {
     console.error('[Sessions] Failed to save group prefs:', e);
@@ -229,6 +231,12 @@ export async function toggleGroupCollapse(dirPath: string): Promise<void> {
 /** Persist how many PTY lines each wide Session List row previews (0 = Off). */
 export async function setSessionPreviewLines(lines: SessionPreviewLines): Promise<void> {
   sessionsState.groupPrefs = { ...sessionsState.groupPrefs, sessionPreviewLines: lines };
+  await saveGroupPrefs();
+}
+
+/** Persist the Session List width (px) from which rows show the preview cell. */
+export async function setSessionPreviewMinWidth(px: number): Promise<void> {
+  sessionsState.groupPrefs = { ...sessionsState.groupPrefs, sessionPreviewMinWidth: resolveSessionPreviewMinWidth({ sessionPreviewMinWidth: px }) };
   await saveGroupPrefs();
 }
 

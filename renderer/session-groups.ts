@@ -74,6 +74,8 @@ export interface SessionGroupPrefs {
   bookmarked?: string[];
   /** Lines of PTY tail each row previews when the list is wide; 0 = Off. Absent = the default. */
   sessionPreviewLines?: SessionPreviewLines;
+  /** List width (px) from which rows show the preview cell. */
+  sessionPreviewMinWidth?: number;
   /** Pre-line-count setting, read only to migrate old settings files; never written. */
   sessionPreviewMode?: LegacySessionPreviewMode;
 }
