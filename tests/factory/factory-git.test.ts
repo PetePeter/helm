@@ -2,6 +2,7 @@
 // Real git repositories: slow under a loaded full-suite run.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { holdDir } from './hold-dir.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -363,7 +364,7 @@ describe('removeStrayWorktreeDirs (UAT U20)', () => {
     mkdirSync(notEmpty);
     writeFileSync(join(notEmpty, 'keep.txt'), 'x');
 
-    expect(await removeStrayWorktreeDirs(repo)).toEqual([stray]);
+    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [stray], held: [] });
     expect(existsSync(stray)).toBe(false);
     expect(existsSync(notEmpty)).toBe(true);
     expect(existsSync(live)).toBe(true);
@@ -371,6 +372,41 @@ describe('removeStrayWorktreeDirs (UAT U20)', () => {
   });
 
   it('is a no-op when the project has no worktree root', async () => {
-    expect(await removeStrayWorktreeDirs(repo)).toEqual([]);
+    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [], held: [] });
+  });
+
+  it.skipIf(process.platform !== 'win32')('reports a directory a live process still holds, and removes it once the process is gone (UAT U25)', async () => {
+    const stray = worktreePathFor(repo, 'review-P-1-x');
+    mkdirSync(stray, { recursive: true });
+    const holder = holdDir(stray);
+    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [], held: [stray] });
+    await holder.release();
+    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [stray], held: [] });
+  });
+});
+
+describe('removeWorktreeWhenFree on a leftover directory git no longer lists (UAT U25)', () => {
+  it('removes an EMPTY leftover, so its name can be checked out again', async () => {
+    const path = worktreePathFor(repo, 'review-P-1');
+    mkdirSync(path, { recursive: true });
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).resolves.toBe('removed');
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('never deletes a leftover with content in it', async () => {
+    const path = worktreePathFor(repo, 'review-P-2');
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, 'keep.txt'), 'x');
+    await expect(removeWorktreeWhenFree(repo, path, { tries: 1 })).rejects.toThrow(/still on disk/);
+    expect(existsSync(join(path, 'keep.txt'))).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'win32')('matches a registered worktree whatever the case of the path (Windows)', async () => {
+    const path = worktreePathFor(repo, 'review-P-Case');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-Case', path });
+    expect(await worktreeRegistered(repo, path.toLowerCase())).toBe(true);
+    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [], held: [] });
+    await expect(removeWorktreeWhenFree(repo, path.toLowerCase(), { tries: 1 })).resolves.toBe('removed');
+    expect(existsSync(path)).toBe(false);
   });
 });

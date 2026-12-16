@@ -7,6 +7,7 @@ import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { SessionManager } from '../../src/session/manager.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
+import { holdDir } from './hold-dir.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -127,6 +128,18 @@ describe('leftover empty worktree directories (UAT U20)', () => {
     h.sessionManager.removeSession(worker.sessionId, { force: true });
     await vi.waitFor(() => expect(existsSync(stray)).toBe(false));
     expect(existsSync(worker.worktree!.path)).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'win32')('retries one a process still holds until it lets go, without user action (UAT U25)', async () => {
+    const { h, worker } = await team();
+    const stray = worktreePathFor(h.workDir, 'review-P-9-held');
+    mkdirSync(stray);
+    const holder = holdDir(stray);
+    h.sessionManager.removeSession(worker.sessionId, { force: true });
+    await h.service.factorySwept(); // settles the sweep in flight, not the retries it scheduled
+    expect(existsSync(stray)).toBe(true);
+    await holder.release();
+    await vi.waitFor(() => expect(existsSync(stray)).toBe(false), { timeout: 5_000 });
   });
 });
 
