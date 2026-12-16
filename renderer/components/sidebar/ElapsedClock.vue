@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * ElapsedClock.vue — a ticking d:hh:mm:ss clock since a timestamp.
+ * ElapsedClock.vue — a ticking stopwatch (formatClock) since a timestamp.
  *
  * The once-a-second tick is read HERE and nowhere above it. A row used to take
  * its time as text from the list, so the list re-rendered every second and

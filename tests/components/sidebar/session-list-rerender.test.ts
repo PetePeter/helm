@@ -113,14 +113,14 @@ describe('Session List render discipline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     const list = mountList();
-    expect(list.get('[data-session-id="s1"] .session-timer').text()).toBe('0:00:01:00');
+    expect(list.get('[data-session-id="s1"] .session-timer').text()).toBe('1:00');
     updated.clear();
 
     vi.setSystemTime(NOW + 1_000);
     state.lastOutputTimes.set('__tick__', Date.now());
     await nextTick();
 
-    expect(list.get('[data-session-id="s1"] .session-timer').text()).toBe('0:00:01:01');
+    expect(list.get('[data-session-id="s1"] .session-timer').text()).toBe('1:01');
     expect(updated.get('clock')).toBe(4);
     expect(updatedKeys()).toEqual(['clock']);
   });
