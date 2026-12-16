@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ADHOC_ROLE_ID, BUILTIN_ROLES, RoleManager } from '../../src/session/role-manager.js';
 import { loadRoles, saveRoles } from '../../src/session/role-persistence.js';
 import { BUILTIN_ROLE_IDS, type RoleDefinition } from '../../src/types/factory.js';
@@ -30,10 +29,10 @@ describe('RoleManager', () => {
     expect(roles.get('reviewer')).toMatchObject({ write: 'none', canSpawn: false });
   });
 
-  it('does not let a saved file redefine adhoc, but keeps edits to other built-ins', () => {
+  it('does not let a saved file redefine adhoc, but keeps customised edits to other built-ins', () => {
     const { roles } = manager([
       { id: 'adhoc', name: 'Hacked', skills: [], write: 'none', canSpawn: false, brief: '' },
-      { id: 'worker', name: 'Worker', skills: [], write: 'worktree', canSpawn: false, brief: 'custom' },
+      { id: 'worker', name: 'Worker', skills: [], write: 'worktree', canSpawn: false, brief: 'custom', customised: true },
     ]);
     expect(roles.get('adhoc')).toMatchObject({ write: 'any', canSpawn: true });
     expect(roles.get('worker')?.brief).toBe('custom');
@@ -96,9 +95,47 @@ describe('role persistence', () => {
     expect(loadRoles(join(dir, 'missing.yaml'))).toEqual([]);
   });
 
-  it('keeps the shipped roles.yaml in step with the built-in roles', () => {
-    // Relative to this file, not to wherever vitest was started (from the main repo with --root, cwd is not this tree).
-    expect(loadRoles(fileURLToPath(new URL('../../src/config/roles.yaml', import.meta.url)))).toEqual(BUILTIN_ROLES);
+});
+
+describe('roles.yaml holds only what the user changed (U10)', () => {
+  const fileManager = (file: string) => new RoleManager({ initial: loadRoles(file), persist: roles => saveRoles(roles, file) });
+  const shipped = (id: string) => BUILTIN_ROLES.find(role => role.id === id)!;
+
+  it('a seeded file with old built-in briefs loads the current shipped briefs', () => {
+    const file = join(dir, 'roles.yaml');
+    saveRoles(BUILTIN_ROLES.map(role => ({ ...role, brief: `old ${role.id} brief` })), file);
+    expect(fileManager(file).list()).toEqual(BUILTIN_ROLES);
+  });
+
+  it('a customised built-in survives a reload, and reset brings back the shipped one', () => {
+    const file = join(dir, 'roles.yaml');
+    fileManager(file).set({ id: 'worker', brief: 'my worker' });
+    const reloaded = fileManager(file);
+    expect(reloaded.get('worker')).toMatchObject({ brief: 'my worker', customised: true });
+    reloaded.delete('worker');
+    expect(loadRoles(file)).toEqual([]);
+    expect(fileManager(file).get('worker')).toEqual(shipped('worker'));
+  });
+
+  it('editing a built-in back to the shipped definition drops it from the file', () => {
+    const file = join(dir, 'roles.yaml');
+    const roles = fileManager(file);
+    roles.set({ id: 'reviewer', brief: 'x' });
+    roles.set({ id: 'reviewer', brief: shipped('reviewer').brief });
+    expect(roles.get('reviewer')).toEqual(shipped('reviewer'));
+    expect(loadRoles(file)).toEqual([]);
+  });
+
+  it('a custom role survives, and editing one role persists only that one', () => {
+    const file = join(dir, 'roles.yaml');
+    const roles = fileManager(file);
+    roles.set({ id: 'tester', name: 'Tester', brief: 'test' });
+    expect(loadRoles(file).map(role => role.id)).toEqual(['tester']);
+    expect(fileManager(file).get('tester')).toMatchObject({ name: 'Tester', brief: 'test' });
+  });
+
+  it('an unchanged built-in still cannot be deleted', () => {
+    expect(() => fileManager(join(dir, 'roles.yaml')).delete('worker')).toThrow(/built in/);
   });
 });
 

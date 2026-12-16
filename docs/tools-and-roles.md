@@ -74,7 +74,8 @@ place and is never sent.
 
 - **Ad hoc** is locked: it is the contract that "no role" means "no restriction".
 - **Built-ins** (factory manager, sequence manager, worker, reviewer) can be edited, not
-  deleted: they are restored on every load, so a delete would silently come back.
+  deleted. An edited one is marked customised; **More → Reset to default** (same two-press
+  confirm as Delete) brings back the shipped definition.
 - **Custom roles** can be added, cloned and deleted. Delete asks twice, in place, and warns when
   saved sessions use the role (`factory:role-usage`), because those sessions will not resume.
 - Desktop edits go through `factory:role-set` with no caller session. The MCP `role_set` stays
