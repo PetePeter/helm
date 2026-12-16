@@ -453,9 +453,8 @@ wired and nothing arrives.
 `src/session/hooks/suggestion-scorer.ts`. On UserPromptSubmit, skills and
 memories are scored against the prompt — **BM25 (MiniSearch, the same
 engine as `memory_search`) over name + description + declared triggers**,
-with typo/prefix slack on longer words and stop words dropped — no model, no
-download, no worker; the index is built per prompt and discarded. The
-payload is `(type/id (name))` TUPLES ONLY:
+with stop words dropped — no model, no download, no worker; the index is
+built per prompt and discarded. The payload is `(type/id (name))` TUPLES ONLY:
 
 ```
 possibly related: skill/graphify, memory/f412c44b (helm-chain-stall-recovery)
@@ -473,7 +472,7 @@ parens, newline), so a name cannot forge another tuple.
 The agent fetches what it wants via `skill_get` / `memory_get`, or ignores it.
 A miss costs nothing; a hit costs ~15 tokens. There is no "inject body" tier
 to tune and never will be. A prompt that NAMES a candidate bypasses scoring.
-Caps: top-3, 400 bytes — a cap that bites drops whole pointers, never splits
+Caps: top-1 (a second-best hint is usually noise), 400 bytes — a cap that bites drops whole pointers, never splits
 one; once per item per session; below threshold sends
 nothing (that is the common case and it must be free). Candidates are
 pre-filtered (`src/session/hooks/suggestion-candidates.ts`): skills visible
@@ -483,6 +482,27 @@ the asking session's own session-bound memories — never another session's
 description (`Trigger: /graphify`) beat any inference. Known, accepted
 weakness: BM25 misses oblique phrasing; revisit only with evidence from real
 use.
+
+Precision rules — each closed a measured source of false hints (long tool
+queries and message envelopes cleared the floor on scattered coincidences):
+
+| Rule | Why |
+| --- | --- |
+| A candidate needs **2+ distinct matched query terms**, at least one in its **name or triggers** | One shared word is coincidence; a description-only match is not intent |
+| Past 8 usable query terms the score is scaled by `sqrt(8 / terms)` | A 2KB query must not outscore a focused prompt by volume |
+| **No fuzzy matching**; **prefix matching on the name only** (terms > 4 chars) | Typo slack matched unrelated words (`shared` → `share`); a stem of the name is still intent |
+| Declared triggers and named candidates match as **whole words** | `deploy` never fires inside `redeployment` |
+
+```mermaid
+graph LR
+    Q[query terms] --> N["name search<br/>prefix, boost 3"]
+    Q --> B["description + triggers<br/>exact, triggers boost 2"]
+    N & B --> E{"2+ terms and<br/>name/trigger hit?"}
+    E -- no --> Z[score 0]
+    E -- yes --> D["sum x length damping"]
+    D --> T{">= floor<br/>3.5 prompt / 5 tool"}
+    W["whole-word trigger"] --> X[score 10]
+```
 
 PostToolUse also scores the completed tool name, bounded arguments (800
 characters), and bounded result (1,200 characters). Argument values under
