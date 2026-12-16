@@ -180,6 +180,11 @@ describe('sortSessions', () => {
       expect(result.map((s) => s.id)).toEqual(['1', '3', '2']);
     });
 
+    it('sorts numbered names naturally: s4 before s10 (E8)', () => {
+      const numbered = ['s10', 's4', 's9', 's1'].map(name => makeSession({ id: name, name }));
+      expect(sortSessions(numbered, 'name', 'asc', noopState, noopDir).map(s => s.name)).toEqual(['s1', 's4', 's9', 's10']);
+    });
+
     it('handles empty names', () => {
       const sessionsWithEmpty = [
         makeSession({ id: 'x', name: 'Beta' }),

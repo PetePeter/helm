@@ -58,6 +58,13 @@ export interface SessionInfo {
   projectId?: string;
   /** Canonical project path used for shared backlog grouping across worktrees. */
   projectPath?: string;
+  /**
+   * The CLI's terminal title (OSC 0/2), tracked from PTY output. Lives here, not
+   * in an xterm, because a CLI announces it once and a view created later (a
+   * session moved to a grid window and back) would never see it. Not persisted:
+   * a resumed CLI announces it again.
+   */
+  title?: string;
   /** Pipeline state for manual/pipeline coordination */
   state?: SessionState;
   /** CLI-internal session name used for resume (UUID v4, e.g., 'a1b2c3d4-e5f6-...'). Set after spawn. */

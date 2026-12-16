@@ -155,15 +155,20 @@ describe('formatElapsed', () => {
   });
 });
 
-describe('formatClock — the session timer, d:hh:mm:ss', () => {
-  it('always shows every field, zero-padded', () => {
-    expect(formatClock(5_000)).toBe('0:00:00:05');
-    expect(formatClock(((1 * 24 + 2) * 3600 + 3 * 60 + 4) * 1000)).toBe('1:02:03:04');
+describe('formatClock — the session timer, stopwatch style', () => {
+  it('drops leading zero units down to m:ss (E8: was 0:00:09:55)', () => {
+    expect(formatClock(5_000)).toBe('0:05');
+    expect(formatClock((9 * 60 + 55) * 1000)).toBe('9:55');
   });
 
-  it('floors partial seconds and grows days past 9', () => {
-    expect(formatClock(59_999)).toBe('0:00:00:59');
+  it('adds hours, then days, zero-padding every field after the first', () => {
+    expect(formatClock((2 * 3600 + 3 * 60 + 4) * 1000)).toBe('2:03:04');
+    expect(formatClock(((1 * 24 + 2) * 3600 + 3 * 60 + 4) * 1000)).toBe('1:02:03:04');
     expect(formatClock(12 * 86_400_000)).toBe('12:00:00:00');
+  });
+
+  it('floors partial seconds', () => {
+    expect(formatClock(59_999)).toBe('0:59');
   });
 
   it('is blank for nonsense input', () => {

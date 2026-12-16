@@ -25,6 +25,9 @@ graph LR
 - **Source:** the renderer's existing `PtyOutputBuffer`, which is already
   ANSI-stripped. The preview never copies PTY data into a store, takes focus,
   or writes a terminal. Clicking the row selects the session as before.
+  A cursor jump to column 1 of a row (`ESC[r;1H`, `ESC[nE`) counts as a line
+  break before stripping: ConPTY uses those in place of CRLF, and stripping
+  them as plain ANSI glued two lines into one.
 - **Lines:** the last N *non-blank* lines, N from the setting below. TUIs pad
   their output with empty rows, so the raw last N lines are often blank. N is
   asked per read (`linesFor(sessionId, n)`) rather than fixed when the composable

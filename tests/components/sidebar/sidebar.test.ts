@@ -83,7 +83,7 @@ describe('SessionCard', () => {
     expect(w.find('.session-card').classes()).toContain('focused');
   });
 
-  it('shows the time since the last prompt as a d:hh:mm:ss clock, ticking with the app tick', async () => {
+  it('shows the time since the last prompt as a stopwatch clock, ticking with the app tick', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 9, 18, 11, 0, 0));
@@ -91,13 +91,13 @@ describe('SessionCard', () => {
       const w = mount(SessionCard, {
         props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', lastPromptAt: now - 125_000, createdAt: now - 999_000 } }),
       });
-      expect(w.find('.session-timer').text()).toBe('0:00:02:05');
+      expect(w.find('.session-timer').text()).toBe('2:05');
 
       vi.setSystemTime(now + 5_000);
       const { state } = await import('../../../renderer/state.js');
       state.lastOutputTimes.set('__tick__', Date.now());
       await nextTick();
-      expect(w.find('.session-timer').text()).toBe('0:00:02:10');
+      expect(w.find('.session-timer').text()).toBe('2:10');
     } finally {
       vi.useRealTimers();
     }
@@ -108,7 +108,7 @@ describe('SessionCard', () => {
     const spawned = mount(SessionCard, {
       props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', createdAt: now - 61_000 } }),
     });
-    expect(spawned.find('.session-timer').text()).toBe('0:00:01:01');
+    expect(spawned.find('.session-timer').text()).toBe('1:01');
 
     const peer = mount(SessionCard, {
       props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', createdAt: now - 61_000 }, hideTimers: true }),
@@ -126,14 +126,14 @@ describe('SessionCard', () => {
     expect(w.find('.session-meta').text()).toBe('Refactoring auth module');
   });
 
-  it('hides meta line when title matches displayName', () => {
+  it('leaves line 2 empty when the title only repeats the displayName', () => {
     const w = mount(SessionCard, {
       props: makeCardProps({
         session: { id: 's1', name: 'Claude', cliType: 'claude-code', title: 'Claude' },
         displayName: 'Claude',
       }),
     });
-    expect(w.find('.session-meta').exists()).toBe(false);
+    expect(w.get('.session-meta').text()).toBe('');
   });
 
   it('shows an outlined unread Chat count after the session name and hides it at zero', () => {

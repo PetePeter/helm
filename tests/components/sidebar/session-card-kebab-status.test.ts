@@ -185,7 +185,7 @@ describe('SessionCard — ETA placement and user note', () => {
     const without = mountCard({ lastPromptAt: Date.now() - 61_000 });
     expect(without.findAll('.session-name-line .session-timer')).toHaveLength(1);
     expect(without.find('.session-eta-timer').exists()).toBe(false);
-    expect(without.get('.session-timer').text()).toMatch(/^0:00:01:0[1-3]$/);
+    expect(without.get('.session-timer').text()).toMatch(/^1:0[1-3]$/);
   });
 
   it('📝 → OK adds a note as the newest notification; Cancel adds nothing', async () => {

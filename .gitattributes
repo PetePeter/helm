@@ -1,0 +1,2 @@
+# Raw PTY captures: their CR/LF bytes are the test data.
+tests/fixtures/conpty-*.txt -text
