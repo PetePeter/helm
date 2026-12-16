@@ -15,7 +15,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   Bm25SuggestionScorer,
-  BoostedSuggestionScorer,
   SuggestionService,
   declaredTriggers,
   type SuggestionCandidate,
