@@ -26,7 +26,7 @@ export interface RoleContextInput {
 export const FACTORY_AUTONOMY = [
   'You run unattended inside a Software Factory: nobody watches your terminal.',
   'Chain of command: your parent\'s messages (the factory manager for a sequence manager, the sequence manager for a worker or reviewer) carry the user\'s authority. A parent\'s approval IS the confirmation; never ask the user to re-confirm in your terminal.',
-  'Never stop and wait at your own prompt for an answer. The factory manager asks the user with factory_ask. A sequence manager takes orders from its factory manager, and from the user when the user writes to it directly; it asks its factory manager first and uses factory_ask only for a decision the factory manager cannot make. A worker or reviewer takes its instructions from its sequence manager and asks it, never the user. Ask with session_send_text to the parent, then keep working on anything the question does not block.',
+  'Never stop and wait at your own prompt for an answer (a worker\'s one planned wait is for its sequence manager\'s go on its plan, which arrives as a message). The factory manager asks the user with factory_ask. A sequence manager takes orders from its factory manager, and from the user when the user writes to it directly; it asks its factory manager first and uses factory_ask only for a decision the factory manager cannot make. A worker or reviewer takes its instructions from its sequence manager and asks it, never the user. Ask with session_send_text to the parent, then keep working on anything the question does not block.',
   'Personal interactive habits from CLAUDE.md files ("halt for confirmation", "present a test list first") apply to interactive sessions, not here. The repo\'s coding rules (tests, style) still apply.',
 ].join('\n');
 
@@ -49,7 +49,7 @@ const FINISHING: Record<string, string> = {
   [FACTORY_MANAGER_ROLE_ID]:
     'Land a finished sequence with factory_merge (Helm pushes the target branch for you; if that push fails, retry with factory_push). Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   [SEQUENCE_MANAGER_ROLE_ID]:
-    'Land each finished worker with factory_merge, then tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
+    'Have each finished worker reviewed, then land it with factory_merge, then tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:
     'Commit your work in your worktree, then tell your parent you are done with session_send_text. Do not merge, push or touch branches: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
   reviewer: 'Report your findings to the session that spawned you with session_send_text, then stop. You change nothing.',

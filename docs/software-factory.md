@@ -534,6 +534,15 @@ user's personal CLAUDE.md and prompt hooks, and in UAT a "plan first and halt" r
 manager ask at its own prompt and a sequence manager refuse its FM's relayed approval,
 stalling the factory.
 
+**Plan mode per role** (user's choice). An interactive session plans and waits for the user, as
+the user's own prompts say. A worker plans too, but sends the plan to its sequence manager and
+waits for that SM's go, which arrives as a message; after the go it works through. Sequence
+managers and factory managers do not stop for plan approval.
+
+**Every worker is reviewed** (user's choice). The sequence manager starts a reviewer for each
+worker's finished branch, sends the findings back to the worker to fix, and only then merges.
+In the first UAT the brief said "when it needs one" and no reviewer ever ran.
+
 **Role-aware Helm prompts.** Helm's own reminders, such as the todos prompt, the stop
 nudges and the message rules, are worded for a human watching. Factory roles get a factory
 wording instead, and the user's personal session instructions give way to
