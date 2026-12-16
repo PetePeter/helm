@@ -3,7 +3,8 @@ import { team } from './factory-harness.js';
 
 const warm = (h: Awaited<ReturnType<typeof team>>['h'], id: string) => h.sessionManager.getSession(id)?.keepWarm === true;
 
-describe('factory keep-warm toggles (P-2598)', () => {
+// Each case builds a real git repo + worktrees (~2s alone); a parallel full run under load needs headroom.
+describe('factory keep-warm toggles (P-2598)', { timeout: 30_000 }, () => {
   it('is off by default: members spawn cold', async () => {
     const { h, fm, sm, worker } = await team();
     expect([fm.id, sm.sessionId, worker.sessionId].map(id => warm(h, id))).toEqual([false, false, false]);
