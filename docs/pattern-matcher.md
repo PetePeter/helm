@@ -93,7 +93,10 @@ until the prompt is gone (see
 [software-factory.md](software-factory.md#folder-trust-for-new-worktrees)). The rules
 themselves never write; Helm tells the creator session, or raises an alert, unless a
 factory member answers its own folder-trust prompt. The shipped rules live in
-`src/config/startup-prompt-rules.ts`. A CLI type with no `startupPrompts` value
+`src/config/startup-prompt-rules.ts`; each folder-trust definition also names its accept
+option's label (`acceptOption`), the cursor glyph of the selected row (`selectedMarker`) and
+the key that steps toward it (`moveKey`), so the answer is verified on the rendered screen
+before any Enter. A CLI type with no `startupPrompts` value
 inherits its stored `provider`'s defaults; `startupPrompts: []` disables them.
 
 ## Matching pipeline
