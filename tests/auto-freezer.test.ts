@@ -43,6 +43,17 @@ describe('AutoFreezer', () => {
     expect(off.sessions.getSession('s1')?.frozen).toBe(true);
   });
 
+  it('never freezes a factory member, and logs the exemption once', async () => {
+    const { logger } = await import('../src/utils/logger.js');
+    vi.mocked(logger.debug).mockClear();
+    const { sessions, freezer } = setup({ lastPromptAt: NOW - 61 * MIN, factoryId: 'f1' });
+    freezer.tick();
+    freezer.tick();
+    expect(sessions.getSession('s1')?.frozen).toBeFalsy();
+    expect(vi.mocked(logger.debug)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(logger.debug).mock.calls[0][0]).toContain('factory member');
+  });
+
   it('thawing restarts the clock so the session does not refreeze on the next tick', () => {
     const { sessions, freezer } = setup({ lastPromptAt: NOW - 61 * MIN });
     freezer.tick();

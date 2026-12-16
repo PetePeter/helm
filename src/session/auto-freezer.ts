@@ -11,11 +11,15 @@ const TICK_MS = 30_000;
  * MCP) deliberately thaws it.
  *
  * The operator is exempt: it answers phone calls and must never be shut. So is
- * a session with keep-warm on — the user asked for it to stay open.
+ * a session with keep-warm on — the user asked for it to stay open. So is a
+ * factory member: frozen refuses all stdin, so a worker's "done" would never
+ * reach its SM and the factory would stall mid-run.
  */
 export class AutoFreezer {
   private readonly now: () => number;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Factory members already logged as exempt, so the 30 s tick doesn't repeat it. */
+  private readonly exemptLogged = new Set<string>();
 
   constructor(
     private readonly sessionManager: SessionManager,
@@ -41,7 +45,18 @@ export class AutoFreezer {
       // The user asked for this session to stay warm: never shut it while that holds.
       if (session.keepWarm) continue;
       const thresholds = this.thresholds(session.cliType);
-      if (promptStaleness(session.lastPromptAt, now, thresholds) !== 'expired') continue;
+      if (promptStaleness(session.lastPromptAt, now, thresholds) !== 'expired') {
+        this.exemptLogged.delete(session.id);
+        continue;
+      }
+      if (session.factoryId) {
+        if (!this.exemptLogged.has(session.id)) {
+          this.exemptLogged.add(session.id);
+          logger.debug(`[AutoFreezer] Not freezing ${session.name} (${session.id}) — factory member`
+            + ` of ${session.factoryId}; cache timer expired but a frozen member would stall the factory`);
+        }
+        continue;
+      }
       logger.info(`[AutoFreezer] Freezing ${session.name} (${session.id}) — prompt cache timer expired`
         + ` (age ${Math.round((now - session.lastPromptAt!) / 1000)}s, timer ${expireAfterMs(thresholds) / 1000}s,`
         + ` activity ${session.activityLevel ?? 'unknown'}, hooked ${session.hooked ? 'yes' : 'no'})`);
