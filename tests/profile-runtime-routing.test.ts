@@ -202,13 +202,9 @@ describe('profile runtime routing', () => {
     expect(admin.recycleBinManager.peek).not.toHaveBeenCalled();
   });
 
-  it('puts a restored factory member back in its place: role, factory, parent, branch and surfaced flag', async () => {
-    const entry = makeEntry({
-      factoryRoleId: 'worker', factoryId: 'f1', createdBySessionId: 'parent-1', reportsTo: 'parent-1', factoryBranch: 'P-0007-x', surfaced: true,
-    });
+  it('refuses a factory session (P-2586): no spawn, the entry stays in the bin', async () => {
+    const entry = makeEntry({ factoryRoleId: 'worker', factoryId: 'f1', factoryBranch: 'P-0007-x' });
     const source = makeRuntime('2', entry);
-    const updateSession = vi.fn();
-    (source.sessionManager as any).updateSession = updateSession;
     const spawn = vi.fn();
     const restore = createProfileRecycleBinRestorer({
       registry: { all: () => [source] } as any,
@@ -219,26 +215,9 @@ describe('profile runtime routing', () => {
       spawn: spawn as any,
     });
 
-    await restore(entry.id);
-    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ factoryRoleId: 'worker', factoryId: 'f1' }));
-    expect(updateSession).toHaveBeenCalledWith(entry.sessionId, { createdBySessionId: 'parent-1', reportsTo: 'parent-1', factoryBranch: 'P-0007-x', surfaced: true });
-  });
-
-  it('does not touch the factory place of an ordinary session', async () => {
-    const entry = makeEntry({});
-    const source = makeRuntime('2', entry);
-    const updateSession = vi.fn();
-    (source.sessionManager as any).updateSession = updateSession;
-    const restore = createProfileRecycleBinRestorer({
-      registry: { all: () => [source] } as any,
-      getActiveProfileId: () => '2',
-      ptyManager: { has: vi.fn(() => false) } as any,
-      stateDetector: { markRestored: vi.fn() } as any,
-      trackPromptCanceller: vi.fn(),
-      spawn: vi.fn() as any,
-    });
-    await restore(entry.id);
-    expect(updateSession).not.toHaveBeenCalled();
+    await expect(restore(entry.id)).rejects.toThrow(/factory session.*cannot be restored/i);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(source.recycleBinManager.removeRestored).not.toHaveBeenCalled();
   });
 
   it('rejects a mismatched expected name without spawning or committing', async () => {

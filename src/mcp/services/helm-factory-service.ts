@@ -142,7 +142,6 @@ export class HelmFactoryService {
     // Every way a session goes (close, crash, merge, rollback) ends in this event.
     (deps.sessionManager as { on?: SessionManager['on'] }).on?.('session:removed', (event: SessionRemovedEvent) => {
       const session = event.session;
-      if (session) this.sweeps = this.sweeps.then(() => this.removeReviewCheckout(session)).catch(error => { logger.error(`[Factory] Review checkout cleanup failed for ${session.id}: ${error}`); });
       // A member's process can hold its worktree directory past the removal: sweep again once it is gone.
       if (!session?.factoryId || !session.factoryBranch) return;
       const factory = this.deps.factories()?.get(session.factoryId);
@@ -151,7 +150,7 @@ export class HelmFactoryService {
     });
   }
 
-  /** Background cleanup (review checkout removal, stray-dir sweeps) started by a member closing, chained so a caller can await them all. */
+  /** Background cleanup (stray-dir sweeps) started by a member closing, chained so a caller can await them all. */
   private sweeps: Promise<void> = Promise.resolve();
 
   /** Settles once every background sweep has finished (tests remove their repositories after it). */
@@ -302,14 +301,16 @@ export class HelmFactoryService {
     this.checkWorkerCap(factory, role);
     this.checkQuota(cliTypeId, role);
 
-    // A reviewer reviews one worker's branch, in a checkout of its own (U18).
-    const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedBranch(caller, params.reviewOf) : null;
-    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence, reviewed);
+    // A reviewer works in the worktree of the worker it reviews, on that worker's branch (P-2586).
+    const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedWorker(caller, params.reviewOf) : null;
+    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence, reviewed?.factoryBranch ?? null);
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
     const label = params.name ?? `${role.name} ${plan?.humanId ?? params.sequence ?? ''}`.trim();
     if (reviewed) {
-      const spawned = await this.spawnReviewer({ cliTypeId, branch: reviewed, projectDir: project.canonicalPath, projectId: project.id, spawnOptions });
-      return { ...spawned, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
+      const created = this.deps.sessionService.spawnCli(cliTypeId, reviewed.workingDir, label, spawnOptions);
+      this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
+      logger.info(`[Factory] reviewer ${created.id} in ${reviewed.name}'s worktree on ${reviewed.factoryBranch} (${reviewed.workingDir})`);
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
     if (!branch) {
       // Nothing to merge, so no branch: it reads from the project directory.
@@ -415,85 +416,14 @@ export class HelmFactoryService {
     };
   }
 
-  /** The branch a reviewer reviews: that of a session the caller spawned, which has one. */
-  private reviewedBranch(caller: SessionInfo, ref: string | undefined): string {
+  /** The worker a reviewer reviews: a session the caller spawned, with a branch and worktree of its own. */
+  private reviewedWorker(caller: SessionInfo, ref: string | undefined): SessionInfo & { factoryBranch: string; workingDir: string } {
     if (!ref?.trim()) throw new Error('A reviewer reviews one worker\'s branch: pass reviewOf (the worker\'s session id or name). Start a fresh reviewer for every review.');
     const target = this.findSession(ref.trim());
-    if (!target || target.createdBySessionId !== caller.id || !target.factoryBranch) {
+    if (!target || target.createdBySessionId !== caller.id || !target.factoryBranch || !target.workingDir) {
       throw new Error(`reviewOf "${ref}" is not a session you spawned with a branch of its own: name one of your workers.`);
     }
-    return target.factoryBranch;
-  }
-
-  /**
-   * A detached checkout of `branch`'s tip at review-<branch>. A name a live session works in gets a
-   * suffix (an earlier reviewer still open); a leftover nobody works in is replaced. Never refused
-   * for the name.
-   */
-  private async spawnReviewer(input: {
-    cliTypeId: string; branch: string; projectDir: string; projectId: string;
-    spawnOptions: Parameters<HelmSessionService['spawnCli']>[3];
-  }): Promise<{ sessionId: string; worktree: { path: string; branch: string; baseBranch: string } }> {
-    const { branch, projectDir, projectId } = input;
-    const live = this.deps.sessionManager.getAllSessions().map(session => session.workingDir).filter((dir): dir is string => !!dir);
-    const { name, path } = await this.inRepo(projectDir, async () => {
-      for (let n = 1; n <= 50; n++) {
-        const candidate = n === 1 ? `review-${branch}` : `review-${branch}-${n}`;
-        const candidatePath = factoryGit.worktreePathFor(projectDir, candidate);
-        if (live.some(dir => factoryGit.samePath(dir, candidatePath))) continue;
-        try {
-          // Only ever a review checkout here: a detached copy whose test artefacts are disposable.
-          await factoryGit.removeWorktreeWhenFree(projectDir, candidatePath, { force: true, tries: 2 });
-          await factoryGit.createDetachedWorktree({ repoDir: projectDir, branch, path: candidatePath });
-          return { name: candidate, path: candidatePath };
-        } catch (error) {
-          logger.warn(`[Factory] Review checkout ${candidatePath} is unusable, trying the next name: ${error}`);
-        }
-      }
-      throw new Error(`No free review checkout name for ${branch}`);
-    });
-    let sessionId: string | undefined;
-    try {
-      const store = this.deps.projectStore!;
-      store.addDirectory(projectId, path);
-      store.save();
-      const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, name, input.spawnOptions);
-      sessionId = created.id;
-      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.spawnOptions?.creatorSessionId });
-    } catch (error) {
-      if (sessionId && this.deps.sessionManager.hasSession(sessionId)) {
-        try { this.deps.sessionService.hardCloseSession(sessionId); } catch (closeError) { logger.error(`[Factory] Could not close ${sessionId}: ${closeError}`); }
-      }
-      await this.dropReviewCheckout(projectDir, projectId, path);
-      throw error;
-    }
-    logger.info(`[Factory] reviewer ${sessionId} on a detached checkout of ${branch} (${path})`);
-    return { sessionId, worktree: { path, branch, baseBranch: branch } };
-  }
-
-  /** When a reviewer's session goes, its review checkout goes too. Best effort: logged, never thrown. */
-  private async removeReviewCheckout(session: SessionInfo): Promise<void> {
-    const dir = session.workingDir;
-    if (!dir || !session.factoryRoleId || !isReviewCheckout(session)) return;
-    const projectDir = factoryGit.worktreeMainCheckout(dir);
-    if (!projectDir || !factoryGit.isProjectWorktree(dir, projectDir)) return;
-    const projectId = this.deps.projectStore?.findByPath(dir)?.id;
-    await this.dropReviewCheckout(projectDir, projectId, dir);
-  }
-
-  private async dropReviewCheckout(projectDir: string, projectId: string | undefined, path: string): Promise<void> {
-    try {
-      // A live process holds its directory on Windows for a moment after it exits: retry longer than a merge does.
-      await this.inRepo(projectDir, () => factoryGit.removeWorktreeWhenFree(projectDir, path, { force: true, tries: 20 }));
-    } catch (error) {
-      // Usually the reviewer's process still exiting: git has let go, the empty directory goes on a later sweep.
-      logger.warn(`[Factory] Could not remove the review checkout ${path} yet, retrying shortly: ${error}`);
-      this.retryStraySweep(projectDir, 0);
-    }
-    if (projectId) {
-      this.deps.projectStore?.removeDirectory(projectId, path);
-      this.deps.projectStore?.save();
-    }
+    return target as SessionInfo & { factoryBranch: string; workingDir: string };
   }
 
   /** P-<plan>-<slug> for work on a plan, S-<slug> for a sequence, none for a role with nothing to merge. */
@@ -589,9 +519,9 @@ export class HelmFactoryService {
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
     const projectDir = project.canonicalPath;
     const childDir = ownWorktree(child, projectDir);
-    if (!childDir) throw new Error(`Session "${child.name}" has no branch of its own to merge (a reviewer only reads a checkout of another branch).`);
     const recorded = child.factoryBranch;
-    if (!recorded) throw new Error(`Session "${child.name}" has no recorded branch, so Helm will not guess which one to merge.`);
+    // No recorded branch, no worktree of its own: Helm never guesses from a checkout (a reviewer stands in its worker's).
+    if (!childDir || !recorded) throw new Error(`Session "${child.name}" has no recorded branch of its own to merge, so Helm will not guess one from its checkout.`);
     const home = this.branchHome(caller, factory, projectDir);
     // Outside the repo lock: a long wait must not hold up other merges in the same repo.
     if (!await this.whenIdle(child.id, this.mergeIdleWaitMs)) {
@@ -1026,21 +956,15 @@ export function slugify(title: string): string {
   return slug || 'work';
 }
 
-/** A session owns the worktree it runs in when that is one of Helm's, beside the project's repository. */
-/** The worktree of a session's OWN branch; a reviewer's detached review checkout is not one. */
+/** The Helm worktree of a session's OWN branch. A reviewer has no branch: the worktree it stands in is its worker's, never its own. */
 function ownWorktree(session: SessionInfo, projectDir: string): string | null {
   const dir = session.workingDir;
-  return dir && !isReviewCheckout(session) && factoryGit.isProjectWorktree(dir, projectDir) ? dir : null;
-}
-
-/** A reviewer's detached checkout: review-<branch> and no branch recorded. Workers' branches are P-/S-, so the prefix is unambiguous. */
-function isReviewCheckout(session: SessionInfo): boolean {
-  return !session.factoryBranch && !!session.workingDir && basename(session.workingDir).startsWith('review-');
+  return dir && session.factoryBranch && factoryGit.isProjectWorktree(dir, projectDir) ? dir : null;
 }
 
 function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined, reviewed: string | null): string {
   if (reviewed) {
-    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is a checkout of its tip. Run the project's tests here, then report the test result and your findings to the session that spawned you.`;
+    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the project's tests here, then report the test result and your findings to the session that spawned you.`;
   }
   if (role.write === 'worktree') {
     return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;
