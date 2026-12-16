@@ -1672,7 +1672,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'chat_send',
     title: 'Send Chat',
-    description: 'Send concise mobile-friendly text to the user over the session\'s bound chat surfaces (paired phone over BLE or available LAN bridges). Replies go to YOUR OWN chat surfaces (resolved from the signed session token); you do not need to pass sessionId. sessionId is an optional target override for shared-token callers. Resolving by name is not supported — duplicate names would mis-route. Lines must be short; do not send large wide logs, tables, or code blocks.',
+    description: 'Send concise mobile-friendly text to the user over the session\'s bound chat surfaces (paired phone over BLE or available LAN bridges). Replies go to YOUR OWN chat surfaces (resolved from the signed session token); you do not need to pass sessionId. sessionId is an optional target override for shared-token callers. Resolving by name is not supported — duplicate names would mis-route. Lines must be short; do not send large wide logs, tables, or code blocks. Result: sent:true means the reply reached the user — deliveredTo lists where ("desktop chat (saved)" is the desktop Chat pane, which keeps every reply even with no phone paired); notDelivered lists surfaces that did not take it live, which is NOT a failure while sent is true.',
     inputSchema: {
       type: 'object',
       properties: {
