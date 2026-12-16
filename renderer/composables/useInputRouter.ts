@@ -7,6 +7,8 @@ import {
   handlePlanScreenDpad,
   handlePlanScreenAction,
 } from '../plans/plan-screen.js';
+import { planListState } from '../plans/plan-list-state.js';
+import { collapseArchiveRow } from '../plans/plan-archive-state.js';
 import { handleSessionsScreenButton } from '../screens/sessions.js';
 import { useModalStack } from './useModalStack.js';
 import { useModalKeyboardBridge } from './useModalKeyboardBridge.js';
@@ -132,6 +134,7 @@ export function useInputRouter(deps: InputRouterDeps) {
     if ((routeByFocus ? focusedPane === 'plan-screen' : deps.activeView.value === 'plan')) {
       const dir = toDirection(button);
       if (dir) { handlePlanScreenDpad(dir); return; }
+      if (button === 'B' && planListState.view === 'archive' && collapseArchiveRow()) return;
       if (button === 'B') { void deps.navStore.closePlan(); return; }
       if (handlePlanScreenAction(button)) return;
     }

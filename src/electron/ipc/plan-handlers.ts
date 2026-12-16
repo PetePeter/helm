@@ -8,6 +8,7 @@ import type { ContextManager } from '../../session/context-manager.js';
 import type { PlanAttachmentManager } from '../../session/plan-attachment-manager.js';
 import { getPlanCleanupCounts, clearCompletedPlans, clearEmptySequences, clearUnreferencedContexts } from '../../session/plan-cleanup.js';
 import { logger } from '../../utils/logger.js';
+import { buildArchiveList } from '../../session/archive-list.js';
 import type { PlanItem, PlanDependency } from '../../types/plan.js';
 import type { SuggestedPlanService } from '../../session/suggested-plan-service.js';
 import type { WindowManager } from '../window-manager.js';
@@ -94,6 +95,20 @@ export function setupPlanHandlers(
 
   ipcMain.handle('plan:list', (_event, dirPath: string) => {
     return planManager.getForDirectory(dirPath);
+  });
+
+  ipcMain.handle('plan:archive-list', (_event, dirPath: string) => {
+    try {
+      const { plans, sequences } = planManager.getArchivedForDirectory(dirPath);
+      const projectId = planManager.getProjectIdForDirectory(dirPath);
+      const contexts = projectId ? contextManager?.listArchivedForProject(projectId) ?? [] : [];
+      const rows = buildArchiveList(plans, sequences, contexts);
+      logger.info(`[Plan] archive-list ${dirPath}: ${rows.length} items`);
+      return rows;
+    } catch (err) {
+      logger.error(`[Plan] archive-list failed for ${dirPath}: ${err}`);
+      throw err;
+    }
   });
 
   ipcMain.handle('plan:create', (_event, dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research', autoImplement?: boolean, completionRecap?: boolean) => {

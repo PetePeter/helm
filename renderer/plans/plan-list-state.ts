@@ -11,7 +11,8 @@ import {
   allFoldKeys, buildOutline, buildPlanGraph, statusGroups, type OutlineRow, type PlanGraph, type PlanListMode,
 } from './plan-list-model.js';
 
-export type PlanView = 'list' | 'canvas';
+/** 'archive' is the read-only Archive view; it reopens as 'list'. */
+export type PlanView = 'list' | 'canvas' | 'archive';
 
 export const statusFoldKey = (status: string): string => `status:${status}`;
 

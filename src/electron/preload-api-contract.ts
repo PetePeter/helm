@@ -229,6 +229,7 @@ export const PRELOAD_API_DOMAINS = {
     'planDoingForSession',
     'planGetAllDoingForDir',
     'planDeps',
+    'planArchiveList',
     'planGetItem',
     'planSequenceList',
     'planSequenceCreate',
