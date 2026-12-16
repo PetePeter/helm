@@ -34,6 +34,7 @@ function buildSessionControls(ctx: ContextMenuContext): ContextMenuItem[] {
   const s = ctx.session;
   return [
     { id: 'new-session', label: '🆕 New Session', enabled: ctx.canSpawn },
+    { id: 'new-factory', label: '🏭 New factory…', enabled: ctx.canSpawn },
     { id: 'rename-session', label: '✎ Rename', enabled: hasTarget },
     { id: 'switch-cli', label: '🔀 Switch CLI…', enabled: hasTarget },
     // Keep-warm needs CLI hooks to confirm each ping; switching it off is always allowed.

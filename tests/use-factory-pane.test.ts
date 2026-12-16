@@ -22,6 +22,10 @@ class PushSource implements FactorySource {
     return () => { this.listeners.delete(cb); };
   }
   async update(_id: string, _patch: FactoryPatch) { return { ok: true as const }; }
+  async create(params: { name: string }) {
+    this.push({ factories: [...this.current.factories, factory('created', [], { name: params.name })] });
+    return { ok: true as const, factoryId: 'created' };
+  }
   push(status: FactoryStatus) { this.current = status; for (const l of [...this.listeners]) l(status); }
 }
 
@@ -122,5 +126,36 @@ describe('useFactoryPane', () => {
     owner.ensureOpen();
     expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 one');
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
+  });
+
+  it('with no factory, New factory shows the tab in create mode until the form closes', async () => {
+    const dock = await makeDock();
+    begin(dock, new PushSource({ factories: [] }));
+    await flush();
+    const store = useFactories();
+
+    store.openCreate('p1');
+    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 New factory');
+    expect(dock.paneOrder.value).toContain(PANE_FACTORY);
+
+    store.closeCreate();
+    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)).toBeUndefined();
+  });
+
+  it('creating selects the new factory and leaves create mode', async () => {
+    const dock = await makeDock();
+    begin(dock, new PushSource({ factories: [factory('a', [], { name: 'one' })] }));
+    await flush();
+    const store = useFactories();
+    store.openCreate('p1');
+
+    const result = await store.create({ projectId: 'p1', name: 'two', targetBranch: 'main' }, { cliType: 'claude-code', dirPath: 'C:/r' });
+    await flush();
+
+    expect(result.ok).toBe(true);
+    expect(store.createFor).toBeNull();
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 two');
   });
 });

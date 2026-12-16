@@ -307,6 +307,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryRoleUsage',
     'factoryAccounts',
     'factoryCreate',
+    'factoryCurrentBranch',
     'factoryUpdate',
     'factoryDelete',
     'factoryAttach',

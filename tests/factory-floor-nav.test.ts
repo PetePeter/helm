@@ -69,14 +69,14 @@ describe('floor pad navigation', () => {
     const rows = floor();
     expect(walk(rows, id.member('w-b'), 'up')).toBe(id.member('fm'));
     expect(walk(rows, id.member('fm'), 'up')).toBe(id.banner);
-    expect(walk(rows, id.banner, 'up')).toBe(id.pause);
-    expect(walk(rows, id.pause, 'right')).toBe(id.settings);
+    expect(walk(rows, id.banner, 'up')).toBe(id.newFactory);
+    expect(walk(rows, id.newFactory, 'right', 'right')).toBe(id.settings);
     expect(walk(rows, id.pause, 'up')).toBe(id.pause);
   });
 
   it('skips a banner whose asker is gone and a lane with no plans directory has no counters', () => {
     const rows = floor({ bannerOpenable: false, hasSwitcher: true });
-    expect(rows[0].map(s => s.id)).toEqual([id.switcher, id.pause, id.settings]);
+    expect(rows[0].map(s => s.id)).toEqual([id.switcher, id.newFactory, id.pause, id.settings]);
     expect(walk(rows, id.member('fm'), 'up')).toBe(id.switcher);
     expect(walk(rows, id.member('sm2'), 'right')).toBe(id.member('sm2'));
   });
@@ -103,7 +103,7 @@ describe('floor pad navigation', () => {
   });
 
   it('lands on the first stop when focus is outside the floor', () => {
-    expect(nextFloorStop(floor(), null, 'down')).toBe(id.pause);
-    expect(nextFloorStop(floor(), 'member:elsewhere', 'left')).toBe(id.pause);
+    expect(nextFloorStop(floor(), null, 'down')).toBe(id.newFactory);
+    expect(nextFloorStop(floor(), 'member:elsewhere', 'left')).toBe(id.newFactory);
   });
 });

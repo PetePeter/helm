@@ -9,6 +9,7 @@ export const CONTEXT_MENU_ACTION_IDS = [
   'paste',
   'new-session',
   'new-session-with-selection',
+  'new-factory',
   'clone-session',
   'switch-cli',
   'move-to-group',

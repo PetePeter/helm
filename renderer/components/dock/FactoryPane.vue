@@ -18,7 +18,7 @@ import FactoryMemberRow from '../factory/FactoryMemberRow.vue';
 import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
-import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
+import { getFactoryNavigator, openNewFactory, type FactorySessionView } from '../../factory/factory-navigator.js';
 import { buildFactoryBoard, EVENT_TAG, heldPlanIds, memberRow, recentMerges, selectFactoryPlans, selectPushFailure, type BoardLane } from '../../factory/factory-board.js';
 import { usePlansStore } from '../../stores/plans.js';
 import {
@@ -44,6 +44,15 @@ const plansStore = usePlansStore();
 
 const factory = computed(() => store.selected);
 const settingsOpen = ref(false);
+/** New factory is open: the store holds it so the context menu can open it too. */
+const creating = computed(() => store.createFor !== null);
+
+/** New factory starts on the active session's project; the form falls back from there. */
+function newFactory(): void {
+  settingsOpen.value = false;
+  const active = appStore.state.sessions.find(s => s.id === appStore.state.activeSessionId);
+  void openNewFactory(active?.projectId ?? null);
+}
 
 // ETA and quota freshness are clock-relative; a slow tick keeps them honest
 // without re-rendering the tree on every animation frame.
@@ -157,7 +166,7 @@ function reveal(el: HTMLElement): void {
 function onPad(button: string): boolean {
   const direction = toDirection(button);
   const root = paneRoot.value;
-  if (!direction || !root || settingsOpen.value) return false;
+  if (!direction || !root || settingsOpen.value || creating.value) return false;
   const next = nextFloorStop(floor.value, currentStop(root), direction);
   const el = next ? [...root.querySelectorAll<HTMLElement>('[data-focus-id]')].find(node => node.dataset.focusId === next) : null;
   if (!el) return false;
@@ -181,13 +190,22 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 
 <template>
   <section ref="paneRoot" class="factory-pane" aria-label="Factory">
-    <EmptyState
-      v-if="!factory"
-      title="No factory yet"
-      hint="A factory appears here once the backend reports one."
-      icon="🏭"
+    <FactorySettingsForm
+      v-if="creating && !factory"
+      :project-id="store.createFor?.projectId"
+      @close="store.closeCreate()"
     />
-    <template v-else>
+    <EmptyState
+      v-if="!factory && !creating"
+      title="No factory yet"
+      hint="A factory runs a team of sessions on one project: a manager plans the work and workers build it."
+      icon="🏭"
+    >
+      <template #action>
+        <AppButton class="focusable" data-autofocus @click="newFactory">＋ New factory</AppButton>
+      </template>
+    </EmptyState>
+    <template v-else-if="factory">
       <header class="factory-head">
         <select
           v-if="store.factories.length > 1"
@@ -200,6 +218,15 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           <option v-for="item in store.factories" :key="item.id" :value="item.id">🏭 {{ item.name }}</option>
         </select>
         <h2 v-else class="factory-head__title">🏭 {{ factory.name }}</h2>
+        <AppButton
+          variant="ghost"
+          size="sm"
+          class="focusable"
+          :data-focus-id="floorFocusId.newFactory"
+          :aria-expanded="creating"
+          title="Create another factory and start its factory manager"
+          @click="creating ? store.closeCreate() : newFactory()"
+        >＋ New factory</AppButton>
 
         <span class="factory-kv">Target <b>{{ factory.targetBranch || '—' }}</b></span>
         <span class="factory-kv">Workers <b>{{ factory.workerCount }}/{{ factory.maxWorkers }}</b></span>
@@ -242,7 +269,7 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           class="focusable"
           :data-focus-id="floorFocusId.settings"
           :aria-expanded="settingsOpen"
-          @click="settingsOpen = !settingsOpen"
+          @click="settingsOpen = !settingsOpen; store.closeCreate()"
         >⚙ Settings</AppButton>
       </header>
 
@@ -250,7 +277,8 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span aria-hidden="true">⚠</span> {{ capView.banner }}
       </p>
 
-      <FactorySettingsForm v-if="settingsOpen" :key="factory.id" :factory="factory" @close="settingsOpen = false" />
+      <FactorySettingsForm v-if="creating" :project-id="store.createFor?.projectId" @close="store.closeCreate()" />
+      <FactorySettingsForm v-else-if="settingsOpen" :key="factory.id" :factory="factory" @close="settingsOpen = false" />
 
       <button
         v-if="banner"

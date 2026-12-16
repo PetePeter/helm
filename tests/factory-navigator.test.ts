@@ -4,6 +4,7 @@ import {
   getFactoryNavigator,
   installFactoryNavigator,
   openFactoryPane,
+  openNewFactory,
   type FactoryNavigator,
 } from '../renderer/factory/factory-navigator.js';
 import { PANE_FACTORY } from '../renderer/factory/factory-pane.js';
@@ -69,5 +70,15 @@ describe('openFactoryPane', () => {
     uninstall = installFactoryNavigator(second);
     uninstallFirst();
     expect(getFactoryNavigator()).toBe(second);
+  });
+});
+
+describe('openNewFactory', () => {
+  it('opens create mode on the project before the pane is shown, so the tab exists to show', async () => {
+    const seen: Array<string | null | undefined> = [];
+    uninstall = installFactoryNavigator({ openSession: async () => {}, showFactoryPane: async () => { seen.push(useFactories().createFor?.projectId); } });
+    await openNewFactory('p9');
+    expect(seen).toEqual(['p9']);
+    useFactories().closeCreate();
   });
 });

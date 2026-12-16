@@ -143,7 +143,7 @@ import { useFlashAttention } from './composables/useFlashAttention.js';
 import { listRegisteredPanes, useDockWorkspace } from './composables/useDockWorkspace.js';
 import { usePeerSessionPanes } from './composables/usePeerSessionPanes.js';
 import { useFactoryPane } from './composables/useFactoryPane.js';
-import { createFactoryNavigator, installFactoryNavigator } from './factory/factory-navigator.js';
+import { createFactoryNavigator, installFactoryNavigator, openNewFactory } from './factory/factory-navigator.js';
 import { PANE_FACTORY } from './factory/factory-pane.js';
 import { createDockViewRouting } from './composables/useDockViewRouting.js';
 import DockViewMenu from './components/dock/DockViewMenu.vue';
@@ -735,6 +735,9 @@ function onContextMenuAction(action: ContextMenuAction): void {
     case 'new-session':
       setPendingContextText(null);
       openQuickSpawn((cliType, machineId) => { void onSpawn(cliType, machineId); }, undefined, true);
+      break;
+    case 'new-factory':
+      void openNewFactory(target?.projectId ?? null);
       break;
     case 'new-session-with-selection': {
       setPendingContextText(action.selectedText || null);

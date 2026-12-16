@@ -95,9 +95,10 @@ graph LR
 | `winding` | an account is at weekly ≥ 85% or 5h ≥ 90%: no new spawns, running workers finish | error pill + banner with the reason and when the window resets (`resumesAt`) |
 | `stale` | no current reading (stale, reset, or never reported): 1 worker at a time | warn pill + banner with the reason |
 
-**The tab exists only while a factory does.** `useFactoryPane` registers the
-dynamic pane `factory:main` (titled `🏭 <name>`) when the backend reports a
-factory and unregisters it when none remain. Unregistering hides the tab without
+**The tab exists only while a factory does, or while one is being created.**
+`useFactoryPane` registers the dynamic pane `factory:main` (titled `🏭 <name>`,
+or `🏭 New factory` while the New factory form is open with no factory yet) and
+unregisters it when neither holds. Unregistering hides the tab without
 touching its saved slot, so it returns where the user left it. The id is
 namespaced because a persisted layout may name the pane before the first status
 arrives, and the dock only accepts such an id when it is namespaced. A pane the
@@ -114,13 +115,49 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused`; a quota cap pill while `cap.state` is not `ok` |
+| Header | Name (a switcher when several factories exist), ＋ New factory, target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused`; a quota cap pill while `cap.state` is not `ok` |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
 | Body | The FM row, the intake (one button per item: P-id, title, age; it opens plan mode on the plan's directory, like Queued), then the [board](#board); the asks rail on the right while any ask is open or settled |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), name, branch, mission line, ETA, ⌨ 💬 ⋮ (the plan id sits in the card head, never twice) |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
+| New factory | "＋ New factory" next to the name/switcher, the empty state's button, and the session menu's "🏭 New factory…" (right after New Session) all call `openNewFactory(projectId)`. See [New factory](#new-factory) |
 | Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
 | Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a full floor is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
+
+## New factory
+
+The settings form doubles as the create form: without a `factory` prop,
+`FactorySettingsForm` asks for the project (default: the session the menu was
+opened on, else the active session's), name, target branch (default: the
+project checkout's current branch, `factory:current-branch`, until the user
+types one), max workers and push, plus a **Factory manager** section: the tool
+(each option shows the Full/Partial/None level the Role picker shows, from the
+same `useRolePicker` + `roleLevelOn`) and an optional first instruction (the goal,
+sent as the manager's first prompt). A tool that enforces the factory manager
+role only partly or not at all shows the Role picker's warning box text
+(`rolePickerWarning`); like the Role picker, it warns and never blocks.
+
+Create is two calls through one adapter (`factory-source.ts` `create`):
+
+```mermaid
+sequenceDiagram
+    participant F as New factory form
+    participant S as useFactories.create
+    participant M as main
+    F->>S: buildFactoryCreate(draft) (same field rules as Settings)
+    S->>M: factory:create
+    M-->>S: factory id
+    S->>M: session:create-with-role {roleId: factory-manager, factoryId}
+    Note over M: HelmControlService.createSession, the path session_create takes
+    M-->>S: session id (+ roleWarning)
+    S->>S: refresh, select the new factory, close the form
+```
+
+If the manager fails to start, the factory is kept and selected, and the form
+says so ("The factory was created, but its manager did not start: …"): the
+factory exists and the user can retry from the session menu. Every field and
+button is a `.focusable` control, and the floor's D-pad handler declines while
+the form is open, so the pad walks the form linearly like Settings.
 
 ## Board
 
@@ -200,7 +237,7 @@ flowchart TB
 ```
 
 `factory-floor-nav.ts` is pure: `floorRows` turns the board model into rows of
-stops (header, banner, managers, the intake as one row, one row per lane, attached, rail, log toggle), and
+stops (header: switcher, ＋ New factory, Pause, Settings; banner, managers, the intake as one row, one row per lane, attached, rail, log toggle), and
 `nextFloorStop` moves over them. Stops are named by `floorFocusId`, the same helper
 the templates use for `data-focus-id`, so model and DOM cannot drift. Disabled
 controls (an unopenable banner, Queued/Done without a plans directory, an ask whose
@@ -246,6 +283,7 @@ pill and banner already show it.
 ```ts
 import { openFactoryPane } from './factory/factory-navigator';
 await openFactoryPane(factoryId); // selects it, then shows (or restores) the tab
+await openNewFactory(projectId);   // opens the New factory form, then shows the tab
 ```
 
 The session list's 🏭 row calls this. It is safe before the shell has installed
@@ -261,8 +299,8 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `renderer/factory/factory-board.ts` | Pure board model: plan selection, stage rule, bands, preview rule, column minimums |
 | `renderer/stores/plans.ts` | `trackPlans` / `byDir`: the per-directory plan mirror the board reads |
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
-| `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
-| `renderer/factory/factory-navigator.ts` | Shell navigation seam and `openFactoryPane` |
+| `renderer/factory/factory-settings.ts` | Settings and New factory validation (shared field rules), patch and create building |
+| `renderer/factory/factory-navigator.ts` | Shell navigation seam, `openFactoryPane` and `openNewFactory` |
 | `src/session/factory-event-log.ts` | Event log: the stored ring (`appendEvent`) and the derived, merged view (`factoryEvents`) |
 | `renderer/factory/factory-floor-nav.ts` | Pure gamepad model: rows of stops, `nextFloorStop`, `floorFocusId` |
 | `renderer/input/pane-pad-handlers.ts` | Generic per-pane pad handler registry the input router asks first |

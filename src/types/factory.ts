@@ -218,3 +218,13 @@ export interface MemberNode {
 
 export const DEFAULT_MAX_WORKERS = 3;
 export const MAX_FACTORY_WORKERS = 16;
+
+/** A session started with a role by the user (New session, or a new factory's manager): session_create's path. */
+export interface RoleSessionParams {
+  cliType: string;
+  dirPath: string;
+  roleId: string;
+  initialPrompt?: string;
+  /** Places the session in this factory; needs a factory role, e.g. factory-manager. */
+  factoryId?: string;
+}
