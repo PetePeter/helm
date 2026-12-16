@@ -63,6 +63,8 @@
 
 /* Page head, More menu and notices shared by Tools and Roles. */
 .tools-page__more { position: relative; }
+.tools-page__actions { display: flex; gap: var(--spacing-xs); }
+.tools-page__note { margin: 0; padding: 8px 22px 0; }
 .tools-page__menu {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; min-width: 220px;
   display: flex; flex-direction: column; padding: 4px;
