@@ -15,6 +15,7 @@ import { formatSessionEta, type SessionEtaDisplay } from '../session-eta.js';
 import { formatQuotaResetIn } from '../session-context-usage.js';
 import type { FactoryCap } from '../../src/session/quota-cap.js';
 import { factoryRole, type FactoryRoleInfo } from './factory-roles.js';
+import { allMembers } from '../../src/session/factory-sequences.js';
 
 // ---------------------------------------------------------------------------
 // Tree
@@ -66,10 +67,7 @@ export function flattenFactoryTree(members: readonly MemberNode[], collapsed: Re
   return rows;
 }
 
-/** Every member in the tree regardless of collapse state. */
-export function allMembers(members: readonly MemberNode[]): MemberNode[] {
-  return members.flatMap(member => [member, ...allMembers(member.children)]);
-}
+export { allMembers };
 
 // ---------------------------------------------------------------------------
 // Session-store join

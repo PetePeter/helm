@@ -138,6 +138,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'factory_update', title: 'Update Factory', description: 'Patch a factory\'s name, targetBranch, maxWorkers or pushToRemote.' },
     { name: 'factory_delete', title: 'Delete Factory', description: 'Delete a factory; refused while it has live sessions.' },
     { name: 'factory_spawn', title: 'Spawn Factory Member', description: 'Spawn a sequence-manager/worker/reviewer in a factory; each but a reviewer gets its own branch and worktree cut from the caller\'s branch (S-slug for a sequence, P-xxxx-slug for a plan).' },
+    { name: 'factory_summary', title: 'Factory Summary', description: 'Per factory: name, factory manager, sequences done/total, open asks.' },
     { name: 'factory_status', title: 'Factory Status', description: 'The factory tree as data: factories, counts, pending question, members nested by who spawned whom.' },
     { name: 'factory_ask', title: 'Ask the User (Factory)', description: 'Manager only: put a question to the user through your Helm chat and surface yourself.' },
     { name: 'factory_settle', title: 'Settle Factory Question', description: 'Manager only: settle your pending question (optional answer note) and clear your surfaced flag.' },

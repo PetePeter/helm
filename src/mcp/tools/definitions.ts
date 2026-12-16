@@ -1916,6 +1916,12 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_summary',
+    title: 'Factory Summary',
+    description: 'Every factory reduced for the phone: id, name, factory manager session, sequences done/total, open asks (askId = the asking manager\'s session id; answer with session_send_text to it).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'factory_ask',
     title: 'Ask the User (Factory)',
     description: 'Factory manager / sequence manager only. Put a question to the user: it is recorded as the factory\'s pending question (factory_status shows it), you appear as your own session row, and the question is posted into YOUR Helm chat, which notifies the user. Talk to the user ONLY through chat, never the terminal. The user\'s answer arrives as a normal message; it does not settle anything. Call factory_settle when you have what you need. One open question per manager: asking again replaces your own.',

@@ -76,6 +76,7 @@ class HelmClient(
     artifacts: ArtifactRepository = ArtifactRepository(),
     plans: PlanRepository = PlanRepository(),
     sequences: SequenceRepository = SequenceRepository(),
+    factories: com.potatomotato.helm.data.FactoryRepository = com.potatomotato.helm.data.FactoryRepository(),
     planWrites: PlanWrites = PlanWrites(),
     contexts: ContextRepository = ContextRepository(),
     time: TimeRepository = TimeRepository(),
@@ -84,7 +85,7 @@ class HelmClient(
     uploads: ArtifactUploads = ArtifactUploads(),
     shares: ShareFlow = ShareFlow(),
 ) {
-    val sessions = SessionClient(this, sessions, chats, alerts, control)
+    val sessions = SessionClient(this, sessions, chats, alerts, control, factories)
     val artifacts = ArtifactClient(this, artifacts, uploads, shares, control, chats)
     val plans = PlanClient(this, plans, sequences, planWrites, contexts)
     val workspace = WorkspaceClient(this, capabilities, control, time, contexts)
@@ -386,6 +387,7 @@ class HelmClient(
         const val MOBILE_DENY_MESSAGE = "Tool not permitted"
 
         internal const val METHOD_SESSION_LIST = "session_list"
+        internal const val METHOD_FACTORY_SUMMARY = "factory_summary"
         internal const val METHOD_SESSION_SEND_TEXT = "session_send_text"
         internal const val METHOD_SESSION_SET_FROZEN = "session_set_frozen"
         internal const val METHOD_SESSION_SET_KEEP_WARM = "session_set_keep_warm"

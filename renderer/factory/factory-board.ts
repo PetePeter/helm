@@ -9,7 +9,10 @@
 
 import type { FactoryEventKind, FactoryMerge, FactoryMergeConflict, FactoryMergeLanded, FactoryNode, FactoryPushState, MemberNode } from '../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
-import { allMembers, askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
+import { askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
+import { allMembers, heldPlanIds, selectFactoryPlans } from '../../src/session/factory-sequences.js';
+
+export { heldPlanIds, selectFactoryPlans };
 import { factoryRole } from './factory-roles.js';
 
 /**
@@ -90,22 +93,6 @@ export interface FactoryBoard {
 /** A standalone row for a member shown outside the tree: no nesting, nothing to collapse. */
 export function memberRow(member: MemberNode): FactoryTreeRow {
   return { member, role: factoryRole(member.roleId), depth: 0, collapsible: false, collapsed: false, hiddenCount: 0 };
-}
-
-/**
- * The plans the board shows. A factory is made of its sequences: every plan in a
- * sequence that some member's plan belongs to (queued ones included). Plans with no
- * sequence and unrelated project plans never appear.
- */
-export function selectFactoryPlans(members: readonly MemberNode[], plans: readonly PlanItem[]): PlanItem[] {
-  const heldIds = new Set(heldPlanIds(members));
-  const sequenceIds = new Set(plans.filter(plan => heldIds.has(plan.id)).map(plan => plan.sequenceId).filter((id): id is string => !!id));
-  return plans.filter(plan => plan.status !== 'suggested' && !!plan.sequenceId && sequenceIds.has(plan.sequenceId));
-}
-
-/** Plan ids the factory's members hold: what the plans store must mirror for the board. */
-export function heldPlanIds(members: readonly MemberNode[]): string[] {
-  return [...new Set(allMembers(members).map(m => m.planId).filter((id): id is string => !!id))];
 }
 
 /**
