@@ -50,6 +50,13 @@ describe('factory_spawn: a worker', () => {
     expect(h.projectStore.getById(h.project.id)?.alternatePaths?.map(norm)).toContain(norm(path));
   });
 
+  it('is never hidden: a factory member lives in its factory tree, which a hidden row would break', async () => {
+    const { h, sm, spawnWorker } = await setup();
+    const worker = await spawnWorker();
+    expect(h.sessions.get(sm.sessionId)).not.toHaveProperty('hidden');
+    expect(h.sessions.get(worker.sessionId)).not.toHaveProperty('hidden');
+  });
+
   it('goes through the MCP dispatcher with the caller as superior', async () => {
     const { h, sm, plan, call } = await setup();
     const result = await call(sm.sessionId, { planId: plan.humanId, roleId: 'worker', cliTypeId: 'claude-code' }) as { sessionId: string };

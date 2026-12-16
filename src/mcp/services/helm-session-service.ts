@@ -329,10 +329,12 @@ export class HelmSessionService {
       ...(opts.prepareSession ? { prepareSession: opts.prepareSession } : {}),
     });
     // Work the operator hands out is the operator's to follow up: the new
-    // session reports back to it until the user talks to it directly.
+    // session reports back to it until the user talks to it directly. It stays
+    // out of the Session List, except a factory member: its factory tree is
+    // where it lives, and a hidden manager would orphan its workers there.
     if (creator) {
       this.sessionManager.updateSession(sessionId, {
-        hidden: true,
+        ...(opts.factoryId ? {} : { hidden: true }),
         createdBySessionId: creator.id,
         ...(creator.role === 'operator' ? { reportsTo: creator.id } : {}),
       });
