@@ -81,26 +81,32 @@ describe('useFactoryPane', () => {
     expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 two renamed');
   });
 
-  it('shows no tab while the backend reports no factory, and keeps the saved slot for later', async () => {
+  it('with no factory, still docks the tab titled Factory (its empty state offers New factory), so a mouse user can start one', async () => {
     const dock = await makeDock();
     const source = new PushSource({ factories: [] });
     begin(dock, source);
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)).toBeUndefined();
-    expect(dock.paneOrder.value).not.toContain(PANE_FACTORY);
-
-    source.push({ factories: [factory('a')] });
-    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)).toMatchObject({ title: '🏭 Factory', closable: true });
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
+
+    source.push({ factories: [factory('a', [], { name: 'one' })] });
+    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 one');
 
     source.push({ factories: [] });
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)).toBeUndefined();
-    expect(dock.paneOrder.value).not.toContain(PANE_FACTORY);
-
-    source.push({ factories: [factory('a')] });
-    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 Factory');
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
+  });
+
+  it('a Factory tab the user closed with no factory stays registered, listed as closed in the View menu', async () => {
+    const dock = await makeDock();
+    begin(dock, new PushSource({ factories: [] }));
+    await flush();
+    dock.close(PANE_FACTORY);
+    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)).toBeDefined();
+    expect(dock.closedPanes.value).toContain(PANE_FACTORY);
   });
 
   it('does not reopen a pane the user closed when the status changes again', async () => {
@@ -141,7 +147,7 @@ describe('useFactoryPane', () => {
 
     store.closeCreate();
     await flush();
-    expect(getPaneDescriptor(PANE_FACTORY)).toBeUndefined();
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('🏭 Factory');
   });
 
   it('creating selects the new factory and leaves create mode', async () => {
