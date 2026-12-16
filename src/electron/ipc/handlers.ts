@@ -61,7 +61,7 @@ import { setupPtyHandlers, cancelAllPrompts, registerPromptCanceller } from './p
 import { setupPlanHandlers } from './plan-handlers.js';
 import { setupMqttHandlers } from './mqtt-handlers.js';
 import { setupFactoryHandlers } from './factory-handlers.js';
-import { resolveRoleContext } from '../../session/hooks/role-context.js';
+import { escalationOf, resolveRoleContext, roleSourcesOf } from '../../session/hooks/role-context.js';
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
@@ -203,6 +203,11 @@ export function registerIPCHandlers(
   const userProfileStore = new UserProfileStore(configLoader.getGlobalConfigDir());
   const profileComposition = new ProfileRuntimeComposition({ configLoader, userProfileStore, ptyManager });
   const registry = profileComposition.registry;
+  /** A factory session's role context (null for interactive ones): the one role lookup. */
+  const roleContextOf = (session: SessionInfo) => {
+    const owner = registry.findSessionOwner(session.id);
+    return owner ? resolveRoleContext(session, roleSourcesOf(owner)) : null;
+  };
   const activeRuntimeView = new ActiveProfileRuntimeView(registry.getRequiredRuntime(userProfileStore.getActiveProfileId()));
   const activeRuntime = activeRuntimeView.runtime;
   const activeHelmControlService = createActiveServiceProxy(() =>
@@ -415,13 +420,15 @@ export function registerIPCHandlers(
     getManifestoContext: (sessionId) => {
       const owner = registry.findSessionOwner(sessionId);
       if (!owner) return '';
+      const session = owner.sessionManager.getSession(sessionId);
       return appendSessionTodoContext(
         formatManifestoContext(owner.artifactManager.getManifestosForSession(sessionId)),
         owner.todoManager.list(sessionId),
         withDisabledHookInjections(
           owner.configLoader.getHookInjectionOverrides(),
-          owner.configLoader.getCliTypeEntry(owner.sessionManager.getSession(sessionId)?.cliType ?? '')?.disabledHookInjections,
+          owner.configLoader.getCliTypeEntry(session?.cliType ?? '')?.disabledHookInjections,
         ),
+        escalationOf(session ? roleContextOf(session) : null),
       );
     },
     // Wishes land as reviews on one all-projects skill, where skill feedback is already read.
@@ -832,15 +839,7 @@ export function registerIPCHandlers(
       const cli = owner.configLoader.getCliTypeEntry(session.cliType);
       return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow);
     },
-    getRoleContext: (session) => {
-      const owner = registry.findSessionOwner(session.id);
-      return owner ? resolveRoleContext(session, {
-        getRole: roleId => owner.roleManager.get(roleId),
-        getFactory: factoryId => owner.factoryManager.get(factoryId),
-        getSession: sessionId => owner.sessionManager.getSession(sessionId),
-        getClaimedPlan: sessionId => owner.planManager.claimedPlanFor(sessionId),
-      }) : null;
-    },
+    getRoleContext: roleContextOf,
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>
       registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],
@@ -877,6 +876,7 @@ export function registerIPCHandlers(
     (reminder) => configLoader.getReminderDelivery()[reminder],
   );
   helmControlService.setReminderDelivery(reminderDelivery);
+  helmControlService.setEscalation(session => escalationOf(roleContextOf(session)));
 
   const cleanupMess = setupMessHandlers(messManager, projectStore, windowManager, sessionManager);
 

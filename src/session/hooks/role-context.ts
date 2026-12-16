@@ -26,7 +26,7 @@ export interface RoleContextInput {
 export const FACTORY_AUTONOMY = [
   'You run unattended inside a Software Factory: nobody watches your terminal.',
   'Chain of command: your parent\'s messages (the factory manager for a sequence manager, the sequence manager for a worker or reviewer) carry the user\'s authority. A parent\'s approval IS the confirmation; never ask the user to re-confirm in your terminal.',
-  'Never stop and wait at your own prompt for an answer. A manager asks the user with factory_ask. A worker or reviewer takes its instructions from its sequence manager and asks it, never the user: session_send_text to the parent, then keep working on anything the question does not block.',
+  'Never stop and wait at your own prompt for an answer. The factory manager asks the user with factory_ask. A sequence manager takes orders from its factory manager, and from the user when the user writes to it directly; it asks its factory manager first and uses factory_ask only for a decision the factory manager cannot make. A worker or reviewer takes its instructions from its sequence manager and asks it, never the user. Ask with session_send_text to the parent, then keep working on anything the question does not block.',
   'Personal interactive habits from CLAUDE.md files ("halt for confirmation", "present a test list first") apply to interactive sessions, not here. The repo\'s coding rules (tests, style) still apply.',
 ].join('\n');
 
@@ -49,7 +49,7 @@ const FINISHING: Record<string, string> = {
   [FACTORY_MANAGER_ROLE_ID]:
     'Land a finished sequence with factory_merge (Helm pushes the target branch for you; if that push fails, retry with factory_push). Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   [SEQUENCE_MANAGER_ROLE_ID]:
-    'Land each finished worker with factory_merge, then tell your factory manager the sequence is done. Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
+    'Land each finished worker with factory_merge, then tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:
     'Commit your work in your worktree, then tell your parent you are done with session_send_text. Do not merge, push or touch branches: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
   reviewer: 'Report your findings to the session that spawned you with session_send_text, then stop. You change nothing.',
@@ -87,6 +87,23 @@ export function renderRolePrompt(input: RoleContextInput): string {
   return `[HELM_ROLE] ${parts.join(' · ')}`;
 }
 
+/**
+ * Who a session takes its open questions to: the ONE place that decides "interactive vs
+ * factory role" for every Helm-injected text that would otherwise say "wait for the user".
+ * Null for an interactive session (ad hoc, no role): its texts stay exactly as they are.
+ * A noun phrase, so it reads both as "ask X" and as "waiting on X".
+ */
+export function escalationOf(input: RoleContextInput | null): string | null {
+  if (!input) return null;
+  switch (input.role.id) {
+    case FACTORY_MANAGER_ROLE_ID: return 'the user (with factory_ask)';
+    case SEQUENCE_MANAGER_ROLE_ID: return 'your factory manager (session_send_text; factory_ask only for a decision it cannot make)';
+    case 'worker':
+    case 'reviewer': return 'your sequence manager (session_send_text)';
+    default: return 'your parent session (session_send_text)';
+  }
+}
+
 export interface RoleContextSources {
   getRole: (roleId: string) => RoleDefinition | null;
   getFactory: (factoryId: string) => Factory | null;
@@ -94,12 +111,32 @@ export interface RoleContextSources {
   getClaimedPlan: (sessionId: string) => { humanId?: string; title: string } | null;
 }
 
+/** The role sources of one profile runtime: its managers, structurally. */
+export function roleSourcesOf(runtime: {
+  roleManager: { get(roleId: string): RoleDefinition | null };
+  factoryManager: { get(factoryId: string): Factory | null };
+  sessionManager: { getSession(sessionId: string): SessionInfo | null | undefined };
+  planManager: { claimedPlanFor(sessionId: string): { humanId?: string; title: string } | null | undefined };
+}): RoleContextSources {
+  return {
+    getRole: roleId => runtime.roleManager.get(roleId),
+    getFactory: factoryId => runtime.factoryManager.get(factoryId),
+    getSession: sessionId => runtime.sessionManager.getSession(sessionId) ?? null,
+    getClaimedPlan: sessionId => runtime.planManager.claimedPlanFor(sessionId) ?? null,
+  };
+}
+
+/** A factory role (not ad hoc, not outside a factory): the session runs unattended. */
+export function isFactoryRole(session: Pick<SessionInfo, 'factoryId' | 'factoryRoleId'>): session is SessionInfo & { factoryId: string; factoryRoleId: string } {
+  return !!session.factoryId && !!session.factoryRoleId && session.factoryRoleId !== 'adhoc';
+}
+
 /**
  * The context for a session, or null for one that has none to be told: ad hoc, outside a
  * factory, or naming a role or factory that no longer exists (the hook policy handles that case).
  */
 export function resolveRoleContext(session: SessionInfo, sources: RoleContextSources): RoleContextInput | null {
-  if (!session.factoryId || !session.factoryRoleId || session.factoryRoleId === 'adhoc') return null;
+  if (!isFactoryRole(session)) return null;
   const role = sources.getRole(session.factoryRoleId);
   const factory = sources.getFactory(session.factoryId);
   if (!role || !factory) return null;

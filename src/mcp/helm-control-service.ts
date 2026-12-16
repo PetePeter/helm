@@ -1443,6 +1443,11 @@ export class HelmControlService extends EventEmitter {
     this.sessionDelivery.setReminderDelivery(reminderDelivery);
   }
 
+  /** Wire who a recipient asks, for the PTY-path message rules (see escalationOf). */
+  setEscalation(escalation: (session: SessionInfo) => string | null): void {
+    this.sessionDelivery.setEscalation(escalation);
+  }
+
   // ---------------------------------------------------------------------------
   // Plan CRUD
   // ---------------------------------------------------------------------------

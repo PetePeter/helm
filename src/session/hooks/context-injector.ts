@@ -31,7 +31,7 @@
  */
 
 import type { SessionInfo, SessionMission } from '../../types/session.js';
-import { renderRolePrompt, renderRoleStart, type RoleContextInput } from './role-context.js';
+import { escalationOf, renderRolePrompt, renderRoleStart, type RoleContextInput } from './role-context.js';
 import { encodeAdditionalContext, encodeStopBlock } from './hook-encoder.js';
 import type { HookEvent } from './hook-normaliser.js';
 import {
@@ -44,7 +44,7 @@ import { logger } from '../../utils/logger.js';
 import { appendManifestoContext, formatManifestoContext } from '../artifact-context.js';
 import type { ManifestoSnapshot } from '../artifact-manager.js';
 import { contextLevel, type ContextLimits } from '../context-limits.js';
-import { renderHookInjection, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
+import { renderHookInjection, renderHookInjectionFor, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
 import { renderSessionTodoContext } from '../todo-context.js';
 import { cleanText } from '../transcript-strip.js';
 import type { SessionTodo } from '../../types/todo.js';
@@ -195,8 +195,13 @@ export class ContextInjector {
     return !this.deps.getDisabledHookInjections?.(session).includes(id);
   }
 
+  /** Who this session asks (null: interactive). Decided once, in role-context's escalationOf. */
+  private askWho(session: SessionInfo): string | null {
+    return escalationOf(this.deps.getRoleContext?.(session) ?? null);
+  }
+
   private injection(session: SessionInfo, id: HookInjectionId, values: Record<string, string | number | undefined> = {}): string {
-    return renderHookInjection(id, values, this.overrides(session));
+    return renderHookInjectionFor(id, this.askWho(session), values, this.overrides(session));
   }
 
   /** A closed session takes its ledgers with it. */
@@ -305,7 +310,7 @@ export class ContextInjector {
     const mission = this.deps.getMission?.(session.id);
     if (mission) parts.push(truncate(this.injection(session, 'missionStart', { text: mission.text }), SOURCE_CAP_CHARS));
     const todos = this.deps.getTodos?.(session.id);
-    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.overrides(session)), SOURCE_CAP_CHARS));
+    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.overrides(session), this.askWho(session)), SOURCE_CAP_CHARS));
     const rings = session.role === 'operator' ? this.deps.getRingRequests?.(session.id) ?? [] : [];
     if (rings.length > 0) {
       parts.push(truncate(
@@ -457,7 +462,7 @@ export class ContextInjector {
 
     if (this.deps.getTodos && !this.compactPending(session)) {
       parts.push(truncate(
-        renderSessionTodoContext(this.deps.getTodos(session.id), this.overrides(session)),
+        renderSessionTodoContext(this.deps.getTodos(session.id), this.overrides(session), this.askWho(session)),
         SOURCE_CAP_CHARS,
       ));
     }
