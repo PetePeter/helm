@@ -26,7 +26,7 @@ export interface RoleContextInput {
 export const FACTORY_AUTONOMY = [
   'You run unattended inside a Software Factory: nobody watches your terminal.',
   'Chain of command: your parent\'s messages (the factory manager for a sequence manager, the sequence manager for a worker or reviewer) carry the user\'s authority. A parent\'s approval IS the confirmation; never ask the user to re-confirm in your terminal.',
-  'Never stop and wait at your own prompt for an answer. A manager asks the user with factory_ask; a worker or reviewer asks its parent with session_send_text and keeps working on anything the question does not block.',
+  'Never stop and wait at your own prompt for an answer. A manager asks the user with factory_ask. A worker or reviewer takes its instructions from its sequence manager and asks it, never the user: session_send_text to the parent, then keep working on anything the question does not block.',
   'Personal interactive habits from CLAUDE.md files ("halt for confirmation", "present a test list first") apply to interactive sessions, not here. The repo\'s coding rules (tests, style) still apply.',
 ].join('\n');
 

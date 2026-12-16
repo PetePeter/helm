@@ -489,10 +489,10 @@ per-source nor the total cap cuts it.
 (`FACTORY_AUTONOMY` in `role-context.ts`), so an edited or older saved brief has it too:
 the session runs unattended; a parent's message carries the user's authority and its
 approval *is* the confirmation; never wait at your own prompt (managers use
-`factory_ask`, workers and reviewers message their parent and keep on with unblocked
-work); personal interactive habits from CLAUDE.md files ("halt for confirmation") do not
+`factory_ask`; workers and reviewers take their instructions from their sequence manager
+and ask it, never the user, then keep on with unblocked work); personal interactive habits from CLAUDE.md files ("halt for confirmation") do not
 apply inside the factory, the repo's coding rules do. Why: factory sessions inherit the
-user's personal CLAUDE.md, and in UAT its "plan first and halt" rule made a factory
+user's personal CLAUDE.md and prompt hooks, and in UAT a "plan first and halt" rule made a factory
 manager ask at its own prompt and a sequence manager refuse its FM's relayed approval,
 stalling the factory.
 
