@@ -6,6 +6,7 @@
  * are never imported directly by the application.
  */
 
+import { scheduleFactoryRestartNotices } from '../../session/factory-restart-notice.js';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, app, dialog, ipcMain, net, powerMonitor } from 'electron';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
@@ -308,7 +309,15 @@ export function registerIPCHandlers(
   helmControlService.setMessageFlightSink(messageFlightSink);
 
   // Restore sessions persisted from previous run
-  const restoredCount = registry.all().reduce((total, runtime) => total + runtime.sessionManager.restoreSessions().length, 0);
+  const restoredCount = registry.all().reduce((total, runtime) => {
+    const restored = runtime.sessionManager.restoreSessions();
+    try {
+      scheduleFactoryRestartNotices(restored, runtime.scheduledTaskManager);
+    } catch (error) {
+      logger.error(`[IPC] Failed to schedule factory restart notices for profile ${runtime.userProfileId}: ${error}`);
+    }
+    return total + restored.length;
+  }, 0);
   logger.info(`[IPC] Restored ${restoredCount} session(s) from previous run`);
 
   // Reclaim profile-local data that lost its owning live or recoverable session.

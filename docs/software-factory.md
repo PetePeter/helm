@@ -507,6 +507,8 @@ user or a manager of that factory attaches one.
 
 ## Status, and reaching the user
 
+After Helm relaunches, each restored factory manager gets one message about two minutes later (scheduler direct mode, the same path as a restart self-resume): Helm restarted, check `factory_status`, re-ping members cut off mid-task. Only the manager knows who was mid-turn, so the notice goes to it alone (`factory-restart-notice.ts`).
+
 `factory_status` (MCP) and `factory:status` (IPC) return one shape, `FactoryStatus` in
 `src/types/factory.ts`: per factory its settings, `workerCount`, `readyCount`
 (startable plans of the project), `intake` / `intakeCount` (see Intake below), `paused`,
