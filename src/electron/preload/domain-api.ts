@@ -6,7 +6,7 @@ import type { PlanItem } from '../../types/plan.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
-import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleUsage } from '../../types/factory.js';
+import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
@@ -1360,8 +1360,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   factoryRoles: (): Promise<RoleDefinition[]> => ipcRenderer.invoke('factory:roles'),
   /** Per CLI type id and restricted role id: how much of the role that CLI can enforce (full | partial | none) and why. */
   factoryEnforcement: (): Promise<RoleEnforcementTable> => ipcRenderer.invoke('factory:enforcement'),
-  /** New session with a role: the same spawn as session_create. roleWarning is set when the tool enforces the role only partly or not at all. */
-  createSessionWithRole: (params: { cliType: string; dirPath: string; roleId: string; initialPrompt?: string }): Promise<{ id: string; roleWarning?: string }> =>
+  /** New session with a role (or a new factory's manager, with factoryId): the same spawn as session_create. roleWarning is set when the tool enforces the role only partly or not at all. */
+  createSessionWithRole: (params: RoleSessionParams): Promise<{ id: string; roleWarning?: string }> =>
     ipcRenderer.invoke('session:create-with-role', params),
   /** Create or patch a role (the Roles page); adhoc is refused. */
   factoryRoleSet: (input: Partial<RoleDefinition> & { id: string }): Promise<RoleDefinition> => ipcRenderer.invoke('factory:role-set', input),
@@ -1372,6 +1372,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Subscription accounts with their latest reading and the factory cap verdict (Tools → Account card). */
   factoryAccounts: (): Promise<QuotaAccountView[]> => ipcRenderer.invoke('factory:accounts'),
   factoryCreate: (params: CreateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:create', params),
+  /** The checkout's current branch (the New factory target default); null outside a repo or on a detached HEAD. */
+  factoryCurrentBranch: (dirPath: string): Promise<string | null> => ipcRenderer.invoke('factory:current-branch', dirPath),
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
   factoryDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:delete', id),
   factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
