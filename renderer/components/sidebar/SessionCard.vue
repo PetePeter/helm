@@ -1172,7 +1172,8 @@ function onCardClick(e: MouseEvent): void {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  min-width: 0;
+  /* No min-width: 0 — the chips must not be squeezed past the row's edge;
+     the meta text (and the working-plan label) shrink instead. */
 }
 .session-working-plan {
   display: block;
