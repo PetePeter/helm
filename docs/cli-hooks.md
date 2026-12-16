@@ -385,9 +385,12 @@ nothing) is the common case by design:
   Esc burst first to unwedge the composer), and a breaker of 10 blocks per
   session within 2 minutes (a CLI that keeps re-stopping is not listening).
   Open todos add their own reminder to the same block: it lists them and asks
-  the LLM to finish, mark done or delete them. It fires once per user turn
-  (the next prompt re-arms it), so a todo that waits on someone else costs
-  one extra turn, not a loop.
+  the LLM to finish, mark done or delete them. It fires once per open list
+  (keyed by the open todos' ids), not once per user turn: a session waiting on
+  other LLMs gets a turn per reply, and the same list must not nag on each one.
+  A changed list (a todo added, or one done while others stay open) re-arms it.
+  The ETA reminder works the same way, once per estimate (keyed by its `setAt`),
+  so a re-set ETA is said once more.
 
 ```mermaid
 flowchart LR

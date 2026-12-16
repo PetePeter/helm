@@ -214,7 +214,7 @@ export const HOOK_INJECTION_DEFINITIONS = [
     id: 'stopTodosNudge',
     label: 'Open todos stop nudge',
     group: 'Stop',
-    description: 'Reminder, once per user turn, not to stop with open todos. Values: {{todos}}.',
+    description: 'Reminder, once per open todo list, not to stop with open todos. Values: {{todos}}.',
     defaultTemplate:
       'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on the user, another LLM or a background task? That is fine — park the item with session_todo_wait and stop.',
   },
@@ -224,13 +224,13 @@ export const HOOK_INJECTION_DEFINITIONS = [
     group: 'Stop',
     description: 'Replaces the open todos stop nudge for factory roles. Values: {{todos}}, {{askWho}}.',
     defaultTemplate:
-      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on {{askWho}}, another session or a background task? Park the item with session_todo_wait and keep on with work it does not block; stop only when nothing unblocked is left.',
+      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on {{askWho}}, another session or a background task? Park the item with session_todo_wait and keep on with work it does not block; stop only when nothing unblocked is left. Reported done and waiting on {{askWho}}? Mark finished items done, park the rest, and stop — this is said once per list.',
   },
   {
     id: 'stopEtaNudge',
     label: 'Open ETA stop nudge',
     group: 'Stop',
-    description: 'Reminder, once per user turn, not to stop with an estimate still open.',
+    description: 'Reminder, once per estimate (a re-set re-arms it), not to stop with an estimate still open.',
     defaultTemplate:
       'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on the user, another LLM or a background task? That is fine — leave it open and stop. Not every task needs an ETA; if this one does not fit, clear it.',
   },
