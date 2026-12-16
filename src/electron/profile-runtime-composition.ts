@@ -431,6 +431,7 @@ export class ProfileRuntimeComposition {
     const onBlocked = async (event: Parameters<typeof routeStartupPrompt>[0]) => {
       const answered = await answerFactoryFolderTrust(event, {
         getSession: sessionId => sessionManager.getSession(sessionId),
+        providerOf: cliType => runtime.configLoader.getCliTypeEntry(cliType)?.provider,
         getFactory: factoryId => runtime.factoryManager.get(factoryId),
         projectDir: projectId => runtime.projectStore.getById(projectId)?.canonicalPath,
         write: (sessionId, data) => { this.ptyManager.write(sessionId, data, 'system'); },

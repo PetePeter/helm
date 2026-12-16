@@ -1,13 +1,15 @@
 /**
- * Factory members answer Claude Code's folder-trust prompt without a person.
+ * Factory members answer their CLI's folder-trust prompt without a person.
  *
  * Every factory worktree is a brand-new folder, and trusting a parent does not cover a child, so
- * every member Claude would sit on the prompt (and, before the startup-prompt gate, quit on it).
+ * every member would sit on the prompt (Claude Code, before the startup-prompt gate, quit on it).
  * The user created the factory for its project: that is the consent, and it reaches no further
  * than the project's own directory and the worktrees Helm cut beside it. Any other session keeps
- * the prompt for its user.
+ * the prompt for its user. The answer is the least persistent "yes" each CLI offers
+ * (see startup-prompt-rules.ts).
  */
-import { CLAUDE_FOLDER_TRUST_ACCEPT_KEYS, CLAUDE_FOLDER_TRUST_PROMPT } from '../config/startup-prompt-rules.js';
+import { folderTrustPromptFor } from '../config/startup-prompt-rules.js';
+import type { HookProvider } from './hooks/hook-normaliser.js';
 import type { Factory, FactoryEvent } from '../types/factory.js';
 import type { SessionInfo } from '../types/session.js';
 import { isProjectWorktree, samePath } from './factory-git.js';
@@ -17,6 +19,8 @@ import { logger } from '../utils/logger.js';
 
 export interface FactoryFolderTrustDeps {
   getSession: (sessionId: string) => SessionInfo | null | undefined;
+  /** The CLI type's stored provider: which CLI's dialog this is. */
+  providerOf: (cliType: string) => HookProvider | null | undefined;
   getFactory: (factoryId: string) => Factory | null;
   projectDir: (projectId: string) => string | undefined;
   write: (sessionId: string, data: string) => void;
@@ -31,16 +35,17 @@ export interface FactoryFolderTrustDeps {
  * (the prompt outlived an answer) is left to the person: pressing again would only loop.
  */
 export async function answerFactoryFolderTrust(event: StartupPromptBlockedEvent, deps: FactoryFolderTrustDeps): Promise<boolean> {
-  if (event.repeat || event.rule !== CLAUDE_FOLDER_TRUST_PROMPT.regex) return false;
+  if (event.repeat) return false;
   const session = deps.getSession(event.sessionId);
+  const prompt = session ? folderTrustPromptFor(deps.providerOf(session.cliType), event.rule) : undefined;
   const factory = session?.factoryId ? deps.getFactory(session.factoryId) : null;
   const projectDir = factory ? deps.projectDir(factory.projectId) : undefined;
   const dir = session?.workingDir;
-  if (!session || !factory || !projectDir || !dir) return false;
+  if (!session || !prompt || !factory || !projectDir || !dir) return false;
   if (!samePath(dir, projectDir) && !isProjectWorktree(dir, projectDir)) return false;
 
   const gap = deps.keyGapMs ?? SUBMIT_SETTLE_DELAY_MS;
-  for (const [index, key] of CLAUDE_FOLDER_TRUST_ACCEPT_KEYS.entries()) {
+  for (const [index, key] of prompt.acceptKeys.entries()) {
     if (index > 0) await new Promise<void>(resolve => setTimeout(resolve, gap));
     deps.write(session.id, key);
   }

@@ -5,7 +5,7 @@
 import * as path from 'path';
 import { normalizeToolConfig } from './loader-helpers.js';
 import { loadYaml, saveYaml } from './yaml-store.js';
-import { upgradeClaudeTrustRule } from './startup-prompt-rules.js';
+import { upgradeShippedStartupPrompts } from './startup-prompt-rules.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { CliTypeConfig } from './loader.js';
 
@@ -83,7 +83,7 @@ export class CliTypeStore {
         const inferred = inferCliProvider(config);
         if (inferred) { config.provider = inferred; anyChanged = true; }
       }
-      if (upgradeClaudeTrustRule(config)) anyChanged = true;
+      if (upgradeShippedStartupPrompts(config)) anyChanged = true;
     }
     if (anyChanged) this.save();
   }

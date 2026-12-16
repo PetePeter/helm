@@ -8,14 +8,14 @@ import { PtyManager, type PtyProcess } from '../src/session/pty-manager.js';
 import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
 import { waitWhileStartupPrompt } from '../src/session/startup-prompt-gate.js';
 import { BUILT_IN_STARTUP_PROMPTS } from '../src/config/startup-prompt-rules.js';
-import { knownStartupPromptText } from './fixtures/startup-prompts.js';
+import { cliMainScreen, knownStartupPromptText } from './fixtures/startup-prompts.js';
 
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 const ENABLE_PASTE = '\x1b[?2004h';
-const WELCOME = '\r\n\x1b[2K Welcome to Claude Code!\r\n\r\n> ';
+const WELCOME = cliMainScreen;
 
 function setup() {
   const writes: string[] = [];
