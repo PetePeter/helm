@@ -1897,7 +1897,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_attach',
     title: 'Attach Session to Factory',
-    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Sessions outside a factory cannot message into one: attach them first.',
+    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Without attaching, a session outside every factory may still message (session_send_text, drafts, a Mess poke) the factory manager of any factory, and that manager may answer it; nothing else in the factory is reachable from outside.',
     inputSchema: {
       type: 'object',
       properties: { sessionId: { type: 'string', description: 'Ad hoc session (id or name).' }, factoryId: { type: 'string' } },

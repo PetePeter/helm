@@ -39,7 +39,7 @@ function branchOf(input: RoleContextInput): string | undefined {
 }
 
 const MESSAGING: Record<string, string> = {
-  [FACTORY_MANAGER_ROLE_ID]: 'your sequence managers, and any ad hoc session the user attached to this factory. Nobody outside the factory.',
+  [FACTORY_MANAGER_ROLE_ID]: 'your sequence managers, any ad hoc session the user attached to this factory, and, by message only, a session outside every factory that wrote to you (answer it). Nobody else outside the factory.',
   [SEQUENCE_MANAGER_ROLE_ID]: 'your factory manager, and the workers and reviewers you spawned. Nobody outside the factory.',
   worker: 'your sequence manager (the session that spawned you) and the reviewers working with it. Nobody outside the factory.',
   reviewer: 'the session that spawned you and the workers you review. Nobody outside the factory.',

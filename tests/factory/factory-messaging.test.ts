@@ -22,11 +22,15 @@ describe('canDeliver', () => {
     ['the user reaches anyone, inside or outside a factory', null, worker, true],
     ['the user reaches an outside session', null, plain, true],
     ['two sessions outside any factory are unrestricted', outsider, plain, true],
-    ['an outsider cannot reach a factory manager', outsider, fm, false],
+    ['an outsider reaches the factory manager', outsider, fm, true],
+    ['an outsider reaches the factory manager of any factory', outsider, otherFm, true],
+    ['an outsider cannot reach a sequence manager', outsider, sm, false],
+    ['an outsider cannot reach a reviewer', outsider, reviewer, false],
     ['an outsider cannot reach a worker', outsider, worker, false],
     ['an outsider cannot reach an attached ad hoc member', outsider, attached, false],
     ['a member cannot reach an outsider (sealed both ways)', worker, outsider, false],
-    ['the factory manager cannot reach an outsider', fm, outsider, false],
+    ['the factory manager answers an outsider', fm, outsider, true],
+    ['a sequence manager cannot reach an outsider', sm, outsider, false],
     ['an attached ad hoc member cannot reach an outsider', attached, outsider, false],
     ['another factory is outside too', otherFm, fm, false],
     ['and the other way round', fm, otherFm, false],
@@ -50,12 +54,19 @@ describe('canDeliver', () => {
   ];
 
   it.each(table)('%s', (_label, sender, target, allowed) => {
-    expect(canDeliver(sender, target, names).allowed).toBe(allowed);
+    expect(canDeliver(sender, target, names, undefined, { message: true }).allowed).toBe(allowed);
+  });
+
+  it.each([
+    ['outsider -> factory manager', outsider, fm],
+    ['factory manager -> outsider', fm, outsider],
+  ] as const)('the outside door is for messages only: %s is sealed for control', (_label, sender, target) => {
+    expect(canDeliver(sender, target, names).allowed).toBe(false);
   });
 
   it('tells an outsider how to get in', () => {
-    const verdict = canDeliver(outsider, fm, names);
-    expect(verdict).toMatchObject({ allowed: false, reason: expect.stringContaining('attach a session to factory Alpha to talk to its factory manager') });
+    const verdict = canDeliver(outsider, worker, names, undefined, { message: true });
+    expect(verdict).toMatchObject({ allowed: false, reason: expect.stringContaining('only its factory manager is reachable from outside factory Alpha') });
   });
 
   it('tells a member it is sealed in, and an attached ad hoc member who it may address', () => {
@@ -75,7 +86,8 @@ describe('canDeliver: a profile is a wall of its own', () => {
     ['the user of profile 1 into profile 2', null, inProfile('2', plain), '1', false],
     ['the user of profile 1 into profile 1', null, inProfile('1', worker), '1', true],
     ['two sessions of the same profile keep the factory rules', inProfile('1', worker), inProfile('1', sm), undefined, true],
-    ['and the factory seal still holds inside a profile', inProfile('1', outsider), inProfile('1', fm), undefined, false],
+    ['and the factory seal still holds inside a profile', inProfile('1', outsider), inProfile('1', worker), undefined, false],
+    ['an outsider never reaches a factory manager of another profile', inProfile('1', outsider), inProfile('2', fm), undefined, false],
     ['a row with no profile is not accused of being in another', outsider, plain, undefined, true],
   ];
   it.each(cases)('%s', (_label, sender, target, userProfileId, allowed) => {

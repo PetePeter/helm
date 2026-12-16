@@ -3,7 +3,9 @@
  * asks (send text/input, clear/compact, drafts, Mess pokes).
  *
  * A factory is sealed both ways: nothing outside may talk in, and its members may
- * not talk out. Inside, role sessions speak freely; an attached ad hoc session (the
+ * not talk out, with one door for messages only (`{ message: true }`: send text, drafts, a
+ * Mess poke): a session outside every factory may message any factory's factory manager, and
+ * that manager may answer it. Control (keys, clear, close, rename...) keeps the full seal. Inside, role sessions speak freely; an attached ad hoc session (the
  * user's own way to reach the managers) may address only the factory manager or a
  * sequence manager, and only a manager may answer one: attached ad hoc and manager are the
  * only pair, in both directions. The user (desktop, phone, chat) is not a session sender and is
@@ -33,6 +35,7 @@ export function canDeliver(
   target: MessagingParty,
   factoryName: (factoryId: string) => string,
   userProfileId?: string,
+  options: { message?: boolean } = {},
 ): DeliveryVerdict {
   const senderProfile = sender ? sender.userProfileId : userProfileId;
   if (senderProfile && target.userProfileId && senderProfile !== target.userProfileId) {
@@ -42,8 +45,10 @@ export function canDeliver(
   if (!sender.factoryId && !target.factoryId) return ALLOWED;
 
   if (sender.factoryId !== target.factoryId) {
+    if (options.message && !sender.factoryId && target.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;
+    if (options.message && !target.factoryId && sender.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;
     if (target.factoryId) {
-      return deny(`"${target.name}" works in factory ${factoryName(target.factoryId)}: attach a session to factory ${factoryName(target.factoryId)} to talk to its factory manager.`);
+      return deny(`"${target.name}" works in factory ${factoryName(target.factoryId)}: only its factory manager is reachable from outside factory ${factoryName(target.factoryId)}, and only by message (session_send_text, a draft, a Mess poke).`);
     }
     return deny(`You work in factory ${factoryName(sender.factoryId!)} and may only message sessions inside it ("${target.name}" is outside).`);
   }

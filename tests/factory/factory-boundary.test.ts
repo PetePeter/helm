@@ -26,25 +26,51 @@ function setup() {
 }
 
 describe('inbound boundary on every send path', () => {
-  it('refuses an outsider on session_send_text and session_send_input, naming the way in', async () => {
+  it('lets an outsider message only the factory manager, naming the way in otherwise', async () => {
     const { call } = setup();
-    await expect(call('session_send_text', { sessionId: 'fm', text: 'hi' }, 'outsider')).rejects.toThrow(/attach a session to factory Alpha to talk to its factory manager/);
-    await expect(call('session_send_input', { sessionId: 'worker', sequence: 'x' }, 'outsider')).rejects.toThrow(/attach a session to factory Alpha/);
+    await expect(call('session_send_text', { sessionId: 'sm', text: 'hi' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable from outside factory Alpha/);
+    await expect(call('session_send_input', { sessionId: 'worker', sequence: 'x' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
+  });
+
+  it('keeps the factory manager sealed against outside control: keys, clear, close, rename', async () => {
+    const { call, h } = setup();
+    for (const [tool, args] of [
+      ['session_send_input', { sessionId: 'fm', sequence: 'x' }],
+      ['session_clear', { sessionId: 'fm' }],
+      ['session_compact', { sessionId: 'fm' }],
+      ['session_close', { sessionId: 'fm' }],
+      ['session_rename', { sessionId: 'fm', name: 'x' }],
+    ] as const) {
+      await expect(call(tool, args, 'outsider'), tool).rejects.toThrow(/only its factory manager is reachable/);
+    }
+    expect(() => h.service.assertMayDeliver('fm', 'outsider')).toThrow(/only message sessions inside it/);
+  });
+
+  it('opens the message door both ways between an outsider and the factory manager', async () => {
+    const { h, call } = setup();
+    expect(() => h.service.assertMayDeliver('outsider', 'fm', { message: true })).not.toThrow();
+    expect(() => h.service.assertMayDeliver('fm', 'outsider', { message: true })).not.toThrow();
+    // Past the seal: the harness simply has no draft store.
+    // Past the seal: the harness has no Mess store.
+    await expect(call('session_draft_get', { sessionId: 'fm' }, 'outsider')).rejects.toThrow(/Drafts are not available/);
+    expect(() => h.service.postMess('outsider', 'hello', 'fm')).toThrow(/Mess is not available/);
+    expect(() => h.service.postMess('fm', 'hello', 'outsider')).toThrow(/Mess is not available/);
+    expect(() => h.service.assertMayDeliver('sm', 'outsider', { message: true })).toThrow(/only message sessions inside it/);
   });
 
   it('refuses clear, compact and quick compact into a factory, and a member writing out', async () => {
     const { call } = setup();
     for (const tool of ['session_clear', 'session_compact', 'session_quick_compact']) {
-      await expect(call(tool, { sessionId: 'sm' }, 'outsider'), tool).rejects.toThrow(/attach a session to factory/);
+      await expect(call(tool, { sessionId: 'sm' }, 'outsider'), tool).rejects.toThrow(/only its factory manager is reachable/);
     }
     await expect(call('session_send_text', { sessionId: 'outsider', text: 'hi' }, 'worker')).rejects.toThrow(/only message sessions inside it/);
   });
 
   it('refuses another session\'s draft and a Mess poke across the boundary, but not a draft of its own', async () => {
     const { call, h } = setup();
-    await expect(call('session_draft_get', { sessionId: 'fm' }, 'outsider')).rejects.toThrow(/attach a session to factory/);
-    await expect(call('session_draft_set', { sessionId: 'fm', text: 'x', revision: 0 }, 'outsider')).rejects.toThrow(/attach a session to factory/);
-    expect(() => h.service.postMess('outsider', 'hello', 'fm')).toThrow(/attach a session to factory/);
+    await expect(call('session_draft_get', { sessionId: 'sm' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
+    await expect(call('session_draft_set', { sessionId: 'worker', text: 'x', revision: 0 }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
+    expect(() => h.service.postMess('outsider', 'hello', 'sm')).toThrow(/only its factory manager is reachable/);
     expect(() => h.service.postMess('worker', 'hello', 'outsider')).toThrow(/only message sessions inside it/);
   });
 
@@ -59,7 +85,7 @@ describe('inbound boundary on every send path', () => {
     const { h } = setup();
     expect(() => h.service.assertMayDeliver(undefined, 'fm')).not.toThrow();
     expect(() => h.service.assertMayDeliver('mobile:phone-1', 'worker')).not.toThrow();
-    expect(() => h.service.assertMayDeliver('peer:laptop', 'worker')).toThrow(/attach a session/);
+    expect(() => h.service.assertMayDeliver('peer:laptop', 'worker')).toThrow(/only its factory manager is reachable/);
   });
 
   it('leaves everything outside a factory untouched', () => {
