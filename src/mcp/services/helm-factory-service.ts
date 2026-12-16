@@ -150,6 +150,11 @@ export class HelmFactoryService {
       await this.recordPushUrl(factory);
       return this.spawnLocked(caller, factory, params);
     });
+    const spawned = this.deps.sessionManager.getSession(result.sessionId)?.name ?? result.sessionId;
+    this.factories().recordEvent(factory.id, {
+      at: Date.now(), kind: 'spawn', text: `${caller.name} started ${spawned} (${result.roleId})`,
+      sessionId: result.sessionId, ...(result.planId ? { planId: result.planId } : {}),
+    });
     // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
     if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
     return result;
@@ -653,6 +658,20 @@ export class HelmFactoryService {
     // No git here: this runs inside a synchronous removal on the main process, and whether the tree is dirty changes nothing about the answer.
     return `Session "${session.name}" still has its worktree ${own}. ` +
       `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`;
+  }
+
+  /**
+   * The close gate as every close path enforces it: closeBlock, and a refusal goes on the floor's
+   * event log. closeBlock stays a pure query (a UI may ask it without closing anything).
+   */
+  refuseClose(session: SessionInfo): string | null {
+    const why = this.closeBlock(session);
+    if (why && session.factoryId && this.deps.factories()?.get(session.factoryId)) {
+      this.factories().recordEvent(session.factoryId, {
+        at: Date.now(), kind: 'closeRefused', text: `Close of ${session.name} refused: its worktree is still there`, detail: why, sessionId: session.id,
+      });
+    }
+    return why;
   }
 
   /** An id first, then a unique name: the same order the messaging gate and delivery use. */

@@ -2,10 +2,10 @@
  * Gamepad movement on the factory floor, as pure data.
  *
  * The pane is laid out as rows of stops: the header buttons, the ask banner,
- * the factory managers, the intake, one row per SM lane, the attached sessions, then the
- * rail. Up/down moves between rows, left/right within one. A lane row runs
- * head (SM row, Queued, Done) -> In progress -> Review -> Ready, so empty
- * columns cost nothing. Up/down keeps the column where the target row has it.
+ * the factory managers, the intake, one row per SM lane, the attached sessions,
+ * the rail, then the event log toggle. Up/down moves between rows, left/right
+ * within one. A lane row runs head (SM row, Queued, Done) -> In progress -> Review
+ * -> Ready, so empty columns cost nothing. Up/down keeps the column where the target row has it.
  *
  * Stops are named by `floorFocusId`, the same helper the templates use for
  * `data-focus-id`, so the model and the DOM cannot drift apart.
@@ -25,6 +25,7 @@ export const floorFocusId = {
   laneDone: (laneId: string) => `lane:${laneId}:done`,
   railAsk: (sessionId: string) => `rail-ask:${sessionId}`,
   railSettled: 'rail:settled',
+  log: 'factory:log',
 } as const;
 
 export interface FloorStop {
@@ -47,6 +48,8 @@ export interface FloorLayoutInput {
   intake?: readonly { planId: string }[];
   /** Undefined while the rail is hidden. */
   rail?: { open: readonly { sessionId: string; askerLive: boolean }[]; settled: readonly unknown[] };
+  /** The event log has entries: its toggle is the floor's last stop (its rows are display only). */
+  log?: boolean;
 }
 
 const flat = (ids: readonly string[]): FloorRow[] => ids.map(id => [{ id, column: 0 }]);
@@ -77,6 +80,7 @@ export function floorRows(input: FloorLayoutInput): FloorRow[] {
     rows.push(...flat(input.rail.open.filter(ask => ask.askerLive).map(ask => floorFocusId.railAsk(ask.sessionId))));
     if (input.rail.settled.length) rows.push([{ id: floorFocusId.railSettled, column: 0 }]);
   }
+  if (input.log) rows.push([{ id: floorFocusId.log, column: 0 }]);
   return rows.filter(row => row.length > 0);
 }
 

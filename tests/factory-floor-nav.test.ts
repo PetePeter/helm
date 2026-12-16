@@ -95,6 +95,13 @@ describe('floor pad navigation', () => {
     expect(walk(rows, id.member('mine'), 'down')).toBe(id.member('mine'));
   });
 
+  it('ends on the event log toggle below the rail, only while there is a log', () => {
+    const rows = floor({ log: true, rail: { open: [{ sessionId: 'sm1', askerLive: true }], settled: [] } });
+    expect(walk(rows, id.member('mine'), 'down', 'down')).toBe(id.log);
+    expect(walk(rows, id.log, 'down')).toBe(id.log);
+    expect(floor({ log: false }).flat().map(stop => stop.id)).not.toContain(id.log);
+  });
+
   it('lands on the first stop when focus is outside the floor', () => {
     expect(nextFloorStop(floor(), null, 'down')).toBe(id.pause);
     expect(nextFloorStop(floor(), 'member:elsewhere', 'left')).toBe(id.pause);

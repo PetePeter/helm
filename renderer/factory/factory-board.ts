@@ -7,7 +7,7 @@
  * live here, testable against plain data, never in a template.
  */
 
-import type { FactoryMerge, FactoryMergeConflict, FactoryMergeLanded, FactoryNode, FactoryPushState, MemberNode } from '../../src/types/factory.js';
+import type { FactoryEventKind, FactoryMerge, FactoryMergeConflict, FactoryMergeLanded, FactoryNode, FactoryPushState, MemberNode } from '../../src/types/factory.js';
 import type { PlanItem, PlanSequence } from '../../src/types/plan.js';
 import { allMembers, askingSessionIds, type FactoryTreeRow } from './factory-tree.js';
 import { factoryRole } from './factory-roles.js';
@@ -253,6 +253,20 @@ export function recentMerges(factory: Pick<FactoryNode, 'merges'> | undefined, l
     badge: mergeBadge(merge),
   }));
 }
+
+/** The event log's kind tag: one map, Badge tones (theme tokens), never a colour of its own. */
+export const EVENT_TAG: Record<FactoryEventKind, { tone: MergeRow['badge']['tone'] | 'ok'; label: string }> = {
+  spawn: { tone: 'accent', label: 'spawn' },
+  merge: { tone: 'ok', label: 'merge' },
+  conflict: { tone: 'error', label: 'conflict' },
+  ask: { tone: 'warn', label: 'ask' },
+  settle: { tone: 'neutral', label: 'settled' },
+  pause: { tone: 'warn', label: 'pause' },
+  resume: { tone: 'ok', label: 'resume' },
+  pushRetry: { tone: 'accent', label: 'push' },
+  sealBlock: { tone: 'error', label: 'seal' },
+  closeRefused: { tone: 'error', label: 'close' },
+};
 
 /** The header's push-failure banner: how many landed merges are not on the remote, and the latest reason. Null when every push went through. */
 export function selectPushFailure(factory: Pick<FactoryNode, 'merges'> | undefined): { count: number; error?: string } | null {

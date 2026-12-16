@@ -8,7 +8,8 @@
  */
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
+import { appendEvent } from './factory-event-log.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
 
 /** How many settled asks a factory remembers. */
 export const SETTLED_ASKS_KEPT = 10;
@@ -97,11 +98,19 @@ export class FactoryManager extends EventEmitter {
 
   /** Pause or resume the factory: while paused, no spawn and no merge; running workers carry on. Only the user does this. */
   setPaused(id: string, paused: boolean): Factory {
-    const { paused: _was, ...rest } = this.mustGet(id);
-    const factory: Factory = paused ? { ...rest, paused: true } : rest;
+    const { paused: was, ...rest } = this.mustGet(id);
+    const moved = (was === true) !== paused;
+    const events = moved ? appendEvent(rest.events, { at: Date.now(), kind: paused ? 'pause' : 'resume', text: paused ? 'Paused by you' : 'Resumed by you' }) : rest.events;
+    const factory: Factory = { ...rest, ...(events ? { events } : {}), ...(paused ? { paused: true } : {}) };
     this.factories.set(id, factory);
     this.changed();
     return { ...factory };
+  }
+
+  /** Log a floor event that has no other home (spawn, refusals); see session/factory-event-log.ts. */
+  recordEvent(id: string, event: FactoryEvent): Factory {
+    const factory = this.mustGet(id);
+    return this.put({ ...factory, events: appendEvent(factory.events, event) });
   }
 
   /** Record the question a manager is waiting on: one open ask per manager, so asking again replaces the caller's own. */
@@ -138,12 +147,20 @@ export class FactoryManager extends EventEmitter {
   /** A retried push of the target branch carries every merge whose push failed: they all take its outcome. */
   settleFailedPushes(id: string, push: Pick<FactoryMergeLanded, 'push' | 'error'>): Factory {
     const factory = this.mustGet(id);
+    const failed = (factory.merges ?? []).filter(entry => entry.state === 'merged' && entry.push === 'failed').length;
+    if (!failed) return { ...factory };
     const merges = (factory.merges ?? []).map(entry => {
       if (entry.state !== 'merged' || entry.push !== 'failed') return entry;
       const { error: _error, ...rest } = entry;
       return { ...rest, ...push };
     });
-    return this.put({ ...factory, merges });
+    const what = `${failed} merge${failed === 1 ? '' : 's'}`;
+    const events = appendEvent(factory.events, {
+      at: Date.now(), kind: 'pushRetry',
+      text: push.push === 'failed' ? `Push retry failed: ${what} still not on the remote` : `Push retry ${push.push === 'ok' ? 'pushed' : push.push}: ${what}`,
+      ...(push.error ? { detail: push.error } : {}),
+    });
+    return this.put({ ...factory, merges, events });
   }
 
   /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. */
