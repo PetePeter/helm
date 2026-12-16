@@ -8,6 +8,14 @@ import { capPartialLine } from '../../src/utils/partial-line.js';
 
 export { stripAnsi };
 
+/**
+ * A cursor jump to column 1 of a row (CUP `ESC[r;1H` / `ESC[rH` / `ESC[H`, or
+ * CNL `ESC[nE`). ConPTY uses these in place of CRLF when it repaints, so
+ * stripping them as plain ANSI glued two lines into one ("reserved.X:\>").
+ */
+// eslint-disable-next-line no-control-regex
+const LINE_START_JUMP_RE = /\x1b\[(?:\d*(?:;1?)?H|\d*E)/g;
+
 interface SessionBuffer {
   lines: string[];
   partial: string; // current incomplete line (no newline yet)
@@ -29,8 +37,8 @@ export class PtyOutputBuffer {
       this.buffers.set(sessionId, buf);
     }
 
-    // Strip ANSI first, then normalize \r\n to \n
-    const clean = stripAnsi(data).replace(/\r\n/g, '\n');
+    // Row jumps become line breaks, then ANSI is stripped and \r\n normalized.
+    const clean = stripAnsi(data.replace(LINE_START_JUMP_RE, '\n')).replace(/\r\n/g, '\n');
 
     // No newline (a cursor-addressed TUI repainting): only the partial moves,
     // so skip re-splitting it. Capped so it cannot grow for a whole turn.
