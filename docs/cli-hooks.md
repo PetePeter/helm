@@ -642,6 +642,14 @@ identify, failed fetches — records nothing.
   `unattributed-legacy` partition and remains visible, but never affects a
   project's ranking. Sessions without a resolvable project neither record nor
   receive a learned usage boost.
+- Hit rate: every item in a sent payload counts as `sent`; the first
+  correlated fetch of it (same session, within the window, any project or
+  none) counts as `fetched`, so a re-read is not a second hit. Pending hints
+  are kept per item, so a later payload never hides an earlier one. The
+  counters (ids and numbers only) live in the same file under `hits`, and
+  the pane's summary (`hooks:getSuggestionUsage`) reports `sent`, `fetched`
+  and `hitRate` overall and per item — the measure of whether a scoring
+  change actually helps. Reset clears them too.
 - Inspect and reset: Settings → Auto memory → "Suggestion learning" shows all
   learned items in a searchable master/detail view. The type chips filter
   memories, skills, or both; the project selector can report across projects,
