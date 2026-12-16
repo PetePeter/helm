@@ -141,9 +141,9 @@ export class HelmFactoryService {
   constructor(private readonly deps: FactoryServiceDeps) {
     // Every way a session goes (close, crash, merge, rollback) ends in this event.
     (deps.sessionManager as { on?: SessionManager['on'] }).on?.('session:removed', (event: SessionRemovedEvent) => {
-      if (event.session) void this.removeReviewCheckout(event.session);
-      // A member's process can hold its worktree directory past the removal: sweep again once it is gone.
       const session = event.session;
+      if (session) this.sweeps = this.sweeps.then(() => this.removeReviewCheckout(session)).catch(error => { logger.error(`[Factory] Review checkout cleanup failed for ${session.id}: ${error}`); });
+      // A member's process can hold its worktree directory past the removal: sweep again once it is gone.
       if (!session?.factoryId || !session.factoryBranch) return;
       const factory = this.deps.factories()?.get(session.factoryId);
       const dir = factory ? this.deps.projectStore?.getById(factory.projectId)?.canonicalPath : undefined;
@@ -151,7 +151,7 @@ export class HelmFactoryService {
     });
   }
 
-  /** Background sweeps started by a member closing, chained so a caller can await them all. */
+  /** Background cleanup (review checkout removal, stray-dir sweeps) started by a member closing, chained so a caller can await them all. */
   private sweeps: Promise<void> = Promise.resolve();
 
   /** Settles once every background sweep has finished (tests remove their repositories after it). */

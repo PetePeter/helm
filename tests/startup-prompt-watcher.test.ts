@@ -89,6 +89,27 @@ describe('StartupPromptWatcher', () => {
       t.watcher.dispose();
     });
 
+    it('clears when a dead dialog is left above exit text and a relaunched CLI (inline TUI, UAT U14d)', async () => {
+      const t = makeWatcher({ size: { cols: CLAUDE_TRUST_CAPTURE_SIZE.cols, rows: 91 } });
+      t.watch('cc', 'claude');
+      await t.output('cc', claudeTrustCapture.dialog);
+      expect(t.updateSession).toHaveBeenLastCalledWith('cc', { blockedOn: 'startup-prompt' });
+
+      await t.output('cc', [
+        '\x1b[30;1H',
+        "Claude Code didn't start because this folder isn't trusted.",
+        '',
+        'X:\\repo.helm-worktrees\\w1>claude',
+        '\u256d\u2500\u2500\u2500 Claude Code \u2500\u2500\u2500\u256e',
+        '\u2502 Welcome back!          \u2502',
+        '\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f',
+        '',
+        '> ',
+      ].join('\r\n'));
+      expect(t.updateSession).toHaveBeenLastCalledWith('cc', { blockedOn: undefined });
+      t.watcher.dispose();
+    });
+
     it('clears once answered and never re-triggers on the answered dialog', async () => {
       const t = makeWatcher({ size: CLAUDE_TRUST_CAPTURE_SIZE });
       const blocked = vi.fn();

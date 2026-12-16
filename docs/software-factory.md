@@ -310,7 +310,7 @@ flowchart LR
     W -->|blockedOn: startup-prompt| G[delivery gate<br/>PtyManager.deliverText]
     G -.holds.-> P[first prompt, context text]
     W -->|blocked event| F{factory member<br/>in its project dir<br/>or own worktree?}
-    F -->|yes| A[press the least persistent yes<br/>log: trusted folder dir for name]
+    F -->|yes| A[steer to the least persistent yes,<br/>Enter only once seen selected<br/>log: trusted folder dir for name]
     F -->|no| C[tell the creator / alert]
 ```
 
@@ -329,6 +329,17 @@ flowchart LR
   folder* (it has no session-only choice), Codex *Open restricted* (saves no trust), Copilot CLI
   *Yes* (this session only, not *remember*). No CLI has a flag that trusts a folder for one run,
   so none is passed.
+- **Never a blind Enter** (UAT U14b). Sent on the dialog's first paint, Claude's arrow was lost
+  and the Enter confirmed *No, exit*. So one loop reads the rendered screen until it is unchanged
+  for three reads, then: prompt gone → nothing to press and no alert; the row carrying the
+  cursor glyph (`selectedMarker`) reads as `acceptOption` → Enter; otherwise one `moveKey` and
+  read again. The screen is re-read before every move (a wrapping list is never overshot), at
+  most three moves. Copilot has no `moveKey`: its default *Yes* is verified, never steered to.
+  When the selection can't be verified, Helm presses nothing and alerts as for any session.
+- **A dead dialog is not a prompt** (UAT U14d). After *No, exit* and a relaunch in the same inline
+  terminal, the old dialog stays on screen above the exit text and the new CLI. A match counts
+  only with at most four non-blank lines below it, so content below clears `blockedOn` and
+  deliveries flow again.
 - A prompt still showing 30 seconds after an answer is left to the person: Helm does not press again.
 
 ## Merging and the close gate

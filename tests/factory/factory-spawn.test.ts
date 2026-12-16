@@ -285,7 +285,8 @@ describe('factory_spawn: a reviewer gets its own detached checkout of the branch
     const { h, review } = await reviewed();
     const result = await review();
     h.sessionManager.removeSession(result.sessionId, { force: true });
-    await vi.waitFor(() => expect(existsSync(result.worktree!.path)).toBe(false), { timeout: 10_000 });
+    await h.service.factorySwept();
+    expect(existsSync(result.worktree!.path)).toBe(false);
   });
 
   it('removes the checkout when the reviewer fails to start', async () => {

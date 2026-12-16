@@ -55,6 +55,22 @@ interface WatchState extends StartupPromptStart {
 const DEFAULT_STARTUP_WINDOW_MS = 60_000;
 const DEFAULT_REMINDER_DELAY_MS = 30_000;
 const MAX_EXCERPT_LENGTH = 240;
+/** Non-blank lines a live dialog may show below its matched line: its other options and footer. */
+const MAX_LINES_BELOW_PROMPT = 4;
+
+/**
+ * The lowest match of `regex` on `screen`, only while it is the live bottom of the screen. An inline
+ * TUI leaves a dead dialog in place above whatever came next (exit text, a relaunched CLI), so a
+ * match with real content below it is gone, not blocking (UAT U14d).
+ */
+export function livePromptMatch(screen: string, regex: RegExp): RegExpMatchArray | null {
+  const all = [...screen.matchAll(new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : `${regex.flags}g`))];
+  const match = all[all.length - 1];
+  if (!match || match.index === undefined) return null;
+  const lineEnd = screen.indexOf('\n', match.index + match[0].length);
+  const below = lineEnd < 0 ? [] : screen.slice(lineEnd + 1).split('\n').filter(line => line.trim());
+  return below.length <= MAX_LINES_BELOW_PROMPT ? match : null;
+}
 
 /**
  * Observes a new CLI's startup screen and reports trust prompts without answering them.
@@ -199,7 +215,7 @@ export class StartupPromptWatcher extends EventEmitter {
     // A dialog's question sits above its options: when several rules match, the lowest on screen is
     // the one to name, since the current rules (which say how to answer) anchor on option labels.
     const found = state.prompts
-      .map(prompt => ({ prompt, match: screen.match(prompt.regex) }))
+      .map(prompt => ({ prompt, match: livePromptMatch(screen, prompt.regex) }))
       .filter(candidate => candidate.match)
       .sort((a, b) => (b.match?.index ?? 0) - (a.match?.index ?? 0))[0];
     if (!found?.match) {
