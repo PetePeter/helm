@@ -81,10 +81,13 @@ Rules live in the profile YAML under each CLI's `patterns` array, so switching
 profiles switches the whole rule set along with everything else.
 
 Startup trust prompts use a separate regex-only `startupPrompts` array. These
-rules are case-insensitive and observe CLI output from spawn until the CLI is ready
-(60 seconds, extended while a prompt is still showing). A match must end the output,
-so a rule for a dialog whose question sits above its options anchors on an option and
-runs on through a short window to the end. A match marks the session `blockedOn:
+rules are case-insensitive and are matched against what the terminal **shows now** (the
+visible rows of PtyManager's headless-xterm screen, the model behind `session_read_terminal`
+mode `screen`), from spawn until the CLI is ready (60 seconds, extended while a prompt is still
+showing). Not the output stream: TUIs repaint their dialogs in place (cursor home, erase-line,
+words spaced by cursor-forward), and a prompt already answered is gone from the screen though its
+bytes remain in history. When several rules match, the lowest on screen names the prompt, so
+the current rules anchor on an option label. A match marks the session `blockedOn:
 'startup-prompt'`, which holds every text delivery and refuses `session_send_text`
 until the prompt is gone (see
 [software-factory.md](software-factory.md#folder-trust-for-new-worktrees)). The rules
