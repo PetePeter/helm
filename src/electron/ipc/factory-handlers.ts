@@ -10,7 +10,7 @@ import type { RoleManager } from '../../session/role-manager.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { WindowManager } from '../window-manager.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleUsage } from '../../types/factory.js';
-import type { SessionInfo } from '../../types/session.js';
+import type { SessionAddedEvent, SessionInfo, SessionRemovedEvent, SessionUpdatedEvent } from '../../types/session.js';
 
 /** The slice of the control service the handlers call; the active profile's, resolved per call. */
 export interface FactoryHandlerService {
@@ -48,11 +48,12 @@ export function setupFactoryHandlers(deps: {
   };
   // Session rows change constantly (activity); only a factory member's change matters, and bursts coalesce.
   const schedule = () => { if (!timer) timer = setTimeout(broadcast, CHANGE_DEBOUNCE_MS); };
-  const onSession = (event: { session?: SessionInfo }) => { if (event.session?.factoryId) schedule(); };
+  // added/updated carry the SessionInfo itself; removed carries it as `session`.
+  const onSession = (session: SessionInfo | undefined) => { if (session?.factoryId) schedule(); };
   deps.factoryManager.on('changed', schedule);
-  deps.sessionManager.on('session:added', onSession);
-  deps.sessionManager.on('session:updated', onSession);
-  deps.sessionManager.on('session:removed', onSession);
+  deps.sessionManager.on('session:added', (event: SessionAddedEvent) => onSession(event));
+  deps.sessionManager.on('session:updated', (event: SessionUpdatedEvent) => onSession(event));
+  deps.sessionManager.on('session:removed', (event: SessionRemovedEvent) => onSession(event.session));
   deps.onActiveProfileChanged?.(schedule);
 
   ipcMain.handle('factory:status', (): FactoryStatus => deps.getService().factoryStatus());

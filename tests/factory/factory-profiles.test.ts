@@ -173,6 +173,35 @@ describe('factory:changed follows the desktop\'s active profile', () => {
       vi.useRealTimers();
     }
   });
+
+  it('a factory member joining, changing or leaving re-pushes; any other session does not', async () => {
+    vi.useFakeTimers();
+    try {
+      const { one, project } = twoProfiles();
+      const sent = wire(new ActiveProfileRuntimeView(one));
+      const factoryId = one.factoryManager.create({ projectId: project(one, 'proj-a').id, name: 'Alpha', targetBranch: 'main' }).id;
+      await settle();
+      const pushes = () => sent.length;
+      const before = pushes();
+
+      one.sessionManager.addSession({ id: 'loner', name: 'l', cliType: 'x', processId: 1 } as never);
+      one.sessionManager.updateSession('loner', { name: 'l2' });
+      await settle();
+      expect(pushes()).toBe(before);
+
+      one.sessionManager.addSession({ id: 'm', name: 'm', cliType: 'x', processId: 1, factoryId } as never);
+      await settle();
+      expect(pushes()).toBe(before + 1);
+      one.sessionManager.updateSession('m', { name: 'm2' });
+      await settle();
+      expect(pushes()).toBe(before + 2);
+      one.sessionManager.removeSession('m');
+      await settle();
+      expect(pushes()).toBe(before + 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('factory_ask notifications are addressed by session', () => {
