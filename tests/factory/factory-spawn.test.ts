@@ -236,30 +236,24 @@ describe('slugify', () => {
   });
 });
 
-describe('factory_spawn: a reviewer gets its own detached checkout of the branch it reviews (U18, U19)', () => {
+describe('factory_spawn: a reviewer works in the worktree of the worker it reviews (P-2586)', () => {
   async function reviewed() {
     const t = await setup();
     const worker = await t.spawnWorker();
     commit(worker.worktree!.path, 'feature.txt', 'feature\n');
-    const tip = sh(worker.worktree!.path, 'rev-parse', 'HEAD');
     const review = (extra: Record<string, unknown> = {}) =>
       t.h.service.factorySpawn(t.sm.sessionId, { roleId: 'reviewer', cliTypeId: 'codex', reviewOf: worker.sessionId, ...extra });
-    return { ...t, worker, tip, review, branch: worker.worktree!.branch };
+    return { ...t, worker, review, branch: worker.worktree!.branch };
   }
 
-  it('checks out the worker\'s tip, detached, under the factory\'s worktree root, named after the branch', async () => {
-    const { h, sm, tip, review, branch } = await reviewed();
-    const result = await review({ name: 'review-P-0001' });
-    const path = worktreePathFor(h.workDir, `review-${branch}`);
-    expect({ ...result.worktree, path: norm(result.worktree!.path) }).toEqual({ path: norm(path), branch, baseBranch: branch });
-    expect(sh(path, 'rev-parse', 'HEAD')).toBe(tip);
-    expect(sh(path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
-    expect(existsSync(join(path, 'feature.txt'))).toBe(true);
+  it('starts in the worker\'s worktree on its branch, and creates no review checkout', async () => {
+    const { h, sm, worker, review, branch } = await reviewed();
+    const result = await review();
     const session = h.sessions.get(result.sessionId)!;
-    expect(session).toMatchObject({ name: `review-${branch}`, factoryRoleId: 'reviewer', reportsTo: sm.sessionId });
-    expect(norm(session.workingDir)).toBe(norm(path));
+    expect(session).toMatchObject({ factoryRoleId: 'reviewer', reportsTo: sm.sessionId });
+    expect(norm(session.workingDir)).toBe(norm(worker.worktree!.path));
     expect(session.factoryBranch).toBeUndefined();
-    expect(session.currentPlanId).toBeUndefined();
+    expect(existsSync(worktreePathFor(h.workDir, `review-${branch}`))).toBe(false);
   });
 
   it('refuses a reviewer with no reviewOf, or one naming a session that is not your own worker, and leaves nothing behind', async () => {
@@ -271,54 +265,22 @@ describe('factory_spawn: a reviewer gets its own detached checkout of the branch
     expect(h.sessions.size).toBe(before);
   });
 
-  it('closes freely, and closing removes the checkout with whatever the tests left in it', async () => {
-    const { h, review } = await reviewed();
-    const result = await review();
-    writeFileSync(join(result.worktree!.path, 'coverage.out'), 'artefact');
-    expect(sh(result.worktree!.path, 'status', '--porcelain')).toContain('coverage.out');
-    await expect(h.service.closeSession(result.sessionId)).resolves.toMatchObject({ ok: true });
-    await vi.waitFor(() => expect(existsSync(result.worktree!.path)).toBe(false), { timeout: 10_000 });
-    expect(await worktreeRegistered(h.workDir, result.worktree!.path)).toBe(false);
-  });
-
-  it('removes the checkout when the session goes without a close (crash: forced removal)', async () => {
-    const { h, review } = await reviewed();
-    const result = await review();
-    h.sessionManager.removeSession(result.sessionId, { force: true });
-    await h.service.factorySwept();
-    expect(existsSync(result.worktree!.path)).toBe(false);
-  });
-
-  it('removes the checkout when the reviewer fails to start', async () => {
-    const { h, review, branch } = await reviewed();
-    h.ptyManager.spawn.mockImplementationOnce(() => { throw new Error('spawn failed'); });
-    await expect(review()).rejects.toThrow();
-    const path = worktreePathFor(h.workDir, `review-${branch}`);
-    expect(existsSync(path)).toBe(false);
-    expect(await worktreeRegistered(h.workDir, path)).toBe(false);
-  });
-
-  it('a re-review after fixes starts fresh at the new tip; a live earlier reviewer gets a suffixed sibling, a stale leftover is replaced', async () => {
+  it('closes freely, and closing or crashing the reviewer leaves the worker\'s worktree and branch alone', async () => {
     const { h, worker, review, branch } = await reviewed();
     const first = await review();
-    commit(worker.worktree!.path, 'fix.txt', 'fix\n');
-    const newTip = sh(worker.worktree!.path, 'rev-parse', 'HEAD');
-
+    await expect(h.service.closeSession(first.sessionId)).resolves.toMatchObject({ ok: true });
     const second = await review();
-    expect(h.sessions.get(second.sessionId)!.name).toBe(`review-${branch}-2`);
-    expect(sh(second.worktree!.path, 'rev-parse', 'HEAD')).toBe(newTip);
-
-    // A leftover nobody works in (its session row is gone but the directory stayed) is replaced, never a failure.
-    h.sessions.delete(first.sessionId);
-    const third = await review();
-    expect(norm(third.worktree!.path)).toBe(norm(first.worktree!.path));
-    expect(sh(third.worktree!.path, 'rev-parse', 'HEAD')).toBe(newTip);
+    h.sessionManager.removeSession(second.sessionId, { force: true });
+    await h.service.factorySwept();
+    expect(existsSync(join(worker.worktree!.path, 'feature.txt'))).toBe(true);
+    expect(await worktreeRegistered(h.workDir, worker.worktree!.path)).toBe(true);
+    expect(sh(worker.worktree!.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
   });
 
   it('is not a branch to merge', async () => {
     const { h, sm, review } = await reviewed();
     const result = await review();
-    await expect(h.service.factoryMerge(sm.sessionId, result.sessionId)).rejects.toThrow(/no branch of its own/);
+    await expect(h.service.factoryMerge(sm.sessionId, result.sessionId)).rejects.toThrow(/no recorded branch of its own/);
   });
 });
 
