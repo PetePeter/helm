@@ -433,9 +433,9 @@ function onNewGroupDrop(e: DragEvent): void {
           <SessionGroup
             :group="{
               dirPath: group.dirPath,
-              displayName: group.kind === 'runtime' || group.kind === 'peer'
-                ? group.displayName
-                : resolveGroupDisplayName(group.dirPath, directories, projects),
+              displayName: group.kind === undefined || group.kind === 'directory'
+                ? resolveGroupDisplayName(group.dirPath, directories, projects)
+                : group.displayName,
               collapsed: group.collapsed,
               sessionCount: group.sessions.length,
               totalSessionCount: source === 'peer' ? undefined : group.totalSessionCount ?? group.sessions.length,

@@ -102,6 +102,15 @@ describe('the floor\'s log', () => {
     expect(events.find(event => event.kind === 'conflict')!.detail).toMatch(/x\.ts/);
   });
 
+  it('names the asker like spawn events do, falling back to the role id once the session is gone', () => {
+    const asks = [
+      { sessionId: 'sm', roleId: 'sequence-manager', question: 'Order?', at: 2 },
+      { sessionId: 'gone', roleId: 'factory-manager', question: 'Ship?', at: 1 },
+    ];
+    const events = factoryEvents({ ...base, asks }, id => (id === 'sm' ? 'SM alpha' : undefined));
+    expect(events.map(event => event.text)).toEqual(['SM alpha asks: Order?', 'factory-manager asks: Ship?']);
+  });
+
   it('is capped at EVENTS_KEPT', () => {
     const events: FactoryEvent[] = Array.from({ length: EVENTS_KEPT }, (_, i) => ({ at: i, kind: 'spawn', text: `s${i}` }));
     const merges = [{ state: 'merged' as const, from: 'S-a', into: 'main', sha: 'abc', push: 'ok' as const, at: 100 }];

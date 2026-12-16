@@ -168,7 +168,8 @@ const unregisterPad = registerPanePadHandler(PANE_FACTORY, onPad);
 onBeforeUnmount(unregisterPad);
 
 function ago(at: number): string {
-  const elapsed = formatElapsed(now.value - at);
+  // An event newer than the pane's ticking clock is "just now", not a blank age.
+  const elapsed = formatElapsed(Math.max(0, now.value - at));
   return elapsed === 'just now' ? elapsed : `${elapsed} ago`;
 }
 

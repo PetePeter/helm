@@ -30,10 +30,13 @@ function mergeEvent(merge: FactoryMerge): FactoryEvent {
   };
 }
 
-/** The whole log, newest first, capped at EVENTS_KEPT. */
-export function factoryEvents(factory: Factory): FactoryEvent[] {
+/**
+ * The whole log, newest first, capped at EVENTS_KEPT. `nameOf` names an asker
+ * like the spawn events do; an asker that is gone falls back to its role id.
+ */
+export function factoryEvents(factory: Factory, nameOf: (sessionId: string) => string | undefined = () => undefined): FactoryEvent[] {
   const asked = [...(factory.asks ?? []), ...(factory.settledAsks ?? [])].map((ask): FactoryEvent =>
-    ({ at: ask.at, kind: 'ask', text: `${ask.roleId} asks: ${ask.question}`, sessionId: ask.sessionId }));
+    ({ at: ask.at, kind: 'ask', text: `${nameOf(ask.sessionId) ?? ask.roleId} asks: ${ask.question}`, sessionId: ask.sessionId }));
   const settled = (factory.settledAsks ?? []).map((ask): FactoryEvent =>
     ({ at: ask.settledAt, kind: 'settle', text: `Settled: ${ask.question}${ask.answer ? ` → ${ask.answer}` : ''}`, sessionId: ask.sessionId }));
   return [...(factory.merges ?? []).map(mergeEvent), ...asked, ...settled, ...(factory.events ?? []).map(event => ({ ...event }))]

@@ -99,7 +99,6 @@ function openMenu(event: MouseEvent): void {
         :context-history="view.session?.contextHistory"
       />
       <FactoryRoleTag :role="row.role" />
-      <span v-if="row.member.planId" class="factory-row__plan" title="Plan">{{ row.member.planId }}</span>
       <span class="factory-row__name">{{ view.displayName }}</span>
       <span v-if="row.member.branch" class="factory-row__branch" :title="`Branch ${row.member.branch}`">{{ row.member.branch }}</span>
       <span v-if="row.collapsed && row.hiddenCount" class="factory-row__hidden">{{ row.hiddenCount }} hidden</span>
@@ -186,13 +185,6 @@ function openMenu(event: MouseEvent): void {
 button.factory-row__twisty:hover { color: var(--text-primary); }
 button.factory-row__twisty:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-
-.factory-row__plan {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-}
 .factory-row__name {
   min-width: 0;
   overflow: hidden;

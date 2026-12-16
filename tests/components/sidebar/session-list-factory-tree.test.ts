@@ -96,6 +96,8 @@ describe('Session List factory tree', () => {
 
   it('the factory name opens the Factory pane without collapsing', async () => {
     const w = mountList();
+    // The header shows the factory's name, never its internal nav key (factory:<id>).
+    expect(w.get('.group-name-link').text()).toBe('factory-f1');
     await w.get('.group-name-link').trigger('click');
     await Promise.resolve();
     expect(useFactories().selectedId).toBe('f1');

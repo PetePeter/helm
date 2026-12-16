@@ -63,7 +63,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     asks: (factory.asks ?? []).map(ask => ({ ...ask })),
     settledAsks: (factory.settledAsks ?? []).map(ask => ({ ...ask })),
     merges: (factory.merges ?? []).map(merge => ({ ...merge })),
-    events: factoryEvents(factory),
+    events: factoryEvents(factory, id => members.find(s => s.id === id)?.name),
     members: roots.map(memberNode),
   };
 }
