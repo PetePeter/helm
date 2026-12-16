@@ -35,17 +35,6 @@ import { isFleetSessionId } from './peer/fleet-session-id.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
-
-/** What session_create passes on to the spawn: who asked, where it lands, and the role it works as. */
-export interface SpawnCliOptions {
-  creatorSessionId?: string;
-  runtimeGroupId?: string;
-  initialPrompt?: string;
-  expectsResponse?: boolean;
-  roleId?: string;
-  factoryId?: string;
-  roleEnforcement?: 'partial' | 'none';
-}
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
@@ -128,6 +117,18 @@ import {
   type RecycleBinRestoreInput,
   type RecycleBinSearchOptions,
 } from './services/helm-recycle-bin-service.js';
+
+/** What session_create passes on to the spawn: who asked, where it lands, and the role it works as. */
+export interface SpawnCliOptions {
+  creatorSessionId?: string;
+  runtimeGroupId?: string;
+  initialPrompt?: string;
+  expectsResponse?: boolean;
+  roleId?: string;
+  factoryId?: string;
+  roleEnforcement?: 'partial' | 'none';
+}
+
 export { parseSubmitSuffix } from './submit-suffix.js';
 
 /**

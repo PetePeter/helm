@@ -793,7 +793,6 @@ export class HelmFactoryService {
   }
 }
 
-/** The warning a restricted role on a weaker tool earns (docs/software-factory.md, "Enforcement levels"). */
 /** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */
 async function attempt(step: FactoryMergeStep['step'], run: () => Promise<string>): Promise<FactoryMergeStep> {
   try {
