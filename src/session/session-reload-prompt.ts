@@ -1,3 +1,4 @@
+import { initialPromptFor } from '../config/initial-prompt-audience.js';
 import type { ConfigLoader, SequenceListItem } from '../config/loader.js';
 import { parseSubmitSuffix } from '../mcp/submit-suffix.js';
 import { logger } from '../utils/logger.js';
@@ -25,6 +26,8 @@ export interface SessionReloadPromptParams {
   /** Let a caller hold the reload pointer until its delivery gate is ready. */
   armContextText?: (sessionId: string, text: string) => void;
   skipInitialPrompt?: boolean;
+  /** A factory role (unattended): gets only the mechanical initial-prompt items. */
+  factoryRole?: boolean;
   contextDeliveryContext?: DeliveryContext;
   onPromptComplete?: () => void;
   onPromptCancel?: (cancel: () => void) => void;
@@ -57,7 +60,7 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     if (typeof maybeWait === 'function') await maybeWait.call(params.ptyManager, sessionId);
   };
 
-  const resolvedPrompt = resolveInitialPromptConfig(params.cfg, params.cliSessionName);
+  const resolvedPrompt = resolveInitialPromptConfig(params.cfg, params.cliSessionName, params.factoryRole);
   const promptConfig = params.skipInitialPrompt ? { ...resolvedPrompt, initialPrompt: undefined } : resolvedPrompt;
   if (params.isResume) {
     params.markRestored?.(params.sessionId);
@@ -104,13 +107,15 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
 export function resolveInitialPromptConfig(
   cliEntry: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
   cliSessionName: string,
+  /** A factory role gets only the mechanical items (initial-prompt-audience.ts). */
+  factoryRole = false,
 ): { initialPrompt?: SequenceListItem[]; initialPromptDelay?: number; renameCommand?: string } {
   if (!cliEntry) return {};
   const renameCommand = cliEntry.renameCommand && cliSessionName
     ? fillTemplate(cliEntry.renameCommand, sessionTemplateValues(cliSessionName))
     : undefined;
   return {
-    initialPrompt: cliEntry.initialPrompt,
+    initialPrompt: initialPromptFor(cliEntry.initialPrompt, factoryRole),
     initialPromptDelay: cliEntry.initialPromptDelay,
     renameCommand,
   };

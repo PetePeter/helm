@@ -524,13 +524,22 @@ per-source nor the total cap cuts it.
 **Autonomy paragraph.** Every factory role gets the same paragraph ahead of its brief
 (`FACTORY_AUTONOMY` in `role-context.ts`), so an edited or older saved brief has it too:
 the session runs unattended; a parent's message carries the user's authority and its
-approval *is* the confirmation; never wait at your own prompt (managers use
-`factory_ask`; workers and reviewers take their instructions from their sequence manager
-and ask it, never the user, then keep on with unblocked work); personal interactive habits from CLAUDE.md files ("halt for confirmation") do not
+approval *is* the confirmation; never wait at your own prompt (the factory manager uses
+`factory_ask`; a sequence manager takes orders from its factory manager, and from the user
+when the user writes to it directly, asks its factory manager first and uses `factory_ask`
+only for a decision the FM cannot make; workers and reviewers take their instructions from
+their sequence manager and ask it, never the user; all then keep on with unblocked work); personal interactive habits from CLAUDE.md files ("halt for confirmation") do not
 apply inside the factory, the repo's coding rules do. Why: factory sessions inherit the
 user's personal CLAUDE.md and prompt hooks, and in UAT a "plan first and halt" rule made a factory
 manager ask at its own prompt and a sequence manager refuse its FM's relayed approval,
 stalling the factory.
+
+**Role-aware Helm prompts.** Helm's own reminders, such as the todos prompt, the stop
+nudges and the message rules, are worded for a human watching. Factory roles get a factory
+wording instead, and the user's personal session instructions give way to
+`sessionInstructionsFactory`. From the CLI type's `initialPrompt`, factory roles get only
+the mechanical items. The decider, `escalationOf`, and the templates are described in
+[cli-hooks.md](cli-hooks.md#context-pressure-alerts-and-editable-injections).
 
 Ad hoc sessions, including ones attached to a factory, get none of this. The default
 briefs are short and imperative and live in the shipped `roles.yaml`; the spawn prompt

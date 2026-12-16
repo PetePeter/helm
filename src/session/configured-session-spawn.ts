@@ -1,3 +1,4 @@
+import { isFactoryRole } from './hooks/role-context.js';
 import { randomUUID } from 'crypto';
 import type { ConfigLoader, ResolvedCliType } from '../config/loader.js';
 import { resolveCliTypeEnv } from '../config/loader-helpers.js';
@@ -237,6 +238,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
     cliSessionName,
     isResume,
     cfg,
+    factoryRole: isFactoryRole({ factoryId: params.factoryId, factoryRoleId }),
   });
 
   return { sessionId, cliSessionName, pty, rawCommand, command, args };

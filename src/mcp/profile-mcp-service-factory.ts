@@ -1,3 +1,4 @@
+import { escalationOf, resolveRoleContext, roleSourcesOf } from '../session/hooks/role-context.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { AuthContext } from './tools/types.js';
 import { HelmControlService } from './helm-control-service.js';
@@ -96,6 +97,7 @@ export function createProfileRuntimeMcpServiceSet(
   service.setMessManager(runtime.messManager);
   service.setApiContextSizeLookup(options.apiContextSizeLookup);
   service.setReminderDelivery(options.reminderDelivery);
+  service.setEscalation(session => escalationOf(resolveRoleContext(session, roleSourcesOf(runtime))));
   service.setCompactSnapshot(sessionId =>
     options.composition.hookTrackers.get(runtime.userProfileId)?.snapshot(sessionId, 'quick compact'));
   const handover = options.composition.handoverDeliveries.get(runtime.userProfileId);
