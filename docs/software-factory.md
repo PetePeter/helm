@@ -57,6 +57,11 @@ the factory: the manager asks the session table how many live sessions a factory
 so the two cannot drift. That is also the delete rule: a factory with live sessions
 cannot be deleted. An adhoc session belongs to no factory.
 
+A factory manager started without a name (the New factory form, `session_create` with
+`roleId: factory-manager`) is named `FM <factory name>`, not after its CLI type, so the
+session list shows which factory it runs. Sequence managers, workers and reviewers keep
+the names `factory_spawn` gives them.
+
 ## Why enforcement is layered
 
 A brief is a request; a model can ignore it, forget it after compaction, or be
