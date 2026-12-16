@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
-  pushTargetBranch, pushTargetUrl, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
+  pushTargetBranch, pushTargetUrl, removeStrayWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -331,5 +331,26 @@ describe("Helm's own git calls run nothing the repository configures", () => {
     writeFileSync(join(root, 'ext-marker.txt'), '');
     await expect(git(repo, ['ls-remote', `ext::sh -c "echo ran > ${join(root, 'ext-ran.txt').replace(/\\/g, '/')}"`])).rejects.toThrow();
     expect(existsSync(join(root, 'ext-ran.txt'))).toBe(false);
+  });
+});
+
+describe('removeStrayWorktreeDirs (UAT U20)', () => {
+  it('removes only empty directories under the worktree root that git does not list as worktrees', async () => {
+    const live = worktreePathFor(repo, 'P-1-live');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-1-live', path: live });
+    const stray = worktreePathFor(repo, 'S-done');
+    mkdirSync(stray);
+    const notEmpty = worktreePathFor(repo, 'someone-else');
+    mkdirSync(notEmpty);
+    writeFileSync(join(notEmpty, 'keep.txt'), 'x');
+
+    expect(await removeStrayWorktreeDirs(repo)).toEqual([stray]);
+    expect(existsSync(stray)).toBe(false);
+    expect(existsSync(notEmpty)).toBe(true);
+    expect(existsSync(live)).toBe(true);
+  });
+
+  it('is a no-op when the project has no worktree root', async () => {
+    expect(await removeStrayWorktreeDirs(repo)).toEqual([]);
   });
 });

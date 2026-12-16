@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
-import { branchExists } from '../../src/session/factory-git.js';
+import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { SessionManager } from '../../src/session/manager.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 
@@ -103,6 +103,30 @@ describe('factory_merge: a worker into its sequence manager', () => {
   it('refuses a sequence manager that still has live workers', async () => {
     const { fm, sm, merge } = await team();
     await expect(merge(fm.id, sm.sessionId)).rejects.toThrow(/live session/);
+  });
+});
+
+describe('leftover empty worktree directories (UAT U20)', () => {
+  it('a merge sweeps empty directories git no longer lists, and keeps one with content', async () => {
+    const { h, sm, worker, merge } = await team();
+    const stray = worktreePathFor(h.workDir, 'P-9-gone');
+    const kept = worktreePathFor(h.workDir, 'notes');
+    mkdirSync(stray);
+    mkdirSync(kept);
+    writeFileSync(join(kept, 'x.txt'), 'x');
+    expect((await merge(sm.sessionId, worker.sessionId)).ok).toBe(true);
+    expect(existsSync(stray)).toBe(false);
+    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(sm.worktree!.path)).toBe(true);
+  });
+
+  it('a member session closing sweeps them too', async () => {
+    const { h, worker } = await team();
+    const stray = worktreePathFor(h.workDir, 'S-gone');
+    mkdirSync(stray);
+    h.sessionManager.removeSession(worker.sessionId, { force: true });
+    await vi.waitFor(() => expect(existsSync(stray)).toBe(false));
+    expect(existsSync(worker.worktree!.path)).toBe(true);
   });
 });
 

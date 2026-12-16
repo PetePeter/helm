@@ -256,6 +256,10 @@ sequenceDiagram
   never written to. While it lives the worktree is registered as an extra directory
   of its project, which is what lets the working-directory gate, project grouping and
   plan claim treat it like any project folder; it is removed again at merge.
+  A CLI still exiting can hold the directory, so git unregisters it but an empty shell stays
+  (UAT U20). Helm sweeps those: after every merge or `factory_cleanup` (a worker's or a sequence's
+  land) and whenever a factory member session closes, it removes directories under the root that
+  are EMPTY and that `git worktree list` does not list. Anything with content, or registered, stays.
 - **Caps**: `maxWorkers` is per factory and counts live `write:worktree` sessions.
   The quota cap is per ACCOUNT, read from the profile's quota ledger (`quota-scope.ts`: a CLI
   type's provider and config home; several CLI types can share one account): a current reading

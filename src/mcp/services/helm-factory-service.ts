@@ -134,7 +134,34 @@ export class HelmFactoryService {
   /** caller:child pairs already promised an idle notice, so a retry loop does not stack them. */
   private readonly idleNotices = new Set<string>();
 
-  constructor(private readonly deps: FactoryServiceDeps) {}
+  constructor(private readonly deps: FactoryServiceDeps) {
+    // A member's process can hold its worktree directory past the removal: sweep again once it is gone.
+    deps.sessionManager.on('session:removed', (event: { session?: SessionInfo }) => {
+      const session = event?.session;
+      if (!session?.factoryId || !session.factoryBranch) return;
+      const factory = this.deps.factories()?.get(session.factoryId);
+      const dir = factory ? this.deps.projectStore?.getById(factory.projectId)?.canonicalPath : undefined;
+      if (dir) this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(dir));
+    });
+  }
+
+  /** Background sweeps started by a member closing, chained so a caller can await them all. */
+  private sweeps: Promise<void> = Promise.resolve();
+
+  /** Settles once every background sweep has finished (tests remove their repositories after it). */
+  whenSwept(): Promise<void> {
+    return this.sweeps;
+  }
+
+  /** Remove empty, unregistered directories under the project's worktree root (UAT U20). Best effort. */
+  private async sweepStrayWorktreeDirs(projectDir: string): Promise<void> {
+    try {
+      const removed = await this.inRepo(projectDir, () => factoryGit.removeStrayWorktreeDirs(projectDir));
+      if (removed.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${removed.join(', ')}`);
+    } catch (error) {
+      logger.warn(`[Factory] Could not sweep leftover worktree directories of ${projectDir}: ${error}`);
+    }
+  }
 
   private isActive(sessionId: string): boolean {
     return this.deps.sessionManager.getSession(sessionId)?.activityLevel === 'active';
@@ -579,6 +606,9 @@ export class HelmFactoryService {
       const outcome = await factoryGit.deleteMergedBranch(projectDir, branch, into);
       return outcome === 'absent' ? `${branch} was already deleted` : branch;
     }));
+    // Already inside the repo lock. Best effort: a leftover is not a failed merge.
+    const strays = await factoryGit.removeStrayWorktreeDirs(projectDir).catch(() => []);
+    if (strays.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${strays.join(', ')}`);
     return steps;
   }
 

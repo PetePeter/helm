@@ -416,6 +416,11 @@ export class HelmControlService extends EventEmitter {
   setFactoryMergeIdleWait(ms: number): void {
     this.factoryService.mergeIdleWaitMs = ms;
   }
+
+  /** Settles once the factory's background worktree sweeps have finished. */
+  factorySwept(): Promise<void> {
+    return this.factoryService.whenSwept();
+  }
   private hooksInstalled: ((cliTypeId: string) => Promise<boolean>) | null = null;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
