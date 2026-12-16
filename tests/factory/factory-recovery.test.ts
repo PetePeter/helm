@@ -4,7 +4,7 @@
  * factory_cleanup can still finish. Everything here is real git in a temp dir; sessions are rows.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
@@ -225,6 +225,15 @@ describe('factory_cleanup', () => {
     expect(existsSync(t.worker.worktree!.path)).toBe(true);
     expect(await branchExists(t.h.workDir, t.worker.worktree!.branch)).toBe(true);
     expect(t.h.sessions.has(t.worker.sessionId)).toBe(true);
+  });
+
+  it('never force-removes a merged worktree that still has tracked changes', async () => {
+    const t = await team();
+    sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
+    writeFileSync(join(t.worker.worktree!.path, 'cart.txt'), 'edited after the merge');
+    const result = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
+    expect(result.steps.find(s => s.step === 'remove worktree')?.ok).toBe(false);
+    expect(existsSync(join(t.worker.worktree!.path, 'cart.txt'))).toBe(true);
   });
 
   it('is for the user or the parent only', async () => {

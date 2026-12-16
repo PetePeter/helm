@@ -64,9 +64,23 @@ export async function currentBranch(dir: string): Promise<string | null> {
   return name === 'HEAD' ? null : name;
 }
 
-/** Tracked changes or untracked files: anything that would be lost by deleting the worktree. */
-export async function hasUncommittedChanges(dir: string): Promise<boolean> {
-  return (await git(dir, ['status', '--porcelain'])).trim().length > 0;
+/** Uncommitted changes to tracked files: what a merge of the branch would leave behind. Untracked files are not work. */
+export async function hasTrackedChanges(dir: string): Promise<boolean> {
+  return (await git(dir, ['status', '--porcelain', '--untracked-files=no'])).trim().length > 0;
+}
+
+/** Paths in `dir` that git does not track: untracked, and with `ignored` also ignored ones (directories collapsed). */
+export async function untrackedPaths(dir: string, options: { ignored?: boolean } = {}): Promise<string[]> {
+  const args = ['status', '--porcelain', '--untracked-files=normal', ...(options.ignored ? ['--ignored'] : [])];
+  return (await git(dir, args)).split('\n')
+    .filter(line => line.startsWith('?? ') || line.startsWith('!! '))
+    .map(line => line.slice(3).trim());
+}
+
+/** A capped, human list of paths for a step detail: a node_modules-sized dir must not flood the event. */
+export function describePaths(paths: string[], cap = 20): string {
+  const shown = paths.slice(0, cap).join(', ');
+  return paths.length > cap ? `${shown} and ${paths.length - cap} more` : shown;
 }
 
 /** Where a project's worktrees live: beside the repository, so the working tree itself is never touched. */
@@ -112,23 +126,24 @@ export async function createWorktree(options: { repoDir: string; baseBranch: str
   await git(repoDir, ['worktree', 'add', '-b', branch, path, `refs/heads/${baseBranch}`]);
 }
 
-export async function removeWorktree(repoDir: string, path: string): Promise<void> {
-  await git(repoDir, ['worktree', 'remove', path]);
+export async function removeWorktree(repoDir: string, path: string, options: { force?: boolean } = {}): Promise<void> {
+  await git(repoDir, ['worktree', 'remove', ...(options.force ? ['--force'] : []), path]);
 }
 
 /**
  * Remove a worktree and report what was there. Idempotent: a worktree that is not registered and
  * whose directory is gone is already removed. Windows keeps a directory locked for a moment after
- * its process dies, so a failure is retried before it is believed.
+ * its process dies, so a failure is retried before it is believed. `force` also drops untracked and
+ * ignored files: the caller must have proved the branch merged and the worktree free of tracked changes.
  */
-export async function removeWorktreeWhenFree(repoDir: string, path: string, options: { tries?: number; delayMs?: number } = {}): Promise<'removed' | 'absent'> {
+export async function removeWorktreeWhenFree(repoDir: string, path: string, options: { tries?: number; delayMs?: number; force?: boolean } = {}): Promise<'removed' | 'absent'> {
   const tries = options.tries ?? 8;
   const delayMs = options.delayMs ?? 250;
   for (let attempt = 1; ; attempt++) {
     const registered = await worktreeRegistered(repoDir, path);
     if (!registered && !existsSync(path)) return 'absent';
     try {
-      if (registered) await removeWorktree(repoDir, path);
+      if (registered) await removeWorktree(repoDir, path, { force: options.force });
       else await pruneWorktrees(repoDir);
       if (!existsSync(path)) return 'removed';
       throw new Error(`"${path}" is still on disk after git removed it`);

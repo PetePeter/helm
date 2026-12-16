@@ -298,7 +298,7 @@ flowchart LR
 checkout, for the factory manager), then closes the child, removes its worktree and branch,
 and completes a worker's plan. Each step is reported. Preconditions fail loudly before
 anything changes: the child's worktree is on a different branch than the recorded one (or
-detached), it is not idle, it has uncommitted changes, it still has live sessions branched
+detached), it is not idle, it has uncommitted changes to tracked files, it still has live sessions branched
 from it, or the parent's checkout is on another branch or has tracked changes (Helm never
 switches the user's branch or merges over their work).
 
@@ -314,6 +314,14 @@ switches the user's branch or merges over their work).
   is recorded (`factoryMergedSha`), so a retry after a half-done cleanup still finishes.
 - **Merged before deleted**: the branch is deleted only after
   `git merge-base --is-ancestor <branch> <parent branch>` says it is part of its parent's.
+- **Untracked is not work**: untracked files in the child's worktree (a test run's `__pycache__`)
+  never block a merge; they are listed in an `untracked files` step as a note.
+- **Forced removal only when nothing is lost**: once the branch is part of its parent's and the
+  worktree has no tracked changes, the worktree is removed with `git worktree remove --force`, so
+  untracked and ignored leftovers go with it; the `remove worktree` step lists what was dropped
+  (first 20 paths, then "and N more"). Otherwise the removal is plain, and git refuses it over work.
+- **Plan already done**: a worker that marked its own plan done is fine; the `complete plan` step
+  reports it was already done.
 - **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
   next `factory_merge` finds the branch already merged and finishes the cleanup.
 - **Merge log**: what `factory_merge` did is recorded on the factory (`merges`, the
@@ -365,7 +373,7 @@ flowchart LR
   the row anyway; `factory_cleanup` is the answer to a cleanup that stops after the close.
 - **`factory_cleanup {sessionId}`**: for a merge or spawn that stopped halfway. Callable by the
   user or by the session that spawned it, idempotent, and it never discards work: it stops the
-  session if it is still open, removes the worktree (git refuses one with uncommitted changes),
+  session if it is still open, removes the worktree (forced only for a merged branch with no tracked changes, as above; otherwise git refuses one with uncommitted work),
   and deletes the branch only once it is part of its parent's. The session may already be
   closed: the recycle bin keeps `factoryBranch`, `createdBySessionId`, `reportsTo` and `surfaced`
   of a factory member, which is what it works from (and what a restore puts back). A bin record
