@@ -589,6 +589,31 @@ role policy blocks file writes outside the worktree, git beyond its allow-list a
 spawns; a test pins that Helm MCP tools pass the hook policy for every role, including a role that
 cannot be resolved.
 
+### Closing a factory
+
+One pure rule, `closeReadiness` in `src/session/factory-close.ts`, decides when a factory may be
+closed, so `factory_delete` (MCP), `factory:delete` (desktop) and the read-only checklist
+(`factory_close_check`, `factory:close-check`, preload `factoryCloseCheck`) can never disagree.
+The service gathers the facts (sessions, plans, git); the rule only judges them.
+
+MUST (any failure refuses the close, with every failing reason):
+`liveMembers` (no live member but the factory manager), `unmergedWork` (no factory worktree left
+and no member branch with commits missing from `targetBranch`; a git error or timeout fails this
+check closed), `openAsks`, `activePlans` (no factory plan in coding or review), `failedPushes`
+(no merge whose push awaits a retry). WARN, never blocking: `queuedPlans` (never started),
+`notPaused`.
+
+The factory's plans are the plans of its sequences; its branches are its live members' branches
+plus any local branch named after one of those plans (`P-<n>-...`). Passing `sequenceId` narrows
+the facts to one sequence (its plans, members, branches and their asks), for removing a single
+sequence later.
+
+`factory_delete` re-runs the check right before it acts; there is no force flag. Only the user
+or a session outside every factory may close one: any member, its own manager included, is
+refused. A close hard-closes the factory manager, then deletes the record; plans, sequences, the
+repository and its branches are kept. Every check result (with its failing ids), every refusal
+(caller and reasons) and every close is logged.
+
 ## A session knows its role
 
 The role reaches the session through the existing hook injection path
@@ -806,7 +831,7 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
 `role_list`, `role_get`, `role_set` (local only: hard-denied to Fleet peers and
 phones, and to any session that belongs to a factory, since a role is the confinement; it also
 takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
-`factory_get`, `factory_update`, `factory_delete`, `factory_set_paused` (the mutators are local only too:
+`factory_get`, `factory_update`, `factory_delete`, `factory_close_check`, `factory_set_paused` (the mutators are local only too:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
 `factory_attach`, `factory_ask`, `factory_settle`, `factory_add_sequence` are hard-denied to peers and phones too.
 `session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");

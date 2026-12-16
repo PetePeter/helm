@@ -311,6 +311,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryHasRemote',
     'factoryUpdate',
     'factoryDelete',
+    'factoryCloseCheck',
     'factoryAttach',
     'factorySetPaused',
   ],

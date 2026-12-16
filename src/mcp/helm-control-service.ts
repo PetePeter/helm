@@ -98,6 +98,7 @@ import { MessPersistence } from '../session/mess-persistence.js';
 import type { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
 import type { MemoryManager } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
+import type { CloseReadiness } from '../session/factory-close.js';
 import type {
   MemoryAttachment,
   MemoryAttachmentTempFile,
@@ -2092,10 +2093,14 @@ export class HelmControlService extends EventEmitter {
     return this.requireFactories().update(id, update);
   }
 
-  deleteFactory(callerSessionId: string | undefined, id: string): { ok: true } {
-    this.requireNoFactoryRole(callerSessionId, 'factory_delete');
-    this.requireFactories().delete(id);
-    return { ok: true };
+  /** Close a factory when the shared close rule passes (docs/software-factory.md#closing-a-factory). */
+  deleteFactory(callerSessionId: string | undefined, id: string): Promise<{ ok: true; closedSessionIds: string[] }> {
+    return this.factoryService.close(callerSessionId, id);
+  }
+
+  /** The close checklist, read-only: what factory_delete would decide now. */
+  factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness> {
+    return this.factoryService.closeCheck(id, sequenceId);
   }
 
   factorySpawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {

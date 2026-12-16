@@ -135,7 +135,7 @@ describe('factory_* MCP tools', () => {
     const { h, call } = setup();
     const f = await call('factory_create', { projectId: h.project.id, name: 'A', targetBranch: 'main' }) as { id: string };
     h.sessions.set('w1', { id: 'w1', factoryId: f.id });
-    await expect(call('factory_delete', { factoryId: f.id })).rejects.toThrow(/live session/);
+    await expect(call('factory_delete', { factoryId: f.id })).rejects.toThrow(/Live member session/);
   });
 
   it('keeps the owner-only mutators away from peers and phones', () => {

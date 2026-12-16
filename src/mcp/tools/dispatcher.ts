@@ -1176,6 +1176,8 @@ export async function callMcpTool(
         });
       case 'factory_delete':
         return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));
+      case 'factory_close_check':
+        return service.factoryCloseCheck(asString(args.factoryId, 'factoryId is required'), typeof args.sequenceId === 'string' ? args.sequenceId : undefined);
       case 'factory_spawn':
         return service.factorySpawn(requireCallerSession(authContext, 'factory_spawn'), {
           ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),

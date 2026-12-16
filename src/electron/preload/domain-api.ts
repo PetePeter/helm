@@ -6,6 +6,7 @@ import type { PlanItem } from '../../types/plan.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
+import type { CloseReadiness } from '../../session/factory-close.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
@@ -1377,7 +1378,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Whether the checkout has a git remote (the New factory push default); false outside a repo. */
   factoryHasRemote: (dirPath: string): Promise<boolean> => ipcRenderer.invoke('factory:has-remote', dirPath),
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
-  factoryDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:delete', id),
+  /** Close a factory: refused with the failing checks unless factoryCloseCheck passes; closes its manager, deletes the record. */
+  factoryDelete: (id: string): Promise<{ ok: true; closedSessionIds: string[] }> => ipcRenderer.invoke('factory:delete', id),
+  /** The close checklist (read-only); pass sequenceId to judge one sequence. */
+  factoryCloseCheck: (id: string, sequenceId?: string): Promise<CloseReadiness> => ipcRenderer.invoke('factory:close-check', id, sequenceId),
   factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
   factoryAttach: (sessionId: string, factoryId: string): Promise<{ ok: true; sessionId: string; factoryId: string }> => ipcRenderer.invoke('factory:attach', sessionId, factoryId),
   onFactoryChanged: (callback: (status: FactoryStatus) => void) => {
