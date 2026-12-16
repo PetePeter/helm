@@ -22,9 +22,12 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | `worker` | worktree | no | One task, inside its own git worktree. |
 | `reviewer` | none | no | Reads and reports. |
 
-Roles live in `roles.yaml` in the per-profile config dir (never the repo tree). The
-repo ships the same four in `src/config/roles.yaml`, seeded like `cli-types.yaml`;
-a missing built-in is restored on load, and `adhoc` is always the built-in one so a
+The built-in roles come from code only (`BUILTIN_ROLES` in `role-manager.ts`); nothing is
+seeded. `roles.yaml` in the per-profile config dir (never the repo tree) stores only what the
+user owns: custom roles, and built-ins they edited, marked `customised: true`. On load an
+unmarked built-in entry (a copy seeded by an older release) is ignored, so a release's new
+brief always reaches existing installs; editing a built-in back to the shipped definition, or
+Reset to default, drops it from the file. A missing built-in is restored on load, and `adhoc` is always the built-in one so a
 hand-edited file cannot lock every plain session down.
 
 The session carries its role as `factoryRoleId`, a field of its own rather than a new

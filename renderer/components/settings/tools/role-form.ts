@@ -11,8 +11,10 @@ const MAX_ID = 32;
 
 /** Ad hoc is the unrestricted default: shown, never edited. */
 export const roleIsLocked = (id: string): boolean => id === ADHOC;
-/** Built-ins are restored on every load, so they can be edited but not deleted. */
+/** Built-ins can be edited but not deleted. */
 export const roleIsDeletable = (id: string): boolean => !BUILTIN_ROLE_IDS.includes(id);
+/** A built-in the user changed goes back to the shipped one through the same menu item. */
+export const roleIsResettable = (role: RoleDefinition): boolean => BUILTIN_ROLE_IDS.includes(role.id) && role.customised === true;
 
 /** A stable id from the name: lowercase, dash-separated, starting with a letter, unique. */
 export function newRoleId(name: string, roles: readonly RoleDefinition[]): string {

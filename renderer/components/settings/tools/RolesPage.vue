@@ -13,7 +13,7 @@ import ToggleRow from '../primitives/ToggleRow.vue';
 import { factoryClient, skillsClient } from '../../../ipc/clients.js';
 import { useAutosave, trackSave } from '../../../composables/useAutosave.js';
 import type { RoleDefinition, RoleEnforcementTable, RoleUsage, RoleWriteScope } from '../../../../src/types/factory.js';
-import { cloneRoleDraft, deleteWarning, newRoleId, roleBriefError, roleIsDeletable, roleIsLocked, roleNameError } from './role-form.js';
+import { cloneRoleDraft, deleteWarning, newRoleId, roleBriefError, roleIsDeletable, roleIsLocked, roleIsResettable, roleNameError } from './role-form.js';
 import { ENFORCEMENT_LABELS, ENFORCEMENT_TONES, ROLE_WRITE_TAGS, noFullEnforcementNote, roleRunsOn, weakToolsNote } from './enforcement-view.js';
 
 defineProps<{ profileName?: string }>();
@@ -125,7 +125,7 @@ function onClone(): void {
 
 async function onDelete(): Promise<void> {
   const role = draft.value;
-  if (!role || !roleIsDeletable(role.id)) return;
+  if (!role || !(roleIsDeletable(role.id) || roleIsResettable(role))) return;
   if (!confirmingDelete.value) { confirmingDelete.value = true; return; }
   confirmingDelete.value = false;
   moreOpen.value = false;
@@ -162,7 +162,8 @@ function removeSkill(id: string): void {
               <div v-if="moreOpen" class="tools-page__menu" role="menu">
                 <button type="button" role="menuitem" class="tools-page__menu-item focusable" @click="onClone">Clone</button>
                 <button v-if="roleIsDeletable(draft.id)" type="button" role="menuitem" class="tools-page__menu-item tools-page__menu-item--danger focusable" @click="onDelete">{{ confirmingDelete ? 'Delete anyway' : 'Delete' }}</button>
-                <p v-if="confirmingDelete" class="tools-page__menu-note">{{ inUseWarning ?? `Delete ${draft.name}? Press again to confirm.` }}</p>
+                <button v-else-if="roleIsResettable(draft)" type="button" role="menuitem" class="tools-page__menu-item tools-page__menu-item--danger focusable" @click="onDelete">{{ confirmingDelete ? 'Reset anyway' : 'Reset to default' }}</button>
+                <p v-if="confirmingDelete" class="tools-page__menu-note">{{ roleIsResettable(draft) ? `Reset ${draft.name} to the shipped brief? Press again to confirm.` : inUseWarning ?? `Delete ${draft.name}? Press again to confirm.` }}</p>
                 <p v-if="!roleIsDeletable(draft.id)" class="tools-page__menu-note">Built-in: it can be edited, not deleted.</p>
               </div>
             </div>

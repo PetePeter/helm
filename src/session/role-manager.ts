@@ -15,7 +15,10 @@ export const ADHOC_ROLE_ID = 'adhoc';
 export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
 export const SEQUENCE_MANAGER_ROLE_ID = 'sequence-manager';
 
-/** Shipped defaults; roles.yaml seeds the same four, and a missing one is restored on load. */
+/**
+ * Shipped defaults, and their only source: roles.yaml stores just custom roles and built-ins the
+ * user changed (marked `customised`), so a new release's brief always reaches an existing install.
+ */
 export const BUILTIN_ROLES: readonly RoleDefinition[] = [
   { id: ADHOC_ROLE_ID, name: 'Ad hoc', skills: [], write: 'any', canSpawn: true, brief: '' },
   {
@@ -71,7 +74,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
 ];
 
 export interface RoleManagerDeps {
-  /** Saved roles; built-ins missing from it are filled in. */
+  /** Saved roles: custom ones, plus built-ins marked `customised`. An unmarked built-in is ignored. */
   initial?: readonly RoleDefinition[];
   persist: (roles: RoleDefinition[]) => void;
   /** When given, a role may only list skills this accepts. */
@@ -86,7 +89,10 @@ export class RoleManager extends EventEmitter {
     for (const builtin of BUILTIN_ROLES) this.roles.set(builtin.id, copy(builtin));
     for (const saved of deps.initial ?? []) {
       // adhoc is the contract that "no role" means "no restriction"; a file cannot redefine it.
-      if (saved.id !== ADHOC_ROLE_ID) this.roles.set(saved.id, copy(saved));
+      if (saved.id === ADHOC_ROLE_ID) continue;
+      // An unmarked built-in is a stale seeded copy: the shipped one wins.
+      if (BUILTIN_ROLE_IDS.includes(saved.id) && !saved.customised) continue;
+      this.roles.set(saved.id, copy(saved));
     }
   }
 
@@ -108,7 +114,7 @@ export class RoleManager extends EventEmitter {
   set(input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
     if (input.id === ADHOC_ROLE_ID) throw new Error('The adhoc role is built in and cannot be changed');
     const existing = this.roles.get(input.id);
-    const role = this.validated({
+    const validated = this.validated({
       id: input.id,
       name: input.name ?? existing?.name ?? input.id,
       skills: input.skills ?? existing?.skills ?? [],
@@ -117,18 +123,28 @@ export class RoleManager extends EventEmitter {
       brief: input.brief ?? existing?.brief ?? '',
       ...((input.mcpAllow ?? existing?.mcpAllow) ? { mcpAllow: input.mcpAllow ?? existing?.mcpAllow } : {}),
     });
+    const shipped = BUILTIN_ROLES.find(builtin => builtin.id === validated.id);
+    const role = shipped && !sameRole(validated, shipped) ? { ...validated, customised: true as const } : validated;
     this.roles.set(role.id, role);
-    this.deps.persist(this.list());
+    this.persist();
     this.emit('changed', this.list());
     return copy(role);
   }
 
-  /** Remove a custom role. Built-ins are restored on every load, so deleting one is refused rather than undone later. */
+  /** Remove a custom role, or reset a customised built-in to the shipped one. An unchanged built-in is refused. */
   delete(id: string): void {
-    if (BUILTIN_ROLE_IDS.includes(id)) throw new Error(`The ${id} role is built in and cannot be deleted`);
-    if (!this.roles.delete(id)) throw new Error(`Role not found: ${id}`);
-    this.deps.persist(this.list());
+    const shipped = BUILTIN_ROLES.find(builtin => builtin.id === id);
+    if (shipped) {
+      if (!this.roles.get(id)?.customised) throw new Error(`The ${id} role is built in and cannot be deleted`);
+      this.roles.set(id, copy(shipped));
+    } else if (!this.roles.delete(id)) throw new Error(`Role not found: ${id}`);
+    this.persist();
     this.emit('changed', this.list());
+  }
+
+  /** Only what the user owns: custom roles and customised built-ins. */
+  private persist(): void {
+    this.deps.persist(this.list().filter(role => !BUILTIN_ROLE_IDS.includes(role.id) || role.customised));
   }
 
   private validated(role: RoleDefinition): RoleDefinition {
@@ -144,10 +160,19 @@ export class RoleManager extends EventEmitter {
     if (role.mcpAllow !== undefined && (!Array.isArray(role.mcpAllow) || role.mcpAllow.some(entry => typeof entry !== 'string' || !/^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_*-]+$|^mcp__[A-Za-z0-9_-]+__\*$/.test(entry) || entry.startsWith('mcp__helm__')))) {
       throw new Error('mcpAllow must be a list of foreign MCP tool names (mcp__<server>__<tool>, or mcp__<server>__prefix*); Helm\'s own tools are always allowed and are not listed');
     }
-    return { ...role, name, skills: [...new Set(role.skills)], ...(role.mcpAllow ? { mcpAllow: [...new Set(role.mcpAllow)] } : {}) };
+    const { customised: _customised, ...rest } = role;
+    return { ...rest, name, skills: [...new Set(role.skills)], ...(role.mcpAllow ? { mcpAllow: [...new Set(role.mcpAllow)] } : {}) };
   }
 }
 
 function copy(role: RoleDefinition): RoleDefinition {
   return { ...role, skills: [...role.skills], ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}) };
+}
+
+/** Same definition, ignoring the customised mark and skill order. */
+function sameRole(a: RoleDefinition, b: RoleDefinition): boolean {
+  const skills = (role: RoleDefinition) => [...role.skills].sort().join('\n');
+  const mcp = (role: RoleDefinition) => [...(role.mcpAllow ?? [])].sort().join('\n');
+  return a.name === b.name && a.write === b.write && a.canSpawn === b.canSpawn && a.brief === b.brief
+    && skills(a) === skills(b) && mcp(a) === mcp(b);
 }
