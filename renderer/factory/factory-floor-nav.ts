@@ -1,7 +1,7 @@
 /**
  * Gamepad movement on the factory floor, as pure data.
  *
- * The pane is laid out as rows of stops: the header buttons, the ask banner,
+ * The pane is laid out as rows of stops: the header (switcher, New factory, Pause, Settings), the ask banner,
  * the factory managers, the intake, one row per SM lane, the attached sessions,
  * the rail, then the event log toggle. Up/down moves between rows, left/right
  * within one. A lane row runs head (SM row, Queued, Done) -> In progress -> Review
@@ -16,6 +16,7 @@ import type { FactoryTreeRow } from './factory-tree.js';
 
 export const floorFocusId = {
   switcher: 'factory:switch',
+  newFactory: 'factory:new',
   pause: 'factory:pause',
   settings: 'factory:settings',
   banner: 'factory-pending',
@@ -55,7 +56,7 @@ export interface FloorLayoutInput {
 const flat = (ids: readonly string[]): FloorRow[] => ids.map(id => [{ id, column: 0 }]);
 
 export function floorRows(input: FloorLayoutInput): FloorRow[] {
-  const header = [...(input.hasSwitcher ? [floorFocusId.switcher] : []), floorFocusId.pause, floorFocusId.settings];
+  const header = [...(input.hasSwitcher ? [floorFocusId.switcher] : []), floorFocusId.newFactory, floorFocusId.pause, floorFocusId.settings];
   const rows: FloorRow[] = [header.map(id => ({ id, column: 0 }))];
   if (input.bannerOpenable) rows.push([{ id: floorFocusId.banner, column: 0 }]);
   rows.push(...flat(input.managers.map(row => floorFocusId.member(row.member.sessionId))));

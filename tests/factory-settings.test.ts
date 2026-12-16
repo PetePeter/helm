@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildFactoryPatch, draftFromFactory } from '../renderer/factory/factory-settings.js';
-import { MAX_FACTORY_WORKERS } from '../src/types/factory.js';
+import { buildFactoryCreate, buildFactoryPatch, draftFromFactory, newFactoryDraft } from '../renderer/factory/factory-settings.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS } from '../src/types/factory.js';
 import { factory } from './factory-test-data.js';
 
 describe('buildFactoryPatch', () => {
@@ -23,5 +23,29 @@ describe('buildFactoryPatch', () => {
     for (const maxWorkers of ['0', '-2', '2.5', 'abc', String(MAX_FACTORY_WORKERS + 1)]) {
       expect(buildFactoryPatch(base, { ...draftFromFactory(base), maxWorkers }).errors.maxWorkers).toBeTruthy();
     }
+  });
+});
+
+describe('buildFactoryCreate (New factory)', () => {
+  const draft = () => ({ ...newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' }), name: 'Alpha' });
+
+  it('defaults to the given project, branch and tool, the default worker cap, and push on', () => {
+    expect(newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' })).toEqual({
+      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: true, cliType: 'claude-code', firstInstruction: '',
+    });
+  });
+
+  it('builds the factory and its manager, trimmed, with no prompt when the first instruction is blank', () => {
+    expect(buildFactoryCreate({ ...draft(), name: ' Alpha ', maxWorkers: '5', firstInstruction: '  ' })).toEqual({
+      factory: { projectId: 'p1', name: 'Alpha', targetBranch: 'main', maxWorkers: 5, pushToRemote: true },
+      manager: { cliType: 'claude-code' },
+      errors: {},
+    });
+    expect(buildFactoryCreate({ ...draft(), firstInstruction: ' Ship U1 ' }).manager).toEqual({ cliType: 'claude-code', initialPrompt: 'Ship U1' });
+  });
+
+  it('refuses a missing project or tool with the same field rules as Settings', () => {
+    const bad = buildFactoryCreate({ ...draft(), projectId: '', cliType: '', name: '', targetBranch: 'a b', maxWorkers: '0' });
+    expect(Object.keys(bad.errors).sort()).toEqual(['cliType', 'maxWorkers', 'name', 'projectId', 'targetBranch']);
   });
 });

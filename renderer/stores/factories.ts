@@ -9,7 +9,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import type { FactoryNode } from '../../src/types/factory.js';
-import { bridgeFactorySource, type FactoryPatch, type FactorySource, type FactoryUpdateResult } from '../factory/factory-source.js';
+import { bridgeFactorySource, type FactoryCreateResult, type FactoryManagerLaunch, type FactoryPatch, type FactorySource, type FactoryUpdateResult } from '../factory/factory-source.js';
+import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
 
 let source: FactorySource = bridgeFactorySource;
 
@@ -23,6 +24,8 @@ export const useFactories = defineStore('factories', () => {
   const selectedId = ref<string | null>(null);
   const collapsedIds = ref<string[]>([]);
   const loaded = ref(false);
+  /** Set while the New factory form is open: the project it starts on (null = none chosen yet). */
+  const createFor = ref<{ projectId: string | null } | null>(null);
 
   /** The factory on screen: the chosen one, else the first so the pane is never blank. */
   const selected = computed<FactoryNode | undefined>(
@@ -78,5 +81,24 @@ export const useFactories = defineStore('factories', () => {
     return result;
   }
 
-  return { factories, selectedId, selected, collapsed, loaded, start, stop, refresh, select, toggleCollapsed, update };
+  function openCreate(projectId?: string | null): void {
+    createFor.value = { projectId: projectId ?? null };
+  }
+
+  function closeCreate(): void {
+    createFor.value = null;
+  }
+
+  /** New factory: create it and start its manager; the factory, once it exists, is shown even if the manager failed. */
+  async function create(params: CreateFactoryParams, manager: FactoryManagerLaunch): Promise<FactoryCreateResult> {
+    const result = await source.create(params, manager);
+    if (result.factoryId) {
+      await refresh();
+      select(result.factoryId);
+    }
+    if (result.ok) closeCreate();
+    return result;
+  }
+
+  return { factories, selectedId, selected, collapsed, loaded, createFor, start, stop, refresh, select, toggleCollapsed, update, openCreate, closeCreate, create };
 });

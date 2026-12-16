@@ -6,6 +6,8 @@ import type { FactoryBridge } from '../renderer/factory/factory-source.js';
 const RENDERER_FACTORY_CALLS: Record<keyof FactoryBridge, keyof typeof PRELOAD_API_DOMAINS> = {
   factoryStatus: 'factory',
   factoryUpdate: 'factory',
+  factoryCreate: 'factory',
+  createSessionWithRole: 'factory',
   onFactoryChanged: 'events',
 };
 

@@ -8,6 +8,8 @@ function fakeBridge(overrides: Partial<FactoryBridge> = {}) {
   const bridge: FactoryBridge = {
     factoryStatus: async () => ({ factories: [factory('fetched')] }),
     factoryUpdate: async () => ({}),
+    factoryCreate: async params => ({ id: 'new-f', ...params }),
+    createSessionWithRole: async () => ({ id: 'fm-1' }),
     onFactoryChanged: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; },
     ...overrides,
   };
@@ -51,5 +53,29 @@ describe('createFactorySource update', () => {
     expect(cleanBridgeError('Error: plain')).toBe('plain');
     expect(cleanBridgeError('already clean')).toBe('already clean');
     expect(cleanBridgeError(new Error('Error: '))).toBe('The factory rejected the change.');
+  });
+});
+
+describe('createFactorySource create (New factory)', () => {
+  const params = { projectId: 'p1', name: 'Alpha', targetBranch: 'main' };
+  const manager = { cliType: 'claude-code', dirPath: 'C:/repo', initialPrompt: 'Ship it' };
+
+  it('creates the factory, then starts its manager in it as a factory-manager', async () => {
+    const started: unknown[] = [];
+    const { bridge } = fakeBridge({ createSessionWithRole: async p => { started.push(p); return { id: 'fm-1', roleWarning: 'weak' }; } });
+    await expect(createFactorySource(bridge).create(params, manager)).resolves.toEqual({ ok: true, factoryId: 'new-f', roleWarning: 'weak' });
+    expect(started).toEqual([{ ...manager, roleId: 'factory-manager', factoryId: 'new-f' }]);
+  });
+
+  it('reports a refused factory and starts nothing', async () => {
+    const start = vi.fn();
+    const { bridge } = fakeBridge({ factoryCreate: async () => { throw new Error("Error invoking remote method 'factory:create': Error: Name taken"); }, createSessionWithRole: start });
+    await expect(createFactorySource(bridge).create(params, manager)).resolves.toEqual({ ok: false, error: 'Name taken' });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('keeps the factory when its manager fails to start, and says so', async () => {
+    const { bridge } = fakeBridge({ createSessionWithRole: async () => { throw new Error('no such tool'); } });
+    await expect(createFactorySource(bridge).create(params, manager)).resolves.toEqual({ ok: false, factoryId: 'new-f', error: 'The factory was created, but its manager did not start: no such tool' });
   });
 });

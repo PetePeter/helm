@@ -1,10 +1,11 @@
 /**
- * Settings form rules: which edited fields become a patch, and which input is
+ * Settings and New factory form rules: which edited fields become a patch, and which input is
  * refused before it is sent. The backend validates again; this exists so a typo
  * is caught at the field instead of as a rejected round trip.
  */
 
-import { MAX_FACTORY_WORKERS, type FactoryNode } from '../../src/types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type FactoryNode } from '../../src/types/factory.js';
+import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
 import type { FactoryPatch } from './factory-source.js';
 
 /** The editable fields as the form holds them (numbers arrive as input text). */
@@ -30,28 +31,62 @@ export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
   };
 }
 
-export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDraft): FactorySettingsResult {
-  const patch: FactoryPatch = {};
+/** The fields both forms check: trimmed values, or the error the field shows. */
+function checkFields(draft: FactorySettingsDraft): { name: string; targetBranch: string; maxWorkers: number; errors: FactorySettingsResult['errors'] } {
   const errors: FactorySettingsResult['errors'] = {};
-
   const name = draft.name.trim();
   if (!name) errors.name = 'Name is required.';
-  else if (name !== factory.name) patch.name = name;
 
-  const branch = draft.targetBranch.trim();
-  if (!branch) errors.targetBranch = 'Target branch is required.';
-  else if (/\s/.test(branch)) errors.targetBranch = 'A branch name cannot contain spaces.';
-  else if (branch !== factory.targetBranch) patch.targetBranch = branch;
+  const targetBranch = draft.targetBranch.trim();
+  if (!targetBranch) errors.targetBranch = 'Target branch is required.';
+  else if (/\s/.test(targetBranch)) errors.targetBranch = 'A branch name cannot contain spaces.';
 
   const raw = typeof draft.maxWorkers === 'string' ? draft.maxWorkers.trim() : draft.maxWorkers;
   const maxWorkers = typeof raw === 'string' ? (raw === '' ? NaN : Number(raw)) : raw;
   if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > MAX_FACTORY_WORKERS) {
     errors.maxWorkers = `Workers must be a whole number from 1 to ${MAX_FACTORY_WORKERS}.`;
-  } else if (maxWorkers !== factory.maxWorkers) {
-    patch.maxWorkers = maxWorkers;
   }
+  return { name, targetBranch, maxWorkers, errors };
+}
 
+export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDraft): FactorySettingsResult {
+  const { name, targetBranch, maxWorkers, errors } = checkFields(draft);
+  const patch: FactoryPatch = {};
+  if (!errors.name && name !== factory.name) patch.name = name;
+  if (!errors.targetBranch && targetBranch !== factory.targetBranch) patch.targetBranch = targetBranch;
+  if (!errors.maxWorkers && maxWorkers !== factory.maxWorkers) patch.maxWorkers = maxWorkers;
   if (draft.pushToRemote !== factory.pushToRemote) patch.pushToRemote = draft.pushToRemote;
-
   return { patch, errors };
+}
+
+/** New factory: the settings fields plus the project and the factory manager to start. */
+export interface NewFactoryDraft extends FactorySettingsDraft {
+  projectId: string;
+  /** The factory manager's tool (CLI type id). */
+  cliType: string;
+  /** Optional: the goal, sent to the factory manager as its first prompt. */
+  firstInstruction: string;
+}
+
+export interface NewFactoryResult {
+  factory: CreateFactoryParams;
+  manager: { cliType: string; initialPrompt?: string };
+  errors: Partial<Record<keyof NewFactoryDraft, string>>;
+}
+
+export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: true, firstInstruction: '' };
+}
+
+export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
+  const { name, targetBranch, maxWorkers, errors } = checkFields(draft);
+  const allErrors: NewFactoryResult['errors'] = { ...errors };
+  if (!draft.projectId) allErrors.projectId = 'Choose a project.';
+  if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
+  const prompt = draft.firstInstruction.trim();
+  return {
+    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote },
+    manager: { cliType: draft.cliType, ...(prompt ? { initialPrompt: prompt } : {}) },
+    errors: allErrors,
+  };
 }
