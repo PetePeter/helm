@@ -811,8 +811,7 @@ export function slugify(title: string): string {
 /** A session owns the worktree it runs in when that is one of Helm's, beside the project's repository. */
 function ownWorktree(session: SessionInfo, projectDir: string): string | null {
   const dir = session.workingDir;
-  if (!dir || !existsSync(dir)) return null;
-  return factoryGit.samePath(dirname(dir), factoryGit.worktreeRoot(projectDir)) ? dir : null;
+  return dir && factoryGit.isProjectWorktree(dir, projectDir) ? dir : null;
 }
 
 function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined): string {

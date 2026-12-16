@@ -75,6 +75,11 @@ export function worktreeRoot(repoDir: string): string {
   return join(dirname(repo), `${basename(repo)}.helm-worktrees`);
 }
 
+/** A worktree Helm cut for this project: an existing directory directly under its worktree root. */
+export function isProjectWorktree(dir: string, repoDir: string): boolean {
+  return existsSync(dir) && samePath(dirname(dir), worktreeRoot(repoDir));
+}
+
 export function worktreePathFor(repoDir: string, name: string): string {
   return join(worktreeRoot(repoDir), name);
 }

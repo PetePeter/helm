@@ -34,6 +34,7 @@ import { createSuggestionCandidateSource } from '../session/hooks/suggestion-can
 import { SuggestionUsageStore } from '../session/hooks/suggestion-usage-store.js';
 import { HelmSessionDeliveryService } from '../mcp/services/helm-session-delivery-service.js';
 import { routeStartupPrompt } from '../session/startup-prompt-routing.js';
+import { logger } from '../utils/logger.js';
 import { HelmChatService } from '../mcp/services/helm-chat-service.js';
 import { AutoMemoryRecorder, splitTurns } from '../session/auto-memory-judge.js';
 import { CliAutoMemory } from '../session/cli-auto-memory.js';
@@ -48,6 +49,7 @@ import { createProfileRuntime } from './profile-runtime-factory.js';
 import { sweepEtaOverruns } from '../session/eta-overrun-watchdog.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import { initializeMainProcessAdminGuard } from './ipc/admin-guard.js';
+import { answerFactoryFolderTrust } from '../session/factory-folder-trust.js';
 import { isServiceAllowed } from '../utils/sandbox-state.js';
 
 export interface ProfileRuntimeCompositionOptions {
@@ -426,8 +428,19 @@ export class ProfileRuntimeComposition {
     const onHook = (event: HookEvent) => {
       if (event.event === 'SessionStart' && event.helmSessionId) startupPromptWatcher.markReady(event.helmSessionId);
     };
-    const onBlocked = (event: Parameters<typeof routeStartupPrompt>[0]) => {
-      void routeStartupPrompt(event, {
+    const onBlocked = async (event: Parameters<typeof routeStartupPrompt>[0]) => {
+      const answered = await answerFactoryFolderTrust(event, {
+        getSession: sessionId => sessionManager.getSession(sessionId),
+        getFactory: factoryId => runtime.factoryManager.get(factoryId),
+        projectDir: projectId => runtime.projectStore.getById(projectId)?.canonicalPath,
+        write: (sessionId, data) => { this.ptyManager.write(sessionId, data, 'system'); },
+        recordEvent: (factoryId, factoryEvent) => { runtime.factoryManager.recordEvent(factoryId, factoryEvent); },
+      }).catch((error: unknown) => {
+        logger.warn(`[StartupPrompt] Factory folder trust failed for ${event.sessionId}: ${String(error)}`);
+        return false;
+      });
+      if (answered) return;
+      await routeStartupPrompt(event, {
         getSession: sessionId => sessionManager.getSession(sessionId),
         sendSystemReminder: (sessionId, text) => delivery.sendSystemReminder(sessionId, text),
         notify: (sessionId, title, content) => { notificationManager.notifyLlmDirected(sessionId, title, content); },
