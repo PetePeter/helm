@@ -51,6 +51,7 @@ import { processBindingForSession, processConfigRelease } from '../../../rendere
 import { setPadFocusedGridId } from '../../../renderer/grid/pad-focus.js';
 import { resetKeyHandlers } from '../../../renderer/keyboard/router.js';
 import type { GridSnapshot } from '../../../src/types/grid.js';
+import { __resetFlashAttention } from '../../../renderer/composables/useFlashAttention.js';
 
 const SESSIONS = ['a', 'b', 'c', 'd', 'e'].map(id => ({
   id, name: `sess-${id}`, cliType: 'claude-code', processId: 1, activityLevel: 'active',
@@ -132,6 +133,21 @@ describe('GridWindow', () => {
     expect(wrapper.findAll('.grid-tile').map(tile => tile.attributes('data-session-id'))).toEqual(['a', 'b', 'c', 'd']);
     expect(wrapper.find('.grid-pager__n').text()).toBe('1 / 2');
     expect(wrapper.find('.grid-footer__right').text()).toContain('2 × 2 = 4 per page');
+  });
+
+  it('flashes a tile header and its chip on flash_attention until the user focuses that tile', async () => {
+    __resetFlashAttention();
+    const t = await open(snapshotOf(['a', 'b']));
+    wrapper = t.wrapper;
+    t.listeners.onFlashAttention({ sessionId: 'b' });
+    await flushPromises();
+    const tileB = () => wrapper!.find('.grid-tile[data-session-id="b"]');
+    expect(tileB().classes()).toContain('grid-tile--flash-pulse');
+    expect(wrapper.find('.grid-chip[data-chip="b"]').classes()).toContain('grid-chip--flash-pulse');
+    t.grid.focusTile('b');
+    await flushPromises();
+    expect(tileB().classes()).not.toContain('grid-tile--flash-pulse');
+    expect(wrapper.find('.grid-chip[data-chip="b"]').classes()).not.toContain('grid-chip--flash-pulse');
   });
 
   it('shows the sandbox badge inside the footer, not floating over its text', async () => {
