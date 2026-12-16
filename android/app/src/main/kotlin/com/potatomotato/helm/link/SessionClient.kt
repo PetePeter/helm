@@ -3,6 +3,7 @@ package com.potatomotato.helm.link
 import com.potatomotato.helm.data.isFrozenRefusal
 import com.potatomotato.helm.data.ChatRepository
 import com.potatomotato.helm.data.ControlRepository
+import com.potatomotato.helm.data.FactoryRepository
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.SessionRepository
 import com.potatomotato.helm.data.SessionWire
@@ -19,6 +20,7 @@ class SessionClient internal constructor(
     val chats: ChatRepository,
     val alerts: AlertRouter,
     private val control: ControlRepository,
+    val factories: FactoryRepository = FactoryRepository(),
 ) {
 
     internal fun onLinkLost() {
@@ -186,6 +188,9 @@ class SessionClient internal constructor(
                         "full=${changes.full}; the list held ${state.sessions.value.size} before the merge",
                 )
                 state.applyChanges(changes)
+                // Factory progress and asks ride the session poll: a refresh
+                // only when the list moved (an ask surfaces its manager's row).
+                if (changes.full || changes.sessions.isNotEmpty() || changes.removed.isNotEmpty()) refreshFactories()
                 chats.retainSessions(state.sessions.value.mapTo(HashSet()) { it.id })
                 HelmLog.i(HelmLog.CLIENT, "the list holds ${state.sessions.value.size} after the merge")
             } finally {
@@ -194,6 +199,12 @@ class SessionClient internal constructor(
             }
         }
     }
+
+    /** Ask for every factory's summary (factory_summary). A failure leaves the last list standing. */
+    fun refreshFactories(): Boolean =
+        core.call(HelmClient.METHOD_FACTORY_SUMMARY) { outcome ->
+            if (outcome is HelmClient.Outcome.Ok) factories.arrived(outcome.result)
+        }
 
     /**
      * `since` is ALWAYS sent: its presence is what selects the delta reply and

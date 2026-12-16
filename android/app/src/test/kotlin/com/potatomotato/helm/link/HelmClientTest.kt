@@ -100,7 +100,8 @@ class HelmClientTest {
 
         client.onInbound(resultFor(first, "[]"))
 
-        assertEquals(3, sent.size)
+        // The full list moved, so factory_summary rides along before the queued list.
+        assertEquals(4, sent.size)
         assertEquals("session_list", JSONObject(String(sent.last(), Charsets.UTF_8)).getString("method"))
     }
 
@@ -616,7 +617,7 @@ class HelmClientTest {
         client.sessions.refreshSessions()
 
         val methods = sent.map { JSONObject(String(it, Charsets.UTF_8)).getString("method") }
-        assertEquals(listOf("__chat_cursor__", "session_list", "__chat_cursor__", "session_list"), methods)
+        assertEquals(listOf("__chat_cursor__", "session_list", "factory_summary", "__chat_cursor__", "session_list"), methods)
     }
 
     @Test
@@ -681,7 +682,7 @@ class HelmClientTest {
         client.sessions.refreshSessions()
 
         val methods = sent.map { JSONObject(String(it, Charsets.UTF_8)).getString("method") }
-        assertEquals(listOf("__chat_cursor__", "session_list", "__chat_cursor__", "session_list"), methods)
+        assertEquals(listOf("__chat_cursor__", "session_list", "factory_summary", "__chat_cursor__", "session_list"), methods)
     }
 
     @Test
@@ -695,7 +696,22 @@ class HelmClientTest {
 
         // Inside the freshness window the cursor is believed; only the list goes.
         val methods = sent.map { JSONObject(String(it, Charsets.UTF_8)).getString("method") }
-        assertEquals(listOf("__chat_cursor__", "session_list", "session_list"), methods)
+        assertEquals(listOf("__chat_cursor__", "session_list", "factory_summary", "session_list"), methods)
+    }
+
+    @Test
+    fun `factory_summary is asked only when the session list moved, and lands in the repository`() {
+        client.sessions.refreshSessions()
+        client.onInbound(resultFor(firstCallId(), "null"))
+        client.onInbound(resultFor(lastCallId(), """{"epoch":"e","seq":1,"full":true,"sessions":[],"removed":[]}"""))
+        assertEquals("factory_summary", JSONObject(String(sent.last(), Charsets.UTF_8)).getString("method"))
+        client.onInbound(resultFor(lastCallId(), """[{"factoryId":"f1","name":"Toycalc","sequencesDone":1,"sequencesTotal":2,"asks":[]}]"""))
+        assertEquals("Toycalc", client.sessions.factories.factories.value.single().name)
+
+        client.sessions.refreshSessions()
+        client.onInbound(resultFor(lastCallId(), """{"epoch":"e","seq":2,"full":false,"sessions":[],"removed":[]}"""))
+
+        assertEquals("session_list", JSONObject(String(sent.last(), Charsets.UTF_8)).getString("method"))
     }
 
     // ---- the session change feed: what replaced the two-second poll ----------
