@@ -536,6 +536,21 @@ sequence stays counted (x/y) after its manager and workers close. One rule,
 `src/session/factory-sequences.ts`, serves the desktop board and the phone's `factory_summary`;
 a listed sequence with nothing done counts as open (0/1).
 
+**Removing a sequence** (`factory_remove_sequence {factoryId, sequenceId}`, IPC
+`factory:remove-sequence`, preload `factoryRemoveSequence`) uses the factory close rule
+(`src/session/factory-close.ts`) scoped to that sequence; `factory_close_check {factoryId, sequenceId}`
+shows the same checklist. The sequence's members are the members holding one of its plans plus its
+sequence manager (the session on `S-<slug of the sequence title>`) and everyone that manager spawned.
+MUST: no live worker or reviewer of it (its manager may be live: removal closes it, as closing a
+factory closes its manager); no worktree or unmerged branch of it (the manager's own S-* worktree
+passes while that branch holds no commit missing from the target branch); no open ask from its
+members; no plan of it in coding or review. No force. Callers: the user, a session outside any
+factory, or that factory's own manager; other members are refused. On pass Helm closes the
+manager, removes its worktree and merged S-* branch with the `factory_cleanup` steps, then unlinks
+the sequence from `Factory.sequenceIds`. A cleanup step that fails is logged as a warning and
+returned in `leftBehind`; the unlink still happens. Plans and the sequence are kept. Peers and the
+phone are denied the tool. Every check, refusal (caller + reasons) and removal step is logged.
+
 Managers talk to the human **only through Helm's chat**, never the terminal.
 `factory_ask {question, why, options?}` (factory manager or sequence manager) records
 the caller's ask on the factory (asking again replaces its own), sets the caller `surfaced` (its own row in the

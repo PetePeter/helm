@@ -109,3 +109,45 @@ describe('factory_delete / factory_close_check', () => {
     expect(checks.find(c => c.id === 'failedPushes')).toMatchObject({ ok: false });
   });
 });
+
+/** P-2597: factory_remove_sequence, the close rule scoped to one sequence. */
+describe('factory_remove_sequence', () => {
+  async function withSequenceManager() {
+    const q = quiet();
+    const sm = await q.h.service.factorySpawn(q.fm.id, { roleId: 'sequence-manager', sequence: 'Calc', cliTypeId: 'claude-code' });
+    return { ...q, sm };
+  }
+
+  it('the live sequence manager and its merged S-* worktree pass the scoped check; an unmerged S-* branch fails', async () => {
+    const { h, f, sequence, sm } = await withSequenceManager();
+    expect(await h.service.factoryCloseCheck(f.id, sequence.id)).toMatchObject({ ok: true });
+    sh(sm.worktree!.path, 'commit', '-q', '--allow-empty', '-m', 'sm work');
+    const check = await h.service.factoryCloseCheck(f.id, sequence.id);
+    expect(check.checks.filter(c => !c.ok).map(c => c.id)).toEqual(['unmergedWork']);
+    expect(check.checks.find(c => c.id === 'unmergedWork')?.detail).toContain('S-calc');
+  });
+
+  it('refuses while a worker of the sequence manager is live, and keeps everything', async () => {
+    const { h, f, fm, sequence, plan, sm } = await withSequenceManager();
+    await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
+    await expect(h.service.factoryRemoveSequence(fm.id, f.id, sequence.id)).rejects.toThrow(/liveMembers: .*worker/);
+    expect(h.sessions.has(sm.sessionId)).toBe(true);
+    expect(h.factories.get(f.id)?.sequenceIds).toContain(sequence.id);
+  });
+
+  it('refuses other members of the factory, its sequence manager included', async () => {
+    const { h, f, sequence, sm } = await withSequenceManager();
+    await expect(h.service.factoryRemoveSequence(sm.sessionId, f.id, sequence.id)).rejects.toThrow(/may not remove/);
+  });
+
+  it('when ready: closes the sequence manager, removes its worktree and branch, unlinks, keeps plans and the sequence', async () => {
+    const { h, f, fm, sequence, plan, sm } = await withSequenceManager();
+    const result = await h.service.factoryRemoveSequence(fm.id, f.id, sequence.id);
+    expect(result).toMatchObject({ ok: true, closedSessionIds: [sm.sessionId], leftBehind: [] });
+    expect(h.sessions.has(sm.sessionId)).toBe(false);
+    expect(await branchExists(h.workDir, 'S-calc')).toBe(false);
+    expect(h.factories.get(f.id)?.sequenceIds ?? []).not.toContain(sequence.id);
+    expect(h.planManager.getItem(plan.id)).toBeTruthy();
+    expect(h.planManager.getSequence(sequence.id)).toBeTruthy();
+  });
+});

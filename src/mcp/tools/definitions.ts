@@ -1958,6 +1958,17 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_remove_sequence',
+    title: 'Remove Sequence from Factory',
+    description: 'Remove a sequence from a factory, using the factory close rule scoped to that sequence (see factory_close_check with sequenceId): refused with reasons while a worker or reviewer of it is live, a worktree or unmerged branch of it remains (its sequence manager\'s S-* worktree passes while that branch holds no unmerged work), a member of it has an open question, or a plan of it is in coding or review. No force. On pass: closes its sequence manager, removes the manager\'s worktree and merged S-* branch (anything left behind is reported in leftBehind), and unlinks the sequence; plans and the sequence are kept. Callable by the user, any session outside a factory, or that factory\'s own manager.',
+    inputSchema: {
+      type: 'object',
+      properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },
+      required: ['factoryId', 'sequenceId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'factory_settle',
     title: 'Settle Factory Question',
     description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays) and records it as settled, with a short note of the answer if you pass one. Only you decide when; the user answering does not settle by itself.',
