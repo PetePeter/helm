@@ -11,6 +11,7 @@ import type { SessionManager } from '../../session/manager.js';
 import type { WindowManager } from '../window-manager.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import { currentBranch, hasRemote } from '../../session/factory-git.js';
+import type { CloseReadiness } from '../../session/factory-close.js';
 import type { SessionAddedEvent, SessionInfo, SessionRemovedEvent, SessionUpdatedEvent } from '../../types/session.js';
 
 /** The slice of the control service the handlers call; the active profile's, resolved per call. */
@@ -23,6 +24,8 @@ export interface FactoryHandlerService {
   setRole(callerSessionId: string | undefined, input: Partial<RoleDefinition> & { id: string }): RoleDefinition;
   factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string };
   setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory;
+  deleteFactory(callerSessionId: undefined, id: string): Promise<{ ok: true; closedSessionIds: string[] }>;
+  factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness>;
 }
 
 const CHANGE_DEBOUNCE_MS = 250;
@@ -82,7 +85,10 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:has-remote', (_event, dirPath: string): Promise<boolean> => hasRemote(dirPath));
   ipcMain.handle('factory:create', (_event, params: CreateFactoryParams): Factory => deps.factoryManager.create(params));
   ipcMain.handle('factory:update', (_event, id: string, update: UpdateFactoryParams): Factory => deps.factoryManager.update(id, update));
-  ipcMain.handle('factory:delete', (_event, id: string): { ok: true } => { deps.factoryManager.delete(id); return { ok: true }; });
+  // The user closes: the same close rule as factory_delete (session/factory-close.ts), no caller session.
+  ipcMain.handle('factory:delete', (_event, id: string) => deps.getService().deleteFactory(undefined, id));
+  ipcMain.handle('factory:close-check', (_event, id: string, sequenceId?: string) =>
+    deps.getService().factoryCloseCheck(id, typeof sequenceId === 'string' ? sequenceId : undefined));
   // The user pauses or resumes: no caller session.
   ipcMain.handle('factory:set-paused', (_event, id: string, paused: boolean): Factory => deps.getService().setFactoryPaused(undefined, id, paused === true));
   // The user attaches: no caller session, so the manager-only rule for LLM callers does not apply.

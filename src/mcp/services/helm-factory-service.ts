@@ -10,7 +10,8 @@
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
 import type { Factory, FactoryMergeLanded, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
-import { allMembers, factorySequenceProgress } from '../../session/factory-sequences.js';
+import { allMembers, factorySequenceIds, factorySequenceProgress } from '../../session/factory-sequences.js';
+import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness } from '../../session/factory-close.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo, SessionRemovedEvent } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
@@ -983,6 +984,84 @@ export class HelmFactoryService {
       session.factoryRoleId && this.roles().get(session.factoryRoleId)?.write === 'worktree' && ledger.scopeForSession(session) === scope).length;
     if (running >= QUOTA_UNKNOWN_MAX_WORKERS) {
       throw new Error(`There is no current quota reading for this CLI type's account (${reading ? 'it is stale or a window has reset' : 'none was ever reported'}), so the cap cannot be checked: at most ${QUOTA_UNKNOWN_MAX_WORKERS} worker runs on it at a time until a reading arrives. Merge or close the running worker, or use another account.`);
+    }
+  }
+
+  /**
+   * Whether a factory (or, with sequenceId, one of its sequences) may be closed: the shared rule in
+   * session/factory-close.ts over facts gathered now. Read-only; every result is logged.
+   */
+  async closeCheck(factoryId: string, sequenceId?: string): Promise<CloseReadiness> {
+    const factory = this.factories().mustGet(factoryId);
+    const readiness = closeReadiness(factory, await this.closeFacts(factory, sequenceId));
+    const failing = readiness.checks.filter(check => !check.ok).map(check => check.id);
+    logger.info(`[Factory] Close check ${factory.name}${sequenceId ? ` (sequence ${sequenceId})` : ''}: ${failing.length ? `failing ${failing.join(', ')}` : 'ready'}`);
+    return readiness;
+  }
+
+  /**
+   * Close a factory: only the user or a session outside every factory (its own manager included is
+   * refused), and only when every MUST check passes, re-run right now. Closes the factory manager,
+   * then deletes the record. Plans, sequences, the repository and its branches are kept.
+   */
+  async close(callerSessionId: string | undefined, factoryId: string): Promise<{ ok: true; closedSessionIds: string[] }> {
+    const factory = this.factories().mustGet(factoryId);
+    const caller = callerSessionId && !isMobileSessionId(callerSessionId) ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (caller && (caller.factoryId || (caller.factoryRoleId && caller.factoryRoleId !== ADHOC_ROLE_ID))) {
+      const why = `factory_delete is not available to a session inside a factory ("${caller.name}"): the user closes a factory.`;
+      logger.warn(`[Factory] Close of ${factory.name} refused for ${caller.name} (${caller.id}): ${why}`);
+      throw new Error(why);
+    }
+    const readiness = await this.closeCheck(factoryId);
+    const who = caller ? `${caller.name} (${caller.id})` : 'the user';
+    if (!readiness.ok) {
+      const reasons = closeRefusal(readiness);
+      logger.warn(`[Factory] Close of ${factory.name} refused for ${who}: ${reasons}`);
+      throw new Error(`Factory "${factory.name}" cannot be closed yet: ${reasons}`);
+    }
+    const managers = this.deps.sessionManager.getAllSessions().filter(s => s.factoryId === factoryId && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+    for (const manager of managers) this.deps.sessionService.hardCloseSession(manager.id);
+    this.factories().delete(factoryId);
+    logger.info(`[Factory] Closed ${factory.name} (${factoryId}) for ${who}: manager(s) closed ${managers.map(m => m.name).join(', ') || 'none'}; record deleted; plans, sequences and branches kept`);
+    return { ok: true, closedSessionIds: managers.map(m => m.id) };
+  }
+
+  /** The facts the close rule judges. A git failure is reported, never swallowed: the work check fails closed. */
+  private async closeFacts(factory: Factory, sequenceId?: string): Promise<CloseFacts> {
+    const projectDir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
+    const plans = projectDir ? this.deps.planManager.getForDirectory(projectDir) : [];
+    const planById = new Map(plans.map(plan => [plan.id, plan]));
+    const node = this.status({ factoryId: factory.id }).factories.find(f => f.id === factory.id);
+    const sequences = sequenceId ? new Set([sequenceId]) : factorySequenceIds({ sequenceIds: factory.sequenceIds, members: node?.members ?? [] }, plans);
+    const inScope = (planId?: string) => !sequenceId || (!!planId && planById.get(planId)?.sequenceId === sequenceId);
+    const members = allMembers(node?.members ?? []).filter(m => m.roleId !== FACTORY_MANAGER_ROLE_ID && inScope(m.planId));
+    const factoryPlans = plans.filter(plan => plan.status !== 'suggested' && !!plan.sequenceId && sequences.has(plan.sequenceId));
+    const memberIds = new Set(members.map(m => m.sessionId));
+    const asks = (factory.asks ?? []).filter(ask => !sequenceId || memberIds.has(ask.sessionId));
+    const facts: CloseFacts = {
+      ...(sequenceId ? { sequenceId } : {}),
+      liveMembers: members.map(m => `${m.name ?? m.sessionId} (${m.roleId})`),
+      worktrees: [],
+      unmergedBranches: [],
+      openAsks: asks.map(ask => this.deps.sessionManager.getSession(ask.sessionId)?.name ?? ask.sessionId),
+      activePlans: factoryPlans.filter(p => p.status === 'coding' || p.status === 'review').map(p => `${p.humanId ?? p.id} (${p.status})`),
+      failedPushes: (factory.merges ?? []).filter(m => m.state === 'merged' && m.push === 'failed').length,
+      queuedPlans: factoryPlans.filter(p => p.status === 'planning' || p.status === 'ready' || p.status === 'blocked').map(p => p.humanId ?? p.id),
+    };
+    if (!projectDir) return { ...facts, gitError: `project ${factory.projectId} not found` };
+    try {
+      const prefixes = factoryPlans.map(p => p.humanId).filter((id): id is string => !!id).map(id => `${id}-`);
+      const memberBranches = new Set(members.map(m => m.branch).filter((b): b is string => !!b && b !== factory.targetBranch));
+      const isFactoryBranch = (branch: string) => memberBranches.has(branch) || prefixes.some(prefix => branch.startsWith(prefix));
+      const branches = (await factoryGit.localBranches(projectDir)).filter(isFactoryBranch);
+      facts.worktrees = (await factoryGit.listWorktrees(projectDir))
+        .filter(w => w.branch && isFactoryBranch(w.branch) && factoryGit.isProjectWorktree(w.path, projectDir)).map(w => w.path);
+      for (const branch of branches) {
+        if (!(await factoryGit.isAncestor(projectDir, branch, factory.targetBranch))) facts.unmergedBranches.push(branch);
+      }
+      return facts;
+    } catch (error) {
+      return { ...facts, gitError: error instanceof Error ? error.message : String(error) };
     }
   }
 

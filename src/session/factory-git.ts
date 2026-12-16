@@ -117,6 +117,22 @@ function normalize(path: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/** Registered worktrees as git reports them: path and branch (absent when detached). */
+export async function listWorktrees(repoDir: string): Promise<Array<{ path: string; branch?: string }>> {
+  const listing = await git(repoDir, ['worktree', 'list', '--porcelain']);
+  return listing.split(/\r?\n\r?\n/).map(block => {
+    const lines = block.split(/\r?\n/);
+    const path = lines.find(line => line.startsWith('worktree '))?.slice('worktree '.length).trim();
+    const ref = lines.find(line => line.startsWith('branch '))?.slice('branch '.length).trim();
+    return path ? { path, ...(ref ? { branch: ref.replace(/^refs\/heads\//, '') } : {}) } : null;
+  }).filter((entry): entry is { path: string; branch?: string } => entry !== null);
+}
+
+/** Every local branch name. */
+export async function localBranches(repoDir: string): Promise<string[]> {
+  return (await git(repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/'])).split(/\r?\n/).map(b => b.trim()).filter(Boolean);
+}
+
 export async function worktreeRegistered(repoDir: string, path: string): Promise<boolean> {
   return (await registeredWorktrees(repoDir)).includes(normalize(path));
 }

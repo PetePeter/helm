@@ -1871,8 +1871,14 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_delete',
     title: 'Delete Factory',
-    description: 'Delete a factory. Refused while it still has live sessions: merge or close them first. Local-only.',
+    description: 'Close a factory: closes its factory manager, then deletes the factory record. Plans, sequences, the repository and its branches are kept. Refused, with every failing reason, unless all of these hold (checked right now): no live member besides the factory manager; no factory worktree left and no member branch with commits missing from targetBranch; no open ask; no factory plan in coding or review; no failed push awaiting a retry. Refused to any session inside a factory, its own manager included: the user closes factories. See factory_close_check. Local-only.',
     inputSchema: { type: 'object', properties: { factoryId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
+    name: 'factory_close_check',
+    title: 'Factory Close Check',
+    description: 'Read-only: what factory_delete would decide now. Returns {ok, checks:[{id, ok, detail}], warnings:[{id, detail}]}. Checks: liveMembers, unmergedWork, openAsks, activePlans, failedPushes (any failing blocks the close; a git error fails unmergedWork). Warnings never block: queuedPlans (never started), notPaused. Pass sequenceId to judge one sequence only (its plans, members and branches).',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
   },
   {
     name: 'factory_spawn',
