@@ -472,8 +472,8 @@ The role reaches the session through the existing hook injection path
 (`ContextInjector`), not the spawn prompt, so it is repeated whenever the context is
 reset:
 
-- **SessionStart** (which fires again after a compaction or `/clear`): the role's
-  `brief`, then a generated block: role, factory, parent session, own branch and
+- **SessionStart** (which fires again after a compaction or `/clear`): the shared
+  autonomy paragraph, the role's `brief`, then a generated block: role, factory, parent session, own branch and
   worktree, plan (worker) or sequence (sequence manager), the factory's target branch,
   who it may message, and how to finish (a worker commits then tells its parent it is
   done; managers use `factory_merge`, `factory_ask`, `factory_settle`).
@@ -481,6 +481,20 @@ reset:
   `[HELM_ROLE] worker · P-1870 · parent SM tabs · branch P-1870-tab-focus`.
 - **Skills**: a role's `skills[]` are listed to activate with `skill_activate`, on top of
   the skills Helm offers every session anyway.
+
+The block is reserved space in the hook payload (like a manifesto), so neither the
+per-source nor the total cap cuts it.
+
+**Autonomy paragraph.** Every factory role gets the same paragraph ahead of its brief
+(`FACTORY_AUTONOMY` in `role-context.ts`), so an edited or older saved brief has it too:
+the session runs unattended; a parent's message carries the user's authority and its
+approval *is* the confirmation; never wait at your own prompt (managers use
+`factory_ask`; workers and reviewers take their instructions from their sequence manager
+and ask it, never the user, then keep on with unblocked work); personal interactive habits from CLAUDE.md files ("halt for confirmation") do not
+apply inside the factory, the repo's coding rules do. Why: factory sessions inherit the
+user's personal CLAUDE.md and prompt hooks, and in UAT a "plan first and halt" rule made a factory
+manager ask at its own prompt and a sequence manager refuse its FM's relayed approval,
+stalling the factory.
 
 Ad hoc sessions, including ones attached to a factory, get none of this. The default
 briefs are short and imperative and live in the shipped `roles.yaml`; the spawn prompt

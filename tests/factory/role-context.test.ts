@@ -6,8 +6,8 @@ vi.mock('../../src/utils/logger.js', () => ({
 }));
 import { ContextInjector } from '../../src/session/hooks/context-injector.js';
 import type { HookEvent } from '../../src/session/hooks/hook-normaliser.js';
-import { renderRolePrompt, renderRoleStart, resolveRoleContext, type RoleContextInput } from '../../src/session/hooks/role-context.js';
-import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
+import { FACTORY_AUTONOMY, renderRolePrompt, renderRoleStart, resolveRoleContext, type RoleContextInput } from '../../src/session/hooks/role-context.js';
+import { ADHOC_ROLE_ID, BUILTIN_ROLES, RoleManager } from '../../src/session/role-manager.js';
 import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 import type { SessionInfo } from '../../src/types/session.js';
 
@@ -132,5 +132,29 @@ describe('through the real ContextInjector', () => {
       expect(textOf(await injector.respond(event('SessionStart')))).not.toContain('HELM_ROLE');
       expect(textOf(await injector.respond(event('UserPromptSubmit')))).not.toContain('HELM_ROLE');
     }
+  });
+});
+
+describe('factory autonomy (UAT U3: a personal "halt for confirmation" rule stalled the factory)', () => {
+  const roles = new RoleManager({ persist: () => {} });
+  const sources = (roleId: string) => ({
+    getRole: (id: string) => roles.get(id),
+    getFactory: () => factory,
+    getSession: () => null,
+    getClaimedPlan: () => null,
+  });
+
+  it('every factory role, even with an edited brief, is told it runs unattended and its parent\'s approval is the confirmation', () => {
+    roles.set({ id: 'worker', brief: 'Do the plan.' });
+    const factoryRoles = roles.list().filter(r => r.id !== ADHOC_ROLE_ID);
+    expect(factoryRoles.map(r => r.id).sort()).toEqual(['factory-manager', 'reviewer', 'sequence-manager', 'worker']);
+    for (const r of factoryRoles) {
+      const ctx = resolveRoleContext(session({ factoryRoleId: r.id }), sources(r.id));
+      expect(renderRoleStart(ctx!)).toContain(FACTORY_AUTONOMY);
+    }
+  });
+
+  it('an ad hoc session in a factory is told nothing, so keeps its interactive habits', () => {
+    expect(resolveRoleContext(session({ factoryRoleId: ADHOC_ROLE_ID }), sources(ADHOC_ROLE_ID))).toBeNull();
   });
 });

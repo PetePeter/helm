@@ -48,7 +48,7 @@ roles:
       Work only inside your own worktree. Do not touch files outside it.
       Commit your work in your worktree in small, clear commits. Run the tests before you say you are done.
       When it is finished and committed, tell your parent "done" with session_send_text, with a two-line summary.
-      If you are blocked or need a decision, message your parent and wait. Do not guess.
+      If you are blocked or need a decision, message your parent and keep on with anything it does not block. Do not guess.
       Never merge, push, or create or delete branches or worktrees: your parent lands your work with factory_merge.
   - id: reviewer
     name: Reviewer

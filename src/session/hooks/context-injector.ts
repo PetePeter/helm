@@ -272,7 +272,9 @@ export class ContextInjector {
     // User-authored rules, so only the whole-payload cap applies.
     if (instructions) parts.push(truncate(instructions, TOTAL_CAP_CHARS));
     // A factory session's role: brief and place in the tree, again after every compaction and clear.
-    if (roleContext) parts.push(truncate(renderRoleStart(roleContext), SOURCE_CAP_CHARS));
+    // It is the session's whole job, so like a manifesto it is reserved space, never cut.
+    const roleText = roleContext ? renderRoleStart(roleContext) : '';
+    if (roleText) parts.push(roleText);
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
     const manifestoContext = formattedManifesto ? this.injection(session, 'manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
@@ -325,9 +327,9 @@ export class ContextInjector {
     const kept = parts.filter(Boolean);
     if (kept.length === 0) return null;
 
-    // Manifestos are explicitly opted-in persistent context: reserve space for
-    // every one plus the ordinary allowance for other context sources.
-    const protectedLength = manifestoContext ? persistentContext?.length ?? 0 : 0;
+    // Manifestos (explicitly opted-in persistent context) and the role block: reserve
+    // space for them plus the ordinary allowance for other context sources.
+    const protectedLength = (manifestoContext ? persistentContext?.length ?? 0 : 0) + roleText.length;
     const context = capJoined(kept, protectedLength + TOTAL_CAP_CHARS);
     if (handoverText) this.deps.onHandoverInjected?.(session.id);
     logger.info(
