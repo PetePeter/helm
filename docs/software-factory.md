@@ -60,7 +60,9 @@ ordinary per-session `keepWarm` switch: a new member is warmed at spawn when its
 toggle is on, and a toggle that actually flips updates that group's live members
 (`session/factory-keep-warm.ts`, each change logged with who and why). Any other factory
 edit leaves `keepWarm` alone, so a per-session choice made afterwards survives. Attached
-ad hoc sessions follow neither toggle.
+ad hoc sessions follow neither toggle. A warm manager goes **asleep** after 3 idle
+pings (quick compact with a handover, no more pings, not frozen) and wakes on any real
+input or work — see [Factory managers sleep](session-freeze.md#factory-managers-sleep).
 
 Membership is stored on the session (`factoryId`, persisted), never duplicated on
 the factory: the manager asks the session table how many live sessions a factory has,

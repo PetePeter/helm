@@ -142,6 +142,24 @@ graph LR
     S -->|no hook within 60 s| W
 ```
 
+### Factory managers sleep
+
+A factory manager (FM or SM: `factoryId` set and the managers role) that hands work
+out and waits would otherwise be pinged forever. `KeepWarmer` counts its pings in a row:
+after each ping (or compact) the first settled cache-clock value is that action's
+**mark**; the clock moving past the mark is real input (user, session or MCP prompt) or
+real work, which resets the count. At the due moment after
+`MANAGER_SLEEP_AFTER_PINGS` (3) idle pings it sends Esc, checks the session is not
+green (busy → skip, retry on the 60 s ping gap, no sleep), then runs Helm's quick
+compact with a handover naming its role and factory and telling it to re-read
+`factory_status` when woken. The session is then **asleep**: no pings, not frozen,
+messages still land. The compact's own reload sets a fresh mark, so it is not a wake;
+anything moving the clock past it wakes the session and pings resume. A failed compact
+is logged at warn and the session stays awake. Asleep is runtime only (cleared on
+close, keep-warm off, or restart). Workers and non-factory sessions never sleep.
+Logs: each idle ping's count, each sleep (session, factory, why), each wake (the clock
+move that woke it).
+
 ## Row status icons
 
 The ⋮ menu replaced the row's lock / freeze / eye / rename buttons. What they
