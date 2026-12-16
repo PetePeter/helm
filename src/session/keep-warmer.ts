@@ -37,6 +37,8 @@ export type ManagerSleepHooks = {
   escape(sessionId: string): void;
   quickCompact(sessionId: string, handover: string): Promise<void>;
   factoryName(factoryId: string): string | undefined;
+  /** True from the quick compact call until its reload prompt has landed: no mark is taken meanwhile. */
+  compactInFlight(sessionId: string): boolean;
 };
 
 /** The handover a sleeping manager reads after its quick compact (and again on waking, via its transcript). */
@@ -167,6 +169,8 @@ export class KeepWarmer {
     const clock = session.lastPromptAt;
     if (clock === undefined) return;
     if (state.actionAt !== undefined) {
+      // The compact's /clear and its reload prompt each move the clock; only the settled clock after both is the mark.
+      if (state.asleep && this.managerSleep!.compactInFlight(session.id)) return;
       if (clock > state.actionAt) { state.mark = clock; state.actionAt = undefined; }
       return;
     }

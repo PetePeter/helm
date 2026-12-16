@@ -178,6 +178,7 @@ export class ProfileRuntimeComposition {
           escape: id => { this.ptyManager.write(id, '\x1b'); },
           quickCompact: async (id, handover) => { await delivery.quickCompactSession(id, { handover }); },
           factoryName: factoryId => runtime.factoryManager.get(factoryId)?.name,
+          compactInFlight: id => delivery.isQuickCompactInFlight(id),
         },
       },
     ));

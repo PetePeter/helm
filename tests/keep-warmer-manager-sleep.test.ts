@@ -25,6 +25,7 @@ function setup(patch: Record<string, unknown> = {}, compactFails = false) {
   const pings: string[] = [];
   const escapes: string[] = [];
   const compacts: Array<[string, string]> = [];
+  const inFlight = { value: false };
   const warmer = new KeepWarmer(sessions, async id => { pings.push(id); }, () => ({ cacheExpireMinutes: 5 }), {
     now: () => clock.now,
     managerSleep: {
@@ -34,6 +35,7 @@ function setup(patch: Record<string, unknown> = {}, compactFails = false) {
         compacts.push([id, handover]);
       },
       factoryName: () => 'Alpha',
+      compactInFlight: () => inFlight.value,
     },
   });
   /** The hook answering our last action a second later, then the clock going stale again. */
@@ -44,7 +46,7 @@ function setup(patch: Record<string, unknown> = {}, compactFails = false) {
     clock.now += DUE;
     await warmer.tick();
   };
-  return { sessions, warmer, clock, pings, escapes, compacts, answerAndIdle };
+  return { sessions, warmer, clock, pings, escapes, compacts, answerAndIdle, inFlight };
 }
 
 async function pingToSleep(t: ReturnType<typeof setup>) {
@@ -141,6 +143,28 @@ describe('KeepWarmer manager sleep', () => {
     const t = setup();
     await pingToSleep(t);
     t.sessions.updateSession('m1', { keepWarm: undefined });
+    await t.warmer.tick();
+    expect(t.warmer.isAsleep('m1')).toBe(false);
+  });
+
+  it('the compact moving the clock twice (clear, then reload) is not a wake; real input after it is', async () => {
+    const t = setup();
+    t.inFlight.value = true;
+    await pingToSleep(t);
+    // /clear stamps the clock, settles, then the reload prompt stamps it again.
+    t.sessions.updateSession('m1', { lastPromptAt: t.clock.now + 1_000 });
+    t.clock.now += 2_000;
+    await t.warmer.tick();
+    t.sessions.updateSession('m1', { lastPromptAt: t.clock.now + 1_000 });
+    t.clock.now += 2_000;
+    t.inFlight.value = false;
+    await t.warmer.tick();
+    t.clock.now += 10 * DUE;
+    await t.warmer.tick();
+    expect(t.warmer.isAsleep('m1')).toBe(true);
+    expect(t.pings).toHaveLength(MANAGER_SLEEP_AFTER_PINGS);
+    t.sessions.updateSession('m1', { lastPromptAt: t.clock.now });
+    t.clock.now += 1_000;
     await t.warmer.tick();
     expect(t.warmer.isAsleep('m1')).toBe(false);
   });

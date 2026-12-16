@@ -172,6 +172,8 @@ export class HelmSessionDeliveryService {
   private compactSnapshot?: (sessionId: string) => void;
   /** Sessions with a compaction queued behind their idle wait. */
   private readonly compactsPending = new Set<string>();
+  /** Quick compacts from call until their reload prompt has landed (clear, then reload, both touch the cache clock). */
+  private readonly quickCompactsInFlight = new Set<string>();
 
   /**
    * Late-bind the G9 reminder-delivery resolver used by the ContextInjector.
@@ -693,6 +695,8 @@ export class HelmSessionDeliveryService {
     if (session.frozen) this.sessionManager.setSessionFrozen(session.id, false);
     logger.info(`[HelmSessionDelivery] session_quick_compact for "${session.name}" (${session.id}) → ${transcriptFile}`);
     this.compactsPending.add(session.id);
+    this.quickCompactsInFlight.add(session.id);
+    const landed = () => this.quickCompactsInFlight.delete(session.id);
     const clear = () => this.clearSession(session.id, {
       ...(options.senderSessionId ? { senderSessionId: options.senderSessionId } : {}),
       ...(options.senderSessionName ? { senderSessionName: options.senderSessionName } : {}),
@@ -708,11 +712,15 @@ export class HelmSessionDeliveryService {
         configLoader: this.configLoader,
         contextText: buildTranscriptResumePrompt(transcriptFile, options.handover),
         ...(this.handover ? {
-          armContextText: (sessionId: string, text: string) => this.handover?.arm(sessionId, text, { floorMs: 0, escRetry: true }),
+          armContextText: (sessionId: string, text: string) => {
+            this.handover?.arm(sessionId, text, { floorMs: 0, escRetry: true });
+            void this.handover?.whenSettled(sessionId).finally(landed);
+          },
         } : {}),
         fallbackCompleteDelayMs: 0,
       });
-    }, withdrawCompactRequest)
+      if (!this.handover) landed();
+    }, (error) => { landed(); return withdrawCompactRequest(error); })
       .finally(() => this.compactsPending.delete(session.id));
     // A half-typed composer or open menu can swallow the /clear: the stop action
     // unwedges it and interrupts any turn, whose Stop the injector lets through
@@ -734,6 +742,11 @@ export class HelmSessionDeliveryService {
    * agent re-reading its own "compact me" turn would otherwise compact twice.
    * A context reading older than that compaction is stale, so it counts as green.
    */
+  /** A quick compact is still between its call and its reload prompt landing. */
+  isQuickCompactInFlight(sessionId: string): boolean {
+    return this.quickCompactsInFlight.has(sessionId);
+  }
+
   private alreadyCompacted(session: SessionInfo, tool: string): boolean {
     // One already waiting for the session to go idle will do the job.
     if (this.compactsPending.has(session.id)) {
