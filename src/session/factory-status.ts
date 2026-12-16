@@ -7,6 +7,7 @@ import type { Factory, FactoryNode, FactoryStatus, MemberNode, RoleWriteScope } 
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID } from './role-manager.js';
 import { samePath, worktreeRoot } from './factory-git.js';
+import { factoryEvents } from './factory-event-log.js';
 import { worstFactoryCap, type FactoryCap } from './quota-cap.js';
 
 export interface FactoryStatusSource {
@@ -58,6 +59,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     asks: (factory.asks ?? []).map(ask => ({ ...ask })),
     settledAsks: (factory.settledAsks ?? []).map(ask => ({ ...ask })),
     merges: (factory.merges ?? []).map(merge => ({ ...merge })),
+    events: factoryEvents(factory),
     members: roots.map(memberNode),
   };
 }

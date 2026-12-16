@@ -19,7 +19,7 @@ import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, type FactorySessionView } from '../../factory/factory-navigator.js';
-import { buildFactoryBoard, heldPlanIds, memberRow, recentMerges, selectFactoryPlans, selectPushFailure, type BoardLane } from '../../factory/factory-board.js';
+import { buildFactoryBoard, EVENT_TAG, heldPlanIds, memberRow, recentMerges, selectFactoryPlans, selectPushFailure, type BoardLane } from '../../factory/factory-board.js';
 import { usePlansStore } from '../../stores/plans.js';
 import {
   allMembers,
@@ -82,6 +82,9 @@ const merges = computed(() => recentMerges(factory.value));
 const pushFailure = computed(() => selectPushFailure(factory.value));
 const railVisible = computed(() => rail.value.open.length > 0 || rail.value.settled.length > 0 || merges.value.length > 0);
 const settledOpen = ref(false);
+/** Newest first, built backend-side (session/factory-event-log.ts). Rows are display only; the toggle is the one stop. */
+const events = computed(() => factory.value?.events ?? []);
+const logOpen = ref(false);
 const pausing = ref(false);
 const capView = computed(() => factory.value ? factoryCapView(factory.value.cap, now.value) : null);
 const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? [], sessionIndex.value, now.value));
@@ -123,6 +126,7 @@ const floor = computed(() => floorRows({
   hasSwitcher: store.factories.length > 1,
   bannerOpenable: bannerOpenable.value,
   rail: railVisible.value ? rail.value : undefined,
+  log: events.value.length > 0,
 }));
 
 function currentStop(root: HTMLElement): string | null {
@@ -342,6 +346,31 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           </template>
         </aside>
       </div>
+
+      <footer v-if="events.length" class="factory-log" aria-label="Event log">
+        <ol v-if="logOpen" class="factory-log__list">
+          <li v-for="event in events" :key="`${event.kind}-${event.at}-${event.text}`" class="factory-log__row" :title="event.detail">
+            <span class="factory-log__age">{{ ago(event.at) }}</span>
+            <Badge :tone="EVENT_TAG[event.kind].tone">{{ EVENT_TAG[event.kind].label }}</Badge>
+            <span class="factory-log__text">{{ event.text }}</span>
+          </li>
+        </ol>
+        <div class="factory-log__bar">
+          <button
+            type="button"
+            class="factory-rail__toggle focusable"
+            :data-focus-id="floorFocusId.log"
+            :aria-expanded="logOpen"
+            @click="logOpen = !logOpen"
+          >{{ logOpen ? '▾' : '▴' }} Log ({{ events.length }})</button>
+          <template v-if="!logOpen">
+            <span v-for="event in events.slice(0, 3)" :key="`${event.kind}-${event.at}-${event.text}`" class="factory-log__tick" :title="event.detail">
+              <Badge :tone="EVENT_TAG[event.kind].tone">{{ EVENT_TAG[event.kind].label }}</Badge>
+              <span class="factory-log__text">{{ event.text }}</span>
+            </span>
+          </template>
+        </div>
+      </footer>
     </template>
   </section>
 </template>
@@ -531,6 +560,46 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
   font: inherit;
   font-size: var(--font-size-sm);
 }
+
+.factory-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-top: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+}
+.factory-log__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.factory-log__tick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+.factory-log__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  max-height: 30vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.factory-log__row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+.factory-log__age { flex: none; min-width: 7em; color: var(--text-secondary); }
+.factory-log__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 
 .factory-managers {
   display: flex;

@@ -527,8 +527,8 @@ export class HelmControlService extends EventEmitter {
         return id ? [{ id, name: configLoader.getCliTypeLabel(id) }] : [];
       }),
     });
-    this.sessionService.setCloseGate(session => this.factoryService.closeBlock(session));
-    (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.closeBlock(session));
+    this.sessionService.setCloseGate(session => this.factoryService.refuseClose(session));
+    (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.refuseClose(session));
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
@@ -1867,13 +1867,13 @@ export class HelmControlService extends EventEmitter {
     // A session row that names no profile belongs to this service's.
     const sender = party && !party.userProfileId && profile ? { ...party, userProfileId: profile } : party;
     if (isFleetSessionId(targetRef)) {
-      this.assertVerdict(canDeliver(sender, { id: targetRef, name: targetRef }, this.factoryNameOf));
+      this.assertVerdict(canDeliver(sender, { id: targetRef, name: targetRef }, this.factoryNameOf), sender, { id: targetRef, name: targetRef });
       return null;
     }
     const target = this.sessionManager.getSession(targetRef) ?? this.uniqueSessionByName(targetRef);
     if (!target) return null;
     // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
-    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId()));
+    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId()), sender, target);
     return target;
   }
 
@@ -1894,10 +1894,20 @@ export class HelmControlService extends EventEmitter {
     return matches[0] ?? null;
   }
 
-  /** A refused send is an error back to the sender, never a silent drop, and it leaves a trace in the log. */
-  private assertVerdict(verdict: ReturnType<typeof canDeliver>): void {
+  /**
+   * A refused send is an error back to the sender, never a silent drop, and it leaves a trace in the log
+   * and on the floor's event log of the factory it touched (the sender's, else the target's).
+   */
+  private assertVerdict(verdict: ReturnType<typeof canDeliver>, sender: MessagingParty | null, target: MessagingParty): void {
     if (!verdict.allowed) {
       logger.warn(`[Factory] Send refused by the messaging boundary: ${verdict.reason}`);
+      const factoryId = sender?.factoryId ?? target.factoryId;
+      if (factoryId && this.factoryManager?.get(factoryId)) {
+        this.factoryManager.recordEvent(factoryId, {
+          at: Date.now(), kind: 'sealBlock', text: `Send ${sender?.name ?? 'the user'} → ${target.name} refused by the seal`,
+          detail: verdict.reason, ...(sender ? { sessionId: sender.id } : {}),
+        });
+      }
       throw new Error(verdict.reason);
     }
   }

@@ -200,11 +200,46 @@ flowchart TB
 ```
 
 `factory-floor-nav.ts` is pure: `floorRows` turns the board model into rows of
-stops (header, banner, managers, one row per lane, attached, rail), and
+stops (header, banner, managers, one row per lane, attached, rail, log toggle), and
 `nextFloorStop` moves over them. Stops are named by `floorFocusId`, the same helper
 the templates use for `data-focus-id`, so model and DOM cannot drift. Disabled
 controls (an unopenable banner, Queued/Done without a plans directory, an ask whose
 asker is gone) and ownerless cards are not stops. Full map: [controls.md](controls.md#factory-floor).
+
+## Event log
+
+A ticker line at the foot of the pane: `▴ Log (n)` plus the three newest events;
+the toggle expands the full list (newest first, capped at `EVENTS_KEPT` = 30). Rows
+are display only; the toggle is the one pad stop (`floorFocusId.log`, the floor's
+last row). A row's longer story (a refusal's reason, a push error) is its tooltip.
+Kind tags come from one map, `EVENT_TAG` in `factory-board.ts`, as Badge tones.
+
+Nothing is recorded twice. Half the log is already on record and is derived by
+`factoryEvents` (`src/session/factory-event-log.ts`) when `factory_status` is built;
+only kinds with no other home are stored in `Factory.events` (persisted, a
+malformed entry drops alone), each at one point:
+
+```mermaid
+flowchart LR
+    subgraph derived["Derived (factoryEvents)"]
+      M[merges] --> MG[merge / conflict]
+      A[asks, settledAsks] --> AS[ask / settle]
+    end
+    subgraph stored["Factory.events ring"]
+      SP[setPaused, on change] --> PR[pause / resume]
+      SF[settleFailedPushes] --> RT[pushRetry]
+      SPW[factory spawn] --> S[spawn]
+      SEAL[assertVerdict, seal refusal] --> SB[sealBlock]
+      CG[refuseClose, close gate] --> CR[closeRefused]
+    end
+    derived --> NODE[FactoryNode.events, newest first, capped]
+    stored --> NODE
+```
+
+The close gate records in `refuseClose`, which every close path enforces;
+`closeBlock` stays a pure query, so asking it never logs a refusal. The quota cap
+is not logged: it is computed on read, so it has no transition point, and the cap
+pill and banner already show it.
 
 ## Opening a factory from elsewhere
 
@@ -228,6 +263,7 @@ its navigator: the selection is recorded and the pane shows it once it opens.
 | `renderer/factory/factory-roles.ts` | Role tags and the chat-only rule |
 | `renderer/factory/factory-settings.ts` | Settings form validation and patch building |
 | `renderer/factory/factory-navigator.ts` | Shell navigation seam and `openFactoryPane` |
+| `src/session/factory-event-log.ts` | Event log: the stored ring (`appendEvent`) and the derived, merged view (`factoryEvents`) |
 | `renderer/factory/factory-floor-nav.ts` | Pure gamepad model: rows of stops, `nextFloorStop`, `floorFocusId` |
 | `renderer/input/pane-pad-handlers.ts` | Generic per-pane pad handler registry the input router asks first |
 | `renderer/factory/factory-pane.ts` | Pane id and tab title |

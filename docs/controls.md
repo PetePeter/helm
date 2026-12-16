@@ -188,9 +188,9 @@ The Factory pane registers a pad handler, so its D-pad moves in two dimensions i
 
 | Input | Action |
 |-------|--------|
-| D-Pad Up/Down | Next row: header buttons → ask banner → factory managers → one row per SM lane → attached sessions → rail (live asks, Settled toggle). Keeps the board column where the target lane has one, else the nearest to its left. Up from the top lane reaches the header. Edges hold, no wrap |
+| D-Pad Up/Down | Next row: header buttons → ask banner → factory managers → one row per SM lane → attached sessions → rail (live asks, Settled toggle) → event log toggle. Keeps the board column where the target lane has one, else the nearest to its left. Up from the top lane reaches the header. Edges hold, no wrap |
 | D-Pad Left/Right | Along the row. In a lane: SM row → Queued → Done → In progress → Review → Ready cards; empty columns are skipped, cards in column order |
-| A | Clicks the focused stop: a card or member row opens its primary view (FM/SM → Chat, others → terminal); Queued / Done open plan mode |
+| A | Clicks the focused stop: a card or member row opens its primary view (FM/SM → Chat, others → terminal); Queued / Done open plan mode; the log toggle expands or collapses the event log |
 
 Focus on a card shows its terminal preview. The board scrolls to keep focus in view on both axes, clear of the sticky SM column. While the settings form is open the D-pad uses the generic walk. See [factory-pane.md](factory-pane.md#gamepad).
 

@@ -20,6 +20,7 @@ export function factory(id: string, members: MemberNode[] = [], extra: Partial<F
     asks: [],
     settledAsks: [],
     merges: [],
+    events: [],
     members,
     ...extra,
   };

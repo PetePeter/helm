@@ -58,6 +58,27 @@ export interface Factory {
   paused?: boolean;
   /** The last few merges Helm made (factory_merge), oldest first (capped; see MERGES_KEPT). */
   merges?: FactoryMerge[];
+  /** Floor events with no other home (spawn, pause, push retry, refusals), oldest first (capped; see EVENTS_KEPT). */
+  events?: FactoryEvent[];
+}
+
+/**
+ * What the floor's event log shows. merge / conflict / ask / settle are derived from the merge and ask
+ * lists (session/factory-event-log.ts); the rest are recorded in `Factory.events`, one point each.
+ */
+export const FACTORY_EVENT_KINDS = ['spawn', 'merge', 'conflict', 'ask', 'settle', 'pause', 'resume', 'pushRetry', 'sealBlock', 'closeRefused'] as const;
+export type FactoryEventKind = typeof FACTORY_EVENT_KINDS[number];
+
+/** One line of the floor's event log. */
+export interface FactoryEvent {
+  at: number;
+  kind: FactoryEventKind;
+  /** One short line for the ticker. */
+  text: string;
+  /** The longer story (a refusal's reason, a push error), shown on hover. */
+  detail?: string;
+  sessionId?: string;
+  planId?: string;
 }
 
 /** What happened to the push after a merge: pushed, failed, not the target branch (local), or pushToRemote off. */
@@ -137,6 +158,8 @@ export interface FactoryNode {
   settledAsks: FactorySettledAsk[];
   /** Recent merges, oldest first. */
   merges: FactoryMerge[];
+  /** The event log, newest first: derived merge/ask events plus the recorded ones (capped; see EVENTS_KEPT). */
+  events: FactoryEvent[];
   /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
   members: MemberNode[];
 }
