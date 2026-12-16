@@ -184,6 +184,12 @@ export class HelmSessionService {
     this.sessionTodosLookup = lookup;
   }
 
+  /** Late-bound: a factory's display name, for the factory fields on each session row. */
+  setFactoryNameLookup(lookup: (factoryId: string) => string | undefined): void {
+    this.factoryNameLookup = lookup;
+  }
+  private factoryNameLookup: ((factoryId: string) => string | undefined) | null = null;
+
   /** Late-bound: carries a session's artifacts to the session that continues it. */
   setSessionArtifactCopier(copier: (fromSessionId: string, toSessionId: string) => (() => void) | void): void {
     this.copySessionArtifacts = copier;
@@ -710,6 +716,26 @@ export class HelmSessionService {
       ...(session.subagentOf ? { subagentOf: session.subagentOf } : {}),
       ...(session.pendingSubagents ? { pendingSubagents: session.pendingSubagents } : {}),
       ...(todos?.length ? { todos } : {}),
+      ...this.factoryFieldsOf(session),
+    };
+  }
+
+  /**
+   * The Software Factory fields a remote list (the phone) needs to draw factory groups
+   * without the factory tree: the parent is sent only when it is in the same factory,
+   * matching buildFactoryStatus, where any other member is a root.
+   */
+  private factoryFieldsOf(session: SessionInfo): Partial<SessionSummary> {
+    if (!session.factoryId) return {};
+    const parent = session.createdBySessionId ? this.sessionManager.getSession(session.createdBySessionId) : null;
+    const factoryName = this.factoryNameLookup?.(session.factoryId);
+    return {
+      factoryId: session.factoryId,
+      ...(factoryName ? { factoryName } : {}),
+      ...(session.factoryRoleId ? { factoryRoleId: session.factoryRoleId } : {}),
+      ...(parent?.factoryId === session.factoryId ? { parentSessionId: parent.id } : {}),
+      ...(session.roleEnforcement ? { roleEnforcement: session.roleEnforcement } : {}),
+      ...(session.surfaced ? { surfaced: true } : {}),
     };
   }
 

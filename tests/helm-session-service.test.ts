@@ -252,6 +252,32 @@ describe('HelmSessionService.listSessions', () => {
   });
 });
 
+describe('HelmSessionService.listSessions factory fields (phone wire)', () => {
+  it('carries factory membership, name and a same-factory parent; nothing for a normal session', () => {
+    const sessionManager = makeSessionManager([
+      { id: 'fm', name: 'FM', cliType: 'claude-code', factoryId: 'f1', factoryRoleId: 'factory-manager', createdBySessionId: 'outsider' },
+      { id: 'w', name: 'W', cliType: 'claude-code', factoryId: 'f1', factoryRoleId: 'worker', createdBySessionId: 'fm', roleEnforcement: 'partial' },
+      { id: 'other', name: 'O', cliType: 'claude-code', factoryId: 'f2', createdBySessionId: 'fm', surfaced: true },
+      { id: 'outsider', name: 'N', cliType: 'claude-code', createdBySessionId: 'fm' },
+    ] as any);
+    const service = new HelmSessionService(sessionManager as any, makePtyManager() as any, makeConfigLoader() as any, makePlanManager() as any);
+    service.setFactoryNameLookup(id => (id === 'f1' ? 'Mill' : undefined));
+
+    const byId = new Map(service.listSessions().map(s => [s.id, s]));
+    expect(byId.get('fm')).toMatchObject({ factoryId: 'f1', factoryName: 'Mill', factoryRoleId: 'factory-manager' });
+    expect(byId.get('fm')).not.toHaveProperty('parentSessionId');
+    expect(byId.get('w')).toMatchObject({ factoryId: 'f1', factoryRoleId: 'worker', parentSessionId: 'fm', roleEnforcement: 'partial' });
+    // A parent in another factory is not a parent: the member is a root of its own factory.
+    expect(byId.get('other')).toMatchObject({ factoryId: 'f2', surfaced: true });
+    expect(byId.get('other')).not.toHaveProperty('parentSessionId');
+    expect(byId.get('other')).not.toHaveProperty('factoryName');
+    const normal = byId.get('outsider')!;
+    for (const key of ['factoryId', 'factoryName', 'factoryRoleId', 'parentSessionId', 'roleEnforcement', 'surfaced']) {
+      expect(normal).not.toHaveProperty(key);
+    }
+  });
+});
+
 describe('HelmSessionService.spawnCli profile cwd', () => {
   it('rejects a configured MCP directory outside the caller profile project folders', () => {
     const project = join(contextDir, 'profile-two-project');

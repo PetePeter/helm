@@ -240,6 +240,16 @@ export interface SessionSummary {
   pendingSubagents?: number;
   /** Open and waiting todos, included only when at least one remains. */
   todos?: Array<{ id: string; text: string; waiting: boolean }>;
+  /** Software Factory membership (docs/software-factory.md); all absent for a session in no factory. */
+  factoryId?: string;
+  factoryName?: string;
+  /** Absent = adhoc. */
+  factoryRoleId?: string;
+  /** The member that spawned this one, only when it is in the same factory (else this is a root). */
+  parentSessionId?: string;
+  roleEnforcement?: 'partial' | 'none';
+  /** A manager with a question to the user open. */
+  surfaced?: boolean;
 }
 
 /** What a session reference resolves to, for callers that need no more than its identity. */
@@ -706,6 +716,7 @@ export class HelmControlService extends EventEmitter {
   /** Wire the FactoryManager behind the factory_* MCP tools. */
   setFactoryManager(manager: FactoryManager): void {
     this.factoryManager = manager;
+    this.sessionService.setFactoryNameLookup(id => manager.get(id)?.name);
     this.sessionService.setPendingMover((from, to) => { manager.movePending(from, to); });
     // A session that asked the user a question and then closes can never settle it; the factory's one slot would stay taken.
     (this.sessionManager as Partial<EventEmitter>).on?.('session:removed', (event: { sessionId?: string; reason?: string }) => {
