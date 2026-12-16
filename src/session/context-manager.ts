@@ -51,6 +51,10 @@ export class ContextManager extends EventEmitter {
       .sort((a, b) => a.createdAt - b.createdAt || a.title.localeCompare(b.title));
   }
 
+  listArchivedForProject(projectId: string): ContextNode[] {
+    return [...this.contexts.values()].filter((context) => context.projectId === projectId && !!context.archivedAt);
+  }
+
   get(id: string): ContextNode | null {
     return this.contexts.get(id) ?? null;
   }

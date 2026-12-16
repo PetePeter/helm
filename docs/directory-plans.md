@@ -270,6 +270,15 @@ The header's **Clear unused** button archives stale records in the current proje
 - **Order:** completed plans, then empty sequences, then unreferenced contexts. Archiving a sequence releases its context bindings, so a context bound only to empty sequences is counted and cleared in the same pass. A sequence whose only members are archived plans counts as empty.
 - The preview counts are taken before anything is archived, so sequences or contexts freed only by archiving completed plans are cleared but not yet in the count.
 
+### Archive view (P-2601)
+
+The planner's third view toggle, **🗄 Archive**, is a read-only list of everything the Clear actions archived for the current directory's project (scoped like the plan list): plans, sequences and contexts, newest archive first, each with its kind, P-number (plans) and archive date (yyyy/mm/dd).
+
+- **Search** by title, or by P-number (`P-2600`, `p2600`, `2600`) — a number matches whole P-numbers only, so `P-26` never finds P-2600.
+- **Expand** a row (click, A or Enter) to read its description, mission or context body; the same key or B (Esc) collapses it. There are no edit controls; X and Y do nothing here. B on a collapsed row closes the planner, as elsewhere.
+- **Live:** the view refreshes on `plan:changed` (context changes are forwarded on the same channel). Data comes from the `plan:archive-list` IPC channel (`planArchiveList` in the preload bridge), which logs each list's count and any failure; renderer load errors are logged and shown in place.
+- The view is not persisted: a folder reopens in List view.
+
 ```mermaid
 flowchart LR
     A[Clear unused] --> B[plan:cleanup-counts] --> C{anything?}

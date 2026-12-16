@@ -5,6 +5,7 @@ import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
 import { deliverPromptSequence } from '../sequence-delivery.js';
 import { navigatePlanList, planListState, type PlanListSource } from './plan-list-state.js';
+import { moveArchiveSelection, toggleArchiveRow } from './plan-archive-state.js';
 import { visibleIdsOf } from './plan-list-model.js';
 import { hidePlanDeleteConfirm, showPlanDeleteConfirm } from '../stores/modal-bridge.js';
 import { bulkCleanup, setBulkCleanupCallback } from '../stores/modal-bridge.js';
@@ -703,6 +704,7 @@ export function getSelectedContextId(): string | null {
 }
 
 export function handlePlanScreenDpad(dir: string): boolean {
+  if (planListState.view === 'archive') return moveArchiveSelection(dir as 'up' | 'down' | 'left' | 'right');
   planScreenState.selectedIds.clear();
   if (planListState.view === 'list') {
     // The list walks its own render order (Outline or Status), not layout layers.
@@ -751,6 +753,11 @@ export function planListSource(): PlanListSource {
 }
 
 export function handlePlanScreenAction(button: string): boolean {
+  if (planListState.view === 'archive') {
+    // Read-only: A toggles the row body, every other action is swallowed.
+    if (button === 'A') toggleArchiveRow();
+    return button === 'A' || button === 'X' || button === 'Y';
+  }
   if (button === 'A') {
     if (planScreenState.selectedContextId) {
       const ctx = planScreenState.contexts.find((c) => c.id === planScreenState.selectedContextId);

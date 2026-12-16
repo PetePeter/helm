@@ -523,6 +523,14 @@ export class PlanManager extends EventEmitter {
     });
   }
 
+  /** Archived plans and sequences for a directory, scoped like getForDirectory. */
+  getArchivedForDirectory(dirPath: string): { plans: PlanItem[]; sequences: PlanSequence[] } {
+    const projectId = this.resolveProjectId(dirPath);
+    const owned = (x: { projectId?: string; dirPath: string; archivedAt?: number }) =>
+      !!x.archivedAt && (projectId && x.projectId ? x.projectId === projectId : x.dirPath === dirPath);
+    return { plans: [...this.items.values()].filter(owned), sequences: [...this.sequences.values()].filter(owned) };
+  }
+
   /** Get all directories that currently have plans. */
   getAllPlanDirectories(): string[] {
     return [...new Set([...this.items.values()].filter((item) => !item.archivedAt).map((item) => item.dirPath))];

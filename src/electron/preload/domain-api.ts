@@ -3,6 +3,7 @@ import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
 import type { SessionMission, SessionUpdatedEvent } from '../../types/session.js';
 import type { PlanItem } from '../../types/plan.js';
+import type { ArchiveRow } from '../../session/archive-list.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
@@ -978,6 +979,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Get all plan items for a directory */
   planList: (dirPath: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:list', dirPath),
+
+  /** Archived plans, sequences and contexts for a directory's project (read-only, newest first) */
+  planArchiveList: (dirPath: string): Promise<ArchiveRow[]> =>
+    ipcRenderer.invoke('plan:archive-list', dirPath),
 
   /** Create a new plan item */
   planCreate: (dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research', autoImplement?: boolean) =>
