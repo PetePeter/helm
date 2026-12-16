@@ -11,6 +11,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { sessionsState } from './screens/sessions-state.js';
 import { useAppStore } from './stores/app.js';
 import { startNewItemPulses } from './composables/useNewItemPulse.js';
+import { watchProjects } from './projects-sync.js';
 import { adoptTerminalHost, getTerminalManager } from './runtime/terminal-provider.js';
 import { getCliDisplayName } from './utils.js';
 import { initConfigCache } from './bindings.js';
@@ -962,9 +963,11 @@ watch(() => {
 }, { flush: 'post' });
 
 let stopNewItemPulses: (() => void) | null = null;
+let stopWatchingProjects: (() => void) | null = null;
 
 onMounted(async () => {
   stopNewItemPulses = startNewItemPulses();
+  stopWatchingProjects = watchProjects();
   const dockLoad = await dockWorkspace.loadPersisted();
   dockWorkspace.switchSessionTabs(null, state.activeSessionId ?? null);
   if (dockLoad.source === 'persisted') syncViewFromDockLayout();
@@ -1110,6 +1113,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopNewItemPulses?.();
+  stopWatchingProjects?.();
   peerSessionPanes.stop();
   factoryPane.stop();
   uninstallFactoryNavigator();
