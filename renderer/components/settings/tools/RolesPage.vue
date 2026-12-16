@@ -14,7 +14,7 @@ import { factoryClient, skillsClient } from '../../../ipc/clients.js';
 import { useAutosave, trackSave } from '../../../composables/useAutosave.js';
 import type { RoleDefinition, RoleEnforcementTable, RoleUsage, RoleWriteScope } from '../../../../src/types/factory.js';
 import { cloneRoleDraft, deleteWarning, newRoleId, roleBriefError, roleIsDeletable, roleIsLocked, roleNameError } from './role-form.js';
-import { ENFORCEMENT_LABELS, ENFORCEMENT_TONES, noFullEnforcementNote, roleRunsOn, weakToolsNote } from './enforcement-view.js';
+import { ENFORCEMENT_LABELS, ENFORCEMENT_TONES, ROLE_WRITE_TAGS, noFullEnforcementNote, roleRunsOn, weakToolsNote } from './enforcement-view.js';
 
 defineProps<{ profileName?: string }>();
 const emit = defineEmits<{ 'open-tool': [toolKey: string] }>();
@@ -24,7 +24,6 @@ const WRITE_OPTIONS: ReadonlyArray<{ id: RoleWriteScope; label: string; hint: st
   { id: 'worktree', label: 'Own worktree', hint: 'Helm cuts a worktree and branch per session; writes outside it are denied.' },
   { id: 'any', label: 'Anywhere', hint: 'No limit. This is how a normal session behaves.' },
 ];
-const WRITE_TAGS: Record<RoleWriteScope, string> = { none: 'read only', worktree: 'worktree', any: 'any' };
 
 const roles = ref<RoleDefinition[]>([]);
 const table = ref<RoleEnforcementTable>({});
@@ -41,7 +40,7 @@ const items = computed(() => roles.value.map(role => ({
   id: role.id,
   name: role.name,
   detail: role.id === 'adhoc' ? 'default, locked' : role.brief.split('\n')[0]?.slice(0, 60) ?? '',
-  tag: WRITE_TAGS[role.write],
+  tag: ROLE_WRITE_TAGS[role.write],
 })));
 const locked = computed(() => draft.value ? roleIsLocked(draft.value.id) : true);
 const nameError = computed(() => draft.value ? roleNameError(draft.value.name, roles.value, draft.value.id) : null);

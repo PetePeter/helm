@@ -8,7 +8,7 @@ import { quotaCapVerdict } from '../src/session/quota-cap.js';
 import type { QuotaUsageReading } from '../src/session/quota-usage.js';
 import type { RoleDefinition, RoleEnforcementTable } from '../src/types/factory.js';
 import { cloneRoleDraft, deleteWarning, newRoleId, roleBriefError, roleNameError, roleIsDeletable, roleIsLocked } from '../renderer/components/settings/tools/role-form.js';
-import { noFullEnforcementNote, roleRunsOn, toolEnforcement, weakToolsNote } from '../renderer/components/settings/tools/enforcement-view.js';
+import { noFullEnforcementNote, rolePickerOptions, rolePickerWarning, roleRunsOn, toolEnforcement, weakToolsNote } from '../renderer/components/settings/tools/enforcement-view.js';
 import { accountCardView, quotaBarTone } from '../renderer/components/settings/tools/account-view.js';
 
 const roles: RoleDefinition[] = BUILTIN_ROLES.map(r => ({ ...r, skills: [...r.skills] }));
@@ -162,5 +162,39 @@ describe('tool hook status', () => {
     expect(toolHookView('cmd', 'cli', '', [])).toMatchObject({ state: 'unmapped', action: null, warns: false });
     expect(toolHookView('llama', 'api', '', [])).toMatchObject({ state: 'not-applicable', action: null });
     expect(toolHookView('comfy', 'comfyui', '', [])).toMatchObject({ state: 'not-applicable', action: null });
+  });
+});
+
+describe('New session role picker', () => {
+  const table: RoleEnforcementTable = {
+    copilot: { name: 'GitHub Copilot CLI', roles: {
+      'factory-manager': { level: 'partial', reason: 'Hook policy only' },
+      'sequence-manager': { level: 'partial', reason: 'Hook policy only' },
+      worker: { level: 'partial', reason: 'Hook policy only' },
+      reviewer: { level: 'partial', reason: 'Hook policy only' },
+    } },
+    claude: { name: 'Claude Code', roles: { reviewer: { level: 'full', reason: 'Hooks are installed' } } },
+    cmd: { name: 'cmd', roles: { reviewer: { level: 'none', reason: 'Plain shell' } } },
+  };
+
+  it('lists Ad hoc first with no level, then every role with its scope and level on the chosen tool', () => {
+    const options = rolePickerOptions(roles, table, 'copilot');
+    expect(options[0]).toMatchObject({ id: 'adhoc', level: null });
+    expect(options.find(o => o.id === 'reviewer')).toMatchObject({ scope: 'read only', level: 'partial' });
+  });
+
+  it('disables a role session_create cannot start, with the shared reason', () => {
+    const worker = rolePickerOptions(roles, table, 'copilot').find(o => o.id === 'worker');
+    expect(worker?.disabledHint).toMatch(/factory_spawn/);
+    expect(rolePickerOptions(roles, table, 'copilot').find(o => o.id === 'reviewer')?.disabledHint).toBeUndefined();
+  });
+
+  it('warns only for a partial or none level, with the wording session_create returns', () => {
+    expect(rolePickerWarning(table, 'claude', roles.find(r => r.id === 'reviewer')!)).toBeNull();
+    expect(rolePickerWarning(table, 'cmd', roles.find(r => r.id === 'adhoc')!)).toBeNull();
+    const none = rolePickerWarning(table, 'cmd', roles.find(r => r.id === 'reviewer')!);
+    expect(none).toMatchObject({ level: 'none' });
+    expect(none?.text).toMatch(/^cmd cannot enforce the Reviewer role at all: Plain shell\. .*nothing stops it from writing\.$/);
+    expect(rolePickerWarning(table, 'copilot', roles.find(r => r.id === 'reviewer')!)?.level).toBe('partial');
   });
 });

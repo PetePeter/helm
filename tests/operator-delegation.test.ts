@@ -114,7 +114,7 @@ describe('trackOperatorTask', () => {
 describe('session_create from the operator', () => {
   class SpawningPort extends FakePort {
     spawned = 0;
-    spawnCli() {
+    async createSession() {
       this.spawned += 1;
       return { id: 'worker' };
     }

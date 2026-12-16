@@ -16,6 +16,7 @@ import type { SessionAddedEvent, SessionInfo, SessionRemovedEvent, SessionUpdate
 export interface FactoryHandlerService {
   factoryStatus(): FactoryStatus;
   roleEnforcementTable(): Promise<RoleEnforcementTable>;
+  createSession(callerSessionId: undefined, params: { cliType: string; dirPath: string; roleId: string; initialPrompt?: string }): Promise<{ id: string; roleWarning?: string }>;
   quotaAccounts(): QuotaAccountView[];
   roleUsage(): RoleUsage;
   setRole(callerSessionId: string | undefined, input: Partial<RoleDefinition> & { id: string }): RoleDefinition;
@@ -65,6 +66,12 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:role-usage', (): RoleUsage => deps.getService().roleUsage());
   ipcMain.handle('factory:accounts', (): QuotaAccountView[] => deps.getService().quotaAccounts());
   ipcMain.handle('factory:enforcement', (): Promise<RoleEnforcementTable> => deps.getService().roleEnforcementTable());
+  // The New session dialog with a role: the user is the caller, so this is session_create's path with no caller session.
+  ipcMain.handle('session:create-with-role', (_event, params: { cliType: string; dirPath: string; roleId: string; initialPrompt?: string }) =>
+    deps.getService().createSession(undefined, {
+      cliType: params.cliType, dirPath: params.dirPath, roleId: params.roleId,
+      ...(typeof params.initialPrompt === 'string' ? { initialPrompt: params.initialPrompt } : {}),
+    }));
   ipcMain.handle('factory:create', (_event, params: CreateFactoryParams): Factory => deps.factoryManager.create(params));
   ipcMain.handle('factory:update', (_event, id: string, update: UpdateFactoryParams): Factory => deps.factoryManager.update(id, update));
   ipcMain.handle('factory:delete', (_event, id: string): { ok: true } => { deps.factoryManager.delete(id); return { ok: true }; });

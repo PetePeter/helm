@@ -1,8 +1,9 @@
 import { ref } from 'vue';
 import { getActiveSessionDir } from '../stores/app.js';
 import { sessionsState } from '../screens/sessions-state.js';
-import { gridClient, patternsClient, schedulerClient } from '../ipc/clients.js';
-import { setDirPickerBridge } from '../screens/sessions-spawn.js';
+import { factoryClient, gridClient, patternsClient, schedulerClient } from '../ipc/clients.js';
+import { setDirPickerBridge, takePendingContextText } from '../screens/sessions-spawn.js';
+import { ADHOC } from '../components/settings/tools/role-form.js';
 import { openDirPicker, dirPicker, closeConfirm, setCloseConfirmCallback } from '../stores/modal-bridge.js';
 import { usePeers } from './usePeers.js';
 import { useToast } from './useToast.js';
@@ -164,8 +165,12 @@ export function useSidebarController(deps: SidebarControllerDeps) {
   }
 
   /** The directory picker carries the machine selected before tool selection. */
-  async function onDirPickerSelect(path: string, selectedCliType = dirPicker.cliType, machineId = ''): Promise<void> {
-    if (!machineId) { await deps.doSpawn(selectedCliType, path); return; }
+  async function onDirPickerSelect(path: string, selectedCliType = dirPicker.cliType, machineId = '', roleId = ADHOC): Promise<void> {
+    if (!machineId) {
+      if (roleId !== ADHOC) await spawnWithRole(selectedCliType, path, roleId);
+      else await deps.doSpawn(selectedCliType, path);
+      return;
+    }
 
     let remoteSessionId: string;
     try {
@@ -187,6 +192,22 @@ export function useSidebarController(deps: SidebarControllerDeps) {
 
     await refreshSessions();
     await deps.navStore.navigateToSession(remoteSessionId);
+  }
+
+  /**
+   * A role spawn is session_create's spawn (session:create-with-role): main starts the PTY with the
+   * role's limits and records the level. The warning was already shown and accepted in the picker.
+   */
+  async function spawnWithRole(cliType: string, dirPath: string, roleId: string): Promise<void> {
+    const initialPrompt = takePendingContextText();
+    try {
+      const created = await factoryClient.createSessionWithRole({ cliType, dirPath, roleId, ...(initialPrompt ? { initialPrompt } : {}) });
+      await refreshSessions();
+      await deps.navStore.navigateToSession(created.id);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      useToast().addToast({ message: `Could not start the session: ${reason}`, type: 'error', persistent: true, key: 'role-spawn-error' });
+    }
   }
 
   function onSortChange(field: string, direction: 'asc' | 'desc'): void {

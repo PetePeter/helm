@@ -46,6 +46,13 @@ export function setPendingContextText(text: string | null): void {
   pendingContextText = text;
 }
 
+/** Hand the pending context to a spawn that does not go through doSpawn (a role spawn), once. */
+export function takePendingContextText(): string | null {
+  const text = pendingContextText;
+  pendingContextText = null;
+  return text;
+}
+
 /** Track last session switch time to debounce false activity from focus-induced PTY responses */
 export let lastSwitchTime = 0;
 

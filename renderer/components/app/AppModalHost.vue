@@ -13,6 +13,9 @@ import {
   runtimeGroupClose, getRuntimeGroupCloseCallback, closeRuntimeGroupCloseModal,
   runtimeGroupMove, closeRuntimeGroupMoveSubmenu,
 } from '../../stores/modal-bridge.js';
+import { computed } from 'vue';
+import { useRolePicker } from '../../composables/useRolePicker.js';
+import { ADHOC } from '../settings/tools/role-form.js';
 import { useRuntimeGroupActions } from '../../composables/useRuntimeGroupActions.js';
 import type { ScheduledTask, ScheduledTaskHistoryEntry } from '../../../src/types/scheduled-task.js';
 import CloseConfirmModal from '../modals/CloseConfirmModal.vue';
@@ -53,7 +56,9 @@ defineProps<{
 const emit = defineEmits<{
   'close-session': [sessionId: string];
   'context-menu-action': [action: ContextMenuAction];
-  'dir-select': [path: string, cliType: string, machineId: string];
+  'dir-select': [path: string, cliType: string, machineId: string, roleId: string];
+  /** "Choose another tool" in the role warning: reopen Quick Spawn on this tool. */
+  'choose-tool': [cliType: string];
   'update:bindingEditorVisible': [visible: boolean];
   'binding-save': [binding: any];
   'update:schedulerPopupVisible': [visible: boolean];
@@ -109,10 +114,18 @@ function onQuickSpawnSelect(cliType: string, machineId?: string): void {
   cb?.(cliType, machineId);
 }
 
+// The role row is for this PC only: a remote spawn goes through the peer, which takes no role.
+const rolePicker = useRolePicker(() => dirPicker.visible && !dirPicker.machineId, () => dirPicker.cliType, () => dirPicker.roleId);
+const dirPickerRoles = computed(() => dirPicker.machineId ? undefined : rolePicker.options.value);
+
 function onDirPickerSelect(path: string, machineId = ''): void {
-  const { cliType } = dirPicker;
+  const { cliType, roleId } = dirPicker;
   closeDirPicker();
-  emit('dir-select', path, cliType, machineId);
+  emit('dir-select', path, cliType, machineId, machineId ? ADHOC : roleId);
+}
+
+function onDirPickerChooseTool(): void {
+  emit('choose-tool', dirPicker.cliType);
 }
 
 function onFormModalSave(values: Record<string, string>): void {
@@ -225,7 +238,11 @@ function onRuntimeGroupMoveCancel(): void {
     :machine-id="dirPicker.machineId"
     :loading="dirPicker.loading"
     :error="dirPicker.error"
+    :roles="dirPickerRoles"
+    v-model:role-id="dirPicker.roleId"
+    :role-warning="rolePicker.warning.value"
     @select="onDirPickerSelect"
+    @choose-tool="onDirPickerChooseTool"
     @cancel="closeDirPicker()"
   />
 

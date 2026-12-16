@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   patternCancelSchedule: vi.fn(),
   scheduledTaskDelete: vi.fn(),
   setDirPickerBridge: vi.fn(),
+  createSessionWithRole: vi.fn(),
+  pendingContext: null as string | null,
   refreshSessions: vi.fn(),
   setSortField: vi.fn(),
   setSortDirection: vi.fn(),
@@ -36,12 +38,16 @@ vi.mock('../../renderer/screens/sessions-state.js', () => ({ sessionsState: mock
 vi.mock('../../renderer/ipc/clients.js', () => ({
   configClient: {
   },
+  factoryClient: { createSessionWithRole: mocks.createSessionWithRole },
   patternsClient: { patternCancelSchedule: mocks.patternCancelSchedule },
   schedulerClient: { scheduledTaskDelete: mocks.scheduledTaskDelete },
   sessionsClient: {
   },
 }));
-vi.mock('../../renderer/screens/sessions-spawn.js', () => ({ setDirPickerBridge: mocks.setDirPickerBridge }));
+vi.mock('../../renderer/screens/sessions-spawn.js', () => ({
+  setDirPickerBridge: mocks.setDirPickerBridge,
+  takePendingContextText: () => { const text = mocks.pendingContext; mocks.pendingContext = null; return text; },
+}));
 vi.mock('../../renderer/stores/modal-bridge.js', async () => {
   const actual = await vi.importActual<typeof import('../../renderer/stores/modal-bridge.js')>('../../renderer/stores/modal-bridge.js');
   return {
@@ -169,6 +175,25 @@ describe('useSidebarController', () => {
 
     await controller.onDirPickerSelect('D:/remote/project', 'peer-cli-id', 'mac');
     expect(mocks.peerSpawnCalls).toEqual([{ peerId: 'mac', cliType: 'peer-cli-id', dirPath: 'D:/remote/project' }]);
+  });
+
+  it('starts a role session through session:create-with-role, carrying the pending context as its prompt', async () => {
+    const { controller, deps, navStore } = createController();
+    mocks.createSessionWithRole.mockResolvedValue({ id: 'role-session', roleWarning: 'cmd cannot enforce' });
+    mocks.pendingContext = 'Plan P-1';
+
+    await controller.onDirPickerSelect('C:/proj', 'cmd', '', 'reviewer');
+
+    expect(mocks.createSessionWithRole).toHaveBeenCalledWith({ cliType: 'cmd', dirPath: 'C:/proj', roleId: 'reviewer', initialPrompt: 'Plan P-1' });
+    expect(navStore.navigateToSession).toHaveBeenCalledWith('role-session');
+    expect(deps.doSpawn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the plain spawn for Ad hoc', async () => {
+    const { controller, deps } = createController();
+    await controller.onDirPickerSelect('C:/proj', 'cmd', '', 'adhoc');
+    expect(deps.doSpawn).toHaveBeenCalledWith('cmd', 'C:/proj');
+    expect(mocks.createSessionWithRole).not.toHaveBeenCalled();
   });
 
   it('spawns directly when no directories are configured', async () => {

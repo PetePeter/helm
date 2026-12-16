@@ -5,7 +5,8 @@
  */
 import { BUILTIN_ROLE_IDS, MAX_ROLE_BRIEF_CHARS, ROLE_ID_PATTERN, type RoleDefinition } from '../../../../src/types/factory.js';
 
-const ADHOC = 'adhoc';
+/** The built-in "no role": no limit to enforce, and the New session picker's default. */
+export const ADHOC = 'adhoc';
 const MAX_ID = 32;
 
 /** Ad hoc is the unrestricted default: shown, never edited. */

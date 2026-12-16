@@ -301,6 +301,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryStatus',
     'factoryRoles',
     'factoryEnforcement',
+    'createSessionWithRole',
     'factoryRoleSet',
     'factoryRoleDelete',
     'factoryRoleUsage',

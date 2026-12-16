@@ -34,6 +34,7 @@ import { isMobileSessionId } from '../mobile/mobile-identity.js';
 import { isFleetSessionId } from './peer/fleet-session-id.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
+import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
@@ -116,6 +117,18 @@ import {
   type RecycleBinRestoreInput,
   type RecycleBinSearchOptions,
 } from './services/helm-recycle-bin-service.js';
+
+/** What session_create passes on to the spawn: who asked, where it lands, and the role it works as. */
+export interface SpawnCliOptions {
+  creatorSessionId?: string;
+  runtimeGroupId?: string;
+  initialPrompt?: string;
+  expectsResponse?: boolean;
+  roleId?: string;
+  factoryId?: string;
+  roleEnforcement?: 'partial' | 'none';
+}
+
 export { parseSubmitSuffix } from './submit-suffix.js';
 
 /**
@@ -1803,21 +1816,32 @@ export class HelmControlService extends EventEmitter {
     this.sessionService.setApiContextSizeLookup(lookup);
   }
 
-  spawnCli(
-    cliType: string,
-    dirPath: string,
-    name: string | undefined,
-    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean; roleId?: string; factoryId?: string; roleEnforcement?: 'partial' | 'none' } = {},
-  ) {
+  /**
+   * session_create and the desktop New session dialog (session:create-with-role): spawn, recording how
+   * much of the role the CLI enforces. A weakly enforced role still starts and says so as roleWarning.
+   */
+  async createSession(
+    callerSessionId: string | undefined,
+    params: { cliType: string; dirPath: string; name?: string } & Omit<SpawnCliOptions, 'creatorSessionId' | 'roleEnforcement'>,
+  ): Promise<ReturnType<HelmControlService['spawnCli']> & { roleWarning?: string }> {
+    const { cliType, dirPath, name, ...opts } = params;
+    const weakRole = opts.roleId !== undefined ? await this.roleEnforcementFor(cliType, opts.roleId) : undefined;
+    const created = this.spawnCli(cliType, dirPath, name, {
+      ...(callerSessionId ? { creatorSessionId: callerSessionId } : {}),
+      ...opts,
+      ...(weakRole ? { roleEnforcement: weakRole.level } : {}),
+    });
+    return weakRole ? { ...created, roleWarning: weakRole.warning } : created;
+  }
+
+  spawnCli(cliType: string, dirPath: string, name: string | undefined, opts: SpawnCliOptions = {}) {
     this.requireCallerMaySpawn(opts.creatorSessionId, opts);
     if (opts.factoryId) {
       this.requireFactories().mustGet(opts.factoryId);
       if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
     }
-    // A worktree role writes only inside its own worktree, and only factory_spawn makes one.
-    if (opts.roleId && opts.roleId !== ADHOC_ROLE_ID && this.requireRoles().resolve(opts.roleId).write === 'worktree') {
-      throw new Error(`Role "${opts.roleId}" works inside its own git worktree: spawn it with factory_spawn, not session_create.`);
-    }
+    const block = opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? sessionCreateRoleBlock(this.requireRoles().resolve(opts.roleId)) : null;
+    if (block) throw new Error(block.error);
     const created = this.sessionService.spawnCli(cliType, dirPath, name, opts);
     return {
       ...created,

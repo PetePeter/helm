@@ -22,7 +22,7 @@ import * as factoryGit from '../../session/factory-git.js';
 import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
-import { deriveRoleEnforcement, recordedEnforcement } from '../../session/role-enforcement.js';
+import { deriveRoleEnforcement, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
 import { findSandboxBypass, spawnConfinement } from '../../session/role-spawn-args.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.js';
@@ -791,14 +791,6 @@ export class HelmFactoryService {
     if (!factories) throw new Error('Factories are not available');
     return factories;
   }
-}
-
-/** The warning a restricted role on a weaker tool earns (docs/software-factory.md, "Enforcement levels"). */
-export function roleEnforcementWarning(toolName: string, roleName: string, enforcement: { level: 'partial' | 'none'; reason: string }): string {
-  const reason = enforcement.reason.trim().replace(/\.?$/, '.');
-  return enforcement.level === 'partial'
-    ? `${toolName} enforces the ${roleName} role only partly: ${reason} The session starts; only the lever in force stops writes outside the role's limit.`
-    : `${toolName} cannot enforce the ${roleName} role at all: ${reason} The session starts with the role's brief only; nothing stops it from writing.`;
 }
 
 /** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */

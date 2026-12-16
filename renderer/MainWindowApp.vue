@@ -1369,6 +1369,7 @@ onUnmounted(() => {
       @close-session="(sessionId) => void doCloseSession(sessionId)"
       @context-menu-action="onContextMenuAction"
       @dir-select="onDirPickerSelect"
+      @choose-tool="(cliType) => openQuickSpawn((c, machineId) => { void onSpawn(c, machineId); }, cliType, true)"
       @binding-save="onBindingEditorSave"
       @task-created="onScheduledTaskCreated"
       @task-updated="onScheduledTaskUpdated"
