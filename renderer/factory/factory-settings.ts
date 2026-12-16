@@ -102,7 +102,7 @@ export interface NewFactoryResult {
 
 /** Push starts off: the form turns it on once the project checkout is found to have a remote. */
 export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
-  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, toolPools: poolsDraft(), firstInstruction: '' };
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, toolPools: poolsDraft(), firstInstruction: '' };
 }
 
 /** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */

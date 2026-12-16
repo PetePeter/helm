@@ -31,7 +31,7 @@ describe('buildFactoryCreate (New factory)', () => {
 
   it('defaults to the given project, branch and tool, the default worker cap, and push off (on only once a remote is found)', () => {
     expect(newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' })).toEqual({
-      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, cliType: 'claude-code', firstInstruction: '',
+      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, cliType: 'claude-code', firstInstruction: '',
       toolPools: { 'sequence-manager': [], worker: [], reviewer: [] },
     });
   });
@@ -51,7 +51,7 @@ describe('buildFactoryCreate (New factory)', () => {
 
   it('builds the factory and its manager, trimmed, with no prompt when the first instruction is blank', () => {
     expect(buildFactoryCreate({ ...draft(), name: ' Alpha ', maxWorkers: '5', firstInstruction: '  ' })).toEqual({
-      factory: { projectId: 'p1', name: 'Alpha', targetBranch: 'main', maxWorkers: 5, pushToRemote: false },
+      factory: { projectId: 'p1', name: 'Alpha', targetBranch: 'main', maxWorkers: 5, pushToRemote: false, keepWarmManagers: true },
       manager: { cliType: 'claude-code' },
       errors: {},
     });

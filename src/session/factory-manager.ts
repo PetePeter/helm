@@ -77,7 +77,8 @@ export class FactoryManager extends EventEmitter {
       targetBranch: params.targetBranch,
       maxWorkers: params.maxWorkers ?? DEFAULT_MAX_WORKERS,
       pushToRemote: params.pushToRemote ?? true,
-      ...(params.keepWarmManagers ? { keepWarmManagers: true } : {}),
+      // Managers are warm unless asked otherwise: a cold manager re-reads its whole context on every wake.
+      ...(params.keepWarmManagers !== false ? { keepWarmManagers: true } : {}),
       ...(params.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
       ...withToolPools(params.toolPools),
     });

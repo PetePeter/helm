@@ -5,9 +5,9 @@ const warm = (h: Awaited<ReturnType<typeof team>>['h'], id: string) => h.session
 
 // Each case builds a real git repo + worktrees (~2s alone); a parallel full run under load needs headroom.
 describe('factory keep-warm toggles (P-2598)', { timeout: 30_000 }, () => {
-  it('is off by default: members spawn cold', async () => {
+  it('keeps managers warm by default, workers cold', async () => {
     const { h, fm, sm, worker } = await team();
-    expect([fm.id, sm.sessionId, worker.sessionId].map(id => warm(h, id))).toEqual([false, false, false]);
+    expect([fm.id, sm.sessionId, worker.sessionId].map(id => warm(h, id))).toEqual([true, true, false]);
   });
 
   it('applies by role at spawn: managers and workers each follow their own toggle', async () => {
