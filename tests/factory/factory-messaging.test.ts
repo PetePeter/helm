@@ -33,8 +33,10 @@ describe('canDeliver', () => {
     ['the factory manager cannot open a conversation with an outsider', fm, outsider, false],
     ['a sequence manager cannot reach an outsider', sm, outsider, false],
     ['an attached ad hoc member cannot reach an outsider', attached, outsider, false],
-    ['another factory is outside too', otherFm, fm, false],
-    ['and the other way round', fm, otherFm, false],
+    ['factory managers of different factories message each other', otherFm, fm, true],
+    ['and the other way round', fm, otherFm, true],
+    ['a factory manager cannot reach another factory\'s sequence manager', otherFm, sm, false],
+    ['another factory\'s sequence manager cannot reach a factory manager', party('sm2', 'f2', 'sequence-manager'), fm, false],
     ['role sessions speak freely: worker to its sequence manager', worker, sm, true],
     ['sequence manager to worker', sm, worker, true],
     ['worker to reviewer', worker, reviewer, true],
@@ -61,6 +63,7 @@ describe('canDeliver', () => {
   it.each([
     ['outsider -> factory manager', outsider, fm],
     ['factory manager -> outsider', fm, outsider],
+    ['factory manager -> other factory manager', fm, otherFm],
   ] as const)('the outside door is for messages only: %s is sealed for control', (_label, sender, target) => {
     expect(canDeliver(sender, target, names).allowed).toBe(false);
   });

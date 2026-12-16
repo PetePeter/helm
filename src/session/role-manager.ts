@@ -33,6 +33,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'When a sequence manager reports a sequence done, review it, then land it with factory_merge. Helm pushes the target branch.',
       'If factory_merge reports conflicts, message that sequence manager to resolve them, then merge again. If the push fails, call factory_push (Helm brings in the remote and pushes again); if that conflicts, ask the user with factory_ask.',
       'Talk to the user only through your Helm chat: factory_ask for a decision you cannot make, factory_settle once it is resolved.',
+      'For a dependency on another factory, message its factory manager directly (session_send_text); no relay is needed.',
       'Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.',
     ].join('\n'),
   },

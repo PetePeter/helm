@@ -5,7 +5,7 @@
  * A factory is sealed both ways: nothing outside may talk in, and its members may
  * not talk out, with one door for messages only (`{ message: true }`: send text, drafts, a
  * Mess poke): a session outside every factory may message any factory's factory manager, and
- * that manager may answer it (only one that has messaged it: see `factoryRepliesTo`), never open a conversation. Control (keys, clear, close, rename...) keeps the full seal. Inside, role sessions speak freely; an attached ad hoc session (the
+ * that manager may answer it (only one that has messaged it: see `factoryRepliesTo`), never open a conversation; factory managers of different factories may message each other. Control (keys, clear, close, rename...) keeps the full seal. Inside, role sessions speak freely; an attached ad hoc session (the
  * user's own way to reach the managers) may address only the factory manager or a
  * sequence manager, and only a manager may answer one: attached ad hoc and manager are the
  * only pair, in both directions. The user (desktop, phone, chat) is not a session sender and is
@@ -47,6 +47,8 @@ export function canDeliver(
   if (sender.factoryId !== target.factoryId) {
     if (options.message && !sender.factoryId && target.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;
     if (options.message && !target.factoryId && sender.factoryRoleId === FACTORY_MANAGER_ROLE_ID && sender.factoryRepliesTo?.includes(target.id)) return ALLOWED;
+    // Factory managers coordinate cross-factory dependencies directly, without a relay.
+    if (options.message && sender.factoryRoleId === FACTORY_MANAGER_ROLE_ID && target.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;
     if (target.factoryId) {
       return deny(`"${target.name}" works in factory ${factoryName(target.factoryId)}: only its factory manager is reachable from outside factory ${factoryName(target.factoryId)}, and only by message (session_send_text, a draft, a Mess poke).`);
     }
