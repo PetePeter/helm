@@ -138,6 +138,14 @@ export class FactoryManager extends EventEmitter {
     return true;
   }
 
+  /** Drop a sequence from the factory's list (factory_remove_sequence). Returns false when it was not listed. */
+  removeSequence(id: string, sequenceId: string): boolean {
+    const factory = this.mustGet(id);
+    if (!factory.sequenceIds?.includes(sequenceId)) return false;
+    this.put({ ...factory, sequenceIds: factory.sequenceIds.filter(listed => listed !== sequenceId) });
+    return true;
+  }
+
   /** Record the question a manager is waiting on: one open ask per manager, so asking again replaces the caller's own. */
   setPending(id: string, ask: FactoryPending): Factory {
     const factory = this.mustGet(id);

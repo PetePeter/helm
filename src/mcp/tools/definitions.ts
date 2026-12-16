@@ -1893,7 +1893,7 @@ export const MCP_TOOLS: McpTool[] = [
       properties: {
         factoryId: { type: 'string', description: 'Factory to spawn into; defaults to your own factory.' },
         planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); required for a worker; must belong to the factory\'s project.' },
-        sequence: { type: 'string', description: 'Short sequence name for a role that can spawn (sequence-manager); becomes the branch S-<slug>.' },
+        sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): pass the title of the sequence it runs; it becomes the branch S-<slug>, which is how factory_remove_sequence finds this manager.' },
         roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine).' },
         name: { type: 'string' },
@@ -1950,6 +1950,17 @@ export const MCP_TOOLS: McpTool[] = [
     name: 'factory_add_sequence',
     title: 'Hand Sequence to Factory',
     description: 'Hand a plan sequence to a factory to build: it joins the factory\'s persisted sequence list, so the board and factory_summary count it at once (0/1) and keep counting it after its members close. Callable by the user, any session outside a factory, or that factory\'s own manager; members of other factories are refused. The sequence must belong to the factory\'s project. Idempotent. The factory manager is told "New sequence <title> (<id>) queued by <caller>".',
+    inputSchema: {
+      type: 'object',
+      properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },
+      required: ['factoryId', 'sequenceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_remove_sequence',
+    title: 'Remove Sequence from Factory',
+    description: 'Remove a sequence from a factory, using the factory close rule scoped to that sequence (see factory_close_check with sequenceId): refused with reasons while a worker or reviewer of it is live, a worktree or unmerged branch of it remains (its sequence manager\'s S-* worktree passes while that branch holds no unmerged work), a member of it has an open question, or a plan of it is in coding or review. No force. On pass: closes its sequence manager, removes the manager\'s worktree and merged S-* branch (anything left behind is reported in leftBehind), and unlinks the sequence; plans and the sequence are kept. Callable by the user, any session outside a factory, or that factory\'s own manager.',
     inputSchema: {
       type: 'object',
       properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },

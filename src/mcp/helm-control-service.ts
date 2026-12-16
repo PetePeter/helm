@@ -2128,6 +2128,11 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.addSequence(callerSessionId, factoryId, sequenceId);
   }
 
+  /** Remove a sequence from a factory when the close rule passes for it (docs/software-factory.md). */
+  factoryRemoveSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string) {
+    return this.factoryService.removeSequence(callerSessionId, factoryId, sequenceId);
+  }
+
   factorySettle(callerSessionId: string | undefined, answer?: string) {
     return this.factoryService.settle(callerSessionId, answer);
   }
