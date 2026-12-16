@@ -16,6 +16,7 @@ import EmptyState from '../common/EmptyState.vue';
 import FactoryBoard from '../factory/FactoryBoard.vue';
 import FactoryMemberRow from '../factory/FactoryMemberRow.vue';
 import FactorySettingsForm from '../factory/FactorySettingsForm.vue';
+import FactoryCloseDialog from '../factory/FactoryCloseDialog.vue';
 import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { getFactoryNavigator, openNewFactory, type FactorySessionView } from '../../factory/factory-navigator.js';
@@ -44,6 +45,8 @@ const plansStore = usePlansStore();
 
 const factory = computed(() => store.selected);
 const settingsOpen = ref(false);
+/** The Close factory dialog (docs/software-factory.md, Closing a factory). */
+const closeOpen = ref(false);
 /** New factory is open: the store holds it so the context menu can open it too. */
 const creating = computed(() => store.createFor !== null);
 
@@ -280,7 +283,15 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
       </p>
 
       <FactorySettingsForm v-if="creating" :project-id="store.createFor?.projectId" @close="store.closeCreate()" />
-      <FactorySettingsForm v-else-if="settingsOpen" :key="factory.id" :factory="factory" @close="settingsOpen = false" />
+      <template v-else-if="settingsOpen">
+        <FactorySettingsForm :key="factory.id" :factory="factory" @close="settingsOpen = false" />
+        <!-- Behind Settings, apart from Pause and Save, so a pad press cannot reach it by accident. -->
+        <div class="factory-danger">
+          <span>Close this factory: its manager stops; plans, sequences and branches stay.</span>
+          <AppButton variant="danger" size="sm" class="focusable" @click="closeOpen = true">Close factory…</AppButton>
+        </div>
+      </template>
+      <FactoryCloseDialog v-if="closeOpen" v-model:visible="closeOpen" :factory="factory" @closed="settingsOpen = false" />
 
       <button
         v-if="banner"
@@ -459,6 +470,19 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
 }
 .factory-head__switch:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .factory-head__spacer { flex: 1; }
+.factory-danger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  margin: var(--spacing-sm) var(--spacing-md) 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
 
 .factory-kv {
   color: var(--text-secondary);

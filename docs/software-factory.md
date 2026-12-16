@@ -614,6 +614,19 @@ refused. A close hard-closes the factory manager, then deletes the record; plans
 repository and its branches are kept. Every check result (with its failing ids), every refusal
 (caller and reasons) and every close is logged.
 
+**Desktop dialog.** Settings on the factory board shows a "Close factory…" button, kept apart
+from Pause and Save so a pad press cannot reach it by accident. It opens `FactoryCloseDialog`:
+each MUST check as ✓ or ✗ with its reason, warnings in a note (they never disable Close), what is
+removed and what is kept, and a field to type the factory name. Close is enabled only while a
+settled check passes every MUST item and the typed name matches exactly (case-sensitive, trimmed
+at the ends; `renderer/factory/close-dialog.ts`). The dialog checks on open and again, debounced
+500 ms and latest-wins, whenever the factory or the session list changes; while a check is in
+flight it shows "Checking…" and Close stays disabled. A refusal from `factory:delete` is shown
+inline and triggers a fresh check. Pad: focus starts on Cancel, the D-pad moves between the name
+field, Cancel and Close (skipped while disabled), A activates, B closes. The renderer logs the
+open, each check result, the close attempt and its outcome under `[FactoryClose]`. An optional
+`sequenceId` prop narrows the check to one sequence for the remove-sequence action.
+
 ## A session knows its role
 
 The role reaches the session through the existing hook injection path
