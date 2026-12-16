@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { logger } from '../../utils/logger.js';
 import {
   UNATTRIBUTED_SCOPE_ID,
+  type SuggestionHitCounts,
   type SuggestionUsageItemSummary,
   type SuggestionUsagePartition,
   type SuggestionUsageState,
@@ -81,11 +82,13 @@ export interface SuggestionUsageOptions {
   maxRecent?: number;
 }
 
+/** One item a hint named, awaiting (maybe) a fetch. */
 interface PendingSuggestion {
-  keys: Set<string>;
   terms: string[];
   at: number;
-  projectId: string;
+  projectId: string | null;
+  /** Already counted as a hit: a re-read is not a second one. */
+  fetched: boolean;
 }
 
 function emptyPartition(): SuggestionUsagePartition {
@@ -93,7 +96,7 @@ function emptyPartition(): SuggestionUsagePartition {
 }
 
 function emptyState(): SuggestionUsageState {
-  return { version: 2, projects: {}, legacy: emptyPartition() };
+  return { version: 2, projects: {}, legacy: emptyPartition(), hits: {} };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -119,6 +122,18 @@ function normalizeRecent(value: unknown, maxRecent: number): SuggestionUsagePart
     .slice(-maxRecent);
 }
 
+function normalizeHits(value: unknown): Record<string, SuggestionHitCounts> {
+  if (!isRecord(value)) return {};
+  const count = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+  const hits: Record<string, SuggestionHitCounts> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue;
+    const sent = count(raw.sent);
+    if (sent > 0) hits[key] = { sent, fetched: Math.min(count(raw.fetched), sent) };
+  }
+  return hits;
+}
+
 function normalizePartition(value: unknown, maxRecent: number): SuggestionUsagePartition {
   if (!isRecord(value)) return emptyPartition();
   return {
@@ -134,8 +149,8 @@ export class SuggestionUsageStore {
   private readonly maxTermsPerKey: number;
   private readonly maxRecent: number;
   private state: SuggestionUsageState = emptyState();
-  /** Per-session recent suggestions awaiting (maybe) a fetch. In memory only. */
-  private readonly pending = new Map<string, PendingSuggestion>();
+  /** Per session, per item key: recent hints awaiting (maybe) a fetch. In memory only. */
+  private readonly pending = new Map<string, Map<string, PendingSuggestion>>();
 
   constructor(options: SuggestionUsageOptions) {
     this.filePath = join(options.configDir, USAGE_FILE_NAME);
@@ -147,16 +162,21 @@ export class SuggestionUsageStore {
   }
 
   /**
-   * A suggestion payload went out for this session: its item keys and prompt
-   * terms are now eligible to be correlated with a fetch. Prompt terms live
-   * in memory ONLY — they are correlation input, not stored state.
+   * A suggestion payload went out for this session: each item counts as sent,
+   * and it and the prompt terms are now eligible to be correlated with a
+   * fetch. Kept per item, so a later hint does not hide an earlier one. Prompt
+   * terms live in memory ONLY — they are correlation input, not stored state.
    */
   noteSuggestion(sessionId: string, keys: readonly string[], promptTerms: readonly string[], projectId: string | null): void {
-    if (!projectId || keys.length === 0 || promptTerms.length === 0) {
-      this.pending.delete(sessionId);
-      return;
+    if (keys.length === 0) return;
+    const session = this.pending.get(sessionId) ?? new Map<string, PendingSuggestion>();
+    this.pending.set(sessionId, session);
+    const at = this.now();
+    for (const key of keys) {
+      session.set(key, { terms: [...promptTerms], at, projectId, fetched: false });
+      (this.state.hits[key] ??= { sent: 0, fetched: 0 }).sent += 1;
     }
-    this.pending.set(sessionId, { keys: new Set(keys), terms: [...promptTerms], at: this.now(), projectId });
+    this.persist();
   }
 
   /** A closed session takes its pending correlation with it. */
@@ -165,23 +185,25 @@ export class SuggestionUsageStore {
   }
 
   /**
-   * The agent fetched an item. If that correlates with a recent suggestion
-   * for the same session, record the co-occurrence; otherwise this fetch is
-   * not evidence and nothing is written.
+   * The agent fetched an item. If that follows a recent hint naming it for
+   * the same session, the hint was a hit; within the same project it also
+   * records the co-occurrence. Anything else is not evidence: nothing is written.
    */
   recordFetch(sessionId: string, key: string, projectId: string | null): void {
-    const entry = this.pending.get(sessionId);
-    const correlated = entry
-      && projectId !== null
-      && entry.projectId === projectId
-      && entry.keys.has(key)
-      && entry.terms.length > 0
-      && this.now() - entry.at <= this.correlationWindowMs;
-    if (!correlated) return;
+    const entry = this.pending.get(sessionId)?.get(key);
+    if (!entry || this.now() - entry.at > this.correlationWindowMs) return;
+    if (!entry.fetched) {
+      entry.fetched = true;
+      (this.state.hits[key] ??= { sent: 0, fetched: 0 }).fetched += 1;
+    }
+    if (projectId === null || entry.projectId !== projectId || entry.terms.length === 0) {
+      this.persist();
+      return;
+    }
 
     const partition = (this.state.projects[projectId] ??= emptyPartition());
     const terms = (partition.weights[key] ??= {});
-    for (const term of entry!.terms) {
+    for (const term of entry.terms) {
       terms[term] = (terms[term] ?? 0) + 1;
     }
     this.pruneTerms(partition, key);
@@ -191,7 +213,7 @@ export class SuggestionUsageStore {
       partition.recent = partition.recent.slice(-this.maxRecent);
     }
     this.persist();
-    logger.debug(`[HookSuggestUsage] learned ${key} × ${entry!.terms.length} term(s) (session=${sessionId})`);
+    logger.debug(`[HookSuggestUsage] learned ${key} × ${entry.terms.length} term(s) (session=${sessionId})`);
   }
 
   /** Σ co-occurrence counts over the terms this item shares with the prompt. */
@@ -217,7 +239,8 @@ export class SuggestionUsageStore {
   isEmpty(): boolean {
     return Object.keys(this.state.projects).length === 0
       && Object.keys(this.state.legacy.weights).length === 0
-      && this.state.legacy.recent.length === 0;
+      && this.state.legacy.recent.length === 0
+      && Object.keys(this.state.hits).length === 0;
   }
 
   /** What the settings pane shows. Terms and ids only, by construction. */
@@ -232,6 +255,7 @@ export class SuggestionUsageStore {
         weights: Object.fromEntries(Object.entries(this.state.legacy.weights).map(([key, terms]) => [key, { ...terms }])),
         recent: this.state.legacy.recent.map((entry) => ({ ...entry })),
       },
+      hits: Object.fromEntries(Object.entries(this.state.hits).map(([key, counts]) => [key, { ...counts }])),
     };
   }
 
@@ -274,6 +298,7 @@ export class SuggestionUsageStore {
           version: 2,
           projects,
           legacy: normalizePartition(parsed.legacy, this.maxRecent),
+          hits: normalizeHits(parsed.hits),
         };
       } else {
         throw new Error('unsupported version');
@@ -354,9 +379,18 @@ export function summarizeSuggestionUsage(
     name: projectNames.get(id) ?? `Unknown project (${id})`,
     ...(projectStats.get(id) ?? { items: 0, totalWeight: 0 }),
   })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const hits = Object.entries(state.hits ?? {})
+    .map(([key, { sent, fetched }]) => ({ key, name: resolveItem(key)?.name || key, sent, fetched, hitRate: fetched / sent }))
+    .sort((a, b) => b.sent - a.sent || a.key.localeCompare(b.key));
+  const sent = hits.reduce((sum, hit) => sum + hit.sent, 0);
+  const fetched = hits.reduce((sum, hit) => sum + hit.fetched, 0);
   return {
     items,
     projects,
     totalWeight: items.reduce((sum, item) => sum + item.weight, 0),
+    hits,
+    sent,
+    fetched,
+    hitRate: sent > 0 ? fetched / sent : null,
   };
 }

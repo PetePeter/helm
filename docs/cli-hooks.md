@@ -339,10 +339,8 @@ nothing) is the common case by design:
   Claude and Codex receive this output. Copilot drops
   `userPromptSubmitted` output, so per-prompt additions use its separate
   `userPromptTransformed` event; standing channel rules remain prepended.
-- **PostToolUse** — one bounded query from the tool name, arguments, and
-  result can add one skill or memory pointer beside the result. Claude Code,
-  Codex, and Copilot support this response; the same per-session no-repeat
-  ledger applies as prompt hints.
+- **PostToolUse** — no hint. Tool-result queries were mostly JSON keys,
+  ids and output noise, so their pointers were almost never fetched.
 - **SubagentStart** — memory recall for a subagent, on all three CLIs. The
   event carries no task text, so the parent's `PreToolUse` for its spawn tool
   queues the task (FIFO, capped at 8) and the next `SubagentStart` scores the
@@ -454,7 +452,11 @@ wired and nothing arrives.
 memories are scored against the prompt — **BM25 (MiniSearch, the same
 engine as `memory_search`) over name + description + declared triggers**,
 with stop words dropped — no model, no download, no worker; the index is
-built per prompt and discarded. The payload is `(type/id (name))` TUPLES ONLY:
+built per prompt and discarded. The query is the prompt after the transcript
+strip (`cleanText` in `transcript-strip.ts`): the `[HELM_MSG]` envelope JSON,
+injected `HELM_*` blocks, hook lines and `<system-reminder>` text are removed,
+because their ids and JSON keys out-voted the human text on partial matches.
+The payload is `(type/id (name))` TUPLES ONLY:
 
 ```
 possibly related: skill/graphify, memory/f412c44b (helm-chain-stall-recovery)
@@ -483,7 +485,7 @@ description (`Trigger: /graphify`) beat any inference. Known, accepted
 weakness: BM25 misses oblique phrasing; revisit only with evidence from real
 use.
 
-Precision rules — each closed a measured source of false hints (long tool
+Precision rules — each closed a measured source of false hints (long
 queries and message envelopes cleared the floor on scattered coincidences):
 
 | Rule | Why |
@@ -500,23 +502,13 @@ graph LR
     N & B --> E{"2+ terms and<br/>name/trigger hit?"}
     E -- no --> Z[score 0]
     E -- yes --> D["sum x length damping"]
-    D --> T{">= floor<br/>3.5 prompt / 5 tool"}
+    D --> T{">= floor 3.5"}
     W["whole-word trigger"] --> X[score 10]
 ```
 
-PostToolUse also scores the completed tool name, bounded arguments (800
-characters), and bounded result (1,200 characters). Argument values under
-keys containing `secret`, `token`, `password`, or `credential` are omitted.
-The tool query stays in memory for scoring only: it is not logged or included
-in usage feedback. A tool hint needs a base BM25 score of at least 5 unless
-its name or declared trigger matches (prompt hints keep the 3.5 floor). It
-emits one pointer per event and at most two per user turn. The shared
-no-repeat ledger resets on compaction and a session clear/compact start. Tool
-scoring has a 50 ms budget: the hook stops waiting at 50 ms (a slow or failed
-scorer never stalls the CLI's tool call), returns no pointer, and records nothing.
-The cutoff bounds asynchronous scoring only: the in-process BM25 scorer runs
-synchronously and cannot be interrupted, so its cost is kept small instead
-(measured P50 0.33 ms, P95 0.88 ms over 52 candidates). Tool-result terms never train the prompt/fetch usage weights.
+Completed tool calls are not scored: a query built from tool arguments and
+results was mostly noise that cleared the floor on partial matches, so only
+the prompt path hints.
 
 ### Dual-path rules delivery
 
@@ -670,6 +662,14 @@ identify, failed fetches — records nothing.
   `unattributed-legacy` partition and remains visible, but never affects a
   project's ranking. Sessions without a resolvable project neither record nor
   receive a learned usage boost.
+- Hit rate: every item in a sent payload counts as `sent`; the first
+  correlated fetch of it (same session, within the window, any project or
+  none) counts as `fetched`, so a re-read is not a second hit. Pending hints
+  are kept per item, so a later payload never hides an earlier one. The
+  counters (ids and numbers only) live in the same file under `hits`, and
+  the pane's summary (`hooks:getSuggestionUsage`) reports `sent`, `fetched`
+  and `hitRate` overall and per item — the measure of whether a scoring
+  change actually helps. Reset clears them too.
 - Inspect and reset: Settings → Auto memory → "Suggestion learning" shows all
   learned items in a searchable master/detail view. The type chips filter
   memories, skills, or both; the project selector can report across projects,

@@ -41,7 +41,7 @@ their content is limited to 8,192 UTF-8 bytes. Stages are `seed`, `growing`,
 Ideas require a project-scoped session and cannot be session-bound. They remain
 available through explicit `memory_list` and `memory_search` calls with
 `kind: "idea"`, then `memory_get` by the returned ID. Unfiltered list/search
-still include every kind. Ideas do not enter automatic prompt or tool hints,
+still include every kind. Ideas do not enter automatic prompt hints,
 ring reminders, similar-on-write suggestions, or the dream's faded/salient
 review set. A later dream can list `kind: "idea"` explicitly.
 

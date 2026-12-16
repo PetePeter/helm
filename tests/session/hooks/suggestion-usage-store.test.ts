@@ -201,4 +201,59 @@ describe('SuggestionUsageStore', () => {
     // Per-project stats still count the item in each project it was learnt in.
     expect(summary.projects.map(({ id, items }) => [id, items])).toEqual([['project-a', 1], ['project-b', 1]]);
   });
+
+  describe('hit rate', () => {
+    it('counts every item sent, and a fetch once per suggestion, and reports the rate', () => {
+      const dir = freshDir();
+      const store = new SuggestionUsageStore({ configDir: dir });
+      store.noteSuggestion('s1', ['skill/deploy-check', 'memory/stall'], usageTerms(PROMPT), PROJECT);
+      store.recordFetch('s1', 'skill/deploy-check', PROJECT);
+      store.recordFetch('s1', 'skill/deploy-check', PROJECT); // a re-read is not a second hit
+      store.recordFetch('s1', 'skill/never-sent', PROJECT);
+      store.noteSuggestion('s2', ['skill/deploy-check'], usageTerms(PROMPT), PROJECT);
+
+      const summary = summarizeSuggestionUsage(new SuggestionUsageStore({ configDir: dir }).snapshot(), [], (key) => ({ name: `Live: ${key}` }));
+      expect(summary).toMatchObject({ sent: 3, fetched: 1, hitRate: 1 / 3 });
+      expect(summary.hits).toEqual([
+        { key: 'skill/deploy-check', name: 'Live: skill/deploy-check', sent: 2, fetched: 1, hitRate: 0.5 },
+        { key: 'memory/stall', name: 'Live: memory/stall', sent: 1, fetched: 0, hitRate: 0 },
+      ]);
+    });
+
+    it('a later suggestion does not hide an earlier one from its fetch', () => {
+      const store = new SuggestionUsageStore({ configDir: freshDir() });
+      store.noteSuggestion('s1', ['skill/deploy-check'], usageTerms(PROMPT), PROJECT);
+      store.noteSuggestion('s1', ['memory/stall'], ['stall'], PROJECT);
+      store.recordFetch('s1', 'skill/deploy-check', PROJECT);
+      expect(store.boostFor('skill/deploy-check', usageTerms(PROMPT), PROJECT)).toBe(usageTerms(PROMPT).length);
+      expect(summarizeSuggestionUsage(store.snapshot()).fetched).toBe(1);
+    });
+
+    it('counts hits outside any project without learning terms there', () => {
+      const store = new SuggestionUsageStore({ configDir: freshDir() });
+      store.noteSuggestion('s1', ['skill/deploy-check'], usageTerms(PROMPT), null);
+      store.recordFetch('s1', 'skill/deploy-check', null);
+      const summary = summarizeSuggestionUsage(store.snapshot());
+      expect(summary).toMatchObject({ sent: 1, fetched: 1, hitRate: 1, items: [] });
+    });
+
+    it('a fetch outside the window is a miss; reset clears the counters', () => {
+      const dir = freshDir();
+      let clock = Date.parse('2026-09-20T00:00:00Z');
+      const store = new SuggestionUsageStore({ configDir: dir, now: () => clock });
+      store.noteSuggestion('s1', ['skill/deploy-check'], usageTerms(PROMPT), PROJECT);
+      clock += 20 * 60 * 1000;
+      store.recordFetch('s1', 'skill/deploy-check', PROJECT);
+      expect(summarizeSuggestionUsage(store.snapshot())).toMatchObject({ sent: 1, fetched: 0, hitRate: 0 });
+      store.reset();
+      expect(summarizeSuggestionUsage(store.snapshot())).toMatchObject({ sent: 0, fetched: 0, hitRate: null, hits: [] });
+    });
+
+    it('a store written before counters existed loads with no hit data', () => {
+      const dir = freshDir();
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'suggestion-usage.json'), JSON.stringify({ version: 2, projects: {}, legacy: { weights: {}, recent: [] } }));
+      expect(summarizeSuggestionUsage(new SuggestionUsageStore({ configDir: dir }).snapshot())).toMatchObject({ sent: 0, hitRate: null, hits: [] });
+    });
+  });
 });
