@@ -185,6 +185,12 @@ export class HelmSessionDeliveryService {
     this.reminderDelivery = reminderDelivery;
   }
 
+  /** Late-bind who a recipient asks (escalationOf); unset or null = interactive wording. */
+  setEscalation(escalation: (session: SessionInfo) => string | null): void {
+    this.escalation = escalation;
+  }
+  private escalation?: (session: SessionInfo) => string | null;
+
   /**
    * Late-bind the renderer flight gate (Session List envelope animation).
    *
@@ -422,7 +428,7 @@ export class HelmSessionDeliveryService {
         ? (await this.reminderDelivery(session, 'helmMsgRules')).channel
         : 'pty';
       const directive = channel === 'pty'
-        ? buildNonBlockingDirective(sender.id, desktopOrigin ? 'desktop' : undefined)
+        ? buildNonBlockingDirective(sender.id, desktopOrigin ? 'desktop' : undefined, this.escalation?.(session) ?? null)
         : '';
       const message = `${envelope}${deliveryText}${directive}`;
 

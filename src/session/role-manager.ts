@@ -41,7 +41,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'Read each worker\'s report. When a worker says it is done, check its work, then land it with factory_merge.',
       'When the whole sequence is done, tell your factory manager. It lands your branch.',
       'On a merge conflict (yours with the target branch, or a worker\'s with yours), never edit: spawn a worker to merge the other branch into the conflicting one and resolve it, then land it with factory_merge.',
-      'Need a decision from the user? factory_ask puts it in your Helm chat; factory_settle when it is resolved. Never ask in the terminal.',
+      'You take orders from your factory manager, and from the user when the user writes to you directly. Ask your factory manager first (session_send_text) and keep on with unblocked work; use factory_ask only for a decision it cannot make, and factory_settle when that is resolved. Never ask in the terminal.',
       'Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.',
     ].join('\n'),
   },
