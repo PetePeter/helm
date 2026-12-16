@@ -44,9 +44,13 @@ const DEFAULT_POLL_MS = 150;
 const MAX_READS = 100;
 const MAX_MOVES = 3;
 
-/** The label on the row the cursor glyph marks, or null when no row carries it. */
+/**
+ * The label on the lowest row the cursor glyph marks, or null when no row carries it. Lowest: an
+ * inline terminal can keep a dead dialog (with its own marked row) above the live one (UAT U14d).
+ */
 export function selectedOption(screen: readonly string[], marker: string): string | null {
-  for (const line of screen) {
+  for (let row = screen.length - 1; row >= 0; row--) {
+    const line = screen[row];
     const at = line.indexOf(marker);
     // Only a glyph at the row's start marks a selection (box borders and indentation may precede it).
     if (at >= 0 && /^[\s\u2502|]*$/.test(line.slice(0, at))) return line.slice(at + marker.length).trim();

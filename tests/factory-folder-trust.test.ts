@@ -37,12 +37,13 @@ const SIZE = CLAUDE_TRUST_CAPTURE_SIZE;
  * A TUI dialog on a real screen buffer. It paints `bytes`, then owns the option rows: the cursor
  * glyph sits on `selected`, and each arrow it reads moves it one row (unless the arrow is lost).
  */
-async function fakeTui(bytes: string, marker: string, selected: number) {
+async function fakeTui(bytes: string, marker: string, selected: number, size: { cols: number; rows: number } = SIZE) {
   const screens = new TerminalScreenBuffer();
-  screens.attach('s1', SIZE);
+  screens.attach('s1', size);
   screens.append('s1', bytes);
   const painted = await screens.viewport('s1');
-  const markerRow = painted.findIndex(line => line.includes(marker));
+  // The live dialog is the lowest one: an inline terminal may keep a dead dialog above it.
+  const markerRow = painted.findLastIndex(line => line.includes(marker));
   const column = painted[markerRow].indexOf(marker);
   // The option rows: the marked one and its neighbours that start their label at the same column.
   const rows: number[] = [];
@@ -75,7 +76,7 @@ async function fakeTui(bytes: string, marker: string, selected: number) {
     },
     readScreen: async () => {
       // A dialog still painting in: each read sees a new frame until the extra paints run out.
-      if (state.extraPaints > 0) { state.extraPaints--; screens.append('s1', `\x1b[${SIZE.rows};1H\x1b[2Kframe ${++paintCount}`); }
+      if (state.extraPaints > 0) { state.extraPaints--; screens.append('s1', `\x1b[${size.rows};1H\x1b[2Kframe ${++paintCount}`); }
       return screens.viewport('s1');
     },
   };
@@ -159,6 +160,24 @@ describe('answerFactoryFolderTrust', () => {
     tui.readScreen = async () => ['> ready'];
     await expect(t.answer()).resolves.toBe(true);
     expect(t.writes).toEqual([]);
+  });
+
+  it('steers by the live dialog, never by a dead one left above it (inline relaunch, UAT U14d)', async () => {
+    // The capture's dead dialog ends on "❯ Yes, I trust this folder"; the live one below starts on "No, exit".
+    const relaunched = [
+      '\x1b[30;1H',
+      "Claude Code didn't start because this folder isn't trusted.",
+      'X:\\repo>claude',
+      ' Quick safety check: Is this a project you created or one you trust?',
+      '',
+      ' \u276f No, exit',
+      '   Yes, I trust this folder',
+    ].join('\r\n');
+    const tui = await fakeTui(claudeTrustCapture.dialog + relaunched, '\u276f', 0, { cols: SIZE.cols, rows: 60 });
+    const t = setup({}, tui);
+    await expect(t.answer()).resolves.toBe(true);
+    expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
+    expect(tui.labels[tui.state.selected]).toBe('Yes, I trust this folder');
   });
 
   it('codex: steps from "Trust and continue" to "Open restricted", which saves nothing', async () => {
