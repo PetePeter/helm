@@ -8,7 +8,7 @@
  */
 
 import { state } from './state.js';
-import { projectsClient } from './ipc/clients.js';
+import { eventsClient, projectsClient } from './ipc/clients.js';
 
 export type RendererProjectRecord = {
   id: string;
@@ -31,4 +31,13 @@ export async function refreshProjects(): Promise<void> {
     console.error('[Projects] Failed to load projects:', error);
     state.projects = [];
   }
+}
+
+/**
+ * Keeps `state.projects` following the registry: main broadcasts
+ * `project:changed` on every create/rename/delete (UI or MCP), so a project
+ * made while the window is open shows up without a reload. Returns the unsubscribe.
+ */
+export function watchProjects(): () => void {
+  return eventsClient.onProjectChanged?.(() => { void refreshProjects(); }) ?? (() => {});
 }
