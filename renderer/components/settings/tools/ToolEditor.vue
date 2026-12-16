@@ -792,6 +792,7 @@ onMounted(async () => {
           This line needs a thread id from the hooks, and there are none in {{ status?.hook.folder?.dir }}. Until a hook reports one, Helm resumes by the session name instead.
           <button v-if="status?.hook.action === 'install' || status?.hook.action === 'update'" type="button" class="te-link focusable" @click="emit('hook-action', status!.hook.action!)">Install into {{ status?.hook.folder?.dir }}</button>
         </p>
+        <TemplateFieldInput v-model="renameCommand" field="renameCommand" input-id="te-rename" label="Rename" title="Typed into the session after spawn so the CLI's own picker shows a Helm name. A CLI that resumes by thread id only uses it as a label." placeholder="e.g. /rename helm-{cliSessionName}" />
         <TemplateFieldInput v-model="continueCommand" field="continueCommand" input-id="te-continue" label="Continue (most recent)" placeholder="Template for continuing sessions" />
         <TemplateFieldInput v-model="headlessCommand" field="headlessCommand" input-id="te-headless" label="Headless command (Auto memory recorder)" :title="HEADLESS_COMMAND_HINT" placeholder="Blank = this tool cannot be the Auto memory recording model" />
       </fieldset>
@@ -1100,11 +1101,6 @@ onMounted(async () => {
 
       <!-- Advanced -->
       <template v-if="tab === 'advanced'">
-        <fieldset v-if="toolKind === 'cli'" class="te-section">
-          <legend class="te-section__legend">Rarely changed</legend>
-          <TemplateFieldInput v-model="renameCommand" field="renameCommand" input-id="te-rename" label="Rename command" placeholder="Template for renaming sessions" />
-          <p class="te-section__hint">Typed into the session after spawn so the CLI's own picker shows a Helm name. A CLI that resumes by thread id only uses it as a label.</p>
-        </fieldset>
         <fieldset class="te-section">
           <legend class="te-section__legend">Identity</legend>
           <p class="te-identity">id: {{ toolKey }}</p>
