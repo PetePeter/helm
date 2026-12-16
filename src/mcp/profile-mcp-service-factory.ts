@@ -1,3 +1,4 @@
+import { escalationOf, resolveRoleContext, roleSourcesOf } from '../session/hooks/role-context.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { AuthContext } from './tools/types.js';
 import { HelmControlService } from './helm-control-service.js';
@@ -40,6 +41,8 @@ export interface ProfileRuntimeMcpOptions {
   remoteServiceForRuntime: (runtime: ProfileRuntime) => RemoteService;
   currentPeerLinkManager: () => PeerLinkManager | null;
   restoreRecycleBinEntry: RecycleBinRestorer;
+  /** Per profile: are a CLI type's hooks installed (the factory-role gate). */
+  hooksInstalledFor: (runtime: ProfileRuntime) => (cliTypeId: string) => Promise<boolean>;
 }
 
 /** Build the shared fleet-owner service for the configured admin profile. */
@@ -74,6 +77,7 @@ export function createProfileRuntimeMcpServiceSet(
   );
   service.setRestartAllowed(getMainProcessAdminGuard().isAdmin(runtime.userProfileId));
   service.sessionChangeFeed.attach(runtime.sessionManager);
+  service.watchSessionContext();
   service.setNotificationManager(options.notificationManager);
   service.setChatBroker(options.chatBroker);
   service.setMessageFlightSink(options.messageFlightSink);
@@ -84,11 +88,16 @@ export function createProfileRuntimeMcpServiceSet(
   service.setTodoManager(runtime.todoManager);
   service.setUserTaskManager(runtime.userTaskManager);
   service.setMqttTriggerManager(runtime.mqttTriggerManager);
+  service.setRoleManager(runtime.roleManager);
+  service.setQuotaLedger(() => options.composition.quotaLedgers.get(runtime.userProfileId) ?? null);
+  service.setFactoryManager(runtime.factoryManager);
+  service.setHooksInstalled(options.hooksInstalledFor(runtime));
   service.setRecycleBinService(runtime.recycleBinManager, runtime.userProfileId, options.restoreRecycleBinEntry);
   service.setMemoryManager(runtime.memoryManager, runtime.memoryAttachmentManager, runtime.artifactTempRegistry);
   service.setMessManager(runtime.messManager);
   service.setApiContextSizeLookup(options.apiContextSizeLookup);
   service.setReminderDelivery(options.reminderDelivery);
+  service.setEscalation(session => escalationOf(resolveRoleContext(session, roleSourcesOf(runtime))));
   service.setCompactSnapshot(sessionId =>
     options.composition.hookTrackers.get(runtime.userProfileId)?.snapshot(sessionId, 'quick compact'));
   const handover = options.composition.handoverDeliveries.get(runtime.userProfileId);

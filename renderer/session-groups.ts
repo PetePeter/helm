@@ -7,6 +7,10 @@ import type { Session } from './state.js';
 import { RUNTIME_GROUP_COLORS, type RuntimeGroup } from '../src/types/runtime-group.js';
 import { hasCaseInsensitivePaths } from './utils/platform.js';
 import { withoutOperator } from './operator-summary.js';
+import { isHidden } from './hidden-sessions.js';
+import type { LegacySessionPreviewMode, SessionPreviewLines } from './session-preview-lines.js';
+import type { FactoryNode } from '../src/types/factory.js';
+import { buildFactoryGroups, claimedFactorySessionIds, type FactoryGroupInfo } from './factory/factory-list.js';
 
 // ============================================================================
 // Types
@@ -28,8 +32,10 @@ export interface SessionGroup {
    * legacy default). 'runtime' groups are ad-hoc, user-created groups that cut
    * across directories and persist as visible headers even when empty.
    */
-  kind?: 'directory' | 'runtime';
-  /** Runtime group id (only set when kind === 'runtime'). */
+  kind?: 'directory' | 'runtime' | 'factory';
+  /** Factory tree rows and pending reminder (only set when kind === 'factory'). */
+  factory?: FactoryGroupInfo;
+  /** Runtime group id (kind === 'runtime'), or factory id (kind === 'factory'). */
   groupId?: string;
   /** Box colour. Runtime groups only; folder groups use the neutral grey. */
   color?: string;
@@ -46,17 +52,15 @@ export interface NavItem {
   groupIndex: number;
 }
 
-export type SessionPreviewMode = 'on' | 'off' | 'selected-only';
-export const SESSION_PREVIEW_MODES: readonly SessionPreviewMode[] = ['on', 'selected-only', 'off'];
-
 /** Keep the active row reachable even when its stored session is hidden. */
 export function filterVisibleSessions(
   sessions: Session[],
   activeSessionId: string | null,
   showHidden: boolean,
+  factoryMembers: ReadonlySet<string> = new Set(),
 ): Session[] {
   return sessions.filter(session =>
-    showHidden || !session.hidden || !!session.remote || session.id === activeSessionId,
+    showHidden || !isHidden(session, factoryMembers) || session.id === activeSessionId,
   );
 }
 
@@ -67,8 +71,10 @@ export interface SessionGroupPrefs {
   collapsed: string[];
   /** Bookmarked directory paths — persist as empty groups even with no sessions. */
   bookmarked?: string[];
-  /** Session List PTY preview density. Absent = 'on'. */
-  sessionPreviewMode?: SessionPreviewMode;
+  /** Lines of PTY tail each row previews when the list is wide; 0 = Off. Absent = the default. */
+  sessionPreviewLines?: SessionPreviewLines;
+  /** Pre-line-count setting, read only to migrate old settings files; never written. */
+  sessionPreviewMode?: LegacySessionPreviewMode;
 }
 
 // ============================================================================
@@ -215,13 +221,14 @@ export function buildSessionGroups(
   getDir: (id: string) => string,
   prefs: SessionGroupPrefs,
   runtimeGroups: RuntimeGroup[],
+  factoryTree: { factories: readonly FactoryNode[]; collapsedMembers: ReadonlySet<string> } = { factories: [], collapsedMembers: new Set() },
 ): SessionGroup[] {
   const sessions = withoutOperator(allSessions).filter(session => !session.remote);
-  // Every session id owned by any runtime group — excluded from directory grouping.
-  const claimed = new Set<string>();
-  for (const rg of runtimeGroups) {
-    for (const sid of rg.sessionIds) claimed.add(sid);
-  }
+  // Factory members live only in their factory's tree, never in another group.
+  const factoryGroups = buildFactoryGroups(
+    factoryTree.factories, sessions, new Set(prefs.collapsed), factoryTree.collapsedMembers,
+  );
+  const claimed = claimedFactorySessionIds(factoryTree.factories);
 
   const byId = new Map<string, Session>();
   for (const session of sessions) byId.set(session.id, session);
@@ -231,7 +238,7 @@ export function buildSessionGroups(
     const members: Session[] = [];
     for (const sid of rg.sessionIds) {
       const session = byId.get(sid);
-      if (session) members.push(session); // skip ids with no live session
+      if (session && !claimed.has(sid)) members.push(session); // skip dead ids and factory members
     }
     return {
       dirPath: rg.id, // nav header id
@@ -244,9 +251,13 @@ export function buildSessionGroups(
     };
   });
 
+  // Every session id owned by any runtime group — excluded from directory grouping.
+  for (const rg of runtimeGroups) {
+    for (const sid of rg.sessionIds) claimed.add(sid);
+  }
   const unclaimed = sessions.filter(s => !claimed.has(s.id));
   const directoryGroups = groupSessionsByDirectory(unclaimed, getDir, prefs);
-  return [...runtimeSessionGroups, ...directoryGroups];
+  return [...factoryGroups, ...runtimeSessionGroups, ...directoryGroups];
 }
 
 // ============================================================================
@@ -268,7 +279,7 @@ export function buildFlatNavList(
     const group = groups[gi];
     // Runtime groups persist as visible headers even when empty (so the UI can
     // show a placeholder + rename/close controls). Empty directory groups are skipped.
-    if (group.sessions.length === 0 && group.kind !== 'runtime' && !group.totalSessionCount) continue;
+    if (group.sessions.length === 0 && group.kind !== 'runtime' && group.kind !== 'factory' && !group.totalSessionCount) continue;
     items.push({ type: 'group-header', id: group.dirPath, groupIndex: gi });
     if (!group.collapsed) {
       for (const session of group.sessions) {

@@ -1,0 +1,287 @@
+<script setup lang="ts">
+/**
+ * Factory settings: name, target branch, worker cap, push. With a `factory` it
+ * edits that factory and sends only what changed; without one it is the New
+ * factory form, which also picks the project and starts the factory manager
+ * (tool + optional first instruction). The backend stays the authority and its
+ * refusal is shown as written rather than guessed at.
+ */
+import { computed, reactive, ref, watch } from 'vue';
+import AppButton from '../common/AppButton.vue';
+import Badge from '../common/Badge.vue';
+import { useAppStore } from '../../stores/app.js';
+import { useFactories } from '../../stores/factories.js';
+import { useRolePicker } from '../../composables/useRolePicker.js';
+import { ENFORCEMENT_LABELS, ENFORCEMENT_TONES, roleLevelOn } from '../settings/tools/enforcement-view.js';
+import { FACTORY_MANAGER_ROLE_ID } from '../../factory/factory-source.js';
+import {
+  buildFactoryCreate,
+  buildFactoryPatch,
+  defaultManagerTool,
+  draftFromFactory,
+  newFactoryDraft,
+  type NewFactoryResult,
+} from '../../factory/factory-settings.js';
+import { factoryClient } from '../../ipc/clients.js';
+import { getCliDisplayName } from '../../utils.js';
+import type { FactoryNode } from '../../../src/types/factory.js';
+
+const props = defineProps<{
+  /** The factory to edit; absent = New factory. */
+  factory?: FactoryNode;
+  /** New factory: the project to start on (else the active session's, else the first). */
+  projectId?: string | null;
+}>();
+const emit = defineEmits<{ close: [] }>();
+
+const store = useFactories();
+const app = useAppStore();
+const creating = !props.factory;
+
+const projects = computed(() => app.state.projects);
+const tools = computed(() => app.state.cliTypes);
+const activeProjectId = app.state.sessions.find(s => s.id === app.state.activeSessionId)?.projectId;
+const startProject = props.projectId ?? activeProjectId ?? projects.value[0]?.id ?? '';
+
+const draft = reactive(props.factory
+  ? { ...newFactoryDraft({ projectId: '', targetBranch: '', cliType: '' }), ...draftFromFactory(props.factory) }
+  : newFactoryDraft({ projectId: startProject, targetBranch: '', cliType: tools.value[0] ?? '' }));
+const errors = ref<NewFactoryResult['errors']>({});
+const failure = ref('');
+const saving = ref(false);
+
+const projectDir = computed(() => projects.value.find(p => p.id === draft.projectId)?.canonicalPath ?? '');
+
+// Per project, asked once when it is chosen: the target defaults to the checkout's current branch
+// until the user types one, and Push is on only when the checkout has a remote, until the user sets it.
+let branchTouched = false;
+let pushTouched = false;
+function touchBranch(): void { branchTouched = true; }
+function touchPush(): void { pushTouched = true; }
+watch(projectDir, async (dir) => {
+  if (!creating || !dir) return;
+  const [branch, remote] = await Promise.all([
+    branchTouched ? null : factoryClient.factoryCurrentBranch(dir).catch(() => null),
+    pushTouched ? null : factoryClient.factoryHasRemote(dir).catch(() => false),
+  ]);
+  if (dir !== projectDir.value) return;
+  if (!branchTouched && branch) draft.targetBranch = branch;
+  if (!pushTouched && remote !== null) draft.pushToRemote = remote;
+}, { immediate: true });
+
+const { table, warning } = useRolePicker(() => creating, () => draft.cliType, () => FACTORY_MANAGER_ROLE_ID);
+
+// The manager tool defaults to the first that fully enforces the role, once the levels are known; a pick the user made stays.
+let toolTouched = false;
+function touchTool(): void { toolTouched = true; }
+watch(table, (levels) => {
+  if (creating && !toolTouched) draft.cliType = defaultManagerTool(tools.value, levels);
+});
+const toolLevel = computed(() => roleLevelOn(table.value, draft.cliType, FACTORY_MANAGER_ROLE_ID));
+
+function toolLabel(toolId: string): string {
+  const level = roleLevelOn(table.value, toolId, FACTORY_MANAGER_ROLE_ID);
+  return `${getCliDisplayName(toolId)}${level ? ` · ${ENFORCEMENT_LABELS[level]}` : ''}`;
+}
+
+async function saveEdit(factory: FactoryNode): Promise<void> {
+  const result = buildFactoryPatch(factory, draft);
+  errors.value = result.errors;
+  if (Object.keys(result.errors).length) return;
+  if (!Object.keys(result.patch).length) {
+    emit('close');
+    return;
+  }
+  const outcome = await store.update(factory.id, result.patch);
+  if (outcome.ok) emit('close');
+  else failure.value = outcome.error;
+}
+
+async function create(): Promise<void> {
+  const result = buildFactoryCreate(draft);
+  errors.value = result.errors;
+  if (Object.keys(result.errors).length) return;
+  const outcome = await store.create(result.factory, { ...result.manager, dirPath: projectDir.value });
+  if (outcome.ok) emit('close');
+  else failure.value = outcome.error;
+}
+
+async function save(): Promise<void> {
+  failure.value = '';
+  saving.value = true;
+  try {
+    await (props.factory ? saveEdit(props.factory) : create());
+  } finally {
+    saving.value = false;
+  }
+}
+</script>
+
+<template>
+  <form
+    class="factory-settings"
+    :aria-label="creating ? 'New factory' : 'Factory settings'"
+    @submit.prevent="save"
+    @keydown.esc.stop="emit('close')"
+  >
+    <h3 v-if="creating" class="factory-settings__title">New factory</h3>
+    <label v-if="creating" class="factory-settings__field">
+      <span>Project</span>
+      <select v-model="draft.projectId" class="focusable" aria-label="Project">
+        <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.name }}</option>
+      </select>
+      <small v-if="errors.projectId" class="factory-settings__error">{{ errors.projectId }}</small>
+    </label>
+    <label class="factory-settings__field">
+      <span>Name</span>
+      <input v-model="draft.name" class="focusable" data-autofocus maxlength="80" aria-label="Factory name" />
+      <small v-if="errors.name" class="factory-settings__error">{{ errors.name }}</small>
+    </label>
+    <label class="factory-settings__field">
+      <span>Target branch</span>
+      <input v-model="draft.targetBranch" class="focusable factory-settings__mono" aria-label="Target branch" @input="touchBranch" />
+      <small v-if="errors.targetBranch" class="factory-settings__error">{{ errors.targetBranch }}</small>
+    </label>
+    <label class="factory-settings__field factory-settings__field--narrow">
+      <span>Max workers</span>
+      <input v-model="draft.maxWorkers" class="focusable" type="number" min="1" step="1" aria-label="Max workers" />
+      <small v-if="errors.maxWorkers" class="factory-settings__error">{{ errors.maxWorkers }}</small>
+    </label>
+    <label class="factory-settings__check">
+      <input v-model="draft.pushToRemote" class="focusable" type="checkbox" @change="touchPush" />
+      <span>Push to remote</span>
+    </label>
+    <label class="factory-settings__check">
+      <input v-model="draft.keepWarmManagers" class="focusable" type="checkbox" aria-label="Keep managers warm" />
+      <span>Keep managers warm</span>
+    </label>
+    <label class="factory-settings__check">
+      <input v-model="draft.keepWarmWorkers" class="focusable" type="checkbox" aria-label="Keep workers warm" />
+      <span>Keep workers warm</span>
+    </label>
+
+    <fieldset v-if="creating" class="factory-settings__section">
+      <legend>Factory manager</legend>
+      <label class="factory-settings__field">
+        <span>Tool</span>
+        <span class="factory-settings__row">
+          <select v-model="draft.cliType" class="focusable" aria-label="Factory manager tool" @change="touchTool">
+            <option v-for="tool in tools" :key="tool" :value="tool">{{ toolLabel(tool) }}</option>
+          </select>
+          <Badge v-if="toolLevel" :tone="ENFORCEMENT_TONES[toolLevel]">{{ ENFORCEMENT_LABELS[toolLevel] }}</Badge>
+        </span>
+        <small v-if="errors.cliType" class="factory-settings__error">{{ errors.cliType }}</small>
+      </label>
+      <label class="factory-settings__field factory-settings__field--wide">
+        <span>First instruction <i>(optional)</i></span>
+        <textarea
+          v-model="draft.firstInstruction"
+          class="focusable"
+          rows="3"
+          aria-label="First instruction"
+          placeholder="The goal: what the factory should deliver"
+        />
+      </label>
+      <p
+        v-if="warning"
+        class="factory-settings__warning"
+        :class="`factory-settings__warning--${warning.level}`"
+        data-testid="role-warning"
+        role="alert"
+      >{{ warning.text }}</p>
+    </fieldset>
+
+    <div class="factory-settings__actions">
+      <AppButton type="submit" size="sm" class="focusable" :disabled="saving">{{ creating ? 'Create' : 'Save' }}</AppButton>
+      <AppButton variant="secondary" size="sm" class="focusable" @click="emit('close')">Cancel</AppButton>
+    </div>
+    <small v-if="failure" class="factory-settings__error factory-settings__failure" role="alert">{{ failure }}</small>
+  </form>
+</template>
+
+<style scoped>
+.factory-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-sm) var(--spacing-md);
+  margin: var(--spacing-sm) var(--spacing-md) 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  font-size: var(--font-size-sm);
+}
+.factory-settings__title {
+  flex-basis: 100%;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.factory-settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.factory-settings__field--narrow { flex: 0 0 110px; }
+.factory-settings__field--wide { flex-basis: 100%; }
+.factory-settings__row { display: flex; align-items: center; gap: var(--spacing-sm); }
+.factory-settings__row select { flex: 1; min-width: 0; }
+.factory-settings__field input,
+.factory-settings__field select,
+.factory-settings__field textarea {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-md);
+}
+.factory-settings__field textarea { resize: vertical; }
+.factory-settings__mono { font-family: var(--font-mono); }
+.factory-settings__field input:focus-visible,
+.factory-settings__field select:focus-visible,
+.factory-settings__field textarea:focus-visible,
+.factory-settings__check input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.factory-settings__check {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  align-self: flex-end;
+  padding-bottom: var(--spacing-xs);
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+}
+.factory-settings__section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm) var(--spacing-md);
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.factory-settings__section legend { padding: 0 var(--spacing-xs); color: var(--text-secondary); }
+/* Full border + tint, never an accent stripe: the Role picker's warning box. */
+.factory-settings__warning {
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--text-primary);
+}
+.factory-settings__warning--none {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.factory-settings__actions { display: flex; gap: var(--spacing-sm); align-self: flex-end; }
+.factory-settings__error { color: var(--danger); }
+.factory-settings__failure { flex-basis: 100%; }
+</style>

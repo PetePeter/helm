@@ -31,17 +31,15 @@ export function setupHandoverHandlers(handover: HandoverDelivery, windowManager:
   // Channel names are written out inline rather than passed through a helper:
   // the IPC contract test greps the source for string-literal sends, and a
   // channel it cannot see is a channel nobody can find later either.
+  // The handover bar lives in the main window's terminal pane even while a grid holds the terminal.
   const onArmed = (event: { sessionId: string }) => {
-    const win = windowManager.getWindowForSession(event.sessionId);
-    if (win && !win.isDestroyed()) win.webContents.send('handover:armed', event);
+    for (const win of windowManager.getWindowsForSession(event.sessionId)) win.webContents.send('handover:armed', event);
   };
   const onDelivered = (event: { sessionId: string }) => {
-    const win = windowManager.getWindowForSession(event.sessionId);
-    if (win && !win.isDestroyed()) win.webContents.send('handover:delivered', event);
+    for (const win of windowManager.getWindowsForSession(event.sessionId)) win.webContents.send('handover:delivered', event);
   };
   const onLost = (event: { sessionId: string; reason: string }) => {
-    const win = windowManager.getWindowForSession(event.sessionId);
-    if (win && !win.isDestroyed()) win.webContents.send('handover:lost', event);
+    for (const win of windowManager.getWindowsForSession(event.sessionId)) win.webContents.send('handover:lost', event);
   };
 
   handover.on('handover-armed', onArmed);

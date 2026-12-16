@@ -162,8 +162,7 @@ proxy identity is not a session, so they have no pad to write.
 ## UI
 
 `renderer/components/dock/DraftPane.vue`, the `draft` pane: a tool
-window homed on the right edge next to Artifacts, in the main window and in a
-snapped-out session window. It follows the active session.
+window homed on the right edge next to Artifacts. It follows the active session.
 
 - Saves 400 ms after you stop typing, on blur, on a session switch and when the
   pane goes away.

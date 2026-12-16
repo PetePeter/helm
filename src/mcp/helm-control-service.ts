@@ -1,5 +1,6 @@
 import type { SessionEtaInput } from '../session/session-eta.js';
 import { artifactKindLabel, type ArtifactKindLabel } from '../session/artifact-kind-label.js';
+import { assertBodyReadable } from '../session/artifact-lazy-version.js';
 import { expireAfterMs } from '../session/prompt-staleness.js';
 import type { ChatTurnUsage } from '../session/chat/chat-bridge.js';
 import { EventEmitter } from 'node:events';
@@ -8,7 +9,7 @@ import type { ConfigLoader } from '../config/loader.js';
 import type { PlanManager } from '../session/plan-manager.js';
 import type { SessionManager } from '../session/manager.js';
 import type { SessionEta, SessionInfo } from '../types/session.js';
-import type { SessionQuotaUsageSnapshot } from '../session/quota-usage.js';
+import type { SessionQuotaUsageSnapshot, SessionQuotaWindowSnapshot } from '../session/quota-usage.js';
 import { SessionChangeFeed, type SessionFeedCursor } from '../session/session-change-feed.js';
 import type { PtyManager } from '../session/pty-manager.js';
 import type { TerminalReadMode } from '../session/terminal-output-buffer.js';
@@ -29,7 +30,18 @@ import { HelmContextService } from './services/helm-context-service.js';
 import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
+import { isMobileSessionId } from '../mobile/mobile-identity.js';
+import { isFleetSessionId } from './peer/fleet-session-id.js';
 import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
+import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
+import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
+import { inferCliProvider } from '../session/hooks/hook-providers.js';
+import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
+import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
+import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
+import { quotaCapVerdict } from '../session/quota-cap.js';
+import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -86,6 +98,7 @@ import { MessPersistence } from '../session/mess-persistence.js';
 import type { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
 import type { MemoryManager } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
+import type { CloseReadiness } from '../session/factory-close.js';
 import type {
   MemoryAttachment,
   MemoryAttachmentTempFile,
@@ -106,6 +119,18 @@ import {
   type RecycleBinRestoreInput,
   type RecycleBinSearchOptions,
 } from './services/helm-recycle-bin-service.js';
+
+/** What session_create passes on to the spawn: who asked, where it lands, and the role it works as. */
+export interface SpawnCliOptions {
+  creatorSessionId?: string;
+  runtimeGroupId?: string;
+  initialPrompt?: string;
+  expectsResponse?: boolean;
+  roleId?: string;
+  factoryId?: string;
+  roleEnforcement?: 'partial' | 'none';
+}
+
 export { parseSubmitSuffix } from './submit-suffix.js';
 
 /**
@@ -134,6 +159,13 @@ export interface SessionListChanges {
   removed: string[];
 }
 
+/** A session's quota as sent to the phone and MCP clients. */
+export type SessionQuotaSummary = Omit<SessionQuotaUsageSnapshot, 'fiveHour' | 'weekly'> & {
+  fiveHour: SessionQuotaWindowSnapshot | null;
+  weekly: SessionQuotaWindowSnapshot | null;
+  stale?: true;
+};
+
 export interface SessionSummary {
   id: string;
   name: string;
@@ -144,8 +176,13 @@ export interface SessionSummary {
   workingDir?: string;
   /** Compact current context for mobile rows; omitted when usage is unknown. */
   context?: SessionContextSummary;
-  /** Complete live subscription quota for the session's matching auth scope. */
-  quotaUsage?: SessionQuotaUsageSnapshot | null;
+  /**
+   * Last known subscription quota for the session's account. `stale` marks a
+   * reading older than the freshness limit (still the best value known). A
+   * window that has reset is null, since its old percent would be wrong; both
+   * reset means no quota at all.
+   */
+  quotaUsage?: SessionQuotaSummary | null;
   /** Current local git branch; omitted for main/master and non-repositories. */
   gitBranch?: string;
   projectId?: string;
@@ -173,10 +210,11 @@ export interface SessionSummary {
   frozen?: boolean;
   /** Last prompt (epoch ms) — the clock the cache thresholds count from. */
   lastPromptAtEpochMs?: number;
-  /** The CLI type's short / long prompt-cache windows, resolved to minutes. */
-  cacheWarnMinutes?: number;
+  /** The CLI type's one prompt-cache timer in minutes; 0 = Off. */
   cacheExpireMinutes?: number;
-  /** The CLI type has no prompt cache (local model): never stale. */
+  /** Legacy phone key: mirrors cacheExpireMinutes for phone builds already installed. */
+  cacheWarnMinutes?: number;
+  /** Set when the timer is Off (legacy phone key): never stale. */
   noPromptCache?: boolean;
   /** True when deliberate session closure is blocked. */
   locked?: boolean;
@@ -204,7 +242,20 @@ export interface SessionSummary {
   pendingSubagents?: number;
   /** Open and waiting todos, included only when at least one remains. */
   todos?: Array<{ id: string; text: string; waiting: boolean }>;
+  /** Software Factory membership (docs/software-factory.md); all absent for a session in no factory. */
+  factoryId?: string;
+  factoryName?: string;
+  /** Absent = adhoc. */
+  factoryRoleId?: string;
+  /** The member that spawned this one, only when it is in the same factory (else this is a root). */
+  parentSessionId?: string;
+  roleEnforcement?: 'partial' | 'none';
+  /** A manager with a question to the user open. */
+  surfaced?: boolean;
 }
+
+/** What a session reference resolves to, for callers that need no more than its identity. */
+export type SessionLookup = Pick<SessionSummary, 'id' | 'name' | 'remote'>;
 
 export interface SessionContextSummary {
   tokens: number;
@@ -368,6 +419,21 @@ export class HelmControlService extends EventEmitter {
   private readonly mobileService: HelmMobileService;
   private readonly skillManager: SkillManager;
   private mqttTriggerManager: MqttTriggerManager | null = null;
+  private roleManager: RoleManager | null = null;
+  private quotaLedger: () => import('../session/quota-ledger.js').QuotaLedger | null = () => null;
+  private factoryManager: FactoryManager | null = null;
+  private readonly factoryService: HelmFactoryService;
+
+  /** How long factory_merge waits for an active child to go idle (tests shorten it). */
+  setFactoryMergeIdleWait(ms: number): void {
+    this.factoryService.mergeIdleWaitMs = ms;
+  }
+
+  /** Settles once the factory's background worktree sweeps have finished. */
+  factorySwept(): Promise<void> {
+    return this.factoryService.whenSwept();
+  }
+  private hooksInstalled: ((cliTypeId: string) => Promise<boolean>) | null = null;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
   constructor(
@@ -469,6 +535,36 @@ export class HelmControlService extends EventEmitter {
 
     this.sessionDelivery = new HelmSessionDeliveryService(sessionManager, ptyManager, configLoader);
     this.sessionService = new HelmSessionService(sessionManager, ptyManager, configLoader, planManager, projectStore);
+    this.factoryService = new HelmFactoryService({
+      sessionManager,
+      sessionService: this.sessionService,
+      planManager,
+      projectStore,
+      roles: () => this.roleManager,
+      factories: () => this.factoryManager,
+      resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
+      claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
+      hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
+      sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
+      messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, { senderSessionId: from.id, senderSessionName: from.name }),
+      removedSession: sessionId => this.removedSessionRecord(sessionId),
+      quotaLedger: () => this.quotaLedger(),
+      providerFor: cliTypeId => {
+        const entry = configLoader.getCliTypeEntry(cliTypeId);
+        // A Helm-hosted tool has no CLI to hook, whatever it is named.
+        return entry && !entry.api && !entry.comfyUi ? inferCliProvider(entry) : null;
+      },
+      commandLinesFor: cliTypeId => {
+        const entry = configLoader.getCliTypeEntry(cliTypeId);
+        return [entry?.spawnCommand, entry?.resumeCommand, entry?.continueCommand];
+      },
+      listCliTypes: () => configLoader.getCliTypes().flatMap(ref => {
+        const id = configLoader.resolveCliType(ref)?.id;
+        return id ? [{ id, name: configLoader.getCliTypeLabel(id) }] : [];
+      }),
+    });
+    this.sessionService.setCloseGate(session => this.factoryService.refuseClose(session));
+    (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.refuseClose(session));
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
@@ -486,8 +582,8 @@ export class HelmControlService extends EventEmitter {
         const cli = configLoader.getCliTypeEntry(session.cliType);
         const context = this.sessionService.getSessionContextSize(sessionId);
         return {
-          // Mirrors AutoFreezer: the operator and cache-less CLIs never freeze.
-          freezeAfterMs: session.role === 'operator' || cli?.noPromptCache ? Infinity : expireAfterMs(cli),
+          // Mirrors AutoFreezer: the operator never freezes; a timer that is Off is Infinity.
+          freezeAfterMs: session.role === 'operator' ? Infinity : expireAfterMs(cli),
           ...(context?.known ? { contextLevel: context.level } : {}),
         };
       })
@@ -500,10 +596,12 @@ export class HelmControlService extends EventEmitter {
     this.mobileService = new HelmMobileService(() => this.mobileDeps ?? undefined);
   }
 
-  /** Release runtime-owned feed listeners and pending ring retries. */
+  /** Release runtime-owned feed listeners and pending ring and leftover-directory retries. */
   dispose(): void {
+    this.sessionService.unwatchContext();
     this.sessionChangeFeed.dispose();
     this.ringRetry?.dispose();
+    this.factoryService.dispose();
   }
 
   // ---------------------------------------------------------------------------
@@ -541,6 +639,100 @@ export class HelmControlService extends EventEmitter {
   /** Wire the MqttTriggerManager behind the mqtt_rule_* MCP tools. */
   setMqttTriggerManager(manager: MqttTriggerManager): void {
     this.mqttTriggerManager = manager;
+  }
+
+  /** Wire the profile's quota ledger: the factory's spawn cap reads the account's reading from it. */
+  setQuotaLedger(ledger: () => import('../session/quota-ledger.js').QuotaLedger | null): void {
+    this.quotaLedger = ledger;
+  }
+
+  /** Wire the RoleManager behind the role_* MCP tools and role-aware spawns. */
+  setRoleManager(manager: RoleManager): void {
+    this.roleManager = manager;
+    this.sessionService.setRoleManager(manager);
+  }
+
+  /** Wire the check that a CLI type's hooks are installed; unset means no factory role can start. */
+  setHooksInstalled(check: (cliTypeId: string) => Promise<boolean>): void {
+    this.hooksInstalled = check;
+  }
+
+  /**
+   * For session_create with a factory role: how much of the role this CLI type can enforce, as the
+   * level to record on the session (undefined = fully enforced). Never refuses: the UI warns instead.
+   */
+  async roleEnforcementFor(cliType: string, roleId: string | undefined): Promise<{ level: 'partial' | 'none'; warning: string } | undefined> {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return undefined;
+    const cliTypeId = this.configLoader.resolveCliType(cliType)?.id;
+    if (!cliTypeId) return undefined; // the spawn reports the unknown CLI type itself
+    return this.factoryService.enforcementToRecord(cliTypeId, this.requireRoles().resolve(roleId), 'session_create');
+  }
+
+  /** The replacement process may sit on a CLI that enforces the role differently: re-derive its level without holding the call up. */
+  private refreshedEnforcement<T extends { newSessionId?: string }>(result: T): T {
+    if (result.newSessionId) {
+      void this.refreshRoleEnforcement(result.newSessionId).catch(error => logger.warn(`[Factory] Could not refresh role enforcement: ${error}`));
+    }
+    return result;
+  }
+
+  /** Per CLI type and restricted role: the enforcement level and a one-line reason (factory:enforcement). */
+  roleEnforcementTable() {
+    return this.factoryService.enforcementTable();
+  }
+
+  /** Every subscription account of the profile with its reading and the factory's cap verdict (factory:accounts). */
+  quotaAccounts(): QuotaAccountView[] {
+    const ledger = this.quotaLedger();
+    if (!ledger) return [];
+    return ledger.accounts()
+      .filter(account => account.cliTypes.length > 0)
+      .map(account => ({
+        ...(account.provider ? { provider: account.provider } : {}),
+        cliTypes: account.cliTypes,
+        reading: account.reading,
+        cap: quotaCapVerdict(account.reading),
+      }));
+  }
+
+  /** How many of the profile's sessions run under each role (factory:role-usage). */
+  roleUsage(): RoleUsage {
+    const usage: RoleUsage = {};
+    for (const session of this.sessionManager.getAllSessions()) {
+      if (session.factoryRoleId) usage[session.factoryRoleId] = (usage[session.factoryRoleId] ?? 0) + 1;
+    }
+    return usage;
+  }
+
+  /** Re-derive and record a session's role enforcement (after a clone or CLI switch moved it to another CLI). */
+  async refreshRoleEnforcement(sessionId: string): Promise<void> {
+    const session = this.sessionManager.getSession(sessionId);
+    if (!session?.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return;
+    const role = this.roleManager?.get(session.factoryRoleId);
+    const cliTypeId = this.configLoader.resolveCliType(session.cliType)?.id;
+    if (!role || !cliTypeId) return;
+    const recorded = await this.factoryService.enforcementToRecord(cliTypeId, role, `session ${session.name}`);
+    this.sessionManager.updateSession(sessionId, { roleEnforcement: recorded?.level });
+  }
+
+  /** Wire the FactoryManager behind the factory_* MCP tools. */
+  setFactoryManager(manager: FactoryManager): void {
+    this.factoryManager = manager;
+    manager.on('keep-warm', (change: FactoryKeepWarmChange) => applyKeepWarmChange(this.sessionManager, change));
+    this.sessionService.setFactoryLookup(id => manager.get(id));
+    this.sessionService.setFactoryNameLookup(id => manager.get(id)?.name);
+    this.sessionService.setPendingMover((from, to) => { manager.movePending(from, to); });
+    // A session that asked the user a question and then closes can never settle it; the factory's one slot would stay taken.
+    (this.sessionManager as Partial<EventEmitter>).on?.('session:removed', (event: { sessionId?: string; reason?: string }) => {
+      if (event?.sessionId && !event.reason) manager.clearPendingForSession(event.sessionId);
+    });
+    // The user answered in the asker's terminal or chat and it acted without factory_settle: the floor must not keep a
+    // stale question. lastUserPromptAt is stamped only for human-sent prompts (terminal keys, desktop chat, phone),
+    // never for what Helm delivers itself (inter-LLM envelopes, scheduler, plan/sequence delivery, initial prompts, nudges).
+    (this.sessionManager as Partial<EventEmitter>).on?.('session:updated', (event: { id?: string; lastUserPromptAt?: number }) => {
+      if (!event?.id || event.lastUserPromptAt === undefined) return;
+      if (manager.settleAnsweredOutside(event.id, event.lastUserPromptAt)) this.sessionManager.updateSession(event.id, { surfaced: false });
+    });
   }
 
   /** Wire the DraftManager behind the session_draft_* MCP tools. */
@@ -591,6 +783,21 @@ export class HelmControlService extends EventEmitter {
     restoreEntry: RecycleBinRestorer,
   ): void {
     this.recycleBinService = new HelmRecycleBinService(manager, profileId, restoreEntry);
+    this.recycleBin = manager;
+  }
+
+  private recycleBin?: Pick<RecycleBinManager, 'list' | 'peek'>;
+
+  /** The newest recycle-bin record of a closed session: where its worktree and branch were, for factory_cleanup. */
+  private removedSessionRecord(sessionId: string) {
+    const entries = (this.recycleBin?.list() ?? []).filter(entry => entry.sessionId === sessionId);
+    const latest = entries.sort((left, right) => right.closedAt - left.closedAt)[0];
+    return latest ? {
+      sessionId: latest.sessionId, name: latest.name, workingDir: latest.workingDir,
+      ...(latest.factoryId ? { factoryId: latest.factoryId } : {}),
+      ...(latest.factoryBranch ? { factoryBranch: latest.factoryBranch } : {}),
+      ...(latest.createdBySessionId ? { createdBySessionId: latest.createdBySessionId } : {}),
+    } : null;
   }
 
   searchRecycleBin(options?: RecycleBinSearchOptions): ReturnType<HelmRecycleBinService['search']> {
@@ -1008,15 +1215,23 @@ export class HelmControlService extends EventEmitter {
       const shown = artifact.versions.find(v => v.version === version);
       if (version !== undefined && !shown) throw new Error(`Artifact ${id} has no version ${version}`);
       const selected = shown ?? artifact.versions[artifact.versions.length - 1];
+      assertBodyReadable(artifact, selected);
       return {
         artifactId: artifact.id,
         version: selected.version,
         tempPath: this.writeArtifactVersionToTemp(artifact, selected.version, selected.content),
       };
     }
-    if (version === undefined) return artifact;
+    if (version === undefined) {
+      // The whole artifact goes back to the caller. Its newest body is what callers act on, so a blank
+      // one is refused; an older one that is gone for good must not lock the artifact out forever
+      // (it is still refused when asked for by version).
+      assertBodyReadable(artifact, artifact.versions[artifact.versions.length - 1]);
+      return artifact;
+    }
     const match = artifact.versions.find(v => v.version === version);
     if (!match) throw new Error(`Artifact ${id} has no version ${version}`);
+    assertBodyReadable(artifact, match);
     return { ...artifact, requestedVersionContent: match.content };
   }
 
@@ -1185,6 +1400,7 @@ export class HelmControlService extends EventEmitter {
   }
 
   postMess(sessionId: string, text: string, targetSessionId?: string): { ok: true } {
+    if (targetSessionId) this.assertMayDeliver(sessionId, targetSessionId, { message: true });
     return this.requireMessService().post(sessionId, text, targetSessionId);
   }
 
@@ -1259,6 +1475,11 @@ export class HelmControlService extends EventEmitter {
   /** Wire the G9 reminder-delivery resolver (see HelmSessionDeliveryService). */
   setReminderDelivery(reminderDelivery: ReminderDeliveryFn): void {
     this.sessionDelivery.setReminderDelivery(reminderDelivery);
+  }
+
+  /** Wire who a recipient asks, for the PTY-path message rules (see escalationOf). */
+  setEscalation(escalation: (session: SessionInfo) => string | null): void {
+    this.sessionDelivery.setEscalation(escalation);
   }
 
   // ---------------------------------------------------------------------------
@@ -1393,17 +1614,17 @@ export class HelmControlService extends EventEmitter {
     return getPlanCleanupCounts(this.planManager, this.contextManager, dirPath);
   }
 
-  /** Small `{ deleted }` reply on purpose: large MCP replies have broken the phone link. */
-  clearCompletedPlans(dirPath: string): { deleted: number } {
-    return { deleted: clearCompletedPlans(this.planManager, this.contextManager, this.attachmentManager, dirPath) };
+  /** Small `{ archived }` reply on purpose: large MCP replies have broken the phone link. Clears archive (P-2600). */
+  clearCompletedPlans(dirPath: string): { archived: number } {
+    return { archived: clearCompletedPlans(this.planManager, this.contextManager, dirPath) };
   }
 
-  clearEmptySequences(dirPath: string): { deleted: number } {
-    return { deleted: clearEmptySequences(this.planManager, this.contextManager, dirPath) };
+  clearEmptySequences(dirPath: string): { archived: number } {
+    return { archived: clearEmptySequences(this.planManager, this.contextManager, dirPath) };
   }
 
-  clearUnreferencedContexts(dirPath: string): { deleted: number } {
-    return { deleted: clearUnreferencedContexts(this.planManager, this.contextManager, dirPath) };
+  clearUnreferencedContexts(dirPath: string): { archived: number } {
+    return { archived: clearUnreferencedContexts(this.planManager, this.contextManager, dirPath) };
   }
 
   assignPlanSequence(planRef: string, sequenceId: string | null): { ok: true } {
@@ -1620,21 +1841,330 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.getSession(sessionRef);
   }
 
+  /** `getSession` without the row: resolves a reference to its id and remote link without reading anything. */
+  lookupSession(sessionRef: string): SessionLookup | null {
+    return this.sessionService.lookupSession(sessionRef);
+  }
+
+  /** Re-send a row in the change feed when a background transcript read changes its context. */
+  watchSessionContext(): void {
+    this.sessionService.watchContext((sessionId) => this.sessionChangeFeed.touch(sessionId));
+  }
+
   setApiContextSizeLookup(lookup: (sessionId: string) => ApiSessionContextSize): void {
     this.sessionService.setApiContextSizeLookup(lookup);
   }
 
-  spawnCli(
-    cliType: string,
-    dirPath: string,
-    name: string | undefined,
-    opts: { creatorSessionId?: string; runtimeGroupId?: string; initialPrompt?: string; expectsResponse?: boolean } = {},
-  ) {
+  /**
+   * session_create and the desktop New session dialog (session:create-with-role): spawn, recording how
+   * much of the role the CLI enforces. A weakly enforced role still starts and says so as roleWarning.
+   */
+  async createSession(
+    callerSessionId: string | undefined,
+    params: { cliType: string; dirPath: string; name?: string } & Omit<SpawnCliOptions, 'creatorSessionId' | 'roleEnforcement'>,
+  ): Promise<ReturnType<HelmControlService['spawnCli']> & { roleWarning?: string }> {
+    const { cliType, dirPath, name, ...opts } = params;
+    const weakRole = opts.roleId !== undefined ? await this.roleEnforcementFor(cliType, opts.roleId) : undefined;
+    const created = this.spawnCli(cliType, dirPath, name, {
+      ...(callerSessionId ? { creatorSessionId: callerSessionId } : {}),
+      ...opts,
+      ...(weakRole ? { roleEnforcement: weakRole.level } : {}),
+    });
+    return weakRole ? { ...created, roleWarning: weakRole.warning } : created;
+  }
+
+  spawnCli(cliType: string, dirPath: string, name: string | undefined, opts: SpawnCliOptions = {}) {
+    this.requireCallerMaySpawn(opts.creatorSessionId, opts);
+    if (opts.factoryId) {
+      const factory = this.requireFactories().mustGet(opts.factoryId);
+      if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
+      // A factory manager is named after its factory, not its CLI type, unless the caller names it.
+      if (!name?.trim() && opts.roleId === FACTORY_MANAGER_ROLE_ID) name = `FM ${factory.name}`;
+    }
+    const block = opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? sessionCreateRoleBlock(this.requireRoles().resolve(opts.roleId)) : null;
+    if (block) throw new Error(block.error);
     const created = this.sessionService.spawnCli(cliType, dirPath, name, opts);
     return {
       ...created,
       verifyHint: 'Use session_read_terminal after ~5s; resolve any trust/permission prompt and confirm the CLI is ready.',
     };
+  }
+
+  /**
+   * session_create makes ordinary sessions. Factory roles and factory membership come only from
+   * factory_spawn (a worktree, a parent and the chain of command come with it) or from the user
+   * (desktop or phone: no caller session), so a session can never mint an unconfined or foreign
+   * member. A factory role also creates nothing through session_create, whatever its canSpawn.
+   */
+  private requireCallerMaySpawn(callerSessionId: string | undefined, opts: { roleId?: string; factoryId?: string } = {}): void {
+    if (!callerSessionId || isMobileSessionId(callerSessionId)) return;
+    if ((opts.roleId && opts.roleId !== ADHOC_ROLE_ID) || opts.factoryId) {
+      throw new Error('session_create cannot spawn factory roles or place a session in a factory: a factory manager or sequence manager uses factory_spawn; the user starts a factory manager from the app.');
+    }
+    const roleId = this.sessionManager.getSession(callerSessionId)?.factoryRoleId;
+    if (roleId && roleId !== ADHOC_ROLE_ID) {
+      throw new Error(`Your role "${roleId}" creates team members with factory_spawn (a role that cannot spawn: ask the session that spawned you); session_create is not available to it.`);
+    }
+  }
+
+  /** The party a send, schedule or rule acts as: null for the user (no session, a phone), else the calling session. */
+  private partyFor(callerSessionId: string | undefined): MessagingParty | null {
+    if (!callerSessionId || isMobileSessionId(callerSessionId)) return null;
+    return this.sessionManager.getSession(callerSessionId) ?? { id: callerSessionId, name: callerSessionId };
+  }
+
+  /** The profile this service serves (its session table's), or undefined when none is configured. */
+  private profileId(): string | undefined {
+    return (this.sessionManager as Partial<SessionManager>).getUserProfileId?.();
+  }
+
+  private factoryNameOf = (id: string): string => this.factoryManager?.get(id)?.name ?? id;
+
+  /**
+   * Resolve a send target ONCE (an id first, then a unique name) and apply the factory messaging
+   * boundary to the session that resolved to. The caller delivers to the id returned here, so the
+   * session checked is the session reached. A Fleet address or a remote row is outside every
+   * factory. Null when nothing local matches: the delivery then reports its own "not found".
+   */
+  resolveDeliveryTarget(senderSessionId: string | undefined, targetRef: string, options: { message?: boolean } = {}): SessionInfo | null {
+    const party = this.partyFor(senderSessionId);
+    const profile = this.profileId();
+    // A session row that names no profile belongs to this service's.
+    const sender = party && !party.userProfileId && profile ? { ...party, userProfileId: profile } : party;
+    if (isFleetSessionId(targetRef)) {
+      this.assertVerdict(canDeliver(sender, { id: targetRef, name: targetRef }, this.factoryNameOf), sender, { id: targetRef, name: targetRef });
+      return null;
+    }
+    const target = this.sessionManager.getSession(targetRef) ?? this.uniqueSessionByName(targetRef);
+    if (!target) return null;
+    // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
+    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId(), options), sender, target);
+    return target;
+  }
+
+  /** The role and factory of a local session making an MCP call, for the factory tool gate; null for a phone, a peer proxy or an unknown id. */
+  factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string; workingDir?: string } | null {
+    const session = this.sessionManager?.getSession?.(sessionId);
+    return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}), ...(session.workingDir ? { workingDir: session.workingDir } : {}) } : null;
+  }
+
+  /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. `message` opens the outside<->factory-manager door. */
+  assertMayDeliver(senderSessionId: string | undefined, targetRef: string, options: { message?: boolean } = {}): void {
+    this.resolveDeliveryTarget(senderSessionId, targetRef, options);
+  }
+
+  private uniqueSessionByName(name: string): SessionInfo | null {
+    const matches = this.sessionManager.getAllSessions().filter(session => session.name === name);
+    if (matches.length > 1) throw new Error(`Multiple sessions found with name: ${name}. Use sessionId instead.`);
+    return matches[0] ?? null;
+  }
+
+  /**
+   * A refused send is an error back to the sender, never a silent drop, and it leaves a trace in the log
+   * and on the floor's event log of the factory it touched (the sender's, else the target's).
+   */
+  private assertVerdict(verdict: ReturnType<typeof canDeliver>, sender: MessagingParty | null, target: MessagingParty): void {
+    if (!verdict.allowed) {
+      logger.warn(`[Factory] Send refused by the messaging boundary: ${verdict.reason}`);
+      const factoryId = sender?.factoryId ?? target.factoryId;
+      if (factoryId && this.factoryManager?.get(factoryId)) {
+        this.factoryManager.recordEvent(factoryId, {
+          at: Date.now(), kind: 'sealBlock', text: `Send ${sender?.name ?? 'the user'} → ${target.name} refused by the seal`,
+          detail: verdict.reason, ...(sender ? { sessionId: sender.id } : {}),
+        });
+      }
+      throw new Error(verdict.reason);
+    }
+  }
+
+  private isFactoryMember(session: SessionInfo | undefined | null): boolean {
+    return Boolean(session && (session.factoryId || (session.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID)));
+  }
+
+  /**
+   * Clone and CLI switch copy a session's role, branch and place onto a new process, and a clone
+   * is a second member the parent never spawned. Only the user does that to a factory member, and
+   * a member never does it to anything.
+   */
+  private requireUserForFactoryCopy(callerSessionId: string | undefined, sessionRef: string, tool: string): void {
+    const caller = this.partyFor(callerSessionId);
+    if (!caller) return;
+    const target = this.sessionManager.getSession(sessionRef) ?? this.uniqueSessionByName(sessionRef);
+    const callerSession = this.sessionManager.getSession(caller.id);
+    if (this.isFactoryMember(target) || this.isFactoryMember(callerSession)) {
+      throw new Error(`${tool} on a factory member, or by one, is done by the user: it would copy a role and its confinement onto another process. A factory member is created with factory_spawn.`);
+    }
+  }
+
+  /**
+   * A name is how sessions address each other, and a member's is part of the boundary: only the
+   * user or the member itself renames a factory member.
+   */
+  private requireMayRename(callerSessionId: string | undefined, sessionRef: string): void {
+    if (!this.partyFor(callerSessionId)) return;
+    const target = this.sessionManager.getSession(sessionRef) ?? this.uniqueSessionByName(sessionRef);
+    if (this.isFactoryMember(target) && target!.id !== callerSessionId) {
+      throw new Error(`"${target!.name}" is a factory member: only the user, or the member itself, renames it.`);
+    }
+  }
+
+  /**
+   * A scheduled task or MQTT rule a SESSION creates delivers as that session, not as the user: a
+   * direct target must pass the same messaging boundary as a send, and a member may not make a
+   * delivery that spawns a session (it would be unconfined and outside the factory) or respawns.
+   */
+  private requireDeliveryAllowed(callerSessionId: string | undefined, delivery: { spawns: boolean; targetSessionId?: string }): void {
+    const caller = this.partyFor(callerSessionId);
+    if (!caller) return;
+    if (delivery.spawns) {
+      if (this.isFactoryMember(this.sessionManager.getSession(caller.id))) {
+        throw new Error('A factory member cannot schedule or trigger a delivery that spawns a session: the spawned session would be unconfined and outside the factory. Ask your superior, or target an existing session of your factory.');
+      }
+      return;
+    }
+    if (delivery.targetSessionId) this.resolveDeliveryTarget(caller.id, delivery.targetSessionId);
+  }
+
+  /**
+   * Attach an ad hoc session to a factory so the user can talk to its managers from a
+   * normal session: factoryId only. It keeps full write access, gets no worktree and no
+   * close gate, and cannot spawn factory roles. `callerSessionId` is absent for the
+   * desktop UI; a session holding a factory role may not attach, and nothing attaches itself.
+   */
+  factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string } {
+    const factory = this.requireFactories().mustGet(factoryId);
+    const session = this.sessionManager.getSession(sessionRef)
+      ?? this.sessionManager.getAllSessions().find(s => s.name === sessionRef);
+    if (!session) throw new Error(`Session not found: ${sessionRef}`);
+    if (session.factoryId) throw new Error(`"${session.name}" already belongs to a factory`);
+    if (session.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) throw new Error(`"${session.name}" works under the role ${session.factoryRoleId}; only an ad hoc session can be attached`);
+    this.requireNoFactoryRole(callerSessionId, 'factory_attach');
+    // Nothing joins a factory by itself: the seal is only opened by the user, or by a session that is not part of one.
+    if (callerSessionId && callerSessionId === session.id) throw new Error('A session cannot attach itself to a factory');
+    this.sessionManager.updateSession(session.id, { factoryId: factory.id });
+    return { ok: true, sessionId: session.id, factoryId: factory.id };
+  }
+
+  /**
+   * Roles and factories are the confinement itself: a session working under a factory role must
+   * not be able to edit them (a worker could otherwise give itself write:any). Only the user, a
+   * session outside any factory or an attached ad hoc one may.
+   */
+  private requireNoFactoryRole(callerSessionId: string | undefined, tool: string): void {
+    const caller = callerSessionId ? this.sessionManager.getSession(callerSessionId) : undefined;
+    const roleId = caller?.factoryRoleId;
+    if (roleId && roleId !== ADHOC_ROLE_ID) throw new Error(`${tool} is not available under the factory role "${roleId}": roles and factories are changed by the user.`);
+    // An ad hoc session attached to a factory has no role but is inside the seal, and a role or a factory setting is the confinement.
+    if (caller?.factoryId && (tool === 'role_set' || tool === 'factory_update' || tool === 'factory_set_paused')) {
+      throw new Error(`${tool} is not available to a session that belongs to a factory (an attached ad hoc session included): roles and factories are changed by the user.`);
+    }
+  }
+
+  listRoles(): RoleDefinition[] {
+    return this.requireRoles().list();
+  }
+
+  getRole(id: string): RoleDefinition {
+    const role = this.requireRoles().get(id);
+    if (!role) throw new Error(`Role not found: ${id}`);
+    return role;
+  }
+
+  setRole(callerSessionId: string | undefined, input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
+    this.requireNoFactoryRole(callerSessionId, 'role_set');
+    return this.requireRoles().set(input);
+  }
+
+  listFactories(projectId?: string): Factory[] {
+    return this.requireFactories().list(projectId);
+  }
+
+  getFactory(id: string): Factory {
+    return this.requireFactories().mustGet(id);
+  }
+
+  createFactory(callerSessionId: string | undefined, params: CreateFactoryParams): Factory {
+    this.requireNoFactoryRole(callerSessionId, 'factory_create');
+    return this.requireFactories().create(params);
+  }
+
+  updateFactory(callerSessionId: string | undefined, id: string, update: UpdateFactoryParams): Factory {
+    this.requireNoFactoryRole(callerSessionId, 'factory_update');
+    return this.requireFactories().update(id, update);
+  }
+
+  /** Close a factory when the shared close rule passes (docs/software-factory.md#closing-a-factory). */
+  deleteFactory(callerSessionId: string | undefined, id: string): Promise<{ ok: true; closedSessionIds: string[] }> {
+    return this.factoryService.close(callerSessionId, id);
+  }
+
+  /** The close checklist, read-only: what factory_delete would decide now. */
+  factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness> {
+    return this.factoryService.closeCheck(id, sequenceId);
+  }
+
+  factorySpawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
+    return this.factoryService.spawn(callerSessionId, params);
+  }
+
+  /** Why a session may not be closed right now (a factory session with a live worktree), or null. */
+  closeBlockFor(session: SessionInfo): string | null {
+    return this.factoryService.closeBlock(session);
+  }
+
+  factoryStatus(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
+    return this.factoryService.status(filter);
+  }
+
+  factorySummary(): FactorySummary[] {
+    return this.factoryService.summary();
+  }
+
+  factoryAsk(callerSessionId: string | undefined, input: { question: string; why: string; options?: string[] }) {
+    return this.factoryService.ask(callerSessionId, input);
+  }
+
+  factoryAddSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string) {
+    return this.factoryService.addSequence(callerSessionId, factoryId, sequenceId);
+  }
+
+  /** Remove a sequence from a factory when the close rule passes for it (docs/software-factory.md). */
+  factoryRemoveSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string) {
+    return this.factoryService.removeSequence(callerSessionId, factoryId, sequenceId);
+  }
+
+  factorySettle(callerSessionId: string | undefined, answer?: string) {
+    return this.factoryService.settle(callerSessionId, answer);
+  }
+
+  /** Pause or resume a factory. The user's switch: no session inside a factory may flip it. */
+  setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory {
+    this.requireNoFactoryRole(callerSessionId, 'factory_set_paused');
+    return this.requireFactories().setPaused(id, paused);
+  }
+
+  factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    return this.factoryService.merge(callerSessionId, sessionRef);
+  }
+
+  /** The factory manager's retry of a failed push. */
+  factoryPush(callerSessionId: string | undefined): Promise<FactoryMergeResult> {
+    return this.factoryService.push(callerSessionId);
+  }
+
+  /** Finish a merge or spawn that stopped halfway: the user, or the session's parent. */
+  factoryCleanup(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    return this.factoryService.cleanup(callerSessionId, sessionRef);
+  }
+
+  private requireFactories(): FactoryManager {
+    if (!this.factoryManager) throw new Error('Factories are not available');
+    return this.factoryManager;
+  }
+
+  private requireRoles(): RoleManager {
+    if (!this.roleManager) throw new Error('Roles are not available');
+    return this.roleManager;
   }
 
   // ---------------------------------------------------------------------------
@@ -1665,7 +2195,8 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.closeSessionGroup(groupId);
   }
 
-  renameSession(sessionRef: string, name: string) {
+  renameSession(sessionRef: string, name: string, callerSessionId?: string) {
+    this.requireMayRename(callerSessionId, sessionRef);
     return this.sessionService.renameSession(sessionRef, name);
   }
 
@@ -1973,7 +2504,8 @@ export class HelmControlService extends EventEmitter {
     text: string,
     options?: Parameters<HelmSessionDeliveryService['sendTextToSession']>[2],
   ) {
-    return this.sessionDelivery.sendTextToSession(sessionRef, text, options);
+    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef, { message: true });
+    return this.sessionDelivery.sendTextToSession(target?.id ?? sessionRef, text, options);
   }
 
   async sendDesktopChatTextToSession(sessionRef: string, text: string) {
@@ -1985,29 +2517,34 @@ export class HelmControlService extends EventEmitter {
     sequence: string,
     options?: { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean },
   ) {
-    return this.sessionDelivery.sendInputToSession(sessionRef, sequence, options);
+    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef);
+    return this.sessionDelivery.sendInputToSession(target?.id ?? sessionRef, sequence, options);
   }
 
   async clearSession(
     sessionRef: string,
     options: { senderSessionId?: string; senderSessionName?: string; context?: string },
   ) {
-    return this.sessionDelivery.clearSession(sessionRef, options);
+    const target = this.resolveDeliveryTarget(options.senderSessionId, sessionRef);
+    return this.sessionDelivery.clearSession(target?.id ?? sessionRef, options);
   }
 
-  async compactSession(sessionRef: string, options?: { instruction?: string; handover?: string }) {
-    return this.sessionDelivery.compactSession(sessionRef, options);
+  async compactSession(sessionRef: string, options?: { instruction?: string; handover?: string; senderSessionId?: string }) {
+    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef);
+    return this.sessionDelivery.compactSession(target?.id ?? sessionRef, options);
   }
 
   async quickCompactSession(
     sessionRef: string,
     options: { senderSessionId?: string; senderSessionName?: string; handover?: string },
   ) {
-    return this.sessionDelivery.quickCompactSession(sessionRef, options);
+    const target = this.resolveDeliveryTarget(options.senderSessionId, sessionRef);
+    return this.sessionDelivery.quickCompactSession(target?.id ?? sessionRef, options);
   }
 
   cloneSession(sessionRef: string, opts: { cliType?: string; handover?: string; creatorSessionId?: string } = {}) {
-    return this.sessionService.cloneSession(sessionRef, opts);
+    this.requireUserForFactoryCopy(opts.creatorSessionId, sessionRef, 'session_clone');
+    return this.refreshedEnforcement(this.sessionService.cloneSession(sessionRef, opts));
   }
 
   switchSessionCli(
@@ -2015,7 +2552,8 @@ export class HelmControlService extends EventEmitter {
     cliType: string,
     opts: { handover?: string; closeSource?: boolean; creatorSessionId?: string } = {},
   ) {
-    return this.sessionService.switchCli(sessionRef, cliType, opts);
+    this.requireUserForFactoryCopy(opts.creatorSessionId, sessionRef, 'session_switch_cli');
+    return this.refreshedEnforcement(this.sessionService.switchCli(sessionRef, cliType, opts));
   }
 
   async exportSession(sessionRef: string, options: { path: string }) {
@@ -2156,7 +2694,11 @@ export class HelmControlService extends EventEmitter {
   // Scheduler CRUD
   // ---------------------------------------------------------------------------
 
-  createScheduledTask(params: Omit<CreateScheduledTaskParams, 'scheduledTime' | 'endDate'> & { scheduledTime: string; endDate?: string }): { id: string; warnings?: string[] } {
+  createScheduledTask(
+    params: Omit<CreateScheduledTaskParams, 'scheduledTime' | 'endDate'> & { scheduledTime: string; endDate?: string },
+    callerSessionId?: string,
+  ): { id: string; warnings?: string[] } {
+    this.requireDeliveryAllowed(callerSessionId, { spawns: params.mode !== 'direct', targetSessionId: params.targetSessionId });
     return this.requireScheduler().createTask(params);
   }
 
@@ -2168,7 +2710,18 @@ export class HelmControlService extends EventEmitter {
     return this.requireScheduler().getTask(id);
   }
 
-  updateScheduledTask(id: string, updates: Omit<UpdateScheduledTaskParams, 'scheduledTime' | 'endDate'> & { scheduledTime?: string; endDate?: string }): { ok: true; warnings?: string[] } {
+  updateScheduledTask(
+    id: string,
+    updates: Omit<UpdateScheduledTaskParams, 'scheduledTime' | 'endDate'> & { scheduledTime?: string; endDate?: string },
+    callerSessionId?: string,
+  ): { ok: true; warnings?: string[] } {
+    if (this.partyFor(callerSessionId)) {
+      // What the task would be after the update is what must pass the gate.
+      const existing = this.requireScheduler().getTask(id);
+      const mode = 'mode' in updates ? updates.mode : existing?.mode;
+      const targetSessionId = 'targetSessionId' in updates ? updates.targetSessionId : existing?.targetSessionId;
+      this.requireDeliveryAllowed(callerSessionId, { spawns: mode !== 'direct', targetSessionId });
+    }
     return this.requireScheduler().updateTask(id, updates);
   }
 
@@ -2180,11 +2733,13 @@ export class HelmControlService extends EventEmitter {
     return this.requireScheduler().deleteTask(id);
   }
 
-  createMqttRule(params: CreateMqttRuleParams): MqttRule {
+  createMqttRule(params: CreateMqttRuleParams, callerSessionId?: string): MqttRule {
+    this.requireMqttTargetAllowed(callerSessionId, params.target);
     return this.requireMqtt().createRule({ ...params, target: this.gatedMqttTarget(params.target) });
   }
 
-  updateMqttRule(id: string, params: UpdateMqttRuleParams): MqttRule {
+  updateMqttRule(id: string, params: UpdateMqttRuleParams, callerSessionId?: string): MqttRule {
+    if (params.target) this.requireMqttTargetAllowed(callerSessionId, params.target);
     return this.requireMqtt().updateRule(id, params.target ? { ...params, target: this.gatedMqttTarget(params.target) } : params);
   }
 
@@ -2206,6 +2761,14 @@ export class HelmControlService extends EventEmitter {
   deleteMqttRule(id: string): { ok: true } {
     if (!this.requireMqtt().deleteRule(id)) throw new Error(`MQTT rule not found: ${id}`);
     return { ok: true };
+  }
+
+  private requireMqttTargetAllowed(callerSessionId: string | undefined, target: CreateMqttRuleParams['target']): void {
+    const respawns = target.kind === 'session' && target.onClose === 'respawn';
+    this.requireDeliveryAllowed(callerSessionId, {
+      spawns: target.kind === 'spawn' || respawns,
+      ...(target.kind === 'session' ? { targetSessionId: target.sessionId } : {}),
+    });
   }
 
   /** A session target must exist; a spawn folder passes the same gate as every other spawn path. */

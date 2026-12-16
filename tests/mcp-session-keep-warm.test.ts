@@ -29,7 +29,7 @@ describe('MCP session_set_keep_warm', () => {
     manager.addSession(session('caller-id', 'caller'));
     manager.addSession(session('worker-id', 'worker'));
     manager.addSession(session('plain-id', 'plain', false));
-    const configLoader = { getCliTypeLabel: (ref: string) => ref, getCliTypeEntry: () => ({ cacheWarnMinutes: 5 }) };
+    const configLoader = { getCliTypeLabel: (ref: string) => ref, getCliTypeEntry: () => ({ cacheExpireMinutes: 5 }) };
     const sessions = new HelmSessionService(manager, {} as never, configLoader as never, {} as never);
     const service = {
       getSession: (ref: string) => sessions.getSession(ref),

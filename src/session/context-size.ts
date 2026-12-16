@@ -1,4 +1,4 @@
-import { readTranscriptUsageDetails } from './transcript-usage.js';
+import { readTranscriptUsageDetails, type TranscriptUsageResult } from './transcript-usage.js';
 import type { ContextLevel, ContextLimits } from './context-limits.js';
 
 export type ContextSizeUnknownReason = 'no-transcript' | 'no-usage-yet' | 'unsupported-cli' | 'remote' | 'api-unavailable';
@@ -26,6 +26,8 @@ export interface ContextSizeSession {
 export interface ResolveContextSizeOptions {
   contextWindow?: number;
   apiContext?: ApiSessionContextSize;
+  /** Where a transcript's usage comes from; defaults to reading its tail from disk every time. */
+  readUsage?: (transcriptPath: string) => TranscriptUsageResult;
 }
 
 function positive(value: number | undefined): number | undefined {
@@ -65,7 +67,7 @@ export function resolveSessionContextSize(
   if (session.comfyUiTool) return { known: false, reason: 'unsupported-cli' };
   if (!session.cliTranscriptPath) return { known: false, reason: 'no-transcript' };
 
-  const result = readTranscriptUsageDetails(session.cliTranscriptPath);
+  const result = (options.readUsage ?? readTranscriptUsageDetails)(session.cliTranscriptPath);
   if (result.status === 'unavailable') return { known: false, reason: 'no-transcript' };
   if (result.status === 'no-usage') return { known: false, reason: 'no-usage-yet' };
   return knownContext(

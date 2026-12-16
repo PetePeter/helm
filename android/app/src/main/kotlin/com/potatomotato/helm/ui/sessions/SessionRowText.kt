@@ -24,7 +24,7 @@ object SessionRowText {
     /** Display words, resolved from resources by the caller. */
     class Labels(
         val working: String,
-        val waitingApproval: String,
+        val waiting: String,
         val idle: String,
     )
 
@@ -36,7 +36,7 @@ object SessionRowText {
     ): String {
         val word = when (activity) {
             SessionState.Active -> labels.working
-            SessionState.Waiting -> return labels.waitingApproval
+            SessionState.Waiting -> return labels.waiting
             SessionState.Idle, SessionState.Flash ->
                 // "Idle · now" would be a contradiction; an idle session was not
                 // just active.

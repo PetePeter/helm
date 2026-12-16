@@ -3,8 +3,9 @@
  * Each key maps to a CliTypeConfig (name, prompts, commands, patterns, etc.).
  */
 import * as path from 'path';
-import { normalizeToolConfig } from './loader-helpers.js';
+import { isCliTool, normalizeToolConfig } from './loader-helpers.js';
 import { loadYaml, saveYaml } from './yaml-store.js';
+import { upgradeShippedStartupPrompts } from './startup-prompt-rules.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { CliTypeConfig } from './loader.js';
 
@@ -49,6 +50,7 @@ export class AmbiguousCliTypeError extends Error {
 
 export class CliTypeStore {
   private data: { [key: string]: CliTypeConfig } = {};
+  private revisionCount = 0;
 
   constructor(private readonly configDir: string) {}
 
@@ -56,7 +58,16 @@ export class CliTypeStore {
     return path.join(this.configDir, 'cli-types.yaml');
   }
 
+  /**
+   * Bumps on every load and save, so a cache of anything derived from a CLI
+   * type entry (e.g. which quota account it bills to) can tell it went stale.
+   */
+  get revision(): number {
+    return this.revisionCount;
+  }
+
   load(): void {
+    this.revisionCount++;
     this.data = loadYaml<{ [key: string]: CliTypeConfig }>(this.filePath, {});
     // Normalize each entry (migrate legacy command/args/initialPrompt formats).
     // Save back to disk if anything changed so the file reflects current schema.
@@ -64,14 +75,15 @@ export class CliTypeStore {
     for (const key of Object.keys(this.data)) {
       if (normalizeToolConfig(this.data[key])) anyChanged = true;
       if (normalizeIdentity(key, this.data[key], false)) anyChanged = true;
-      // Provider auto-migration: stamp which CLI family a type speaks, once,
-      // inferred from its own fields. Only `undefined` is fillable — `null`
-      // is the user's explicit "Not mapped" and must never be re-inferred.
+      // Provider migration: a CLI tool must name its provider, so one without
+      // gets it inferred from its own fields, else Other / plain shell (null).
+      // Only `undefined` is fillable — `null` is an answer and never re-inferred.
       const config = this.data[key];
       if (config.provider === undefined) {
         const inferred = inferCliProvider(config);
-        if (inferred) { config.provider = inferred; anyChanged = true; }
+        if (inferred || isCliTool(config)) { config.provider = inferred; anyChanged = true; }
       }
+      if (upgradeShippedStartupPrompts(config)) anyChanged = true;
     }
     if (anyChanged) this.save();
   }
@@ -188,6 +200,7 @@ export class CliTypeStore {
   }
 
   save(): void {
+    this.revisionCount++;
     saveYaml(this.filePath, this.data);
   }
 }

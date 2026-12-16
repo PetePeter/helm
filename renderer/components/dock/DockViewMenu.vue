@@ -56,7 +56,7 @@ const closedItems = computed(() => props.items.filter(item => item.closed));
       aria-haspopup="menu"
       :aria-expanded="open"
       @keydown.esc="emit('close')"
-      @click="emit(open ? 'close' : 'open')"
+      @click="open ? emit('close') : emit('open')"
     >
       {{ label }}
       <span v-if="closedItems.length > 0" class="dock-view-menu__badge">{{ closedItems.length }}</span>

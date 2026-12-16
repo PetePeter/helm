@@ -29,6 +29,7 @@ const SESSION = '11111111-2222-4333-8444-555555555555';
 function makeDeps() {
   const service = {
     getSession: vi.fn((ref: string) => (ref === SESSION ? { id: SESSION, name: 'work' } : null)),
+    lookupSession: vi.fn((ref: string) => (ref === SESSION ? { id: SESSION, name: 'work' } : null)),
     listArtifacts: vi.fn(() => []),
     readArtifact: vi.fn(() => ({
       id: 'a1', title: 'hi', kind: 'markdown', versionCount: 1,

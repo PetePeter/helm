@@ -12,24 +12,26 @@ import { useScheduledTaskIndicatorsStore } from '../../stores/scheduled-task-ind
 import SessionGroup from './SessionGroup.vue';
 import SessionCard from './SessionCard.vue';
 import EmptyState from '../common/EmptyState.vue';
-import { isNavItemFocused, type SessionPreviewMode } from '../../session-groups.js';
-import { pickGroupFlashEntry } from '../../composables/useFlashAttention.js';
+import { isNavItemFocused } from '../../session-groups.js';
+import { DEFAULT_SESSION_PREVIEW_LINES, SESSION_LIST_WIDE_MIN_PX } from '../../session-preview-lines.js';
+import { hiddenFooterLabel } from '../../hidden-sessions.js';
+import { pickGroupFlashEntry, type FlashEntry } from '../../composables/useFlashAttention.js';
 import { useSessionDrag } from '../../composables/useSessionDrag.js';
 import { useSessionPreviews } from '../../composables/useSessionPreviews.js';
 import { useMessageFlights } from '../../composables/useMessageFlights.js';
 import { useTodosStore } from '../../stores/todos.js';
-import { sessionsState, toggleShowHiddenSessions } from '../../stores/sessions-screen.js';
+import { sessionsState, setSessionListFilter, toggleShowHiddenSessions } from '../../stores/sessions-screen.js';
 import { useNavigationStore } from '../../stores/navigation.js';
+import { useSessionSelectionStore } from '../../stores/session-selection.js';
 import { state } from '../../state.js';
 import { isKeyboardModalOpen } from '../../keyboard/install.js';
 import { updateSessionsFocus } from '../../screens/sessions.js';
 import { createWheelStepAccumulator } from './wheel-step-accumulator.js';
-import type { ContextUsageSample, SessionContextUsageSnapshot, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
-
-interface FlashEntry {
-  phase: 'pulse' | 'solid';
-  startedAt: number;
-}
+import { sessionPrimaryView, type FactoryGroupInfo } from '../../factory/factory-list.js';
+import { getFactoryNavigator, openFactoryPane } from '../../factory/factory-navigator.js';
+import { useFactories } from '../../stores/factories.js';
+import type { SessionListFilter } from '../../factory/factory-list.js';
+import type { ContextUsageSample, SessionContextUsageSnapshot, SessionEta, SessionMission, SessionQuotaUsageSnapshot, UserPromptSource } from '../../../src/types/session.js';
 
 interface SessionListDirectory {
   name: string;
@@ -55,6 +57,17 @@ interface SessionListGroupSession {
   loopContinues?: number;
   /** Subagents this session is waiting on — the 🔥 badge. */
   pendingSubagents?: number;
+  /** Epoch ms of first spawn; with `lastPromptAt` it feeds the row's age clock. */
+  createdAt?: number;
+  lastActiveAt?: number;
+  createdByPeerId?: string;
+  locked?: boolean;
+  frozen?: boolean;
+  retiringAt?: number;
+  lastPromptAt?: number;
+  keepWarm?: boolean;
+  eta?: SessionEta;
+  mission?: SessionMission;
   lastUserPromptAt?: number;
   lastUserPromptSource?: UserPromptSource;
   peerSessionId?: string;
@@ -62,6 +75,8 @@ interface SessionListGroupSession {
   remote?: { peerId: string; sessionId: string };
   activityLevel?: string;
   state?: string;
+  /** Nesting level: indents the row's info cell by depth × 12px; its preview cell never moves. Default 0. */
+  depth?: number;
 }
 
 type SessionListFocusColumn = 0 | 1 | 2 | 3 | 4 | 5;
@@ -72,9 +87,10 @@ interface SessionListGroup {
   collapsed: boolean;
   sessions: SessionListGroupSession[];
   totalSessionCount?: number;
-  kind?: 'directory' | 'runtime' | 'peer';
+  kind?: 'directory' | 'runtime' | 'peer' | 'factory';
   groupId?: string;
   color?: string;
+  factory?: FactoryGroupInfo;
 }
 
 const props = defineProps<{
@@ -95,16 +111,14 @@ const props = defineProps<{
   workingPlanLabels: Map<string, string>;
   workingPlanTooltips: Map<string, string>;
   pendingSchedules: Map<string, string>;
-  snappedOutSessions: Set<string>;
+  gridSessions: Set<string>;
   llmNotifications: Map<string, Array<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>>;
   flashEntries?: Map<string, FlashEntry>;
   getCliDisplayName: (cliType: string) => string;
   resolveGroupDisplayName: (dirPath: string, directories: SessionListDirectory[], projects?: SessionListProject[]) => string;
-  sessionElapsedText: (sessionId: string) => string;
-  userPromptElapsedText?: (sessionId: string) => string;
   sessionShortcutMap: Map<string, number>;
-  /** PTY preview density. Absent = 'on'. */
-  previewMode?: SessionPreviewMode;
+  /** PTY tail lines per row when the list is wide; 0 = Off (always compact). Absent = the default. */
+  previewLines?: number;
   source?: 'local' | 'peer';
   listId?: string;
   peerOffline?: boolean;
@@ -113,6 +127,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   newGroup: [];
+  /** New factory: the mouse path that needs no session (the session menu does) and no pad. */
+  newFactory: [];
   newGroupWithSession: [sessionId: string];
   groupRename: [groupId: string];
   groupClose: [groupId: string];
@@ -131,6 +147,16 @@ const emit = defineEmits<{
   attachPeerSession: [sessionId: string];
 }>();
 
+/**
+ * Props must be the same reference render to render, or the card re-renders for
+ * nothing: a fresh `[]` per row per list render defeats Vue's prop comparison.
+ * Same reason `:session` is the session object itself, not a copy built here,
+ * and why the 1 Hz clock tick is read inside the clock spans (see ElapsedClock.vue)
+ * and not in this template.
+ */
+const NO_TODOS: readonly never[] = Object.freeze([]);
+const NO_NOTIFICATIONS: readonly never[] = Object.freeze([]);
+
 const scheduledTaskIndicators = useScheduledTaskIndicatorsStore();
 const todosStore = useTodosStore();
 const usesScheduledTaskIndicators = props.source !== 'peer';
@@ -143,14 +169,60 @@ watch(localTodoSessionIds, ids => { void todosStore.loadSessions(ids); }, { imme
 onMounted(() => {
   if (usesScheduledTaskIndicators) scheduledTaskIndicators.start();
   if (props.source !== 'peer') listEl.value?.addEventListener('wheel', onWheel, { passive: false });
+  observeListWidth();
 });
 
 onUnmounted(() => {
   listEl.value?.removeEventListener('wheel', onWheel);
+  widthObserver?.disconnect();
   wheelAccumulator.reset();
   if (usesScheduledTaskIndicators) scheduledTaskIndicators.stop();
 });
+const selection = useSessionSelectionStore();
+
+/** Every session row in display order, grid members included: Shift+click ranges over what the user sees. */
+const rowOrder = computed(() => sessionsState.navList.filter(item => item.type === 'session-card').map(item => item.id));
+// A closed session must never linger in the selection and open a stale tile.
+watch(rowOrder, (ids) => selection.prune(new Set(ids)));
+
+function onSelectRow(sessionId: string, mode: 'toggle' | 'range'): void {
+  if (mode === 'range') selection.extendTo(sessionId, rowOrder.value);
+  else selection.toggle(sessionId);
+}
+
+const factories = useFactories();
+
+const LIST_FILTERS: ReadonlyArray<{ id: SessionListFilter; label: string; title: string }> = [
+  { id: 'all', label: 'All', title: 'Every session' },
+  { id: 'factory', label: '🏭 Factory', title: 'Factories only' },
+  { id: 'normal', label: 'Normal', title: 'Everything except factory members' },
+];
+/** Shown while there is a factory, or while a filter other than All would otherwise strand the list. */
+const showListFilter = computed(() => factories.factories.length > 0 || sessionsState.listFilter !== 'all');
+
+/** The factory row behind a card, if the session is a factory member. */
+function factoryRowOf(group: SessionListGroup, sessionId: string) {
+  return group.factory?.rows.get(sessionId) ?? null;
+}
+
+/** A collapsed factory's reminder; the count is the asker's unread chat, at least the question itself. */
+function pendingOf(group: SessionListGroup) {
+  const pending = group.factory?.pending;
+  if (!pending) return null;
+  const count = Math.max(1, props.unreadChatCountFor?.(pending.sessionId) ?? 0);
+  return { sessionId: pending.sessionId, who: pending.who, question: pending.question, count };
+}
+
+function openChat(sessionId: string): void {
+  void getFactoryNavigator()?.openSession(sessionId, 'chat');
+}
+
 function onSessionClick(sessionId: string): void {
+  // Factory managers talk to the user in Chat only: never switch to their terminal.
+  if (sessionPrimaryView(props.groups, sessionId) === 'chat') {
+    openChat(sessionId);
+    return;
+  }
   if (props.source === 'peer') {
     const session = props.groups.flatMap(group => group.sessions).find(row => row.id === sessionId);
     if (!session?.peerAttached && session?.peerSessionId) {
@@ -179,20 +251,55 @@ function groupFlashEntry(sessions: SessionListGroupSession[]): FlashEntry | null
   return pickGroupFlashEntry(props.flashEntries, sessions.map((session) => session.id));
 }
 
+/** Peers have no local hidden sessions to reveal. */
+const hiddenLabel = computed(() => props.source === 'peer'
+  ? null
+  : hiddenFooterLabel(sessionsState.hiddenSessionCount, sessionsState.showHiddenSessions));
+
 // --- PTY previews ---------------------------------------------------------
 
 const { linesFor } = useSessionPreviews();
 
+const previewLineCount = computed(() => props.previewLines ?? DEFAULT_SESSION_PREVIEW_LINES);
+
 /**
- * The preview source for a row, or null when the row shows no preview. The
- * card calls it during its own render, so a busy session re-renders only its
- * own row, not the whole list.
+ * Whether the list is wide enough for the preview column. CSS decides what is
+ * SHOWN (a container query on this element); this decides what is READ, so a
+ * compact list does not build preview spans, or re-render them at 4 Hz per
+ * streaming session, for cells that are display:none. Without a
+ * ResizeObserver (tests) the list counts as wide.
  */
-function previewSourceFor(sessionId: string): ((id: string) => string[]) | null {
-  const mode = props.previewMode ?? 'on';
-  if (mode === 'off') return null;
-  if (mode === 'selected-only' && sessionId !== props.activeSessionId) return null;
-  return linesFor;
+// Assume compact until measured: the first measurement lands before paint, and a compact
+// list (the common sidebar) then never builds preview spans at all.
+const listWide = ref(typeof ResizeObserver === 'undefined');
+let widthObserver: ResizeObserver | null = null;
+
+function observeListWidth(): void {
+  const el = listEl.value;
+  if (!el || typeof ResizeObserver === 'undefined') return;
+  // Content-box width, like the container query's.
+  listWide.value = el.clientWidth >= SESSION_LIST_WIDE_MIN_PX;
+  widthObserver = new ResizeObserver(entries => {
+    const width = entries[entries.length - 1]?.contentRect.width;
+    if (width !== undefined) listWide.value = width >= SESSION_LIST_WIDE_MIN_PX;
+  });
+  widthObserver.observe(el);
+}
+
+/**
+ * Reads one row's tail, or null when previews are Off. The card calls it
+ * during its own render, so a busy session re-renders only its own row, not
+ * the whole list. A computed, so the function is stable until the setting
+ * changes and no card re-renders for nothing.
+ */
+const previewSource = computed<((sessionId: string) => string[]) | null>(() => {
+  const count = previewLineCount.value;
+  return count > 0 && listWide.value ? (sessionId: string) => linesFor(sessionId, count) : null;
+});
+
+/** Only a row with a local terminal has output to tail; a peer's unattached session does not. */
+function hasLocalTerminal(session: SessionListGroupSession): boolean {
+  return props.source !== 'peer' || !!session.peerAttached;
 }
 
 // --- Message flights -------------------------------------------------------
@@ -236,7 +343,8 @@ function onWheel(event: WheelEvent): void {
       const item = navList[nextIndex]!;
       // Every rendered session row, hidden-but-shown included; never the
       // pinned operator or a group header (the gamepad still reaches those).
-      if (item.type === 'session-card') break;
+      // A session in a grid is not shown in the main window, so the wheel skips it.
+      if (item.type === 'session-card' && !props.gridSessions.has(item.id)) break;
       nextIndex += direction;
     }
     if (nextIndex < 0 || nextIndex >= navList.length) break;
@@ -295,13 +403,14 @@ function onNewGroupDrop(e: DragEvent): void {
     <!-- Shared list actions. -->
     <div v-if="source !== 'peer'" class="runtime-list-actions">
       <button
-        v-if="sessionsState.hiddenSessionCount > 0"
-        class="runtime-action"
-        :aria-pressed="sessionsState.showHiddenSessions"
-        @click="toggleShowHiddenSessions"
-      >
-        {{ sessionsState.showHiddenSessions ? 'Hide hidden' : `Show hidden (${sessionsState.hiddenSessionCount})` }}
-      </button>
+        v-for="filter in showListFilter ? LIST_FILTERS : []"
+        :key="filter.id"
+        class="runtime-action list-filter"
+        :class="{ 'list-filter--on': sessionsState.listFilter === filter.id }"
+        :aria-pressed="sessionsState.listFilter === filter.id"
+        :title="filter.title"
+        @click="setSessionListFilter(filter.id)"
+      >{{ filter.label }}</button>
       <button
         class="runtime-action"
         :class="{ 'drop-ok': newGroupDropActive }"
@@ -311,18 +420,29 @@ function onNewGroupDrop(e: DragEvent): void {
         @dragleave="onNewGroupDragLeave"
         @drop="onNewGroupDrop"
       >＋ New Group</button>
+      <button
+        class="runtime-action"
+        title="Create a new Software Factory"
+        @click="emit('newFactory')"
+      >＋ New factory</button>
     </div>
 
-    <div ref="listEl" class="sessions-list" :id="listId ?? 'sessionsList'" :class="{ 'sessions-list--stale': peerStale }">
+    <div
+      ref="listEl"
+      class="sessions-list"
+      :id="listId ?? 'sessionsList'"
+      :class="{ 'sessions-list--stale': peerStale }"
+      :style="{ '--session-preview-lines': previewLineCount }"
+    >
       <template v-for="group in groups" :key="group.dirPath">
         <!-- Runtime groups always render (even empty); directory groups only when non-empty. -->
         <template v-if="group.sessions.length > 0 || group.kind === 'runtime' || group.totalSessionCount">
           <SessionGroup
             :group="{
               dirPath: group.dirPath,
-              displayName: group.kind === 'runtime' || group.kind === 'peer'
-                ? group.displayName
-                : resolveGroupDisplayName(group.dirPath, directories, projects),
+              displayName: group.kind === undefined || group.kind === 'directory'
+                ? resolveGroupDisplayName(group.dirPath, directories, projects)
+                : group.displayName,
               collapsed: group.collapsed,
               sessionCount: group.sessions.length,
               totalSessionCount: source === 'peer' ? undefined : group.totalSessionCount ?? group.sessions.length,
@@ -334,6 +454,7 @@ function onNewGroupDrop(e: DragEvent): void {
               kind: source === 'peer' ? 'peer' : group.kind,
               groupId: group.groupId,
               color: group.color,
+              pending: pendingOf(group),
             }"
             :nav-index="navIndexMap.get(group.dirPath) ?? -1"
             :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'group-header', group.dirPath)"
@@ -343,6 +464,8 @@ function onNewGroupDrop(e: DragEvent): void {
             @close-group="emit('groupClose', $event)"
             @add-session="(gid, sid) => emit('groupAddSession', gid, sid)"
             @remove-session="emit('groupRemoveSession', $event)"
+            @open-factory="openFactoryPane"
+            @open-chat="openChat"
           >
 
           <template v-if="!group.collapsed">
@@ -362,37 +485,44 @@ function onNewGroupDrop(e: DragEvent): void {
             <SessionCard
               v-for="session in group.sessions"
               :key="session.id"
-              :session="{ id: session.id, name: session.name, cliType: session.cliType, contextUsage: session.contextUsage, quotaUsage: session.quotaUsage, contextHistory: session.contextHistory, title: session.title, cliSessionName: session.cliSessionName, createdAt: session.createdAt, lastActiveAt: session.lastActiveAt, createdByPeerId: session.createdByPeerId, remote: session.remote, locked: session.locked, frozen: session.frozen, retiringAt: session.retiringAt, lastPromptAt: session.lastPromptAt, lastUserPromptAt: session.lastUserPromptAt, lastUserPromptSource: session.lastUserPromptSource, keepWarm: session.keepWarm, eta: session.eta, mission: session.mission }"
+              :session="session"
               :nav-index="navIndexMap.get(session.id) ?? -1"
               :session-state="source === 'peer' ? (session.state || 'idle') : (sessionStates.get(session.id) || 'idle')"
               :activity-level="session.activityLevel || sessionActivityLevels.get(session.id) || 'idle'"
               :display-name="session.name !== session.cliType ? session.name : getCliDisplayName(session.cliType)"
               :artifact-count="artifactCounts.get(session.id) ?? 0"
               :unread-chat-count="source === 'peer' ? 0 : unreadChatCountFor?.(session.id) ?? 0"
-              :todos="source === 'peer' ? [] : todosStore.todosFor(session.id)"
+              :todos="source === 'peer' ? NO_TODOS : todosStore.todosFor(session.id)"
               :loop-continues="session.loopContinues ?? 0"
               :pending-subagents="session.pendingSubagents ?? 0"
-              :elapsed-text="sessionElapsedText(session.id)"
-              :user-prompt-elapsed-text="userPromptElapsedText?.(session.id) ?? ''"
+              :hide-timers="source === 'peer'"
               :working-plan-label="workingPlanLabels.get(session.id) || ''"
               :working-plan-tooltip="workingPlanTooltips.get(session.id) || ''"
               :is-active="activeSessionId === session.id"
               :is-focused="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id)"
-              :focus-column="focusColumn"
+              :focus-column="isNavItemFocused(activeFocus, focusedNavItem, 'session-card', session.id) ? focusColumn : 0"
               :is-editing="editingSessionId === session.id"
               :scheduled-at="pendingSchedules.get(session.id) ?? null"
               :scheduled-task-indicator-enabled="usesScheduledTaskIndicators"
-              :is-snapped-out="snappedOutSessions.has(session.id)"
-              :llm-notifications="llmNotifications.get(session.id) ?? []"
+              :is-in-grid="gridSessions.has(session.id)"
+              :grid-number="state.gridNumbers.get(session.id) ?? null"
+              :selected="source !== 'peer' && selection.isSelected(session.id)"
+              :selecting="source !== 'peer' && selection.selecting"
+              :llm-notifications="llmNotifications.get(session.id) ?? NO_NOTIFICATIONS"
               :flash-entry="flashEntries?.get(session.id) ?? null"
               :shortcut-key="sessionShortcutMap.get(session.id) ?? null"
-              :preview-source="previewSourceFor(session.id)"
+              :depth="factoryRowOf(group, session.id)?.depth ?? session.depth ?? 0"
+              :factory-row="factoryRowOf(group, session.id)"
+              :preview-source="hasLocalTerminal(session) ? previewSource : null"
+              :preview-placeholder="previewSource && !hasLocalTerminal(session) ? 'Attach to preview' : undefined"
               :message-landed="landedSessionIds.has(session.id)"
               :read-only="source === 'peer' && !session.peerAttached"
               :state-read-only="source === 'peer'"
               :interaction-disabled="source === 'peer' && peerOffline && !session.peerAttached"
               :stale="peerStale"
               @click="onSessionClick($event)"
+              @toggle-member="factories.toggleCollapsed"
+              @select="onSelectRow"
               @commit-rename="onCommitRename"
               @cancel-rename="emit('cancelRename')"
               @close="onRequestClose"
@@ -427,6 +557,16 @@ function onNewGroupDrop(e: DragEvent): void {
         </svg>
       </span>
     </div>
+
+    <!-- Hidden sessions are one quiet link under the list, not a toolbar button. -->
+    <div v-if="hiddenLabel" class="session-list-footer">
+      <button
+        type="button"
+        class="session-list-footer__link"
+        :aria-pressed="sessionsState.showHiddenSessions"
+        @click="toggleShowHiddenSessions"
+      >{{ hiddenLabel }}</button>
+    </div>
   </div>
 </template>
 
@@ -442,6 +582,11 @@ function onNewGroupDrop(e: DragEvent): void {
 }
 
 .sessions-list {
+  /* The rows' preview column switches on by THIS box's width, not the window's:
+     the list sits in a dock pane, a pop-out, or a phone-width peer view, and all
+     of them resize independently of the window. The 420px breakpoint lives in
+     SessionCard.vue, which owns the row layout. */
+  container: session-list / inline-size;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -450,6 +595,22 @@ function onNewGroupDrop(e: DragEvent): void {
   min-height: 0;
   position: relative;
 }
+
+.session-list-footer {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  padding: 0 var(--spacing-xs);
+}
+.session-list-footer__link {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.session-list-footer__link:hover { color: var(--accent); text-decoration: underline; }
 
 /* Runtime group creation and actions. */
 .runtime-list-actions {
@@ -474,6 +635,10 @@ function onNewGroupDrop(e: DragEvent): void {
   cursor: pointer;
   font-size: 12px;
   user-select: none;
+}
+.runtime-list-actions .list-filter--on {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 .runtime-list-actions .runtime-action:hover { background: var(--bg-tertiary); }
 .runtime-list-actions .runtime-action.drop-ok {

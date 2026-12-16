@@ -45,7 +45,7 @@ describe('HelmChatService.sendChat', () => {
   it('fans one message to the broker for the caller session with its usage', async () => {
     const { service, sent } = makeChat();
 
-    expect(await service.sendChat('s1', 'done', undefined, { contextTokens: 1234, toolCalls: 2 })).toEqual({ sent: true });
+    expect(await service.sendChat('s1', 'done', undefined, { contextTokens: 1234, toolCalls: 2 })).toEqual({ sent: true, deliveredTo: ['recorder'] });
     expect(sent).toEqual([{ sessionId: 's1', text: 'done', usage: { contextTokens: 1234, toolCalls: 2 } }]);
   });
 
@@ -54,7 +54,7 @@ describe('HelmChatService.sendChat', () => {
     const filePath = join(configDir, 'report.txt');
     writeFileSync(filePath, 'report');
 
-    expect(await service.sendChat('s1', 'see attached', filePath)).toEqual({ sent: true });
+    expect(await service.sendChat('s1', 'see attached', filePath)).toEqual({ sent: true, deliveredTo: ['recorder'] });
     expect(sent[0]).toMatchObject({ sessionId: 's1', text: 'see attached', filePath });
   });
 
@@ -87,12 +87,29 @@ describe('HelmChatService.sendChat', () => {
     expect(sent).toHaveLength(0);
   });
 
+  it('reports a reply saved to desktop Chat as delivered even when no phone took it (U23)', async () => {
+    const { service } = makeChat();
+    const broker = new ChatBroker();
+    broker.register({
+      provider: 'mobile',
+      isAvailable: () => true,
+      sendToSession: async () => ({ sent: false, saved: true, reason: 'No phone is linked' }),
+    });
+    service.setChatBroker(broker);
+
+    expect(await service.sendChat('s1', 'done')).toEqual({
+      sent: true,
+      deliveredTo: ['desktop chat (saved)'],
+      notDelivered: ['mobile: No phone is linked'],
+    });
+  });
+
   it('does not apply phone text limits to generic chat', async () => {
     const { service, sent } = makeChat();
 
     const result = await service.sendChat('s1', 'x'.repeat(200));
 
-    expect(result).toEqual({ sent: true });
+    expect(result).toEqual({ sent: true, deliveredTo: ['recorder'] });
     expect(sent[0].text).toBe('x'.repeat(200));
   });
 

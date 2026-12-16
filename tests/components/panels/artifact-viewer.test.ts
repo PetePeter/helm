@@ -547,13 +547,10 @@ describe('ArtifactViewer', () => {
     await resetFilters(w);
   });
 
-  it('emits pop-out from the header without a duplicate panel-close action', async () => {
+  it('has no duplicate panel-close action in the header', async () => {
     const { w } = await mountWith([makeArtifact()]);
-
-    await w.findAll('.ap-ico').find((b) => b.attributes('title')?.includes('Pop out'))!.trigger('click');
 
     expect(w.find('.ap-ico[title="Close panel"]').exists()).toBe(false);
     expect(w.emitted('close')).toBeUndefined();
-    expect(w.emitted('pop-out')).toHaveLength(1);
   });
 });

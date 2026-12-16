@@ -88,7 +88,7 @@ defineExpose({ handleButton, selectedIndex });
     :visible="visible"
     :modal-id="MODAL_ID"
     :title="title"
-    :aria-label="ariaLabel"
+    :ariaLabel="ariaLabel"
     :buttons="buttons"
     cancel-action-id="cancel"
     direction-mode="horizontal"

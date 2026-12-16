@@ -138,7 +138,7 @@ describe('useAppBootstrap PTY exit cleanup', () => {
     state.workingPlanLabels.clear();
     state.workingPlanTooltips.clear();
     state.pendingSchedules.clear();
-    state.snappedOutSessions.clear();
+    state.gridSessions.clear();
 
     currentLocalSessions = new Map([
       ['sess-1', { cliType: 'claude-code', name: 'Sess 1', cwd: '/repo', title: 'Sess 1' }],

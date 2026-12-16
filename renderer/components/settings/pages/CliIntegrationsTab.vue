@@ -15,14 +15,18 @@
  * refuses rather than writing a hook config that points at an interpreter
  * that isn't there.
  *
- * The Tool mapping section is where the user's own CLI types are mapped onto
- * a provider (auto-migrated on load, correctable here) — that mapping is what
- * hook capability resolves against.
+ * A second Claude/Codex account runs under its own CLAUDE_CONFIG_DIR /
+ * CODEX_HOME and reads hooks from THAT folder, so the "Login folders" section
+ * lists each such folder (with the CLI types sharing it) and installs there.
+ *
+ * Which provider each tool speaks (what hook capability resolves against) is
+ * set per tool on Settings → Tools.
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import AppButton from '../../common/AppButton.vue';
-import { configClient, toolsClient } from '../../../ipc/clients.js';
+import { configClient } from '../../../ipc/clients.js';
 import { useActiveProfileRole } from '../../../composables/useActiveProfileRole.js';
+import { useHookLoginFolders } from '../../../composables/useHookLoginFolders.js';
 import AdminOnlyHint from '../primitives/AdminOnlyHint.vue';
 import SectionHeader from '../primitives/SectionHeader.vue';
 import {
@@ -71,18 +75,14 @@ const MODE_TEXT: Record<ReminderDeliveryMode, string> = {
 
 const items = ref<HookIntegrationItem[]>([]);
 const { isAdmin } = useActiveProfileRole();
+const loginFolders = useHookLoginFolders();
 const loading = ref(true);
 const busyId = ref<string | null>(null);
 const errorText = ref('');
-
-/** Tool mapping: which CLI family each configured tool speaks (drives capability). */
-interface ToolMappingEntry {
-  key: string;
-  label: string;
-  provider: string;
-}
-const toolMapping = ref<ToolMappingEntry[]>([]);
-const mappingBusy = ref(false);
+/** Set only in a sandbox build: hooks come from the real install and cannot be changed here. */
+const sandboxNote = ref('');
+/** Hook files may be written only by an admin, and never from a sandbox (it refuses anyway). */
+const hooksLocked = computed(() => !isAdmin.value || sandboxNote.value !== '');
 
 const STATUS_TEXT: Record<HookStatus, string> = {
   installed: 'Installed',
@@ -95,6 +95,7 @@ async function loadStatus(): Promise<void> {
   const result = await configClient.hooksGetStatus();
   if (result.success) {
     items.value = result.items;
+    sandboxNote.value = typeof result.sandboxNote === 'string' ? result.sandboxNote : '';
     errorText.value = '';
   } else {
     errorText.value = result.error ?? 'Could not read hook install state';
@@ -124,32 +125,6 @@ async function remove(item: HookIntegrationItem): Promise<void> {
     busyId.value = null;
   }
   await loadStatus();
-}
-
-async function loadToolMapping(): Promise<void> {
-  const result = await toolsClient.toolsGetAll();
-  toolMapping.value = Object.entries(result?.cliTypes ?? {}).map(([key, entry]) => ({
-    key,
-    label: (entry as { displayName?: string; name?: string }).displayName
-      ?? (entry as { displayName?: string; name?: string }).name
-      ?? key,
-    provider: (entry as { provider?: string }).provider ?? '',
-  }));
-}
-
-async function setToolProvider(entry: ToolMappingEntry, provider: string): Promise<void> {
-  mappingBusy.value = true;
-  try {
-    const result = await toolsClient.toolsSetCliTypeProvider(entry.key, provider === '' ? null : (provider as 'claude' | 'codex' | 'copilot'));
-    if (result.success) {
-      entry.provider = provider;
-      errorText.value = '';
-    } else {
-      errorText.value = result.error ?? 'Could not save the mapping';
-    }
-  } finally {
-    mappingBusy.value = false;
-  }
 }
 
 /** Same hand-off as the MCP setup snippets: clipboard, nothing else. */
@@ -305,9 +280,9 @@ async function resetHookInjections(): Promise<void> {
 
 onMounted(() => {
   void loadStatus();
+  void loginFolders.refresh();
   void loadReminderModes();
   void loadHookInjections();
-  void loadToolMapping();
 });
 
 onUnmounted(() => {
@@ -326,6 +301,9 @@ onUnmounted(() => {
         Installs Helm's lifecycle hooks into each CLI's own user-level config, once per CLI —
         not per session. Hook events arrive while Helm is running and are logged; nothing else
         changes yet. Remove is always available and touches only Helm's own block.
+      </p>
+      <p v-if="sandboxNote" class="settings-form__hint" data-testid="sandbox-hook-note">
+        {{ sandboxNote }}
       </p>
       <p v-if="errorText" class="settings-form__hint settings-cli-integrations-panel__error">
         {{ errorText }}
@@ -370,7 +348,7 @@ onUnmounted(() => {
             size="sm"
             v-if="item.status === 'not-installed' || item.status === 'outdated'"
             class="focusable"
-            :disabled="!isAdmin || busyId === item.provider || item.status === 'interpreter-missing'"
+            :disabled="hooksLocked || busyId === item.provider"
             @click="install(item)"
           >
             {{ item.status === 'outdated' ? 'Update' : 'Install' }}
@@ -380,7 +358,7 @@ onUnmounted(() => {
             size="sm"
             v-if="item.status !== 'not-installed' && item.status !== 'interpreter-missing'"
             class="focusable"
-            :disabled="!isAdmin || busyId === item.provider"
+            :disabled="hooksLocked || busyId === item.provider"
             @click="remove(item)"
           >
             Remove
@@ -397,36 +375,53 @@ onUnmounted(() => {
       </p>
     </div>
 
-    <div class="tg-section">
-      <SectionHeader title="Tool mapping" />
+    <div v-if="loginFolders.accountFolders.value.length > 0" class="tg-section settings-span">
+      <SectionHeader title="Login folders" />
       <p class="settings-form__hint">
-        Which CLI family each of your tools actually speaks. Auto-filled from
-        names and commands where the answer is obvious — correct it here when
-        it guessed wrong. A tool mapped to Claude or Codex can take injected
-        reminders once that provider's hooks are installed; Copilot and
-        unmapped tools always get prepended text.
+        A second account runs the same CLI under its own login folder
+        (<code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code> on the tool) and reads hooks
+        from there, so each folder needs its own install. Tools that share a folder share one.
+      </p>
+      <p v-if="loginFolders.error.value" class="settings-form__hint settings-cli-integrations-panel__error">
+        {{ loginFolders.error.value }}
       </p>
       <div
-        v-for="entry in toolMapping"
-        :key="entry.key"
+        v-for="folder in loginFolders.accountFolders.value"
+        :key="loginFolders.keyOf(folder)"
         class="settings-list-item"
+        data-testid="login-folder-row"
       >
         <div class="settings-list-item__info">
-          <span class="settings-list-item__name">{{ entry.label }}</span>
+          <span class="settings-list-item__name">{{ folder.label }} — {{ folder.dir }}</span>
+          <span class="settings-list-item__detail">
+            {{ folder.installable ? STATUS_TEXT[folder.status] : (folder.reason ?? 'Hooks cannot be installed into this folder') }}
+          </span>
+          <span class="settings-list-item__detail">
+            Used by: {{ folder.cliTypes.map(cliType => cliType.label).join(', ') }}
+          </span>
         </div>
         <div class="tg-btn-row">
-          <select
+          <AppButton
+            v-if="loginFolders.needsHooks(folder)"
+            variant="primary"
+            size="sm"
             class="focusable"
-            :value="entry.provider"
-            :disabled="mappingBusy"
-            :aria-label="`Provider for ${entry.label}`"
-            @change="setToolProvider(entry, ($event.target as HTMLSelectElement).value)"
+            :disabled="hooksLocked || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
+            @click="loginFolders.install(folder)"
           >
-            <option value="">Not mapped</option>
-            <option value="claude">Claude</option>
-            <option value="codex">Codex</option>
-            <option value="copilot">Copilot</option>
-          </select>
+            {{ folder.status === 'outdated' ? 'Update hooks' : 'Install hooks' }}
+          </AppButton>
+          <AppButton
+            v-if="folder.installable && folder.status !== 'not-installed' && folder.status !== 'interpreter-missing'"
+            variant="secondary"
+            size="sm"
+            class="focusable"
+            :disabled="hooksLocked || loginFolders.busyDir.value === loginFolders.keyOf(folder)"
+            @click="loginFolders.remove(folder)"
+          >
+            Remove
+          </AppButton>
+          <AdminOnlyHint :show="!isAdmin" />
         </div>
       </div>
     </div>

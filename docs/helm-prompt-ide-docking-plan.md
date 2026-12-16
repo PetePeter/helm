@@ -52,7 +52,7 @@ Add one recursive renderer and one state store/composable:
 
 Pure operations should cover move, split, tab, close, collapse, restore, reset, and empty-node normalization. Persist a versioned layout in the per-user app-data configuration, not localStorage. Keep localStorage only for small transient UI values if still needed.
 
-Reuse and generalize `usePanelResize` for split-node sibling sizes. Keep `main-view-manager.ts`, `SnapOutWindow.vue`, and `focus-slot.ts` as existing seams rather than replacing them.
+Reuse and generalize `usePanelResize` for split-node sibling sizes. Keep `main-view-manager.ts` as an existing seam rather than replacing it. (This plan predates the terminal pop-out's removal; `SnapOutWindow.vue` and `focus-slot.ts` are gone, replaced by the [grid window](grid-window.md).)
 
 ## Interaction behavior
 
@@ -60,7 +60,7 @@ Reuse and generalize `usePanelResize` for split-node sibling sizes. Keep `main-v
 - Require a small movement threshold so clicks still select tabs.
 - Show five drop zones: center to tab, top/right/bottom/left to split.
 - Show a translucent preview rectangle for the resulting layout.
-- Dragging outside the main window uses the existing OS-window pop-out path where supported.
+- Dragging outside the main window was to use the OS-window pop-out path; the terminal pop-out has since been replaced by the grid window, which is not a dock host.
 - Tabs can reorder within a group, move to another group, or split into a new group.
 - Collapse/autohide leaves a labelled edge rail. Click or hover reveals the pane; focus loss collapses it.
 - Use the existing Artifact edge-tab visual language for all collapsed panes.
@@ -103,7 +103,7 @@ Before implementing drag-and-drop, prove that moving a terminal pane adopts the 
 - Multi-monitor layout memory.
 - Touch drag.
 - Dragging between separate Helm windows.
-- New floating-window machinery; reuse the existing OS pop-out path first.
+- New floating-window machinery.
 
 ## Verification gates
 

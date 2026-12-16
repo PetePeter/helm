@@ -11,6 +11,9 @@
  */
 
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
+import { open as openAsync } from 'node:fs/promises';
+import { performance } from 'node:perf_hooks';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { StringDecoder } from 'node:string_decoder';
 import type { SessionInfo } from '../types/session.js';
 import { writeLargeTextTempFile } from './large-text-temp-file.js';
@@ -39,9 +42,10 @@ const HELM_PLUMBING: RegExp[] = [
   /\[\/?HELM_[A-Z_]*(?:[:\s][^\]\n]*)?\]/g, // any remaining tag, e.g. [HELM_MSG: …reply to "<old id>"…]
 ];
 
-/** Whole lines injected by hooks or Helm delivery. */
+/** Whole lines injected by hooks or Helm delivery. The large-text notice no longer says "Delete the temp file…"
+ *  (Helm sweeps those files itself); the line stays here for transcripts written before that change. */
 const PLUMBING_LINE =
-  /^\s*(?:\[HELM_(?:MISSION|MESS)\]|possibly related: |Startable plan here: |\S+ hook additional context:|Stop hook feedback:|\S+ hook blocking error|A large .+ was written to a Helm temp file\.|Read the full file at: |Delete the temp file after processing\.|Your AIAGENT state is unset)/;
+  /^\s*(?:\[HELM_(?:MISSION|MESS)\]|possibly related: |Startable plan here: |\S+ hook additional context:|Stop hook feedback:|\S+ hook blocking error|A large .+ was written to a Helm temp file\.|Read the full file at: |Delete the temp file after processing\.|Helm deletes this file itself|Your AIAGENT state is unset)/;
 
 /** A keep-warm ping, whole line: the ping itself is Helm plumbing, not conversation.
  *  `{Esc}` is the sequence token that clears half-typed input before the marker. */
@@ -102,16 +106,22 @@ function* readLines(path: string): Generator<string> {
   }
 }
 
+function parseLine(raw: string): Line | null {
+  if (!raw.trim()) return null;
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === 'object' ? value as Line : null;
+  } catch {
+    // A torn final line (log mid-write) or foreign noise — skip, never fail.
+    return null;
+  }
+}
+
 export function parse(rawLines: Iterable<string>): Line[] {
   const lines: Line[] = [];
   for (const raw of rawLines) {
-    if (!raw.trim()) continue;
-    try {
-      const value = JSON.parse(raw);
-      if (value && typeof value === 'object') lines.push(value as Line);
-    } catch {
-      // A torn final line (log mid-write) or foreign noise — skip, never fail.
-    }
+    const line = parseLine(raw);
+    if (line) lines.push(line);
   }
   return lines;
 }
@@ -134,7 +144,22 @@ class MarkdownOut {
   }
 }
 
-function stripClaude(lines: Line[]): string {
+/**
+ * A stripper is a generator that yields once per record and returns the
+ * markdown. Run to completion (`runSync`) it is the plain synchronous strip;
+ * driven by `CooperativeSlicer` it lets a multi-hundred-MB log be stripped
+ * without ever holding the event loop for more than a few milliseconds. One
+ * implementation serves both, so the two cannot drift apart.
+ */
+type Stripper = (lines: Line[]) => Generator<void, string, void>;
+
+function runSync(steps: Generator<void, string, void>): string {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+function* stripClaude(lines: Line[]): Generator<void, string, void> {
   // Only what the model sees: everything after the last compaction boundary.
   let start = 0;
   lines.forEach((l, i) => {
@@ -143,6 +168,7 @@ function stripClaude(lines: Line[]): string {
 
   const out = new MarkdownOut();
   for (const l of lines.slice(start)) {
+    yield;
     if ((l.type !== 'user' && l.type !== 'assistant') || l.isMeta) continue;
     const content = (l.message as Block | undefined)?.content;
 
@@ -171,12 +197,13 @@ function stripClaude(lines: Line[]): string {
   return out.toString();
 }
 
-function stripCodex(lines: Line[]): string {
+function* stripCodex(lines: Line[]): Generator<void, string, void> {
   // Codex's `compacted` summary is encrypted, so unlike Claude and Copilot the
   // whole history is kept — the pre-compaction turns are the only readable record.
   const out = new MarkdownOut();
   // response_item is the canonical record; event_msg repeats it for the TUI.
   for (const l of lines) {
+    yield;
     if (l.type !== 'response_item') continue;
     const p = (l.payload ?? {}) as Block;
 
@@ -196,7 +223,7 @@ function stripCodex(lines: Line[]): string {
   return out.toString();
 }
 
-function stripCopilot(lines: Line[]): string {
+function* stripCopilot(lines: Line[]): Generator<void, string, void> {
   // Only what the model sees: everything after the last compaction, which carries its summary.
   let start = 0;
   let summary = '';
@@ -211,6 +238,7 @@ function stripCopilot(lines: Line[]): string {
   const out = new MarkdownOut();
   out.add('Earlier summary', summary);
   for (const l of lines.slice(start)) {
+    yield;
     const d = (l.data ?? {}) as Block;
     if (d.parentToolCallId) continue; // sub-agent chatter; the parent already logs the call
     if (l.type === 'user.message') {
@@ -240,7 +268,7 @@ export function detectFormat(lines: Line[]): TranscriptFormat {
   return 'claude';
 }
 
-const STRIPPERS: Record<TranscriptFormat, (lines: Line[]) => string> = {
+const STRIPPERS: Record<TranscriptFormat, Stripper> = {
   claude: stripClaude,
   codex: stripCodex,
   copilot: stripCopilot,
@@ -249,7 +277,99 @@ const STRIPPERS: Record<TranscriptFormat, (lines: Line[]) => string> = {
 /** Strip a Claude Code, Codex or Copilot CLI JSONL transcript to markdown. Format is auto-detected. */
 export function stripTranscript(jsonl: string): string {
   const lines = parse(jsonl.split(/\r?\n/));
-  return STRIPPERS[detectFormat(lines)](lines);
+  return runSync(STRIPPERS[detectFormat(lines)](lines));
+}
+
+/**
+ * Keeps CPU-bound work from monopolising the event loop: call `due()` after each
+ * unit of work and `await yield()` when it says so. A slice of a few ms is
+ * invisible to input and IPC; the same work in one go is a visible freeze.
+ */
+export class CooperativeSlicer {
+  private sliceStart = performance.now();
+
+  constructor(private readonly sliceMs = 8) {}
+
+  due(): boolean {
+    return performance.now() - this.sliceStart >= this.sliceMs;
+  }
+
+  async yield(): Promise<void> {
+    await nextTurn();
+    this.sliceStart = performance.now();
+  }
+}
+
+const DEFAULT_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * The first `upTo` bytes of a file as chunks, read without blocking. Bounded so
+ * a snapshot is of the log AS OF a moment: a CLI keeps appending, and a
+ * compaction's own boundary record must not leak into a "before compaction" copy.
+ */
+export async function* readFileChunks(
+  path: string,
+  upTo: number,
+  chunkBytes = DEFAULT_CHUNK_BYTES,
+): AsyncGenerator<Buffer, void, void> {
+  const handle = await openAsync(path, 'r');
+  try {
+    let position = 0;
+    while (position < upTo) {
+      const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, upTo - position));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+      if (bytesRead === 0) break; // the file shrank under us; keep what was read
+      position += bytesRead;
+      yield bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * `stripTranscript` for a transcript that arrives as byte chunks. Same output
+ * as stripping the whole file as one string, but the raw text is never held
+ * whole (only parsed records are), and parsing and stripping yield to the event
+ * loop between slices instead of freezing it for seconds.
+ */
+export async function stripTranscriptChunks(
+  chunks: AsyncIterable<Buffer>,
+  slicer: CooperativeSlicer = new CooperativeSlicer(),
+): Promise<string> {
+  const decoder = new StringDecoder('utf8');
+  const lines: Line[] = [];
+  let tail = '';
+
+  const take = async (raw: string): Promise<void> => {
+    const line = parseLine(raw);
+    if (line) lines.push(line);
+    if (slicer.due()) await slicer.yield();
+  };
+
+  for await (const chunk of chunks) {
+    // Scan only the NEW text for line ends: re-splitting `tail + chunk` would be
+    // quadratic on a log with one multi-MB line (a big tool result).
+    const text = decoder.write(chunk);
+    let start = 0;
+    for (let end = text.indexOf('\n'); end !== -1; end = text.indexOf('\n', start)) {
+      const line = tail + text.slice(start, end);
+      tail = '';
+      start = end + 1;
+      // `\r?\n` is the separator: a CR may have ended the previous chunk.
+      await take(line.endsWith('\r') ? line.slice(0, -1) : line);
+    }
+    tail += text.slice(start);
+  }
+  await take(tail + decoder.end());
+
+  const steps = STRIPPERS[detectFormat(lines)](lines);
+  let step = steps.next();
+  while (!step.done) {
+    if (slicer.due()) await slicer.yield();
+    step = steps.next();
+  }
+  return step.value;
 }
 
 /**
@@ -278,7 +398,7 @@ export function writeStrippedTranscript(session: Pick<SessionInfo, 'name' | 'cli
     throw new Error(`Could not read the transcript for "${session.name}": ${(err as Error).message}`);
   }
   const format = detectFormat(lines);
-  const md = STRIPPERS[format](lines);
+  const md = runSync(STRIPPERS[format](lines));
   const file = writeLargeTextTempFile(md, 'transcript');
   const sections = (role: string) => md.split(`## ${role}\n`).length - 1;
   logger.info(

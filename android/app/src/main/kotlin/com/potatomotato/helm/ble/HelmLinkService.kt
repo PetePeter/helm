@@ -157,14 +157,19 @@ class HelmLinkService : Service() {
         // The restart is a reason to search, said FIRST so the gate read below
         // already reflects it.
         HelmPairing.onLinkServiceStarted()
+        // A THIRD gate: the Bluetooth grant, which is no longer asked for up
+        // front (E11). Without it the service still runs for the LAN link.
+        BluetoothAccess.refresh(this)
         recovery.onTransportAllowed(
-            TransportPreferences.preference.value.allowsBluetooth && HelmPairing.energy.phase.value.bluetooth,
+            bluetoothRadioAllowed(
+                TransportPreferences.preference.value,
+                HelmPairing.energy.phase.value,
+                BluetoothAccess.granted.value,
+            ),
         )
         recovery.start()
         serviceScope.launch {
-            combine(TransportPreferences.preference, HelmPairing.energy.phase) { preference, phase ->
-                preference.allowsBluetooth && phase.bluetooth
-            }
+            combine(TransportPreferences.preference, HelmPairing.energy.phase, BluetoothAccess.granted, ::bluetoothRadioAllowed)
                 .distinctUntilChanged()
                 .collect { allowed -> recovery.onTransportAllowed(allowed) }
         }
@@ -183,7 +188,7 @@ class HelmLinkService : Service() {
             // Pairing needs the peripheral up whatever the policy last decided.
             ACTION_FORCE_PAIRING -> {
                 HelmPairing.rearm("pairing was asked for")
-                session?.forcePairingMode()
+                if (BluetoothAccess.granted.value) session?.forcePairingMode()
             }
             ACTION_RETRY -> HelmPairing.rearm("retry was tapped")
         }
@@ -207,7 +212,8 @@ class HelmLinkService : Service() {
         super.onDestroy()
     }
 
-    @SuppressLint("MissingPermission") // Checked by BlePermissions before the service starts.
+    // isEnabled needs no runtime permission; advertising is gated by BluetoothAccess.
+    @SuppressLint("MissingPermission")
     private fun isBluetoothOn(): Boolean =
         getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
 

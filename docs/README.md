@@ -11,11 +11,13 @@
 | [user-profiles.md](user-profiles.md) | User profiles — per-profile config dirs + runtimes, MCP/phone routing, admin role, PIN, spawn-cwd confinement, active-profile event gating; not an OS sandbox |
 | [css-architecture.md](css-architecture.md) | CSS ownership, global exceptions, tokens, primitives, and selection states |
 | [config-boundary.md](config-boundary.md) | Where writable config/logs/temp live, seeding, legacy migration |
-| [self-update.md](self-update.md) | Launch-time GitHub release check, silent NSIS self-update + relaunch |
+| [sandbox-mode.md](sandbox-mode.md) | Sandbox mode — a second, isolated Helm from a build, beside the real install: own paths/lock/MCP/tokens, settings-only seed, scratch project + dir guard, services off, agent driver, emulator phone bridge |
+| [self-update.md](self-update.md) | Launch-time GitHub release check, silent NSIS self-update + relaunch, version picker (incl. downgrade) |
 | [preload-api-boundary.md](preload-api-boundary.md) | IPC/contextBridge boundary rules |
 | [settings.md](settings.md) | Full-screen settings — page registry, grouped nav, gamepad pane model, autosave, tinted-fill selection |
 | [onboarding.md](onboarding.md) | First-run flow, Configure hub, completion persistence, and extension points |
 | [docking.md](docking.md) | Dock workspace — pane registry, tabs/splits/edge docks, rails, close & restore, chips-in-pane |
+| [grid-window.md](grid-window.md) | Multi-session grid window — select rows, Open grid, one place per session, tiles per page, tap-Ctrl HUD, zoom, per-monitor bounds, gamepad (pad cursor, A/B focus, LB/RB paging, which window gets the pad) |
 | [android/README.md](../android/README.md) | Android companion app — Gradle build, permanent applicationId/keystore rules, derived versionCode, Node↔JVM toolchain boundary |
 
 **Input & terminals**
@@ -34,12 +36,14 @@
 
 | Document | Content |
 |----------|---------|
-| [session-list-previews.md](session-list-previews.md) | Session List rows — passive 5-line PTY tail, preview mode setting, message-flight envelopes (hold/ack) |
+| [session-list-rows.md](session-list-rows.md) | Session List row anatomy — two lines, two-chip budget, one status icon, hover actions, slim groups, hidden footer link; responsive aligned preview column and nesting (`depth`) contract |
+| [session-list-previews.md](session-list-previews.md) | Session List rows — passive PTY tail (Off / 1–8 lines setting), message-flight envelopes (hold/ack) |
 | [chat-tab.md](chat-tab.md) | Desktop Chat pane — top-level session threads, origin tags, context header, and broker fan-out |
+| [factory-pane.md](factory-pane.md) | Factory dock pane — the factory floor [board](factory-pane.md#board) (a band per SM, live work by stage, Queued/Done counters), pending-question banner, quota meters, settings, shared session menu, `openFactoryPane`; the Session List factory tree, All/Factory/Normal filter and collapsed chat reminder |
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |
 | [session-close-memories.md](session-close-memories.md) | Save memories on close — retiring state, X row, self-close / re-close / 5-min fallback, per-CLI toggle |
 | [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 7-day rolling bin, restore-with-resume |
-| [session-freeze.md](session-freeze.md) | Prompt-cache staleness (per-CLI short/long cache), row fade + banners, Mess dormancy, freeze / auto-freeze, `session_set_frozen` |
+| [session-freeze.md](session-freeze.md) | Prompt-cache staleness (one per-CLI cache timer: Default / Custom / Off), row fade + banners, Mess dormancy, freeze / auto-freeze, `session_set_frozen` |
 | [time-tracking.md](time-tracking.md) | Project time + CLI tokens — 5-minute You/AI slots, Statistics pane (Timesheet + Tokens + Estimates), per-folder token totals, JSONL + CSV |
 | [mission-statement.md](mission-statement.md) | Per-session mission TL;DR — pinned bar above the terminal, `session_mission_set`, 500-char limit, `[HELM_MISSION]` hook reminder |
 | [draft.md](draft.md) | Per-session draft — one plain-text pad the user (dock pane) and the session's LLM (`session_draft_*`) both write, stale-write refusal, 64 KB cap, deleted with the session |
@@ -48,8 +52,10 @@
 | [session-eta.md](session-eta.md) | LLM-set session finish estimate, persisted MCP record, desktop row timer with learned (~N) range, Statistics → Estimates accuracy tab, hook reminder |
 | [handover.md](handover.md) | Compaction handover — a note carried across a session's own `/compact`, pasted back on the next lull |
 | [quick-compact-switch-cli.md](quick-compact-switch-cli.md) | Quick Compact + Switch CLI — strip the hook-reported transcript, reload it into a cleared session or a different CLI |
+| [tools-and-roles.md](tools-and-roles.md) | Settings → Tools and Roles — status box (hooks per login folder, account, enforcement, cache), Account card and quota cap, Roles page edited in place, narrow / gamepad layout |
+| [software-factory.md](software-factory.md) | Software Factory (backend) — roles layered on CLI types (write scope, canSpawn, brief), factory instances, layered enforcement, worktree-per-plan workers, merge/close gates, `role_*` / `factory_*` |
 | [mess.md](mess.md) | Durable local project conversation, ordered cursors, best-effort reminders, and read-only observer pane |
-| [artifact-viewer.md](artifact-viewer.md) | Ephemeral per-session versioned md/html reports, sanitized render, `helm-img://` protocol |
+| [artifact-viewer.md](artifact-viewer.md) | Ephemeral per-session versioned md/html reports, per-session on-disk store (write-behind, lazy bodies, verified migration from artifacts.yaml), sanitized render, `helm-img://` protocol |
 | [flash-attention.md](flash-attention.md) | The grab-the-user session flash — accent colour, contrast, pulse/solid phases |
 
 **Planning & scheduling**
@@ -81,7 +87,7 @@
 | [fleet.md](fleet.md) | Cross-machine peer MCP proxy — TLS-WS transport, PSK + TOFU pinning, SAS pairing, InboundCallGate |
 | [remote.md](remote.md) | Remote — a fleet peer's session as a local row you drive directly; adopted `PtyProcess`, attach-as-grant, notifications, `peer_attach` |
 | [mqtt-triggers.md](mqtt-triggers.md) | MQTT triggers — broker topic filter → prompt in an existing/spawned/reused session, pinned vs bound (respawn) bindings, topic discovery, rate limit, literal quoted payloads, `mqtt_rule_*`, `mqtt_discover` |
-| [cli-hooks.md](cli-hooks.md) | CLI hooks — /hooks + installer, activity/context alerts, editable hook injections, per-CLI context limits, ranking, reminders, gated loop driver |
+| [cli-hooks.md](cli-hooks.md) | CLI hooks — /hooks + installer (per login folder for second accounts), activity/context alerts, editable hook injections, per-CLI context limits, ranking, reminders, gated loop driver |
 | [helm-mcp-protocol.md](helm-mcp-protocol.md) | Helm MCP wire protocol |
 | [helm-mcp-client-guide.md](helm-mcp-client-guide.md) | Guide for AI clients using the Helm MCP tools |
 | [helm-session-info.md](helm-session-info.md) | `session_info` surface |

@@ -1,0 +1,1212 @@
+/**
+ * Software Factory operations over MCP: spawning team members (and the worktree
+ * a worker needs), landing finished work, and reporting status. See
+ * docs/software-factory.md.
+ *
+ * Helm owns the whole lifecycle of a worktree and its branch; the hook policy
+ * denies the raw git commands to every factory role, so this is the only way
+ * one comes or goes.
+ */
+import { logger } from '../../utils/logger.js';
+import type { PlanItem } from '../../types/plan.js';
+import type { Factory, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
+import { allMembers, factorySequenceIds, factorySequenceProgress } from '../../session/factory-sequences.js';
+import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness } from '../../session/factory-close.js';
+import { buildFactoryStatus } from '../../session/factory-status.js';
+import type { SessionInfo, SessionRemovedEvent } from '../../types/session.js';
+import type { FactoryManager } from '../../session/factory-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, REVIEWER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
+import type { ProjectStore } from '../../session/project-store.js';
+import type { SessionManager } from '../../session/manager.js';
+import type { PlanManager } from '../../session/plan-manager.js';
+import type { QuotaLedger } from '../../session/quota-ledger.js';
+import * as factoryGit from '../../session/factory-git.js';
+import { existsSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
+import { KeyedMutex } from '../../session/keyed-mutex.js';
+import { deriveRoleEnforcement, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
+import { findSandboxBypass, spawnConfinement } from '../../session/role-spawn-args.js';
+import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
+import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.js';
+import { isMobileSessionId } from '../../mobile/mobile-identity.js';
+import type { HelmSessionService } from './helm-session-service.js';
+
+import { factoryCapOf, QUOTA_UNKNOWN_MAX_WORKERS, quotaCapVerdict } from '../../session/quota-cap.js';
+
+export interface FactorySpawnParams {
+  /** Optional when the caller is itself in a factory; the new session joins that one. */
+  factoryId?: string;
+  /** Required for a role that writes in a worktree (a worker): its plan, e.g. P-1234. */
+  planId?: string;
+  /** Required for a role that can spawn (a sequence manager): names its branch, S-<slug>. */
+  sequence?: string;
+  roleId: string;
+  cliTypeId: string;
+  name?: string;
+  /** Extra instruction after the role brief; a default naming the work is used when absent. */
+  prompt?: string;
+  /** Required for a reviewer: the worker (session id or name, one you spawned) whose branch it reviews. */
+  reviewOf?: string;
+}
+
+export interface FactorySpawnResult {
+  sessionId: string;
+  factoryId: string;
+  roleId: string;
+  planId?: string;
+  worktree?: { path: string; branch: string; baseBranch: string };
+  /** Present when the tool enforces the role only partly or not at all; also posted to the caller's chat. */
+  roleWarning?: string;
+}
+
+export interface FactoryMergeStep {
+  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze' | 'untracked files';
+  ok: boolean;
+  detail: string;
+}
+
+export interface FactoryMergeResult {
+  /** False only when the merge itself did not land (a conflict); the cleanup steps report separately. */
+  ok: boolean;
+  merged: boolean;
+  /** Conflicting files, when the merge stopped on a conflict. */
+  conflicts?: string[];
+  steps: FactoryMergeStep[];
+}
+
+export interface FactoryServiceDeps {
+  sessionManager: SessionManager;
+  sessionService: HelmSessionService;
+  planManager: PlanManager;
+  projectStore: ProjectStore | undefined;
+  roles: () => RoleManager | null;
+  factories: () => FactoryManager | null;
+  resolveCliTypeId: (ref: string) => string | null;
+  claimPlan: (sessionId: string, planId: string) => void;
+  /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
+  /** Are the CLI type's hooks installed? Without them a role's path rules do not exist. */
+  hooksInstalled: (cliTypeId: string) => Promise<boolean>;
+  /** The hook provider a CLI type maps to, or null for a tool with no hooks Helm drives (a plain shell, an API tool). */
+  providerFor: (cliTypeId: string) => HookProvider | null;
+  /** The profile's quota ledger: readings are per ACCOUNT (a CLI type's config home), not per CLI type. Null when none is wired. */
+  quotaLedger?: () => Pick<QuotaLedger, 'get' | 'scopeForCliType' | 'scopeForSession' | 'accounts'> | null;
+  /** The command lines a CLI type starts with (spawn, resume, continue), for the sandbox-bypass check. */
+  commandLinesFor: (cliTypeId: string) => Array<string | undefined>;
+  /** Every CLI type: id and display name, for the enforcement table. */
+  listCliTypes: () => Array<{ id: string; name: string }>;
+  sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
+  /** Deliver a message into a session's CLI (PTY) on behalf of another session, e.g. a child's "I am idle". */
+  messageSession: (toSessionId: string, from: { id: string; name: string }, text: string) => Promise<unknown>;
+  /** What the recycle bin kept of a closed session: the handle a retry needs once the session row is gone. */
+  removedSession?: (sessionId: string) => RemovedSessionRecord | null;
+  now?: () => number;
+}
+
+/** The slice of a recycle-bin entry factory_cleanup needs. */
+export interface RemovedSessionRecord {
+  sessionId: string;
+  name: string;
+  workingDir: string;
+  factoryId?: string;
+  factoryBranch?: string;
+  createdBySessionId?: string;
+}
+
+/** Where a session's children are cut from and merged back into. */
+interface BranchHome {
+  /** Checkout the branch lives in: the main checkout for the factory's root, else a worktree. */
+  dir: string;
+  branch: string;
+  /** The factory's target branch: landing here is what gets pushed. */
+  isTarget: boolean;
+}
+
+/**
+ * Every factory session except the factory manager works on its OWN branch in a
+ * Helm-managed worktree, cut from its PARENT's branch; the factory manager's
+ * branch is the factory's target branch, in the main checkout. Finished work
+ * moves up one level at a time (factory_merge), so the same logic holds at
+ * every depth. A role that neither writes nor spawns (a reviewer) has nothing
+ * to merge and gets no branch; a reviewer gets a DETACHED checkout of the branch
+ * it reviews instead (review-<branch>), so it can run the tests there. Helm
+ * removes that checkout when the reviewer's session goes, however it goes.
+ */
+export class HelmFactoryService {
+  /** Serialises per factory (the worker cap is check-then-act across awaits) and per repository (git's own locks). */
+  private readonly mutex = new KeyedMutex();
+
+  /** How long factory_merge waits for an active child to go idle. Short: the caller's tool call blocks meanwhile; the idle notice covers the rest. */
+  mergeIdleWaitMs = 45_000;
+  /** caller:child pairs already promised an idle notice, so a retry loop does not stack them. */
+  private readonly idleNotices = new Set<string>();
+
+  constructor(private readonly deps: FactoryServiceDeps) {
+    // Every way a session goes (close, crash, merge, rollback) ends in this event.
+    (deps.sessionManager as { on?: SessionManager['on'] }).on?.('session:removed', (event: SessionRemovedEvent) => {
+      const session = event.session;
+      // A member's process can hold its worktree directory past the removal: sweep again once it is gone.
+      if (!session?.factoryId || !session.factoryBranch) return;
+      const factory = this.deps.factories()?.get(session.factoryId);
+      const dir = factory ? this.deps.projectStore?.getById(factory.projectId)?.canonicalPath : undefined;
+      if (dir) this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(dir));
+    });
+  }
+
+  /** Background cleanup (stray-dir sweeps) started by a member closing, chained so a caller can await them all. */
+  private sweeps: Promise<void> = Promise.resolve();
+
+  /** Settles once every background sweep has finished (tests remove their repositories after it). */
+  whenSwept(): Promise<void> {
+    return this.sweeps;
+  }
+
+  /**
+   * Backoff for a leftover a closing session's process still holds (UAT U25): Windows keeps the
+   * directory until the process has exited, which can outlast the close by seconds. Bounded, no
+   * periodic timer: after the last try the next member close or merge sweeps it.
+   */
+  private static readonly STRAY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+  private readonly strayRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  /** Stop pending leftover retries. */
+  dispose(): void {
+    for (const timer of this.strayRetryTimers) clearTimeout(timer);
+    this.strayRetryTimers.clear();
+  }
+
+  /** Remove empty, unregistered directories under the project's worktree root (UAT U20). Best effort. */
+  private async sweepStrayWorktreeDirs(projectDir: string, retry = 0): Promise<void> {
+    try {
+      const { removed, held } = await this.inRepo(projectDir, () => factoryGit.removeStrayWorktreeDirs(projectDir));
+      if (removed.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${removed.join(', ')}`);
+      if (held.length) this.retryStraySweep(projectDir, retry);
+    } catch (error) {
+      logger.warn(`[Factory] Could not sweep leftover worktree directories of ${projectDir}: ${error}`);
+    }
+  }
+
+  /** Sweep again after the next backoff step. whenSwept() does not wait for it: it joins `sweeps` only when it fires. */
+  private retryStraySweep(projectDir: string, retry: number): void {
+    const delay = HelmFactoryService.STRAY_RETRY_DELAYS_MS[retry];
+    if (delay === undefined) {
+      logger.warn(`[Factory] Leftover worktree directories of ${projectDir} are still held; the next sweep removes them`);
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.strayRetryTimers.delete(timer);
+      this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(projectDir, retry + 1));
+    }, delay);
+    timer.unref?.();
+    this.strayRetryTimers.add(timer);
+  }
+
+  private isActive(sessionId: string): boolean {
+    return this.deps.sessionManager.getSession(sessionId)?.activityLevel === 'active';
+  }
+
+  /** Resolves once the session is no longer active (or gone), or false after timeoutMs. Driven by session:updated, no polling. */
+  private whenIdle(sessionId: string, timeoutMs?: number): Promise<boolean> {
+    if (!this.isActive(sessionId)) return Promise.resolve(true);
+    const manager = this.deps.sessionManager;
+    return new Promise(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (idle: boolean) => {
+        manager.off('session:updated', onUpdate);
+        manager.off('session:removed', onUpdate);
+        if (timer) clearTimeout(timer);
+        resolve(idle);
+      };
+      const onUpdate = () => { if (!this.isActive(sessionId)) finish(true); };
+      manager.on('session:updated', onUpdate);
+      manager.on('session:removed', onUpdate);
+      if (timeoutMs !== undefined) timer = setTimeout(() => finish(false), timeoutMs);
+    });
+  }
+
+  /** Message the caller once, the next time the child goes idle. */
+  private noticeWhenIdle(caller: SessionInfo, child: SessionInfo): void {
+    const key = `${caller.id}:${child.id}`;
+    if (this.idleNotices.has(key)) return;
+    this.idleNotices.add(key);
+    void this.whenIdle(child.id).then(async () => {
+      this.idleNotices.delete(key);
+      if (!this.deps.sessionManager.hasSession(caller.id) || !this.deps.sessionManager.hasSession(child.id)) return;
+      try {
+        await this.deps.messageSession(caller.id, { id: child.id, name: child.name }, `[Helm] "${child.name}" is idle: call factory_merge again.`);
+      } catch (error) {
+        logger.warn(`[Factory] Could not send the idle notice for ${child.name} to ${caller.name}: ${error}`);
+      }
+    });
+  }
+
+  private inRepo<T>(projectDir: string, task: () => Promise<T>): Promise<T> {
+    return this.mutex.run(`repo:${factoryGit.worktreeRoot(projectDir)}`, task);
+  }
+
+  async spawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller) throw new Error('factory_spawn must be called from a session: the caller becomes the new session\'s superior');
+    if (!caller.factoryRoleId || caller.factoryRoleId === ADHOC_ROLE_ID) {
+      throw new Error('Only a factory manager or sequence manager spawns factory members; an ad hoc session attached to a factory cannot.');
+    }
+    const callerRole = this.roles().get(caller.factoryRoleId);
+    if (!callerRole?.canSpawn) throw new Error(`Your role "${caller.factoryRoleId}" may not create sessions. Ask your superior.`);
+
+    const factory = this.factoryFor(caller, params.factoryId);
+    assertNotPaused(factory, 'spawned');
+    // One spawn per factory at a time: the worker cap is read, then a worktree is made (async), then the
+    // session exists. Two callers racing through that gap would both see room for the last worker.
+    const result = await this.mutex.run(`factory:${factory.id}`, async () => {
+      await this.recordPushUrl(factory);
+      return this.spawnLocked(caller, factory, params);
+    });
+    const spawned = this.deps.sessionManager.getSession(result.sessionId)?.name ?? result.sessionId;
+    this.factories().recordEvent(factory.id, {
+      at: Date.now(), kind: 'spawn', text: `${caller.name} started ${spawned} (${result.roleId})`,
+      sessionId: result.sessionId, ...(result.planId ? { planId: result.planId } : {}),
+    });
+    // A member working a sequence makes it the factory's: it stays counted after the member closes.
+    const sequenceId = result.planId ? this.deps.planManager.getItem(result.planId)?.sequenceId : undefined;
+    if (sequenceId && this.factories().addSequence(factory.id, sequenceId)) {
+      logger.info(`[Factory] ${factory.name}: sequence ${sequenceId} added by factory_spawn of ${spawned}`);
+    }
+    // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
+    if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
+    return result;
+  }
+
+  /** Before any member can touch the repository: remember the URL the target branch pushes to. Best effort; push time compares. */
+  private async recordPushUrl(factory: Factory): Promise<void> {
+    if (!factory.pushToRemote || this.factories().get(factory.id)?.pushUrl) return;
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) return;
+    try {
+      const target = await factoryGit.pushTargetUrl(project.canonicalPath, factory.targetBranch);
+      if (target) this.factories().recordPushUrl(factory.id, target.url);
+    } catch (error) {
+      logger.warn(`[Factory] ${factory.name}: could not record the push URL: ${error}`);
+    }
+  }
+
+  private async spawnLocked(caller: SessionInfo, factory: Factory, params: FactorySpawnParams): Promise<FactorySpawnResult> {
+    const role = this.roles().resolve(params.roleId);
+    if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
+    if (role.id === FACTORY_MANAGER_ROLE_ID) throw new Error('A factory manager is the root of its factory: create it with session_create (roleId + factoryId), not factory_spawn');
+    this.requireChainOfCommand(caller, role);
+    const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
+    if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
+    const weak = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
+    const roleEnforcement = weak?.level;
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+
+    const needsPlan = role.write === 'worktree';
+    const plan = params.planId ? this.planFor(params.planId, factory) : null;
+    if (needsPlan && !plan) throw new Error(`Role "${role.id}" works on a plan: pass planId`);
+    const branch = this.branchNameFor(role, plan, params.sequence);
+
+    this.checkWorkerCap(factory, role);
+    this.checkQuota(cliTypeId, role);
+
+    // A reviewer works in the worktree of the worker it reviews, on that worker's branch (P-2586).
+    const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedWorker(caller, params.reviewOf) : null;
+    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence, reviewed?.factoryBranch ?? null);
+    const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
+    const label = params.name ?? `${role.name} ${plan?.humanId ?? params.sequence ?? ''}`.trim();
+    if (reviewed) {
+      const created = this.deps.sessionService.spawnCli(cliTypeId, reviewed.workingDir, label, spawnOptions);
+      this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
+      logger.info(`[Factory] reviewer ${created.id} in ${reviewed.name}'s worktree on ${reviewed.factoryBranch} (${reviewed.workingDir})`);
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
+    }
+    if (!branch) {
+      // Nothing to merge, so no branch: it reads from the project directory.
+      const created = this.deps.sessionService.spawnCli(cliTypeId, project.canonicalPath, label, spawnOptions);
+      this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
+      return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
+    }
+    const home = this.branchHome(caller, factory, project.canonicalPath);
+    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+    return weak ? { ...spawned, roleWarning: weak.warning } : spawned;
+  }
+
+  /** The org is FM -> SM -> worker/reviewer: the factory manager starts only sequence managers, and only a sequence manager starts the rest. */
+  private requireChainOfCommand(caller: SessionInfo, role: RoleDefinition): void {
+    if (caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID && role.id !== SEQUENCE_MANAGER_ROLE_ID) {
+      throw new Error(`The factory manager starts only sequence managers (roleId sequence-manager); "${role.id}" is started by a sequence manager.`);
+    }
+    if (caller.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID && role.canSpawn) {
+      throw new Error(`A sequence manager starts only workers and reviewers, not "${role.id}".`);
+    }
+  }
+
+  /**
+   * How much of `role` this CLI type can enforce, from what it offers (hooks supported and installed,
+   * spawn arguments that confine writes). A report, not a gate: a role on a CLI that cannot enforce it
+   * still starts, the session records the level, and the UI warns.
+   */
+  async enforcementFor(cliTypeId: string, role: RoleDefinition): Promise<RoleEnforcement> {
+    const provider = this.deps.providerFor(cliTypeId);
+    const bypass = findSandboxBypass(role, this.deps.commandLinesFor(cliTypeId));
+    return deriveRoleEnforcement(role, {
+      hooksSupported: provider !== null,
+      hooksInstalled: provider !== null && await this.deps.hooksInstalled(cliTypeId).catch(() => false),
+      spawnConfinement: spawnConfinement(role, provider),
+      ...(bypass ? { bypassFlag: bypass } : {}),
+    });
+  }
+
+  /**
+   * What a session of `role` on `cliTypeId` should record and the warning to show (undefined = fully
+   * enforced), logging when it is not. The session starts either way: a report, never a gate.
+   */
+  async enforcementToRecord(cliTypeId: string, role: RoleDefinition, who: string): Promise<{ level: 'partial' | 'none'; warning: string } | undefined> {
+    if (role.id === ADHOC_ROLE_ID) return undefined;
+    const enforcement = await this.enforcementFor(cliTypeId, role);
+    const recorded = recordedEnforcement(enforcement);
+    if (!recorded) return undefined;
+    logger.warn(`[Factory] ${who}: role "${role.id}" is ${recorded === 'none' ? 'NOT enforced' : 'only partly enforced'} on CLI type ${cliTypeId}: ${enforcement.reason}`);
+    const tool = this.deps.listCliTypes().find(cli => cli.id === cliTypeId)?.name ?? cliTypeId;
+    return { level: recorded, warning: roleEnforcementWarning(tool, role.name, { level: recorded, reason: enforcement.reason }) };
+  }
+
+  /** Post a role warning into a session's Helm chat. Best effort: the warning is in the tool result regardless. */
+  async postWarning(sessionId: string, warning: string): Promise<void> {
+    try {
+      await this.deps.sendChat(sessionId, warning);
+    } catch (error) {
+      logger.warn(`[Factory] Could not post the role warning to ${sessionId}: ${error}`);
+    }
+  }
+
+  /** Every CLI type x every restricted role: the table the UI reads (factory:enforcement). */
+  async enforcementTable(): Promise<RoleEnforcementTable> {
+    const roles = this.roles().list().filter(role => role.write !== 'any');
+    const table: RoleEnforcementTable = {};
+    for (const cli of this.deps.listCliTypes()) {
+      const entries: Record<string, RoleEnforcement> = {};
+      for (const role of roles) entries[role.id] = await this.enforcementFor(cli.id, role);
+      table[cli.id] = { name: cli.name, roles: entries };
+    }
+    return table;
+  }
+
+  private async spawnBranch(input: {
+    caller: SessionInfo; factory: Factory; role: RoleDefinition; cliTypeId: string; plan: PlanItem | null;
+    branch: string; home: BranchHome; projectDir: string; projectId: string; label: string;
+    spawnOptions: Parameters<HelmSessionService['spawnCli']>[3];
+  }): Promise<FactorySpawnResult> {
+    const { factory, plan, branch, home, projectDir, projectId } = input;
+    const path = factoryGit.worktreePathFor(projectDir, branch);
+    await this.inRepo(projectDir, () => factoryGit.createWorktree({ repoDir: projectDir, baseBranch: home.branch, branch, path }));
+    let sessionId: string | undefined;
+    try {
+      // A worktree is one more directory of its project while it lives, so the usual
+      // working-directory gate, project grouping and plan claim all accept it.
+      const store = this.deps.projectStore!;
+      store.addDirectory(projectId, path);
+      store.save();
+      const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.label, input.spawnOptions);
+      sessionId = created.id;
+      // The commit the branch starts at: a tip that is still this is a branch with no work of its own.
+      const baseSha = (await factoryGit.git(path, ['rev-parse', 'HEAD'])).trim();
+      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch, factoryBaseSha: baseSha });
+      if (plan && input.role.write === 'worktree') this.deps.claimPlan(sessionId, plan.id);
+    } catch (error) {
+      await this.rollbackBranch(projectDir, projectId, path, branch, sessionId);
+      throw error;
+    }
+    logger.info(`[Factory] ${factory.name}: ${input.role.id} ${sessionId} on ${branch} from ${home.branch} (${path})`);
+    return {
+      sessionId, factoryId: factory.id, roleId: input.role.id, ...(plan ? { planId: plan.id } : {}),
+      worktree: { path, branch, baseBranch: home.branch },
+    };
+  }
+
+  /** The worker a reviewer reviews: a session the caller spawned, with a branch and worktree of its own. */
+  private reviewedWorker(caller: SessionInfo, ref: string | undefined): SessionInfo & { factoryBranch: string; workingDir: string } {
+    if (!ref?.trim()) throw new Error('A reviewer reviews one worker\'s branch: pass reviewOf (the worker\'s session id or name). Start a fresh reviewer for every review.');
+    const target = this.findSession(ref.trim());
+    if (!target || target.createdBySessionId !== caller.id || !target.factoryBranch || !target.workingDir) {
+      throw new Error(`reviewOf "${ref}" is not a session you spawned with a branch of its own: name one of your workers.`);
+    }
+    return target as SessionInfo & { factoryBranch: string; workingDir: string };
+  }
+
+  /** P-<plan>-<slug> for work on a plan, S-<slug> for a sequence, none for a role with nothing to merge. */
+  private branchNameFor(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined): string | null {
+    if (role.write === 'worktree') return `${plan!.humanId}-${slugify(plan!.title)}`;
+    if (!role.canSpawn) return null;
+    if (!sequence?.trim()) throw new Error(`Role "${role.id}" runs a sequence: pass sequence (a short name; it becomes the branch S-<slug>)`);
+    return `S-${slugify(sequence)}`;
+  }
+
+  /**
+   * Where a session's children are cut from and merged back into, decided by ROLE, not by where the
+   * session happens to be standing: only the factory manager works in the main checkout on the
+   * target branch. Every other role needs a Helm worktree of its own and the branch Helm RECORDED
+   * for it (`factoryBranch`); a session that checked out something else changes nothing here.
+   */
+  private branchHome(session: SessionInfo, factory: Factory, projectDir: string): BranchHome {
+    if (session.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return { dir: projectDir, branch: factory.targetBranch, isTarget: true };
+    const own = ownWorktree(session, projectDir);
+    if (!own || !session.factoryBranch) {
+      throw new Error(`"${session.name}" (role ${session.factoryRoleId ?? 'none'}) has no branch of its own to work from: only the factory manager works on the target branch, and every other role gets a worktree from factory_spawn.`);
+    }
+    return { dir: own, branch: session.factoryBranch, isTarget: false };
+  }
+
+  /** Undo a half-made spawn. Each step is tried on its own, with the same Windows lock retry as a merge, so one failure strands nothing the others could have removed. */
+  private async rollbackBranch(projectDir: string, projectId: string, path: string, branch: string, sessionId?: string): Promise<void> {
+    const attemptRollback = async (what: string, run: () => void | Promise<unknown>) => {
+      try { await run(); } catch (error) { logger.error(`[Factory] Rollback could not ${what} (${path}): ${error}`); }
+    };
+    if (sessionId) {
+      await attemptRollback(`close ${sessionId}`, () => { if (this.deps.sessionManager.hasSession(sessionId)) this.deps.sessionService.hardCloseSession(sessionId); });
+    }
+    await attemptRollback('unregister the directory', () => {
+      this.deps.projectStore?.removeDirectory(projectId, path);
+      this.deps.projectStore?.save();
+    });
+    await this.inRepo(projectDir, async () => {
+      await attemptRollback('remove the worktree', () => factoryGit.removeWorktreeWhenFree(projectDir, path));
+      // A branch Helm just cut and nobody committed to: nothing to lose.
+      await attemptRollback('delete the branch', async () => {
+        if (await factoryGit.branchExists(projectDir, branch)) await factoryGit.git(projectDir, ['branch', '-D', branch]);
+      });
+    });
+  }
+
+  private factoryFor(caller: SessionInfo, requested: string | undefined): Factory {
+    if (requested && caller.factoryId && requested !== caller.factoryId) {
+      throw new Error(`You work in factory ${caller.factoryId}; you cannot spawn into ${requested}`);
+    }
+    const id = requested ?? caller.factoryId;
+    if (!id) throw new Error('factoryId is required: you are not in a factory (see factory_list)');
+    return this.factories().mustGet(id);
+  }
+
+  /** The plan must exist, belong to the factory's project, and have a human id (P-1234) to name the worktree. */
+  private planFor(ref: string, factory: Factory): PlanItem {
+    const resolution = this.deps.planManager.resolveItemRef(ref);
+    if (resolution.status === 'ambiguous') throw new Error(`Plan reference is ambiguous: ${ref}`);
+    if (resolution.status !== 'found') throw new Error(`Plan not found: ${ref}`);
+    const plan = resolution.item;
+    const projectId = plan.projectId ?? this.deps.projectStore?.findByPath(plan.dirPath)?.id;
+    if (projectId !== factory.projectId) throw new Error(`Plan ${plan.humanId ?? ref} belongs to another project than factory "${factory.name}"`);
+    if (!plan.humanId || !/^P-\d+$/.test(plan.humanId)) throw new Error(`Plan ${ref} has no P-number to name its worktree after`);
+    if (plan.status === 'done') throw new Error(`Plan ${plan.humanId} is already done`);
+    return plan;
+  }
+
+  /**
+   * Land a child's branch on its parent's branch (only the parent may), then clean up:
+   * the child's session, worktree and branch, and the plan of a worker. A conflict stops
+   * everything and returns the files. NEVER pushes except for a merge that lands on the
+   * factory's target branch with pushToRemote on: a push failure is reported, not undone.
+   *
+   * What is merged and deleted is the branch Helm RECORDED for the child (`factoryBranch`), never
+   * whatever its worktree has checked out; a child on another branch is refused. The child is
+   * frozen and must be idle, so nothing moves under the merge. Everything runs under the
+   * repository's mutex, and every step after the merge is idempotent: a retry of a merge whose
+   * cleanup failed finds the branch already merged and finishes the cleanup.
+   */
+  async merge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller) throw new Error('factory_merge must be called from a session: only the parent of the session being merged may call it');
+    const child = this.findSession(sessionRef);
+    if (!child?.factoryId) throw new Error(`Session is not a factory member: ${sessionRef}`);
+    if (child.createdBySessionId !== caller.id) {
+      const parent = child.createdBySessionId ? this.deps.sessionManager.getSession(child.createdBySessionId)?.name : undefined;
+      throw new Error(`Session "${child.name}" can only be merged by the session that spawned it${parent ? ` ("${parent}")` : ''}.`);
+    }
+    const factory = this.factories().mustGet(child.factoryId);
+    assertNotPaused(factory, 'merged');
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const projectDir = project.canonicalPath;
+    const childDir = ownWorktree(child, projectDir);
+    const recorded = child.factoryBranch;
+    // No recorded branch, no worktree of its own: Helm never guesses from a checkout (a reviewer stands in its worker's).
+    if (!childDir || !recorded) throw new Error(`Session "${child.name}" has no recorded branch of its own to merge, so Helm will not guess one from its checkout.`);
+    const home = this.branchHome(caller, factory, projectDir);
+    // Outside the repo lock: a long wait must not hold up other merges in the same repo.
+    if (!await this.whenIdle(child.id, this.mergeIdleWaitMs)) {
+      this.noticeWhenIdle(caller, child);
+      throw new Error(`"${child.name}" is still working after ${Math.round(this.mergeIdleWaitMs / 1000)} s. Helm will message you when it goes idle: stop and wait for that message, then call factory_merge again. Do not message it again (that keeps it working).`);
+    }
+    return this.inRepo(projectDir, () => this.mergeLocked({ caller, child, factory, projectId: project.id, projectDir, childDir, recorded, home }));
+  }
+
+  private async mergeLocked(input: {
+    caller: SessionInfo; child: SessionInfo; factory: Factory; projectId: string; projectDir: string; childDir: string; recorded: string; home: BranchHome;
+  }): Promise<FactoryMergeResult> {
+    const { caller, factory, projectId, projectDir, childDir, recorded, home } = input;
+    // Re-read: the session may have changed while this call queued behind another merge.
+    const child = this.deps.sessionManager.getSession(input.child.id) ?? input.child;
+    const head = await factoryGit.currentBranch(childDir);
+    if (head !== recorded) {
+      throw new Error(`"${child.name}" is on ${head ? `"${head}"` : 'a detached HEAD'}, not its recorded branch "${recorded}": check out "${recorded}" and commit there first. Helm merges only the branch it gave the session.`);
+    }
+    if (child.activityLevel === 'active') {
+      this.noticeWhenIdle(caller, child);
+      throw new Error(`"${child.name}" is still working. Helm will message you when it goes idle: stop and wait for that message, then call factory_merge again.`);
+    }
+    const live = this.deps.sessionManager.getAllSessions().filter(s => s.createdBySessionId === child.id).length;
+    if (live > 0) throw new Error(`"${child.name}" still has ${live} live session(s) working from its branch: merge or close them first.`);
+
+    // Frozen = no input reaches it, so nothing is committed under the merge. Thawed again on anything that stops it.
+    const froze = !child.frozen;
+    if (froze) this.deps.sessionManager.setSessionFrozen(child.id, true);
+    const thaw = () => {
+      if (froze && this.deps.sessionManager.hasSession(child.id)) this.deps.sessionManager.setSessionFrozen(child.id, false);
+    };
+
+    const steps: FactoryMergeStep[] = [];
+    let commit = '';
+    try {
+      if (await factoryGit.hasTrackedChanges(childDir)) {
+        throw new Error(`"${child.name}" has uncommitted changes to tracked files in ${childDir}: it must commit them before its branch can be merged.`);
+      }
+      // Untracked files (a test run's __pycache__) are not work: a note, never a block.
+      const untracked = await factoryGit.untrackedPaths(childDir);
+      if (untracked.length) steps.push({ step: 'untracked files', ok: true, detail: `not merged, left in the worktree: ${factoryGit.describePaths(untracked)}` });
+      if (await factoryGit.isAncestor(projectDir, recorded, home.branch)) {
+        // "Already part of the parent" is also what a branch with no commits looks like: it is only a merge that
+        // landed if the branch has work of its own, or Helm recorded the merge it made. Otherwise nothing is
+        // closed, removed or deleted: the worker has not done anything yet.
+        const tip = (await factoryGit.git(projectDir, ['rev-parse', `refs/heads/${recorded}`])).trim();
+        if (child.factoryBaseSha && tip === child.factoryBaseSha && !child.factoryMergedSha) {
+          throw new Error(`"${child.name}" has no commits on ${recorded}: its tip is still the commit it was cut from, so there is nothing to merge. It must commit its work in ${childDir} first. (To discard an empty member, the parent can use factory_cleanup.)`);
+        }
+        steps.push({ step: 'merge', ok: true, detail: `${recorded} is already part of ${home.branch} (an earlier merge landed): finishing the cleanup` });
+      } else {
+        const outcome = await factoryGit.mergeBranch({
+          repoDir: home.dir, targetBranch: home.branch, branch: recorded, message: `Merge ${recorded} into ${home.branch} (factory ${factory.name})`,
+        }).catch((error: unknown) => {
+          if (!(error instanceof factoryGit.CheckoutNotReadyError) || !home.isTarget) throw error;
+          // The target branch lives in the user's own checkout: Helm never switches or cleans it, so the user has to.
+          throw new Error(
+            `${error.message} Landing on the target branch happens in the user's own checkout, which Helm will not change. ` +
+            `Nothing was merged and everything stays as it was. Ask the user with factory_ask, for example: "Please ${error.fix}, then tell me and I will land ${recorded}." ` +
+            `When they have, call factory_merge again.`,
+          );
+        });
+        if (!outcome.merged) {
+          thaw();
+          this.factories().recordMerge(factory.id, {
+            state: 'conflict', from: recorded, into: home.branch, files: outcome.conflicts, at: Date.now(),
+            ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
+          });
+          return {
+            ok: false, merged: false, conflicts: outcome.conflicts,
+            steps: [{ step: 'merge', ok: false, detail: `Conflicts in ${outcome.conflicts.join(', ')}. The merge was aborted; "${child.name}", its worktree and its branch are untouched. ${this.conflictFix(child, home.branch)}` }],
+          };
+        }
+        commit = outcome.commit;
+        // Proof for a retry: if cleanup stops after this, the next call knows the merge really happened.
+        if (this.deps.sessionManager.hasSession(child.id)) this.deps.sessionManager.updateSession(child.id, { factoryMergedSha: commit });
+        steps.push({ step: 'merge', ok: true, detail: `${recorded} -> ${home.branch} (${commit.slice(0, 8)})` });
+      }
+    } catch (error) {
+      thaw();
+      throw error;
+    }
+    const pushed = await this.pushStep(factory, home);
+    steps.push(pushed.step);
+    // Recorded before the cleanup closes the worker: the floor learns of the merge even if a later step fails.
+    this.factories().recordMerge(factory.id, {
+      state: 'merged', from: recorded, into: home.branch, sha: commit, at: Date.now(), ...pushed.push,
+      ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
+    });
+    steps.push(...await this.finishCleanup({ projectId, projectDir, dir: childDir, branch: recorded, into: home.branch, session: child }));
+    if (child.currentPlanId) {
+      const planId = child.currentPlanId;
+      steps.push(await attempt('complete plan', async () => {
+        const item = this.deps.planManager.getItem(planId);
+        if (item?.status === 'done') return `${item.humanId ?? planId} was already done`;
+        const done = this.deps.planManager.completeItem(planId, `Merged ${recorded} into ${home.branch} by factory_merge${commit ? ` (${commit.slice(0, 8)})` : ''}.`);
+        if (!done) throw new Error('the plan is not in a state that can be completed');
+        return done.humanId ?? planId;
+      }));
+    }
+    logger.info(`[Factory] ${factory.name}: merged ${recorded} into ${home.branch} (caller ${caller.name})`);
+    return { ok: true, merged: true, steps };
+  }
+
+  /**
+   * The idempotent tail of a merge and the whole of factory_cleanup: stop the session, remove its
+   * worktree, forget its directory, delete its branch ONLY if it is merged. A live process holds its
+   * working directory on Windows, so the session is closed first; every step reports on its own and
+   * a step that was already done is a success, which is what makes a retry safe.
+   */
+  private async finishCleanup(input: {
+    projectId: string; projectDir: string; dir: string; branch: string; into: string; session: SessionInfo | null;
+  }): Promise<FactoryMergeStep[]> {
+    const { projectId, projectDir, dir, branch, into, session } = input;
+    const steps: FactoryMergeStep[] = [];
+    steps.push(await attempt('close session', async () => {
+      if (!session || !this.deps.sessionManager.hasSession(session.id)) return 'already closed';
+      this.deps.sessionService.hardCloseSession(session.id);
+      return `closed "${session.name}"`;
+    }));
+    steps.push(await attempt('remove worktree', async () => {
+      // Merged and no tracked changes: nothing of value is left, so untracked and ignored files go too
+      // (git refuses a plain remove over them). Otherwise a plain remove, which git refuses over any work.
+      const force = existsSync(dir) && await factoryGit.branchExists(projectDir, branch)
+        && await factoryGit.isAncestor(projectDir, branch, into) && !(await factoryGit.hasTrackedChanges(dir));
+      const dropped = force ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
+      const outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
+      this.deps.projectStore?.removeDirectory(projectId, dir);
+      this.deps.projectStore?.save();
+      if (outcome === 'absent') return `${dir} was already removed`;
+      return dropped.length ? `${dir} (dropped untracked/ignored: ${factoryGit.describePaths(dropped)})` : dir;
+    }));
+    steps.push(await attempt('delete branch', async () => {
+      const outcome = await factoryGit.deleteMergedBranch(projectDir, branch, into);
+      return outcome === 'absent' ? `${branch} was already deleted` : branch;
+    }));
+    // Already inside the repo lock. Best effort: a leftover is not a failed merge.
+    const { removed: strays, held } = await factoryGit.removeStrayWorktreeDirs(projectDir).catch(() => ({ removed: [], held: [] }));
+    if (strays.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${strays.join(', ')}`);
+    if (held.length) this.retryStraySweep(projectDir, 0);
+    return steps;
+  }
+
+  /**
+   * Finish a merge or a spawn that stopped halfway and left a session, worktree or branch behind
+   * (the session may already be closed: the recycle bin remembers where it was). The user or the
+   * session's parent only. It never discards work: the branch is deleted only once it is part of its
+   * parent's branch, and a worktree with uncommitted changes is refused by git. Idempotent.
+   */
+  async cleanup(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+    const byUser = !callerSessionId || isMobileSessionId(callerSessionId);
+    const live = this.findSession(sessionRef);
+    const removed = live ? null : this.deps.removedSession?.(sessionRef) ?? null;
+    const handle = live
+      ? { sessionId: live.id, name: live.name, workingDir: live.workingDir, factoryId: live.factoryId, branch: live.factoryBranch, parentId: live.createdBySessionId }
+      : removed
+        ? { sessionId: removed.sessionId, name: removed.name, workingDir: removed.workingDir, factoryId: removed.factoryId, branch: removed.factoryBranch, parentId: removed.createdBySessionId }
+        : null;
+    if (!handle) throw new Error(`Nothing is known about session "${sessionRef}": it is neither open nor in the recycle bin.`);
+    if (!handle.factoryId) throw new Error(`"${handle.name}" was not a factory member.`);
+    if (!byUser && handle.parentId !== callerSessionId) {
+      throw new Error(`Only the user, or the session that spawned "${handle.name}", can clean up after it.`);
+    }
+    if (!handle.branch || !handle.workingDir) throw new Error(`"${handle.name}" had no worktree and branch of its own: there is nothing to clean up.`);
+    const factory = this.factories().mustGet(handle.factoryId);
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const projectDir = project.canonicalPath;
+    // A recycle-bin record is data: never remove a directory that is not one of Helm's worktrees of this project.
+    if (!factoryGit.samePath(dirname(handle.workingDir), factoryGit.worktreeRoot(projectDir))) {
+      throw new Error(`"${handle.workingDir}" is not one of Helm's worktrees for this project: it is left alone.`);
+    }
+    const parent = handle.parentId ? this.deps.sessionManager.getSession(handle.parentId) : null;
+    const into = parent ? this.branchHome(parent, factory, projectDir).branch : factory.targetBranch;
+    const { branch, workingDir } = handle;
+    return this.inRepo(projectDir, async () => {
+      // Unmerged work is never discarded here: that is what factory_merge is for.
+      if (await factoryGit.branchExists(projectDir, branch) && !(await factoryGit.isAncestor(projectDir, branch, into))) {
+        throw new Error(`Branch "${branch}" is not merged into "${into}": clean-up would lose its work. Land it with factory_merge first.`);
+      }
+      const steps = await this.finishCleanup({ projectId: project.id, projectDir, dir: workingDir, branch, into, session: live });
+      const ok = steps.every(step => step.ok);
+      logger.info(`[Factory] ${factory.name}: cleanup of ${handle.name} ${ok ? 'complete' : 'incomplete'}`);
+      return { ok, merged: false, steps };
+    });
+  }
+
+  /** The push after a merge, as a step for the caller and as the merge log's push state: the one place the two are mapped. */
+  private async pushStep(factory: Factory, home: BranchHome): Promise<{ step: FactoryMergeStep; push: Pick<FactoryMergeLanded, 'push' | 'error'> }> {
+    if (!home.isTarget) {
+      return { step: { step: 'push', ok: true, detail: `${home.branch} is not the target branch "${factory.targetBranch}": nothing to push` }, push: { push: 'local' } };
+    }
+    if (!factory.pushToRemote) return { step: { step: 'push', ok: true, detail: 'pushToRemote is off for this factory' }, push: { push: 'off' } };
+    let skipped: string | undefined;
+    const step = await attempt('push', async () => {
+      const recorded = this.factories().get(factory.id)?.pushUrl;
+      const outcome = await factoryGit.pushTargetBranch(home.dir, factory.targetBranch, recorded);
+      // Nothing was recorded before the first member existed (no remote yet): the URL pushed to now becomes the one.
+      if (outcome.pushed && !recorded) this.factories().recordPushUrl(factory.id, outcome.url);
+      if (!outcome.pushed) skipped = outcome.reason;
+      return outcome.pushed ? `${factory.targetBranch} -> ${outcome.remote} ${outcome.ref}` : `skipped: ${outcome.reason}`;
+    });
+    // A skipped push left the merge on this machine only: local, with the reason.
+    const push: Pick<FactoryMergeLanded, 'push' | 'error'> = !step.ok ? { push: 'failed', error: step.detail }
+      : skipped ? { push: 'local', error: skipped } : { push: 'ok' };
+    const hint = step.ok ? '' : ` The merge stays. Call factory_push: Helm fetches what the remote gained, merges it into ${factory.targetBranch} and pushes again.`;
+    return { step: { ...step, detail: step.detail + hint }, push };
+  }
+
+  /** The next step after a conflict, for whoever called factory_merge: a worker resolves in its own worktree; a manager, who never edits, has a worker do it. */
+  private conflictFix(child: SessionInfo, into: string): string {
+    if (child.factoryRoleId && this.roles().get(child.factoryRoleId)?.canSpawn) {
+      return `Message "${child.name}": it spawns a worker to merge ${into} into its branch and resolve the conflicts, lands that worker with factory_merge, then tells you. Then call factory_merge again.`;
+    }
+    return `Message "${child.name}": it merges ${into} into its branch, resolves the conflicts and commits. Then call factory_merge again.`;
+  }
+
+  /**
+   * factory_push, the factory manager's retry of a failed push: fetch the target branch's remote, merge
+   * what it gained (no-ff, never a rebase, in the main checkout under the repository mutex), then push.
+   * Every merge whose push failed takes the outcome. A conflict with the remote is aborted and left
+   * to the user: no role edits the main checkout.
+   */
+  async push(callerSessionId: string | undefined): Promise<FactoryMergeResult> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller?.factoryId || caller.factoryRoleId !== FACTORY_MANAGER_ROLE_ID) throw new Error('factory_push is for the factory manager of a factory');
+    const factory = this.factories().mustGet(caller.factoryId);
+    assertNotPaused(factory, 'pushed');
+    if (!factory.merges?.some(merge => merge.state === 'merged' && merge.push === 'failed')) {
+      throw new Error(`Factory "${factory.name}" has no failed push to retry: every landed merge is pushed or was never meant to be.`);
+    }
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const home = this.branchHome(caller, factory, project.canonicalPath);
+    return this.inRepo(home.dir, async () => {
+      const upstream = await factoryGit.mergeUpstream(home.dir, factory.targetBranch, this.factories().get(factory.id)?.pushUrl)
+        .catch((error: unknown) => {
+          if (error instanceof factoryGit.CheckoutNotReadyError) {
+            throw new Error(`${error.message} Nothing was fetched or pushed. Ask the user with factory_ask: "Please ${error.fix}, then tell me and I will push again."`);
+          }
+          return { merged: false as const, reason: error instanceof Error ? error.message : String(error) };
+        });
+      if (!upstream.merged) {
+        const detail = 'conflicts' in upstream
+          ? `What the remote gained conflicts with ${factory.targetBranch} in ${upstream.conflicts.join(', ')}. The merge was aborted; nothing changed and nothing was pushed. The conflict is in the user's own checkout, which no role edits: ask the user with factory_ask to resolve it (merge the remote into ${factory.targetBranch}), then call factory_push again.`
+          : `Could not bring in the remote: ${upstream.reason}. Nothing was pushed. Ask the user with factory_ask if it needs them.`;
+        this.factories().settleFailedPushes(factory.id, { push: 'failed', error: detail });
+        return { ok: false, merged: false, ...('conflicts' in upstream ? { conflicts: upstream.conflicts } : {}), steps: [{ step: 'fetch', ok: false, detail }] };
+      }
+      const fetched: FactoryMergeStep = { step: 'fetch', ok: true, detail: upstream.commit ? `remote merged into ${factory.targetBranch} (${upstream.commit.slice(0, 8)})` : `${factory.targetBranch} already has everything the remote has` };
+      const pushed = await this.pushStep(factory, home);
+      this.factories().settleFailedPushes(factory.id, pushed.push);
+      logger.info(`[Factory] ${factory.name}: push retry ${pushed.step.ok ? 'pushed' : 'failed'} (caller ${caller.name})`);
+      return { ok: pushed.step.ok, merged: !!upstream.commit, steps: [fetched, pushed.step] };
+    });
+  }
+
+  /**
+   * The close gate: a session with a branch of its own cannot be closed while its worktree is
+   * there, because closing would strand unmerged work. Its parent lands it with factory_merge.
+   * Returns why, or null. Adhoc sessions, a factory manager and a branchless reviewer have no
+   * such worktree. Every close path asks this through SessionManager.setCloseGuard.
+   */
+  closeBlock(session: SessionInfo): string | null {
+    if (!session.factoryId || !session.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID) return null;
+    const factory = this.deps.factories()?.get(session.factoryId);
+    const project = factory ? this.deps.projectStore?.getById(factory.projectId) : undefined;
+    const parent = session.createdBySessionId ? this.deps.sessionManager.getSession(session.createdBySessionId)?.name : undefined;
+    if (!factory || !project) {
+      // Fail closed: Helm cannot say whether the work is merged, and the worktree it would strand is still on disk.
+      const dir = session.workingDir;
+      if (session.factoryBranch && dir && existsSync(dir) && /\.helm-worktrees$/i.test(basename(dirname(dir)))) {
+        return `Session "${session.name}" still has its worktree ${dir}, but its factory or project no longer exists, so Helm cannot tell whether its work was merged. ` +
+          'Closing it would strand that work: restore the factory or project, or clean up with factory_cleanup (the user, or the session that spawned it).';
+      }
+      return null;
+    }
+    const own = ownWorktree(session, project.canonicalPath);
+    if (!own) return null;
+    // No git here: this runs inside a synchronous removal on the main process, and whether the tree is dirty changes nothing about the answer.
+    return `Session "${session.name}" still has its worktree ${own}. ` +
+      `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`;
+  }
+
+  /**
+   * The close gate as every close path enforces it: closeBlock, and a refusal goes on the floor's
+   * event log. closeBlock stays a pure query (a UI may ask it without closing anything).
+   */
+  refuseClose(session: SessionInfo): string | null {
+    const why = this.closeBlock(session);
+    if (why && session.factoryId && this.deps.factories()?.get(session.factoryId)) {
+      this.factories().recordEvent(session.factoryId, {
+        at: Date.now(), kind: 'closeRefused', text: `Close of ${session.name} refused: its worktree is still there`, detail: why, sessionId: session.id,
+      });
+    }
+    return why;
+  }
+
+  /** An id first, then a unique name: the same order the messaging gate and delivery use. */
+  private findSession(ref: string): SessionInfo | null {
+    const byId = this.deps.sessionManager.getSession(ref);
+    if (byId) return byId;
+    const named = this.deps.sessionManager.getAllSessions().filter(s => s.name === ref);
+    if (named.length > 1) throw new Error(`Multiple sessions found with name: ${ref}. Use sessionId instead.`);
+    return named[0] ?? null;
+  }
+
+  /** The factory -> manager -> sequence managers -> workers tree, as data (factory_status / factory:status). */
+  status(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
+    const factories = this.deps.factories();
+    const roles = this.deps.roles();
+    const ledger = this.deps.quotaLedger?.();
+    const providers = new Map(ledger?.accounts().map(account => [account.scope, account.provider]) ?? []);
+    return buildFactoryStatus({
+      factories: factories?.list() ?? [],
+      sessions: this.deps.sessionManager.getAllSessions(),
+      roleWrite: roleId => roles?.get(roleId)?.write,
+      projectDir: projectId => this.deps.projectStore?.getById(projectId)?.canonicalPath,
+      startablePlans: projectId => {
+        const dir = this.deps.projectStore?.getById(projectId)?.canonicalPath;
+        return dir ? this.deps.planManager.getStartableForDirectory(dir) : [];
+      },
+      accountCap: session => {
+        const scope = ledger?.scopeForSession(session);
+        return ledger && scope ? factoryCapOf(quotaCapVerdict(ledger.get(scope)), providers.get(scope)) : null;
+      },
+    }, filter);
+  }
+
+  /** Every factory reduced to what the phone's Factory view shows (factory_summary). */
+  summary(): FactorySummary[] {
+    return this.status().factories.map(factory => {
+      const progress = factorySequenceProgress(factory, this.deps.planManager.getForProject(factory.projectId));
+      const fm = allMembers(factory.members).find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
+      return {
+        factoryId: factory.id,
+        name: factory.name,
+        ...(fm ? { fmSessionId: fm.sessionId } : {}),
+        sequencesDone: progress.done,
+        sequencesTotal: progress.total,
+        asks: factory.asks.map(ask => ({ askId: ask.sessionId, fromSessionId: ask.sessionId, fromRole: ask.roleId, text: ask.question, at: ask.at })),
+      };
+    });
+  }
+
+  /**
+   * A factory manager or sequence manager puts a question to the user: it is recorded on the
+   * factory, the caller is surfaced (its own row), and the question is posted into the
+   * caller's Helm chat, which is how the user is reached and notified. The terminal is not used.
+   */
+  async ask(callerSessionId: string | undefined, input: { question: string; why: string; options?: string[] }): Promise<{ ok: true; chatSent: boolean; chatReason?: string }> {
+    const caller = this.requireManager(callerSessionId, 'factory_ask');
+    const question = input.question.trim();
+    if (!question) throw new Error('question is required');
+    this.factories().setPending(caller.factoryId!, {
+      sessionId: caller.id, roleId: caller.factoryRoleId!, question, at: (this.deps.now ?? Date.now)(),
+      ...(input.why.trim() ? { why: input.why.trim() } : {}),
+      ...(input.options?.length ? { options: input.options } : {}),
+    });
+    this.deps.sessionManager.updateSession(caller.id, { surfaced: true });
+    const options = input.options?.length ? `\n\nOptions:\n${input.options.map((option, index) => `${index + 1}. ${option}`).join('\n')}` : '';
+    const chat = await this.deps.sendChat(caller.id, `Question for you (${caller.name}):\n${question}\n\nWhy: ${input.why.trim() || 'not given'}${options}`);
+    return { ok: true, chatSent: chat.sent, ...(chat.reason ? { chatReason: chat.reason } : {}) };
+  }
+
+  /**
+   * The manager decides when to fold back: its ask moves to the factory's settled history (with its
+   * note of the answer, if given) and its surfaced flag clears; the chat history stays. A human-sent prompt to the asker
+   * after the ask also settles it (see HelmControlService.setFactoryManager); Helm's own deliveries never do.
+   */
+  settle(callerSessionId: string | undefined, answer?: string): { ok: true; settled: boolean } {
+    const caller = this.requireManager(callerSessionId, 'factory_settle');
+    const settled = this.factories().clearPending(caller.factoryId!, caller.id, answer, (this.deps.now ?? Date.now)());
+    this.deps.sessionManager.updateSession(caller.id, { surfaced: false });
+    return { ok: true, settled };
+  }
+
+  /**
+   * Hand a sequence to a factory (factory_add_sequence): the user, any session outside a factory, or the
+   * factory's own manager. Members of any factory are refused otherwise. Idempotent; the FM is told.
+   */
+  async addSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; added: boolean }> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    const who = caller ? `${caller.name} (${caller.id})` : 'the user';
+    const refuse = (reason: string): never => {
+      logger.info(`[Factory] factory_add_sequence refused for ${who}: ${reason}`);
+      throw new Error(reason);
+    };
+    const factory = this.factories().get(factoryId) ?? refuse(`Factory not found: ${factoryId}`);
+    if (caller?.factoryId && !(caller.factoryId === factory.id && caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID)) {
+      refuse(`A member of factory ${caller.factoryId} may not hand sequences to "${factory.name}"; only the user, a session outside any factory, or its factory manager may`);
+    }
+    const sequence = this.deps.planManager.getSequence(sequenceId) ?? refuse(`Sequence not found: ${sequenceId}`);
+    const projectId = sequence.projectId ?? this.deps.projectStore?.findByPath(sequence.dirPath)?.id;
+    if (projectId !== factory.projectId) refuse(`Sequence "${sequence.title}" belongs to another project than factory "${factory.name}"`);
+    const added = this.factories().addSequence(factory.id, sequence.id);
+    if (!added) {
+      logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) already listed; ${who} re-added it`);
+      return { ok: true, factoryId: factory.id, sequenceId: sequence.id, added };
+    }
+    logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) added by ${who}`);
+    const fm = this.deps.sessionManager.getAllSessions().find(s => s.factoryId === factory.id && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+    if (fm && fm.id !== caller?.id) {
+      const from = caller ? { id: caller.id, name: caller.name } : { id: 'user', name: 'user' };
+      try {
+        await this.deps.messageSession(fm.id, from, `[Helm] New sequence "${sequence.title}" (${sequence.id}) queued by ${caller?.name ?? 'the user'}.`);
+      } catch (error) {
+        logger.warn(`[Factory] ${factory.name}: could not tell ${fm.name} about sequence ${sequence.id}: ${error}`);
+      }
+    }
+    return { ok: true, factoryId: factory.id, sequenceId: sequence.id, added };
+  }
+
+  private requireManager(callerSessionId: string | undefined, tool: string): SessionInfo {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    const isManager = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID || caller?.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID;
+    if (!caller || !isManager || !caller.factoryId) throw new Error(`${tool} is for a factory manager or sequence manager of a factory`);
+    return caller;
+  }
+
+  /** Workers running in this factory: live sessions whose role writes in a worktree. */
+  private checkWorkerCap(factory: Factory, role: RoleDefinition): void {
+    if (role.write !== 'worktree') return;
+    const running = this.deps.sessionManager.getAllSessions().filter(s =>
+      s.factoryId === factory.id && s.factoryRoleId && this.roles().get(s.factoryRoleId)?.write === 'worktree').length;
+    if (running >= factory.maxWorkers) {
+      throw new Error(`Factory "${factory.name}" already runs ${running} of ${factory.maxWorkers} workers: merge or close one first, or raise maxWorkers with factory_update`);
+    }
+  }
+
+  /**
+   * Quota is per ACCOUNT (the provider and config home a CLI type bills to; several CLI types can share
+   * one), read from the profile's ledger. A current reading pauses new work at weekly >= 85% or
+   * five-hour >= 90%. A reading that is stale, invalid (a window already reset) or missing does not lift
+   * the cap, since nobody can say it is safe: it allows one running worker on the account at a time.
+   */
+  private checkQuota(cliTypeId: string, role: RoleDefinition): void {
+    const ledger = this.deps.quotaLedger?.();
+    const scope = ledger?.scopeForCliType(cliTypeId);
+    if (!ledger || !scope) return; // no subscription quota to protect (an API key, a plain shell)
+    const reading = ledger.get(scope);
+    const verdict = quotaCapVerdict(reading);
+    if (verdict.state === 'paused') {
+      const used = Math.round(verdict.usedPercent);
+      throw new Error(verdict.window === 'weekly'
+        ? `The weekly quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Use an account with room or wait for the reset.`
+        : `The five-hour quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Wait for the window to reset, or use another account.`);
+    }
+    if (verdict.state === 'allowed') return;
+    if (role.write !== 'worktree') return;
+    const running = this.deps.sessionManager.getAllSessions().filter(session =>
+      session.factoryRoleId && this.roles().get(session.factoryRoleId)?.write === 'worktree' && ledger.scopeForSession(session) === scope).length;
+    if (running >= QUOTA_UNKNOWN_MAX_WORKERS) {
+      throw new Error(`There is no current quota reading for this CLI type's account (${reading ? 'it is stale or a window has reset' : 'none was ever reported'}), so the cap cannot be checked: at most ${QUOTA_UNKNOWN_MAX_WORKERS} worker runs on it at a time until a reading arrives. Merge or close the running worker, or use another account.`);
+    }
+  }
+
+  /**
+   * Whether a factory (or, with sequenceId, one of its sequences) may be closed: the shared rule in
+   * session/factory-close.ts over facts gathered now. Read-only; every result is logged.
+   */
+  async closeCheck(factoryId: string, sequenceId?: string): Promise<CloseReadiness> {
+    const factory = this.factories().mustGet(factoryId);
+    const readiness = closeReadiness(factory, await this.closeFacts(factory, sequenceId));
+    const failing = readiness.checks.filter(check => !check.ok).map(check => check.id);
+    logger.info(`[Factory] Close check ${factory.name}${sequenceId ? ` (sequence ${sequenceId})` : ''}: ${failing.length ? `failing ${failing.join(', ')}` : 'ready'}`);
+    return readiness;
+  }
+
+  /**
+   * Close a factory: only the user or a session outside every factory (its own manager included is
+   * refused), and only when every MUST check passes, re-run right now. Closes the factory manager,
+   * then deletes the record. Plans, sequences, the repository and its branches are kept.
+   */
+  async close(callerSessionId: string | undefined, factoryId: string): Promise<{ ok: true; closedSessionIds: string[] }> {
+    const factory = this.factories().mustGet(factoryId);
+    const caller = callerSessionId && !isMobileSessionId(callerSessionId) ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (caller && (caller.factoryId || (caller.factoryRoleId && caller.factoryRoleId !== ADHOC_ROLE_ID))) {
+      const why = `factory_delete is not available to a session inside a factory ("${caller.name}"): the user closes a factory.`;
+      logger.warn(`[Factory] Close of ${factory.name} refused for ${caller.name} (${caller.id}): ${why}`);
+      throw new Error(why);
+    }
+    const readiness = await this.closeCheck(factoryId);
+    const who = caller ? `${caller.name} (${caller.id})` : 'the user';
+    if (!readiness.ok) {
+      const reasons = closeRefusal(readiness);
+      logger.warn(`[Factory] Close of ${factory.name} refused for ${who}: ${reasons}`);
+      throw new Error(`Factory "${factory.name}" cannot be closed yet: ${reasons}`);
+    }
+    const managers = this.deps.sessionManager.getAllSessions().filter(s => s.factoryId === factoryId && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+    for (const manager of managers) this.deps.sessionService.hardCloseSession(manager.id);
+    this.factories().delete(factoryId);
+    logger.info(`[Factory] Closed ${factory.name} (${factoryId}) for ${who}: manager(s) closed ${managers.map(m => m.name).join(', ') || 'none'}; record deleted; plans, sequences and branches kept`);
+    return { ok: true, closedSessionIds: managers.map(m => m.id) };
+  }
+
+  /** The facts the close rule judges. A git failure is reported, never swallowed: the work check fails closed. */
+  private async closeFacts(factory: Factory, sequenceId?: string): Promise<CloseFacts> {
+    const projectDir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
+    const plans = projectDir ? this.deps.planManager.getForDirectory(projectDir) : [];
+    const planById = new Map(plans.map(plan => [plan.id, plan]));
+    const node = this.status({ factoryId: factory.id }).factories.find(f => f.id === factory.id);
+    const sequences = sequenceId ? new Set([sequenceId]) : factorySequenceIds({ sequenceIds: factory.sequenceIds, members: node?.members ?? [] }, plans);
+    const tree = node?.members ?? [];
+    const inScope = (m: MemberNode) => !sequenceId || (!!m.planId && planById.get(m.planId)?.sequenceId === sequenceId);
+    // In sequence scope its manager and whoever it spawned count too, though they may hold no plan of it.
+    const smBranch = sequenceId ? this.sequenceBranch(sequenceId) : undefined;
+    const managers = sequenceId ? sequenceManagers(tree, smBranch, inScope) : [];
+    const managerIds = new Set(managers.map(m => m.sessionId));
+    const scoped = sequenceId
+      ? [...new Map([...allMembers(tree).filter(inScope), ...managers.flatMap(m => allMembers([m]))].map(m => [m.sessionId, m])).values()]
+      : allMembers(tree);
+    const members = scoped.filter(m => m.roleId !== FACTORY_MANAGER_ROLE_ID);
+    const factoryPlans = plans.filter(plan => plan.status !== 'suggested' && !!plan.sequenceId && sequences.has(plan.sequenceId));
+    const memberIds = new Set(members.map(m => m.sessionId));
+    const asks = (factory.asks ?? []).filter(ask => !sequenceId || memberIds.has(ask.sessionId));
+    const facts: CloseFacts = {
+      ...(sequenceId ? { sequenceId } : {}),
+      // The sequence's own manager is what removing it closes, as the factory manager is for a factory.
+      liveMembers: members.filter(m => !managerIds.has(m.sessionId)).map(m => `${m.name ?? m.sessionId} (${m.roleId})`),
+      worktrees: [],
+      unmergedBranches: [],
+      openAsks: asks.map(ask => this.deps.sessionManager.getSession(ask.sessionId)?.name ?? ask.sessionId),
+      activePlans: factoryPlans.filter(p => p.status === 'coding' || p.status === 'review').map(p => `${p.humanId ?? p.id} (${p.status})`),
+      failedPushes: (factory.merges ?? []).filter(m => m.state === 'merged' && m.push === 'failed').length,
+      queuedPlans: factoryPlans.filter(p => p.status === 'planning' || p.status === 'ready' || p.status === 'blocked').map(p => p.humanId ?? p.id),
+    };
+    if (!projectDir) return { ...facts, gitError: `project ${factory.projectId} not found` };
+    try {
+      const prefixes = factoryPlans.map(p => p.humanId).filter((id): id is string => !!id).map(id => `${id}-`);
+      const memberBranches = new Set([...members.map(m => m.branch), smBranch].filter((b): b is string => !!b && b !== factory.targetBranch));
+      const isFactoryBranch = (branch: string) => memberBranches.has(branch) || prefixes.some(prefix => branch.startsWith(prefix));
+      const branches = (await factoryGit.localBranches(projectDir)).filter(isFactoryBranch);
+      facts.worktrees = (await factoryGit.listWorktrees(projectDir))
+        .filter(w => w.branch && isFactoryBranch(w.branch) && factoryGit.isProjectWorktree(w.path, projectDir)).map(w => w.path);
+      for (const branch of branches) {
+        if (!(await factoryGit.isAncestor(projectDir, branch, factory.targetBranch))) facts.unmergedBranches.push(branch);
+      }
+      // The sequence manager's own worktree goes with it on removal: it passes while its branch holds no unmerged work.
+      if (smBranch && !facts.unmergedBranches.includes(smBranch)) {
+        const smWorktrees = new Set((await factoryGit.listWorktrees(projectDir)).filter(w => w.branch === smBranch).map(w => w.path));
+        facts.worktrees = facts.worktrees.filter(path => !smWorktrees.has(path));
+      }
+      return facts;
+    } catch (error) {
+      return { ...facts, gitError: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** The branch a sequence's manager works on: S-<slug of the sequence title> (branchNameFor). */
+  private sequenceBranch(sequenceId: string): string | undefined {
+    const sequence = this.deps.planManager.getSequence(sequenceId);
+    return sequence ? `S-${slugify(sequence.title)}` : undefined;
+  }
+
+  /**
+   * Remove a sequence from a factory (factory_remove_sequence): the user, a session outside any factory, or
+   * the factory's own manager. Only when the close rule passes for that sequence, re-run now. Closes its
+   * sequence manager, removes the manager's worktree and merged S-* branch (best effort: what is left is
+   * reported), and unlinks it from the factory. Plans and the sequence itself are kept.
+   */
+  async removeSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<{
+    ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; steps: FactoryMergeStep[]; leftBehind: string[]; notes: string[];
+  }> {
+    const caller = callerSessionId && !isMobileSessionId(callerSessionId) ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    const who = caller ? `${caller.name} (${caller.id})` : 'the user';
+    const refuse = (reason: string): never => {
+      logger.warn(`[Factory] factory_remove_sequence refused for ${who}: ${reason}`);
+      throw new Error(reason);
+    };
+    const factory = this.factories().get(factoryId) ?? refuse(`Factory not found: ${factoryId}`);
+    if (caller?.factoryId && !(caller.factoryId === factory.id && caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID)) {
+      refuse(`A member of factory ${caller.factoryId} may not remove sequences from "${factory.name}"; only the user, a session outside any factory, or its factory manager may`);
+    }
+    const sequence = this.deps.planManager.getSequence(sequenceId) ?? refuse(`Sequence not found: ${sequenceId}`);
+    if (!factory.sequenceIds?.includes(sequence.id)) refuse(`Sequence "${sequence.title}" is not part of factory "${factory.name}"`);
+    const readiness = await this.closeCheck(factory.id, sequence.id);
+    if (!readiness.ok) refuse(`Sequence "${sequence.title}" cannot be removed from "${factory.name}" yet: ${closeRefusal(readiness)}`);
+    const branch = `S-${slugify(sequence.title)}`;
+    const planIds = new Set(this.deps.planManager.getForProject(factory.projectId).filter(p => p.sequenceId === sequence.id).map(p => p.id));
+    const tree = this.status({ factoryId: factory.id }).factories.find(node => node.id === factory.id)?.members ?? [];
+    const managers = sequenceManagers(tree, branch, m => !!m.planId && planIds.has(m.planId));
+    const notes: string[] = [];
+    if (!managers.length) {
+      notes.push('no sequence manager found for this sequence; close it by hand if one runs');
+      logger.warn(`[Factory] ${factory.name}: no sequence manager found for "${sequence.title}" (${sequence.id}); close it by hand if one runs`);
+    }
+    for (const manager of managers) {
+      this.deps.sessionService.hardCloseSession(manager.sessionId);
+      logger.info(`[Factory] ${factory.name}: closed sequence manager ${manager.name} (${manager.sessionId}) of "${sequence.title}"`);
+    }
+    // Each manager's recorded branch; the title slug only when none is recorded.
+    const branches = [...new Set(managers.map(m => m.branch).filter((b): b is string => !!b && b !== factory.targetBranch))];
+    const steps: FactoryMergeStep[] = [];
+    for (const target of branches.length ? branches : [branch]) {
+      steps.push(...await this.removeSequenceBranch(factory, target).catch((error): FactoryMergeStep[] =>
+        [{ step: 'remove worktree', ok: false, detail: `${target}: ${error instanceof Error ? error.message : String(error)}` }]));
+    }
+    const leftBehind = steps.filter(step => !step.ok).map(step => `${step.step}: ${step.detail}`);
+    for (const step of steps) logger[step.ok ? 'info' : 'warn'](`[Factory] ${factory.name}: ${step.step} for "${sequence.title}": ${step.detail}`);
+    this.factories().removeSequence(factory.id, sequence.id);
+    logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) removed by ${who}; ${managers.length} manager(s) closed; unlinked${leftBehind.length ? `; left behind: ${leftBehind.join(' | ')}` : ''}`);
+    return { ok: true, factoryId: factory.id, sequenceId: sequence.id, closedSessionIds: managers.map(m => m.sessionId), steps, leftBehind, notes };
+  }
+
+  /** The sequence manager's worktree and S-* branch, through the same cleanup as factory_cleanup. Nothing there: no steps. */
+  private async removeSequenceBranch(factory: Factory, branch: string): Promise<FactoryMergeStep[]> {
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const projectDir = project.canonicalPath;
+    return this.inRepo(projectDir, async () => {
+      const worktree = (await factoryGit.listWorktrees(projectDir)).find(w => w.branch === branch && factoryGit.isProjectWorktree(w.path, projectDir));
+      if (!worktree && !(await factoryGit.branchExists(projectDir, branch))) return [];
+      const dir = worktree?.path ?? factoryGit.worktreePathFor(projectDir, branch);
+      const steps = await this.finishCleanup({ projectId: project.id, projectDir, dir, branch, into: factory.targetBranch, session: null });
+      return steps.filter(step => step.step !== 'close session');
+    });
+  }
+
+  private roles(): RoleManager {
+    const roles = this.deps.roles();
+    if (!roles) throw new Error('Roles are not available');
+    return roles;
+  }
+
+  private factories(): FactoryManager {
+    const factories = this.deps.factories();
+    if (!factories) throw new Error('Factories are not available');
+    return factories;
+  }
+}
+
+/** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */
+async function attempt(step: FactoryMergeStep['step'], run: () => Promise<string>): Promise<FactoryMergeStep> {
+  try {
+    return { step, ok: true, detail: await run() };
+  } catch (error) {
+    return { step, ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Lowercase, dash-separated, bounded: it becomes a branch name and a directory name. */
+export function slugify(title: string): string {
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/g, '');
+  return slug || 'work';
+}
+
+/** A sequence's managers: those on its S-* branch, or that spawned a member holding one of its plans. */
+function sequenceManagers(tree: readonly MemberNode[], branch: string | undefined, holdsPlan: (m: MemberNode) => boolean): MemberNode[] {
+  return allMembers(tree).filter(m => m.roleId === SEQUENCE_MANAGER_ROLE_ID
+    && ((!!branch && m.branch === branch) || allMembers(m.children).some(holdsPlan)));
+}
+
+/** The Helm worktree of a session's OWN branch. A reviewer has no branch: the worktree it stands in is its worker's, never its own. */
+function ownWorktree(session: SessionInfo, projectDir: string): string | null {
+  const dir = session.workingDir;
+  return dir && session.factoryBranch && factoryGit.isProjectWorktree(dir, projectDir) ? dir : null;
+}
+
+function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined, reviewed: string | null): string {
+  if (reviewed) {
+    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the project's tests here, then report the test result and your findings to the session that spawned you.`;
+  }
+  if (role.write === 'worktree') {
+    return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;
+  }
+  if (role.canSpawn) {
+    return `You run the sequence "${sequence}". Break it into work, spawn workers and reviewers for it with factory_spawn, and report to the session that spawned you.`;
+  }
+  return plan
+    ? `Your task concerns plan ${plan.humanId} "${plan.title}". Read it with plan_get, do your part, and report to the session that spawned you.`
+    : 'Do your part and report to the session that spawned you.';
+}
+
+/** A paused factory starts and lands nothing; what is already running keeps running. */
+function assertNotPaused(factory: Factory, what: string): void {
+  if (factory.paused) {
+    throw new Error(`Factory "${factory.name}" is paused by the user: nothing is ${what} until the user resumes it. Running workers carry on; wait, or ask the user with factory_ask.`);
+  }
+}

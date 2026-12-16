@@ -71,7 +71,7 @@ The main window header always shows the active profile. Open it with a click or 
 
 PINs are optional and are stored as salted scrypt hashes. The raw PIN never enters the registry. Failed attempts receive a short per-profile backoff. Changing or clearing a PIN requires switching into that profile first.
 
-After a successful switch, the main process updates the active profile ID and runtime view, then emits `profile:changed` to **every** window. Each window reloads: chat entries, notifications, flight badges and previews are renderer caches of the previous profile, and a reload is the one reset that cannot miss a store added later. Pop-out windows for the old profile's sessions are closed; the sessions keep running and return as normal rows on switch-back. Existing sessions, tools, projects, memories, skills, plans, and scheduled work stay in their owning profile.
+After a successful switch, the main process updates the active profile ID and runtime view, then emits `profile:changed` to **every** window. Each window reloads: chat entries, notifications, flight badges and previews are renderer caches of the previous profile, and a reload is the one reset that cannot miss a store added later. Grid windows holding the old profile's sessions are closed; the sessions keep running and return as normal rows on switch-back. Existing sessions, tools, projects, memories, skills, plans, and scheduled work stay in their owning profile.
 
 ```mermaid
 sequenceDiagram

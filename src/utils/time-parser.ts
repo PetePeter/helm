@@ -43,13 +43,22 @@ export function formatElapsed(ms: number): string {
   return remainingHours > 0 ? `${days}d ${remainingHours}h` : `${days}d`;
 }
 
-/** Format elapsed milliseconds as a ticking clock, `d:hh:mm:ss` — the session row timer. */
+/**
+ * Format elapsed milliseconds as a ticking stopwatch — the session row timer.
+ * Leading zero units are dropped (`9:55`, `2:03:04`, `1:02:03:04`), so a young
+ * session does not read `0:00:09:55`; every field after the first is padded.
+ */
 export function formatClock(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '';
   const total = Math.floor(ms / 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
   const days = Math.floor(total / 86_400);
-  return `${days}:${pad(Math.floor(total / 3600) % 24)}:${pad(Math.floor(total / 60) % 60)}:${pad(total % 60)}`;
+  const hours = Math.floor(total / 3600) % 24;
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = pad(total % 60);
+  if (days > 0) return `${days}:${pad(hours)}:${pad(minutes)}:${seconds}`;
+  if (hours > 0) return `${hours}:${pad(minutes)}:${seconds}`;
+  return `${minutes}:${seconds}`;
 }
 
 // ---------- Relative ---------------------------------------------------------

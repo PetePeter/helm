@@ -122,7 +122,7 @@ describe('artifact file import', () => {
   });
 
   it('rolls back an attachment if the artifact update fails', () => {
-    const { dir, artifacts, attachments } = makeStores();
+    const { artifacts, attachments } = makeStores();
     const first = createArtifactFromBytes(artifacts, attachments, 'sess-1', {
       filename: 'one.bin', content: Buffer.from('one'), contentType: 'application/octet-stream',
     });
@@ -131,8 +131,7 @@ describe('artifact file import', () => {
     expect(() => updateArtifactFromBytes(artifacts, attachments, first.artifact, {
       filename: 'two.bin', content: Buffer.from('two'), contentType: 'application/octet-stream',
     })).toThrow(`Artifact not found: ${first.artifact.id}`);
-    const index = JSON.parse(readFileSync(join(dir, 'artifact-attachments', 'index.json'), 'utf8')) as { attachments: unknown[] };
-    expect(index.attachments).toHaveLength(1);
+    expect(attachments.list(first.artifact.id)).toHaveLength(1);
     expect(attachments.get(first.artifact.id, first.attachment!.id)).not.toBeNull();
   });
 });

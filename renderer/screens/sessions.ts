@@ -10,6 +10,8 @@ import { state } from '../state.js';
 import { VALID_SESSION_STATES } from '../../src/types/session.js';
 import { buildPlannerDirectories, buildPlannerDirectorySource } from './planner-directories.js';
 import { sessionsState } from './sessions-state.js';
+import { primaryViewFor } from '../stores/sessions-screen.js';
+import { getFactoryNavigator } from '../factory/factory-navigator.js';
 import { logEvent, getCliDisplayName, toDirection } from '../utils.js';
 import type { Session } from '../state.js';
 import { closeConfirm, setCloseConfirmCallback, showSessionMenu } from '../stores/modal-bridge.js';
@@ -18,8 +20,8 @@ import { getOrderedSessionIds } from '../utils/session-shortcut-map.js';
 import {
   toggleCollapse,
   findNavIndexBySessionId,
-  type SessionPreviewMode,
 } from '../session-groups.js';
+import { resolveSessionPreviewLines, type SessionPreviewLines } from '../session-preview-lines.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import { useNavigationStore } from '../stores/navigation.js';
 import { isPlanScreenVisible, hidePlanScreen } from '../plans/plan-screen.js';
@@ -130,7 +132,7 @@ let groupPrefsLoaded = false;
 async function initSessionGroupPrefs(): Promise<void> {
   if (groupPrefsLoaded) return;
   try {
-        const prefs = await configClient.configGetSessionGroupPrefs();
+    const prefs = await configClient.configGetSessionGroupPrefs();
     if (prefs) {
       sessionsState.groupPrefs = normalizeGroupPrefs(prefs);
     }
@@ -140,12 +142,17 @@ async function initSessionGroupPrefs(): Promise<void> {
   groupPrefsLoaded = true;
 }
 
-function normalizeGroupPrefs(prefs: Partial<typeof sessionsState.groupPrefs>): typeof sessionsState.groupPrefs {
+/** Persisted prefs are raw: the line count is validated and legacy mode migrated here. */
+type StoredGroupPrefs = Partial<Omit<typeof sessionsState.groupPrefs, 'sessionPreviewLines'>>
+  & Parameters<typeof resolveSessionPreviewLines>[0];
+
+function normalizeGroupPrefs(prefs: StoredGroupPrefs): typeof sessionsState.groupPrefs {
   return {
     order: prefs.order ?? [],
     collapsed: prefs.collapsed ?? [],
     bookmarked: prefs.bookmarked ?? [],
-    sessionPreviewMode: prefs.sessionPreviewMode ?? 'on',
+    // Settings files from before the line count carry only the old mode; migrate on load.
+    sessionPreviewLines: resolveSessionPreviewLines(prefs),
   };
 }
 
@@ -155,7 +162,7 @@ async function saveGroupPrefs(): Promise<void> {
         await configClient.configSetSessionGroupPrefs({
       order: [...sessionsState.groupPrefs.order],
       collapsed: [...sessionsState.groupPrefs.collapsed],
-      sessionPreviewMode: sessionsState.groupPrefs.sessionPreviewMode ?? 'on',
+      sessionPreviewLines: resolveSessionPreviewLines(sessionsState.groupPrefs),
     });
   } catch (e) {
     console.error('[Sessions] Failed to save group prefs:', e);
@@ -219,9 +226,9 @@ export async function toggleGroupCollapse(dirPath: string): Promise<void> {
   await loadSessions();
 }
 
-/** Persist the Session List PTY preview density. */
-export async function setSessionPreviewMode(mode: SessionPreviewMode): Promise<void> {
-  sessionsState.groupPrefs = { ...sessionsState.groupPrefs, sessionPreviewMode: mode };
+/** Persist how many PTY lines each wide Session List row previews (0 = Off). */
+export async function setSessionPreviewLines(lines: SessionPreviewLines): Promise<void> {
+  sessionsState.groupPrefs = { ...sessionsState.groupPrefs, sessionPreviewLines: lines };
   await saveGroupPrefs();
 }
 
@@ -276,7 +283,13 @@ function getDirPathForSession(sessionId: string): string | null {
 
 function getFocusedGroupDirPath(): string | null {
   const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
-  if (navItem?.type === 'group-header') return navItem.id;
+  if (navItem?.type === 'group-header') {
+    // A factory header's id is a nav key, not a folder: use its first member's folder.
+    const group = sessionsState.groups[navItem.groupIndex];
+    if (group?.kind !== 'factory') return navItem.id;
+    const first = group.sessions[0];
+    return first ? getDirPathForSession(first.id) : null;
+  }
   if (navItem?.type === 'session-card') {
     return getDirPathForSession(navItem.id) ?? sessionsState.groups[navItem.groupIndex]?.dirPath ?? null;
   }
@@ -401,8 +414,8 @@ export function syncSessionHighlight(sessionId: string): void {
  * absent from navList and thus excluded.
  */
 export function getTabCycleSessionIds(): string[] {
-  const snappedOutIds = state.snappedOutSessions;
-  return getOrderedSessionIds(sessionsState.navList, snappedOutIds);
+  const gridSessionIds = state.gridSessions;
+  return getOrderedSessionIds(sessionsState.navList, gridSessionIds);
 }
 
 // ============================================================================
@@ -540,6 +553,11 @@ function handleSessionsZoneButton(button: string, closeSession?: CloseSession): 
     }
     if (sessionsState.cardColumn === 3) {
       confirmCloseSession(closeSession);
+      return true;
+    }
+    // A factory manager answers in Chat, never its terminal.
+    if (primaryViewFor(navItem.id) === 'chat') {
+      void getFactoryNavigator()?.openSession(navItem.id, 'chat');
       return true;
     }
     // col=0: fall through to config bindings

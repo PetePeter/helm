@@ -1,16 +1,16 @@
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
-import { expireAfterMs, warnAfterMs } from '../../session/prompt-staleness.js';
+import { cacheTimerMinutes } from '../../session/prompt-staleness.js';
 import { logger } from '../../utils/logger.js';
 import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { TerminalReadMode, TerminalTail } from '../../session/terminal-output-buffer.js';
-import type { SessionInfo } from '../../types/session.js';
+import type { SessionContextUsageSnapshot, SessionInfo, SessionRemovedEvent } from '../../types/session.js';
 import type { SessionTodo } from '../../types/todo.js';
 import type { SessionEtaInput } from '../../session/session-eta.js';
 import { createSessionEta } from '../../session/session-eta.js';
 import { etaWhereOf, type EtaTracker } from '../../session/eta-tracker.js';
-import type { SessionDetails, SessionSummary, SessionTerminalTailResponse } from '../helm-control-service.js';
+import type { SessionDetails, SessionLookup, SessionSummary, SessionTerminalTailResponse } from '../helm-control-service.js';
 import { spawnConfiguredSession, type SessionSpawnPreparation } from '../../session/configured-session-spawn.js';
 import { HelmSessionPlanService } from './helm-session-plan-service.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
@@ -23,13 +23,35 @@ import { placeSessionInRuntimeGroup } from '../../session/runtime-group-placemen
 import { peerIdFromProxySessionId } from '../peer/proxy-identity.js';
 import { deviceIdFromMobileSessionId } from '../../mobile/mobile-identity.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
+import { applyKeepWarmOnSpawn } from '../../session/factory-keep-warm.js';
+import type { Factory } from '../../types/factory.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
-import { isFreshQuotaUsageSnapshot, SESSION_QUOTA_USAGE_MAX_AGE_MS } from '../../session/quota-usage.js';
+import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
+import { sharedTranscriptUsageCache, type TranscriptUsageCache } from '../../session/transcript-usage-cache.js';
+import type { TranscriptUsageResult } from '../../session/transcript-usage.js';
 import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
+import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
+
+/**
+ * Judged against the clock when the row is built, so a reading held across a
+ * reset is corrected on its next send. A window that has reset goes out as
+ * null (its old percent is no longer true) while the other keeps its value; an
+ * old but still-open reading is kept and flagged `stale`. With both windows
+ * reset there is nothing true to send.
+ */
+function summarizeQuotaUsage(quota: SessionQuotaUsageSnapshot | null | undefined): SessionSummary['quotaUsage'] {
+  if (!quota) return null;
+  const reading = describeQuotaUsage(quota, Date.now());
+  const fiveHour = reading.fiveHour.usedPercent === null ? null : quota.fiveHour;
+  const weekly = reading.weekly.usedPercent === null ? null : quota.weekly;
+  if (!fiveHour && !weekly) return null;
+  if (fiveHour && weekly && reading.fresh) return quota;
+  return { ...quota, fiveHour, weekly, ...(reading.fresh ? {} : { stale: true as const }) };
+}
 
 /**
  * Session lifecycle: list, get, spawn, close, read terminal.
@@ -51,6 +73,8 @@ export class HelmSessionService {
     private readonly configLoader: ConfigLoader,
     planManager: import('../../session/plan-manager.js').PlanManager,
     private readonly projectStore?: ProjectStore,
+    /** Shared with the hook-driven context tracker, so a read by either serves both. */
+    private readonly transcriptUsage: TranscriptUsageCache = sharedTranscriptUsageCache,
   ) {
     this.planService = new HelmSessionPlanService(sessionManager, planManager, configLoader);
     this.retirer = new SessionRetirer({
@@ -63,13 +87,84 @@ export class HelmSessionService {
   }
 
   dispose(): void {
+    this.unwatchContext();
     this.retirer.dispose();
   }
+
+  /**
+   * Keep the transcript cache and the change feed honest about context.
+   *
+   * A row's context is refreshed in the background (see TranscriptUsageCache), and
+   * nothing in the session manager moves when that read lands, so a CLI with a
+   * transcript but no hooks would never re-send its row to a `since=` caller.
+   * `onRowChanged` is told which rows a background read changed. The same
+   * watch forgets a closed session's transcript, and the old path of one whose
+   * transcript moved, so the cache holds only what is in use.
+   */
+  watchContext(onRowChanged: (sessionId: string) => void): void {
+    this.unwatchContext();
+    const sessions = this.sessionManager;
+    const pathOf = new Map<string, string>();
+    for (const session of sessions.getAllSessions()) {
+      if (session.cliTranscriptPath) pathOf.set(session.id, session.cliTranscriptPath);
+    }
+
+    const offChange = this.transcriptUsage.onChange((path) => {
+      for (const session of sessions.getAllSessions()) {
+        if (session.cliTranscriptPath === path) onRowChanged(session.id);
+      }
+    });
+    const onSession = (session: SessionInfo) => {
+      const previous = pathOf.get(session.id);
+      if (session.cliTranscriptPath) pathOf.set(session.id, session.cliTranscriptPath);
+      else pathOf.delete(session.id);
+      if (previous && previous !== session.cliTranscriptPath) this.transcriptUsage.forget(previous);
+    };
+    const onRemoved = (event: SessionRemovedEvent) => {
+      const path = pathOf.get(event.sessionId) ?? event.session?.cliTranscriptPath;
+      pathOf.delete(event.sessionId);
+      if (path) this.transcriptUsage.forget(path);
+    };
+    sessions.on('session:added', onSession);
+    sessions.on('session:updated', onSession);
+    sessions.on('session:removed', onRemoved);
+    this.stopWatchingContext = () => {
+      offChange();
+      sessions.off('session:added', onSession);
+      sessions.off('session:updated', onSession);
+      sessions.off('session:removed', onRemoved);
+    };
+  }
+
+  /** Stop what `watchContext` started. Safe to call when nothing is watching. */
+  unwatchContext(): void {
+    this.stopWatchingContext?.();
+    this.stopWatchingContext = undefined;
+  }
+  private stopWatchingContext?: () => void;
 
   /** Late-bound: the RuntimeGroupManager lives in the main process orchestrator. */
   setRuntimeGroupManager(manager: RuntimeGroupManager): void {
     this.runtimeGroupManager = manager;
   }
+
+  /** Late-bound: may refuse a close (a factory session whose worktree still exists). */
+  setCloseGate(gate: (session: SessionInfo) => string | null): void {
+    this.closeGate = gate;
+  }
+  private closeGate: ((session: SessionInfo) => string | null) | null = null;
+
+  /** Late-bound: a replaced factory session hands the question it asked to its replacement. */
+  setPendingMover(mover: (fromSessionId: string, toSessionId: string) => void): void {
+    this.pendingMover = mover;
+  }
+  private pendingMover: ((fromSessionId: string, toSessionId: string) => void) | null = null;
+
+  /** Late-bound: the profile's roles, resolved when a session is spawned with one. */
+  setRoleManager(manager: RoleManager): void {
+    this.roleManager = manager;
+  }
+  private roleManager: RoleManager | null = null;
 
   /** Late-bound: scores ETAs and snapshots their learned range (docs/session-eta.md). */
   setEtaTracker(tracker: EtaTracker): void {
@@ -90,6 +185,17 @@ export class HelmSessionService {
   setSessionTodosLookup(lookup: (sessionId: string) => SessionTodo[]): void {
     this.sessionTodosLookup = lookup;
   }
+
+  /** Late-bound: a factory's display name, for the factory fields on each session row. */
+  setFactoryNameLookup(lookup: (factoryId: string) => string | undefined): void {
+    this.factoryNameLookup = lookup;
+  }
+  private factoryNameLookup: ((factoryId: string) => string | undefined) | null = null;
+  /** The factory a new member joins, for its keep-warm toggles. */
+  setFactoryLookup(lookup: (factoryId: string) => Factory | null): void {
+    this.factoryLookup = lookup;
+  }
+  private factoryLookup: ((factoryId: string) => Factory | null) | null = null;
 
   /** Late-bound: carries a session's artifacts to the session that continues it. */
   setSessionArtifactCopier(copier: (fromSessionId: string, toSessionId: string) => (() => void) | void): void {
@@ -134,6 +240,17 @@ export class HelmSessionService {
       .map((session) => this.toSessionSummary(session));
   }
 
+  /**
+   * Who a reference (id or exact name) names, without building a row: no git
+   * branch, todos or context, so no transcript is touched. For callers that
+   * only need to know the session exists, its id, or whether it lives on a peer.
+   */
+  lookupSession(sessionRef: string): SessionLookup | null {
+    const session = this.findSession(sessionRef);
+    if (!session) return null;
+    return { id: session.id, name: session.name, ...(session.remote ? { remote: { ...session.remote } } : {}) };
+  }
+
   getSession(sessionRef: string): SessionDetails | null {
     const session = this.findSession(sessionRef);
     if (!session) return null;
@@ -141,9 +258,13 @@ export class HelmSessionService {
     return { ...this.toSessionSummary(session, context), context };
   }
 
-  /** The context size plus the amber/red limits the session row draws, so an LLM sees what the user sees. */
-  private contextWithLevel(session: SessionInfo): SessionContextSize {
-    const context = this.contextSizeFor(session);
+  /**
+   * The context size plus the amber/red limits the session row draws, so an LLM sees what the user sees.
+   * `fresh` checks the transcript's size/mtime and re-reads it if it moved (one session: session_get,
+   * session_info). `cached` never touches the disk (every row of session_list); see contextSizeFor.
+   */
+  private contextWithLevel(session: SessionInfo, source: ContextSource = 'fresh'): SessionContextSize {
+    const context = this.contextSizeFor(session, source);
     if (!context.known) return context;
     const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), context.window);
     return {
@@ -168,6 +289,12 @@ export class HelmSessionService {
       initialPrompt?: string;
       /** The envelope asks the new session to reply to its creator. */
       expectsResponse?: boolean;
+      /** Factory role the session works as (docs/software-factory.md). Absent = adhoc. */
+      roleId?: string;
+      /** Factory instance the session works in (set by factory_spawn / session_create). */
+      factoryId?: string;
+      /** The role is not fully enforced on this CLI: recorded so the UI can warn (docs/software-factory.md). */
+      roleEnforcement?: 'partial' | 'none';
       prepareSession?: (sessionId: string) => SessionSpawnPreparation | undefined;
     } = {},
   ): { id: string; runtimeGroupId?: string; runtimeGroupName?: string } {
@@ -189,6 +316,9 @@ export class HelmSessionService {
     // Enveloped like session_send_text so the new session knows who sent the
     // work and where to reply. A phone creator has no session row: its proxy id
     // is its name, as on every other phone message.
+    this.assertRoleKnown(opts.roleId);
+    // The role's brief is not repeated here: the SessionStart hook injection carries it (and again
+    // after a compaction), so only the task travels in the prompt.
     const initialPrompt = !opts.initialPrompt?.trim()
       ? undefined
       : opts.creatorSessionId
@@ -205,18 +335,25 @@ export class HelmSessionService {
       ...(createdByPeerId ? { createdByPeerId } : {}),
       ...(createdByMobileDeviceId ? { createdByMobileDeviceId } : {}),
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
+      ...(opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? { factoryRoleId: opts.roleId } : {}),
+      ...(opts.factoryId ? { factoryId: opts.factoryId } : {}),
+      ...(opts.roleEnforcement ? { roleEnforcement: opts.roleEnforcement } : {}),
       ...(initialPrompt ? { contextText: initialPrompt } : {}),
       ...(opts.prepareSession ? { prepareSession: opts.prepareSession } : {}),
     });
     // Work the operator hands out is the operator's to follow up: the new
-    // session reports back to it until the user talks to it directly.
+    // session reports back to it until the user talks to it directly. It stays
+    // out of the Session List, except a factory member: its factory tree is
+    // where it lives, and a hidden manager would orphan its workers there.
     if (creator) {
       this.sessionManager.updateSession(sessionId, {
-        hidden: true,
+        ...(opts.factoryId ? {} : { hidden: true }),
         createdBySessionId: creator.id,
         ...(creator.role === 'operator' ? { reportsTo: creator.id } : {}),
       });
     }
+    const factory = opts.factoryId ? this.factoryLookup?.(opts.factoryId) : null;
+    if (factory) applyKeepWarmOnSpawn(this.sessionManager, factory, { id: sessionId, name: this.sessionManager.getSession(sessionId)?.name ?? sessionId }, opts.roleId);
 
     // A session is always made for its project; the runtime group is an optional
     // overlay. Placement is skipped entirely when no group manager is wired.
@@ -234,6 +371,13 @@ export class HelmSessionService {
         ? { runtimeGroupId: placement.runtimeGroupId, runtimeGroupName: placement.runtimeGroupName }
         : {}),
     };
+  }
+
+  /** Throws for a role that does not exist, so nothing spawns half-configured. */
+  private assertRoleKnown(roleId: string | undefined): void {
+    if (!roleId || roleId === ADHOC_ROLE_ID) return;
+    if (!this.roleManager) throw new Error('Roles are not available in this context');
+    this.roleManager.resolve(roleId);
   }
 
   // ---------------------------------------------------------------------------
@@ -303,6 +447,8 @@ export class HelmSessionService {
     const created = this.spawnCli(cliType, source.workingDir, opts.name ?? source.name, {
       ...(opts.creatorSessionId ? { creatorSessionId: opts.creatorSessionId } : {}),
       runtimeGroupId: group?.id ?? 'none',
+      ...(source.factoryRoleId ? { roleId: source.factoryRoleId } : {}),
+      ...(source.factoryId ? { factoryId: source.factoryId } : {}),
       initialPrompt: buildTranscriptResumePrompt(transcriptFile, opts.handover),
       prepareSession: (targetSessionId) => {
         const rollbacks: Array<() => void> = [];
@@ -340,9 +486,34 @@ export class HelmSessionService {
     // The notes follow the work: a replacement takes them over, while a clone
     // (or a source that stays open) starts empty so two live pads never fork.
     if (closeSource) this.copySessionDraft?.(source.id, created.id);
+    if (closeSource && source.factoryId) this.inheritFactoryPlace(source, created.id);
     if (closeSource) this.hardCloseSession(source.id);
     logger.info(`[HelmControlService] session_switch_cli "${source.name}" ${source.cliType} → ${cliType} (${created.id})`);
     return { ok: true, oldSessionId: source.id, newSessionId: created.id, transcriptFile, sourceClosed: closeSource };
+  }
+
+  /**
+   * The replacement of a factory session takes its place in the tree: the same parent (the
+   * switch's own creator would otherwise become the parent, and factory_merge answers only to
+   * the real one), and the children that were spawned from the old session.
+   */
+  private inheritFactoryPlace(source: SessionInfo, replacementId: string): void {
+    this.pendingMover?.(source.id, replacementId);
+    this.sessionManager.updateSession(replacementId, {
+      createdBySessionId: source.createdBySessionId,
+      reportsTo: source.reportsTo,
+      ...(source.factoryBranch ? { factoryBranch: source.factoryBranch } : {}),
+      ...(source.factoryBaseSha ? { factoryBaseSha: source.factoryBaseSha } : {}),
+      ...(source.factoryMergedSha ? { factoryMergedSha: source.factoryMergedSha } : {}),
+      ...(source.surfaced ? { surfaced: true } : {}),
+    });
+    for (const child of this.sessionManager.getAllSessions()) {
+      if (child.id === replacementId) continue;
+      const patch: Partial<SessionInfo> = {};
+      if (child.createdBySessionId === source.id) patch.createdBySessionId = replacementId;
+      if (child.reportsTo === source.id) patch.reportsTo = replacementId;
+      if (Object.keys(patch).length) this.sessionManager.updateSession(child.id, patch);
+    }
   }
 
   /**
@@ -363,6 +534,8 @@ export class HelmSessionService {
    */
   async closeSession(sessionRef: string, options: { force?: boolean } = {}): Promise<{ ok: true; closing: boolean }> {
     const session = this.requireClosable(sessionRef);
+    const blocked = this.closeGate?.(session);
+    if (blocked) throw new Error(blocked);
     const outcome = await this.retirer.close(session, options);
     return { ok: true, closing: outcome === 'retiring' };
   }
@@ -380,7 +553,8 @@ export class HelmSessionService {
       logger.warn(`[HelmControlService] Failed to kill PTY for session ${session.id}: ${killError}`);
     }
     if (this.sessionManager.hasSession(session.id)) {
-      this.sessionManager.removeSession(session.id);
+      // Helm's own close (merge, rollback, switch CLI, the retirer's last step): the user-facing guard already had its say.
+      this.sessionManager.removeSession(session.id, { skipCloseGuard: true });
     }
   }
 
@@ -492,7 +666,7 @@ export class HelmSessionService {
     return this.planService.claimPlan(sessionRef, planId);
   }
 
-  private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session)): SessionSummary {
+  private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session, 'cached')): SessionSummary {
     // While the dot is green, the session is active right now, so report "now".
     // Otherwise report the frozen last-active moment (fall back to createdAt).
     const isActive = session.activityLevel === 'active';
@@ -531,17 +705,16 @@ export class HelmSessionService {
       ...(session.retiringAt !== undefined ? { retiring: true } : {}),
       ...(this.scheduledSessionLookup?.(session.id) ? { scheduled: true } : {}),
       ...(session.lastPromptAt != null ? { lastPromptAtEpochMs: session.lastPromptAt } : {}),
-      cacheWarnMinutes: warnAfterMs(cliEntry) / 60_000,
-      cacheExpireMinutes: expireAfterMs(cliEntry) / 60_000,
+      // Phone wire: one timer; cacheWarnMinutes mirrors it for installed phone builds.
+      cacheExpireMinutes: cacheTimerMinutes(cliEntry),
+      cacheWarnMinutes: cacheTimerMinutes(cliEntry),
+      ...(cacheTimerMinutes(cliEntry) === 0 ? { noPromptCache: true } : {}),
       ...(context.known ? { context: {
         tokens: context.tokens,
         ...(context.window !== undefined ? { window: context.window } : {}),
         ...(context.level ? { level: context.level } : {}),
       } } : {}),
-      // Stale readings are dropped here so every consumer (phone, MCP) gets the desktop's freshness rule.
-      quotaUsage: session.quotaUsage && isFreshQuotaUsageSnapshot(session.quotaUsage, Date.now(), SESSION_QUOTA_USAGE_MAX_AGE_MS)
-        ? session.quotaUsage : null,
-      ...(cliEntry?.noPromptCache ? { noPromptCache: true } : {}),
+      quotaUsage: summarizeQuotaUsage(session.quotaUsage),
       ...(session.mission ? { mission: { ...session.mission } } : {}),
       ...(session.eta ? { eta: { ...session.eta } } : {}),
       ...(session.role ? { role: session.role } : {}),
@@ -552,10 +725,30 @@ export class HelmSessionService {
       ...(session.subagentOf ? { subagentOf: session.subagentOf } : {}),
       ...(session.pendingSubagents ? { pendingSubagents: session.pendingSubagents } : {}),
       ...(todos?.length ? { todos } : {}),
+      ...this.factoryFieldsOf(session),
     };
   }
 
-  private contextSizeFor(session: SessionInfo): SessionContextSize {
+  /**
+   * The Software Factory fields a remote list (the phone) needs to draw factory groups
+   * without the factory tree: the parent is sent only when it is in the same factory,
+   * matching buildFactoryStatus, where any other member is a root.
+   */
+  private factoryFieldsOf(session: SessionInfo): Partial<SessionSummary> {
+    if (!session.factoryId) return {};
+    const parent = session.createdBySessionId ? this.sessionManager.getSession(session.createdBySessionId) : null;
+    const factoryName = this.factoryNameLookup?.(session.factoryId);
+    return {
+      factoryId: session.factoryId,
+      ...(factoryName ? { factoryName } : {}),
+      ...(session.factoryRoleId ? { factoryRoleId: session.factoryRoleId } : {}),
+      ...(parent?.factoryId === session.factoryId ? { parentSessionId: parent.id } : {}),
+      ...(session.roleEnforcement ? { roleEnforcement: session.roleEnforcement } : {}),
+      ...(session.surfaced ? { surfaced: true } : {}),
+    };
+  }
+
+  private contextSizeFor(session: SessionInfo, source: ContextSource): SessionContextSize {
     if (session.contextUsage?.source === 'statusline' && session.contextUsage.tokens > 0) {
       const window = session.contextUsage.window;
       return {
@@ -579,18 +772,27 @@ export class HelmSessionService {
     }, {
       contextWindow: cliEntry?.contextWindow,
       ...(apiContext ? { apiContext } : {}),
+      // A list is polled about once a second by the phone and every manager, and a
+      // transcript tail is a 1 MB read: rows answer from memory (refreshed in the
+      // background) and, before anything is cached, from the snapshot the hook-driven
+      // tracker persisted on the session.
+      readUsage: source === 'fresh'
+        ? (path) => this.transcriptUsage.read(path)
+        : (path) => this.transcriptUsage.latest(path) ?? usageFromSnapshot(session.contextUsage),
     });
   }
 
   private findSession(sessionRef: string): SessionInfo | null {
+    // An id first, then a unique name: a name can never shadow an id. A session renamed to another's
+    // id would otherwise intercept what is sent to that id, and the factory messaging gate resolves
+    // in this same order, so the session it checks is the session that is reached.
+    const byId = this.sessionManager.getSession(sessionRef);
+    if (byId) return byId;
     const nameMatches = this.sessionManager.getAllSessions().filter((session) => session.name === sessionRef);
     if (nameMatches.length > 1) {
       throw new Error(`Multiple sessions found with name: ${sessionRef}. Use sessionId instead.`);
     }
-    // Names are user-facing handles, so resolve exact names before IDs to avoid
-    // routing a handoff to an unrelated session when a ref could be interpreted both ways.
-    if (nameMatches.length === 1) return nameMatches[0];
-    return this.sessionManager.getSession(sessionRef);
+    return nameMatches[0] ?? null;
   }
 
   /**
@@ -609,4 +811,17 @@ export class HelmSessionService {
   private requireWorkingDirectory(dirPath: string) {
     return resolveWorkingDirectory(this.configLoader, this.projectStore, dirPath);
   }
+}
+
+/** How a context size is obtained: validated against the file now, or from memory only. */
+type ContextSource = 'fresh' | 'cached';
+
+/** The tracker's persisted reading, shaped like a transcript read, for rows whose cache is still cold. */
+function usageFromSnapshot(snapshot: SessionContextUsageSnapshot | undefined): TranscriptUsageResult {
+  if (!snapshot || !(snapshot.tokens > 0)) return { status: 'no-usage' };
+  return {
+    status: 'usage',
+    usage: { contextTokens: snapshot.tokens, ...(snapshot.window ? { contextWindow: snapshot.window } : {}) },
+    ...(snapshot.measuredAtIso ? { measuredAtIso: snapshot.measuredAtIso } : {}),
+  };
 }

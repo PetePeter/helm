@@ -565,7 +565,7 @@ describe('ConfigLoader', () => {
       const comfyUi = cloneDefaultComfyUiConfigForKind('image');
       addCli(loader, 'comfy-tool', 'ComfyUI Image', [], 0, { comfyUi });
       expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-tool'))!.comfyUi).toEqual(comfyUi);
-      expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-tool'))!.noPromptCache).toBe(true);
+      expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-tool'))!.cacheExpireMinutes).toBe(0);
 
       const saved = new ConfigLoader(TEST_DIR);
       saved.load();
@@ -579,15 +579,32 @@ describe('ConfigLoader', () => {
       expect(fresh.getCliTypeEntry(cliRef(fresh, 'comfy-tool'))!.comfyUi).toBeUndefined();
     });
 
-    it('persists an explicit no-prompt-cache opt-out for ComfyUI tools', () => {
+    it('persists an explicit cache timer for ComfyUI tools instead of the Off default', () => {
       loader.load();
       const comfyUi = cloneDefaultComfyUiConfigForKind('image');
-      addCli(loader, 'comfy-opt-out', 'ComfyUI opt out', [], 0, { comfyUi, noPromptCache: false });
+      addCli(loader, 'comfy-opt-out', 'ComfyUI opt out', [], 0, { comfyUi, cacheExpireMinutes: 15 });
 
-      expect(loader.getCliTypeEntry(cliRef(loader, 'comfy-opt-out'))!.noPromptCache).toBe(false);
       const saved = new ConfigLoader(TEST_DIR);
       saved.load();
-      expect(saved.getCliTypeEntry(cliRef(saved, 'comfy-opt-out'))!.noPromptCache).toBe(false);
+      expect(saved.getCliTypeEntry(cliRef(saved, 'comfy-opt-out'))!.cacheExpireMinutes).toBe(15);
+    });
+
+    it('cache timer round trip: Default (null) is absent, N is stored, 0 (Off) is stored', () => {
+      loader.load();
+      addCli(loader, 'timer', 'Timer', [], 0, { cacheExpireMinutes: 0 });
+      const id = cliRef(loader, 'timer');
+      loader.setCliTypeProvider(id, null);
+      const reread = () => { const l = new ConfigLoader(TEST_DIR); l.load(); return l.getCliTypeEntry(id)!; };
+      expect(reread().cacheExpireMinutes).toBe(0);
+
+      loader.updateCliType(id, 'Timer', [], 0, { cacheExpireMinutes: 90 });
+      expect(reread().cacheExpireMinutes).toBe(90);
+
+      loader.updateCliType(id, 'Timer', [], 0, { spawnCommand: 'x' });
+      expect(reread().cacheExpireMinutes).toBe(90);
+
+      loader.updateCliType(id, 'Timer', [], 0, { cacheExpireMinutes: null });
+      expect(reread()).not.toHaveProperty('cacheExpireMinutes');
     });
 
     it('addCliType omits helmActions entirely when all fields blank', () => {
@@ -818,9 +835,22 @@ describe('ConfigLoader', () => {
       expect(loader.getCliTypeEntry(cliRef(loader, 'claude-code'))!.largeTextAsTempFile).toBeUndefined();
     });
 
+    it('refuses to save a CLI tool until its provider is chosen; Other (null) is a choice, and API tools need none', () => {
+      loader.load();
+      const id = addCli(loader, 'unmapped', 'Unmapped', [], 0, {});
+      expect(() => loader.updateCliType(id, 'Unmapped', [], 0, {})).toThrow(/Choose a provider for Unmapped \(Other \/ plain shell if none fits\)/);
+
+      loader.setCliTypeProvider(id, null);
+      expect(() => loader.updateCliType(id, 'Unmapped', [], 0, {})).not.toThrow();
+
+      const apiId = addCli(loader, 'api-tool', 'API Tool', [], 0, { api: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'm' } });
+      expect(() => loader.updateCliType(apiId, 'API Tool', [], 0, {})).not.toThrow();
+    });
+
     it('updateCliType toggles mouseTracking and omits the false default', () => {
       loader.load();
       addCli(loader, 'mouse-tool', 'Mouse Tool', [], 0, { mouseTracking: true });
+      loader.setCliTypeProvider(cliRef(loader, 'mouse-tool'), 'claude');
       expect(loader.getCliTypeEntry(cliRef(loader, 'mouse-tool'))!.mouseTracking).toBe(true);
 
       loader.updateCliType(cliRef(loader, 'mouse-tool'), 'Mouse Tool', [], 0, { mouseTracking: false });
@@ -1349,6 +1379,43 @@ describe('ConfigLoader', () => {
   });
 
   // =========================================================================
+  // Session group prefs
+  // =========================================================================
+
+  describe('session group prefs', () => {
+    it('keeps bookmarked directories when the renderer saves order, collapse and preview lines', () => {
+      loader.load();
+      loader.addBookmarkedDir('X:\\coding\\bookmarked');
+
+      // The renderer owns order / collapsed / preview lines and never sends
+      // `bookmarked`: main adds bookmarks itself when a session is cleaned up.
+      loader.setSessionGroupPrefs({ order: ['X:\\coding\\a'], collapsed: ['X:\\coding\\a'], sessionPreviewLines: 5 });
+
+      expect(loader.getSessionGroupPrefs()).toMatchObject({
+        order: ['X:\\coding\\a'],
+        collapsed: ['X:\\coding\\a'],
+        sessionPreviewLines: 5,
+        bookmarked: ['X:\\coding\\bookmarked'],
+      });
+      loader.load();
+      expect(loader.getSessionGroupPrefs().bookmarked).toEqual(['X:\\coding\\bookmarked']);
+    });
+
+    it('lets an explicit bookmarked list replace the stored one', () => {
+      loader.load();
+      loader.addBookmarkedDir('X:\\coding\\old');
+      loader.setSessionGroupPrefs({ order: [], collapsed: [], bookmarked: ['X:\\coding\\new'] });
+      expect(loader.getSessionGroupPrefs().bookmarked).toEqual(['X:\\coding\\new']);
+    });
+
+    it('does not invent a bookmarked list for a user with none', () => {
+      loader.load();
+      loader.setSessionGroupPrefs({ order: [], collapsed: [] });
+      expect(loader.getSessionGroupPrefs().bookmarked).toBeUndefined();
+    });
+  });
+
+  // =========================================================================
   // Dock workspace persistence
   // =========================================================================
 
@@ -1377,19 +1444,18 @@ describe('ConfigLoader', () => {
       expect(onDisk.workspaceLayout).toEqual(createDefaultLayout());
     });
 
-    it('stores the pop-out profile under its own key, leaving the main layout alone', () => {
-      const mainLayout = createDefaultLayout('main');
-      const popoutLayout = createDefaultLayout('popout');
+    it('remembers grid window bounds and font per monitor, merging the two', () => {
       loader.load();
-      loader.setWorkspaceLayout(mainLayout);
-      loader.setWorkspaceLayout(popoutLayout, 'popout');
+      expect(loader.getGridMonitorPrefs('2560x1440@100')).toBeNull();
 
-      expect(loader.getWorkspaceLayout()).toEqual(mainLayout);
-      expect(loader.getWorkspaceLayout('popout')).toEqual(popoutLayout);
+      loader.setGridMonitorPrefs('2560x1440@100', { bounds: { x: 10, y: 20, width: 1200, height: 800 } });
+      loader.setGridMonitorPrefs('2560x1440@100', { font: 11 });
+      loader.setGridMonitorPrefs('1920x1080@100', { font: 16 });
 
+      expect(loader.getGridMonitorPrefs('2560x1440@100')).toEqual({ bounds: { x: 10, y: 20, width: 1200, height: 800 }, font: 11 });
+      expect(loader.getGridMonitorPrefs('1920x1080@100')).toEqual({ font: 16 });
       const onDisk = readYaml<any>('settings.yaml');
-      expect(onDisk.workspaceLayout).toEqual(mainLayout);
-      expect(onDisk.popoutWorkspaceLayout).toEqual(popoutLayout);
+      expect(onDisk.gridWindows['2560x1440@100'].font).toBe(11);
     });
 
     it('throws before configuration is loaded', () => {

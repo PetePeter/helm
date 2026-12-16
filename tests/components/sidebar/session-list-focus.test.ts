@@ -80,11 +80,10 @@ function mountList(overrides: Record<string, unknown> = {}) {
     workingPlanLabels: new Map<string, string>(),
     workingPlanTooltips: new Map<string, string>(),
     pendingSchedules: new Map<string, string>(),
-    snappedOutSessions: new Set<string>(),
+    gridSessions: new Set<string>(),
     llmNotifications: new Map(),
     getCliDisplayName: (t: string) => t,
     resolveGroupDisplayName: (p: string) => p,
-    sessionElapsedText: () => '',
     sessionShortcutMap: new Map<string, number>(),
     ...overrides,
   };
@@ -114,23 +113,24 @@ describe('SessionList highlight rendering', () => {
     sessionsState.sessionsFocusIndex = 0;
   });
 
-  it('shows the hidden toggle while any session is hidden, even the active one', async () => {
-    state.sessions = [{ id: 'hidden', name: 'Hidden', cliType: 'claude', processId: 1, hidden: true }];
+  it('shows the hidden footer link while any session is hidden, even the active one', async () => {
+    state.sessions = [{ id: 'hidden', name: 'Hidden', cliType: 'claude-code', processId: 1, hidden: true }];
     state.activeSessionId = null;
     const w = mountList();
 
-    expect(w.findAll('.runtime-list-actions .runtime-action').map(button => button.text()))
-      .toContain('Show hidden (1)');
-    const showHidden = w.findAll('.runtime-list-actions .runtime-action')
-      .find(button => button.text() === 'Show hidden (1)')!;
-    await showHidden.trigger('click');
+    expect(w.get('.session-list-footer__link').text()).toBe('Show hidden (1)');
+    await w.get('.session-list-footer__link').trigger('click');
     expect(sessionsState.showHiddenSessions).toBe(true);
 
     state.activeSessionId = 'hidden';
     await nextTick();
     expect(sessionsState.showHiddenSessions).toBe(true);
-    expect(w.findAll('.runtime-list-actions .runtime-action').map(button => button.text()))
-      .toContain('Hide hidden');
+    expect(w.get('.session-list-footer__link').text()).toBe('Hide hidden (1)');
+  });
+
+  it('has no footer link when nothing is hidden', () => {
+    state.sessions = [{ id: 'shown', name: 'Shown', cliType: 'claude-code', processId: 1 }];
+    expect(mountList().find('.session-list-footer').exists()).toBe(false);
   });
 
   it('highlights the card matching focusedNavItem', () => {

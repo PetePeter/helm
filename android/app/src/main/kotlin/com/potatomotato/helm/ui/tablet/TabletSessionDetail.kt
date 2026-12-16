@@ -64,6 +64,7 @@ internal fun TabletSessionDetail(
         activity = session.activity,
         linkState = linkState,
         tab = tab,
+        inFactory = session.factory != null,
         onSelectTab = actions.onSelectTab,
         onBack = actions.onBack,
         onOverflow = actions.onOverflow,

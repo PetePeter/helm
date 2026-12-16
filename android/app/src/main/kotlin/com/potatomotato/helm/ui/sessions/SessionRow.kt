@@ -4,6 +4,7 @@ package com.potatomotato.helm.ui.sessions
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,11 +22,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.potatomotato.helm.R
 import com.potatomotato.helm.data.ContextHistory
+import com.potatomotato.helm.data.FactoryMembership
+import com.potatomotato.helm.data.FactoryRole
 import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.ui.components.CONTEXT_RING_SIZE
 import com.potatomotato.helm.ui.components.ContextRingButton
@@ -45,6 +50,10 @@ fun SessionRow(
     selected: Boolean = false,
     context: ContextHistory? = null,
     compact: Boolean = false,
+    /** Tree depth inside a factory group; 0 everywhere else. */
+    depth: Int = 0,
+    /** The factory role badge; null outside a factory group. */
+    role: FactoryRole? = null,
 ) {
     val badge = SessionRows.unreadBadgeLabel(unreadCount)
 
@@ -57,7 +66,8 @@ fun SessionRow(
                 // Long-press opens the control sheet without entering the thread —
                 // close and compact are list-level questions, not thread-level ones.
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = if (compact) COMPACT_GUTTER else HelmSpacing.Gutter, vertical = HelmSpacing.Md),
+                .padding(horizontal = if (compact) COMPACT_GUTTER else HelmSpacing.Gutter, vertical = HelmSpacing.Md)
+                .padding(start = (if (compact) COMPACT_DEPTH_INDENT else DEPTH_INDENT) * depth),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) HelmSpacing.Xs else HelmSpacing.Md),
         ) {
@@ -69,6 +79,7 @@ fun SessionRow(
             )
             if (compact) {
                 // At 320dp, the 58% picker is 186dp; this layout leaves about 122dp for the name with a badge.
+                role?.let { FactoryRolePill(it) }
                 Text(
                     text = session.name,
                     color = HelmColors.Txt,
@@ -81,7 +92,7 @@ fun SessionRow(
             } else {
                 val labels = SessionRowText.Labels(
                     working = stringResource(R.string.sessions_sub_working),
-                    waitingApproval = stringResource(R.string.sessions_sub_waiting),
+                    waiting = stringResource(R.string.sessions_sub_waiting),
                     idle = stringResource(R.string.sessions_sub_idle),
                 )
                 val age = SessionRowText.relativeTime(session.lastActiveAtEpochMs, nowMs)
@@ -91,6 +102,7 @@ fun SessionRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
                     ) {
+                        role?.let { FactoryRolePill(it) }
                         Text(
                             text = session.name,
                             color = HelmColors.Txt,
@@ -115,6 +127,7 @@ fun SessionRow(
                         session.statusIcons(nowMs).takeIf { it.isNotEmpty() }?.let {
                             Text(text = it, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
+                        session.factory?.let { FactoryMarkers(it) }
                         if (session.retiring) {
                             Text(
                                 text = stringResource(R.string.session_retiring_glyph),
@@ -160,6 +173,52 @@ fun SessionRow(
     }
 }
 
+/** Managers talk to the user, so their pill wears the accent; everyone else stays quiet. */
+@Composable
+private fun FactoryRolePill(role: FactoryRole) {
+    val shape = RoundedCornerShape(HelmRadius.Pill)
+    Text(
+        text = role.tag,
+        color = if (role.opensChat) HelmColors.Accent else HelmColors.Dim,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (role.opensChat) HelmColors.AccentTint else HelmColors.Surface2)
+            .border(HelmSize.Hairline, if (role.opensChat) HelmColors.Accent else HelmColors.Line, shape)
+            .padding(horizontal = HelmSpacing.Sm, vertical = HelmSpacing.Xs),
+    )
+}
+
+/** An open question to the user, and a role the CLI does not fully enforce. */
+@Composable
+private fun FactoryMarkers(membership: FactoryMembership) {
+    if (membership.surfaced) {
+        val label = stringResource(R.string.factory_surfaced)
+        Text(
+            text = stringResource(R.string.factory_surfaced_glyph),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+    }
+    val warning = when (membership.roleEnforcement) {
+        "partial" -> R.string.factory_enforcement_partial
+        "none" -> R.string.factory_enforcement_none
+        else -> null
+    }
+    warning?.let {
+        val label = stringResource(it)
+        Text(
+            text = stringResource(R.string.factory_enforcement_warning_glyph),
+            color = HelmColors.CacheWarn,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+    }
+}
+
 @Composable
 private fun SessionUnreadBadge(label: String, compact: Boolean = false) {
     Text(
@@ -180,6 +239,8 @@ private fun SessionUnreadBadge(label: String, compact: Boolean = false) {
 
 private val AGE_SLOT = 32.dp
 private val COMPACT_GUTTER = 4.dp
+private val DEPTH_INDENT = 16.dp
+private val COMPACT_DEPTH_INDENT = 8.dp
 private val COMPACT_RING_SIZE = 20.dp
 private val COMPACT_BADGE_GUTTER = 2.dp
 private val COMPACT_BADGE_MAX_WIDTH = 28.dp

@@ -2,6 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { buildToolEditorOptions } from '../../renderer/stores/modal-bridge.js';
 
 describe('buildToolEditorOptions', () => {
+  it('cache timer: 0 stays Off, N stays N, anything else is Default (null)', () => {
+    expect(buildToolEditorOptions({ cacheExpireMinutes: 0 }).cacheExpireMinutes).toBe(0);
+    expect(buildToolEditorOptions({ cacheExpireMinutes: 90 }).cacheExpireMinutes).toBe(90);
+    expect(buildToolEditorOptions({ cacheExpireMinutes: null }).cacheExpireMinutes).toBeNull();
+    expect(buildToolEditorOptions({ cacheExpireMinutes: -1 }).cacheExpireMinutes).toBeNull();
+  });
+
   it('trims command fields and includes them in output', () => {
     const values = {
       spawnCommand: '  claude  ',
@@ -126,7 +133,8 @@ describe('buildToolEditorOptions', () => {
       disabledHookInjections: [],
       overrunStopPercent: 0,
       mouseTracking: true,
-      noPromptCache: false,
+      // Always stated: absent in the editor = Default (null), which clears the key.
+      cacheExpireMinutes: null,
       // Always stated, so clearing them on update returns to the auto window / limits.
       contextWindow: 0,
       contextLimits: null,

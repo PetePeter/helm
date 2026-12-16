@@ -241,6 +241,14 @@ export function recordRemovedSession(
     workingDir: session.workingDir,
     cliSessionName: session.cliSessionName,
     ...(session.cliThreadId ? { cliThreadId: session.cliThreadId } : {}),
+    ...(session.factoryRoleId ? { factoryRoleId: session.factoryRoleId } : {}),
+    ...(session.factoryId ? { factoryId: session.factoryId } : {}),
+    ...(session.factoryId && session.createdBySessionId ? { createdBySessionId: session.createdBySessionId } : {}),
+    ...(session.factoryId && session.reportsTo ? { reportsTo: session.reportsTo } : {}),
+    ...(session.factoryId && session.factoryBranch ? { factoryBranch: session.factoryBranch } : {}),
+    ...(session.factoryId && session.factoryBaseSha ? { factoryBaseSha: session.factoryBaseSha } : {}),
+    ...(session.factoryId && session.factoryMergedSha ? { factoryMergedSha: session.factoryMergedSha } : {}),
+    ...(session.factoryId && session.surfaced ? { surfaced: true } : {}),
     closedAt: event.timestamp,
     // Capture the project (id + name) so the bin's Project tree level renders
     // without re-resolving, and survives the project being renamed later.

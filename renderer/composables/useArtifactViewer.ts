@@ -9,7 +9,7 @@
  * tells this composable via setActiveSession()/refresh(). The change/reveal
  * events carry a sessionId, so we only react when it matches the session the
  * panel is currently bound to. This keeps a single shared panel correct as the
- * user switches sessions, and lets a snap-out window bind to its own session.
+ * user switches sessions.
  */
 import { ref, computed } from 'vue';
 import { artifactsClient, eventsClient } from '../ipc/clients.js';

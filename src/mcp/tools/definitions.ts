@@ -474,7 +474,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_cleanup_counts',
     title: 'Plan Cleanup Counts',
-    description: 'Count what a directory cleanup would remove: donePlans, emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced deletes). Read-only.',
+    description: 'Count what a directory cleanup would remove: donePlans, emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced archives). Read-only.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -485,7 +485,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_clear_completed',
     title: 'Clear Completed Plans',
-    description: 'Delete every done plan in the directory, with its attachments and context bindings. First step of "Clear unused", before sequence_clear_empty. Returns { deleted }.',
+    description: 'Archive every done plan in the directory (not deleted: keeps its P-number and attachments; releases its context bindings). Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. First step of "Clear unused", before sequence_clear_empty. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -496,7 +496,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_clear_empty',
     title: 'Clear Empty Sequences',
-    description: 'Delete every sequence in the directory that has no member plans, releasing its context bindings. Run before context_clear_unreferenced to also remove contexts bound only to those sequences. Returns { deleted }.',
+    description: 'Archive every sequence in the directory that has no live member plans, releasing its context bindings. Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. Run before context_clear_unreferenced to also archive contexts bound only to those sequences. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -507,7 +507,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'context_clear_unreferenced',
     title: 'Clear Unreferenced Contexts',
-    description: 'Delete every context node in the directory project that has no plan or sequence bindings. Returns { deleted }.',
+    description: 'Archive every context node in the directory project that has no plan or sequence bindings. Archived contexts leave context_list but stay readable via context_get. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -839,6 +839,8 @@ export const MCP_TOOLS: McpTool[] = [
         runtimeGroupId: { type: 'string' },
         initialPrompt: { type: 'string' },
         expectsResponse: { type: 'boolean', default: false, description: 'Ask the new session to reply to you about initialPrompt.' },
+        factoryId: { type: 'string', description: 'Factory (factory_list) the session works in, e.g. a manager for it. Needs a roleId. Workers join a factory through factory_spawn.' },
+        roleId: { type: 'string', description: 'Software Factory role (see role_list) the session works as; its brief is injected at start and its write limits are enforced. Omit for an ad hoc, unrestricted session. Roles that write in a worktree are spawned with factory_spawn instead.' },
         task: { type: 'string', description: 'OPERATOR ONLY, when the hand-off needs following up: a short title for a new follow-up task, or the P-id of your open task for this work. Helm records the builder and prompts a check when it finishes (a slow repeating timer is the safety net); the result echoes taskId. Omit for a one-off note.' },
       },
       required: ['cliType', 'dirPath'],
@@ -955,7 +957,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_list',
     title: 'List Sessions',
-    description: 'List currently known Helm sessions, optionally filtered to one working directory or project. Context size is omitted so this does not read each transcript; use session_get for one session or session_info for your own. Call this before sending text so you can target an existing session instead of spawning blindly. Pass since (and the epoch a previous reply returned) to get only what changed: the reply is then {epoch, seq, full, sessions, removed} — merge sessions by id and drop removed, or replace everything when full is true.',
+    description: 'List currently known Helm sessions, optionally filtered to one working directory or project. Each row carries a compact context (tokens, window, level) when known; it comes from memory the main process keeps current in the background, so this call never reads a transcript and a row can lag a couple of seconds behind it. Use session_get for an exact reading of one session or session_info for your own. Call this before sending text so you can target an existing session instead of spawning blindly. Pass since (and the epoch a previous reply returned) to get only what changed: the reply is then {epoch, seq, full, sessions, removed} — merge sessions by id and drop removed, or replace everything when full is true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1670,7 +1672,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'chat_send',
     title: 'Send Chat',
-    description: 'Send concise mobile-friendly text to the user over the session\'s bound chat surfaces (paired phone over BLE or available LAN bridges). Replies go to YOUR OWN chat surfaces (resolved from the signed session token); you do not need to pass sessionId. sessionId is an optional target override for shared-token callers. Resolving by name is not supported — duplicate names would mis-route. Lines must be short; do not send large wide logs, tables, or code blocks.',
+    description: 'Send concise mobile-friendly text to the user over the session\'s bound chat surfaces (paired phone over BLE or available LAN bridges). Replies go to YOUR OWN chat surfaces (resolved from the signed session token); you do not need to pass sessionId. sessionId is an optional target override for shared-token callers. Resolving by name is not supported — duplicate names would mis-route. Lines must be short; do not send large wide logs, tables, or code blocks. Result: sent:true means the reply reached the user — deliveredTo lists where ("desktop chat (saved)" is the desktop Chat pane, which keeps every reply even with no phone paired); notDelivered lists surfaces that did not take it live, which is NOT a failure while sent is true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1781,6 +1783,228 @@ export const MCP_TOOLS: McpTool[] = [
       type: 'object',
       properties: { id: { type: 'string', description: 'Task ID' } },
       required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'role_list',
+    title: 'List Roles',
+    description: 'List Software Factory roles. A role is a job layered on a CLI type: write scope (none | worktree | any), whether it may spawn sessions, its start brief and its skill ids. adhoc is the unrestricted default.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'role_get',
+    title: 'Get Role',
+    description: 'Get one Software Factory role by id.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'role_set',
+    title: 'Create or Update Role',
+    description: 'Create a role, or patch the given fields of an existing one. A new role defaults to write:"none", canSpawn:false. The built-in adhoc role cannot be changed. Roles are enforcement data (spawn arguments, hook denies, MCP gates), so this is local-only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Lowercase letters, digits, - or _, starting with a letter.' },
+        name: { type: 'string' },
+        skills: { type: 'array', items: { type: 'string' }, description: 'Skill ids the brief points the session at.' },
+        write: { type: 'string', enum: ['none', 'worktree', 'any'] },
+        canSpawn: { type: 'boolean' },
+        brief: { type: 'string', description: 'Text injected at the start of every session with this role.' },
+        mcpAllow: { type: 'array', items: { type: 'string' }, description: 'Foreign MCP tools (not Helm\'s own) a restricted role may call: mcp__<server>__<tool> or mcp__<server>__prefix*. Default none.' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_create',
+    title: 'Create Factory',
+    description: 'Create a Software Factory instance: a manager and its workers working one project toward targetBranch. A project can run many factories at once. Workers get a git worktree cut from targetBranch and are merged back onto it by factory_merge. pushToRemote (default true) makes Helm push targetBranch upstream after each successful merge; workers can never push themselves. Local-only: this decides what Helm pushes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Helm project id (project_list).' },
+        name: { type: 'string' },
+        targetBranch: { type: 'string', description: 'Existing branch the factory lands work on, e.g. main.' },
+        maxWorkers: { type: 'integer', minimum: 1, maximum: 16, description: 'Workers running at once in this factory (default 3).' },
+        pushToRemote: { type: 'boolean', description: 'Push targetBranch after a successful merge (default true).' },
+        keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm). Default off; a change applies to live members.' },
+        keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
+      },
+      required: ['projectId', 'name', 'targetBranch'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_list',
+    title: 'List Factories',
+    description: 'List Software Factory instances, optionally only those of one project.',
+    inputSchema: { type: 'object', properties: { projectId: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'factory_get',
+    title: 'Get Factory',
+    description: 'Get one Software Factory instance by id.',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
+    name: 'factory_update',
+    title: 'Update Factory',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote or keep-warm toggles. Running sessions keep the worktrees they already have. Local-only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        factoryId: { type: 'string' },
+        name: { type: 'string' },
+        targetBranch: { type: 'string' },
+        maxWorkers: { type: 'integer', minimum: 1, maximum: 16 },
+        pushToRemote: { type: 'boolean' },
+        keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm). Default off; a change applies to live members.' },
+        keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
+      },
+      required: ['factoryId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_delete',
+    title: 'Delete Factory',
+    description: 'Close a factory: closes its factory manager, then deletes the factory record. Plans, sequences, the repository and its branches are kept. Refused, with every failing reason, unless all of these hold (checked right now): no live member besides the factory manager; no factory worktree left and no member branch with commits missing from targetBranch; no open ask; no factory plan in coding or review; no failed push awaiting a retry. Refused to any session inside a factory, its own manager included: the user closes factories. See factory_close_check. Local-only.',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
+    name: 'factory_close_check',
+    title: 'Factory Close Check',
+    description: 'Read-only: what factory_delete would decide now. Returns {ok, checks:[{id, ok, detail}], warnings:[{id, detail}]}. Checks: liveMembers, unmergedWork, openAsks, activePlans, failedPushes (any failing blocks the close; a git error fails unmergedWork). Warnings never block: queuedPlans (never started), notPaused. Pass sequenceId to judge one sequence only (its plans, members and branches).',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string' } }, required: ['factoryId'], additionalProperties: false },
+  },
+  {
+    name: 'factory_spawn',
+    title: 'Spawn Factory Member',
+    description: 'Spawn a session working under a factory role; YOU become its superior (it reports to you). Every factory session except the factory manager gets its OWN git branch in a Helm-managed worktree, cut from YOUR branch (the factory manager\'s branch is the factory\'s targetBranch): a sequence manager gets S-<slug> (pass sequence), a worker gets P-<plan number>-<slug> (pass planId; it claims the plan). A reviewer has nothing to merge: pass reviewOf (one of YOUR workers); it starts in that worker\'s worktree, on its branch, to run the tests; closing it leaves the worktree alone. Start a fresh reviewer per review and close it after its verdict. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        factoryId: { type: 'string', description: 'Factory to spawn into; defaults to your own factory.' },
+        planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); required for a worker; must belong to the factory\'s project.' },
+        sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): pass the title of the sequence it runs; it becomes the branch S-<slug>, which is how factory_remove_sequence finds this manager.' },
+        roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
+        cliTypeId: { type: 'string', description: 'CLI type id or name (the engine).' },
+        name: { type: 'string' },
+        prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the work.' },
+        reviewOf: { type: 'string', description: 'Required for a reviewer: the worker (session id or name) whose branch it reviews.' },
+      },
+      required: ['roleId', 'cliTypeId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_attach',
+    title: 'Attach Session to Factory',
+    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Without attaching, a session outside every factory may still message (session_send_text, drafts, a Mess poke) the factory manager of any factory, and that manager may answer it; nothing else in the factory is reachable from outside.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'Ad hoc session (id or name).' }, factoryId: { type: 'string' } },
+      required: ['sessionId', 'factoryId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_status',
+    title: 'Factory Status',
+    description: 'The Software Factory tree as data: per factory its settings, worker and ready-plan counts, the question it is waiting on (if any), and its members nested by who spawned whom (factory manager -> sequence managers -> workers; attached ad hoc sessions are roots). Live state (activity, mission, ETA) is not repeated: look sessions up with session_get.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' }, factoryId: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_summary',
+    title: 'Factory Summary',
+    description: 'Every factory reduced for the phone: id, name, factory manager session, sequences done/total, open asks (askId = the asking manager\'s session id; answer with session_send_text to it).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'factory_ask',
+    title: 'Ask the User (Factory)',
+    description: 'Factory manager / sequence manager only. Put a question to the user: it is recorded as the factory\'s pending question (factory_status shows it), you appear as your own session row, and the question is posted into YOUR Helm chat, which notifies the user. Talk to the user ONLY through chat, never the terminal. The user\'s answer arrives as a normal message; it does not settle anything. Call factory_settle when you have what you need. One open question per manager: asking again replaces your own.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string' },
+        why: { type: 'string', description: 'Why you need the user to decide this.' },
+        options: { type: 'array', items: { type: 'string' }, description: 'Suggested answers, if there are clear ones.' },
+      },
+      required: ['question', 'why'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_add_sequence',
+    title: 'Hand Sequence to Factory',
+    description: 'Hand a plan sequence to a factory to build: it joins the factory\'s persisted sequence list, so the board and factory_summary count it at once (0/1) and keep counting it after its members close. Callable by the user, any session outside a factory, or that factory\'s own manager; members of other factories are refused. The sequence must belong to the factory\'s project. Idempotent. The factory manager is told "New sequence <title> (<id>) queued by <caller>".',
+    inputSchema: {
+      type: 'object',
+      properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },
+      required: ['factoryId', 'sequenceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_remove_sequence',
+    title: 'Remove Sequence from Factory',
+    description: 'Remove a sequence from a factory, using the factory close rule scoped to that sequence (see factory_close_check with sequenceId): refused with reasons while a worker or reviewer of it is live, a worktree or unmerged branch of it remains (its sequence manager\'s S-* worktree passes while that branch holds no unmerged work), a member of it has an open question, or a plan of it is in coding or review. No force. On pass: closes its sequence manager, removes the manager\'s worktree and merged S-* branch (anything left behind is reported in leftBehind), and unlinks the sequence; plans and the sequence are kept. Callable by the user, any session outside a factory, or that factory\'s own manager.',
+    inputSchema: {
+      type: 'object',
+      properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },
+      required: ['factoryId', 'sequenceId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_settle',
+    title: 'Settle Factory Question',
+    description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays) and records it as settled, with a short note of the answer if you pass one. Only you decide when; the user answering does not settle by itself.',
+    inputSchema: { type: 'object', properties: { answer: { type: 'string', description: 'Optional: a short note of what the user decided.' } }, additionalProperties: false },
+  },
+  {
+    name: 'factory_set_paused',
+    title: 'Pause or Resume Factory',
+    description: 'The user\'s switch: pause (paused=true) or resume a factory. While paused, factory_spawn and factory_merge are refused; running workers carry on. Survives a restart. Separate from the quota cap. Local-only; not available to a session inside a factory.',
+    inputSchema: { type: 'object', properties: { factoryId: { type: 'string' }, paused: { type: 'boolean' } }, required: ['factoryId', 'paused'], additionalProperties: false },
+  },
+  {
+    name: 'factory_merge',
+    title: 'Merge Factory Member',
+    description: 'Land a session you spawned: merge its branch into YOUR branch (the factory manager\'s branch is the target branch, in the main checkout), then remove its worktree, delete its branch, close it and, for a worker, complete its plan. Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. On a merge conflict nothing is changed: the conflicting files are returned and the child, worktree and branch stay. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'The child session (id or name).' } },
+      required: ['sessionId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_push',
+    title: 'Retry Factory Push',
+    description: 'Factory manager only: retry a push that failed after factory_merge landed on the target branch. Helm fetches the branch the target tracks, merges what the remote gained into the target branch in the main checkout (a merge, never a rebase: landed merges are not rewritten), then pushes. Every merge whose push failed takes the outcome. On a conflict with the remote the merge is aborted, nothing changes, the conflicting files are returned and the push stays failed: ask the user with factory_ask. Refused while the factory is paused, or when no push has failed.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'factory_cleanup',
+    title: 'Clean Up After a Factory Member',
+    description: 'Finish a merge or spawn that stopped halfway and left a session, worktree or branch behind (the session may already be closed: Helm finds it in the recycle bin). Callable by the user or by the session that spawned it. Idempotent, and it never discards work: the branch is deleted only once it is part of its parent\'s branch, and git refuses a worktree with uncommitted changes. Each step is reported.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'The factory member (id or name; the id of a closed one works).' } },
+      required: ['sessionId'],
       additionalProperties: false,
     },
   },

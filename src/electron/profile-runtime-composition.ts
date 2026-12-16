@@ -13,15 +13,16 @@ import { MessNotifier } from '../session/mess-notifier.js';
 import { SessionContextUsageTracker } from '../session/session-context-usage-tracker.js';
 import { SessionQuotaUsageTracker } from '../session/session-quota-usage-tracker.js';
 import { createQuotaHistoryStore } from '../session/quota-history-persistence.js';
+import { QuotaLedger } from '../session/quota-ledger.js';
+import { createQuotaSnapshotStore } from '../session/quota-snapshot-persistence.js';
+import { createQuotaAccountResolver, reportCodexTranscriptQuota } from '../session/quota-wiring.js';
 import {
   isClaudeSubscriptionQuotaEnvironment,
-  quotaScope,
-  readCodexTranscriptQuota,
   type SessionQuotaUsageSnapshot,
 } from '../session/quota-usage.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import { resolveSessionContextSize, type ApiSessionContextSize } from '../session/context-size.js';
-import { dormantAfterMs } from '../session/prompt-staleness.js';
+import { sharedTranscriptUsageCache } from '../session/transcript-usage-cache.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
@@ -32,7 +33,8 @@ import { Bm25SuggestionScorer, BoostedSuggestionScorer, SuggestionService } from
 import { createSuggestionCandidateSource } from '../session/hooks/suggestion-candidates.js';
 import { SuggestionUsageStore } from '../session/hooks/suggestion-usage-store.js';
 import { HelmSessionDeliveryService } from '../mcp/services/helm-session-delivery-service.js';
-import { routeStartupPrompt } from '../session/startup-prompt-routing.js';
+import { routeStartupExit, routeStartupPrompt, type StartupPromptRoutingDependencies } from '../session/startup-prompt-routing.js';
+import { logger } from '../utils/logger.js';
 import { HelmChatService } from '../mcp/services/helm-chat-service.js';
 import { AutoMemoryRecorder, splitTurns } from '../session/auto-memory-judge.js';
 import { CliAutoMemory } from '../session/cli-auto-memory.js';
@@ -47,6 +49,8 @@ import { createProfileRuntime } from './profile-runtime-factory.js';
 import { sweepEtaOverruns } from '../session/eta-overrun-watchdog.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import { initializeMainProcessAdminGuard } from './ipc/admin-guard.js';
+import { answerFactoryFolderTrust } from '../session/factory-folder-trust.js';
+import { isServiceAllowed } from '../utils/sandbox-state.js';
 
 export interface ProfileRuntimeCompositionOptions {
   configLoader: ConfigLoader;
@@ -77,6 +81,8 @@ export class ProfileRuntimeComposition {
   readonly chatServices = new Map<string, HelmChatService>();
   readonly contextUsageTrackers = new Map<string, SessionContextUsageTracker>();
   readonly quotaUsageTrackers = new Map<string, SessionQuotaUsageTracker>();
+  /** Per profile: the one place to ask how much of each subscription account is used. */
+  readonly quotaLedgers = new Map<string, QuotaLedger>();
   readonly autoFreezers = new Map<string, AutoFreezer>();
   readonly keepWarmers = new Map<string, KeepWarmer>();
   readonly messNotifiers = new Map<string, MessNotifier>();
@@ -167,18 +173,21 @@ export class ProfileRuntimeComposition {
         });
       },
       cli => configLoader.getCliTypeEntry(cli),
+      {
+        managerSleep: {
+          escape: id => { this.ptyManager.write(id, '\x1b'); },
+          quickCompact: async (id, handover) => { await delivery.quickCompactSession(id, { handover }); },
+          factoryName: factoryId => runtime.factoryManager.get(factoryId)?.name,
+          compactInFlight: id => delivery.isQuickCompactInFlight(id),
+        },
+      },
     ));
     this.registerSuggestions(runtime);
     this.subagentIngestors.set(profile.id, new SubagentTokenIngest(runtime.timeTracker, !runtime.timeTracker.hasSavedBaselines));
     if (this.profileServices) this.registerProfileServices(this.profileServices);
     if (this.autoMemoryHost) this.registerAutoMemoryServices(this.autoMemoryHost);
     if (this.sessionRemovedHandler) this.registerSessionRemovedHandler(this.sessionRemovedHandler);
-    if (this.scheduledTasksStarted) {
-      runtime.scheduledTaskManager.start();
-      runtime.mqttTriggerManager.start();
-      this.autoFreezers.get(profile.id)?.start();
-      this.keepWarmers.get(profile.id)?.start();
-    }
+    if (this.scheduledTasksStarted) this.startRuntimeTimers(runtime);
     return runtime;
   }
 
@@ -304,16 +313,16 @@ export class ProfileRuntimeComposition {
       chatService.setChatBroker(chatBroker);
       this.chatServices.set(userProfileId, chatService);
 
+      const quotaLedger = new QuotaLedger({
+        store: createQuotaSnapshotStore(join(runtime.configDir, 'quota-snapshots.json')),
+        cliTypes: () => runtime.configLoader.getCliTypes(),
+        revision: () => runtime.configLoader.getCliTypesRevision(),
+        accountOf: createQuotaAccountResolver(userProfileId, runtime.configLoader),
+      });
+      this.quotaLedgers.set(userProfileId, quotaLedger);
       const quotaUsageTracker = new SessionQuotaUsageTracker({
         sessionManager: runtime.sessionManager,
-        scopeFor: session => {
-          const cli = runtime.configLoader.getCliTypeEntry(session.cliType);
-          if (session.remote || session.apiTool || session.comfyUiTool || !cli) return null;
-          return quotaScope(userProfileId, inferCliProvider(cli) ?? undefined, {
-            ...(process.env as Record<string, string | undefined>),
-            ...(resolveConfiguredSpawnEnv(runtime.configLoader, session.cliType) ?? {}),
-          });
-        },
+        ledger: quotaLedger,
         historyStore: createQuotaHistoryStore(join(runtime.configDir, 'quota-history.json')),
       });
       quotaUsageTracker.start();
@@ -323,12 +332,7 @@ export class ProfileRuntimeComposition {
         sessionManager: runtime.sessionManager,
         resolve: session => {
           const cli = runtime.configLoader.getCliTypeEntry(session.cliType);
-          // Codex has no statusline; its subscription windows ride the same
-          // transcript the context read uses, so both refresh together.
-          if (!session.remote && cli && inferCliProvider(cli) === 'codex') {
-            const quota = readCodexTranscriptQuota(session.cliTranscriptPath);
-            if (quota !== undefined) quotaUsageTracker.report(session.id, quota);
-          }
+          reportCodexTranscriptQuota(session, cli, quotaUsageTracker);
           return resolveSessionContextSize({
             cliTranscriptPath: session.cliTranscriptPath,
             provider: cli?.provider,
@@ -338,6 +342,8 @@ export class ProfileRuntimeComposition {
           }, {
             contextWindow: cli?.contextWindow,
             ...(session.apiTool ? { apiContext: apiContextSize(session.id) } : {}),
+            // The session list reads the same cache, so what a hook refresh learns is what rows show.
+            readUsage: path => sharedTranscriptUsageCache.read(path),
           });
         },
       });
@@ -345,12 +351,11 @@ export class ProfileRuntimeComposition {
       this.contextUsageTrackers.set(userProfileId, contextUsageTracker);
 
       const delivery = this.deliveryServices.get(userProfileId)!;
-      this.registerStartupPromptWatcher(runtime, stateDetector, hookReceiver, notificationManager, delivery);
+      this.registerStartupPromptWatcher(runtime, hookReceiver, notificationManager, delivery);
       this.messNotifiers.set(userProfileId, new MessNotifier(
         runtime.messManager,
         runtime.sessionManager,
         stateDetector,
-        runtime.projectStore,
         delivery,
         sessionId => this.ptyManager.has(sessionId),
         sessionId => {
@@ -359,10 +364,6 @@ export class ProfileRuntimeComposition {
           const entry = runtime.configLoader.getCliTypeEntry(session?.cliType ?? '');
           return entry?.messReminders !== false && (!entry?.api || entry.api.allowedTools.includes('mess_check'));
         },
-        { dormantAfterMs: sessionId => {
-          const cliType = runtime.sessionManager.getSession(sessionId)?.cliType ?? '';
-          return dormantAfterMs(runtime.configLoader.getCliTypeEntry(cliType));
-        } },
       ));
 
       const syncSessionFreeze = (session: { id: string; frozen?: boolean }) => {
@@ -420,7 +421,6 @@ export class ProfileRuntimeComposition {
 
   private registerStartupPromptWatcher(
     runtime: ProfileRuntime,
-    stateDetector: StateDetector,
     hookReceiver: HookReceiver,
     notificationManager: NotificationManager,
     delivery: HelmSessionDeliveryService,
@@ -429,45 +429,67 @@ export class ProfileRuntimeComposition {
     const onStarting = (event: { sessionId: string; cliType: string; creatorSessionId?: string }) => startupPromptWatcher.watch(event);
     const onSpawnFailed = (event: { sessionId: string }) => startupPromptWatcher.removeSession(event.sessionId);
     const onRemoved = (event: SessionRemovedEvent) => startupPromptWatcher.removeSession(event.sessionId);
-    const onActivity = (event: { sessionId: string; level: string }) => {
-      if (event.level === 'active') startupPromptWatcher.markReady(event.sessionId);
-    };
+    // Only a hook says the CLI is ready. Activity never does: Helm's own first prompt is PTY input,
+    // and counting it ended the watch before the folder-trust dialog painted (UAT U14).
     const onHook = (event: HookEvent) => {
       if (event.event === 'SessionStart' && event.helmSessionId) startupPromptWatcher.markReady(event.helmSessionId);
     };
-    const onBlocked = (event: Parameters<typeof routeStartupPrompt>[0]) => {
-      void routeStartupPrompt(event, {
-        getSession: sessionId => sessionManager.getSession(sessionId),
-        sendSystemReminder: (sessionId, text) => delivery.sendSystemReminder(sessionId, text),
-        notify: (sessionId, title, content) => { notificationManager.notifyLlmDirected(sessionId, title, content); },
-      });
+    const routing: StartupPromptRoutingDependencies = {
+      getSession: sessionId => sessionManager.getSession(sessionId),
+      sendSystemReminder: (sessionId, text) => delivery.sendSystemReminder(sessionId, text),
+      notify: (sessionId, title, content) => { notificationManager.notifyLlmDirected(sessionId, title, content); },
     };
+    const onBlocked = async (event: Parameters<typeof routeStartupPrompt>[0]) => {
+      const answered = await answerFactoryFolderTrust(event, {
+        getSession: sessionId => sessionManager.getSession(sessionId),
+        providerOf: cliType => runtime.configLoader.getCliTypeEntry(cliType)?.provider,
+        getFactory: factoryId => runtime.factoryManager.get(factoryId),
+        projectDir: projectId => runtime.projectStore.getById(projectId)?.canonicalPath,
+        write: (sessionId, data) => { this.ptyManager.write(sessionId, data, 'system'); },
+        readScreen: sessionId => this.ptyManager.getTerminalViewport(sessionId),
+        recordEvent: (factoryId, factoryEvent) => { runtime.factoryManager.recordEvent(factoryId, factoryEvent); },
+      }).catch((error: unknown) => {
+        logger.warn(`[StartupPrompt] Factory folder trust failed for ${event.sessionId}: ${String(error)}`);
+        return false;
+      });
+      if (answered) return;
+      await routeStartupPrompt(event, routing);
+    };
+
+    const onCliExited = (event: Parameters<typeof routeStartupExit>[0]) => routeStartupExit(event, routing);
 
     sessionManager.on('session:starting', onStarting);
     sessionManager.on('session:spawn-failed', onSpawnFailed);
     sessionManager.on('session:removed', onRemoved);
-    stateDetector.on('activity-change', onActivity);
     hookReceiver.on('hook', onHook);
     startupPromptWatcher.on('blocked', onBlocked);
+    startupPromptWatcher.on('cli-exited', onCliExited);
     this.trackSessionCleanup(runtime.userProfileId, () => {
       sessionManager.off('session:starting', onStarting);
       sessionManager.off('session:spawn-failed', onSpawnFailed);
       sessionManager.off('session:removed', onRemoved);
-      stateDetector.off('activity-change', onActivity);
       hookReceiver.off('hook', onHook);
       startupPromptWatcher.off('blocked', onBlocked);
+      startupPromptWatcher.off('cli-exited', onCliExited);
     });
   }
 
   startScheduledTasks(): void {
     if (this.scheduledTasksStarted) return;
-    for (const runtime of this.registry.all()) {
-      runtime.scheduledTaskManager.start();
-      runtime.mqttTriggerManager.start();
-      this.autoFreezers.get(runtime.userProfileId)?.start();
-      this.keepWarmers.get(runtime.userProfileId)?.start();
-    }
+    for (const runtime of this.registry.all()) this.startRuntimeTimers(runtime);
     this.scheduledTasksStarted = true;
+  }
+
+  /**
+   * One place for "which unattended timers run". A sandbox (docs/sandbox-mode.md)
+   * keeps the scheduler, MQTT and keep-warm pings off unless re-enabled by flag:
+   * they fire prompts and network traffic nobody is watching.
+   */
+  private startRuntimeTimers(runtime: ProfileRuntime): void {
+    if (isServiceAllowed('scheduler')) runtime.scheduledTaskManager.start();
+    if (isServiceAllowed('mqtt')) runtime.mqttTriggerManager.start();
+    this.autoFreezers.get(runtime.userProfileId)?.start();
+    if (isServiceAllowed('scheduler')) this.keepWarmers.get(runtime.userProfileId)?.start();
   }
 
   getRequiredRuntime(userProfileId: string): ProfileRuntime {
@@ -563,6 +585,7 @@ export class ProfileRuntimeComposition {
     for (const driver of this.loopDrivers.values()) driver.dispose();
     for (const tracker of this.contextUsageTrackers.values()) tracker.stop();
     for (const tracker of this.quotaUsageTrackers.values()) tracker.stop();
+    for (const ledger of this.quotaLedgers.values()) ledger.flush();
     for (const freezer of this.autoFreezers.values()) freezer.dispose();
     for (const warmer of this.keepWarmers.values()) warmer.dispose();
     for (const notifier of this.messNotifiers.values()) notifier.dispose();
@@ -588,6 +611,7 @@ export class ProfileRuntimeComposition {
     this.loopDrivers.get(userProfileId)?.dispose();
     this.contextUsageTrackers.get(userProfileId)?.stop();
     this.quotaUsageTrackers.get(userProfileId)?.stop();
+    this.quotaLedgers.get(userProfileId)?.flush();
     this.autoFreezers.get(userProfileId)?.dispose();
     this.keepWarmers.get(userProfileId)?.dispose();
     this.messNotifiers.get(userProfileId)?.dispose();
@@ -598,6 +622,7 @@ export class ProfileRuntimeComposition {
     this.loopDrivers.delete(userProfileId);
     this.contextUsageTrackers.delete(userProfileId);
     this.quotaUsageTrackers.delete(userProfileId);
+    this.quotaLedgers.delete(userProfileId);
     this.autoFreezers.delete(userProfileId);
     this.keepWarmers.delete(userProfileId);
     this.messNotifiers.delete(userProfileId);
@@ -663,6 +688,8 @@ export class ProfileRuntimeComposition {
           ptyManager: this.ptyManager,
           sessionManager,
           configLoader,
+          // A handover is a note for the session to READ: braces in it are text, never keys to press.
+          literal: true,
           verifyDelivery: { label: 'handover', delayMs: 4000, retrySubmit: true },
         });
       },

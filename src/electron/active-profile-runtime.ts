@@ -15,6 +15,7 @@ export class ActiveProfileRuntimeView {
   private current: ProfileRuntime;
   private readonly services = new Map<RuntimeKey, object>();
   private readonly subscriptions: RuntimeSubscription[] = [];
+  private readonly selectListeners = new Set<(runtime: ProfileRuntime) => void>();
   readonly runtime: ProfileRuntime;
 
   constructor(initial: ProfileRuntime) {
@@ -39,6 +40,15 @@ export class ActiveProfileRuntimeView {
     for (const subscription of this.subscriptions) {
       this.addTo(this.current, subscription);
     }
+    for (const listener of [...this.selectListeners]) {
+      try { listener(runtime); } catch { /* one listener failing must not stop the switch */ }
+    }
+  }
+
+  /** Be told when the desktop's active profile changes, so a pane showing profile data can re-read it. */
+  onSelect(listener: (runtime: ProfileRuntime) => void): () => void {
+    this.selectListeners.add(listener);
+    return () => { this.selectListeners.delete(listener); };
   }
 
   private service(key: RuntimeKey): object {

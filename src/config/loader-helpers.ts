@@ -97,6 +97,18 @@ export interface ComfyUiToolConfig {
   profiles: ComfyUiProfileConfig[];
 }
 
+/** A tool that runs a CLI in its PTY (not an API agent loop, not a ComfyUI chat): it must name its provider. */
+export function isCliTool(config: { api?: unknown; comfyUi?: unknown }): boolean {
+  return !config.api && !config.comfyUi;
+}
+
+/** Why a CLI tool with no provider is not saved. null (Other / plain shell) is an answer; absent is not. */
+export function missingProviderError(config: { api?: unknown; comfyUi?: unknown; provider?: unknown }, name: string): string | null {
+  return isCliTool(config) && config.provider === undefined
+    ? `Choose a provider for ${name} (Other / plain shell if none fits) before saving it`
+    : null;
+}
+
 export type CliTypeOptions = {
   /** API tool block; null clears it on update. */
   api?: ApiToolConfig | null;
@@ -113,11 +125,10 @@ export type CliTypeOptions = {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   /** ETA overrun watchdog threshold in percent; 0 clears it (off). */
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  /** The one cache timer in minutes: null = Default (clears it), 0 = Off. */
+  cacheExpireMinutes?: number | null;
   /** Context window in tokens; 0 clears it on update. */
   contextWindow?: number;
   /** Manual amber/red token warnings; null clears them on update (back to auto). */
@@ -211,6 +222,23 @@ export function resolveEnvWithMode(
   return env;
 }
 
+/** Expand `${NAME}` and `%NAME%` references against the Helm process environment. */
+function expandEnvReferences(value: string): string {
+  return value
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => process.env[name] ?? '')
+    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (_match, name: string) => process.env[name] ?? '');
+}
+
+/**
+ * A CLI type's own env entries as the flat record its sessions are spawned with
+ * (references expanded, append/prepend merged against the process env). The ONE
+ * resolution both the spawn path and the hook login-folder derivation read, so
+ * "which CLAUDE_CONFIG_DIR does this tool run under" has a single answer.
+ */
+export function resolveCliTypeEnv(entries: EnvVarEntry[] | undefined): Record<string, string> {
+  return resolveEnvWithMode(entries ?? [], process.env as Record<string, string | undefined>, expandEnvReferences);
+}
+
 export function isCliTypeOptions(value: unknown): value is CliTypeOptions {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -270,6 +298,27 @@ export function normalizeToolConfig(tool: any): boolean {
     changed = true;
   }
 
+  if (migrateCacheTimer(tool)) changed = true;
+
+  return changed;
+}
+
+/**
+ * One prompt-cache timer (cacheExpireMinutes; 0 = Off) replaced the short /
+ * long / no-cache trio. The long value wins, the short one is dropped, and
+ * noPromptCache: true becomes Off.
+ */
+function migrateCacheTimer(tool: any): boolean {
+  let changed = false;
+  if ('noPromptCache' in tool) {
+    if (tool.noPromptCache === true) tool.cacheExpireMinutes = 0;
+    delete tool.noPromptCache;
+    changed = true;
+  }
+  if ('cacheWarnMinutes' in tool) {
+    delete tool.cacheWarnMinutes;
+    changed = true;
+  }
   return changed;
 }
 

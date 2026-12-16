@@ -50,7 +50,134 @@ follows the session's **recoverability**:
 - **Startup reclamation**: `pruneOrphanArtifacts` drops any stored artifact whose session is neither live nor in the bin — crash orphans, or a bin entry that expired past the 30-day window.
 - Nothing leaves the session except an explicit **Export** to a user-chosen file.
 
-Persisted to `%APPDATA%/Helm/config/artifacts.yaml` (global file, keyed by session; sessions with zero artifacts are omitted on export).
+Persisted per session under the profile config dir — see [Storage](#storage). Sessions with zero artifacts have no folder.
+
+## Storage
+
+```
+artifacts/layout.json                      format marker
+artifacts/<sessionId>/<artifactId>/meta.json   title, kind, timestamps, version list
+artifacts/<sessionId>/<artifactId>/v<N>.md|html one immutable file per version body
+artifacts/<sessionId>/<artifactId>/draft.json   the user's uncommitted edit, if any
+```
+
+**Why not one file.** Artifacts used to live in a single `artifacts.yaml`, and every
+change — an MCP `artifact_update`, a compaction snapshot, the editor's 500 ms draft
+autosave — re-serialised and synchronously rewrote *all* of it. Version history is
+never trimmed, so the file only grew (41 MB, one manifesto alone 17 MB over 138
+versions) and each change froze the main thread for seconds. Versions are immutable,
+so a change now costs one new body file plus a few-KB meta file, for that artifact only.
+
+- **A session owns a folder.** Artifacts still die with their session, exactly where
+  [Lifecycle](#lifecycle--tied-to-the-recycle-bin) says. Nothing new deletes anything.
+  Removal only ever touches what the store wrote and knows: an artifact's own folder,
+  then its session folder *only if that is now empty* (a plain `rmdir`). So a removal
+  that has to be retried can never reach an artifact created after it was asked for,
+  and an artifact the store could not load at startup (damaged meta, a transient
+  read error) is left on disk with its folder rather than swept up with its siblings.
+  Ids are never trusted as paths: plain lowercase tokens are used as folder names,
+  anything else (an empty session id goes to `_unscoped`) is hashed; the real ids live
+  in `meta.json`.
+- **Writes are async and atomic; only drafts wait.** `ArtifactManager` hands its persist
+  sink *what changed* (`ArtifactChange`). A save — create, update, rename, intent,
+  delete, a manifesto edit from MCP or IPC — goes out on the next turn (a burst in one
+  turn is still one write; there is no timer), so a hard kill loses at most a write in
+  flight. Only the editor's draft autosave, which fires every 500 ms while someone
+  types, waits out a 1 s quiet window. Each file is written to a temp file, flushed to
+  the device, then renamed, so a crash leaves a stray temp file at worst (swept at the
+  next start, only the store's own, only stale ones) and the meta file — written last —
+  is the commit point: it never lists a body that is not on disk. On quit
+  `flushPersist()` waits out the write in flight and writes the rest (waiting first
+  matters: a blocking write racing a running one could be overwritten by the older
+  bytes landing last); `dispose()` (profile removal, runtime teardown) writes what is
+  pending and writes through from then on. A recycle-bin purge (`clearSession(id,
+  true)`) needs the removal on disk before it returns, so it is the one synchronous
+  path; an in-flight write consults a tombstone set before touching disk, so it cannot
+  write back what that purge just removed. A quit that never runs cleanup (a native crash,
+  Task Manager, Windows shutdown or logoff) loses at most the write in flight plus up to
+  1 s of draft autosave. The blocking write used at quit retries a rename a scanner
+  refuses, like the async one.
+- **The marker (`layout.json`) means "complete and authoritative".** It is what makes the
+  store win over a legacy `artifacts.yaml` at the next start, so it is written only
+  once that is true: by the migration *after* its read-back check, or by an ordinary
+  flush *after* the artifacts it covers are on disk — never first. The fallback that
+  runs when a migration could not be verified rewrites everything through the ordinary
+  path and earns its marker the same way, once ALL of it has landed and been read back
+  against memory, so work done in that run is not hidden at the next start. A start
+  that finds a legacy file and no marker therefore always means "the migration did not
+  finish": it is redone from the legacy file, and the unfinished folder is set aside
+  (`artifacts.incomplete-<date>`), not built on. A crash anywhere in a migration or its
+  fallback cannot promote a partial store. If that folder holds work from a run whose
+  rewrite could never be verified, it is not stranded: at startup any `incomplete` folder
+  is reconciled into the store: artifacts the store lacks are written in; an artifact the
+  store has gets the stranded copy's extra versions appended (and its draft, if the store
+  has none) when the stranded history starts with the store's (same numbers and times) —
+  pure addition; a diverging history keeps the store's version; a folder already on disk
+  is never overwritten. The folder is renamed `.reconciled-<date>` (never deleted). The log
+  says how many were recovered, extended or kept diverged; a folder that held nothing to
+  recover (an ordinary crash mid-migration) is set aside with no warning.
+- **Lazy bodies.** Startup reads only `meta.json` files; a version's `content` is read
+  from disk the first time something touches it (an accessor, so the `Artifact` shape
+  callers see is unchanged, and it serialises like plain data over IPC/MCP). A read
+  that fails returns '' but is *not remembered*: the next access tries again, and
+  anything about to copy or inject the body (`copySession`, manifesto delivery) checks
+  first and refuses/omits rather than taking the blank.
+- **Creation order is data.** `meta.json` carries a `seq`, so load restores artifact
+  order within a session (manifesto delivery order depends on it).
+- **Migration.** On first start with a legacy `artifacts.yaml`, `artifact-migration.ts`
+  writes the folders (each file flushed to the device — one-off, a few seconds on a
+  40 MB store), reads them back through a fresh store and compares every session, id,
+  order, field, draft and version body. Only if that is identical is the marker
+  written and the old file *renamed* to `artifacts.yaml.migrated-<date>` — it is never
+  deleted, edited or trimmed, and no history is dropped. Any failure leaves the old
+  file in place and (without a marker) keeps trusting it next start; an unparseable
+  one also keeps persistence off for that run, so a damaged file is never built over.
+  The same artifact id under two sessions migrates fine (folders are per session). The
+  same id twice in ONE session cannot share a folder (and the app can only address the
+  first), so the later one is kept under a fresh `<id>-dupN` id — logged, nothing
+  dropped, and the original file still has the original ids — which keeps the migration
+  deterministic instead of failing every start. A stray legacy file beside a verified
+  store (an older build was run after migrating, and wrote a new `artifacts.yaml`) is
+  merged — artifacts the store lacks are brought over, the store wins on conflicts — and
+  then set aside. Only a file written AFTER the store went live is merged: an older one
+  is a leftover of the migration itself (its rename was refused) and would resurrect
+  artifacts deleted since, so it is only set aside, retried at each start — with a
+  warning naming how many artifacts it held that the store lacks and the set-aside file
+  (a restore by copy keeps the old time; rename it back and touch it to have it merged). An artifact
+  whose folder is already on disk is never overwritten, even one that failed to load.
+  Attachments are a separate store keyed by artifact id (`artifact-attachments/`) and
+  are untouched.
+- **Deleting an artifact and its attachments is one ordered step.** The attachments go
+  *after* the artifact's folder is removed, in the same flush (`onRemoved`, which also
+  writes the attachment index): a crash in between leaves orphaned attachments, which
+  startup prunes, never an artifact whose attachments have vanished. That startup
+  prune spares the attachments of artifacts the store holds on disk but could not load
+  (`unloadedArtifactIds`): they are not orphans, they are just not loaded yet.
+- **A body that cannot be read is never exported as empty.** The accessor returns '' for
+  it (a property read cannot throw) but does not remember that, and export,
+  open-externally, the phone download and the MCP file download refuse it with an error
+  (`assertBodyReadable`) instead of writing a blank file; an MCP `artifact_get` without a
+  version refuses a blank NEWEST body (what callers act on) but is not locked out for
+  good by one gone-for-good old version — that one is refused only when asked for by
+  number. The message says "try again" only when a retry could help; a missing file says
+  it is missing. The startup attachment
+  prune never fails the launch: a locked index skips it until the next start.
+- **A saved draft goes last.** On a save the draft file is removed only after the meta
+  that lists the new version has landed: a crash in between leaves a stale draft
+  (harmless — it equals what was saved), never a lost save.
+- **Attachment index** (`artifact-attachments/index.json`) is cached in memory and
+  written on the next turn, atomically and flushed to the device (it used to be
+  rewritten whole, synchronously and non-atomically, on every add and delete — twice per
+  compaction snapshot). A streamed attachment is written as
+  `<uuid><ext>.<pid>.helm-part` — a name no stored attachment can have (those are
+  `<uuid>` or `<uuid>.<ext>`) — and renamed on commit. Stale ones, an index temp file
+  and trash left by a crash are swept at startup, never a file the index references.
+  An index that cannot be READ (a scanner holding it) is not treated as damaged: it is
+  neither renamed nor replaced by an empty one cached for the run; the call fails and
+  the next one tries again. Only an index that is there and does not parse is kept
+  aside as `index.json.corrupt-<ts>`. Deleting an attachment directory is a rename
+  plus a background remove: a freshly written 100 MB transcript took up to ~2 s to
+  delete synchronously while antivirus scanned it.
 
 ## Versioning
 
@@ -186,7 +313,7 @@ stateDiagram-v2
 **Open externally** writes the version *currently on screen* to a read-only temp
 file under `<appData>/Helm/tmp` (`helm-artifact-<sessionId>--<title>-<stamp>.md|.html`)
 and hands it to the OS default app via `shell.openPath`. It is `chmod 0o444` because
-`artifacts.yaml` is the source of truth and edits to the copy would be silently lost.
+the artifact store is the source of truth and edits to the copy would be silently lost.
 `shell.openPath` *resolves* an error string rather than throwing (e.g. Windows with no
 `.md` handler registered), so the reason is shown inline in the footer instead of the
 button appearing dead.
@@ -226,15 +353,14 @@ This is desktop-side CRUD on an *existing* artifact; the phone-only
 
 **Show / hide:** the dock owns pane visibility and close/restore, with the View
 menu recovering closed panes and the right rail revealing collapsed panes.
-`Ctrl+Shift+A` shows/focuses Artifacts and never toggles it. In a snapped-out
-window, the slim right **edge tab** (📄 + badge) remains the reveal affordance
-and pulses when a new artifact arrives. ArtifactViewer itself has no duplicate
-panel-close button.
+`Ctrl+Shift+A` shows/focuses Artifacts and never toggles it. The slim right
+**edge tab** (📄 + badge) remains the reveal affordance when the pane is
+collapsed and pulses when a new artifact arrives. ArtifactViewer itself has no
+duplicate panel-close button.
 
-**Snap-out follow:** the panel is bound to its session. Its `⧉` snaps the
-terminal out; the `SnapOutWindow` mounts its own `ArtifactViewer` bound to that
-window's session, so artifacts travel with the terminal and never render in two
-windows at once.
+**Follows the active session:** the panel is bound to the session at the prompt
+in the main window. Sessions shown in a [grid window](grid-window.md) have no
+artifact panel there; it stays in the main window.
 
 **Mermaid:** ```mermaid fenced blocks are emitted as `<pre class="mermaid">` (the
 only class the sanitizer keeps, and only on `<pre>`). The served document then
@@ -449,7 +575,7 @@ Artifact bodies are AI-authored (untrusted):
 - Link clicks are reported by the frame and gated by the parent (see
   [Links](#links)); they never navigate the app.
 - `system:openExternalUrl` re-validates the scheme (http/https/mailto only).
-- An app-wide navigation policy (`src/electron/navigation-policy.ts`) is applied to every privileged window (main, snap-out, planner pop-out): `will-navigate` to non-`file:` targets is denied (web URLs go to `shell.openExternal`) and `setWindowOpenHandler` blocks all in-app window opens.
+- An app-wide navigation policy (`src/electron/navigation-policy.ts`) is applied to every privileged window (main, grid, planner pop-out): `will-navigate` to non-`file:` targets is denied (web URLs go to `shell.openExternal`) and `setWindowOpenHandler` blocks all in-app window opens.
 
 ## Data flow
 
@@ -460,7 +586,7 @@ graph TB
         IPC["artifact-handlers<br/>list/get/delete/deleteAll/reveal/export"]
         MCP["MCP tools + dispatcher<br/>caller-session scoped + ownership check"]
         SVC["HelmControlService"]
-        YAML[("artifacts.yaml")]
+        STORE[("artifacts/&lt;session&gt;/&lt;artifact&gt;/<br/>meta.json + v&lt;N&gt; files")]
         SR["session:removed"]
         BIN["Recycle bin<br/>forget / empty / restore"]
     end
@@ -468,11 +594,11 @@ graph TB
         COMP["useArtifactViewer<br/>(module-singleton state)"]
         VIEW["ArtifactViewer.vue<br/>master/detail + versions"]
         RENDER["build-artifact-document<br/>→ helm-artifact:// frame"]
-        MAIN["MainWindowApp / SnapOutWindow<br/>dock or edge reveal · Ctrl+Shift+A"]
+        MAIN["MainWindowApp<br/>dock or edge reveal · Ctrl+Shift+A"]
     end
 
     AI["AI"] -->|artifact_*| MCP --> SVC --> AM
-    AM -->|persist| YAML
+    AM -->|"persist (what changed)"| STORE
     AM -. "artifact:changed / artifact:reveal" .-> COMP
     COMP --> VIEW --> RENDER
     MAIN --> VIEW
@@ -487,7 +613,10 @@ graph TB
 |--------|------|
 | `src/types/artifact.ts` | `Artifact`, `ArtifactVersion`, `ArtifactKind` |
 | `src/session/artifact-manager.ts` | CRUD + versioning + reveal, `artifact:changed`/`artifact:reveal` events |
-| `src/session/artifact-persistence.ts` | YAML save/load + type-guard sanitize |
+| `src/session/artifact-store.ts` | Per-session folders: lazy version bodies, coalesced async atomic writes, flush on quit |
+| `src/session/coalesced-flusher.ts` | The write-behind scheduler (window, one write in flight, retry, drain) shared by the store and the attachment index |
+| `src/session/artifact-migration.ts` | One-time, verified move from legacy `artifacts.yaml`; opens the profile's storage |
+| `src/session/artifact-persistence.ts` | Legacy `artifacts.yaml` reader + type-guard sanitize (migration only; nothing writes it) |
 | `src/session/artifact-orphan-prune.ts` | Pure startup reclamation of artifacts with no live/binned owner |
 | `src/electron/ipc/recycle-bin-handlers.ts` | Forget/Empty clear a binned session's artifacts; restore preserves them |
 | `src/electron/ipc/artifact-handlers.ts` | IPC channels incl. `artifact:export` (native save dialog) and `artifact:openExternal` (read-only temp copy → `shell.openPath`) |

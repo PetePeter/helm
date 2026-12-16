@@ -76,8 +76,7 @@ data class HelmSession(
     val scheduled: Boolean = false,
     /** Desktop-clock epoch ms of the last prompt — the clock the cache windows count from. */
     val lastPromptAtEpochMs: Long? = null,
-    /** The CLI type's short / long prompt-cache windows, in minutes. */
-    val cacheWarnMinutes: Int = 5,
+    /** The CLI type's one prompt-cache timer in minutes; 0 = Off (never stale). */
     val cacheExpireMinutes: Int = 60,
     /** A local model: no prompt cache, so the session never goes stale. */
     val noPromptCache: Boolean = false,
@@ -87,6 +86,8 @@ data class HelmSession(
     val eta: SessionEta? = null,
     /** Open and waiting todos carried by the desktop session row. */
     val todos: List<SessionTodo> = emptyList(),
+    /** Software Factory membership; null for a session in no factory (and from an older desktop). */
+    val factory: FactoryMembership? = null,
 ) {
     /** Lock / frozen / keep-warm / scheduled, as the desktop row shows them — every one that applies. */
     fun statusIcons(nowMs: Long): String = listOfNotNull(
@@ -104,13 +105,9 @@ data class HelmSession(
      */
     fun cacheStage(nowMs: Long): CacheStage {
         if (frozen) return CacheStage.Frozen
-        if (role == "operator" || noPromptCache) return CacheStage.Fresh
+        if (role == "operator" || noPromptCache || cacheExpireMinutes <= 0) return CacheStage.Fresh
         val age = nowMs - (lastPromptAtEpochMs ?: return CacheStage.Fresh)
-        return when {
-            age > cacheExpireMinutes * 60_000L -> CacheStage.Expired
-            age > cacheWarnMinutes * 60_000L -> CacheStage.Warn
-            else -> CacheStage.Fresh
-        }
+        return if (age > cacheExpireMinutes * 60_000L) CacheStage.Expired else CacheStage.Fresh
     }
 
     /**
@@ -129,7 +126,42 @@ data class HelmSession(
         get() = machineName?.let { "🖥 $it" } ?: projectLabel
 }
 
-enum class CacheStage { Fresh, Warn, Expired, Frozen }
+enum class CacheStage { Fresh, Expired, Frozen }
+
+/**
+ * A session's place in a Software Factory, as the desktop's session_list states it.
+ * [parentSessionId] is set only when the spawner is in the same factory, so a
+ * member without one is a root of its factory's tree.
+ */
+data class FactoryMembership(
+    val factoryId: String,
+    /** Null when the desktop could not name it; the list falls back to the id. */
+    val factoryName: String?,
+    val role: FactoryRole,
+    val parentSessionId: String?,
+    /** "partial" or "none" when the role is not fully enforced on this CLI. */
+    val roleEnforcement: String?,
+    /** A manager with a question to the user open. */
+    val surfaced: Boolean,
+)
+
+/**
+ * The factory roles the desktop badges. Mirrors renderer/factory/factory-roles.ts:
+ * absent or unknown role ids are [Adhoc], so a role a newer desktop invents
+ * still gets a row instead of being dropped.
+ */
+enum class FactoryRole(val wireId: String, val tag: String, val opensChat: Boolean) {
+    FactoryManager("factory-manager", "FM", opensChat = true),
+    SequenceManager("sequence-manager", "SM", opensChat = true),
+    Worker("worker", "W", opensChat = false),
+    Reviewer("reviewer", "R", opensChat = false),
+    Adhoc("adhoc", "ADHOC", opensChat = false),
+    ;
+
+    companion object {
+        fun of(wireId: String?): FactoryRole = entries.firstOrNull { it.wireId == wireId } ?: Adhoc
+    }
+}
 
 data class ComfyUiProfile(val id: String, val name: String, val kind: String, val supportsImageSize: Boolean = false, val maxReferenceImages: Int = 1)
 data class ComfyUiImageSize(val id: String, val name: String, val width: Int, val height: Int)
@@ -279,11 +311,25 @@ object SessionWire {
             retiring = summary.opt("retiring") == true,
             scheduled = summary.opt("scheduled") == true,
             lastPromptAtEpochMs = (summary.opt("lastPromptAtEpochMs") as? Number)?.toLong(),
-            cacheWarnMinutes = (summary.opt("cacheWarnMinutes") as? Number)?.toInt()?.takeIf { it > 0 } ?: 5,
-            cacheExpireMinutes = (summary.opt("cacheExpireMinutes") as? Number)?.toInt()?.takeIf { it > 0 } ?: 60,
+            // 0 is Off, not the default; absent (an older desktop) is the 60 minute default.
+            cacheExpireMinutes = (summary.opt("cacheExpireMinutes") as? Number)?.toInt()?.takeIf { it >= 0 } ?: 60,
             noPromptCache = summary.opt("noPromptCache") == true,
             eta = parseEta(summary.optJSONObject("eta")),
             todos = parseTodos(summary.optJSONArray("todos")),
+            factory = parseFactory(summary),
+        )
+    }
+
+    private fun parseFactory(summary: JSONObject): FactoryMembership? {
+        fun text(key: String) = (summary.opt(key) as? String)?.takeIf { it.isNotBlank() }
+        val factoryId = text("factoryId") ?: return null
+        return FactoryMembership(
+            factoryId = factoryId,
+            factoryName = text("factoryName"),
+            role = FactoryRole.of(text("factoryRoleId")),
+            parentSessionId = text("parentSessionId"),
+            roleEnforcement = text("roleEnforcement")?.takeIf { it == "partial" || it == "none" },
+            surfaced = summary.opt("surfaced") == true,
         )
     }
 

@@ -270,6 +270,21 @@ session age, any pending handover note, and the PreCompact
   attached as the lossless copy. Missing (`Copilot` sends none) → both say
   so; over the 100MB attachment cap → inlined without the attachment, and the
   drop is logged — never a truncated attachment, never a silently missing one.
+- **Async and streamed — never on the main thread.** The transcript can be hundreds
+  of MB, and the snapshot used to read it whole, copy it, strip it and persist the
+  store twice, synchronously (1–8 s gaps per compaction, growing with worker count).
+  Now everything Helm holds (facts, claimed plan, pending handover note, the
+  transcript's size) is captured synchronously at the hook, so the snapshot describes
+  *that moment*; then the log is read once, in chunks, up to the size it had at the
+  hook (a compaction appends its own boundary record, which must not leak into a
+  "before compaction" copy). Each chunk is copied to the attachment (`.part` file,
+  renamed on commit) and fed to the strip, which parses and strips in few-ms slices
+  that yield to the event loop. Output is identical to the old pipeline
+  (`tests/session/hooks/hook-tracker.test.ts` pins that). Snapshots run one at a
+  time, in request order, so N workers compacting together hold one parsed
+  transcript, not N. `create` + `pruneKind` are write-behind in the artifact store, so
+  they cost one coalesced write. If the session closes while the log streams, nothing
+  is created and the copy is removed. On quit the cleanup gives a snapshot still streaming up to 2 s to land (and then flushes the artifact store) before anything is disposed.
 - The artifact's kind is **`compact`** — markdown underneath (renders,
   downloads as `.md`), its own kind so desktop and phone badge it COMPACT.
   Only Helm mints it; `artifact_create` still accepts markdown/html only.
@@ -307,12 +322,16 @@ pressure alerts and stop nudges, and can add an alert alongside a PreToolUse
 decision. Each context source is independently optional — and **null** (send
 nothing) is the common case by design:
 
+- **SessionStart** also marks the CLI ready for its first instruction: until it fires (or the
+  60-second startup window ends) text deliveries to a hooked session are held, so a first prompt
+  never lands under a folder-trust dialog that has not painted yet. See
+  [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).
 - **SessionStart** — the **Session instructions** injection (standing rules
   for every hooked session; default `Call session_info…`), then the session's claimed plan, its
   mission, and any pending handover note, out-of-band at startup and again after compaction or clear.
   Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
   of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local
-  models, cmd) still rely on `initialPrompt`, which stays available per CLI. Nothing is preloaded
+  models, cmd) still rely on `initialPrompt`, which stays available per CLI. A factory role gets only the mechanical `initialPrompt` items: slash commands and bare key or wait tokens. Free text is *interactive only* by default and skipped. The **Interactive only** toggle on each item row overrides that guess and is stored as `interactiveOnly` only when it differs from it (`initial-prompt-audience.ts`). The **+ Helm session init** item is marked for all roles. `renameCommand` is always sent. Nothing is preloaded
   wholesale; each source is capped at 800 chars, the whole payload at 2500,
   and whole parts are dropped from the end before anything is cut mid-line.
 - **UserPromptSubmit** — for a prompt carrying a `[HELM_MSG]` envelope, the
@@ -324,10 +343,8 @@ nothing) is the common case by design:
   Claude and Codex receive this output. Copilot drops
   `userPromptSubmitted` output, so per-prompt additions use its separate
   `userPromptTransformed` event; standing channel rules remain prepended.
-- **PostToolUse** — one bounded query from the tool name, arguments, and
-  result can add one skill or memory pointer beside the result. Claude Code,
-  Codex, and Copilot support this response; the same per-session no-repeat
-  ledger applies as prompt hints.
+- **PostToolUse** — no hint. Tool-result queries were mostly JSON keys,
+  ids and output noise, so their pointers were almost never fetched.
 - **SubagentStart** — memory recall for a subagent, on all three CLIs. The
   event carries no task text, so the parent's `PreToolUse` for its spawn tool
   queues the task (FIFO, capped at 8) and the next `SubagentStart` scores the
@@ -372,9 +389,12 @@ nothing) is the common case by design:
   Esc burst first to unwedge the composer), and a breaker of 10 blocks per
   session within 2 minutes (a CLI that keeps re-stopping is not listening).
   Open todos add their own reminder to the same block: it lists them and asks
-  the LLM to finish, mark done or delete them. It fires once per user turn
-  (the next prompt re-arms it), so a todo that waits on someone else costs
-  one extra turn, not a loop.
+  the LLM to finish, mark done or delete them. It fires once per open list
+  (keyed by the open todos' ids), not once per user turn: a session waiting on
+  other LLMs gets a turn per reply, and the same list must not nag on each one.
+  A changed list (a todo added, or one done while others stay open) re-arms it.
+  The ETA reminder works the same way, once per estimate (keyed by its `setAt`),
+  so a re-set ETA is said once more.
 
 ```mermaid
 flowchart LR
@@ -413,6 +433,22 @@ such as `{{tokens}}`, `{{red}}`, and `{{content}}` are replaced when the hook
 runs. Each edit autosaves to `settings.yaml`; **Reset defaults** removes the
 overrides and restores the shipped templates.
 
+**Factory wording.** Five injections have a second template for factory roles
+(factory manager, sequence manager, worker, reviewer), which run unattended:
+`sessionInstructionsFactory`, `helmMsgRulesFactory`, `todosPromptFactory`,
+`stopTodosNudgeFactory`, `stopEtaNudgeFactory` (`FACTORY_VARIANTS` in
+`hook-injections.ts`). Each sits next to its base in the editor. Where the interactive
+text says "park it and stop" or "stand by for the reply", the factory one says "ask
+`{{askWho}}` and keep on with unblocked work". The factory session instructions also
+replace the user's personal start rules ("plan first, wait for my confirmation"), the
+rules that stalled a sequence manager in UAT (U3). One decider, `escalationOf` in
+`role-context.ts`, picks the audience: null for an interactive session (ad hoc or no
+role), which gets byte-identical text; otherwise who the role asks (FM: the user via
+`factory_ask`; SM: its factory manager, `factory_ask` only for what the FM cannot
+decide; worker and reviewer: their sequence manager). The PTY-path `[HELM_MSG_RULES]`
+directive uses the same decider. A variant has no per-CLI switch of its own: turning
+off the base injection turns off both wordings.
+
 **Per-CLI switches.** Wording is global; *whether* an injection is sent is per
 CLI type. Settings → Tools → (tool) → **Behaviour → Hook injections** is a table
 of every injection with an On checkbox, saved as `disabledHookInjections: [id…]`
@@ -438,9 +474,12 @@ wired and nothing arrives.
 `src/session/hooks/suggestion-scorer.ts`. On UserPromptSubmit, skills and
 memories are scored against the prompt — **BM25 (MiniSearch, the same
 engine as `memory_search`) over name + description + declared triggers**,
-with typo/prefix slack on longer words and stop words dropped — no model, no
-download, no worker; the index is built per prompt and discarded. The
-payload is `(type/id (name))` TUPLES ONLY:
+with stop words dropped — no model, no download, no worker; the index is
+built per prompt and discarded. The query is the prompt after the transcript
+strip (`cleanText` in `transcript-strip.ts`): the `[HELM_MSG]` envelope JSON,
+injected `HELM_*` blocks, hook lines and `<system-reminder>` text are removed,
+because their ids and JSON keys out-voted the human text on partial matches.
+The payload is `(type/id (name))` TUPLES ONLY:
 
 ```
 possibly related: skill/graphify, memory/f412c44b (helm-chain-stall-recovery)
@@ -458,7 +497,7 @@ parens, newline), so a name cannot forge another tuple.
 The agent fetches what it wants via `skill_get` / `memory_get`, or ignores it.
 A miss costs nothing; a hit costs ~15 tokens. There is no "inject body" tier
 to tune and never will be. A prompt that NAMES a candidate bypasses scoring.
-Caps: top-3, 400 bytes — a cap that bites drops whole pointers, never splits
+Caps: top-1 (a second-best hint is usually noise), 400 bytes — a cap that bites drops whole pointers, never splits
 one; once per item per session; below threshold sends
 nothing (that is the common case and it must be free). Candidates are
 pre-filtered (`src/session/hooks/suggestion-candidates.ts`): skills visible
@@ -469,19 +508,30 @@ description (`Trigger: /graphify`) beat any inference. Known, accepted
 weakness: BM25 misses oblique phrasing; revisit only with evidence from real
 use.
 
-PostToolUse also scores the completed tool name, bounded arguments (800
-characters), and bounded result (1,200 characters). Argument values under
-keys containing `secret`, `token`, `password`, or `credential` are omitted.
-The tool query stays in memory for scoring only: it is not logged or included
-in usage feedback. A tool hint needs a base BM25 score of at least 5 unless
-its name or declared trigger matches (prompt hints keep the 3.5 floor). It
-emits one pointer per event and at most two per user turn. The shared
-no-repeat ledger resets on compaction and a session clear/compact start. Tool
-scoring has a 50 ms budget: the hook stops waiting at 50 ms (a slow or failed
-scorer never stalls the CLI's tool call), returns no pointer, and records nothing.
-The cutoff bounds asynchronous scoring only: the in-process BM25 scorer runs
-synchronously and cannot be interrupted, so its cost is kept small instead
-(measured P50 0.33 ms, P95 0.88 ms over 52 candidates). Tool-result terms never train the prompt/fetch usage weights.
+Precision rules — each closed a measured source of false hints (long
+queries and message envelopes cleared the floor on scattered coincidences):
+
+| Rule | Why |
+| --- | --- |
+| A candidate needs **2+ distinct matched query terms**, at least one in its **name or triggers** | One shared word is coincidence; a description-only match is not intent |
+| Past 8 usable query terms the score is scaled by `sqrt(8 / terms)` | A 2KB query must not outscore a focused prompt by volume |
+| **No fuzzy matching**; **prefix matching on the name only** (terms > 4 chars) | Typo slack matched unrelated words (`shared` → `share`); a stem of the name is still intent |
+| Declared triggers and named candidates match as **whole words** | `deploy` never fires inside `redeployment` |
+
+```mermaid
+graph LR
+    Q[query terms] --> N["name search<br/>prefix, boost 3"]
+    Q --> B["description + triggers<br/>exact, triggers boost 2"]
+    N & B --> E{"2+ terms and<br/>name/trigger hit?"}
+    E -- no --> Z[score 0]
+    E -- yes --> D["sum x length damping"]
+    D --> T{">= floor 3.5"}
+    W["whole-word trigger"] --> X[score 10]
+```
+
+Completed tool calls are not scored: a query built from tool arguments and
+results was mostly noise that cleared the floor on partial matches, so only
+the prompt path hints.
 
 ### Dual-path rules delivery
 
@@ -635,6 +685,14 @@ identify, failed fetches — records nothing.
   `unattributed-legacy` partition and remains visible, but never affects a
   project's ranking. Sessions without a resolvable project neither record nor
   receive a learned usage boost.
+- Hit rate: every item in a sent payload counts as `sent`; the first
+  correlated fetch of it (same session, within the window, any project or
+  none) counts as `fetched`, so a re-read is not a second hit. Pending hints
+  are kept per item, so a later payload never hides an earlier one. The
+  counters (ids and numbers only) live in the same file under `hits`, and
+  the pane's summary (`hooks:getSuggestionUsage`) reports `sent`, `fetched`
+  and `hitRate` overall and per item — the measure of whether a scoring
+  change actually helps. Reset clears them too.
 - Inspect and reset: Settings → Auto memory → "Suggestion learning" shows all
   learned items in a searchable master/detail view. The type chips filter
   memories, skills, or both; the project selector can report across projects,
@@ -749,6 +807,10 @@ flowchart TD
 | Codex | `~/.codex/hooks.json` | nested matcher-groups |
 | Copilot | `~/.copilot/hooks/helm.json` (Helm-owned file) | flat entries, `version: 1` |
 
+Those are the default login folders. A CLI type whose env sets
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` logs in elsewhere and needs its own install —
+see [Login folders](#login-folders-second-accounts).
+
 All three merge config layers, so Helm writes ONE owned block and never
 touches the rest. Helm-owned entries are identified by the shim path inside
 their `command` — not a marker field — so nothing depends on the CLIs
@@ -775,6 +837,71 @@ and Claude-only `StopFailure` (G3's reported stall; the normaliser rejects it
 from any other provider). Copilot entries run in native camelCase mode; Codex
 non-managed hooks must be reviewed via `/hooks` before they run — trust is
 keyed to the hook's hash, so changes re-trigger review.
+
+## Login folders (second accounts)
+
+Hooks live in the folder the CLI logs in under. A second Claude or Codex
+account is the same CLI pointed at another folder through env set on a CLI
+type — `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex — so installing
+into `~/.claude` / `~/.codex` leaves it unhooked. Install state is therefore a
+fact about the **folder**, not the provider.
+
+```mermaid
+flowchart LR
+    T1["CLI type: Claude<br/>(no env)"] --> D["~/.claude<br/>default folder"]
+    T2["CLI type: Claude (work)<br/>CLAUDE_CONFIG_DIR=D:\acc\work"] --> W["D:\acc\work"]
+    T3["CLI type: Claude (work, yolo)<br/>CLAUDE_CONFIG_DIR=D:\acc\work"] --> W
+    D --> S1["status read off disk<br/>settings.json"]
+    W --> S2["status read off disk<br/>one Install covers T2 + T3"]
+```
+
+- **Derivation** (`src/session/hooks/login-folders.ts`, pure): a CLI type's
+  folder is its own env value, else the Helm process env (a spawned CLI
+  inherits it), else the CLI default. A blank value means default; the default
+  path written out (trailing slash, other case on Windows) is still the default.
+  Only a fully qualified folder (a drive letter, or `/x` off Windows) that is
+  not a drive root and not a UNC share is installable. Anything else — relative
+  (the CLI resolves it against its own cwd, which Helm cannot know), `\\x` or
+  `C:x` (which Windows half-qualifies), a network share, a volume root — is
+  listed with the reason but never installable. Copilot has no such variable.
+- **Grouping**: CLI types that resolve to the same folder share one entry; each
+  provider's default folder is always listed, even with no type on it.
+- **Per-folder everything**: the installer takes an optional login folder
+  (`installCliHooks` / `uninstallCliHooks` / `readHookIntegrationStatus`), so
+  install stays idempotent per folder and only Helm's own entries in that
+  folder's file are touched. The user's other hooks and keys survive verbatim.
+- **Capability follows the folder**: the `hooked` flag and the rules-via-hooks
+  check read status in the CLI type's own folder (`hook-capability.ts`). A
+  session on a second account is not treated as hooked just because the
+  default folder is — which used to leave its dot and cache timer waiting on
+  events that never came.
+- **Statusline backup per folder**: the default folder keeps
+  `helm-claude-statusline.json`; any other Claude folder gets
+  `helm-claude-statusline-<hash>.json`, and its statusline command passes that
+  name to the shim (`... helm-hook-shim.py statusline <name>`). The shim only
+  accepts that exact filename shape, so the argument cannot become an arbitrary
+  path. Without this the second account's wrapper would overwrite the first
+  account's saved original status line. A wrapper that arrives naming another
+  backup (a settings file copied between accounts, a moved or re-spelled folder)
+  has its original carried across to the folder's own backup on install, and
+  uninstall falls back to the backup the wrapper names — the key is only dropped
+  when no original exists anywhere.
+
+IPC (preload `config` domain): `hooks:getLoginFolders`
+(`hooksGetLoginFolders`) returns one entry per folder — provider, `dir`,
+`isDefault`, `installable`, `status`, `configFile` and the `cliTypes` sharing
+it. `hooks:install` / `hooks:uninstall` take `(provider, loginDir?)`; no
+`loginDir` means the provider's default folder. A given `loginDir` must be a
+folder a configured CLI type of that provider actually uses, matched by resolved
+path (`..`, case and trailing separators reach the listed folder or nothing).
+That bounds what the renderer can ask for; it does not bound the admin, whose
+tool env can name any local folder. The same admin guard (and, in a sandbox, the
+same refusal) applies as for the default-folder install. The renderer mirror
+is `useHookLoginFolders` (`renderer/composables/`); Settings → CLI integrations
+shows a **Login folders** section, only when a second-account folder exists,
+with Install hooks / Remove per folder. `folderOfCliType` / `needsHooks` are
+there for the tools page to put an "Install hooks" button on a CLI type whose
+folder lacks them.
 
 ## Python detection
 
@@ -810,16 +937,20 @@ surgery automatically. IPC: `hooks:getStatus` / `hooks:install` /
 `hooksInstall` / `hooksUninstall`) — the snippet rides `hooks:getStatus`,
 no channel of its own.
 
-The **Tool mapping** section is where the user's own CLI types meet the
-providers: each configured tool carries a dropdown (Not mapped / Claude /
-Codex / Copilot). `CliTypeStore.load()` auto-migrates a provider onto every
-type once, inferred from its hooks block or name/commands — an explicit
-dropdown answer (including "Not mapped", persisted as `provider: null`) is
-never re-inferred. That top-level `provider` field is what
-`hook-capability.ts` resolves (legacy hooks blocks are the fallback); the
+Provider mapping is where the user's own CLI types meet the providers. It
+lives per tool on **Settings → Tools → Basics** (Provider: Claude / Codex /
+Copilot / Other / plain shell), written at once on its own channel rather than the
+editor's autosave; the same tool's **Hooks & safety** tab shows that
+provider's deny rules read only. Every CLI tool must answer it: until it does, the
+editor and `ConfigLoader.updateCliType` refuse to save the tool's other edits.
+`CliTypeStore.load()` fills a missing provider once, inferred from its hooks block or
+name/commands and otherwise Other (`provider: null`); an answer is never re-inferred.
+API and ComfyUI tools need none. That top-level `provider` field is what
+`hook-capability.ts` resolves (legacy hooks blocks are the fallback) and the only
+thing startup-prompt rules and folder-trust answers go by; the
 shipped `cli-types.yaml` entries carry it up front so first load stays
 byte-pristine. IPC: `tools:setCliTypeProvider`.
-Below it: the **Reminder delivery** section (G9, above). **Hook injections**
+CLI integrations then has the **Reminder delivery** section (G9, above). **Hook injections**
 provides a master/detail editor for every hook-provided text, with autosave and
 reset to shipped defaults.
 
@@ -848,6 +979,7 @@ that value.
 | `src/session/intersession-directive.ts` | the inter-session rules in both delivery forms — prepended builder + static injected blocks |
 | `src/session/hooks/hook-tracker.ts` | G3: the `hook` stream's first subscriber — activity edges, durable `hookStall`, plan progress, the PreCompact snapshot (composed by Helm, transcript attached) |
 | `src/session/hooks/hook-installer.ts` | interpreter probe; install/update/remove of the Helm-owned block; status from disk; the copy-ready snippet builder |
+| `src/session/hooks/login-folders.ts` | PURE: a CLI type's login folder from its env, and the grouping of types that share one |
 | `src/session/hooks/hook-providers.ts` | the canonical hookable providers (code-owned, not config-derived) + the CLI-type→provider inference the auto-migration uses |
 | `src/config/hooks/helm-hook-shim.py` | the shared transport shim (fail-open) |
 | `src/mcp/localhost-mcp-server.ts` | `POST /hooks` route, session-token auth |

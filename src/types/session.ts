@@ -1,4 +1,5 @@
 import type { SessionQuotaUsageSnapshot } from '../session/quota-usage.js';
+export type { SessionQuotaUsageSnapshot };
 
 /**
  * Pipeline state for an AI CLI session.
@@ -57,6 +58,13 @@ export interface SessionInfo {
   projectId?: string;
   /** Canonical project path used for shared backlog grouping across worktrees. */
   projectPath?: string;
+  /**
+   * The CLI's terminal title (OSC 0/2), tracked from PTY output. Lives here, not
+   * in an xterm, because a CLI announces it once and a view created later (a
+   * session moved to a grid window and back) would never see it. Not persisted:
+   * a resumed CLI announces it again.
+   */
+  title?: string;
   /** Pipeline state for manual/pipeline coordination */
   state?: SessionState;
   /** CLI-internal session name used for resume (UUID v4, e.g., 'a1b2c3d4-e5f6-...'). Set after spawn. */
@@ -91,7 +99,7 @@ export interface SessionInfo {
   activityLevel?: ActivityLevel;
   /** Runtime-only reason the session is blocked before its first prompt. */
   blockedOn?: 'startup-prompt';
-  /** BrowserWindow ID if this session is snapped out to a child window. Undefined/null means main window. */
+  /** BrowserWindow ID of the grid window that holds this session's terminal. Undefined means the main window. */
   windowId?: number;
   /** Whether the user last interacted remotely or at the desktop. Ephemeral — not persisted. */
   interactionChannel?: 'remote' | 'desktop';
@@ -171,6 +179,20 @@ export interface SessionInfo {
    *  clients talk to (docs/voice-operator.md). Persists; clients match the
    *  literal string, so it is a wire contract. */
   role?: SessionRole;
+  /** Software Factory role id (docs/software-factory.md): the session's job on top of its CLI type. Absent = adhoc, i.e. unrestricted. Separate from `role` because that one is a wire contract clients match literally. Persists. */
+  factoryRoleId?: string;
+  /** Set only when the role is NOT fully enforced on this session's CLI (no hooks installed, no sandbox): 'partial' or 'none'. Absent = fully enforced, or adhoc. The UI warns on it. Persists. */
+  roleEnforcement?: 'partial' | 'none';
+  /** The Factory instance (docs/software-factory.md) this session works in. Absent = in none. Persists. */
+  factoryId?: string;
+  /** A factory manager or sequence manager that has put a question to the user (factory_ask) and appears as its own row until factory_settle. Persists. */
+  surfaced?: boolean;
+  /** The git branch a factory session works on in its Helm worktree (case kept: workingDir is normalised). Persists. */
+  factoryBranch?: string;
+  /** The commit the worktree branch was cut at (spawn time): a branch whose tip is still this has no work of its own. Persists. */
+  factoryBaseSha?: string;
+  /** The merge commit factory_merge made for this member's branch: proof a merge happened, for a retry after a half-done cleanup. Persists. */
+  factoryMergedSha?: string;
   /** An API-tool session: Helm hosts its agent loop (no CLI) and its pane
    *  defaults to the chat view. Ephemeral — re-derived from the CLI type at
    *  every (resume) spawn, so never persisted. */

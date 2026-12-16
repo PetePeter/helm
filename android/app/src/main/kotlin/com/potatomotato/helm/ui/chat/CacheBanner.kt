@@ -22,8 +22,8 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
 import kotlinx.coroutines.delay
 
 /**
- * The prompt-cache line above the thread: orange past the short cache, red
- * past the long one (the desktop is about to freeze it), blue once frozen —
+ * The prompt-cache line above the thread: red past the CLI's one cache timer
+ * (the desktop is about to freeze it), blue once frozen —
  * with the way out. Re-reads the clock each minute.
  */
 @Composable
@@ -32,7 +32,6 @@ fun CacheBanner(session: HelmSession, onUnfreeze: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
     val (text, color) = when (session.cacheStage(now)) {
         CacheStage.Fresh -> return
-        CacheStage.Warn -> stringResource(R.string.cache_banner_warn, session.cacheWarnMinutes) to HelmColors.CacheWarn
         CacheStage.Expired -> stringResource(R.string.cache_banner_expired, session.cacheExpireMinutes) to HelmColors.CacheExpired
         CacheStage.Frozen -> stringResource(R.string.cache_banner_frozen) to HelmColors.Frozen
     }

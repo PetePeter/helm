@@ -22,6 +22,14 @@ export function inspectChatAttachment(filePath: string): ChatAttachmentInspectio
 }
 
 /** Transport-neutral chat sends addressed to the caller's own Helm session. */
+/** What chat_send reports: `sent` is true when at least one surface (desktop Chat included) has the reply. */
+export interface ChatSendOutcome {
+  sent: boolean;
+  reason?: string;
+  deliveredTo?: string[];
+  notDelivered?: string[];
+}
+
 export class HelmChatService {
   private chatBroker: ChatBroker | null = null;
 
@@ -39,7 +47,7 @@ export class HelmChatService {
     message: string,
     filePath?: string,
     usage?: ChatTurnUsage,
-  ): Promise<{ sent: boolean; reason?: string }> {
+  ): Promise<ChatSendOutcome> {
     if (filePath) {
       const attachment = inspectChatAttachment(filePath);
       if (!attachment.valid) return { sent: false, reason: attachment.reason };
@@ -58,15 +66,26 @@ export class HelmChatService {
     });
   }
 
-  private async fanOut(message: ChatOutboundMessage): Promise<{ sent: boolean; reason?: string }> {
+  /**
+   * A reply kept in the desktop Chat pane IS delivered, even when no live surface took it: an
+   * agent told "not sent" for a reply the user can read reports a delivered reply as failed (U23).
+   * So the result names where it landed and where it did not.
+   */
+  private async fanOut(message: ChatOutboundMessage): Promise<ChatSendOutcome> {
     if (!this.chatBroker) return { sent: false, reason: 'No chat surface is registered' };
 
     const results = await this.chatBroker.send(message);
-    if (results.some(result => result.sent)) return { sent: true };
-    const reason = results
-      .map(result => `${result.provider}: ${result.reason ?? 'not sent'}`)
-      .join('; ');
-    return { sent: false, reason: reason || 'No chat surface is registered' };
+    const deliveredTo: string[] = [];
+    const notDelivered: string[] = [];
+    if (results.some(result => result.saved)) deliveredTo.push('desktop chat (saved)');
+    for (const result of results) {
+      if (result.sent) deliveredTo.push(result.provider);
+      else notDelivered.push(`${result.provider}: ${result.reason ?? 'not sent'}`);
+    }
+    if (deliveredTo.length === 0) {
+      return { sent: false, reason: notDelivered.join('; ') || 'No chat surface is registered' };
+    }
+    return { sent: true, deliveredTo, ...(notDelivered.length ? { notDelivered } : {}) };
   }
 
   private usageBadge(session: SessionInfo, reported: ChatTurnUsage | undefined): ChatTurnUsage | undefined {

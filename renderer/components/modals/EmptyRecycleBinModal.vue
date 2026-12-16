@@ -47,7 +47,7 @@ defineExpose({ handleButton, selectedIndex });
     :visible="visible"
     :modal-id="MODAL_ID"
     title="Empty Recycle Bin"
-    aria-label="Empty recycle bin confirmation"
+    ariaLabel="Empty recycle bin confirmation"
     :buttons="buttons"
     :auto-close="false"
     v-model:selected-index="selectedIndex"

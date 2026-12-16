@@ -288,6 +288,30 @@ describe('TerminalView', () => {
     expect(lastTerminal().onData).toHaveBeenCalled();
   });
 
+  it('writeReplay drops xterm\'s answers to replayed queries until the replay has drained', () => {
+    const onData = vi.fn();
+    const view = new TerminalView({ sessionId: 'tv-replay', container, onData });
+    const terminal = lastTerminal();
+    const emit = terminal.onData.mock.calls[0][0] as (data: string) => void;
+
+    view.writeReplay('old output\x1b[6n');
+    emit('\x1b[1;1R'); // xterm answering the replayed cursor-position query
+    expect(onData).not.toHaveBeenCalled();
+
+    (terminal.write.mock.calls[0][1] as () => void)(); // xterm has parsed the replay
+    emit('typed');
+    expect(onData).toHaveBeenCalledWith('typed');
+  });
+
+  it('write() output is never gated: live queries are answered', () => {
+    const onData = vi.fn();
+    const view = new TerminalView({ sessionId: 'tv-live', container, onData });
+    const emit = lastTerminal().onData.mock.calls[0][0] as (data: string) => void;
+    view.write('live\x1b[6n');
+    emit('\x1b[1;1R');
+    expect(onData).toHaveBeenCalledWith('\x1b[1;1R');
+  });
+
   it('wires onResize callback', () => {
     const onResize = vi.fn();
     new TerminalView({ sessionId: 'tv12', container, onResize });
@@ -607,8 +631,17 @@ describe('TerminalManager', () => {
       mgr.writeToTerminal('s1', 'gap chunk');
       mgr.adoptTerminal('s1', 'codex', undefined, undefined, '[?1049hfull replay');
       const t = lastTerminal();
-      expect(t.write).toHaveBeenCalledWith('[?1049hfull replay');
+      expect(t.write).toHaveBeenCalledWith('[?1049hfull replay', expect.any(Function));
       expect(t.write).not.toHaveBeenCalledWith('gap chunk');
+      mgr.dispose();
+    });
+
+    it('a session returned from a grid previews its replay at once, not "No output yet"', () => {
+      const mgr = new TerminalManager(container);
+      mgr.adoptTerminal('s1', 'codex');
+      mgr.detachTerminal('s1', true);
+      mgr.adoptTerminal('s1', 'codex', undefined, undefined, '\x1b[32mbuild ok\x1b[0m\r\nready> \r\n');
+      expect(mgr.getOutputBuffer().getLastLines('s1', 5).filter(line => line.trim())).toEqual(['build ok', 'ready> ']);
       mgr.dispose();
     });
 
@@ -618,7 +651,7 @@ describe('TerminalManager', () => {
       mgr.detachTerminal('s1', true);
       mgr.writeToTerminal('s1', 'gap chunk');
       mgr.adoptTerminal('s1', 'codex');
-      expect(lastTerminal().write).toHaveBeenCalledWith('gap chunk');
+      expect(lastTerminal().write).toHaveBeenCalledWith('gap chunk', expect.any(Function));
       mgr.dispose();
     });
   });
@@ -1218,6 +1251,24 @@ describe('TerminalView — native wheel handling (v6)', () => {
 
     const wheelCalls = spy.mock.calls.filter(c => c[0] === 'wheel');
     expect(wheelCalls.length).toBe(0);
+  });
+
+  it('a terminal made non-interactive (a grid tile) stops hover and wheel reaching a mouse-tracking CLI; focusing it restores them', () => {
+    const view = new TerminalView({ sessionId: 'nwl-guard', container });
+    // The mock copies its members onto the real instance, so set the mode where the view reads it.
+    (view as unknown as { terminal: { modes: unknown } }).terminal.modes = { mouseTrackingMode: 'any' };
+    const screen = document.createElement('div');
+    container.appendChild(screen);
+    const wheel = vi.fn();
+    screen.addEventListener('wheel', wheel);
+
+    view.setInteractive(false);
+    screen.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    expect(wheel).not.toHaveBeenCalled();
+
+    view.setInteractive(true);
+    screen.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    expect(wheel).toHaveBeenCalledTimes(1);
   });
 
   it('gamepad scroll() sends PageDown to PTY in alternate buffer', () => {

@@ -31,11 +31,33 @@ function thaw(sessionId: string): void {
   void setSessionFrozen(sessionId, false);
 }
 import { useAppStore } from '../../stores/app.js';
+import { state } from '../../state.js';
+import { gridClient } from '../../ipc/clients.js';
 
 const pane = useHelmPaneContext();
 /** The mission bar follows the session at the prompt, like the chips below. */
 const appStore = useAppStore();
 const isOperator = computed(() => appStore.activeSession?.role === 'operator');
+
+/**
+ * The active session's terminal lives in a grid window, so this pane shows a
+ * placeholder instead (one place at a time). Clicking it brings that grid
+ * forward; "Take it back" returns the terminal here.
+ */
+const gridNumber = computed(() => {
+  const id = appStore.state.activeSessionId;
+  return id !== null && state.gridSessions.has(id) ? state.gridNumbers.get(id) ?? 0 : null;
+});
+
+function showInGrid(): void {
+  const id = appStore.state.activeSessionId;
+  if (id) void gridClient.gridFocusSession(id);
+}
+
+function takeBack(): void {
+  const id = appStore.state.activeSessionId;
+  if (id) void gridClient.gridPullToMain(id);
+}
 
 function setContainer(el: unknown): void {
   pane.terminalContainerRef.value = (el as HTMLElement | null) ?? null;
@@ -75,6 +97,16 @@ onBeforeUnmount(() => { pane.terminalContainerRef.value = null; });
       <div class="terminal-container" id="terminalContainer" :ref="setContainer">
         <!-- xterm.js terminals rendered by TerminalManager -->
       </div>
+      <div v-if="gridNumber !== null" class="terminal-grid-placeholder" role="button" tabindex="0" @click="showInGrid" @keydown.enter="showInGrid">
+        <svg class="terminal-grid-placeholder__icon" viewBox="0 0 12 12" width="34" height="34" aria-hidden="true"><rect x="1.5" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="1.5" y="6.9" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="6.9" width="3.6" height="3.6" rx=".6" /></svg>
+        <b>{{ appStore.activeSession?.name }} is in <template v-if="gridNumber">Grid {{ gridNumber }}</template><template v-else>a grid window</template></b>
+        <span>Its terminal is shown in the grid window.</span>
+        <div class="terminal-grid-placeholder__buttons">
+          <AppButton variant="primary" size="sm" class="focusable" type="button" @click.stop="showInGrid">Show in grid</AppButton>
+          <AppButton variant="secondary" size="sm" class="focusable" type="button" @click.stop="takeBack">Take it back</AppButton>
+        </div>
+        <i>Clicking anywhere here brings the grid forward and focuses the tile.</i>
+      </div>
     </div>
     <!-- Repeated under the terminal, where the eyes are while typing. -->
     <PromptCacheBanner
@@ -90,11 +122,32 @@ onBeforeUnmount(() => { pane.terminalContainerRef.value = null; });
 
 <style scoped>
 .terminal-view__stage {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
+
+.terminal-grid-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  background: repeating-linear-gradient(135deg, var(--bg-primary) 0 10px, #0e0e0e 10px 20px);
+}
+.terminal-grid-placeholder b { font-size: var(--font-size-lg); color: var(--text-primary); }
+.terminal-grid-placeholder i { font-style: normal; color: var(--text-dim); }
+.terminal-grid-placeholder__icon { color: var(--accent); fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; }
+.terminal-grid-placeholder__buttons { display: flex; gap: 8px; margin-top: 4px; }
 
 .terminal-view__frozen-bar {
   display: flex;

@@ -16,6 +16,9 @@ import { cliTypeWantsMouseTracking } from '../utils.js';
 import { useHandover } from '../composables/useHandover.js';
 import { HiddenOutputQueue, needsImmediateReply } from './hidden-output-queue.js';
 
+/** The replay tail fed to the list preview on adoption: enough for its last lines, never the whole scrollback. */
+const PREVIEW_SEED_CHARS = 32_768;
+
 export interface TerminalSession {
   sessionId: string;
   cliType: string;
@@ -47,7 +50,7 @@ export class TerminalManager {
   private fitDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private fitWatchdog: ReturnType<typeof setInterval> | null = null;
   private outputBuffer: PtyOutputBuffer;
-  private snapBackBuffer: Map<string, string[]> = new Map();
+  private returnGapBuffer: Map<string, string[]> = new Map();
   private hiddenOutput = new HiddenOutputQueue();
   private sessionsWithOutput: Set<string> = new Set();
   private firstOutputWaiters: Map<string, Set<(error?: Error) => void>> = new Map();
@@ -76,7 +79,7 @@ export class TerminalManager {
 
   /**
    * Register the source of visible session order (navList display order, with
-   * collapsed-group and snapped-out sessions already excluded). Used to
+   * collapsed-group and in-grid sessions already excluded). Used to
    * hand over to the right terminal when the active one is destroyed or detached.
    * Without a provider — child windows, tests — insertion order is used.
    */
@@ -257,15 +260,20 @@ export class TerminalManager {
     });
 
     // The main process's raw replay is authoritative (scrollback, screen mode)
-    // and already contains everything the snap-back gap buffered. Without it,
+    // and already contains everything the grid-return gap buffered. Without it,
     // fall back to the gap buffer.
-    const buffered = this.snapBackBuffer.get(sessionId);
+    const buffered = this.returnGapBuffer.get(sessionId);
     if (replay !== undefined) {
-      if (replay) view.write(replay);
+      if (replay) view.writeReplay(replay);
     } else if (buffered?.length) {
-      for (const chunk of buffered) view.write(chunk);
+      for (const chunk of buffered) view.writeReplay(chunk);
     }
-    this.snapBackBuffer.delete(sessionId);
+    this.returnGapBuffer.delete(sessionId);
+    // The list preview reads the output buffer, not the view: seed it with what the
+    // view now shows, or a returned session previews "No output yet" until it prints.
+    this.outputBuffer.clear(sessionId);
+    if (replay) this.outputBuffer.append(sessionId, replay.slice(-PREVIEW_SEED_CHARS));
+    else for (const chunk of buffered ?? []) this.outputBuffer.append(sessionId, chunk);
 
     element.addEventListener('mousedown', (e) => {
       if (e.button === 2) {
@@ -507,7 +515,7 @@ export class TerminalManager {
   }
 
   /** Detach a terminal from this manager without killing the PTY.
-   *  Used when a session is snapped out to a child window.
+   *  Used when a session's terminal moves to a grid window.
    *  When buffer=true, PTY data arriving during the gap is buffered for flush on adoptTerminal. */
   detachTerminal(sessionId: string, buffer = false): void {
     const session = this.terminals.get(sessionId);
@@ -519,7 +527,7 @@ export class TerminalManager {
     this.terminals.delete(sessionId);
     this.hiddenOutput.delete(sessionId);
     this.outputBuffer.clear(sessionId);
-    if (buffer) this.snapBackBuffer.set(sessionId, []);
+    if (buffer) this.returnGapBuffer.set(sessionId, []);
 
     this.handOverActive(sessionId);
   }
@@ -536,9 +544,9 @@ export class TerminalManager {
       } else {
         this.hiddenOutput.push(sessionId, data);
       }
-    } else if (this.snapBackBuffer.has(sessionId)) {
-      // Buffer PTY data during the snap-back gap (detach → adopt)
-      const chunks = this.snapBackBuffer.get(sessionId)!;
+    } else if (this.returnGapBuffer.has(sessionId)) {
+      // Buffer PTY data during the grid-return gap (detach → adopt)
+      const chunks = this.returnGapBuffer.get(sessionId)!;
       chunks.push(data);
       if (chunks.length > 200) chunks.shift(); // cap buffer to prevent unbounded growth
     }
@@ -625,15 +633,15 @@ export class TerminalManager {
     // Replay buffered scrollback so user sees history, not a blank screen
     const lines = this.outputBuffer.getLastLines(sessionId, 50);
     if (lines.length > 0) {
-      view.write(lines.join('\n'));
+      view.writeReplay(lines.join('\n'));
     }
 
-    // Drain snap-back buffer if a detach→adopt gap was in progress
-    const buffered = this.snapBackBuffer.get(sessionId);
+    // Drain the grid-return buffer if a detach→adopt gap was in progress
+    const buffered = this.returnGapBuffer.get(sessionId);
     if (buffered?.length) {
-      for (const chunk of buffered) view.write(chunk);
+      for (const chunk of buffered) view.writeReplay(chunk);
     }
-    this.snapBackBuffer.delete(sessionId);
+    this.returnGapBuffer.delete(sessionId);
 
     element.addEventListener('mousedown', (e) => {
       if (e.button === 2) e.stopPropagation();

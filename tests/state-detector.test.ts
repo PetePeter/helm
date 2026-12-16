@@ -461,18 +461,16 @@ describe('StateDetector', () => {
       // No errors, no state changes
     });
 
-    it('promotes to active when suppression clears and output arrived during resize', () => {
+    it('does not promote a resize repaint when suppression clears (E9)', () => {
       const handler = vi.fn();
       detector.on('activity-change', handler);
 
+      // A quiet shell (turn still armed after `dir`) redraws because WE resized it.
       detector.markResizing('s1');
       processOutput(detector, 's1', 'output during resize that is definitely long enough to pass the threshold');
-      // Suppressed — no event
-      expect(handler).not.toHaveBeenCalled();
-
-      // Suppression clears after 1s → promoteIfRecentOutput fires
       vi.advanceTimersByTime(1001);
-      expect(handler).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', level: 'active' }));
+
+      expect(handler).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'active' }));
     });
 
     it('does not promote when suppression clears but no output during resize', () => {
@@ -486,25 +484,16 @@ describe('StateDetector', () => {
       expect(handler).not.toHaveBeenCalled();
     });
 
-    it('resets activity timers when suppression clears with recent output', () => {
+    it('real output after the resize window still promotes', () => {
       const handler = vi.fn();
       detector.on('activity-change', handler);
 
       detector.markResizing('s1');
       processOutput(detector, 's1', 'output during resize that is definitely long enough to pass the threshold');
-      expect(handler).not.toHaveBeenCalled();
-
-      // Suppression clears at 1s — promotes and resets timers
       vi.advanceTimersByTime(1001);
+      processOutput(detector, 's1', 'real output after the resize that is definitely long enough to pass');
+
       expect(handler).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', level: 'active' }));
-      handler.mockClear();
-
-      // Inactive timer should fire 10s after suppression clear (not 10s from original output)
-      vi.advanceTimersByTime(9_000);
-      expect(handler).not.toHaveBeenCalled(); // not yet
-
-      vi.advanceTimersByTime(1_100);
-      expect(handler).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', level: 'inactive' }));
     });
   });
 

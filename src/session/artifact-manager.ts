@@ -2,11 +2,13 @@
  * ArtifactManager — in-memory store of versioned, renderable session outputs.
  *
  * Mirrors the DraftManager pattern: an injected `persist` sink is invoked on
- * every mutation with the full export, and an `artifact:changed` event carries
- * the affected sessionId plus the ids that changed — the ids let a listener tell
- * WHICH artifact moved, which a session-level event alone cannot (a rename or a
- * clear changes one artifact, not all of them). The clock is injectable so
- * timestamps are deterministic in tests.
+ * every mutation with the full export AND a description of what changed (so the
+ * sink can write that and nothing else — see ArtifactStore), and an
+ * `artifact:changed` event carries the affected sessionId plus the ids that
+ * changed — the ids let a listener tell WHICH artifact moved, which a
+ * session-level event alone cannot (a rename or a clear changes one artifact,
+ * not all of them). The clock is injectable so timestamps are deterministic in
+ * tests.
  *
  * Artifacts are keyed by sessionId. Each `create()` always mints a distinct
  * artifact (its own uuid) — duplicate titles are allowed. Subsequent versions
@@ -24,18 +26,51 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { logger } from '../utils/logger.js';
+import { isBodyUnreadable } from './artifact-lazy-version.js';
 import type { Artifact, ArtifactIntent, ArtifactKind, ArtifactSource } from '../types/artifact.js';
 
 /** A manifesto's latest content; `version` lets readers notice an update. */
 export interface ManifestoSnapshot { id: string; title: string; content: string; version: number }
 
+/**
+ * What one mutation touched. The persist sink uses it to write only that: an
+ * id still present in the export was upserted, an id absent from it was
+ * removed, and a session absent from the export lost every artifact it had.
+ * `durable` asks for removals to be on disk before the call returns — for a
+ * caller (the recycle-bin purge) that retries on failure and would otherwise
+ * see artifacts resurrect after a restart.
+ */
+export interface ArtifactChange {
+  sessionId: string;
+  ids: string[];
+  durable?: boolean;
+  /**
+   * Only the user's draft autosave changed. It fires every 500 ms while someone
+   * types and is worth little, so it is the one change a sink may hold back for
+   * a quiet window; everything else should reach disk without waiting.
+   */
+  draftOnly?: boolean;
+}
+
+export type ArtifactPersist = (all: Record<string, Artifact[]>, change: ArtifactChange) => void | boolean;
+
+/** What the persist sink offers for shutdown: wait for its writes, or write them out and stop deferring. */
+export interface ArtifactPersistLifecycle {
+  drain(): Promise<void>;
+  close(): void;
+  /** Ids of artifacts that exist on disk but could not be loaded (see ArtifactStore). */
+  unloadedArtifactIds?(): string[];
+}
+
 export class ArtifactManager extends EventEmitter {
   private artifacts = new Map<string, Artifact[]>(); // sessionId -> artifacts
 
   constructor(
-    private readonly persist?: (all: Record<string, Artifact[]>) => void | boolean,
+    private readonly persist?: ArtifactPersist,
     private readonly now: () => number = Date.now,
     private readonly onDelete?: (artifactId: string) => void,
+    /** The sink's shutdown controls: `flushPersist()` waits on its writes, `dispose()` writes the rest and stops deferring. */
+    private readonly lifecycle?: ArtifactPersistLifecycle,
   ) {
     super();
   }
@@ -101,7 +136,7 @@ export class ArtifactManager extends EventEmitter {
     const found = this.find(artifactId);
     if (!found) return false;
     found.artifact.draft = { content, updatedAt: this.now() };
-    this.markChanged(found.sessionId, []);
+    this.markChanged(found.sessionId, [], { persistIds: [artifactId], draftOnly: true });
     return true;
   }
 
@@ -111,7 +146,7 @@ export class ArtifactManager extends EventEmitter {
     if (!found) return false;
     if (found.artifact.draft) {
       delete found.artifact.draft;
-      this.markChanged(found.sessionId, []);
+      this.markChanged(found.sessionId, [], { persistIds: [artifactId], draftOnly: true });
     }
     return true;
   }
@@ -147,12 +182,16 @@ export class ArtifactManager extends EventEmitter {
 
   /** Latest content for every manifesto artifact, in stable creation order. */
   getManifestosForSession(sessionId: string): ManifestoSnapshot[] {
-    return (this.artifacts.get(sessionId) ?? [])
-      .filter(artifact => (artifact.intent ?? 'normal') === 'manifesto')
-      .map(artifact => {
-        const latest = artifact.versions[artifact.versions.length - 1];
-        return { id: artifact.id, title: artifact.title, content: latest.content, version: latest.version };
-      });
+    const snapshots: ManifestoSnapshot[] = [];
+    for (const artifact of this.artifacts.get(sessionId) ?? []) {
+      if ((artifact.intent ?? 'normal') !== 'manifesto') continue;
+      const latest = artifact.versions[artifact.versions.length - 1];
+      // A body that cannot be read right now is left out, not injected as an
+      // empty manifesto under its title; it comes back once it can be read.
+      if (isBodyUnreadable(latest)) continue;
+      snapshots.push({ id: artifact.id, title: artifact.title, content: latest.content, version: latest.version });
+    }
+    return snapshots;
   }
 
   /**
@@ -239,7 +278,7 @@ export class ArtifactManager extends EventEmitter {
     if (artifacts) {
       this.artifacts.delete(sessionId);
       for (const artifact of artifacts) this.onDelete?.(artifact.id);
-      this.markChanged(sessionId, artifacts.map(a => a.id), reportFailure);
+      this.markChanged(sessionId, artifacts.map(a => a.id), { reportFailure });
       logger.info(`[ArtifactManager] Deleted all artifacts for session ${sessionId}`);
     }
   }
@@ -259,6 +298,12 @@ export class ArtifactManager extends EventEmitter {
   copySession(fromSessionId: string, toSessionId: string): Array<{ from: string; to: string }> {
     const sources = this.artifacts.get(fromSessionId) ?? [];
     if (sources.length === 0) return [];
+    // A body that cannot be read comes back empty; copying that would persist a
+    // blank as the copy's real content. Refuse the whole copy instead.
+    for (const source of sources) {
+      const bad = source.versions.find(isBodyUnreadable);
+      if (bad) throw new Error(`Cannot copy artifact "${source.title}": version ${bad.version} cannot be read from disk`);
+    }
     const copies = sources.map((source): Artifact => {
       const id = randomUUID();
       return {
@@ -282,6 +327,24 @@ export class ArtifactManager extends EventEmitter {
       if (artifacts.length > 0) result[sessionId] = [...artifacts];
     }
     return result;
+  }
+
+  /** Write anything the persist sink has pending and wait for it to land (app quit). */
+  async flushPersist(): Promise<void> {
+    await this.lifecycle?.drain();
+  }
+
+  /**
+   * Ids of artifacts the store holds on disk but could not load. They are not
+   * gone, so what belongs to them (attachments) is not an orphan.
+   */
+  unloadedArtifactIds(): string[] {
+    return this.lifecycle?.unloadedArtifactIds?.() ?? [];
+  }
+
+  /** Write anything pending now, blocking, and write through from then on (the profile runtime is going away). */
+  dispose(): void {
+    this.lifecycle?.close();
   }
 
   /** Import persisted artifacts (called on startup); malformed entries dropped. */
@@ -315,8 +378,23 @@ export class ArtifactManager extends EventEmitter {
     this.emit('artifact:reveal', sessionId, artifactId);
   }
 
-  private markChanged(sessionId: string, artifactIds: string[], reportFailure = false): void {
-    const saved = this.persist?.(this.exportAll());
+  /**
+   * `artifactIds` is what listeners are told changed; `persistIds` is what
+   * storage must rewrite. They differ for a draft, which is a quiet change to
+   * listeners (no ids) but still real data the sink must save.
+   */
+  private markChanged(
+    sessionId: string,
+    artifactIds: string[],
+    options: { reportFailure?: boolean; persistIds?: string[]; draftOnly?: boolean } = {},
+  ): void {
+    const { reportFailure = false, persistIds = artifactIds, draftOnly = false } = options;
+    const saved = this.persist?.(this.exportAll(), {
+      sessionId,
+      ids: persistIds,
+      ...(reportFailure ? { durable: true } : {}),
+      ...(draftOnly ? { draftOnly: true } : {}),
+    });
     if (reportFailure && saved === false) throw new Error('Failed to persist cleared session artifacts');
     this.emit('artifact:changed', sessionId, artifactIds);
   }

@@ -29,7 +29,13 @@ import { isMobileSessionId } from '../mobile/mobile-identity.js';
  * forever, unseen. Questions must travel back over the same wire the work came
  * in on.
  */
-export function buildHelmMsgDirective(senderSessionId: string, senderSource?: 'desktop'): string {
+/** What a factory role does after asking, instead of standing by (askWho: see escalationOf). */
+export function factoryWaitLine(askWho: string): string {
+  return `Then keep on with the work the question does not block; never stop and wait at your prompt. Your own open questions go to ${askWho}.\n`;
+}
+
+/** askWho: null (or omitted) for an interactive session, whose directive is unchanged. */
+export function buildHelmMsgDirective(senderSessionId: string, senderSource?: 'desktop', askWho?: string | null): string {
   // A phone sender cannot read the recipient's terminal at all. Observed
   // 2026-09-17: without a hard channel rule, interim updates went to the
   // terminal only and the phone user had to ask for replies. Local and fleet
@@ -47,8 +53,8 @@ export function buildHelmMsgDirective(senderSessionId: string, senderSource?: 'd
     `${describeSender(senderSessionId, senderSource)} ` +
     'Nobody can see or answer an interactive prompt here.\n' +
     'Do NOT use AskUserQuestion or any other blocking prompt.\n' +
-    `If you need a decision, ${buildReplyInstruction(senderSessionId, senderSource)} — ` +
-    'then stand by for the reply. Do not guess and do not proceed on assumptions.\n' +
+    `If you need a decision, ${buildReplyInstruction(senderSessionId, senderSource)}` +
+    (askWho ? `.\n${factoryWaitLine(askWho)}` : ' — then stand by for the reply. Do not guess and do not proceed on assumptions.\n') +
     '[/HELM_MSG_RULES]'
   );
 }
@@ -101,6 +107,15 @@ export const HELM_MSG_HOOK_RULES =
   'so reply to EVERY phone message with it, and keep lines short because they are read on a phone.\n' +
   'Then stand by for the reply. Do not guess and do not proceed on assumptions.\n' +
   '[/HELM_MSG_RULES]';
+
+/**
+ * The hook rules for a factory role, which runs unattended: a question goes back over the
+ * wire, but the session keeps working instead of standing by. {{askWho}} is filled per role.
+ */
+export const FACTORY_HELM_MSG_HOOK_RULES = HELM_MSG_HOOK_RULES.replace(
+  'Then stand by for the reply. Do not guess and do not proceed on assumptions.\n',
+  factoryWaitLine('{{askWho}}'),
+);
 
 /** Away-mode rules shared by remote chat surfaces. */
 export const HELM_REMOTE_HOOK_RULES =

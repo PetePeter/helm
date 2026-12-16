@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, type Component } from 'vue';
+import { nextTick, type Component, type ComponentPublicInstance } from 'vue';
 import type { DockSide, PaneId, SplitDirection } from '../../dock-types.js';
 import { getPaneDescriptor } from '../../dock-types.js';
 import { paneShortcutHint } from '../../dock-shortcuts.js';
@@ -68,7 +68,7 @@ function onTabPointerDown(event: PointerEvent, paneId: PaneId): void {
   emit('drag-start', paneId, event);
 }
 
-function setTabRef(paneId: PaneId, element: Element | null): void {
+function setTabRef(paneId: PaneId, element: Element | ComponentPublicInstance | null): void {
   if (element instanceof HTMLElement) tabRefs.set(paneId, element);
   else tabRefs.delete(paneId);
 }

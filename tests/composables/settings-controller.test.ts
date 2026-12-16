@@ -48,7 +48,7 @@ vi.mock('../../renderer/ipc/clients.js', () => ({
   },
 }));
 
-import { useSettingsController } from '../../renderer/composables/useSettingsController.js';
+import { useSettingsController, denyRulesByProvider } from '../../renderer/composables/useSettingsController.js';
 import { sessionsState } from '../../renderer/screens/sessions-state.js';
 import { state } from '../../renderer/state.js';
 import { useToast } from '../../renderer/composables/useToast.js';
@@ -222,6 +222,20 @@ describe('useSettingsController', () => {
       expect(mocks.toolsAddCliType.mock.calls[0][0]).toBe('New CLI type');
     });
 
+    it('add creates the chosen kind: an API block, or a ComfyUI config with no prompt cache', async () => {
+      const controller = await loadedController();
+      mocks.toolsAddCliType.mockResolvedValue({ success: true, id: 'new-id' });
+
+      await controller.onToolAdd('api');
+      await controller.onToolAdd('comfyui');
+      const [api, comfy] = mocks.toolsAddCliType.mock.calls.map((call) => call[4]);
+      expect(mocks.toolsAddCliType.mock.calls.map((call) => call[0])).toEqual(['New API tool', 'New ComfyUI tool']);
+      expect(api.api).toMatchObject({ baseUrl: 'http://127.0.0.1:8080/v1' });
+      expect(api.comfyUi ?? null).toBeNull();
+      expect(comfy.comfyUi?.profiles?.length).toBeGreaterThan(0);
+      expect(comfy.cacheExpireMinutes).toBe(0);
+    });
+
     it('saveTool refuses a clashing rename without writing', async () => {
       const controller = await loadedController();
 
@@ -314,5 +328,17 @@ describe('useSettingsController', () => {
 
     expect(mocks.configRemoveBinding).toHaveBeenCalledWith('p1', 'A');
     expect(mocks.initConfigCache).toHaveBeenCalled();
+  });
+});
+
+describe('denyRulesByProvider', () => {
+  it('takes each provider\'s rules from the first type whose hooks block names it, as the hook policy does', () => {
+    const rule = (tool: string) => ({ tools: [tool], reason: tool });
+    expect(denyRulesByProvider({
+      a: { hooks: { provider: 'claude', denyRules: [rule('first')] } },
+      b: { hooks: { provider: 'claude', denyRules: [rule('second')] } },
+      c: { hooks: { provider: 'codex' } },
+      d: { provider: 'copilot' },
+    })).toEqual({ claude: [rule('first')], codex: [] });
   });
 });

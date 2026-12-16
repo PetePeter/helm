@@ -13,6 +13,10 @@
  */
 
 import * as path from 'node:path';
+import { ADHOC_ROLE_ID } from '../role-manager.js';
+import type { RoleDefinition } from '../../types/factory.js';
+import { decideFactoryRole } from './factory-role-policy.js';
+import { COMMAND_KEYS, FILE_PATH_KEYS, isInside, toolString } from './hook-tool-input.js';
 import type { SessionInfo } from '../../types/session.js';
 import type { HookEvent } from './hook-normaliser.js';
 
@@ -50,7 +54,7 @@ const ALLOW: HookPolicyDecision = { decision: 'allow' };
 const OPERATOR_DELEGATE = 'Delegate it — session_create (with initialPrompt and task) or session_send_text (with task) to a work session.';
 const OPERATOR_DENY: HookDenyRule = {
   tools: [
-    'Read', 'Bash', 'PowerShell', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit',
+    'Read', 'Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit',
     'shell', 'apply_patch', 'view', 'create', 'edit', 'powershell',
   ],
   reason: `You are the operator: you never read, run or change code. ${OPERATOR_DELEGATE}`,
@@ -84,11 +88,6 @@ function searchesOnlyNonCode(event: HookEvent): boolean {
   return list.every((ext) => NON_CODE_EXTENSIONS.has(ext));
 }
 
-/** Tool-input keys holding a shell command, in preference order. */
-const COMMAND_KEYS = ['command', 'cmd', 'script'];
-/** Tool-input keys holding a written file path, in preference order. */
-const FILE_PATH_KEYS = ['file_path', 'filePath', 'path', 'file', 'notebook_path', 'notebookPath'];
-
 /**
  * The decision. First matching rule wins; nothing matched — or anything
  * looking wrong along the way — means allow. Unknown events are none of the
@@ -98,8 +97,14 @@ export function decideHookPolicy(
   event: HookEvent,
   session: SessionInfo | null,
   rules: readonly unknown[],
+  /** The session's factory role. Null for a session that names one the caller could not find: that fails CLOSED. */
+  role?: RoleDefinition | null,
 ): HookPolicyDecision {
   if (event.event !== 'PreToolUse') return ALLOW;
+  if (session?.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) {
+    const factoryDecision = decideFactoryRole(event, session, role ?? null);
+    if (factoryDecision) return factoryDecision;
+  }
   if (session?.role === 'operator') {
     const operatorDecision = decideOperator(event);
     if (operatorDecision) return operatorDecision;
@@ -166,24 +171,4 @@ function writesOutsideSessionDir(event: HookEvent, session: SessionInfo | null):
   const resolvedTarget = path.resolve(event.cwd ?? base, target);
   const resolvedBase = path.resolve(base);
   return !isInside(resolvedBase, resolvedTarget);
-}
-
-function isInside(base: string, candidate: string): boolean {
-  const rel = path.relative(normCase(base), normCase(candidate));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
-/** Windows paths compare case-insensitively; everywhere else, exactly. */
-function normCase(value: string): string {
-  return process.platform === 'win32' ? value.toLowerCase() : value;
-}
-
-function toolString(event: HookEvent, keys: string[]): string | undefined {
-  const input = event.toolInput;
-  if (!input) return undefined;
-  for (const key of keys) {
-    const value = input[key];
-    if (typeof value === 'string' && value.length > 0) return value;
-  }
-  return undefined;
 }

@@ -79,6 +79,25 @@ describe('SecureChannel handshake', () => {
     expect((await received).toString()).toBe('now fine');
   });
 
+  it('holds data that arrived before SAS confirmation until someone listens', async () => {
+    // Regression (E11): the phone confirms first and asks for the session list;
+    // the desktop confirms, and only THEN does the link manager attach its
+    // listener. Flushing on confirm lost the request and the phone sat out a
+    // 10 s request deadline before the list appeared.
+    const { a, b } = createMemoryPipePair();
+    const [desktop, phone] = await Promise.all([
+      SecureChannel.open({ pipe: a, role: 'initiator', machineId: 'desktop', sessionId: SESSION_ID }),
+      SecureChannel.open({ pipe: b, role: 'responder', machineId: 'phone' }),
+    ]);
+    phone.confirmSas(true);
+    phone.send(Buffer.from('session_list'));
+    await new Promise((r) => setImmediate(r));
+
+    desktop.confirmSas(true);
+    const received = nextMessage(desktop);
+    expect((await received).toString()).toBe('session_list');
+  });
+
   it('closes the channel when the user rejects the SAS', async () => {
     const { a, b } = createMemoryPipePair();
     const [initiator] = await Promise.all([

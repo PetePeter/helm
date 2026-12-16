@@ -55,7 +55,7 @@ src/
 │   ├── mess-manager.ts         # Project-scoped durable coordination, ordered unread cursors, bounded history, and mess:appended events
 │   ├── operator-session-manager.ts # Keeps exactly one locked role=operator "Helm" session (voice router); ensure() on startup + settings save
 │   ├── mess-persistence.ts     # Per-project JSONL log plus atomic cursor metadata, retention pruning, compaction recovery, and corruption diagnostics
-│   ├── mess-notifier.ts        # Best-effort idle reminders with append-while-idle detection, cooldown, retry, and system delivery verification
+│   ├── mess-notifier.ts        # Best-effort reminders: once 1 min after a stop with unread Mess, once per new entry while idle; never frozen
 │   ├── persistence-paths.ts    # Stable per-user app-data paths, including the UUID-keyed Mess directory and log/cursor files
 │   ├── session-alert.ts        # States ONCE which session transitions are worth a buzz, and the `kind` each maps to. Used by desktop and phone notification paths
 │   ├── hooks/
@@ -130,6 +130,8 @@ renderer/
 ├── navigation.ts               # Gamepad navigation setup and event routing through modal, plan, screen, and config-binding handlers
 ├── gamepad.ts                  # Browser Gamepad API wrapper + repeat engine
 ├── session-groups.ts           # Pure session grouping logic (by working directory) — types, grouping, nav list, reorder, bookmarked dirs; excludes the operator
+├── session-row.ts              # Pure row declutter rules: the one status icon that wins, the two-chip budget
+├── hidden-sessions.ts          # Pure hidden-session count and footer link label
 ├── peer-session-store.ts       # Per-peer snapshots, push updates, offline stale state, and refresh generation guards
 ├── peer-session-refresh.ts     # Shared connect/reconnect/manual peer session refresh path
 ├── dock-registry-state.ts      # Vue revision signal for runtime dock registry changes
@@ -159,7 +161,8 @@ renderer/
 │   │   └── MobilePairingDialog.vue    # SAS 6-digit compare for a pairing phone; the digits are a KDF output, safe to display
 │   ├── sidebar/
 │   │   ├── index.ts
-│   │   ├── SessionCard.vue     # Session card (activity dot, badges, timer, rename, close, 5-line PTY preview)
+│   │   ├── SessionCard.vue     # Session row: two lines, hover actions, chips, PTY preview cell
+│   │   ├── SessionRowChips.vue # A row's chips (🔔, unread, schedule, todos, 🔥, 🔁, 📄) in a given order
 │   │   ├── SessionList.vue     # Grouped session list; hosts the message-flight envelopes
 │   │   ├── SessionGroup.vue    # Collapsible directory group header
 │   │   ├── SpawnGrid.vue       # 2-column CLI spawn button grid
@@ -176,12 +179,12 @@ renderer/
 │   │   └── pages/              # Every other page (*Tab.vue, SessionListSettings, McpCliSetup, FleetConfigPanel, QrCode)
 │   ├── dock/
 │   │   ├── ChatPane.vue        # Top-level session journal conversations, context header, origin tags, and desktop composer
+│   │   ├── FactoryPane.vue     # Factory pane: FM → SM → worker tree, pending banner, quota meters, settings (docs/factory-pane.md)
 │   │   ├── PeerSessionsPane.vue # Per-peer Sessions list reusing SessionList with stale/offline and attach state
 │   │   ├── MessPane.vue        # Read-only project Mess observer pane
 │   │   ├── MissionBar.vue      # Session mission TL;DR bar above the terminal (edit, resize, plain-text render)
 │   │   ├── DraftPane.vue  # Draft tool window: plain textarea over the active session's pad
-│   │   ├── TimesheetPane.vue   # Statistics: Timesheet and Tokens tabs with folder drilldown and CSV export
-│   │   └── PopOutTerminalPane.vue # Snap-out terminal: owns its own TerminalView + PTY attach
+│   │   └── TimesheetPane.vue   # Statistics: Timesheet and Tokens tabs with folder drilldown and CSV export
 │   └── panels/
 │       ├── index.ts
 │       ├── TerminalPane.vue    # xterm.js lifecycle wrapper
@@ -221,6 +224,7 @@ renderer/
 │   ├── useTerminals.ts         # Terminal create/switch/destroy lifecycle
 │   ├── useMessPane.ts          # Project-following Mess history, filters, append subscription, labels, and bounded backscroll
 │   ├── usePeerSessionPanes.ts  # Dynamic per-peer Sessions pane registration and lifecycle
+│   ├── useFactoryPane.ts       # Registers/docks the Factory tab while the backend reports a factory
 │   └── useMobileDevices.ts     # Module-singleton mirror for Settings → Mobile (paired phones, pairing state, APK release). Displays SAS digits — a KDF output; no PSK ever reaches the renderer
 ├── plans/
 │   ├── plan-screen.ts          # SVG canvas screen — pan/zoom (viewBox-based), node rendering with status colors, quadratic bezier arrows, click-to-select, Add Node button. Renders inside #mainArea as .plan-screen overlay
@@ -376,7 +380,7 @@ tests/
 ├── mcp-session-draft.test.ts # session_draft_get/_set/_append through the dispatcher
 ├── mess-manager.test.ts        # Project membership, ordered unread cursors, visibility, and cursor-neutral history
 ├── mess-persistence.test.ts    # JSONL persistence, atomic metadata, sequence recovery, pruning, and diagnostics
-├── mess-notifier.test.ts       # Append/idle reminder gating, cooldown, retry, verification, and cleanup
+├── mess-notifier.test.ts       # Stop timer, new-entry pokes, once-per-stop, own-poke-turn exemption, frozen/opt-out gating, cleanup
 ├── mess-mcp.test.ts            # Authenticated Mess service validation and compact wire responses
 ├── mess-ipc.test.ts            # Renderer history bounds, project routing, and IPC cleanup
 ├── mess-pane.test.ts           # Pure observer labels, unread projection, and filters

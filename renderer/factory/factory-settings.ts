@@ -1,0 +1,104 @@
+/**
+ * Settings and New factory form rules: which edited fields become a patch, and which input is
+ * refused before it is sent. The backend validates again; this exists so a typo
+ * is caught at the field instead of as a rejected round trip.
+ */
+
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type FactoryNode, type RoleEnforcementTable } from '../../src/types/factory.js';
+import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
+import { FACTORY_MANAGER_ROLE_ID, type FactoryPatch } from './factory-source.js';
+
+/** The editable fields as the form holds them (numbers arrive as input text). */
+export interface FactorySettingsDraft {
+  name: string;
+  targetBranch: string;
+  maxWorkers: number | string;
+  pushToRemote: boolean;
+  keepWarmManagers: boolean;
+  keepWarmWorkers: boolean;
+}
+
+export interface FactorySettingsResult {
+  /** Only the fields that changed; empty means there is nothing to save. */
+  patch: FactoryPatch;
+  errors: Partial<Record<keyof FactorySettingsDraft, string>>;
+}
+
+export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
+  return {
+    name: factory.name,
+    targetBranch: factory.targetBranch,
+    maxWorkers: factory.maxWorkers,
+    pushToRemote: factory.pushToRemote,
+    keepWarmManagers: factory.keepWarmManagers === true,
+    keepWarmWorkers: factory.keepWarmWorkers === true,
+  };
+}
+
+/** The fields both forms check: trimmed values, or the error the field shows. */
+function checkFields(draft: FactorySettingsDraft): { name: string; targetBranch: string; maxWorkers: number; errors: FactorySettingsResult['errors'] } {
+  const errors: FactorySettingsResult['errors'] = {};
+  const name = draft.name.trim();
+  if (!name) errors.name = 'Name is required.';
+
+  const targetBranch = draft.targetBranch.trim();
+  if (!targetBranch) errors.targetBranch = 'Target branch is required.';
+  else if (/\s/.test(targetBranch)) errors.targetBranch = 'A branch name cannot contain spaces.';
+
+  const raw = typeof draft.maxWorkers === 'string' ? draft.maxWorkers.trim() : draft.maxWorkers;
+  const maxWorkers = typeof raw === 'string' ? (raw === '' ? NaN : Number(raw)) : raw;
+  if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > MAX_FACTORY_WORKERS) {
+    errors.maxWorkers = `Workers must be a whole number from 1 to ${MAX_FACTORY_WORKERS}.`;
+  }
+  return { name, targetBranch, maxWorkers, errors };
+}
+
+export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDraft): FactorySettingsResult {
+  const { name, targetBranch, maxWorkers, errors } = checkFields(draft);
+  const patch: FactoryPatch = {};
+  if (!errors.name && name !== factory.name) patch.name = name;
+  if (!errors.targetBranch && targetBranch !== factory.targetBranch) patch.targetBranch = targetBranch;
+  if (!errors.maxWorkers && maxWorkers !== factory.maxWorkers) patch.maxWorkers = maxWorkers;
+  if (draft.pushToRemote !== factory.pushToRemote) patch.pushToRemote = draft.pushToRemote;
+  if (draft.keepWarmManagers !== (factory.keepWarmManagers === true)) patch.keepWarmManagers = draft.keepWarmManagers;
+  if (draft.keepWarmWorkers !== (factory.keepWarmWorkers === true)) patch.keepWarmWorkers = draft.keepWarmWorkers;
+  return { patch, errors };
+}
+
+/** New factory: the settings fields plus the project and the factory manager to start. */
+export interface NewFactoryDraft extends FactorySettingsDraft {
+  projectId: string;
+  /** The factory manager's tool (CLI type id). */
+  cliType: string;
+  /** Optional: the goal, sent to the factory manager as its first prompt. */
+  firstInstruction: string;
+}
+
+export interface NewFactoryResult {
+  factory: CreateFactoryParams;
+  manager: { cliType: string; initialPrompt?: string };
+  errors: Partial<Record<keyof NewFactoryDraft, string>>;
+}
+
+/** Push starts off: the form turns it on once the project checkout is found to have a remote. */
+export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, firstInstruction: '' };
+}
+
+/** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */
+export function defaultManagerTool(tools: readonly string[], table: RoleEnforcementTable): string {
+  return tools.find(id => table[id]?.roles[FACTORY_MANAGER_ROLE_ID]?.level === 'full') ?? tools[0] ?? '';
+}
+
+export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
+  const { name, targetBranch, maxWorkers, errors } = checkFields(draft);
+  const allErrors: NewFactoryResult['errors'] = { ...errors };
+  if (!draft.projectId) allErrors.projectId = 'Choose a project.';
+  if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
+  const prompt = draft.firstInstruction.trim();
+  return {
+    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}) },
+    manager: { cliType: draft.cliType, ...(prompt ? { initialPrompt: prompt } : {}) },
+    errors: allErrors,
+  };
+}

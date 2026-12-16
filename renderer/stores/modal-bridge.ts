@@ -9,6 +9,8 @@
  */
 
 import { reactive } from 'vue';
+import { ADHOC } from '../components/settings/tools/role-form.js';
+import type { HookDenyRule } from '../../src/session/hooks/hook-policy.js';
 import { isValidContextLimits, type ContextLimits } from '../../src/session/context-limits.js';
 import { getTerminalManager } from '../runtime/terminal-provider.js';
 import { useEscProtection } from '../composables/useEscProtection.js';
@@ -248,6 +250,8 @@ export const dirPicker = reactive({
   loading: false,
   error: '',
   requestId: 0,
+  /** The New session role choice. Kept across close, so "Choose another tool" carries it to the next picker. */
+  roleId: ADHOC,
 });
 export function openDirPicker(
   cliType: string,
@@ -274,6 +278,9 @@ export function closeDirPicker(): void {
   dirPicker.machineId = '';
   dirPicker.loading = false;
   dirPicker.error = '';
+  // A finished or cancelled New session starts the next one as Ad hoc. "Choose another tool" only hides
+  // the picker (no close), so its role carries over.
+  dirPicker.roleId = ADHOC;
 }
 
 // ============================================================================
@@ -337,6 +344,10 @@ export interface ToolEditorComfyUiConfig {
 }
 
 export interface ToolEditorBridgeData {
+  /** Which CLI family this tool speaks; absent = not mapped. Saved on its own channel. */
+  provider?: string;
+  /** Deny rules in force per provider, shown read only. */
+  denyRulesByProvider?: Record<string, HookDenyRule[]>;
   /** Present = API tool; null/absent = a CLI spawned in a PTY. */
   api?: ToolEditorApiConfig | null;
   comfyUi?: ToolEditorComfyUiConfig | null;
@@ -354,10 +365,9 @@ export interface ToolEditorBridgeData {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  /** The one cache timer: null = Default, 0 = Off, N = custom minutes. */
+  cacheExpireMinutes?: number | null;
   contextWindow?: number;
   contextLimits?: ContextLimits | null;
   /** Keep-warm ping text; blank = the default. */
@@ -399,6 +409,12 @@ export function buildApiToolPayload(api: unknown): ToolEditorApiConfig | null {
   };
 }
 
+/** The editor's cache timer as a save option: a whole number >= 0, else Default (null). */
+function cacheTimerOption(value: unknown): number | null {
+  const minutes = typeof value === 'number' ? value : NaN;
+  return Number.isInteger(minutes) && minutes >= 0 ? minutes : null;
+}
+
 export function buildToolEditorOptions(values: Record<string, any>): {
   api?: ToolEditorApiConfig | null;
   comfyUi?: ToolEditorComfyUiConfig | null;
@@ -413,10 +429,8 @@ export function buildToolEditorOptions(values: Record<string, any>): {
   messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
-  cacheWarnMinutes?: number;
   overrunStopPercent?: number;
-  cacheExpireMinutes?: number;
-  noPromptCache?: boolean;
+  cacheExpireMinutes?: number | null;
   contextWindow?: number;
   contextLimits?: ContextLimits | null;
   keepWarmPrompt?: string;
@@ -455,10 +469,9 @@ export function buildToolEditorOptions(values: Record<string, any>): {
     saveMemoriesOnClose: values.saveMemoriesOnClose !== false,
     disabledHookInjections: values.disabledHookInjections ?? [],
     overrunStopPercent: Number(values.overrunStopPercent) > 0 ? Number(values.overrunStopPercent) : 0,
-    ...(Number(values.cacheWarnMinutes) > 0 ? { cacheWarnMinutes: Number(values.cacheWarnMinutes) } : {}),
-    ...(Number(values.cacheExpireMinutes) > 0 ? { cacheExpireMinutes: Number(values.cacheExpireMinutes) } : {}),
+    // Always stated: null = Default (clears the key), 0 = Off, N = custom minutes.
+    cacheExpireMinutes: cacheTimerOption(values.cacheExpireMinutes),
     mouseTracking: Boolean(values.mouseTracking),
-    noPromptCache: Boolean(values.noPromptCache),
     contextWindow: Number(values.contextWindow) > 0 ? Number(values.contextWindow) : 0,
     contextLimits: isValidContextLimits(values.contextLimits) ? { amber: values.contextLimits.amber, red: values.contextLimits.red } : null,
     keepWarmPrompt: typeof values.keepWarmPrompt === 'string' ? values.keepWarmPrompt.trim() : '',

@@ -49,8 +49,10 @@ export const useTodosStore = defineStore('todos', () => {
     await Promise.all([...new Set(sessionIds)].map(loadSession));
   }
 
+  /** One shared empty list: a fresh `[]` per call would defeat prop comparison on every row. */
+  const NO_TODOS: SessionTodo[] = [];
   function todosFor(sessionId: string): SessionTodo[] {
-    return bySession.get(sessionId) ?? [];
+    return bySession.get(sessionId) ?? NO_TODOS;
   }
 
   function errorFor(sessionId: string): string {

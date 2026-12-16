@@ -11,12 +11,13 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { sessionsState } from './screens/sessions-state.js';
 import { useAppStore } from './stores/app.js';
 import { startNewItemPulses } from './composables/useNewItemPulse.js';
+import { watchProjects } from './projects-sync.js';
 import { adoptTerminalHost, getTerminalManager } from './runtime/terminal-provider.js';
 import { getCliDisplayName } from './utils.js';
 import { initConfigCache } from './bindings.js';
 import { doSpawn, doSpawnShell, switchToSession, doCloseSession,
   bootstrap, teardown, startTimerRefresh, stopTimerRefresh,
-  setPendingContextText, restoreSnappedBackSession, refreshProjects, refreshSessions,
+  setPendingContextText, refreshProjects, refreshSessions,
   cycleActiveSession,
 } from './composables/useAppBootstrap.js';
 import { createWorkspaceKeyHandlers } from './keyboard/handlers/workspace-keys.js';
@@ -52,7 +53,7 @@ import {
   openRuntimeGroupMoveSubmenu,
 } from './stores/modal-bridge.js';
 import ItemEditor from './components/panels/ItemEditor.vue';
-import type { ScheduledTask } from '../../src/types/scheduled-task.js';
+import type { ScheduledTask } from '../src/types/scheduled-task.js';
 import {
   setPlanEditorOpener as setPlanEditorCompatibilityOpener,
   setItemEditorCloser as setItemEditorCompatibilityCloser,
@@ -85,7 +86,7 @@ import {
   PANE_SESSIONS,
   PANE_TERMINAL,
 } from './dock-types.js';
-import { confirmCloseSessionById, setSessionLocked, setSessionHidden, setSessionFrozen, setSessionKeepWarm } from './screens/sessions.js';
+import { confirmCloseSessionById, setSessionLocked, setSessionHidden, setSessionFrozen, setSessionKeepWarm, NAVIGATION_KEY_BUTTONS } from './screens/sessions.js';
 import { startRename } from './sidebar/session-services.js';
 
 // Sidebar components
@@ -99,6 +100,9 @@ import FirstRunOnboarding from './components/modals/FirstRunOnboarding.vue';
 // Settings tab components
 import BindingsTab from './components/settings/pages/BindingsTab.vue';
 import ToolsPage from './components/settings/tools/ToolsPage.vue';
+import RolesPage from './components/settings/tools/RolesPage.vue';
+import ProfileChip from './components/settings/tools/ProfileChip.vue';
+import { toolsNavRequest } from './components/settings/tools/tool-editor-view-state.js';
 import SessionListSettings from './components/settings/pages/SessionListSettings.vue';
 import ScheduledTasksTab from './components/settings/pages/ScheduledTasksTab.vue';
 import ProjectsTab from './components/settings/pages/ProjectsTab.vue';
@@ -129,12 +133,19 @@ const state = appStore.state;
 import { useChipBarStore } from './stores/chip-bar.js';
 import { useNavigationStore } from './stores/navigation.js';
 import { useSessionsScreenStore } from './stores/sessions-screen.js';
+import { useFactories } from './stores/factories.js';
+import { claimedFactorySessionIds } from './factory/factory-list.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
-import { resolveFocusSlot } from './composables/focus-slot.js';
+import { createSelectionKeyHandlers } from './keyboard/handlers/selection-keys.js';
+import { useSessionSelectionStore } from './stores/session-selection.js';
+import { useOpenGrid } from './composables/useOpenGrid.js';
 import { useLlmNotificationsStore } from './stores/llmNotifications.js';
 import { useFlashAttention } from './composables/useFlashAttention.js';
 import { listRegisteredPanes, useDockWorkspace } from './composables/useDockWorkspace.js';
 import { usePeerSessionPanes } from './composables/usePeerSessionPanes.js';
+import { useFactoryPane } from './composables/useFactoryPane.js';
+import { createFactoryNavigator, installFactoryNavigator, openNewFactory } from './factory/factory-navigator.js';
+import { PANE_FACTORY } from './factory/factory-pane.js';
 import { createDockViewRouting } from './composables/useDockViewRouting.js';
 import DockViewMenu from './components/dock/DockViewMenu.vue';
 import DockWorkspace from './components/dock/DockWorkspace.vue';
@@ -183,6 +194,8 @@ const dockAwareNavigation = {
     activateSession: (id) => navStore.activateSession(id),
     syncSidebarToSession: (id) => navStore.syncSidebarToSession(id),
     navigateToSession: (id) => navStore.navigateToSession(id),
+    isInGrid: (id) => state.gridSessions.has(id),
+    returnFromGrid: (id) => navStore.returnFromGrid(id),
   }),
 };
 const inputNavigation = {
@@ -379,9 +392,6 @@ const {
 } = useItemEditor({
   saveContext: (id, updates, pendingUnbinds) => onPlanContextSave(id, updates, pendingUnbinds),
 });
-let unsubSnapOut: (() => void) | null = null;
-let unsubSnapBack: (() => void) | null = null;
-let unsubFocusSlot: (() => void) | null = null;
 let unsubContextMenuAction: (() => void) | null = null;
 let unsubLlmNotify: (() => void) | null = null;
 let unsubFlashAttention: (() => void) | null = null;
@@ -417,6 +427,7 @@ const {
   loadToolForEdit,
   saveTool,
   onToolAdd,
+  setToolProvider,
   onToolClone,
   onToolDelete,
   onToolReorder,
@@ -455,6 +466,19 @@ const {
 });
 const { settingsVoiceConfig, loadVoiceConfig, onVoiceUpdateField } = useVoiceSettingsController();
 const peerSessionPanes = usePeerSessionPanes(dockWorkspace);
+const factoryPane = useFactoryPane(dockWorkspace);
+// The Factory pane moves the main area through the shell, never the dock directly.
+const uninstallFactoryNavigator = installFactoryNavigator(createFactoryNavigator({
+  navigateToSession: (id) => navStore.navigateToSession(id),
+  activateSession: (id) => navStore.activateSession(id),
+  syncSidebarToSession: (id) => navStore.syncSidebarToSession(id),
+  activatePane: async (paneId) => {
+    // Registration is watcher-driven; a pane opened in the same tick as the
+    // factory was selected must exist before it can be activated.
+    if (paneId === PANE_FACTORY) factoryPane.ensureOpen();
+    await activateDockPane(paneId);
+  },
+}));
 
 const firstRunOnboarding = useFirstRunOnboarding({
   getCompleted: () => configClient.configGetOnboardingCompleted(),
@@ -493,8 +517,8 @@ const {
   recreatePrefill,
   onSessionClick,
   onSessionRename,
-  onSessionSnapOut,
-  onSessionSnapBack,
+  onSessionMoveToGrid,
+  onSessionReturnFromGrid,
   onSpawn,
   onDirPickerSelect,
   installDirPickerBridge,
@@ -537,11 +561,12 @@ const contextMenuSessionFlags = computed(() => {
     hooked: !!s?.hooked,
     hidden: !!s?.hidden,
     remote: !!s?.remote,
+    factoryMember: !!s && claimedFactorySessionIds(useFactories().factories).has(s.id),
   };
 });
 
-const contextMenuIsSnappedOut = computed(() =>
-  !!contextMenu.sourceSessionId && state.snappedOutSessions.has(contextMenu.sourceSessionId),
+const contextMenuIsInGrid = computed(() =>
+  !!contextMenu.sourceSessionId && state.gridSessions.has(contextMenu.sourceSessionId),
 );
 
 watch(() => state.activeSessionId, (next, prev) => {
@@ -637,10 +662,25 @@ for (const handler of workspaceKeyHandlers) {
 }
 keyHandlerCleanups.push(registerKeyHandler(createVoiceKeyHandler(() => { void useVoiceCall().toggleTalk(); })));
 
-// ⧉ pop-out: snap the active terminal into its own window. The artifact pane
-// remains owned by the dock; SnapOutWindow renders only the terminal surface.
-function onArtifactPopOut(): void {
-  if (state.activeSessionId) void onSessionSnapOut(state.activeSessionId);
+// Session-list selection keys (Space, Esc, Shift+Enter); they act only while the list has focus.
+const sessionSelection = useSessionSelectionStore();
+const { canOpenGrid, openGrid } = useOpenGrid();
+for (const handler of createSelectionKeyHandlers({
+  selectedCount: () => sessionSelection.count,
+  clearSelection: () => sessionSelection.clear(),
+  toggleFocusedRow: () => {
+    const focused = navStore.focusedNavItem;
+    if (!focused || focused.type !== 'session-card') return false;
+    sessionSelection.toggle(focused.id);
+    return true;
+  },
+  openGrid: () => {
+    if (!canOpenGrid.value) return false;
+    void openGrid();
+    return true;
+  },
+})) {
+  keyHandlerCleanups.push(registerKeyHandler(handler));
 }
 
 // Session-card 📄 badge: an additional entry point that SHOWS (never toggles)
@@ -697,6 +737,9 @@ function onContextMenuAction(action: ContextMenuAction): void {
       setPendingContextText(null);
       openQuickSpawn((cliType, machineId) => { void onSpawn(cliType, machineId); }, undefined, true);
       break;
+    case 'new-factory':
+      void openNewFactory(target?.projectId ?? null);
+      break;
     case 'new-session-with-selection': {
       setPendingContextText(action.selectedText || null);
       openQuickSpawn((cliType, machineId) => { void onSpawn(cliType, machineId); }, undefined, true);
@@ -737,11 +780,11 @@ function onContextMenuAction(action: ContextMenuAction): void {
       if (sessionId) void runtimeGroupActions.removeFromGroup(sessionId);
       break;
     }
-    case 'snap-out':
-      if (sessionId) void onSessionSnapOut(sessionId);
+    case 'move-to-grid':
+      if (sessionId) void onSessionMoveToGrid(sessionId);
       break;
-    case 'snap-back':
-      if (sessionId) void onSessionSnapBack(sessionId);
+    case 'return-from-grid':
+      if (sessionId) void onSessionReturnFromGrid(sessionId);
       break;
   }
 }
@@ -778,6 +821,12 @@ function openSettingsTab(tabId: string): void {
 watch(settingsTab, () => {
   state.settingsTab = settingsTab.value;
 });
+
+/** Roles → "Open tool": land on the Tools page with that tool selected. */
+function openToolFromRoles(toolKey: string): void {
+  toolsNavRequest.selectKey = toolKey;
+  settingsTab.value = 'tools';
+}
 
 function onCloseSettings(): void {
   settingsVisible.value = false;
@@ -890,7 +939,6 @@ provideHelmPaneContext({
     removeSession: onGroupRemoveSession,
   },
   showArtifactsForSession: onShowArtifactsForSession,
-  popOutArtifacts: onArtifactPopOut,
 });
 
 // Rebuild the session list whenever runtime groups change (create/rename/close,
@@ -915,9 +963,11 @@ watch(() => {
 }, { flush: 'post' });
 
 let stopNewItemPulses: (() => void) | null = null;
+let stopWatchingProjects: (() => void) | null = null;
 
 onMounted(async () => {
   stopNewItemPulses = startNewItemPulses();
+  stopWatchingProjects = watchProjects();
   const dockLoad = await dockWorkspace.loadPersisted();
   dockWorkspace.switchSessionTabs(null, state.activeSessionId ?? null);
   if (dockLoad.source === 'persisted') syncViewFromDockLayout();
@@ -929,6 +979,7 @@ onMounted(async () => {
   // Subscribe app-wide, NOT from the Peers tab: an inbound pairing request must
   // raise its dialog even when Settings has never been opened this session.
   peerSessionPanes.start();
+  factoryPane.start();
   void artifactViewer.setActiveSession(state.activeSessionId ?? null);
 
   // One listener for the whole window. Workspace keys and the modal bridge
@@ -989,36 +1040,12 @@ onMounted(async () => {
 
     installDirPickerBridge();
 
-    // Snap-out / snap-back IPC listeners
-    unsubSnapOut = eventsClient.onSnapOut
-      ? eventsClient.onSnapOut((sessionId: string) => {
-          state.snappedOutSessions.add(sessionId);
-          const tm = getTerminalManager();
-          if (tm) tm.detachTerminal(sessionId, true);
-        })
-      : null;
-    unsubSnapBack = eventsClient.onSnapBack
-      ? eventsClient.onSnapBack((sessionId: string) => {
-          void restoreSnappedBackSession(sessionId);
-        })
-      : null;
-
-    // A popout pressed Ctrl+<n>: the main window owns slot→session ordering, so
-    // it resolves the slot and raises the owning window. Snapped-out sessions
-    // are excluded from the shortcut map, so every resolved session is local
-    // and we switch the main window to its terminal.
-    unsubFocusSlot = eventsClient.onFocusSlot
-      ? eventsClient.onFocusSlot((slot: number) => {
-          const sessionId = resolveFocusSlot(slot, sessionsScreenStore.sessionShortcutMap);
-          if (!sessionId) return;
-          void navStore.navigateToSession(sessionId);
-          void sessionsClient.sessionFocusWindow(sessionId);
-        })
-      : null;
+    // Grid placement (which sessions' terminals are in a grid window) is
+    // followed by useAppBootstrap's applyGridSnapshot, not here.
 
     unsubContextMenuAction = eventsClient.onContextMenuAction
       ? eventsClient.onContextMenuAction((action: ContextMenuAction) => {
-          contextMenu.sourceSessionId = action.targetSessionId;
+          contextMenu.sourceSessionId = action.targetSessionId ?? '';
           contextMenu.selectedText = action.selectedText;
           contextMenu.hasSelection = !!action.selectedText;
           onContextMenuAction(action);
@@ -1086,16 +1113,13 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopNewItemPulses?.();
+  stopWatchingProjects?.();
   peerSessionPanes.stop();
+  factoryPane.stop();
+  uninstallFactoryNavigator();
   for (const cleanup of keyHandlerCleanups.splice(0)) cleanup();
   uninstallKeyRouter?.();
   uninstallKeyRouter = null;
-  unsubSnapOut?.();
-  unsubSnapOut = null;
-  unsubSnapBack?.();
-  unsubSnapBack = null;
-  unsubFocusSlot?.();
-  unsubFocusSlot = null;
   unsubContextMenuAction?.();
   unsubContextMenuAction = null;
   unsubLlmNotify?.();
@@ -1206,19 +1230,27 @@ onUnmounted(() => {
             <SettingsPage
               :key="activeTab"
               :title="resolveSettingsPage(activeTab).label"
-              :flush="activeTab === 'tools'"
+              :flush="activeTab === 'tools' || activeTab === 'roles'"
+              :subtitle="activeTab === 'tools' ? 'CLI tools, API tools and ComfyUI' : activeTab === 'roles' ? 'What a session may do, on top of its tool' : undefined"
             >
+              <template v-if="activeTab === 'tools' || activeTab === 'roles'" #actions><ProfileChip /></template>
+              <RolesPage
+                v-if="activeTab === 'roles'"
+                @open-tool="openToolFromRoles"
+              />
               <ToolsPage
-                v-if="activeTab === 'tools'"
+                v-else-if="activeTab === 'tools'"
                 :tools="settingsTools"
                 :binding-profiles="toolEditorBindingProfiles"
                 :validate-name="validateCliTypeName"
                 :load="loadToolForEdit"
                 :save="saveTool"
                 :add="onToolAdd"
+                :set-provider="setToolProvider"
                 :clone="onToolClone"
                 :remove="onToolDelete"
                 :move="onToolReorder"
+                @open-roles="settingsTab = 'roles'"
               />
               <ProjectsTab
                 v-else-if="activeTab === 'projects'"
@@ -1330,7 +1362,7 @@ onUnmounted(() => {
       :context-menu-selected-text="contextMenu.selectedText"
       :context-menu-has-selection="contextMenu.hasSelection"
       :context-menu-position="contextMenu.position"
-      :context-menu-is-snapped-out="contextMenuIsSnappedOut"
+      :context-menu-is-in-grid="contextMenuIsInGrid"
       :context-menu-group-name="contextMenuGroupName"
       :context-menu-mode="contextMenu.mode"
       :context-menu-session-flags="contextMenuSessionFlags"
@@ -1344,6 +1376,7 @@ onUnmounted(() => {
       @close-session="(sessionId) => void doCloseSession(sessionId)"
       @context-menu-action="onContextMenuAction"
       @dir-select="onDirPickerSelect"
+      @choose-tool="(cliType) => openQuickSpawn((c, machineId) => { void onSpawn(c, machineId); }, cliType, true)"
       @binding-save="onBindingEditorSave"
       @task-created="onScheduledTaskCreated"
       @task-updated="onScheduledTaskUpdated"

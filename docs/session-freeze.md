@@ -5,32 +5,43 @@ the next prompt re-reads the whole context at full price. Helm makes that
 visible, stops nudging stale sessions, and finally freezes them so nothing
 wakes one by accident.
 
-## Thresholds (per CLI type)
+## The cache timer (per CLI type)
 
-| Setting | Default | Effect once exceeded |
-|---|---|---|
-| `cacheWarnMinutes` (short cache) | 5 | Row tint has faded out; Mess reminders stop; orange banner above the terminal |
-| `cacheExpireMinutes` (long cache) | 60 | Red banner, then `AutoFreezer` freezes the session |
+A CLI type has **one** prompt-cache timer, `cacheExpireMinutes`: the minutes
+after the last prompt at which its cache counts as expired. There is no early
+warning tier. The tool editor (Context & cache) offers it as one control:
 
-Both are edited in the CLI type editor and stored only when they differ from
-the default. A CLI type with **No prompt cache** (`noPromptCache`, for local models) is
-never stale: no fade, no banner, no Mess dormancy, no keep-warm, no auto-freeze.
+| Setting | Stored | Row fade | Keep-warm | Auto-freeze | Sent to phones |
+|---|---|---|---|---|---|
+| Default | key absent | over 60 min | ~10 s before 60 min | at 60 min | `cacheExpireMinutes: 60` |
+| Custom N (N ≥ 1) | `cacheExpireMinutes: N` | over N min | ~10 s before N | at N | `N` |
+| Off | `cacheExpireMinutes: 0` | never | disabled | never | `0` + `noPromptCache: true` |
+
+Past the timer: red banner, then `AutoFreezer` freezes the session. Off is for
+local models (ComfyUI tools start Off) or tools you do not want managed.
+Mess reminders are not on this timer at all: they fire on a session stopping
+with unread mail ([mess.md](mess.md#notifications)).
+
+**Migration.** The old short cache (`cacheWarnMinutes`) and the
+`noPromptCache` toggle were folded in on load (`normalizeToolConfig` in
+`src/config/loader-helpers.ts`): the long value wins, `cacheWarnMinutes` is
+dropped, and `noPromptCache: true` becomes `cacheExpireMinutes: 0`.
+
 The operator never shows a cache banner either. The clock is `lastPromptAt` (`src/session/prompt-staleness.ts`). The hook
 tracker restarts it on every context mutation: `UserPromptSubmit` (Mess pokes
 included), `PreToolUse`/`PostToolUse` (subagent results arrive here too), `SessionStart` (start/resume/clear/compact) and `PreCompact`.
 
 ```mermaid
 graph LR
-    P[prompt] -->|0 min| F[fresh: tinted row]
-    F -->|short cache| W[warn: faded, no Mess pokes, orange banner]
-    W -->|long cache| X[auto-frozen: hatched, blue banner, overlay]
+    P[prompt] -->|0 min| F[fresh: tinted row, fades over the cache timer]
+    F -->|cache timer| X[expired: red banner, then auto-frozen:<br/>hatched, blue banner, overlay]
     X -->|user ❄ / Unfreeze / MCP session_set_frozen| P
 ```
 
 ## What counts as a prompt
 
 - `UserPromptSubmit` hook — except a prompt starting `[HELM_MESS]`: a Mess
-  poke is Helm talking, and counting it would keep a dormant session awake.
+  poke is Helm talking, and counting it would keep a stale session from ever expiring.
 - Enter typed on the desktop (CLIs without hooks), unless the session is frozen.
 - A delivered `session_send_text` — the sender's message re-arms the recipient.
 - Thawing — so an auto-frozen session does not refreeze on the next tick.
@@ -48,7 +59,7 @@ missed:
   an error instead of a silent drop.
 
 `LoopDriver` never Stop-blocks a frozen session (a block is a new prompt), and
-`MessNotifier` skips it. The operator is never auto-frozen.
+`MessNotifier` skips it (frozen is the one condition both agree on). The operator is never auto-frozen. Neither is a factory member (`factoryId` set): frozen refuses all stdin, so a worker's report would never reach its SM and the factory would stall; the exemption is logged once at debug level.
 
 Ways to thaw: the row's ⋮ menu (or right-click the frozen terminal) →
 Unfreeze, the Unfreeze button on the terminal overlay, or MCP
@@ -89,8 +100,8 @@ when it runs.
 ## Keep warm
 
 The row's ⋮ → **Keep cache warm** sets `SessionInfo.keepWarm` (persisted) until
-it is switched off — no time limit. `KeepWarmer` then sends a ping **10 s before its short cache
-lapses** (`cacheWarnMinutes` − 10 s; 4:50 for 5 min), so the next real prompt
+it is switched off — no time limit. `KeepWarmer` then sends a ping **10 s before its cache timer
+lapses** (`cacheExpireMinutes` − 10 s; 59:50 for the 60 min default; never when Off), so the next real prompt
 still hits the cheap cache. Each ping costs one short turn, which is why it is
 opt-in. A legacy `keepWarmUntil` window in `sessions.yaml` loads as on. While it is on, AutoFreezer leaves the session
 alone.
@@ -124,27 +135,49 @@ the desktop row and Android session sheet read the same status.
 
 ```mermaid
 graph LR
-    P[last cache touch<br/>hook-stamped] -->|cacheWarnMinutes − 10 s| K{keep-warm on?}
+    P[last cache touch<br/>hook-stamped] -->|cacheExpireMinutes − 10 s| K{keep-warm on?}
     K -->|no / frozen / hookless / green| X[nothing]
     K -->|yes| W[wrap keepWarmPrompt in heartbeat markers] --> S[send]
     S -->|UserPromptSubmit hook| P
     S -->|no hook within 60 s| W
 ```
 
+### Factory managers sleep
+
+A factory manager (FM or SM: `factoryId` set and the managers role) that hands work
+out and waits would otherwise be pinged forever. `KeepWarmer` counts its pings in a row:
+after each ping (or compact) the first settled cache-clock value is that action's
+**mark**; the clock moving past the mark is real input (user, session or MCP prompt) or
+real work, which resets the count. At the due moment after
+`MANAGER_SLEEP_AFTER_PINGS` (3) idle pings it sends Esc, checks the session is not
+green (busy → skip, retry on the 60 s ping gap, no sleep), then runs Helm's quick
+compact with a handover naming its role and factory and telling it to re-read
+`factory_status` when woken. The session is then **asleep**: no pings, not frozen,
+messages still land. The compact's own reload sets a fresh mark, so it is not a wake;
+anything moving the clock past it wakes the session and pings resume. A failed compact
+is logged at warn and the session stays awake. Asleep is runtime only (cleared on
+close, keep-warm off, or restart). Workers and non-factory sessions never sleep.
+Logs: each idle ping's count, each sleep (session, factory, why), each wake (the clock
+move that woke it).
+
 ## Row status icons
 
 The ⋮ menu replaced the row's lock / freeze / eye / rename buttons. What they
-used to show now sits centred on the row: 🔒 locked, ❄️ frozen, ⏰ keep-warm —
-every one that applies, side by side. The phone shows the same icons on its
+used to show is one small icon on the row's first line: ❄️ frozen, 🔒 locked,
+🕒 scheduled task, ⏰ keep-warm, **most important only** (in that order). The
+row tooltip lists every one that applies — a row with four icons was noise
+long before it was informative. The phone still shows every icon on its
 session rows and after the name in the open session's header. The cache banner
 is drawn both above and below the terminal, where the eyes are while typing.
 
 ## On the phone
 
 `session_list` carries `frozen`, `lastPromptAtEpochMs` and the CLI type's
-resolved `cacheWarnMinutes` / `cacheExpireMinutes`. The Android chat shows the
-same orange / red / blue banner above the thread (with Unfreeze when frozen),
-and rows show the same 🔒 ❄️ ⏰ icons as the desktop (`locked`,
+resolved `cacheExpireMinutes` (0 = Off), plus `cacheWarnMinutes` (equal to it)
+and `noPromptCache` (when Off) for phone builds that predate the one timer; the
+key names are pinned by a contract test in `tests/helm-session-service.test.ts`.
+The Android chat shows the same red / blue banner above the thread (with Unfreeze when frozen),
+and rows show the 🔒 ❄️ ⏰ icons (all of them, unlike the desktop's single icon) (`locked`,
 `keepWarm` ride the summary too). A message refused because the session is frozen
 settles as `Delivery.Frozen` — matched on the desktop's "is frozen" wording —
 with an **Unfreeze & send** action that calls `session_set_frozen` and resends.

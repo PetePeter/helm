@@ -1,8 +1,14 @@
 import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
-import type { SessionMission } from '../../types/session.js';
+import type { SessionMission, SessionUpdatedEvent } from '../../types/session.js';
+import type { PlanItem } from '../../types/plan.js';
+import type { ArchiveRow } from '../../session/archive-list.js';
+import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
+import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
+import type { CloseReadiness } from '../../session/factory-close.js';
+import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import type { CreateMqttRuleParams, MqttBrokerConfig, MqttRule, MqttSnapshot, MqttTopicInfo, UpdateMqttRuleParams } from '../../types/mqtt-trigger.js';
 import type { RecycleBinActionResult, RecycleBinEntry, RecycleBinRestoreResult } from '../../types/recycle-bin.js';
 import type { RuntimeGroup } from '../../types/runtime-group.js';
@@ -17,11 +23,13 @@ import type { AutoMemorySettings, AutoMemoryState, SilentRunResult } from '../..
 import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
-import type { ApiToolConfig as ApiToolOptions, WorkspaceLayoutProfile } from '../../config/loader.js';
+import type { ApiToolConfig as ApiToolOptions } from '../../config/loader.js';
 import type { VoiceConfig } from '../../config/loader.js';
 import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-manager.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
 import type { ChatUploadedAttachment } from '../../session/chat/chat-bridge.js';
+import type { ReleaseListResult } from '../../session/release-list.js';
+import type { SandboxPublicInfo } from '../../utils/sandbox.js';
 import {
   createPreloadDomains,
   type HelmPreloadApi,
@@ -52,15 +60,62 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
    */
   sessionClose: (id: string) => ipcRenderer.invoke('session:close', id),
 
-  /**
-   * Snap out a session to a child window
-   */
-  sessionSnapOut: (id: string) => ipcRenderer.invoke('session:snapOut', id),
+  // ========================================================================
+  // Grid window (multi-session tiles). See docs/grid-window.md.
+  // ========================================================================
 
-  /**
-   * Snap back a session to the main window
-   */
-  sessionSnapBack: (id: string) => ipcRenderer.invoke('session:snapBack', id),
+  /** Open a NEW grid window with these sessions; any already in a grid move out of it. */
+  gridOpen: (sessionIds: string[]): Promise<{ success: boolean; gridId?: number; error?: string }> =>
+    ipcRenderer.invoke('grid:open', sessionIds),
+
+  /** Where every grid session lives right now. */
+  gridGetSnapshot: (): Promise<GridSnapshot> => ipcRenderer.invoke('grid:getSnapshot'),
+
+  /** Which grid window has OS focus (null when none does): the one window the gamepad drives. */
+  gridGetPadOwner: (): Promise<number | null> => ipcRenderer.invoke('grid:getPadOwner'),
+
+  /** From a grid window: its own id, name and remembered font for this monitor. */
+  gridGetWindowInfo: (): Promise<GridWindowInfo | null> => ipcRenderer.invoke('grid:getWindowInfo'),
+
+  /** Bring a session's terminal back to the main window; its grid tile becomes a placeholder. */
+  gridPullToMain: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:pullToMain', sessionId),
+
+  /** Take a placeholder tile's session back from the main window into its grid. */
+  gridTakeBack: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:takeBack', sessionId),
+
+  /** Drop a tile from its grid (a session still shown there returns to main). */
+  gridRemoveTile: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:removeTile', sessionId),
+
+  /** Raise a session's grid window and focus its tile. */
+  gridFocusSession: (sessionId: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('grid:focusSession', sessionId),
+
+  /** Remember the grid terminal font for this window's monitor. */
+  gridSetFont: (font: number): Promise<{ success: boolean }> => ipcRenderer.invoke('grid:setFont', font),
+
+  /** Subscribe to placement changes (every window gets them). */
+  onGridChanged: (callback: (snapshot: GridSnapshot) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: GridSnapshot) => { callback(snapshot); };
+    ipcRenderer.on('grid:changed', listener);
+    return () => ipcRenderer.removeListener('grid:changed', listener);
+  },
+
+  /** Subscribe to the focused grid window changing (every window gets it). */
+  onGridPadOwner: (callback: (gridId: number | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, gridId: number | null) => { callback(gridId); };
+    ipcRenderer.on('grid:pad-owner', listener);
+    return () => ipcRenderer.removeListener('grid:pad-owner', listener);
+  },
+
+  /** In a grid window: the main window asked to focus this session's tile. */
+  onGridFocusTile: (callback: (sessionId: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, sessionId: string) => { callback(sessionId); };
+    ipcRenderer.on('grid:focus-tile', listener);
+    return () => ipcRenderer.removeListener('grid:focus-tile', listener);
+  },
 
   /**
    * Rename a session
@@ -144,18 +199,12 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   userTaskSaveAttachment: (taskId: string, attachmentId: string): Promise<string | null> =>
     ipcRenderer.invoke('userTask:saveAttachment', taskId, attachmentId),
 
-  /**
-   * From a snapped-out window: ask the main window to resolve a Ctrl+<n>
-   * display slot and focus the owning session's window.
-   */
-  sessionRequestFocusSlot: (slot: number) => ipcRenderer.invoke('session:requestFocusSlot', slot),
-
-  /** Forward an action from a popped-out terminal to the main window's shared UI. */
+  /** Forward an action from a grid tile's terminal to the main window's shared UI. */
   sessionDispatchContextMenuAction: (action: ContextMenuAction): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('session:dispatchContextMenuAction', action),
 
   /**
-   * Raise the window that owns a session (main or a child popout).
+   * Raise the window that owns a session (main or a grid).
    */
   sessionFocusWindow: (id: string) => ipcRenderer.invoke('session:focusWindow', id),
 
@@ -348,6 +397,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       order: string[];
       collapsed: string[];
       bookmarked?: string[];
+      sessionPreviewLines?: number;
       sessionPreviewMode?: 'on' | 'off' | 'selected-only';
     }>,
 
@@ -355,6 +405,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     order: string[];
     collapsed: string[];
     bookmarked?: string[];
+    sessionPreviewLines?: number;
     sessionPreviewMode?: 'on' | 'off' | 'selected-only';
   }) =>
     ipcRenderer.invoke('config:setSessionGroupPrefs', prefs),
@@ -375,16 +426,13 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
 
 
 
-  /**
-   * Get the renderer-owned versioned dock workspace for a window profile.
-   * Omitting the profile keeps the main window's original storage key.
-   */
-  configGetWorkspaceLayout: (profile?: WorkspaceLayoutProfile) =>
-    ipcRenderer.invoke('config:getWorkspaceLayout', profile) as Promise<unknown>,
+  /** Get the renderer-owned versioned dock workspace. */
+  configGetWorkspaceLayout: () =>
+    ipcRenderer.invoke('config:getWorkspaceLayout') as Promise<unknown>,
 
-  /** Persist the renderer-owned versioned dock workspace for a window profile. */
-  configSetWorkspaceLayout: (layout: unknown, profile?: WorkspaceLayoutProfile) =>
-    ipcRenderer.invoke('config:setWorkspaceLayout', layout, profile),
+  /** Persist the renderer-owned versioned dock workspace. */
+  configSetWorkspaceLayout: (layout: unknown) =>
+    ipcRenderer.invoke('config:setWorkspaceLayout', layout),
 
   configGetEditorPrefs: () => ipcRenderer.invoke('config:getEditorPrefs') as Promise<{
     contextEditorHeight?: number;
@@ -404,10 +452,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Claim the current renderer as the terminal owner and return PTY replay. */
   terminalAttach: (sessionId: string) =>
     ipcRenderer.invoke('terminal:attach', sessionId) as Promise<{ success: boolean; replay?: string; error?: string }>,
-
-  /** Release the current renderer before a terminal moves to another window. */
-  terminalDetach: (sessionId: string) =>
-    ipcRenderer.invoke('terminal:detach', sessionId) as Promise<{ success: boolean; error?: string }>,
 
   /** Spawn a new embedded PTY terminal */
   ptySpawn: (sessionId: string, command: string, args: string[], cwd?: string, cliType?: string, contextText?: string, resumeSessionName?: string) =>
@@ -554,8 +598,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   },
 
   /** Subscribe to session metadata updates such as renames. */
-  onSessionUpdated: (callback: (session: { id: string; name: string; cliType: string; workingDir?: string; title?: string; windowId?: number; state?: string; lastOutputAt?: number; frozen?: boolean; hidden?: boolean }) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: any) => { callback(data); };
+  onSessionUpdated: (callback: (session: SessionUpdatedEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: SessionUpdatedEvent) => { callback(data); };
     ipcRenderer.on('session:updated', listener);
     return () => ipcRenderer.removeListener('session:updated', listener);
   },
@@ -571,28 +615,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   ackSessionMessageFlight: (flightId: string): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('session:message-flight-ack', flightId),
 
-  /** Subscribe to snap-out events */
-  onSnapOut: (callback: (sessionId: string) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, sessionId: string) => { callback(sessionId); };
-    ipcRenderer.on('session:snapOut', listener);
-    return () => ipcRenderer.removeListener('session:snapOut', listener);
-  },
-
-  /** Subscribe to snap-back events */
-  onSnapBack: (callback: (sessionId: string) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, sessionId: string) => { callback(sessionId); };
-    ipcRenderer.on('session:snapBack', listener);
-    return () => ipcRenderer.removeListener('session:snapBack', listener);
-  },
-
-  /** Subscribe to Ctrl+<n> focus-slot requests forwarded from popout windows. */
-  onFocusSlot: (callback: (slot: number) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, slot: number) => { callback(slot); };
-    ipcRenderer.on('session:focusSlot', listener);
-    return () => ipcRenderer.removeListener('session:focusSlot', listener);
-  },
-
-  /** Subscribe to context-menu actions forwarded from snapped-out windows. */
+  /** Subscribe to context-menu actions forwarded from grid windows. */
   onContextMenuAction: (callback: (action: ContextMenuAction) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, action: ContextMenuAction) => { callback(action); };
     ipcRenderer.on('session:contextMenuAction', listener);
@@ -610,11 +633,21 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
    */
   hooksGetStatus: () => ipcRenderer.invoke('hooks:getStatus'),
 
-  /** Install (or bring current) Helm's hook block in a CLI's user-level config. */
-  hooksInstall: (cliTypeId: string) => ipcRenderer.invoke('hooks:install', cliTypeId),
+  /**
+   * Hook install state per LOGIN FOLDER — a second Claude/Codex account runs the
+   * same CLI under another CLAUDE_CONFIG_DIR / CODEX_HOME. One entry per folder,
+   * with the CLI types that share it; default folders are always listed.
+   */
+  hooksGetLoginFolders: () => ipcRenderer.invoke('hooks:getLoginFolders'),
 
-  /** Remove Helm's hook block from a CLI's user-level config. Reversible. */
-  hooksUninstall: (cliTypeId: string) => ipcRenderer.invoke('hooks:uninstall', cliTypeId),
+  /**
+   * Install (or bring current) Helm's hook block in a CLI's user-level config.
+   * `loginDir` selects a non-default login folder and must be one hooksGetLoginFolders listed.
+   */
+  hooksInstall: (provider: string, loginDir?: string) => ipcRenderer.invoke('hooks:install', provider, loginDir),
+
+  /** Remove Helm's hook block from a CLI's user-level config (optionally one login folder). Reversible. */
+  hooksUninstall: (provider: string, loginDir?: string) => ipcRenderer.invoke('hooks:uninstall', provider, loginDir),
 
   /** Auto memory: the recording model, the two switches, and the models the picker lists. */
   configGetAutoMemory: (): Promise<AutoMemoryState> => ipcRenderer.invoke('config:getAutoMemory'),
@@ -785,10 +818,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
-      cacheWarnMinutes?: number;
       overrunStopPercent?: number;
-      cacheExpireMinutes?: number;
-      noPromptCache?: boolean;
+      cacheExpireMinutes?: number | null;
       keepWarmPrompt?: string;
       mouseTracking?: boolean;
       submitSuffix?: string;
@@ -811,10 +842,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
-      cacheWarnMinutes?: number;
       overrunStopPercent?: number;
-      cacheExpireMinutes?: number;
-      noPromptCache?: boolean;
+      cacheExpireMinutes?: number | null;
       keepWarmPrompt?: string;
       mouseTracking?: boolean;
       submitSuffix?: string;
@@ -886,15 +915,28 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       installerUrl: string;
       installerSize?: number;
     } | null;
+    /** Why no check ran; absent when GitHub answered. */
+    unavailable?: string;
   }> => ipcRenderer.invoke('update:check'),
 
   /**
-   * Download the installer, silent-install, and restart Helm. Progress
-   * arrives via onUpdateProgress; the app quits about a second after
+   * Every installable GitHub release for the Settings version picker, newest
+   * first: stable releases with a Windows installer only, current version flagged.
+   * Never rejects — a dead network or rate limit answers with `error` beside
+   * whatever cached list is still known. `force` skips the short cache.
+   */
+  updateListReleases: (options?: { force?: boolean }): Promise<ReleaseListResult> =>
+    ipcRenderer.invoke('update:listReleases', options),
+
+  /**
+   * Install a published release by VERSION (`'4.14.5'`): main finds it in its
+   * own release list, downloads that release's installer, silent-installs, and
+   * restarts Helm. Never takes a URL. Admin only; refused in dev builds.
+   * Progress arrives via onUpdateProgress; the app quits about a second after
    * this resolves.
    */
-  updateInstall: (installerUrl: string): Promise<{ success: boolean; error?: string }> =>
-    ipcRenderer.invoke('update:install', installerUrl),
+  updateInstall: (version: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('update:install', version),
 
   /** 'auto' checks at launch; 'manual' only via Settings → Updates → Check now. */
   updateGetMode: (): Promise<'auto' | 'manual'> => ipcRenderer.invoke('update:getMode'),
@@ -904,6 +946,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
 
   /** Get app version from package.json via Electron */
   appGetVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
+  appGetSandbox: (): Promise<SandboxPublicInfo> => ipcRenderer.invoke('app:getSandbox'),
 
   /** Notify the main process that the renderer has finished startup. */
   appStartupReady: (): Promise<void> => {
@@ -935,22 +978,26 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   // ─── Directory Plans ────────────────────────────────────
 
   /** Get all plan items for a directory */
-  planList: (dirPath: string) =>
+  planList: (dirPath: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:list', dirPath),
+
+  /** Archived plans, sequences and contexts for a directory's project (read-only, newest first) */
+  planArchiveList: (dirPath: string): Promise<ArchiveRow[]> =>
+    ipcRenderer.invoke('plan:archive-list', dirPath),
 
   /** Create a new plan item */
   planCreate: (dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research', autoImplement?: boolean) =>
     ipcRenderer.invoke('plan:create', dirPath, title, description, type, autoImplement),
 
   /** Update a plan item's title, description, and/or type */
-  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean }) =>
+  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean; completionRecap?: boolean }) =>
     ipcRenderer.invoke('plan:update', id, updates),
 
   /** Delete a plan item */
   planDelete: (id: string) =>
     ipcRenderer.invoke('plan:delete', id),
 
-  /** Delete all completed (done) plan items for a directory */
+  /** Archive all completed (done) plan items for a directory (P-2600) */
   planClearCompleted: (dirPath: string): Promise<number> =>
     ipcRenderer.invoke('plan:clearCompleted', dirPath),
   planCleanupCounts: (dirPath: string): Promise<{ donePlans: number; emptySequences: number; unreferencedContexts: number; unusedContexts: number }> =>
@@ -992,11 +1039,11 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   planRejectSuggestion: (id: string) => ipcRenderer.invoke('plan:rejectSuggestion', id),
 
   /** Get ready plans for a directory */
-  planStartableForDir: (dirPath: string) =>
+  planStartableForDir: (dirPath: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:startableForDir', dirPath),
 
   /** Get plans claimed by a specific session */
-  planDoingForSession: (sessionId: string) =>
+  planDoingForSession: (sessionId: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:doingForSession', sessionId),
 
   /** Get all active plans for a directory across sessions */
@@ -1314,6 +1361,43 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     return () => ipcRenderer.removeListener('mqtt:changed', listener);
   },
 
+  /** Software Factory: the tree (factory -> members), roles, factory CRUD, attaching an ad hoc session */
+  factoryStatus: (): Promise<FactoryStatus> => ipcRenderer.invoke('factory:status'),
+  factoryRoles: (): Promise<RoleDefinition[]> => ipcRenderer.invoke('factory:roles'),
+  /** Per CLI type id and restricted role id: how much of the role that CLI can enforce (full | partial | none) and why. */
+  factoryEnforcement: (): Promise<RoleEnforcementTable> => ipcRenderer.invoke('factory:enforcement'),
+  /** New session with a role (or a new factory's manager, with factoryId): the same spawn as session_create. roleWarning is set when the tool enforces the role only partly or not at all. */
+  createSessionWithRole: (params: RoleSessionParams): Promise<{ id: string; roleWarning?: string }> =>
+    ipcRenderer.invoke('session:create-with-role', params),
+  /** Create or patch a role (the Roles page); adhoc is refused. */
+  factoryRoleSet: (input: Partial<RoleDefinition> & { id: string }): Promise<RoleDefinition> => ipcRenderer.invoke('factory:role-set', input),
+  /** Delete a custom role; built-ins are refused. */
+  factoryRoleDelete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke('factory:role-delete', id),
+  /** Sessions per role id, for the in-use warning before a delete. */
+  factoryRoleUsage: (): Promise<RoleUsage> => ipcRenderer.invoke('factory:role-usage'),
+  /** Subscription accounts with their latest reading and the factory cap verdict (Tools → Account card). */
+  factoryAccounts: (): Promise<QuotaAccountView[]> => ipcRenderer.invoke('factory:accounts'),
+  factoryCreate: (params: CreateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:create', params),
+  /** The checkout's current branch (the New factory target default); null outside a repo or on a detached HEAD. */
+  factoryCurrentBranch: (dirPath: string): Promise<string | null> => ipcRenderer.invoke('factory:current-branch', dirPath),
+  /** Whether the checkout has a git remote (the New factory push default); false outside a repo. */
+  factoryHasRemote: (dirPath: string): Promise<boolean> => ipcRenderer.invoke('factory:has-remote', dirPath),
+  factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
+  /** Close a factory: refused with the failing checks unless factoryCloseCheck passes; closes its manager, deletes the record. */
+  factoryDelete: (id: string): Promise<{ ok: true; closedSessionIds: string[] }> => ipcRenderer.invoke('factory:delete', id),
+  /** The close checklist (read-only); pass sequenceId to judge one sequence. */
+  factoryCloseCheck: (id: string, sequenceId?: string): Promise<CloseReadiness> => ipcRenderer.invoke('factory:close-check', id, sequenceId),
+  /** Remove a sequence from a factory: refused with the failing checks unless factoryCloseCheck(id, sequenceId) passes; closes its sequence manager, keeps its plans. */
+  factoryRemoveSequence: (id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[]; notes: string[] }> =>
+    ipcRenderer.invoke('factory:remove-sequence', id, sequenceId),
+  factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
+  factoryAttach: (sessionId: string, factoryId: string): Promise<{ ok: true; sessionId: string; factoryId: string }> => ipcRenderer.invoke('factory:attach', sessionId, factoryId),
+  onFactoryChanged: (callback: (status: FactoryStatus) => void) => {
+    const listener = (_e: unknown, status: FactoryStatus) => { callback(status); };
+    ipcRenderer.on('factory:changed', listener);
+    return () => ipcRenderer.removeListener('factory:changed', listener);
+  },
+
   /** Subscribe to scheduled task history change events */
   onScheduledTaskHistoryChanged: (callback: () => void) => {
     const listener = () => { callback(); };
@@ -1463,8 +1547,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   },
 
   /** Subscribe to durable-memory invalidation for the owning session. */
-  onMemoryChanged: (callback: (event: { sessionId?: string }) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: { sessionId?: string }) => { callback(data); };
+  onMemoryChanged: (callback: (event: { type?: string; sessionId?: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: { type?: string; sessionId?: string }) => { callback(data); };
     ipcRenderer.on('memory:changed', listener);
     return () => ipcRenderer.removeListener('memory:changed', listener);
   },

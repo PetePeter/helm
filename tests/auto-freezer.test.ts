@@ -11,10 +11,10 @@ vi.mock('../src/utils/logger.js', () => ({
 const MIN = 60_000;
 const NOW = 10_000 * MIN;
 
-function setup(patch: Record<string, unknown> = {}) {
+function setup(patch: Record<string, unknown> = {}, cacheExpireMinutes = 60) {
   const sessions = new SessionManager();
   sessions.addSession({ id: 's1', name: 'worker', cliType: 'test', processId: 1, workingDir: 'C:/w', ...patch });
-  const freezer = new AutoFreezer(sessions, () => ({ cacheExpireMinutes: 60 }), { now: () => NOW });
+  const freezer = new AutoFreezer(sessions, () => ({ cacheExpireMinutes }), { now: () => NOW });
   return { sessions, freezer };
 }
 
@@ -43,11 +43,28 @@ describe('AutoFreezer', () => {
     expect(off.sessions.getSession('s1')?.frozen).toBe(true);
   });
 
+  it('never freezes a factory member, and logs the exemption once', async () => {
+    const { logger } = await import('../src/utils/logger.js');
+    vi.mocked(logger.debug).mockClear();
+    const { sessions, freezer } = setup({ lastPromptAt: NOW - 61 * MIN, factoryId: 'f1' });
+    freezer.tick();
+    freezer.tick();
+    expect(sessions.getSession('s1')?.frozen).toBeFalsy();
+    expect(vi.mocked(logger.debug)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(logger.debug).mock.calls[0][0]).toContain('factory member');
+  });
+
   it('thawing restarts the clock so the session does not refreeze on the next tick', () => {
     const { sessions, freezer } = setup({ lastPromptAt: NOW - 61 * MIN });
     freezer.tick();
     sessions.setSessionFrozen('s1', false, NOW);
     freezer.tick();
     expect(sessions.getSession('s1')?.frozen).toBe(false);
+  });
+
+  it('never freezes a tool whose cache timer is Off (0)', () => {
+    const { sessions, freezer } = setup({ lastPromptAt: 0 }, 0);
+    freezer.tick();
+    expect(sessions.getSession('s1')?.frozen).toBeFalsy();
   });
 });

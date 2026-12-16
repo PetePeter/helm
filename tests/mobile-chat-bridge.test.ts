@@ -193,10 +193,10 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(links.sent[1].payload[0]).toBe(0x7b);
   });
 
-  it('stays available with no phone linked, so the journal still takes the message', async () => {
+  it('stays available with no phone linked, so the journal still takes the message (saved for desktop Chat)', async () => {
     expect(bridge.isAvailable()).toBe(true);
     await expect(bridge.sendToSession({ sessionId: 's1', text: 'hello' }))
-      .resolves.toEqual({ sent: false, reason: 'No phone is linked' });
+      .resolves.toEqual({ sent: false, saved: true, reason: 'No phone is linked' });
     expect(journal.since(0).map(entry => entry.record.text)).toEqual(['hello']);
   });
 
@@ -350,7 +350,7 @@ describe('MobileChatBridge as a chat surface', () => {
     links.online.add(second.machineId);
     links.failSendTo = 'phone-machine';
 
-    await expect(bridge.sendToSession({ sessionId: 's1', text: 'hi' })).resolves.toEqual({ sent: true });
+    await expect(bridge.sendToSession({ sessionId: 's1', text: 'hi' })).resolves.toEqual({ sent: true, saved: true });
   });
 
   it('carries an attachment path and the voice flag through to the record', async () => {

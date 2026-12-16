@@ -11,12 +11,20 @@
  */
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import type { ChatTurnUsage } from './chat/chat-bridge.js';
 
 export type Json = Record<string, unknown>;
 
 /** Enough to hold the last reply even behind a large tool result; logs run to hundreds of MB. */
 const TAIL_BYTES = 1024 * 1024;
+
+/**
+ * Where the search starts. The last reply is nearly always within the last few
+ * KB, so reading the whole 1 MB tail (a 1 MB read, decode and split) per look is
+ * mostly waste; the window widens only when a narrower one holds no usage.
+ */
+const FIRST_WINDOW_BYTES = 64 * 1024;
 
 function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -92,30 +100,59 @@ function measuredAtIso(value: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-/** The last `maxBytes` of a file as lines; a line cut by the window's start is dropped. */
-export function tailLines(path: string, maxBytes: number): string[] {
+/** The windows to try, narrowest first, ending at `maxBytes`. */
+function tailWindows(maxBytes: number): number[] {
+  const windows: number[] = [];
+  for (let size = Math.min(FIRST_WINDOW_BYTES, maxBytes); size < maxBytes; size *= 4) windows.push(size);
+  windows.push(maxBytes);
+  return windows;
+}
+
+interface Tail {
+  lines: string[];
+  /** The window reached the start of the file, so a wider one would see nothing new. */
+  wholeFile: boolean;
+}
+
+function toTail(buffer: Buffer, start: number): Tail {
+  const lines = buffer.toString('utf8').split(/\r?\n/);
+  // A line cut by the window's start is dropped.
+  return { lines: start > 0 ? lines.slice(1) : lines, wholeFile: start === 0 };
+}
+
+function readTail(path: string, maxBytes: number): Tail {
   const fd = openSync(path, 'r');
   try {
     const size = fstatSync(fd).size;
     const start = Math.max(0, size - maxBytes);
     const buffer = Buffer.alloc(size - start);
     const read = readSync(fd, buffer, 0, buffer.length, start);
-    const lines = buffer.subarray(0, read).toString('utf8').split(/\r?\n/);
-    return start > 0 ? lines.slice(1) : lines;
+    return toTail(buffer.subarray(0, read), start);
   } finally {
     closeSync(fd);
   }
 }
 
-/** Read the latest usage in a bounded transcript tail and preserve its timestamp. */
-export function readTranscriptUsageDetails(path: string | undefined, tailBytes = TAIL_BYTES): TranscriptUsageResult {
-  if (!path) return { status: 'unavailable' };
-  let lines: string[];
+async function readTailAsync(path: string, maxBytes: number): Promise<Tail> {
+  const handle = await open(path, 'r');
   try {
-    lines = tailLines(path, tailBytes);
-  } catch {
-    return { status: 'unavailable' };
+    const { size } = await handle.stat();
+    const start = Math.max(0, size - maxBytes);
+    const buffer = Buffer.alloc(size - start);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+    return toTail(buffer.subarray(0, bytesRead), start);
+  } finally {
+    await handle.close();
   }
+}
+
+/** The last `maxBytes` of a file as lines; a line cut by the window's start is dropped. */
+export function tailLines(path: string, maxBytes: number): string[] {
+  return readTail(path, maxBytes).lines;
+}
+
+/** The newest usage in these lines, scanning backwards. */
+function usageInLines(lines: string[]): TranscriptUsageResult {
   for (let i = lines.length - 1; i >= 0; i--) {
     let line: Json | undefined;
     try {
@@ -133,6 +170,47 @@ export function readTranscriptUsageDetails(path: string | undefined, tailBytes =
     }
   }
   return { status: 'no-usage' };
+}
+
+/**
+ * Read the latest usage in a bounded transcript tail and preserve its timestamp.
+ * A narrower window's lines are a suffix of a wider one's, so the first window
+ * holding any usage holds the same newest usage the whole tail would.
+ */
+export function readTranscriptUsageDetails(path: string | undefined, tailBytes = TAIL_BYTES): TranscriptUsageResult {
+  if (!path) return { status: 'unavailable' };
+  let result: TranscriptUsageResult = { status: 'no-usage' };
+  for (const window of tailWindows(tailBytes)) {
+    let tail: Tail;
+    try {
+      tail = readTail(path, window);
+    } catch {
+      return { status: 'unavailable' };
+    }
+    result = usageInLines(tail.lines);
+    if (result.status === 'usage' || tail.wholeFile) break;
+  }
+  return result;
+}
+
+/** `readTranscriptUsageDetails` without blocking the event loop on the file. */
+export async function readTranscriptUsageDetailsAsync(
+  path: string | undefined,
+  tailBytes = TAIL_BYTES,
+): Promise<TranscriptUsageResult> {
+  if (!path) return { status: 'unavailable' };
+  let result: TranscriptUsageResult = { status: 'no-usage' };
+  for (const window of tailWindows(tailBytes)) {
+    let tail: Tail;
+    try {
+      tail = await readTailAsync(path, window);
+    } catch {
+      return { status: 'unavailable' };
+    }
+    result = usageInLines(tail.lines);
+    if (result.status === 'usage' || tail.wholeFile) break;
+  }
+  return result;
 }
 
 /** Chat-badge API: unreadable transcripts and logs without usage have no badge. */

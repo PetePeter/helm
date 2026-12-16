@@ -7,11 +7,14 @@ import {
   handlePlanScreenDpad,
   handlePlanScreenAction,
 } from '../plans/plan-screen.js';
+import { planListState } from '../plans/plan-list-state.js';
+import { collapseArchiveRow } from '../plans/plan-archive-state.js';
 import { handleSessionsScreenButton } from '../screens/sessions.js';
 import { useModalStack } from './useModalStack.js';
 import { useModalKeyboardBridge } from './useModalKeyboardBridge.js';
 import { isAnyBridgeModalVisible } from '../stores/modal-bridge.js';
 import type { PaneId } from '../dock-types.js';
+import { getPanePadHandler } from '../input/pane-pad-handlers.js';
 
 type MainViewState = 'terminal' | 'plan';
 
@@ -64,6 +67,7 @@ export function useInputRouter(deps: InputRouterDeps) {
     const root = focusedPaneRoot(paneId);
     if (!root) return false;
     restorePaneItemFocus(paneId, root);
+    if (getPanePadHandler(paneId)?.(button)) return true;
     const dir = toDirection(button);
     if (dir) {
       navigateFocus(dir === 'up' || dir === 'left' ? -1 : 1, root);
@@ -130,6 +134,7 @@ export function useInputRouter(deps: InputRouterDeps) {
     if ((routeByFocus ? focusedPane === 'plan-screen' : deps.activeView.value === 'plan')) {
       const dir = toDirection(button);
       if (dir) { handlePlanScreenDpad(dir); return; }
+      if (button === 'B' && planListState.view === 'archive' && collapseArchiveRow()) return;
       if (button === 'B') { void deps.navStore.closePlan(); return; }
       if (handlePlanScreenAction(button)) return;
     }

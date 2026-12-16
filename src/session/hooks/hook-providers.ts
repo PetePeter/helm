@@ -21,8 +21,6 @@ export interface HookProviderConfig {
   configPath: string;
   /** Event names registered, spelled the way this CLI spells them. */
   events: string[];
-  /** Whether PostToolUse replies can add context beside the tool result. */
-  postToolUseContext: boolean;
 }
 
 export const HOOK_PROVIDERS: HookProviderConfig[] = [
@@ -33,21 +31,18 @@ export const HOOK_PROVIDERS: HookProviderConfig[] = [
     // StopFailure is Claude's alone — the turn died on an API error (the
     // usage-limit stall), reported as fact instead of guessed from silence.
     events: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'StopFailure', 'SubagentStart'],
-    postToolUseContext: true,
   },
   {
     provider: 'codex',
     label: 'Codex',
     configPath: '~/.codex/hooks.json',
     events: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'SubagentStart'],
-    postToolUseContext: true,
   },
   {
     provider: 'copilot',
     label: 'GitHub Copilot CLI',
     configPath: '~/.copilot/hooks/helm.json',
     events: ['sessionStart', 'userPromptSubmitted', 'userPromptTransformed', 'preToolUse', 'postToolUse', 'preCompact', 'agentStop', 'subagentStart'],
-    postToolUseContext: true,
   },
 ];
 
@@ -55,8 +50,16 @@ export function getHookProviderConfig(provider: string): HookProviderConfig | nu
   return HOOK_PROVIDERS.find((entry) => entry.provider === provider) ?? null;
 }
 
-export function supportsPostToolUseContext(provider: string): boolean {
-  return getHookProviderConfig(provider)?.postToolUseContext === true;
+/**
+ * The provider a CLI type maps to. The top-level mapping is authoritative
+ * (auto-migrated, dropdown-editable); the legacy hooks block is the fallback
+ * for entries that predate it. `null` is an explicit "Not mapped" — it answers
+ * the question, so the legacy fallback must NOT resurrect what the user turned off.
+ */
+export function cliTypeProvider(
+  entry: { provider?: HookProvider | null; hooks?: { provider?: HookProvider } } | null | undefined,
+): HookProvider | null | undefined {
+  return entry?.provider !== undefined ? entry.provider : entry?.hooks?.provider;
 }
 
 /** The fields of a CLI type a provider can plausibly be inferred from.

@@ -64,12 +64,21 @@ internal fun TabletScaffold(
         if (back.clearSessionSelection) state.homeState.clearSessionSelection()
     }
 
-    // The task board is a root surface of its own: it takes the whole shell,
-    // with the detail docked beside the notes instead of over them.
-    if (state.homeState.homeTab == com.potatomotato.helm.ui.components.HomeTab.Tasks && session == null) {
+    // The task board and the Factory page are root surfaces of their own: they
+    // take the whole shell instead of sitting beside a session pane.
+    val homeTab = state.homeState.homeTab
+    if (session == null && (homeTab == com.potatomotato.helm.ui.components.HomeTab.Tasks || homeTab == com.potatomotato.helm.ui.components.HomeTab.Factory)) {
         androidx.compose.foundation.layout.Column(modifier = state.modifier.fillMaxSize().background(HelmColors.Bg)) {
             TabletHomeAppBar(state, actions)
-            com.potatomotato.helm.ui.tasks.UserTasksScreen(client = state.userTasks, projectName = state.projectNameOf)
+            if (homeTab == com.potatomotato.helm.ui.components.HomeTab.Factory) {
+                com.potatomotato.helm.ui.factory.FactoryScreen(
+                    factories = state.factories,
+                    actions = actions.root.factory,
+                    focusFactoryId = state.factoryFocusId,
+                )
+            } else {
+                com.potatomotato.helm.ui.tasks.UserTasksScreen(client = state.userTasks, projectName = state.projectNameOf)
+            }
         }
         return
     }
@@ -176,6 +185,9 @@ private fun ExpandedSession(
             sessions = { modifier ->
                 SessionListScreen(
                     sessions = state.listedSessions,
+                    filter = state.sessionFilter,
+                    collapsed = state.homeState.collapsedSessionGroups,
+                    onToggleGroup = state.homeState::toggleSessionGroup,
                     linkState = state.linkState,
                     reach = state.reach,
                     capabilities = state.capabilities,
@@ -236,6 +248,7 @@ private fun TabletHomeAppBar(
         linkState = state.linkState,
         homeTab = state.homeState.homeTab,
         notificationsEnabled = state.notificationsEnabled,
+        factoryAsks = com.potatomotato.helm.ui.factory.FactoryPage.openAsks(state.factories),
         onSelectHomeTab = { tab ->
             if (tab != state.homeState.homeTab) {
                 state.homeState.clearSessionSelection()

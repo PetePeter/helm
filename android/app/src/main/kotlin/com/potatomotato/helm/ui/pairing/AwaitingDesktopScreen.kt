@@ -38,7 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.R
+import com.potatomotato.helm.ble.BlePermissions
+import com.potatomotato.helm.ble.BluetoothAccess
 import com.potatomotato.helm.ble.LinkState
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.HelmAppBar
 import com.potatomotato.helm.ui.theme.HelmColors
@@ -157,13 +163,30 @@ private fun AwaitingDesktopBody(
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
         ) {
-            GhostButton(
-                text = stringResource(R.string.pairing_wait_readvertise),
-                onClick = {
-                    pokeCount++
-                    onReadvertise()
-                },
-            )
+            // Bluetooth is asked for HERE, where it is used, and nowhere before:
+            // pairing over Wi-Fi below never needs it (E11).
+            val context = LocalContext.current
+            val bluetoothGranted by BluetoothAccess.granted.collectAsState()
+            val askBluetooth = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) {
+                BluetoothAccess.refresh(context)
+                if (BluetoothAccess.granted.value) onReadvertise()
+            }
+            if (bluetoothGranted) {
+                GhostButton(
+                    text = stringResource(R.string.pairing_wait_readvertise),
+                    onClick = {
+                        pokeCount++
+                        onReadvertise()
+                    },
+                )
+            } else {
+                GhostButton(
+                    text = stringResource(R.string.pairing_allow_bluetooth),
+                    onClick = { askBluetooth.launch(BlePermissions.missingBluetooth(context).toTypedArray()) },
+                )
+            }
             GhostButton(text = stringResource(R.string.pairing_cancel), onClick = onCancel)
         }
 
@@ -179,6 +202,7 @@ private fun AwaitingDesktopBody(
 private fun PairByAddress(onPairAt: (address: String) -> Unit) {
     var address by remember { mutableStateOf("") }
     val label = stringResource(R.string.pairing_by_address_label)
+    val hint = stringResource(R.string.pairing_by_address_hint)
     val submit = { if (address.isNotBlank()) onPairAt(address.trim()) }
     Column(verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
         Text(text = label, color = HelmColors.Dim, style = MaterialTheme.typography.bodySmall)
@@ -199,6 +223,14 @@ private fun PairByAddress(onPairAt: (address: String) -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { submit() }),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+                // The dialler needs host AND port; without an example the field
+                // gave no clue that a bare IP would be refused.
+                decorationBox = { field ->
+                    if (address.isEmpty()) {
+                        Text(text = hint, color = HelmColors.Faint, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    field()
+                },
             )
         }
         GhostButton(text = stringResource(R.string.pairing_by_address_button), onClick = submit)

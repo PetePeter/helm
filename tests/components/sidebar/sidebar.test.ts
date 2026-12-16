@@ -38,7 +38,6 @@ function makeCardProps(overrides: Record<string, any> = {}) {
     todos: [],
     loopContinues: 0,
     pendingSubagents: 0,
-    elapsedText: '',
     workingPlanLabel: '',
     workingPlanTooltip: '',
     isActive: false,
@@ -53,7 +52,7 @@ describe('SessionCard', () => {
   it('renders session name and state label', () => {
     const w = mount(SessionCard, { props: makeCardProps() });
     expect(w.find('.session-name').text()).toBe('Claude');
-    expect(w.find('.session-state-btn').text()).toContain('Idle');
+    expect(w.find('.session-state-btn').attributes('title')).toContain('Idle');
   });
 
   it('shows activity dot with correct color', () => {
@@ -84,9 +83,37 @@ describe('SessionCard', () => {
     expect(w.find('.session-card').classes()).toContain('focused');
   });
 
-  it('shows elapsed text', () => {
-    const w = mount(SessionCard, { props: makeCardProps({ elapsedText: '2m ago' }) });
-    expect(w.find('.session-timer').text()).toBe('2m ago');
+  it('shows the time since the last prompt as a stopwatch clock, ticking with the app tick', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 9, 18, 11, 0, 0));
+      const now = Date.now();
+      const w = mount(SessionCard, {
+        props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', lastPromptAt: now - 125_000, createdAt: now - 999_000 } }),
+      });
+      expect(w.find('.session-timer').text()).toBe('2:05');
+
+      vi.setSystemTime(now + 5_000);
+      const { state } = await import('../../../renderer/state.js');
+      state.lastOutputTimes.set('__tick__', Date.now());
+      await nextTick();
+      expect(w.find('.session-timer').text()).toBe('2:10');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts from the spawn time until a first prompt, and shows no clock for a peer row', () => {
+    const now = Date.now();
+    const spawned = mount(SessionCard, {
+      props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', createdAt: now - 61_000 } }),
+    });
+    expect(spawned.find('.session-timer').text()).toBe('1:01');
+
+    const peer = mount(SessionCard, {
+      props: makeCardProps({ session: { id: 's1', name: 'test-session', cliType: 'claude-code', title: '', createdAt: now - 61_000 }, hideTimers: true }),
+    });
+    expect(peer.find('.session-timer').exists()).toBe(false);
   });
 
   it('shows meta line when title differs from displayName', () => {
@@ -99,14 +126,14 @@ describe('SessionCard', () => {
     expect(w.find('.session-meta').text()).toBe('Refactoring auth module');
   });
 
-  it('hides meta line when title matches displayName', () => {
+  it('leaves line 2 empty when the title only repeats the displayName', () => {
     const w = mount(SessionCard, {
       props: makeCardProps({
         session: { id: 's1', name: 'Claude', cliType: 'claude-code', title: 'Claude' },
         displayName: 'Claude',
       }),
     });
-    expect(w.find('.session-meta').exists()).toBe(false);
+    expect(w.get('.session-meta').text()).toBe('');
   });
 
   it('shows an outlined unread Chat count after the session name and hides it at zero', () => {
@@ -133,13 +160,14 @@ describe('SessionCard', () => {
     expect(mount(SessionCard, { props: makeCardProps() }).find('.session-todo-count').exists()).toBe(false);
   });
 
-  it('puts the terminal title on its own row between the name and the working plan', () => {
+  it('puts the terminal title on its own row between the name and the selected row\'s working plan', () => {
     const w = mount(SessionCard, {
       props: makeCardProps({
         session: { id: 's1', name: 'test', cliType: 'claude-code', title: 'Terminal title' },
         displayName: 'Session name',
         workingPlanLabel: '🗺️ Working plan',
         workingPlanTooltip: 'Working plan details',
+        isActive: true,
       }),
     });
     const identityRow = w.find('.session-name-line');
@@ -261,10 +289,11 @@ describe('SessionCard', () => {
 
   it('shows state labels correctly', () => {
     const implementing = mount(SessionCard, { props: makeCardProps({ sessionState: 'implementing' }) });
-    expect(implementing.find('.session-state-btn').text()).toContain('Implementing');
+    expect(implementing.find('.session-state-btn').attributes('title')).toContain('Implementing');
+    expect(implementing.find('.session-state-flag').attributes('title')).toContain('Implementing');
 
     const waiting = mount(SessionCard, { props: makeCardProps({ sessionState: 'waiting' }) });
-    expect(waiting.find('.session-state-btn').text()).toContain('Waiting');
+    expect(waiting.find('.session-state-btn').attributes('title')).toContain('Waiting');
   });
 
   it('applies card-col-focused to correct column button', () => {
@@ -273,11 +302,14 @@ describe('SessionCard', () => {
     expect(w.find('.session-state-btn').classes()).not.toContain('card-col-focused');
   });
 
-  it('shows working plan label', () => {
-    const w = mount(SessionCard, {
-      props: makeCardProps({ workingPlanLabel: '🗺️ Auth refactor', workingPlanTooltip: 'Auth refactor\nIn progress' }),
-    });
-    expect(w.find('.session-working-plan').text()).toBe('🗺️ Auth refactor');
+  it('shows the working plan on the selected row and lists it in the tooltip of the others', () => {
+    const plan = { workingPlanLabel: '🗺️ Auth refactor', workingPlanTooltip: 'Auth refactor\nIn progress' };
+    const selected = mount(SessionCard, { props: makeCardProps({ ...plan, isActive: true }) });
+    expect(selected.find('.session-working-plan').text()).toBe('🗺️ Auth refactor');
+
+    const other = mount(SessionCard, { props: makeCardProps(plan) });
+    expect(other.find('.session-working-plan').exists()).toBe(false);
+    expect(other.get('.session-card__info').attributes('title')).toContain('Auth refactor\nIn progress');
   });
 
   it('closes state dropdown when shared screen state is cleared', async () => {
@@ -308,24 +340,90 @@ describe('SessionCard', () => {
     expect(w.emitted('cancelSchedule')).toEqual([['s1']]);
   });
 
-  it('shows snapped-out state on the row root', () => {
-    const w = mount(SessionCard, { props: makeCardProps({ isSnappedOut: true }) });
-    expect(w.find('.session-card').classes()).toContain('snapped-out');
-    expect(w.find('.snap-indicator').exists()).toBe(true);
+  it('shows the in-grid state on the row root, with the grid it is in', () => {
+    const w = mount(SessionCard, { props: makeCardProps({ isInGrid: true, gridNumber: 2 }) });
+    expect(w.find('.session-card').classes()).toContain('in-grid');
+    expect(w.get('.session-card__info').attributes('title')).toContain('Shown in Grid 2');
+    expect(w.find('.session-grid-pill').text()).toContain('Grid 2');
   });
 
-  it('keeps notification carousel when the row is selected', async () => {
+  it('shows no grid pill for a session in the main window', () => {
+    const w = mount(SessionCard, { props: makeCardProps({}) });
+    expect(w.find('.session-card').classes()).not.toContain('in-grid');
+    expect(w.find('.session-grid-pill').exists()).toBe(false);
+  });
+
+  it('Ctrl+click and the hover-toolbar checkbox change the selection instead of switching the session', async () => {
+    const w = mount(SessionCard, { props: makeCardProps({}) });
+    await w.find('.session-card').trigger('click', { ctrlKey: true });
+    await w.find('.session-select-box').trigger('click');
+    expect(w.emitted('select')).toEqual([['s1', 'toggle'], ['s1', 'toggle']]);
+    expect(w.emitted('click')).toBeUndefined();
+  });
+
+  it('select mode shows a checkbox gutter on every row instead of the toolbar checkbox', async () => {
+    const w = mount(SessionCard, { props: makeCardProps({ selecting: true }) });
+    expect(w.find('.session-select-box').exists()).toBe(false);
+    await w.find('.session-select-gutter').trigger('click');
+    expect(w.emitted('select')).toEqual([['s1', 'toggle']]);
+    expect(w.find('.session-select-gutter').classes()).not.toContain('on');
+  });
+
+  it('Shift+click extends the selection only in select mode; otherwise it is a plain click', async () => {
+    const idle = mount(SessionCard, { props: makeCardProps({}) });
+    await idle.find('.session-card').trigger('click', { shiftKey: true });
+    expect(idle.emitted('click')).toEqual([['s1']]);
+
+    const selecting = mount(SessionCard, { props: makeCardProps({ selecting: true }) });
+    await selecting.find('.session-card').trigger('click', { shiftKey: true });
+    expect(selecting.emitted('select')).toEqual([['s1', 'range']]);
+  });
+
+  it('marks a ticked row with a tint class and a checked gutter, not a side stripe', () => {
+    const w = mount(SessionCard, { props: makeCardProps({ selected: true, selecting: true }) });
+    expect(w.find('.session-card').classes()).toEqual(expect.arrayContaining(['selected', 'selecting']));
+    expect(w.find('.session-select-gutter').classes()).toContain('on');
+  });
+
+  it('a read-only (peer) row cannot be selected', async () => {
+    const w = mount(SessionCard, { props: makeCardProps({ readOnly: true }) });
+    expect(w.find('.session-select-box').exists()).toBe(false);
+    await w.find('.session-card').trigger('click', { ctrlKey: true });
+    expect(w.emitted('select')).toBeUndefined();
+  });
+
+  it('shows notifications as a 🔔N chip; the carousel opens on the chip, not inline', async () => {
     const w = mount(SessionCard, {
       props: makeCardProps({
-        llmNotifications: [{ id: 'n1', title: 'Need input', content: 'Pick a plan' }],
+        llmNotifications: [
+          { id: 'n1', title: 'Need input', content: 'Pick a plan' },
+          { id: 'n2', title: 'Done', content: 'Build green' },
+        ],
       }),
     });
 
-    await w.find('.session-card').trigger('click');
+    expect(w.get('.session-notify-chip').text()).toBe('🔔2');
+    expect(w.find('.notification-carousel').exists()).toBe(false);
 
-    expect(w.emitted('click')).toEqual([['s1']]);
-    expect(w.emitted('dismissNotification')).toBeUndefined();
+    await w.get('.session-notify-chip').trigger('click');
     expect(w.find('.notification-carousel').exists()).toBe(true);
+    // Opening the carousel is not selecting the row.
+    expect(w.emitted('click')).toBeUndefined();
+
+    await w.get('.session-notify-chip').trigger('click');
+    expect(w.find('.notification-carousel').exists()).toBe(false);
+  });
+
+  it('closes the carousel when the last notification is gone, so the next one starts collapsed', async () => {
+    const w = mount(SessionCard, {
+      props: makeCardProps({ llmNotifications: [{ id: 'n1', title: 'Need input', content: 'x' }] }),
+    });
+    await w.get('.session-notify-chip').trigger('click');
+    await w.setProps({ llmNotifications: [] });
+    expect(w.find('.session-notify-chip').exists()).toBe(false);
+
+    await w.setProps({ llmNotifications: [{ id: 'n2', title: 'Later', content: 'y' }] });
+    expect(w.find('.notification-carousel').exists()).toBe(false);
   });
 
   it('dismisses notification only from the carousel dismiss button', async () => {
@@ -335,6 +433,7 @@ describe('SessionCard', () => {
       }),
     });
 
+    await w.get('.session-notify-chip').trigger('click');
     await w.find('.notification-dismiss').trigger('click');
 
     expect(w.emitted('dismissNotification')).toEqual([['n1']]);
@@ -413,16 +512,22 @@ describe('SessionGroup', () => {
     }
   });
 
-  it('renders group name with session count', () => {
-    const w = mount(SessionGroup, { props: makeGroupProps() });
-    expect(w.find('.group-name').text()).toBe('project (3/3)');
+  it('renders an expanded group as its name alone, a collapsed one with its count', () => {
+    const expanded = mount(SessionGroup, { props: makeGroupProps() });
+    expect(expanded.find('.group-name').text()).toBe('project');
+
+    const collapsed = mount(SessionGroup, {
+      props: makeGroupProps({ group: { dirPath: '/p', displayName: 'project', collapsed: true, sessionCount: 3 } }),
+    });
+    expect(collapsed.find('.group-name').text()).toBe('project (3)');
   });
 
-  it('renders visible members out of all local members', () => {
+  it('counts visible members and explains hidden ones in the tooltip', () => {
     const w = mount(SessionGroup, {
       props: makeGroupProps({ group: { dirPath: '/repo', displayName: 'Timbre', collapsed: true, sessionCount: 5, totalSessionCount: 7 } }),
     });
-    expect(w.find('.group-name').text()).toBe('Timbre (5/7)');
+    expect(w.find('.group-name').text()).toBe('Timbre (5)');
+    expect(w.find('.group-name').attributes('title')).toBe('5 shown, 2 hidden');
   });
 
   it('renders one right-aligned activity dot per member in order', () => {
@@ -431,7 +536,7 @@ describe('SessionGroup', () => {
         group: {
           dirPath: '/home/user/project',
           displayName: 'project',
-          collapsed: false,
+          collapsed: true,
           sessionCount: 3,
           sessions: [
             { id: 's1', name: 'active', activityLevel: 'active' },
@@ -468,6 +573,21 @@ describe('SessionGroup', () => {
     expect(w.findAll('.context-ring__dot')).toHaveLength(1);
   });
 
+  it('leaves the dots to the rows while the group is expanded', () => {
+    const w = mount(SessionGroup, {
+      props: makeGroupProps({
+        group: {
+          dirPath: '/home/user/project',
+          displayName: 'project',
+          collapsed: false,
+          sessionCount: 1,
+          sessions: [{ id: 's1', name: 'active', activityLevel: 'active' }],
+        },
+      }),
+    });
+    expect(w.find('.group-activity-dots').exists()).toBe(false);
+  });
+
   it('does not render an activity dot cluster for an empty group', () => {
     const w = mount(SessionGroup, {
       props: makeGroupProps({
@@ -486,14 +606,14 @@ describe('SessionGroup', () => {
 
   it('shows expanded chevron when not collapsed', () => {
     const w = mount(SessionGroup, { props: makeGroupProps() });
-    expect(w.find('.group-chevron').text()).toBe('▼');
+    expect(w.find('.group-chevron').text()).toBe('▾');
   });
 
   it('shows collapsed chevron when collapsed', () => {
     const w = mount(SessionGroup, {
       props: makeGroupProps({ group: { dirPath: '/a', displayName: 'a', collapsed: true, sessionCount: 1 } }),
     });
-    expect(w.find('.group-chevron').text()).toBe('▲');
+    expect(w.find('.group-chevron').text()).toBe('▸');
   });
 
   it('emits toggleCollapse on header click', async () => {
@@ -559,11 +679,10 @@ function makeSessionListProps(overrides: Record<string, any> = {}) {
     workingPlanLabels: new Map([['s1', 'Plan A']]),
     workingPlanTooltips: new Map([['s1', 'Plan A tooltip']]),
     pendingSchedules: new Map([['s1', 'tomorrow']]),
-    snappedOutSessions: new Set<string>(),
+    gridSessions: new Set<string>(),
     llmNotifications: new Map(),
     getCliDisplayName: vi.fn((cliType: string) => cliType === 'claude-code' ? 'Claude' : cliType),
     resolveGroupDisplayName: vi.fn((dirPath: string) => dirPath.split('/').pop() || dirPath),
-    sessionElapsedText: vi.fn(() => '2m ago'),
     sessionShortcutMap: new Map<string, number>([['s1', 1]]),
     ...overrides,
   };
@@ -613,13 +732,21 @@ describe('SessionList', () => {
 
     expect((w.find('.context-ring__dot').element as HTMLElement).style.backgroundColor).toBe(expected.style.backgroundColor);
     expect((w.find('.context-ring__dot').element as HTMLElement).style.backgroundColor).toBe(expected.style.backgroundColor);
-    expect(w.find('.session-state-btn--readonly').text()).toContain('Waiting');
+    expect(w.find('.session-state-btn--readonly').attributes('title')).toContain('Waiting');
   });
 
   it('emits newGroup on New Group segment click', async () => {
     const w = mount(SessionList, { props: makeSessionListProps() });
     await w.find('.runtime-list-actions .runtime-action').trigger('click');
     expect(w.emitted('newGroup')).toEqual([[]]);
+  });
+
+  it('offers New factory beside New Group, so a mouse user can start a factory without the session menu', async () => {
+    const w = mount(SessionList, { props: makeSessionListProps() });
+    const actions = w.findAll('.runtime-list-actions .runtime-action').map(b => b.text());
+    expect(actions.slice(-2)).toEqual(['＋ New Group', '＋ New factory']);
+    await w.findAll('.runtime-list-actions .runtime-action').find(b => b.text().includes('New factory'))!.trigger('click');
+    expect(w.emitted('newFactory')).toEqual([[]]);
   });
 
   it('forwards session and group events', async () => {
@@ -640,6 +767,7 @@ describe('SessionList', () => {
       }),
     });
 
+    await w.get('.session-notify-chip').trigger('click');
     await w.find('.notification-dismiss').trigger('click');
 
     expect(w.emitted('dismissNotification')).toEqual([['n1']]);

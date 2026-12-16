@@ -31,6 +31,7 @@
  */
 
 import type { SessionInfo, SessionMission } from '../../types/session.js';
+import { escalationOf, renderRolePrompt, renderRoleStart, type RoleContextInput } from './role-context.js';
 import { encodeAdditionalContext, encodeStopBlock } from './hook-encoder.js';
 import type { HookEvent } from './hook-normaliser.js';
 import {
@@ -43,11 +44,10 @@ import { logger } from '../../utils/logger.js';
 import { appendManifestoContext, formatManifestoContext } from '../artifact-context.js';
 import type { ManifestoSnapshot } from '../artifact-manager.js';
 import { contextLevel, type ContextLimits } from '../context-limits.js';
-import { renderHookInjection, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
+import { renderHookInjection, renderHookInjectionFor, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
 import { renderSessionTodoContext } from '../todo-context.js';
+import { cleanText } from '../transcript-strip.js';
 import type { SessionTodo } from '../../types/todo.js';
-import { supportsPostToolUseContext } from './hook-providers.js';
-import { buildToolSuggestionQuery } from './tool-suggestion-query.js';
 
 /** A claimed plan reduced to what a nudge names. */
 export interface ClaimedPlanSummary {
@@ -95,11 +95,8 @@ export interface ContextInjectorDeps {
   getOpenTasks?(sessionId: string): string[];
   /** The hint-only suggester: tuple payload or null. Promise = the worker seam. */
   suggest(sessionId: string, prompt: string, projectId: string | null): Promise<string | null>;
-  /** Tool-result hint path; kept separate so it does not train prompt usage weights. */
-  suggestTool?(sessionId: string, query: string, projectId: string | null): Promise<string | null>;
-  /** Reset no-repeat hints after a context reset, and tool hints on a new prompt. */
+  /** Reset no-repeat hints after a context reset. */
   resetSuggestions?(sessionId: string): void;
-  resetToolSuggestionTurn?(sessionId: string): void;
   /** Directory → project id, for pre-filtering suggester candidates. */
   getProjectIdForDirectory(dirPath: string, sessionId?: string): string | null;
   /**
@@ -112,6 +109,11 @@ export interface ContextInjectorDeps {
   /** Last known token thresholds and editable injection templates. */
   getContextLimits?(session: SessionInfo): ContextLimits | undefined;
   getHookInjectionOverrides?(): HookInjectionOverrides;
+  /**
+   * What a factory session is told about its role (docs/software-factory.md). Null for an ad hoc
+   * session and anything outside a factory: they get nothing new.
+   */
+  getRoleContext?(session: SessionInfo): RoleContextInput | null;
   /** Injection ids the session's CLI type has switched off (cli-types.yaml disabledHookInjections). */
   getDisabledHookInjections?(session: SessionInfo): readonly string[];
   /**
@@ -168,9 +170,13 @@ export class ContextInjector {
   private readonly nudged = new Map<string, Set<string>>();
   /** The one-shot Stop ledger: a session is nudged at most once. CAP = 1. */
   private readonly stopNudged = new Set<string>();
-  /** Open-todo Stop reminder: once per user turn, re-armed by the next prompt. */
-  private readonly stopTodosNudged = new Set<string>();
-  private readonly stopEtaNudged = new Set<string>();
+  /**
+   * Open-todo and open-ETA Stop reminders: once per open todo list (its ids) and once per ETA (its setAt).
+   * Not per user turn: a session waiting on other LLMs gets a turn per reply, and the same list or
+   * estimate must not nag on each one. A changed list or a re-set ETA is news, so it re-arms.
+   */
+  private readonly stopTodosNudged = new Map<string, string>();
+  private readonly stopEtaNudged = new Map<string, number>();
   /** Recent Stop-block times per session, epoch ms — the breaker's window. */
   private readonly stopBlocks = new Map<string, number[]>();
   /** Parent Agent prompts awaiting their SubagentStart, FIFO per session. */
@@ -193,8 +199,13 @@ export class ContextInjector {
     return !this.deps.getDisabledHookInjections?.(session).includes(id);
   }
 
+  /** Who this session asks (null: interactive). Decided once, in role-context's escalationOf. */
+  private askWho(session: SessionInfo): string | null {
+    return escalationOf(this.deps.getRoleContext?.(session) ?? null);
+  }
+
   private injection(session: SessionInfo, id: HookInjectionId, values: Record<string, string | number | undefined> = {}): string {
-    return renderHookInjection(id, values, this.overrides(session));
+    return renderHookInjectionFor(id, this.askWho(session), values, this.overrides(session));
   }
 
   /** A closed session takes its ledgers with it. */
@@ -215,11 +226,6 @@ export class ContextInjector {
     const session = this.deps.getSession(event.helmSessionId);
     if (!session) return null;
 
-    if (event.event === 'UserPromptSubmit' || event.event === 'UserPromptTransformed') {
-      this.stopTodosNudged.delete(session.id);
-      this.stopEtaNudged.delete(session.id);
-      this.deps.resetToolSuggestionTurn?.(session.id);
-    }
     if (event.event === 'PreCompact' ||
       (event.event === 'SessionStart' && ['clear', 'compact'].includes(event.source?.toLowerCase() ?? ''))) {
       this.deps.resetSuggestions?.(session.id);
@@ -246,9 +252,6 @@ export class ContextInjector {
       case 'UserPromptTransformed':
         response = await this.respondUserPrompt(event, session);
         break;
-      case 'PostToolUse':
-        response = await this.respondPostToolUse(event, session);
-        break;
       case 'Stop':
         response = this.respondStop(event, session);
         break;
@@ -269,9 +272,14 @@ export class ContextInjector {
     // keep the whole persistent section ahead of capped incidental context.
     const parts: string[] = session.role === 'operator' ? [this.injection(session, 'operatorMantra')] : [];
     // Standing instructions lead: the total cap drops trailing sources first.
+    const roleContext = this.deps.getRoleContext?.(session);
     const instructions = this.injection(session, 'sessionInstructions').trim();
     // User-authored rules, so only the whole-payload cap applies.
     if (instructions) parts.push(truncate(instructions, TOTAL_CAP_CHARS));
+    // A factory session's role: brief and place in the tree, again after every compaction and clear.
+    // It is the session's whole job, so like a manifesto it is reserved space, never cut.
+    const roleText = roleContext ? renderRoleStart(roleContext) : '';
+    if (roleText) parts.push(roleText);
     const formattedManifesto = formatManifestoContext(this.deps.getManifestos?.(session.id) ?? []);
     const manifestoContext = formattedManifesto ? this.injection(session, 'manifestoContext', { content: formattedManifesto }) : '';
     const plan = this.deps.getClaimedPlan(session.id);
@@ -302,7 +310,7 @@ export class ContextInjector {
     const mission = this.deps.getMission?.(session.id);
     if (mission) parts.push(truncate(this.injection(session, 'missionStart', { text: mission.text }), SOURCE_CAP_CHARS));
     const todos = this.deps.getTodos?.(session.id);
-    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.overrides(session)), SOURCE_CAP_CHARS));
+    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.overrides(session), this.askWho(session)), SOURCE_CAP_CHARS));
     const rings = session.role === 'operator' ? this.deps.getRingRequests?.(session.id) ?? [] : [];
     if (rings.length > 0) {
       parts.push(truncate(
@@ -324,9 +332,9 @@ export class ContextInjector {
     const kept = parts.filter(Boolean);
     if (kept.length === 0) return null;
 
-    // Manifestos are explicitly opted-in persistent context: reserve space for
-    // every one plus the ordinary allowance for other context sources.
-    const protectedLength = manifestoContext ? persistentContext?.length ?? 0 : 0;
+    // Manifestos (explicitly opted-in persistent context) and the role block: reserve
+    // space for them plus the ordinary allowance for other context sources.
+    const protectedLength = (manifestoContext ? persistentContext?.length ?? 0 : 0) + roleText.length;
     const context = capJoined(kept, protectedLength + TOTAL_CAP_CHARS);
     if (handoverText) this.deps.onHandoverInjected?.(session.id);
     logger.info(
@@ -357,7 +365,7 @@ export class ContextInjector {
     if (queue && queue.length === 0) this.subagentPrompts.delete(session.id);
     if (!prompt) return null;
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
-    const pointer = await this.deps.suggest(session.id, prompt, projectId);
+    const pointer = await this.suggest(session.id, prompt, projectId);
     logger.debug(`[HookInject] SubagentStart session=${session.id} agent=${event.agentType ?? '?'}`);
     return this.pointerResponse(event, session, pointer);
   }
@@ -378,13 +386,13 @@ export class ContextInjector {
     return context ? { statusCode: 200, body: encodeAdditionalContext(event, context) } : null;
   }
 
-  private async respondPostToolUse(event: HookEvent, session: SessionInfo): Promise<InjectorResponse> {
-    if (!this.deps.suggestTool || !supportsPostToolUseContext(event.cli)) return null;
-    const query = buildToolSuggestionQuery(event);
-    if (!query) return null;
-    const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
-    const pointer = await this.deps.suggestTool(session.id, query, projectId);
-    return this.pointerResponse(event, session, pointer);
+  /**
+   * Hint on what the human wrote. The Helm envelope, injected rule blocks and
+   * system reminders are mostly ids and JSON keys: left in, they out-vote the
+   * body on partial BM25 matches. Same strip the transcript compactor uses.
+   */
+  private suggest(sessionId: string, prompt: string, projectId: string | null): Promise<string | null> {
+    return this.deps.suggest(sessionId, cleanText(prompt), projectId);
   }
 
   private pointerResponse(event: HookEvent, session: SessionInfo, pointer: string | null): InjectorResponse {
@@ -449,9 +457,12 @@ export class ContextInjector {
       } else if (mission) parts.push(this.injection(session, 'missionStart', { text: mission.text }));
     }
 
+    const roleContext = this.deps.getRoleContext?.(session);
+    if (roleContext) parts.push(renderRolePrompt(roleContext));
+
     if (this.deps.getTodos && !this.compactPending(session)) {
       parts.push(truncate(
-        renderSessionTodoContext(this.deps.getTodos(session.id), this.overrides(session)),
+        renderSessionTodoContext(this.deps.getTodos(session.id), this.overrides(session), this.askWho(session)),
         SOURCE_CAP_CHARS,
       ));
     }
@@ -464,7 +475,7 @@ export class ContextInjector {
     }
 
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
-    const pointer = await this.deps.suggest(session.id, prompt, projectId);
+    const pointer = await this.suggest(session.id, prompt, projectId);
     if (pointer && (can('memory_get') || can('skill_get'))) parts.push(this.injection(session, 'suggestionPointer', { content: pointer }));
 
     const nudge = this.oneShotNudges(session, can);
@@ -605,10 +616,12 @@ export class ContextInjector {
     // The plan nudge fires once per session (the second Stop always passes);
     // the todo reminder once per user turn.
     const nudge = plan && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
-    const openTodos = this.stopTodosNudged.has(session.id) || !this.enabled(session, 'stopTodosNudge')
-      ? []
-      : (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open');
-    const openEta = session.eta !== undefined && this.enabled(session, 'stopEtaNudge') && !this.stopEtaNudged.has(session.id);
+    const allOpen = this.enabled(session, 'stopTodosNudge')
+      ? (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open')
+      : [];
+    const todosKey = allOpen.map(todo => todo.id).sort().join('\n');
+    const openTodos = this.stopTodosNudged.get(session.id) === todosKey ? [] : allOpen;
+    const openEta = session.eta !== undefined && this.enabled(session, 'stopEtaNudge') && this.stopEtaNudged.get(session.id) !== session.eta.setAt;
     if (!nudge && openTodos.length === 0 && !openEta) return null;
 
     const lines: string[] = [];
@@ -617,11 +630,11 @@ export class ContextInjector {
       lines.push(this.injection(session, 'stopPlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
     }
     if (openTodos.length) {
-      this.stopTodosNudged.add(session.id);
+      this.stopTodosNudged.set(session.id, todosKey);
       lines.push(this.injection(session, 'stopTodosNudge', { todos: openTodos.map(todo => `- ${todo.text}`).join('\n') }));
     }
     if (openEta) {
-      this.stopEtaNudged.add(session.id);
+      this.stopEtaNudged.set(session.id, session.eta!.setAt);
       lines.push(this.injection(session, 'stopEtaNudge'));
     }
     logger.info(`[HookInject] Stop nudge session=${session.id} (${session.name}): blocked once`);

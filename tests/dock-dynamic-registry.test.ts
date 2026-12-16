@@ -30,13 +30,13 @@ describe('dynamic dock registry and layout slots', () => {
     const staticIds = DOCK_PANES.map(pane => pane.id);
     dockPaneRegistry.register(dynamicPane);
     expect(dockPaneRegistry.get(dynamicPane.id)).toMatchObject(dynamicPane);
-    expect(dockPaneRegistry.list('main').map(pane => pane.id)).toContain(dynamicPane.id);
+    expect(dockPaneRegistry.list().map(pane => pane.id)).toContain(dynamicPane.id);
 
     dockPaneRegistry.register({ ...dynamicPane, title: 'Sessions - Laptop' });
     expect(dockPaneRegistry.get(dynamicPane.id)?.title).toBe('Sessions - Laptop');
     dockPaneRegistry.unregister(dynamicPane.id);
     expect(dockPaneRegistry.get(dynamicPane.id)).toBeUndefined();
-    expect(dockPaneRegistry.list('main').map(pane => pane.id)).toEqual(staticIds);
+    expect(dockPaneRegistry.list().map(pane => pane.id)).toEqual(staticIds);
   });
 
   it('opens a newly registered pane at its home and avoids reopening a closed pane', () => {

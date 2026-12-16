@@ -14,12 +14,26 @@ import type { WindowManager } from '../window-manager.js';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
+import { lastTerminalTitle } from '../../utils/terminal-title.js';
+import { waitWhileStartupPrompt } from '../../session/startup-prompt-gate.js';
 import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 
 // Track cancel functions for initial prompt pre-loading per session
 const promptCancellers: Map<string, () => void> = new Map();
 
 /** Cancel all pending initial prompts (used during shutdown). */
+/** Record the CLI's terminal title on the session, so every window's row shows it. */
+function trackTerminalTitle(manager: SessionManager | undefined, sessionId: string, data: string): void {
+  const title = lastTerminalTitle(data);
+  if (title === undefined || !manager?.hasSession(sessionId)) return;
+  if (manager.getSession(sessionId)?.title === title) return;
+  try {
+    manager.updateSession(sessionId, { title });
+  } catch (error) {
+    logger.error(`[PTY IPC] title update failed for session=${sessionId}: ${error}`);
+  }
+}
+
 export function cancelAllPrompts(): void {
   for (const cancel of promptCancellers.values()) cancel();
   promptCancellers.clear();
@@ -64,30 +78,14 @@ export function setupPtyHandlers(
     return false;
   };
 
-  // terminal:attach is the child-window ownership handshake. The main
+  // terminal:attach is the grid-window ownership handshake. The main
   // process owns the replay buffer, so output produced before the child
   // listener is ready is still available to the new renderer.
   ipcMain.handle('terminal:attach', (event, sessionId: string) => {
     if (!isRendererOwner(event, sessionId)) {
       return { success: false, error: 'Renderer does not own session' };
     }
-    if (typeof event?.sender?.id === 'number') windowManager.markSessionRendererAttached(sessionId);
-    const tail = ptyManager.getTerminalTail(sessionId, 500, 'raw');
-    return { success: true, replay: tail.raw?.join('\r\n') ?? '' };
-  });
-
-  // terminal:detach is intentionally explicit even though the authoritative
-  // mapping changes in session:snapBack/session window close. It prevents a
-  // stale renderer from claiming it still owns the PTY during that transition.
-  ipcMain.handle('terminal:detach', (event, sessionId: string) => {
-    if (!isRendererOwner(event, sessionId)) {
-      return { success: false, error: 'Renderer does not own session' };
-    }
-    const senderId = event?.sender?.id;
-    if (typeof senderId === 'number' && !windowManager.markSessionRendererDetached(sessionId, senderId)) {
-      return { success: false, error: 'Renderer does not own session' };
-    }
-    return { success: true };
+    return { success: true, replay: ptyManager.getReplay(sessionId) };
   });
 
   // pty:spawn - Spawn a new PTY process and register as session
@@ -147,6 +145,14 @@ export function setupPtyHandlers(
     const ownerManager = managerFor(sessionId);
     return !!ownerManager && !ownerManager.getSession(sessionId)?.frozen;
   });
+  // Held, not dropped: a queued first prompt waits out the CLI's startup prompt (or, for a hooked CLI, its readiness), then lands.
+  ptyManager.setDeliveryGate(sessionId => waitWhileStartupPrompt(sessionId, {
+    getSession: sid => managerFor(sid)?.getSession(sid),
+    isAlive: sid => ptyManager.has(sid),
+    isHeld: sid => ownerFor(sid)?.startupPromptWatcher.isHoldingDelivery(sid) ?? Promise.resolve(false),
+    hasCliExited: sid => ptyManager.hasCliLeftShell(sid),
+    onCliExited: sid => ownerFor(sid)?.startupPromptWatcher.reportCliExited(sid),
+  }));
 
   // pty:write - Write data to a session's PTY stdin
   ipcMain.handle('pty:write', (event, sessionId: string, data: string, options?: PtyWriteOptions) => {
@@ -218,6 +224,12 @@ export function setupPtyHandlers(
   // pty:kill - Kill a session's PTY
   ipcMain.handle('pty:kill', (_event, sessionId: string) => {
     if (!belongsToActiveProfile(sessionId)) return;
+    // A factory session with a live worktree is not closed by killing its terminal either.
+    const blocked = (ownerFor(sessionId)?.sessionManager ?? sessionManager).closeBlock?.(sessionId);
+    if (blocked) {
+      logger.warn(`[PTY IPC] pty:kill refused for session=${sessionId}: ${blocked}`);
+      return { success: false, error: blocked };
+    }
     // Cancel any pending initial prompt
     const cancelPrompt = promptCancellers.get(sessionId);
     if (cancelPrompt) {
@@ -249,6 +261,7 @@ export function setupPtyHandlers(
       if (cliType) sessionPatternMatcher.processOutput(sessionId, cliType, data);
     }
     owner?.startupPromptWatcher.processOutput(sessionId, data);
+    trackTerminalTitle(ownerManager, sessionId, data);
 
     // Forward to renderer for xterm.js rendering
     if (!belongsToActiveProfile(sessionId)) return;
@@ -262,7 +275,6 @@ export function setupPtyHandlers(
   // Forward PTY exit events to renderer
   ptyManager.on('exit', (sessionId: string, exitCode: number) => {
     const ownerManager = managerFor(sessionId);
-    const snappedWindowId = windowManager.getWindowIdForSession(sessionId);
 
     // Cancel any pending initial prompt
     const cancelPrompt = promptCancellers.get(sessionId);
@@ -286,16 +298,20 @@ export function setupPtyHandlers(
       ownerManager.removeSession(sessionId, { force: true });
     }
 
-    if (snappedWindowId !== undefined) {
-      const snappedWin = windowManager.getWindow(snappedWindowId);
-      if (snappedWin && !snappedWin.isDestroyed()) {
-        snappedWin.close();
-      } else {
-        windowManager.unassignSession(sessionId);
-      }
-    }
+    // A grid tile leaves with its session: GridController reacts to the removal
+    // above. This only guarantees no stale ownership survives a missing session.
+    windowManager.unassignSession(sessionId);
   });
 
+
+  // A failed resume was replaced by a fresh conversation (see spawnConfiguredSession).
+  ptyManager.on('exit-recovered', (sessionId: string) => {
+    notificationManager?.notifyLlmDirected(
+      sessionId,
+      'Resume failed',
+      'The CLI could not resume this session, so Helm started a fresh conversation in its place.',
+    );
+  });
 
   // Forward activity change events to renderer
   stateDetector.on('activity-change', (event) => {
@@ -380,22 +396,19 @@ export function setupPtyHandlers(
   for (const matcher of patternMatchers) {
     matcher.on('schedule-created', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-created', event);
       }
     });
     matcher.on('schedule-fired', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-fired', event);
       }
     });
     matcher.on('schedule-cancelled', (event) => {
       if (!belongsToActiveProfile(event.sessionId)) return;
-      const win = windowManager.getWindowForSession(event.sessionId);
-      if (win && !win.isDestroyed()) {
+      for (const win of windowManager.getWindowsForSession(event.sessionId)) {
         win.webContents.send('pattern:schedule-cancelled', event);
       }
     });

@@ -50,7 +50,7 @@ defineExpose({ handleButton, selectedIndex });
     :visible="visible"
     :modal-id="MODAL_ID"
     :title="title ?? 'Delete Plan Item'"
-    :aria-label="`${title ?? 'Delete Plan Item'} confirmation`"
+    :ariaLabel="`${title ?? 'Delete Plan Item'} confirmation`"
     :buttons="buttons"
     v-model:selected-index="selectedIndex"
     cancel-action-id="cancel"

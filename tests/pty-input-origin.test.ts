@@ -27,9 +27,10 @@ class MockPtyManager extends EventEmitter {
   write = vi.fn();
   setActivityMarker = vi.fn();
   setWriteGate = vi.fn();
+  setDeliveryGate = vi.fn();
   kill = vi.fn();
   resize = vi.fn();
-  getTerminalTail = vi.fn(() => ({ raw: ['first line', 'second line'] }));
+  getReplay = vi.fn(() => 'first line\r\nsecond line');
   on = vi.fn((event: string, listener: Function) => {
     super.on(event, listener);
     return this;
@@ -65,8 +66,6 @@ function setup(onPtyInput = vi.fn(), isHandoverPending = (_id: string) => false)
     getWindowForSession: vi.fn(() => childWindow),
     getWindowIdForSession: vi.fn(() => undefined),
     isSessionOwnedByWebContents: vi.fn(() => true),
-    markSessionRendererAttached: vi.fn(),
-    markSessionRendererDetached: vi.fn(() => true),
   };
   let activeProfileId = 'admin';
   const runtimeRegistry = new ProfileRuntimeRegistry([{ userProfileId: 'admin', sessionManager: { ...sessionManager, hasSession: (id: string) => id === 's1' }, patternMatcher: Object.assign(new EventEmitter(), { processOutput: vi.fn() }), startupPromptWatcher: { processOutput: vi.fn(), removeSession: vi.fn() }, timeTracker: { noteAiActivity: vi.fn() } } as any], () => activeProfileId);
@@ -228,7 +227,7 @@ describe('pty:write input origin', () => {
       success: false,
       error: 'Renderer does not own session',
     });
-    expect(ptyManager.getTerminalTail).toHaveBeenCalledTimes(1);
+    expect(ptyManager.getReplay).toHaveBeenCalledTimes(1);
   });
 
   it('denies old-profile terminal access and output after a profile switch', async () => {

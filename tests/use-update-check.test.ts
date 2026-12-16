@@ -17,7 +17,7 @@ vi.mock('../renderer/ipc/clients', () => ({
   eventsClient: { onUpdateProgress: () => () => {} },
 }));
 
-import { checkForAppUpdate, checkForAppUpdateNow, installStatus, installUpdate, updateOffer } from '../renderer/composables/useUpdateCheck';
+import { checkForAppUpdate, checkForAppUpdateNow, installStatus, installUpdate, resetUpdateStateForTesting, updateOffer } from '../renderer/composables/useUpdateCheck';
 import { useToast } from '../renderer/composables/useToast';
 
 const NEWER = {
@@ -33,6 +33,7 @@ function offerToast() {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  resetUpdateStateForTesting();
   const { toasts, removeToast } = useToast();
   [...toasts].forEach(t => removeToast(t.id));
 });
@@ -57,7 +58,26 @@ describe('launch check', () => {
   });
 });
 
+describe('launch toast', () => {
+  it('installs by version when clicked — main, not the renderer, resolves the installer', async () => {
+    update.updateGetMode.mockResolvedValue('auto');
+    update.updateCheck.mockResolvedValue(NEWER);
+    update.updateInstall.mockResolvedValue({ success: true });
+    checkForAppUpdate();
+    await vi.runAllTimersAsync();
+    offerToast()!.onClick!();
+    await vi.runAllTimersAsync();
+    expect(update.updateInstall).toHaveBeenCalledTimes(1);
+    expect(update.updateInstall).toHaveBeenCalledWith('3.12.0');
+  });
+});
+
 describe('Check now', () => {
+  it('says why no check ran instead of claiming up to date', async () => {
+    update.updateCheck.mockResolvedValue({ packaged: false, current: '3.11.1', update: null, unavailable: 'Updates are disabled in sandbox mode' });
+    expect(await checkForAppUpdateNow()).toBe('Updates are disabled in sandbox mode');
+  });
+
   it('reports up to date instead of staying silent', async () => {
     update.updateCheck.mockResolvedValue({ packaged: true, current: '3.11.1', update: null });
     expect(await checkForAppUpdateNow()).toBe('Helm v3.11.1 is up to date');
@@ -77,7 +97,8 @@ describe('Check now', () => {
     await checkForAppUpdateNow();
     installUpdate();
     await vi.runAllTimersAsync();
-    expect(update.updateInstall).toHaveBeenCalledWith(NEWER.update.installerUrl);
+    // The renderer names a version; main resolves the asset itself.
+    expect(update.updateInstall).toHaveBeenCalledWith('3.12.0');
     expect(installStatus.value).toBe('Installing & restarting Helm…');
     expect(offerToast()).toBeUndefined();
   });

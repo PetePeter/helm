@@ -53,10 +53,17 @@ class FakeService {
     return this.sessions.find((s) => s.id === ref || s.name === ref) ?? null;
   }
 
+  lookupSession(ref: string) {
+    return this.getSession(ref);
+  }
+
   sendTextToSession(sessionRef: string, text: string, options: SendCall['options']) {
     this.sends.push({ sessionRef, text, options });
     return { delivered: true, sessionId: sessionRef };
   }
+
+  /** The factory boundary is the real service's business; a fleet route has nothing to refuse here. */
+  assertMayDeliver() {}
 
   peerCall(peer: string, tool: string, args: Record<string, unknown>) {
     this.peerCalls.push({ peer, tool, args });
@@ -74,11 +81,14 @@ function deps(service: FakeService): McpToolDispatcherDeps {
 
 const send = (service: FakeService, args: Record<string, unknown>) =>
   callMcpTool(deps(service), 'session_send_text', args, {});
+/** A call that came in through the peer gate: only that identity may name a fleet reply address as its sender. */
+const sendAsPeer = (service: FakeService, args: Record<string, unknown>) =>
+  callMcpTool(deps(service), 'session_send_text', args, { sessionId: 'peer:mac', sessionName: 'peer:mac' });
 
 describe('session_send_text — fleet SENDER', () => {
   it('skips local validation and forwards the wrapped id to the delivery service', async () => {
     const service = new FakeService();
-    await send(service, {
+    await sendAsPeer(service, {
       sessionId: LOCAL_SESSION.id,
       text: 'hello',
       senderSessionId: FLEET_SENDER,
@@ -92,13 +102,13 @@ describe('session_send_text — fleet SENDER', () => {
   it('does not throw "Unknown sender session" even with no local sessions at all', async () => {
     const service = new FakeService([]);
     await expect(
-      send(service, { sessionId: 'dest', text: 'hello', senderSessionId: FLEET_SENDER }),
+      sendAsPeer(service, { sessionId: 'dest', text: 'hello', senderSessionId: FLEET_SENDER }),
     ).resolves.toBeDefined();
   });
 
   it('labels the sender with a non-empty remote name for the HELM_MSG envelope', async () => {
     const service = new FakeService();
-    await send(service, { sessionId: LOCAL_SESSION.id, text: 'hi', senderSessionId: FLEET_SENDER });
+    await sendAsPeer(service, { sessionId: LOCAL_SESSION.id, text: 'hi', senderSessionId: FLEET_SENDER });
 
     expect(service.sends[0].options.senderSessionName).toBeTruthy();
   });
@@ -177,7 +187,7 @@ describe('session_send_input — fleet sender', () => {
       deps(service),
       'session_send_input',
       { sessionId: LOCAL_SESSION.id, sequence: '{Enter}', senderSessionId: FLEET_SENDER },
-      {},
+      { sessionId: 'peer:mac', sessionName: 'peer:mac' },
     );
 
     expect(inputs[0].options.senderSessionId).toBe(FLEET_SENDER);
@@ -242,6 +252,7 @@ describe('session_artifact_* — Remote rows forward to the owning peer', () => 
       super([], (_peer, tool) => ({ forwarded: tool }));
     }
     getSession(id: string) { return this.rows[id] ? { id, ...this.rows[id] } : null; }
+    lookupSession(id: string) { return this.getSession(id); }
     listArtifacts(id: string) { this.localReads.push(id); return []; }
     readArtifact(id: string) { this.localReads.push(id); return {}; }
   }

@@ -81,14 +81,34 @@ Rules live in the profile YAML under each CLI's `patterns` array, so switching
 profiles switches the whole rule set along with everything else.
 
 Startup trust prompts use a separate regex-only `startupPrompts` array. These
-rules are case-insensitive and observe the first 60 seconds of CLI output; they
-never run pattern actions or write an answer to the blocked session. Helm tells
-the creator session to resolve the prompt, or raises an alert when the creator
-is unavailable. Shipped Claude Code, Codex, and Copilot CLI patterns are based
-on known prompt text and still need live verification. Custom CLI entries with
-no `startupPrompts` value inherit defaults when their spawn, resume, or continue
-command starts with `claude`, `codex`, or `copilot`; `startupPrompts: []` disables
-that fallback.
+rules are case-insensitive and are matched against what the terminal **shows now** (the
+visible rows of PtyManager's headless-xterm screen, the model behind `session_read_terminal`
+mode `screen`), from spawn until the CLI is ready (60 seconds, extended while a prompt is still
+showing). Not the output stream: TUIs repaint their dialogs in place (cursor home, erase-line,
+words spaced by cursor-forward), and a prompt already answered is gone from the screen though its
+bytes remain in history. A match only counts while it is the live bottom of the screen: at most
+four non-blank lines (its other options and footer) below it. An inline TUI leaves a dead dialog
+above whatever came next (exit text, a relaunched CLI), and that must not block the session
+forever (UAT U14d). When several rules match, the lowest on screen names the prompt, so
+the current rules anchor on an option label. A match marks the session `blockedOn:
+'startup-prompt'`, which holds every text delivery and refuses `session_send_text`
+until the prompt is gone (see
+[software-factory.md](software-factory.md#folder-trust-for-new-worktrees)). The rules
+themselves never write; Helm tells the creator session, or raises an alert, unless a
+factory member answers its own folder-trust prompt. The shipped rules live in
+`src/config/startup-prompt-rules.ts`; each folder-trust definition also names its accept
+option's label (`acceptOption`), the cursor glyph of the selected row (`selectedMarker`) and
+the key that steps toward it (`moveKey`), so the answer is verified on the rendered screen
+before any Enter. A CLI type with no `startupPrompts` value
+inherits its stored `provider`'s defaults; `startupPrompts: []` disables them.
+
+On Windows the PTY is an interactive cmd.exe, so it outlives a CLI that quits during startup
+(*No, exit* on its trust dialog). A delivery that was held is therefore checked when it is
+released: if the CLI had turned bracketed paste (DEC 2004) on and it is still off after a 1.5 s
+settle, the CLI is gone and cmd.exe owns the PTY. The text is dropped (`CliExitedError`), and
+the creator session is told once, or an alert is raised (UAT U14c). The settle exists because
+Claude Code turns the mode off for a moment while its trust dialog is answered. Known gap: a CLI
+that crashes before it ever turns the mode on is not detected this way.
 
 ## Matching pipeline
 

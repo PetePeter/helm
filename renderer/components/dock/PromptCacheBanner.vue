@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /**
  * PromptCacheBanner — warns above and below the terminal that the selected session's
- * prompt cache has likely expired, so the next prompt re-reads the whole
- * context. Orange past the CLI type's short cache, red past its long one
- * (where AutoFreezer freezes it), blue once frozen.
+ * prompt cache has expired, so the next prompt re-reads the whole context. One
+ * stage: red past the CLI type's long cache (where AutoFreezer freezes it),
+ * blue once frozen. There is no earlier warning.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { formatElapsed } from '../../../src/utils/time-parser.js';
-import { promptStaleness, warnAfterMs, expireAfterMs } from '../../../src/session/prompt-staleness.js';
+import { promptStaleness, expireAfterMs } from '../../../src/session/prompt-staleness.js';
 import { resolveCliTypeRecord } from '../../utils.js';
 
 const props = defineProps<{
@@ -27,8 +27,7 @@ const thresholds = computed(() => resolveCliTypeRecord(props.cliType) ?? undefin
 const stage = computed(() => props.frozen ? 'frozen' : promptStaleness(props.lastPromptAt, now.value, thresholds.value));
 const text = computed(() => {
   if (stage.value === 'frozen') return '❄ Frozen — no input reaches this session';
-  const ms = stage.value === 'expired' ? expireAfterMs(thresholds.value) : warnAfterMs(thresholds.value);
-  return `⚠ ${ms / 60_000} min cache expired — last prompt ${formatElapsed(now.value - (props.lastPromptAt ?? now.value))} ago`;
+  return `⚠ ${expireAfterMs(thresholds.value) / 60_000} min cache expired — last prompt ${formatElapsed(now.value - (props.lastPromptAt ?? now.value))} ago`;
 });
 </script>
 
@@ -44,7 +43,6 @@ const text = computed(() => {
   border-bottom: 1px solid var(--border-color, #333);
 }
 .prompt-cache-banner--bottom { border-bottom: none; border-top: 1px solid var(--border-color, #333); }
-.prompt-cache-banner--warn { color: #ff9f43; }
 .prompt-cache-banner--expired { color: #ff5c5c; }
 .prompt-cache-banner--frozen { color: #8cbcff; }
 </style>

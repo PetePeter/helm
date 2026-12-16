@@ -10,7 +10,6 @@ import { useModalStack } from '../../../renderer/composables/useModalStack.js';
 import { sessionsState } from '../../../renderer/stores/sessions-screen.js';
 import { setTerminalManager } from '../../../renderer/runtime/terminal-provider.js';
 import type { TerminalManager } from '../../../renderer/terminal/terminal-manager.js';
-import { resetActiveSessionPinForTests } from '../../../renderer/stores/app.js';
 import { createWheelStepAccumulator } from '../../../renderer/components/sidebar/wheel-step-accumulator.js';
 
 const groupStub = {
@@ -68,11 +67,10 @@ function mountList(source: 'local' | 'peer' = 'local'): VueWrapper {
       workingPlanLabels: new Map(),
       workingPlanTooltips: new Map(),
       pendingSchedules: new Map(),
-      snappedOutSessions: new Set(),
+      gridSessions: new Set(),
       llmNotifications: new Map(),
       getCliDisplayName: (cliType: string) => cliType,
       resolveGroupDisplayName: (dirPath: string) => dirPath,
-      sessionElapsedText: () => '',
       sessionShortcutMap: new Map(),
       source,
     },
@@ -90,7 +88,7 @@ beforeEach(() => {
   sessionSwitches = [];
   state.sessions = [];
   state.activeSessionId = null;
-  state.snappedOutSessions.clear();
+  state.gridSessions.clear();
   sessionsState.showHiddenSessions = false;
   sessionsState.activeFocus = 'sessions';
   sessionsState.sessionsFocusIndex = 0;
@@ -114,11 +112,10 @@ afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount();
   delete (window as unknown as { helm?: unknown }).helm;
   setTerminalManager(null);
-  resetActiveSessionPinForTests();
   useModalStack().clear();
   state.sessions = [];
   state.activeSessionId = null;
-  state.snappedOutSessions.clear();
+  state.gridSessions.clear();
   sessionsState.showHiddenSessions = false;
   sessionsState.activeFocus = 'sessions';
   sessionsState.sessionsFocusIndex = 0;

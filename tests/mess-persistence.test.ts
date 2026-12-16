@@ -173,17 +173,8 @@ describe('MessPersistence', () => {
   });
 
   it('resolves documented defaults and rejects nonsense overrides', () => {
-    expect(getMessProjectSettings({})).toEqual({
-      messRetentionDays: 30,
-      messPokeCooldownMinutes: 15,
-    });
-    expect(getMessProjectSettings({ messRetentionDays: 2, messPokeCooldownMinutes: 1 })).toEqual({
-      messRetentionDays: 2,
-      messPokeCooldownMinutes: 1,
-    });
-    expect(getMessProjectSettings({ messRetentionDays: -5, messPokeCooldownMinutes: 0 })).toEqual({
-      messRetentionDays: 30,
-      messPokeCooldownMinutes: 15,
-    });
+    expect(getMessProjectSettings({})).toEqual({ messRetentionDays: 30 });
+    expect(getMessProjectSettings({ messRetentionDays: 2 })).toEqual({ messRetentionDays: 2 });
+    expect(getMessProjectSettings({ messRetentionDays: -5 })).toEqual({ messRetentionDays: 30 });
   });
 });

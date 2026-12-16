@@ -266,6 +266,34 @@ describe('HelmSessionDeliveryService', () => {
     });
   });
 
+  describe('a target on its startup prompt', () => {
+    const from = { senderSessionId: 'sender-session', senderSessionName: 'SenderSession' };
+
+    function onTrustPrompt() {
+      const deps = makeDeps({ receiverSession: { ...makeSession({ name: 'worker-1' }), blockedOn: 'startup-prompt' } as ReturnType<typeof makeSession> });
+      return deps;
+    }
+
+    it('refuses a message: its Enter would answer the folder-trust prompt with "No, exit"', async () => {
+      const { service, receiver, ptyManager } = onTrustPrompt();
+      await expect(service.sendTextToSession(receiver.id, 'start on P-1', from)).rejects.toThrow(/worker-1 is showing a startup prompt.*answered first/);
+      expect(ptyManager.deliverText).not.toHaveBeenCalled();
+    });
+
+    it.each(['{Enter}', 'y{Send}', 'yes\r', 'yes'])('refuses input that would submit: %j', async (sequence) => {
+      const { service, receiver, ptyManager } = onTrustPrompt();
+      const impliedSubmit = sequence === 'yes';
+      await expect(service.sendInputToSession(receiver.id, sequence, { ...from, verify: false, impliedSubmit })).rejects.toThrow(/startup prompt/);
+      expect(ptyManager.write).not.toHaveBeenCalled();
+      expect(ptyManager.deliverText).not.toHaveBeenCalled();
+    });
+
+    it('still takes bare keys, so a caller can move the prompt cursor', async () => {
+      const { service, receiver } = onTrustPrompt();
+      await expect(service.sendInputToSession(receiver.id, '{Down}', { ...from, verify: false })).resolves.toMatchObject({ ok: true });
+    });
+  });
+
   it('delivers system reminders without a sender envelope and with system intent', async () => {
     const { service, ptyManager, receiver } = makeDeps({ helmPreambleForInterSession: true });
 

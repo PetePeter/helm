@@ -1,13 +1,14 @@
 # Session List previews and message flights
 
-Each Session List row shows a live tail of its session's terminal, and the list
+Each Session List row shows a live tail of its session's terminal (when the list
+is wide enough, see [session-list-rows.md](session-list-rows.md)), and the list
 animates messages sent from one session to another. The preview tail is passive:
 it does not change the active terminal or receive input.
 
 Sessions marked hidden stay alive and keep their state across restarts, but are
 left out of the Session List and its navigation. The active session remains in
-the list while selected. Use **Show hidden (N)** in the list toolbar to reveal
-other hidden sessions; the control appears only when there are rows to reveal.
+the list while selected. Use the **Show hidden (N)** link under the list to reveal
+other hidden sessions; it appears only when there are rows to reveal.
 Each row's actions menu can hide or restore that session.
 
 ```mermaid
@@ -24,16 +25,27 @@ graph LR
 - **Source:** the renderer's existing `PtyOutputBuffer`, which is already
   ANSI-stripped. The preview never copies PTY data into a store, takes focus,
   or writes a terminal. Clicking the row selects the session as before.
-- **Lines:** the last 5 *non-blank* lines. TUIs pad their output with empty
-  rows, so the raw last 5 lines are often blank.
+  A cursor jump to column 1 of a row (`ESC[r;1H`, `ESC[nE`) counts as a line
+  break before stripping: ConPTY uses those in place of CRLF, and stripping
+  them as plain ANSI glued two lines into one.
+- **Lines:** the last N *non-blank* lines, N from the setting below. TUIs pad
+  their output with empty rows, so the raw last N lines are often blank. N is
+  asked per read (`linesFor(sessionId, n)`) rather than fixed when the composable
+  is created, because the user changes it while rows are mounted.
 - **Throttle:** buffer updates bump one version counter at most every 250 ms, so
   a burst of `pty:data` re-renders once rather than per chunk.
 - **Late manager:** dock panes mount before `useAppBootstrap` builds the
   `TerminalManager`, so the composable subscribes to `onTerminalManagerChanged`
   instead of reading the buffer once at setup.
-- **Setting:** Settings → Tools → *Output preview*: `on` (default),
-  `selected-only` (one preview, for gamepad density) or `off` (compact rows).
-  Persisted as `sessionPreviewMode` with the session-group prefs.
+- **Setting:** Settings → Sessions → Session list → *Preview lines*: Off, 1, 2, 3 (default),
+  5 or 8. Persisted as `sessionPreviewLines` with the session-group prefs. Off
+  keeps rows compact at every width. Every row previews, not only the selected
+  one: the old "selected only" mode existed to save height, and a column beside
+  the row costs none.
+- **Migration:** settings files written before the line count carry
+  `sessionPreviewMode`. `off` becomes Off; `on` and `selected-only` become 3
+  (`resolveSessionPreviewLines`). A stored line count always wins, and the old
+  key is not written back, so the first save completes the migration.
 
 ## Scheduled-task indicator
 
@@ -48,7 +60,8 @@ cancellation, completion, and deletion. Peer session lists do not load local tas
 ## Unread Chat count
 
 Local session rows show an outlined `N new` chip after the session name when
-that session has unread Chat messages. It counts incoming journal messages;
+that session has unread Chat messages (one of the row's two chips; see
+[session-list-rows.md](session-list-rows.md)). It counts incoming journal messages;
 user-originated turns and typed system records are excluded. The count comes
 from `useChatStore` and clears when that session's thread is visible in the
 active Chat pane. Peer rows do not show the local Chat count.
@@ -88,13 +101,19 @@ graph LR
 
 - **Why the tracker owns the history:** every snapshot already passes through `SessionContextUsageTracker.storeUsage`, so each reading lands in `contextHistory` without a second producer. The history is capped at `CONTEXT_HISTORY_LIMIT` (120) points, and a reading equal to the last one is skipped, so idle refreshes do not flatten the trend.
 - **Why it is persisted:** a restored session keeps its trend, including any `/compact` drops, which appear as ordinary points.
-- **Subscription quota (5h / weekly):** `SessionQuotaUsageTracker` holds one runtime-only snapshot per account scope (`quotaScope`: profile + provider + `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) and shows it on the ring's hover card. Claude reports it on the statusline; Codex has no statusline, so `readCodexTranscriptQuota` reads `rate_limits` from the latest `token_count` in its rollout JSONL on each transcript refresh. Windows are matched by length (300 / 10080 min), not slot, and stamped with the log line's time, so an idle Codex drops its bars after 15 min like Claude.
-- **Burn rate:** the tracker also keeps a coarse in-memory history on the snapshot (one point per 10 min, last 5 h; `quota-burn.ts`, mirrored in Android `QuotaBurn.kt`). The card shows the slope over the last hour (`N%/h · out in 3h 20m`, red when it runs out before the reset, else `lasts to reset`) and its line on the usage chart: 5h in pink (`--quota-5h`), Week in blue (`--quota-week`) — bars, labels and lines alike, never the context accent — hue rather than dashes, because dashes mean limits on the context graph. Why coarse: the history rides on every session row, including over BLE to the phone. Readings before a reset (a drop in used %) are ignored; under 10 min of readings shows no rate. The history (percentages and timestamps only, keyed by the opaque scope hash) is saved to `quota-history.json` in the profile config dir, so a restart does not wipe the graph. The graph stays hidden until it covers 30 min (`QUOTA_GRAPH_MIN_SPAN_MS`); with less it would be a dot at the right edge of an empty box.
+- **Subscription quota (5h / weekly):** one reading per account, held by `QuotaLedger` (`src/session/quota-ledger.ts`) and projected onto every session of that account by `SessionQuotaUsageTracker`. The account key is `quotaScope` (`quota-scope.ts`): profile + provider + the CLI's config home (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), where an unset home, a blank one and the default path written out are one account. Claude reports it on the statusline; Codex has no statusline, so `readCodexTranscriptQuota` reads `rate_limits` from the latest `token_count` in its rollout JSONL on each transcript refresh (windows matched by length, 300 / 10080 min, not slot).
+- **Why the quota never drops out:** the old tracker kept readings in memory only, dropped them 15 minutes after they were measured, and let any session's empty report (a fresh Claude session sends a statusline with no `rate_limits` until its first reply) clear the account for every session. A quiet account, a restart, or a new session each blanked the ring. Now a reading is only ever *replaced by one that supersedes it* (`supersedes` in `quota-ledger.ts`): an empty, older, repeated or already-reset report is ignored and age never removes it. Newer by stamp is not enough, since Claude stamps a statusline with its arrival time: inside one window the used percent never falls, so a lower percent under the same reset time is a cached older payload and is refused. A held stamp in the future (the clock stepped back) is replaceable, so it cannot wedge the ledger. A repeat is rejected so Codex, which re-reads the same transcript line on every refresh, cannot manufacture history points or fan-outs; history points carry the reading's own `measuredAt`, not its arrival time. The latest reading per account is saved to `quota-snapshots.json` in the profile config dir (opaque scope hash, percentages and timestamps only) and reloaded on start, including onto sessions restored from `sessions.yaml`. A write that fails is not counted as saved, so the next reading retries it, and the composition flushes on quit so the file is never a refresh interval behind. Session rows still do not persist `quotaUsage`; the ledger is the durable copy and rows are a projection of it.
+- **Stale and unknown are derived, not stored:** `describeQuotaUsage(snapshot, now)` is the one rule. `fresh` is false after 15 min (`SESSION_QUOTA_USAGE_MAX_AGE_MS`): the ring dims (`.is-stale`) and the hover card says "Quota as of 14:32" (date added when not today), with no burn rate since it would extrapolate old data. A window is *unknown* only once `now > resetsAtEpochMs`; its arc becomes a dashed track, its card row says "unknown" (an empty arc would read as fully used), and the chart drops the reading's own point for it (earlier history was true when measured and stays). The renderer reads a shared 30 s clock (`useNow`) so rows age without any new event, and `ContextRing` hands on the same reading object unless something visible moved, so a tick does not re-render every session's ring. Because the phone's change feed only re-sends rows that were touched, the tracker arms one timer for the next window to reset and re-applies the unchanged raw reading to that account's rows then, so a row held across a reset is rebuilt against the clock. The phone/MCP summary is built at send time: a window that has reset goes out as `null` while the other keeps its value, `stale: true` marks an old but open reading, and with both reset there is no quota. The Android client drops a row unless both windows parse and ignores `stale`, so a partly reset account shows nothing there until the next reading; that is unchanged and noted for later.
+- **One API for other consumers (spawn cap, tool settings):** `profileComposition.quotaLedgers.get(profileId)` returns the profile's `QuotaLedger`: `get(scope)` gives `{ fiveHour, weekly, measuredAt, fresh, valid }` (a reset window has `usedPercent: null`, `valid` means both windows are known), `scopeForSession(session)` the account a session draws on (null for API, ComfyUI, remote and non-subscription rows), and `accounts()` every known account with the CLI types mapped to it. Which account a CLI type bills to costs an env merge and a hash, so it is remembered per type and dropped whenever `cli-types.yaml` changes (`ConfigLoader.getCliTypesRevision()`). `flush()` writes anything the change rule skipped. Ask the ledger rather than reading `session.quotaUsage`, which is a display projection. The wiring to config and transcripts (`createQuotaAccountResolver`, `reportCodexTranscriptQuota`) is in `quota-wiring.ts`, apart from the composition root so it is tested on real classes.
+- **Burn rate:** the tracker also keeps a coarse history on the snapshot (one point per 10 min, last 5 h; `quota-burn.ts`, mirrored in Android `QuotaBurn.kt`). The card shows the slope over the last hour (`N%/h · out in 3h 20m`, red when it runs out before the reset, else `lasts to reset`) and its line on the usage chart: 5h in pink (`--quota-5h`), Week in blue (`--quota-week`) — bars, labels and lines alike, never the context accent — hue rather than dashes, because dashes mean limits on the context graph. Why coarse: the history rides on every session row, including over BLE to the phone. Readings before a reset (a drop in used %) are ignored; under 10 min of readings shows no rate. The history (percentages and timestamps only, keyed by the opaque scope hash) is saved to `quota-history.json` in the profile config dir, so a restart does not wipe the graph. The graph stays hidden until it covers 30 min (`QUOTA_GRAPH_MIN_SPAN_MS`); with less it would be a dot at the right edge of an empty box.
 
 ```mermaid
 graph LR
   CS[Claude statusline] --> Q[SessionQuotaUsageTracker]
   CT[Codex rollout token_count] --> Q
+  Q -->|newer usable reading| L[QuotaLedger]
+  L <-->|quota-snapshots.json| D[(config dir)]
+  L -->|latest per scope| Q
   Q -->|quotaUsage, same scope| SI[SessionInfo]
 ```
 
@@ -123,9 +142,9 @@ graph LR
 
 ## User notes (📝)
 
-The 📝 button beside 🔗 on a desktop row asks for a short note. On OK the note joins that row's notification carousel as its newest entry, so a note and any `notify_user` messages share one stack. It is stored with them (`llmNotifications` in localStorage) and survives a restart. Desktop only.
+The 📝 button beside 🔗 (shown on hover) on a desktop row asks for a short note. On OK the note joins that row's notification carousel as its newest entry, so a note and any `notify_user` messages share one stack. The stack is the row's 🔔N chip; the carousel opens on click. It is stored with them (`llmNotifications` in localStorage) and survives a restart. Desktop only.
 
-While the carousel holds a note, the carousel and the row are a solid, steady `--info` blue. They do not pulse: a note is a reminder you left yourself, not a request for attention like [flash_attention](flash-attention.md). Dismissing the note deletes it, and the blue clears once no notes remain.
+While the stack holds a note, the carousel and the row are a solid, steady `--info` blue. They do not pulse: a note is a reminder you left yourself, not a request for attention like [flash_attention](flash-attention.md). Dismissing the note deletes it, and the blue clears once no notes remain.
 
 ```mermaid
 graph LR
@@ -135,4 +154,4 @@ graph LR
   C -->|Dismiss| X[note deleted]
 ```
 
-The session ETA sits on the name line, in the slot the inline context graph used to fill.
+The session ETA takes the row's time slot on line 1 (see [session-eta.md](session-eta.md)).

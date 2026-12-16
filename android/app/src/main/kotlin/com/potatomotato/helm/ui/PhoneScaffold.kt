@@ -77,6 +77,7 @@ internal data class PhoneScaffoldState(
     val pulls: Map<String, PullState>,
     val listedSessions: List<HelmSession>,
     val listedSessionIds: List<String>,
+    val sessionFilter: com.potatomotato.helm.ui.sessions.SessionListFilterUi,
     val contextHistories: Map<String, ContextHistory>,
     val linkState: LinkState,
     val reach: Reach,
@@ -124,7 +125,12 @@ internal data class PhoneScaffoldState(
     val edgeBounce: Animatable<Float, AnimationVector1D>,
     val chatAttachSession: HelmSession?,
     val shareState: ShareState,
+    val factories: List<com.potatomotato.helm.data.FactorySummary>,
 ) {
+    /** The factory a session Factory tab jumped to, for the Factory page to scroll to. */
+    val factoryFocusId: String?
+        get() = homeState.factoryFocusSessionId?.let { id -> sessions.firstOrNull { it.id == id }?.factory?.factoryId }
+
     /** A project's display name for the task board, when the projects answer has it. */
     val projectNameOf: (String) -> String?
         get() = { id ->
@@ -217,6 +223,10 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                 { input.dial(input.operator.id) }
             } else null,
             onOpenSession = { session -> home.selectSession(session.id) },
+            factory = com.potatomotato.helm.ui.factory.FactoryActions(
+                onOpenSession = home::selectSession,
+                onAnswer = { sessionId, text -> client.sessions.sendChat(sessionId, text) },
+            ),
             onLongPressSession = { session -> home.openSessionSheet(session.id) },
             onNewSession = home::openNewSessionForm,
             onPairDesktop = onPairDesktop,
@@ -501,6 +511,7 @@ internal data class PhoneRootActions(
     val onOpenOperatorTasks: (String) -> Unit,
     val onCallOperator: (() -> Unit)?,
     val onOpenSession: (HelmSession) -> Unit,
+    val factory: com.potatomotato.helm.ui.factory.FactoryActions,
     val onLongPressSession: (HelmSession) -> Unit,
     val onNewSession: () -> Unit,
     val onPairDesktop: () -> Unit,

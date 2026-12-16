@@ -25,7 +25,7 @@ function afterLayout(callback: () => void): number {
  * explicitly sent here because the PTY may still hold the other window's size.
  *
  * The returned cancel function invalidates all scheduled work. This matters
- * when a rapid session switch or snap-back supersedes an older fit request.
+ * when a rapid session switch or a grid return supersedes an older fit request.
  */
 export function fitAndSyncPty(
   sessionId: string,
@@ -48,7 +48,7 @@ export function fitAndSyncPty(
     if (afterFit.cols > 0 && afterFit.rows > 0) {
       // A changed fit already invokes TerminalView's onResize callback. Force
       // only the unchanged case so normal resize does not produce duplicate
-      // PTY resizes while snap-back still receives an unconditional sync.
+      // PTY resizes while a grid return still receives an unconditional sync.
       if (beforeFit.cols === afterFit.cols && beforeFit.rows === afterFit.rows) {
         ptyResize(sessionId, afterFit.cols, afterFit.rows);
       }

@@ -20,6 +20,7 @@ function domainClient<TDomain extends DomainName>(domain: TDomain): HelmAPI[TDom
 
 export const appClient = domainClient('app');
 export const sessionsClient = domainClient('sessions');
+export const gridClient = domainClient('grid');
 export const terminalClient = domainClient('terminal');
 export const deliveryClient = domainClient('delivery');
 export const configClient = domainClient('config');
@@ -36,6 +37,7 @@ export const memoryClient = domainClient('memory');
 export const attachmentsClient = domainClient('attachments');
 export const incomingClient = domainClient('incoming');
 export const mqttClient = domainClient('mqtt');
+export const factoryClient = domainClient('factory');
 const baseSchedulerClient = domainClient('scheduler');
 
 /**

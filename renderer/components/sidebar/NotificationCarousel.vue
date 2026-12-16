@@ -9,7 +9,7 @@ import { ref, computed, nextTick, watch } from 'vue';
 import AppButton from '../common/AppButton.vue';
 
 const props = defineProps<{
-  notifications: Array<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>;
+  notifications: ReadonlyArray<{ id: string; title: string; content: string; createdAt?: number; kind?: 'note' }>;
   sessionId: string;
 }>();
 

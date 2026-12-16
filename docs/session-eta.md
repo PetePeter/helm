@@ -26,7 +26,9 @@ session and are returned as `your_eta` by `session_info` and as `eta` by
 
 ## Desktop row
 
-The desktop session row shows `🏁 HH:MM` in local time, followed by `(~N)` once
+The desktop session row shows `🏁 HH:MM` in local time in the row's one time slot
+(it replaces the time since the last prompt while an ETA is set; that time moves to
+the row tooltip), followed by `(~N)` once
 the estimate carries a learned range (N = half the range, in minutes). Its tooltip includes the
 ETA, time remaining, the 80% range (or "no range yet"), set time, and optional
 note. After the ETA passes, the row
@@ -36,7 +38,8 @@ The hook places one `[HELM_ETA]` reminder (its own `etaPrompt` injection) beside
 `[HELM_TODOS]`, asking the LLM to set and update its estimate when it takes on
 multi-step work, to re-set with `rescope` when the scope changes, and to call
 `session_eta_clear` the moment the work is done. A Stop with an ETA still open is
-blocked once per user turn (`stopEtaNudge`, same shape as the open-todos nudge).
+blocked once per estimate — keyed by its `setAt`, so a re-set re-arms it but a new
+turn with the same ETA does not (`stopEtaNudge`, same shape as the open-todos nudge).
 Both stand down while a self-requested compact is pending — see [todos.md](todos.md).
 The phone has no ETA display.
 

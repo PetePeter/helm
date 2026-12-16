@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
-import type { GamepadCliAPI, HelmAPI, SessionStoreAPI } from '../src/electron/preload';
+// Window globals (helm, gamepadCli, sessionStore, helmPlatform) are declared in src/electron/preload.ts.
+import type {} from '../src/electron/preload';
 
 declare module '*.vue' {
   import type { DefineComponent } from 'vue';
@@ -8,10 +9,3 @@ declare module '*.vue' {
   export default component;
 }
 
-declare global {
-  interface Window {
-    sessionStore?: SessionStoreAPI;
-    helm: HelmAPI;
-    gamepadCli: GamepadCliAPI;
-  }
-}

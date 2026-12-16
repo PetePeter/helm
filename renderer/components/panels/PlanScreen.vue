@@ -14,6 +14,7 @@ import EmptyState from '../common/EmptyState.vue';
 import SplitActionButton from '../buttons/SplitActionButton.vue';
 import SequencePanel from './SequencePanel.vue';
 import PlanListView from './PlanListView.vue';
+import PlanArchiveView from './PlanArchiveView.vue';
 import { loadPlanListView, planListState, setPlanListOption } from '../../plans/plan-list-state.js';
 import { visibleIdsOf } from '../../plans/plan-list-model.js';
 import { isEditableElement } from '../../input/input-ownership.js';
@@ -138,6 +139,8 @@ const wrapperRef = ref<HTMLElement | null>(null);
 // ── List view (docs/directory-plans.md → List view): per-folder view choice ──
 watch(() => props.dirPath, (dir) => { if (dir) loadPlanListView(dir); }, { immediate: true });
 const isListView = computed(() => planListState.view === 'list');
+const isArchiveView = computed(() => planListState.view === 'archive');
+const isCanvasView = computed(() => planListState.view === 'canvas');
 /** Plans passing the filters: the layout only holds the filtered plans. */
 const visiblePlanIds = computed(() => visibleIdsOf(props.layout));
 const svgRef = ref<SVGSVGElement | null>(null);
@@ -735,7 +738,8 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
           <button class="plan-header__btn" @click="emit('close')">← Back</button>
           <div class="plan-view-toggle" role="group" aria-label="Planner view">
             <button class="plan-header__btn plan-header__btn--secondary" :class="{ 'plan-view-toggle--on': isListView }" title="List view" @click="setPlanListOption('view', 'list')">☰ List</button>
-            <button class="plan-header__btn plan-header__btn--secondary" :class="{ 'plan-view-toggle--on': !isListView }" title="Canvas view" @click="setPlanListOption('view', 'canvas')">⌗ Canvas</button>
+            <button class="plan-header__btn plan-header__btn--secondary" :class="{ 'plan-view-toggle--on': isCanvasView }" title="Canvas view" @click="setPlanListOption('view', 'canvas')">⌗ Canvas</button>
+            <button class="plan-header__btn plan-header__btn--secondary" :class="{ 'plan-view-toggle--on': isArchiveView }" title="Archive (read-only)" @click="setPlanListOption('view', 'archive')">🗄 Archive</button>
           </div>
           <SplitActionButton label="+ Add" :items="[...ADD_ITEMS]" @primary="emit('addNode')" @select="handleAddSelection" />
           <button
@@ -754,7 +758,7 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
           <button class="plan-header__btn plan-header__btn--secondary" @click="emit('exportDir')">⬆ Export Dir</button>
           <button
             class="plan-header__btn plan-header__btn--secondary"
-            title="Clear completed plans, empty sequences, then contexts with no plan or sequence"
+            title="Archive completed plans, empty sequences, then contexts with no plan or sequence"
             @click="emit('cleanup')"
           >Clear unused</button>
           <span v-if="notice" class="plan-notice plan-notice--visible">{{ notice }}</span>
@@ -762,7 +766,7 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
       </template>
 
       <template #toolbar>
-        <div class="plan-header__filters">
+        <div v-if="!isArchiveView" class="plan-header__filters">
           <input
             class="plan-header__text-filter"
             type="search"
@@ -812,8 +816,9 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
       @context-edit="(id) => emit('contextEdit', id)"
       @keydown="onPlanKeydown"
     />
+    <PlanArchiveView v-if="isArchiveView" :dir-path="dirPath" />
     <div
-      v-show="!isListView"
+      v-show="isCanvasView"
       ref="wrapperRef"
       class="plan-canvas"
       tabindex="0"
@@ -1077,7 +1082,12 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
       </div>
     </div>
 
-    <div v-if="isListView" class="plan-controls-hint">
+    <div v-if="isArchiveView" class="plan-controls-hint">
+      <span>↑↓ select</span>
+      <span>A open / close</span>
+      <span>B close</span>
+    </div>
+    <div v-else-if="isListView" class="plan-controls-hint">
       <span>↑↓ select</span>
       <span>← fold / → unfold</span>
       <span>A edit</span>

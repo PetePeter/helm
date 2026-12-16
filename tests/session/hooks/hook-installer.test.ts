@@ -347,6 +347,173 @@ describe('uninstallCliHooks', () => {
   });
 });
 
+describe('per login folder (CLAUDE_CONFIG_DIR / CODEX_HOME)', () => {
+  const hooksDir = () => join(home, 'AppData', 'Roaming', 'Helm', 'config', 'hooks');
+  let work: string;
+
+  beforeEach(() => {
+    work = join(home, 'accounts', 'work');
+  });
+
+  it('installs into the given Claude folder and leaves the default folder untouched', async () => {
+    const result = await installCliHooks(CLAUDE, depsWithPython(), work);
+
+    expect(result).toMatchObject({ status: 'installed', written: true });
+    const settings = JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8'));
+    expect(Object.keys(settings.hooks)).toEqual(CLAUDE.events);
+    expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+  });
+
+  it('installs into a Codex CODEX_HOME folder as hooks.json', async () => {
+    await installCliHooks(CODEX, depsWithPython(), work);
+
+    expect(Object.keys(JSON.parse(readFileSync(join(work, 'hooks.json'), 'utf8')).hooks)).toEqual(CODEX.events);
+    expect(existsSync(join(home, '.codex', 'hooks.json'))).toBe(false);
+  });
+
+  it('reads install status per folder: hooked default, bare second account', async () => {
+    await installCliHooks(CLAUDE, depsWithPython());
+
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('not-installed');
+
+    await installCliHooks(CLAUDE, depsWithPython(), work);
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('installed');
+  });
+
+  it('treats a folder that is the default written out as the default folder', async () => {
+    await installCliHooks(CLAUDE, depsWithPython(), join(home, '.claude'));
+
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
+  });
+
+  it('is idempotent per folder and keeps the user\'s own hooks and keys in it', async () => {
+    const userGroup = { matcher: 'Bash', hooks: [{ type: 'command', command: 'C:/tools/mine.sh' }] };
+    mkdirSync(work, { recursive: true });
+    writeFileSync(join(work, 'settings.json'), JSON.stringify({ model: 'sonnet', hooks: { PreToolUse: [userGroup] } }));
+
+    await installCliHooks(CLAUDE, depsWithPython(), work);
+    const before = readFileSync(join(work, 'settings.json'), 'utf8');
+    const again = await installCliHooks(CLAUDE, depsWithPython(), work);
+
+    expect(again).toMatchObject({ status: 'installed', written: false });
+    expect(readFileSync(join(work, 'settings.json'), 'utf8')).toBe(before);
+    const settings = JSON.parse(before);
+    expect(settings.model).toBe('sonnet');
+    expect(settings.hooks.PreToolUse).toContainEqual(userGroup);
+  });
+
+  it('uninstalls from one folder without touching the other', async () => {
+    await installCliHooks(CLAUDE, depsWithPython());
+    await installCliHooks(CLAUDE, depsWithPython(), work);
+
+    expect(uninstallCliHooks(CLAUDE, depsWithPython(), work).changed).toBe(true);
+
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('not-installed');
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('installed');
+  });
+
+  describe('a Helm statusline wrapper that names another backup (copied settings file, moved or re-spelled folder)', () => {
+    const original = { type: 'command', command: 'node main-status.js', padding: 1 };
+    const backupFile = (name: string) => join(hooksDir(), name);
+    const writeBackup = (name: string, command: string) => {
+      mkdirSync(hooksDir(), { recursive: true });
+      writeFileSync(backupFile(name), JSON.stringify({ command }));
+    };
+    const statuslineOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).statusLine;
+
+    it('carries the original over to the folder\'s own backup when the wrapper came from the default folder', async () => {
+      // settings.json copied from the main account: its wrapper has no argument.
+      writeBackup('helm-claude-statusline.json', original.command);
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({ statusLine: { ...original, command: `python "${shimPath}" statusline` } }));
+
+      await installCliHooks(CLAUDE, depsWithPython(), work);
+      uninstallCliHooks(CLAUDE, depsWithPython(), work);
+
+      expect(statuslineOf(work)).toEqual({ ...original, command: original.command });
+      // The main account's own backup is untouched.
+      expect(JSON.parse(readFileSync(backupFile('helm-claude-statusline.json'), 'utf8')).command).toBe(original.command);
+    });
+
+    it('carries the original over from a backup named by an old argument', async () => {
+      writeBackup('helm-claude-statusline-aaaaaaaaaa.json', original.command);
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({
+        statusLine: { ...original, command: `python "${shimPath}" statusline helm-claude-statusline-aaaaaaaaaa.json` },
+      }));
+
+      await installCliHooks(CLAUDE, depsWithPython(), work);
+      expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('installed');
+      uninstallCliHooks(CLAUDE, depsWithPython(), work);
+
+      expect(statuslineOf(work).command).toBe(original.command);
+    });
+
+    it('uninstall restores the original from the backup the wrapper names, even when the folder\'s own backup is absent', async () => {
+      writeBackup('helm-claude-statusline-bbbbbbbbbb.json', original.command);
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({
+        statusLine: { ...original, command: `python "${shimPath}" statusline helm-claude-statusline-bbbbbbbbbb.json` },
+      }));
+
+      expect(uninstallCliHooks(CLAUDE, depsWithPython(), work).changed).toBe(true);
+
+      expect(statuslineOf(work).command).toBe(original.command);
+    });
+
+    it('still drops a wrapper that never had an original anywhere', async () => {
+      mkdirSync(work, { recursive: true });
+      writeFileSync(join(work, 'settings.json'), JSON.stringify({
+        statusLine: { type: 'command', command: `python "${shimPath}" statusline helm-claude-statusline-cccccccccc.json` },
+      }));
+
+      uninstallCliHooks(CLAUDE, depsWithPython(), work);
+
+      expect(JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8')).statusLine).toBeUndefined();
+    });
+  });
+
+  it('refuses a relative folder: the CLI resolves it against its own cwd, not Helm\'s', async () => {
+    await expect(installCliHooks(CLAUDE, depsWithPython(), 'accounts/work')).rejects.toThrow(/absolute/);
+    await expect(readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, 'accounts/work')).rejects.toThrow(/absolute/);
+  });
+
+  it('writes nothing for a folder when no interpreter is found', async () => {
+    const result = await installCliHooks(CLAUDE, depsWithoutPython(), work);
+
+    expect(result).toEqual({ status: 'interpreter-missing', written: false });
+    expect(existsSync(work)).toBe(false);
+  });
+
+  it('keeps one statusline backup per folder, so two accounts restore their own original', async () => {
+    const mainStatus = { type: 'command', command: 'node main-status.js' };
+    const workStatus = { type: 'command', command: 'node work-status.js' };
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ statusLine: mainStatus }));
+    mkdirSync(work, { recursive: true });
+    writeFileSync(join(work, 'settings.json'), JSON.stringify({ statusLine: workStatus }));
+
+    await installCliHooks(CLAUDE, depsWithPython());
+    await installCliHooks(CLAUDE, depsWithPython(), work);
+
+    // The default folder keeps the historical backup name the shim already reads.
+    expect(JSON.parse(readFileSync(join(hooksDir(), 'helm-claude-statusline.json'), 'utf8')).command).toBe(mainStatus.command);
+    const workCommand = JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8')).statusLine.command as string;
+    const backupName = workCommand.match(/statusline (helm-claude-statusline-[0-9a-f]+\.json)$/)?.[1];
+    expect(backupName).toBeTruthy();
+    expect(JSON.parse(readFileSync(join(hooksDir(), backupName!), 'utf8')).command).toBe(workStatus.command);
+    expect(await readHookIntegrationStatus(CLAUDE, depsWithPython(), undefined, work)).toBe('installed');
+
+    uninstallCliHooks(CLAUDE, depsWithPython(), work);
+    expect(JSON.parse(readFileSync(join(work, 'settings.json'), 'utf8')).statusLine).toEqual(workStatus);
+    expect(existsSync(join(hooksDir(), backupName!))).toBe(false);
+    // The default folder's wrapper and backup are still in place.
+    expect(existsSync(join(hooksDir(), 'helm-claude-statusline.json'))).toBe(true);
+    expect(readJson('.claude/settings.json').statusLine.command).toBe(`python "${shimPath}" statusline`);
+  });
+});
+
 describe('readHookIntegrationStatus', () => {
   it('reports not-installed when no Helm block exists on disk', async () => {
     expect(await readHookIntegrationStatus(CLAUDE, depsWithPython())).toBe('not-installed');

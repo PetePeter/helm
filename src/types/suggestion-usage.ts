@@ -15,6 +15,23 @@ export interface SuggestionUsageState {
   projects: Record<string, SuggestionUsagePartition>;
   /** Version-1 global feedback remains inspectable and is never scored. */
   legacy: SuggestionUsagePartition;
+  /**
+   * item key → hint counters, across all projects: `sent` per hint that named
+   * it, `fetched` once per hint the agent then fetched. Absent in older files.
+   */
+  hits: Record<string, SuggestionHitCounts>;
+}
+
+export interface SuggestionHitCounts {
+  sent: number;
+  fetched: number;
+}
+
+/** One hinted item's hit rate; `hitRate` = fetched / sent. */
+export interface SuggestionHitSummary extends SuggestionHitCounts {
+  key: string;
+  name: string;
+  hitRate: number;
 }
 
 /** One learnt skill or memory, merged across every project that learnt it. */
@@ -41,4 +58,10 @@ export interface SuggestionUsageSummary {
   projects: Array<{ id: string; name: string; items: number; totalWeight: number }>;
   /** Σ of all co-occurrence counts across items. */
   totalWeight: number;
+  /** Per hinted item, most sent first. */
+  hits: SuggestionHitSummary[];
+  sent: number;
+  fetched: number;
+  /** fetched / sent; null before any hint was sent. */
+  hitRate: number | null;
 }

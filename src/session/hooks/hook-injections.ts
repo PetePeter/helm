@@ -1,5 +1,6 @@
 import { OPERATOR_MANTRA } from '../../mcp/guides/operator-guide.js';
 import {
+  FACTORY_HELM_MSG_HOOK_RULES,
   HELM_MSG_HOOK_RULES,
   HELM_REMOTE_HOOK_RULES,
 } from '../intersession-directive.js';
@@ -19,6 +20,14 @@ export const HOOK_INJECTION_DEFINITIONS = [
     group: 'Session start',
     description:
       'Standing instructions for every hooked session, given at start and after compaction or clear. Replaces the per-CLI initial prompt for CLIs with hooks.',
+    defaultTemplate: 'Call session_info to get Helm MCP initial information.',
+  },
+  {
+    id: 'sessionInstructionsFactory',
+    label: 'Session instructions (factory roles)',
+    group: 'Session start',
+    description:
+      'Replaces the session instructions for factory roles (manager, sequence manager, worker, reviewer), which run unattended: keep personal interactive habits out of here.',
     defaultTemplate: 'Call session_info to get Helm MCP initial information.',
   },
   {
@@ -88,6 +97,14 @@ export const HOOK_INJECTION_DEFINITIONS = [
     defaultTemplate: HELM_MSG_HOOK_RULES,
   },
   {
+    id: 'helmMsgRulesFactory',
+    label: 'Helm message rules (factory roles)',
+    group: 'Prompt',
+    description:
+      'Replaces the Helm message rules for factory roles. Value: {{askWho}} (who this role asks).',
+    defaultTemplate: FACTORY_HELM_MSG_HOOK_RULES,
+  },
+  {
     id: 'remoteChatRules',
     label: 'Remote chat reply rules',
     group: 'Prompt',
@@ -118,6 +135,14 @@ export const HOOK_INJECTION_DEFINITIONS = [
     description: 'The open items in this session checklist. Value: {{items}}.',
     defaultTemplate:
       '[HELM_TODOS]\nOpen items:\n{{items}}\nBefore acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If a step needs a user answer, park it with session_todo_wait and stop; resume it when they reply. Update the mission with session_mission_set when the direction changes.',
+  },
+  {
+    id: 'todosPromptFactory',
+    label: 'Session todos (factory roles)',
+    group: 'Prompt',
+    description: 'Replaces the session todos reminder for factory roles. Values: {{items}}, {{askWho}}.',
+    defaultTemplate:
+      '[HELM_TODOS]\nOpen items:\n{{items}}\nBefore acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If a step needs an answer, ask {{askWho}}, park the item with session_todo_wait and keep on with the steps it does not block; never stop and wait at your prompt. Update the mission with session_mission_set when the direction changes.',
   },
   {
     id: 'manifestoPromptMissing',
@@ -189,17 +214,33 @@ export const HOOK_INJECTION_DEFINITIONS = [
     id: 'stopTodosNudge',
     label: 'Open todos stop nudge',
     group: 'Stop',
-    description: 'Reminder, once per user turn, not to stop with open todos. Values: {{todos}}.',
+    description: 'Reminder, once per open todo list, not to stop with open todos. Values: {{todos}}.',
     defaultTemplate:
       'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on the user, another LLM or a background task? That is fine — park the item with session_todo_wait and stop.',
+  },
+  {
+    id: 'stopTodosNudgeFactory',
+    label: 'Open todos stop nudge (factory roles)',
+    group: 'Stop',
+    description: 'Replaces the open todos stop nudge for factory roles. Values: {{todos}}, {{askWho}}.',
+    defaultTemplate:
+      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on {{askWho}}, another session or a background task? Park the item with session_todo_wait and keep on with work it does not block; stop only when nothing unblocked is left. Reported done and waiting on {{askWho}}? Mark finished items done, park the rest, and stop — this is said once per list.',
   },
   {
     id: 'stopEtaNudge',
     label: 'Open ETA stop nudge',
     group: 'Stop',
-    description: 'Reminder, once per user turn, not to stop with an estimate still open.',
+    description: 'Reminder, once per estimate (a re-set re-arms it), not to stop with an estimate still open.',
     defaultTemplate:
       'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on the user, another LLM or a background task? That is fine — leave it open and stop. Not every task needs an ETA; if this one does not fit, clear it.',
+  },
+  {
+    id: 'stopEtaNudgeFactory',
+    label: 'Open ETA stop nudge (factory roles)',
+    group: 'Stop',
+    description: 'Replaces the open ETA stop nudge for factory roles. Value: {{askWho}}.',
+    defaultTemplate:
+      'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on {{askWho}}, another session or a background task? That is fine — leave it open, and stop only when nothing unblocked is left. Not every task needs an ETA; if this one does not fit, clear it.',
   },
   {
     id: 'amberContextAlert',
@@ -266,6 +307,33 @@ export function renderHookInjection(
 }
 
 /**
+ * The injections a factory role reads in another wording: its own variant replaces the
+ * interactive text, which is written for a human watching. Who decides which one a session
+ * gets: escalationOf in role-context.ts.
+ */
+export const FACTORY_VARIANTS = {
+  sessionInstructions: 'sessionInstructionsFactory',
+  helmMsgRules: 'helmMsgRulesFactory',
+  todosPrompt: 'todosPromptFactory',
+  stopTodosNudge: 'stopTodosNudgeFactory',
+  stopEtaNudge: 'stopEtaNudgeFactory',
+} as const satisfies Partial<Record<HookInjectionId, HookInjectionId>>;
+
+/**
+ * Render an injection for a session's audience. askWho null = interactive: exactly
+ * renderHookInjection. Otherwise the factory variant, when the injection has one.
+ */
+export function renderHookInjectionFor(
+  id: HookInjectionId,
+  askWho: string | null,
+  values: HookInjectionValues = {},
+  overrides: HookInjectionOverrides = {},
+): string {
+  const variant = askWho === null ? undefined : (FACTORY_VARIANTS as Partial<Record<HookInjectionId, HookInjectionId>>)[id];
+  return variant ? renderHookInjection(variant, { ...values, askWho: askWho! }, overrides) : renderHookInjection(id, values, overrides);
+}
+
+/**
  * Overrides with each disabled injection blanked, so every renderer yields ''
  * for it and callers drop empty parts. One chokepoint for per-CLI switches.
  */
@@ -274,6 +342,12 @@ export function withDisabledHookInjections(
   disabled: readonly string[] = [],
 ): HookInjectionOverrides {
   const result: HookInjectionOverrides = { ...overrides };
-  for (const id of disabled) if (isHookInjectionId(id)) result[id] = '';
+  // Disabling an injection disables its factory wording too: one switch per reminder.
+  for (const id of disabled) {
+    if (!isHookInjectionId(id)) continue;
+    result[id] = '';
+    const variant = (FACTORY_VARIANTS as Partial<Record<HookInjectionId, HookInjectionId>>)[id];
+    if (variant) result[variant] = '';
+  }
   return result;
 }

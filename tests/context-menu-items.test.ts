@@ -8,7 +8,8 @@ const base: ContextMenuContext = {
   mode: 'terminal',
   targetSessionId: 'session-1',
   hasSelection: false,
-  isSnappedOut: false,
+  isInGrid: false,
+  canSpawn: true,
   currentGroupName: null,
   session: { locked: false, frozen: false, keepWarm: false, hidden: false, hooked: true },
 };
@@ -33,6 +34,12 @@ describe('buildContextMenuGroups', () => {
       })).filter(group => group.items.length > 0),
     );
     expect(findItem(session, 'new-session').enabled).toBe(true);
+  });
+
+  it('offers New factory right after New Session, wherever sessions may be created', () => {
+    const ids = groups({ mode: 'session' }).flatMap(group => group.items).map(item => item.id);
+    expect(ids[ids.indexOf('new-session') + 1]).toBe('new-factory');
+    expect(findItem(groups({ mode: 'terminal', canSpawn: false }), 'new-factory').enabled).toBe(false);
   });
 
   it('labels the row action Show when the session is hidden', () => {

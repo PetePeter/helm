@@ -330,7 +330,7 @@ describe('BoostedSuggestionScorer — fresh-install guarantee', () => {
         usageBoost: (key, terms, projectId) => store.boostFor(key, terms, projectId),
       }),
       onSuggested: (sessionId, keys, terms, projectId) => store.noteSuggestion(sessionId, keys, terms, projectId),
-    });
+    }, { topK: 2 });
     // Naming the candidates keeps this deterministic: equal scores, tie broken
     // by id — alpha first. (Ordering under usage is pinned at scorer level,
     // where base scores are controlled exactly.)

@@ -33,6 +33,8 @@
     <string name="pairing_cancel">Cancel</string>
     <string name="pairing_pair_desktop">Pair a desktop</string>
     <string name="pairing_by_address_label">Or pair over Wi-Fi: the desktop address</string>
+    <string name="pairing_allow_bluetooth">Pair over Bluetooth (asks for permission)</string>
+    <string name="pairing_by_address_hint">IP:port, e.g. 192.168.1.20:47475</string>
     <string name="pairing_by_address_button">Pair over Wi-Fi</string>
     <string name="pairing_handshaking">Verifying…</string>
     <string name="pairing_handshaking_detail">Your desktop connected. Waiting for it to answer.</string>
@@ -53,7 +55,7 @@
     <string name="sessions_unreadable">Your desktop answered, but this app could not read the reply.</string>
 
     <string name="sessions_sub_working">Working</string>
-    <string name="sessions_sub_waiting">Waiting on approval</string>
+    <string name="sessions_sub_waiting">Waiting on you</string>
     <string name="sessions_sub_idle">Idle</string>
     <string name="sessions_eta_row_remaining">⏱ %1$dm</string>
     <string name="sessions_eta_row_overdue">⏱ +%1$dm</string>
@@ -74,7 +76,25 @@
     <string name="share_cancelled">Upload cancelled</string>
     <string name="group_expanded_glyph">▾</string>
     <string name="group_collapsed_glyph">▸</string>
+    <string name="factory_enforcement_warning_glyph">⚠</string>
+    <string name="factory_enforcement_partial">Role only partly enforced on this CLI</string>
+    <string name="factory_enforcement_none">Role not enforced on this CLI</string>
+    <string name="factory_surfaced_glyph">❓</string>
+    <string name="factory_surfaced">Has a question for you</string>
+    <string name="sessions_filter_all">All</string>
+    <string name="sessions_filter_factory">Factory</string>
+    <string name="sessions_filter_normal">Normal</string>
+    <string name="sessions_none_match_filter">No sessions match this filter</string>
 
+    <string name="factory_empty">No factories</string>
+    <string name="factory_sequences">%1$d / %2$d</string>
+    <string name="factory_answer_yes">Yes</string>
+    <string name="factory_answer_no">No</string>
+    <string name="factory_answer_reply">Reply…</string>
+    <plurals name="factory_asks">
+        <item quantity="one">%d ask</item>
+        <item quantity="other">%d asks</item>
+    </plurals>
     <plurals name="sessions_group_count">
         <item quantity="one">%1$d session</item>
         <item quantity="other">%1$d sessions</item>
@@ -91,6 +111,7 @@
 
     <string name="home_tab_helm">Helm</string>
     <string name="home_tab_sessions">Sessions</string>
+    <string name="home_tab_factory">Factory</string>
     <string name="home_tab_plans">Plans</string>
     <string name="home_tab_contexts">Contexts</string>
     <string name="home_tab_statistics">Statistics</string>
@@ -103,6 +124,7 @@
     -->
     <string name="context_glyph_helm">☎</string>
     <string name="context_glyph_sessions">▤</string>
+    <string name="context_glyph_factory">🏭</string>
     <string name="context_glyph_plans">✦</string>
     <string name="context_glyph_contexts">◈</string>
     <string name="context_glyph_statistics">📊</string>
@@ -236,7 +258,6 @@
     <string name="chat_unfreeze_send">Unfreeze &amp; send</string>
     <string name="chat_unfreeze">Unfreeze</string>
     <string name="chat_unfreeze_glyph">❄</string>
-    <string name="cache_banner_warn">⚠ %1$d min cache expired</string>
     <string name="cache_banner_expired">⚠ %1$d min cache expired — auto-freezes now</string>
     <string name="cache_banner_frozen">❄ Frozen — no input reaches this session</string>
     <string name="chat_attachment">Attachment</string>
@@ -548,8 +569,8 @@
     <string name="exit_quit">Quit Helm</string>
     <string name="exit_cancel">Stay here</string>
 
-    <string name="permission_title">Bluetooth permission needed</string>
-    <string name="permission_body">Helm links to your desktop over Bluetooth LE. Without Bluetooth and notification permission the phone cannot advertise, so your desktop can never find it.</string>
+    <string name="permission_title">Notification permission needed</string>
+    <string name="permission_body">Helm keeps its link to your desktop alive in the background, which Android only allows with a notification. Bluetooth is asked for later, only if you pair over Bluetooth.</string>
     <string name="permission_grant">Grant permission</string>
     <string name="permission_settings">Open settings</string>
 

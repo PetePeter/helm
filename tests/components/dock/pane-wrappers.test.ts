@@ -89,7 +89,6 @@ function makeContext(): Fake {
       removeSession: vi.fn(),
     },
     showArtifactsForSession: vi.fn(),
-    popOutArtifacts: vi.fn(),
   } as unknown as HelmPaneContext;
   return { context, terminalContainerRef };
 }
@@ -316,10 +315,4 @@ describe('pane wrappers preserve the shell event seams', () => {
     expect(planWorkspace().onResetFilters).toHaveBeenCalled();
   });
 
-  it('ArtifactsPane pops out through the shell so the panel follows its terminal', () => {
-    appState.activeSessionId = 's-9';
-    const wrapper = mountPane(ArtifactsPane, fake.context);
-    wrapper.findComponent(ArtifactViewer).vm.$emit('pop-out');
-    expect((fake.context.popOutArtifacts as any)).toHaveBeenCalled();
-  });
 });

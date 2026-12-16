@@ -66,20 +66,20 @@ describe('ComfyUI profile migration', () => {
     expect(types[IMAGE_ID].comfyUi.profiles.map((profile: any) => profile.name)).toEqual([
       'SDXL Turbo', 'Photoreal · LUSTIFY V8 Apex', 'Graphics · Z-Image Turbo', 'Detail · Qwen-Image 2.1 (slow)',
     ]);
-    expect(types[IMAGE_ID].noPromptCache).toBe(true);
+    expect(types[IMAGE_ID].cacheExpireMinutes).toBe(0);
     expect(types[VIDEO_ID].comfyUi.profiles.map((profile: any) => profile.name)).toEqual([
       '1080p Landscape (1920x1088)', '1080p Portrait (1088x1920)',
     ]);
-    expect(types[VIDEO_ID].noPromptCache).toBe(true);
+    expect(types[VIDEO_ID].cacheExpireMinutes).toBe(0);
   });
 
-  it('preserves an explicit no-prompt-cache opt-out', () => {
+  it('preserves a cache timer the user already set', () => {
     const image = defaultType(IMAGE_ID);
-    image.noPromptCache = false;
+    image.cacheExpireMinutes = 30;
     writeTypes({ [IMAGE_ID]: image });
 
     expect(migrateComfyUiToolDefaults(files)).toBe(false);
-    expect(readTypes()[IMAGE_ID].noPromptCache).toBe(false);
+    expect(readTypes()[IMAGE_ID].cacheExpireMinutes).toBe(30);
   });
 
   it('removes unsupported conditioning inputs from saved Wan video profiles only', () => {
@@ -112,15 +112,15 @@ describe('ComfyUI profile migration', () => {
     expect(migrateComfyUiToolDefaults(files)).toBe(false);
   });
 
-  it('defaults no-prompt-cache for existing ComfyUI tools with custom ids and names', () => {
+  it('defaults the cache timer to Off for existing ComfyUI tools with custom ids and names', () => {
     const custom = defaultType(IMAGE_ID);
-    delete custom.noPromptCache;
+    delete custom.cacheExpireMinutes;
     custom.name = 'Local Flux';
     custom.displayName = 'Local Flux';
     writeTypes({ 'custom-flux': custom });
 
     expect(migrateComfyUiToolDefaults(files)).toBe(true);
-    expect(readTypes()['custom-flux'].noPromptCache).toBe(true);
+    expect(readTypes()['custom-flux'].cacheExpireMinutes).toBe(0);
   });
 
   it('adds missing presets after an earlier migration while preserving user tuning', () => {

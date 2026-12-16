@@ -60,14 +60,21 @@ const LEGACY_DOLLAR: Readonly<Record<string, string>> = { instruction: 'instruct
  * / `$path` spellings are filled too — as whole tokens only, so `$pathology`
  * or a shell `$HOME` survive.
  */
-export function fillTemplate(template: string, values: Readonly<Record<string, string>>): string {
+export function fillTemplate(template: string, values: Readonly<Record<string, string>>, options: { sequence?: boolean } = {}): string {
   const has = (name: string) => Object.prototype.hasOwnProperty.call(values, name);
+  // A value that lands in a SEQUENCE is text, not keys: `{Enter}` in a path or an instruction must not press Enter.
+  const value = (name: string) => (options.sequence ? escapeSequenceBraces(values[name]) : values[name]);
   return template
-    .replace(/\{\{|\}\}|\{([A-Za-z_]\w*)\}/g, (match, name?: string) => (name && has(name) ? values[name] : match))
+    .replace(/\{\{|\}\}|\{([A-Za-z_]\w*)\}/g, (match, name?: string) => (name && has(name) ? value(name) : match))
     .replace(/\$([A-Za-z_]\w*)/g, (match, name: string) => {
       const legacy = LEGACY_DOLLAR[name];
-      return legacy && has(legacy) ? values[legacy] : match;
+      return legacy && has(legacy) ? value(legacy) : match;
     });
+}
+
+/** Braces doubled, the way the sequence parser reads a literal `{` or `}`: text that must reach the CLI as typed. */
+export function escapeSequenceBraces(text: string): string {
+  return text.replace(/[{}]/g, brace => brace + brace);
 }
 
 /** The session ids every session command fills from. */

@@ -63,11 +63,13 @@ const {
   mockChipBarClear,
   mockChipBarRefresh,
   mockSessionSetActive,
+  mockGridPullToMain,
 } = vi.hoisted(() => ({
   mockHideItemEditor: vi.fn(),
   mockChipBarClear: vi.fn(),
   mockChipBarRefresh: vi.fn(),
   mockSessionSetActive: vi.fn(),
+  mockGridPullToMain: vi.fn(),
 }));
 
 vi.mock('../renderer/stores/item-editor-registry.js', () => ({
@@ -104,6 +106,7 @@ vi.mock('../renderer/plans/plan-screen.js', () => ({
 
 // ── Imports (after mocks) ──────────────────────────────────────────────
 
+import { trackReturn } from '../renderer/grid/grid-return.js';
 import { useNavigationStore } from '../renderer/stores/navigation.js';
 import { state } from '../renderer/state.js';
 import { sessionsState } from '../renderer/screens/sessions-state.js';
@@ -145,7 +148,7 @@ function resetSingletons(): void {
   state.lastSelectedSessionId = null;
   state.sessions = [];
   sessionsState.showHiddenSessions = false;
-  state.snappedOutSessions.clear();
+  state.gridSessions.clear();
   sessionsState.sessionsFocusIndex = 0;
   sessionsState.cardColumn = 0;
   sessionsState.activeFocus = 'sessions';
@@ -166,6 +169,7 @@ describe('useNavigationStore', () => {
     mockTm.hasTerminal.mockReturnValue(true);
     (window as any).gamepadCli = {
       sessionSetActive: mockSessionSetActive,
+      gridPullToMain: mockGridPullToMain,
     };
     store = useNavigationStore();
   });
@@ -332,16 +336,42 @@ describe('useNavigationStore', () => {
       expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-1');
     });
 
-    it('focuses a snapped-out session via sessionSetActive instead of local switchTo', async () => {
-      state.snappedOutSessions.add('sess-2');
+    it('picking a session that is in a grid pulls it back to the main terminal', async () => {
+      state.gridSessions.add('sess-2');
+      mockGridPullToMain.mockResolvedValue({ success: true });
+      mockTm.hasTerminal.mockReturnValue(true);
+
+      const result = await store.navigateToSession('sess-2');
+
+      expect(mockGridPullToMain).toHaveBeenCalledWith('sess-2');
+      expect(mockTm.switchTo).toHaveBeenCalledWith('sess-2');
+      expect(state.activeSessionId).toBe('sess-2');
+      expect(result.kind).toBe('local-terminal');
+    });
+
+    it('waits for the returning terminal before switching to it', async () => {
+      state.gridSessions.add('sess-2');
+      mockGridPullToMain.mockResolvedValue({ success: true });
+      mockTm.hasTerminal.mockReturnValue(true);
+      let adopted = false;
+      trackReturn('sess-2', new Promise<void>((resolve) => setTimeout(() => { adopted = true; resolve(); }, 20)));
+      mockTm.switchTo.mockImplementation(() => { expect(adopted).toBe(true); });
 
       await store.navigateToSession('sess-2');
 
-      expect(mockSessionSetActive).toHaveBeenCalledWith('sess-2');
+      expect(mockTm.switchTo).toHaveBeenCalledWith('sess-2');
+    });
+
+    it('stays put and reports unavailable when main refuses to hand the session back', async () => {
+      state.gridSessions.add('sess-2');
+      state.activeSessionId = 'sess-1';
+      mockGridPullToMain.mockResolvedValue({ success: false, error: 'Session is not in a grid' });
+
+      const result = await store.navigateToSession('sess-2');
+
+      expect(result.kind).toBe('unavailable');
+      expect(state.activeSessionId).toBe('sess-1');
       expect(mockTm.switchTo).not.toHaveBeenCalled();
-      expect(state.activeSessionId).toBe('sess-2');
-      expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
-      expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-2');
     });
 
     it('dismisses plan when plan is open', async () => {
@@ -383,12 +413,13 @@ describe('useNavigationStore', () => {
       expect(result.kind).toBe('local-terminal');
       expect(result.sessionId).toBe('sess-1');
 
-      // snapped-out
-      state.snappedOutSessions.add('sess-2');
+      // in a grid: brought back, then local
+      state.gridSessions.add('sess-2');
+      mockGridPullToMain.mockResolvedValue({ success: true });
       result = await store.navigateToSession('sess-2');
-      expect(result.kind).toBe('snapped-out');
+      expect(result.kind).toBe('local-terminal');
       expect(result.sessionId).toBe('sess-2');
-      state.snappedOutSessions.delete('sess-2');
+      state.gridSessions.delete('sess-2');
 
       // unavailable
       mockTm.hasTerminal.mockReturnValue(false);

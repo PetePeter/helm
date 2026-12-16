@@ -38,6 +38,9 @@ import com.potatomotato.helm.data.ArtifactRead
 import com.potatomotato.helm.data.HelmPlanSummary
 import com.potatomotato.helm.data.ProjectList
 import com.potatomotato.helm.data.SessionAction
+import com.potatomotato.helm.data.SharedPreferencesSessionListFilterStore
+import com.potatomotato.helm.ui.sessions.SessionListFilterUi
+import com.potatomotato.helm.ui.sessions.SessionRows
 import com.potatomotato.helm.link.HelmClient
 import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.log.LogExport
@@ -79,6 +82,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val sessions by client.sessions.state.sessions.collectAsState()
     val contextObservations by client.sessions.state.contextObservations.collectAsState()
     val reach by client.sessions.state.reach.collectAsState()
+    val factories by client.sessions.factories.factories.collectAsState()
     val threads by client.sessions.chats.threads.collectAsState()
     val pulls by client.sessions.chats.pulls.collectAsState()
     val excludedComfyReferenceIds by client.sessions.chats.excludedComfyReferenceIds.collectAsState()
@@ -129,7 +133,11 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     // The Time tab's ask. Not saveable (a data class); losing the page on a
     // rotation only means landing back on this week's totals.
     var timeAsk by remember { mutableStateOf(TimeAsk(TimePeriod.Day, System.currentTimeMillis(), null)) }
-    val homeState = rememberSaveable(saver = HelmHomeState.Saver) { HelmHomeState() }
+    val filterContext = LocalContext.current.applicationContext
+    val filterStore = remember(filterContext) { SharedPreferencesSessionListFilterStore(filterContext) }
+    val homeState = rememberSaveable(saver = HelmHomeState.Saver) {
+        HelmHomeState().apply { sessionListFilter = filterStore.load() }
+    }
     val sessionSwipeOffset = remember { Animatable(0f) }
     val edgeBounce = remember { Animatable(0f) }
     val density = LocalDensity.current
@@ -158,8 +166,20 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val operator = remember(sessions, threads) { operatorSummary(sessions, threads) }
 
     val open = sessions.firstOrNull { it.id == homeState.selectedSessionId }
-    val listedSessions = remember(sessions) { withoutOperator(sessions) }
-    val listedSessionIds = remember(listedSessions) { listedSessions.map { it.id } }
+    // One ordering source: the list, the pickers and prev/next navigation all
+    // read the filtered sessions in the order SessionRows.build draws them.
+    val unfilteredSessions = remember(sessions) { withoutOperator(sessions) }
+    val filter = homeState.sessionListFilter
+    val listedSessions = remember(unfilteredSessions, filter) { SessionRows.filter(unfilteredSessions, filter) }
+    val listedSessionIds = remember(listedSessions, homeState.collapsedSessionGroups) {
+        SessionRows.navigationOrder(listedSessions, homeState.collapsedSessionGroups)
+    }
+    val sessionFilterUi = SessionListFilterUi(
+        filter = filter,
+        visible = SessionRows.showFilter(unfilteredSessions, filter),
+        hidesAll = listedSessions.isEmpty() && unfilteredSessions.isNotEmpty(),
+        onSelect = { homeState.sessionListFilter = it; filterStore.save(it) },
+    )
     // Keep the old non-empty guard so restore does not discard a selection before data arrives.
     homeState.clearMissingSession(open != null, sessions.isNotEmpty())
 
@@ -372,6 +392,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             pulls = pulls,
             listedSessions = listedSessions,
             listedSessionIds = listedSessionIds,
+            sessionFilter = sessionFilterUi,
             contextHistories = contextHistories,
             linkState = linkState,
             reach = reach,
@@ -423,6 +444,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             edgeBounce = edgeBounce,
             chatAttachSession = chatAttachSession,
             shareState = shareState,
+            factories = factories,
         )
         val phoneActions = phoneScaffoldActions(
             PhoneActionContext(

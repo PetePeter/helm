@@ -62,12 +62,12 @@ describe('plan cleanup MCP tools (P-0812)', () => {
     expect(await call('plan_cleanup_counts')).toEqual({
       donePlans: 0, emptySequences: 1, unreferencedContexts: 0, unusedContexts: 1,
     });
-    expect(await call('sequence_clear_empty')).toEqual({ deleted: 1 });
-    expect(await call('context_clear_unreferenced')).toEqual({ deleted: 1 });
+    expect(await call('sequence_clear_empty')).toEqual({ archived: 1 });
+    expect(await call('context_clear_unreferenced')).toEqual({ archived: 1 });
 
-    expect(planManager.getSequence(empty.id)).toBeNull();
+    expect(planManager.getSequence(empty.id)?.archivedAt).toEqual(expect.any(Number));
     expect(planManager.getSequence(used.id)).not.toBeNull();
-    expect(contextManager.get(boundToEmpty.id)).toBeNull();
+    expect(contextManager.get(boundToEmpty.id)?.archivedAt).toEqual(expect.any(Number));
     expect(contextManager.get(boundToPlan.id)).not.toBeNull();
   });
 
@@ -87,7 +87,7 @@ describe('plan cleanup MCP tools (P-0812)', () => {
     expect(contextManager.getBindingsForContext(onLane.id)).toEqual([]);
   });
 
-  it('plan_clear_completed deletes only done plans and frees the contexts bound to them', async () => {
+  it('plan_clear_completed archives only done plans and frees the contexts bound to them', async () => {
     const { dirPath, projectId, planManager, contextManager, call } = setup();
     const done = planManager.create(dirPath, 'Done', '');
     planManager.setState(done.id, 'coding');
@@ -96,16 +96,16 @@ describe('plan cleanup MCP tools (P-0812)', () => {
     const onDone = contextManager.create(projectId, { title: 'On done' });
     contextManager.bind(onDone.id, 'plan', done.id);
 
-    expect(await call('plan_clear_completed')).toEqual({ deleted: 1 });
-    expect(planManager.getItem(done.id)).toBeNull();
-    expect(planManager.getItem(open.id)).not.toBeNull();
+    expect(await call('plan_clear_completed')).toEqual({ archived: 1 });
+    expect(planManager.getItem(done.id)?.archivedAt).toEqual(expect.any(Number));
+    expect(planManager.getItem(open.id)?.archivedAt).toBeUndefined();
     expect(contextManager.getBindingsForContext(onDone.id)).toEqual([]);
   });
 
   it('is a no-op on a clean directory', async () => {
     const { call } = setup();
-    expect(await call('plan_clear_completed')).toEqual({ deleted: 0 });
-    expect(await call('sequence_clear_empty')).toEqual({ deleted: 0 });
-    expect(await call('context_clear_unreferenced')).toEqual({ deleted: 0 });
+    expect(await call('plan_clear_completed')).toEqual({ archived: 0 });
+    expect(await call('sequence_clear_empty')).toEqual({ archived: 0 });
+    expect(await call('context_clear_unreferenced')).toEqual({ archived: 0 });
   });
 });

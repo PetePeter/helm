@@ -26,10 +26,9 @@ function mountCard(session: Record<string, unknown> = {}, isFocused = false, foc
       loopContinues: 0,
       pendingSubagents: 0,
       artifactCount: 0,
-      elapsedText: '0:00:00:00',
       workingPlanLabel: '',
       workingPlanTooltip: '',
-      isSnappedOut: false,
+      isInGrid: false,
       llmNotifications: [],
       shortcutKey: null,
     } as never,
@@ -37,7 +36,7 @@ function mountCard(session: Record<string, unknown> = {}, isFocused = false, foc
 }
 
 const icons = (w: ReturnType<typeof mountCard>) =>
-  w.findAll('.session-status-icons > span').map(s => s.text());
+  w.findAll('.session-status-icon').map(s => s.text());
 
 beforeEach(() => {
   contextMenu.visible = false;
@@ -100,10 +99,16 @@ describe('SessionCard menu and status icons', () => {
     expect(contextMenu).toMatchObject({ visible: true, mode: 'session', sourceSessionId: 's1' });
   });
 
-  it('shows every status that applies, side by side', () => {
+  it('collapses the statuses to the most important icon and lists every one in its tooltip', () => {
     expect(icons(mountCard())).toEqual([]);
     expect(icons(mountCard({ locked: true }))).toEqual(['🔒']);
-    expect(icons(mountCard({ locked: true, frozen: true, keepWarm: true }))).toEqual(['🔒', '❄️', '⏰']);
+
+    const all = mountCard({ locked: true, frozen: true, keepWarm: true });
+    expect(icons(all)).toEqual(['❄️']);
+    const title = all.get('.session-status-icon').attributes('title')!;
+    expect(title).toContain('❄️');
+    expect(title).toContain('🔒');
+    expect(title).toContain('⏰');
   });
 
   it('a locked session still cannot be closed', () => {
@@ -172,10 +177,15 @@ describe('SessionCard menu and status icons', () => {
 });
 
 describe('SessionCard — ETA placement and user note', () => {
-  it('renders the ETA on the name line, not the top row', () => {
-    const w = mountCard({ eta: { at: Date.now() + 600_000, setAt: Date.now() } });
-    expect(w.find('.session-name-line .session-eta-timer').exists()).toBe(true);
-    expect(w.find('.session-top-row .session-eta-timer').exists()).toBe(false);
+  it('shares one time slot on line 1: the ETA when set, else the time since the last prompt', () => {
+    const withEta = mountCard({ eta: { at: Date.now() + 600_000, setAt: Date.now() } });
+    expect(withEta.findAll('.session-name-line .session-timer')).toHaveLength(1);
+    expect(withEta.find('.session-name-line .session-eta-timer').exists()).toBe(true);
+
+    const without = mountCard({ lastPromptAt: Date.now() - 61_000 });
+    expect(without.findAll('.session-name-line .session-timer')).toHaveLength(1);
+    expect(without.find('.session-eta-timer').exists()).toBe(false);
+    expect(without.get('.session-timer').text()).toMatch(/^1:0[1-3]$/);
   });
 
   it('📝 → OK adds a note as the newest notification; Cancel adds nothing', async () => {

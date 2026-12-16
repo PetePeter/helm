@@ -804,7 +804,7 @@ describe('ContextMenu.vue', () => {
         targetSessionId: 'session-1',
         selectedText: 'captured text',
         position: null,
-        isSnappedOut: false,
+        isInGrid: false,
         ...props,
       },
       attachTo: document.body,

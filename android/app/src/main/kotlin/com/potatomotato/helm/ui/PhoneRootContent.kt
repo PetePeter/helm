@@ -23,6 +23,8 @@ import com.potatomotato.helm.ui.components.glyphRes
 import com.potatomotato.helm.ui.components.labelRes
 import com.potatomotato.helm.ui.contexts.ContextList
 import com.potatomotato.helm.ui.time.TimeScreen
+import com.potatomotato.helm.ui.factory.FactoryPage
+import com.potatomotato.helm.ui.factory.FactoryScreen
 import androidx.compose.ui.res.stringResource
 
 /**
@@ -70,6 +72,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
             linkState = state.linkState,
             homeTab = state.homeState.homeTab,
             notificationsEnabled = state.notificationsEnabled,
+            factoryAsks = FactoryPage.openAsks(state.factories),
             onSelectHomeTab = actions.root.onSelectHomeTab,
             onLinkClick = actions.root.onLinkClick,
             onToggleNotifications = actions.root.onToggleNotifications,
@@ -100,6 +103,9 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
 
                 HomeTab.Sessions -> com.potatomotato.helm.ui.sessions.SessionListScreen(
                     sessions = state.listedSessions,
+                    filter = state.sessionFilter,
+                    collapsed = state.homeState.collapsedSessionGroups,
+                    onToggleGroup = state.homeState::toggleSessionGroup,
                     linkState = state.linkState,
                     reach = state.reach,
                     capabilities = state.capabilities,
@@ -110,6 +116,12 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     onLongPress = actions.root.onLongPressSession,
                     onNewSession = actions.root.onNewSession,
                     onPairDesktop = actions.root.onPairDesktop,
+                )
+
+                HomeTab.Factory -> FactoryScreen(
+                    factories = state.factories,
+                    actions = actions.root.factory,
+                    focusFactoryId = state.factoryFocusId,
                 )
 
                 HomeTab.Plans -> ProjectScoped(
@@ -172,6 +184,7 @@ internal fun HomeAppBar(
     linkState: LinkState,
     homeTab: HomeTab,
     notificationsEnabled: Boolean,
+    factoryAsks: Int,
     onSelectHomeTab: (HomeTab) -> Unit,
     onLinkClick: () -> Unit,
     onToggleNotifications: () -> Unit,
@@ -183,7 +196,11 @@ internal fun HomeAppBar(
         linkState = linkState,
         contextLabel = stringResource(homeTab.labelRes),
         contextMenuItems = HomeTab.entries.map {
-            ContextMenuItem(stringResource(it.labelRes), it.glyphRes)
+            ContextMenuItem(
+                label = stringResource(it.labelRes),
+                glyphRes = it.glyphRes,
+                badge = factoryAsks.takeIf { asks -> it == HomeTab.Factory && asks > 0 }?.toString(),
+            )
         },
         onSelectContextItem = { onSelectHomeTab(HomeTab.entries[it]) },
         onLinkClick = onLinkClick,

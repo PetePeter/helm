@@ -9,6 +9,7 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue';
 import SortBar from '../sidebar/SortBar.vue';
 import SessionList from '../sidebar/SessionList.vue';
+import SessionSelectionBar from '../sidebar/SessionSelectionBar.vue';
 import OperatorSection from '../sidebar/OperatorSection.vue';
 import { sessionsState } from '../../screens/sessions-state.js';
 import { useAppStore } from '../../stores/app.js';
@@ -21,8 +22,10 @@ import { useFlashAttention } from '../../composables/useFlashAttention.js';
 import { useRecycleBin } from '../../composables/useRecycleBin.js';
 import { resolveGroupDisplayName } from '../../session-groups.js';
 import { getCliDisplayName } from '../../utils.js';
-import { formatClock } from '../../../src/utils/time-parser.js';
 import { useHelmMainPaneContext } from '../../dock-pane-context.js';
+import { openNewFactory } from '../../factory/factory-navigator.js';
+
+defineProps<{ /** The dock has keyboard focus on this pane. */ paneFocused?: boolean }>();
 
 const SORT_OPTIONS = [
   { value: 'name', label: 'Name' },
@@ -40,6 +43,12 @@ const navStore = useNavigationStore();
 const sessionsScreenStore = useSessionsScreenStore();
 const llmNotificationsStore = useLlmNotificationsStore();
 const flashAttention = useFlashAttention();
+
+/** New factory from the list: on the active session's project, like the Factory pane's button. */
+function newFactory(): void {
+  const active = state.sessions.find(session => session.id === state.activeSessionId);
+  void openNewFactory(active?.projectId ?? null);
+}
 const recycleBin = useRecycleBin();
 
 onMounted(() => { void chat.start(chatSessionIds.value); });
@@ -54,23 +63,6 @@ const navIndexMap = computed(() => {
   return map;
 });
 
-/** Time since the session's last prompt (or its start), as a ticking d:hh:mm:ss clock. */
-function sessionElapsedText(sessionId: string): string {
-  // Touch the __tick__ sentinel to re-evaluate reactively
-  state.lastOutputTimes.get('__tick__');
-  const session = state.sessions.find((s) => s.id === sessionId);
-  const since = session?.lastPromptAt ?? session?.createdAt;
-  if (since === undefined) return '';
-  return formatClock(Date.now() - since);
-}
-
-/** Time since the last prompt submitted by a user, with a separately stored source. */
-function userPromptElapsedText(sessionId: string): string {
-  state.lastOutputTimes.get('__tick__');
-  const session = state.sessions.find((s) => s.id === sessionId);
-  if (session?.lastUserPromptAt === undefined || !session.lastUserPromptSource) return '';
-  return formatClock(Date.now() - session.lastUserPromptAt);
-}
 </script>
 
 <template>
@@ -100,16 +92,15 @@ function userPromptElapsedText(sessionId: string): string {
       :working-plan-labels="state.workingPlanLabels"
       :working-plan-tooltips="state.workingPlanTooltips"
       :pending-schedules="state.pendingSchedules"
-      :snapped-out-sessions="state.snappedOutSessions"
+      :grid-sessions="state.gridSessions"
       :llm-notifications="llmNotificationsStore.bySession"
       :flash-entries="flashAttention.entries"
       :get-cli-display-name="getCliDisplayName"
       :resolve-group-display-name="resolveGroupDisplayName"
-      :session-elapsed-text="sessionElapsedText"
-      :user-prompt-elapsed-text="userPromptElapsedText"
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
-      :preview-mode="sessionsState.groupPrefs.sessionPreviewMode"
+      :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
       @new-group="pane.groups.newGroup"
+      @new-factory="newFactory"
       @new-group-with-session="pane.groups.newGroupWithSession"
       @group-rename="pane.groups.rename"
       @group-close="pane.groups.close"
@@ -126,6 +117,7 @@ function userPromptElapsedText(sessionId: string): string {
       @dismiss-notification="llmNotificationsStore.dismiss"
       @dismiss-session-notifications="llmNotificationsStore.dismissSession"
     />
+    <SessionSelectionBar :keys-live="paneFocused" />
     <button
       class="recycle-bin-btn focusable"
       type="button"

@@ -6,14 +6,17 @@
  * should use useSessionsScreenStore() for computed helpers and actions.
  */
 
-import { defineStore } from 'pinia';
+import { defineStore, getActivePinia } from 'pinia';
 import { reactive, computed, watch } from 'vue';
 import type { NavItem, SessionGroup, SessionGroupPrefs } from '../session-groups.js';
 import { buildSessionGroups, buildFlatNavList, filterVisibleSessions } from '../session-groups.js';
+import { countHiddenSessions } from '../hidden-sessions.js';
 import { buildSessionShortcutMap } from '../utils/session-shortcut-map.js';
 import { state, type Session } from '../state.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import type { ProjectDirectoryItem } from '../screens/planner-directories.js';
+import { useFactories } from './factories.js';
+import { applySessionListFilter, claimedFactorySessionIds, sessionPrimaryView, type SessionListFilter, type SessionPrimaryView } from '../factory/factory-list.js';
 
 export type SessionsFocus = 'sessions' | 'spawn' | 'plans';
 
@@ -34,6 +37,8 @@ export interface SessionsScreenState {
   renameSelectionEnd: number;
   /** In-memory Session List filter toggle. */
   showHiddenSessions: boolean;
+  /** Session List filter: All | Factory | Normal. In memory, like the hidden toggle. */
+  listFilter: SessionListFilter;
   /** Hidden local sessions not already visible as the active row. */
   readonly hiddenSessionCount: number;
   /** Shared session source for grouped rendering and sidebar navigation. */
@@ -68,16 +73,24 @@ export function setSessionCwdResolver(resolver: (sessionId: string) => string): 
  *
  * Derived, never assigned. Sidebar cards used to render from a hand-rebuilt
  * snapshot, so any session change that skipped a full refresh — a lock toggle,
- * a snap-out, an MCP/peer spawn — left the cards showing stale data.
+ * a grid move, an MCP/peer spawn — left the cards showing stale data.
  */
+/** The factory tree feed; empty without Pinia so the store stays usable standalone. */
+function factoryTree() {
+  if (!getActivePinia()) return undefined;
+  const factories = useFactories();
+  return { factories: factories.factories, collapsedMembers: factories.collapsed };
+}
+
 const derivedGroups = computed<SessionGroup[]>(() => {
   const visibleIds = new Set(sessionsState.visibleSessions.map(session => session.id));
-  return buildSessionGroups(
+  return applySessionListFilter(buildSessionGroups(
     state.sessions,
     sessionId => resolveSessionCwd(sessionId),
     sessionsState.groupPrefs,
     useRuntimeGroups().groups.value,
-  ).map(group => ({
+    factoryTree(),
+  ), sessionsState.listFilter).map(group => ({
     ...group,
     totalSessionCount: group.sessions.length,
     sessions: group.sessions.filter(session => visibleIds.has(session.id)),
@@ -90,18 +103,17 @@ const derivedNavList = computed<NavItem[]>(() => buildFlatNavList(
   sessionsState.visibleSessions.filter(session => !!session.remote),
 ));
 
+/** Factory members: never hidden (their tree folds them), so neither filtered nor counted. */
+const factoryMemberIds = computed(() => claimedFactorySessionIds(factoryTree()?.factories ?? []));
+
 const visibleSessions = computed(() => filterVisibleSessions(
   state.sessions,
   state.activeSessionId,
   sessionsState.showHiddenSessions,
+  factoryMemberIds.value,
 ));
 
-// Counts the active session too: it stays visible regardless, but excluding it
-// made "only hidden session is active" read as nothing hidden — the toggle
-// auto-reset and its button vanished.
-const hiddenSessionCount = computed(() => state.sessions.filter(session =>
-  !session.remote && session.hidden,
-).length);
+const hiddenSessionCount = computed(() => countHiddenSessions(state.sessions, factoryMemberIds.value));
 
 export const sessionsState: SessionsScreenState = reactive({
   activeFocus: 'sessions',
@@ -117,6 +129,7 @@ export const sessionsState: SessionsScreenState = reactive({
   renameSelectionStart: 0,
   renameSelectionEnd: 0,
   showHiddenSessions: false,
+  listFilter: 'all',
   get hiddenSessionCount() { return hiddenSessionCount.value; },
   get visibleSessions() { return visibleSessions.value; },
   get navList() { return derivedNavList.value; },
@@ -128,6 +141,15 @@ export const sessionsState: SessionsScreenState = reactive({
 watch(hiddenSessionCount, count => {
   if (count === 0) sessionsState.showHiddenSessions = false;
 });
+
+export function setSessionListFilter(filter: SessionListFilter): void {
+  sessionsState.listFilter = filter;
+}
+
+/** Where the list row of `sessionId` leads: Chat for factory managers, else its terminal. */
+export function primaryViewFor(sessionId: string): SessionPrimaryView {
+  return sessionPrimaryView(sessionsState.groups, sessionId);
+}
 
 export function toggleShowHiddenSessions(): void {
   sessionsState.showHiddenSessions = !sessionsState.showHiddenSessions;
@@ -150,10 +172,10 @@ export const useSessionsScreenStore = defineStore('sessionsScreen', () => {
     return null;
   });
 
-  const snappedOutSessionIds = computed<Set<string>>(() => state.snappedOutSessions);
+  const gridSessionIds = computed<Set<string>>(() => state.gridSessions);
 
   const sessionShortcutMap = computed<Map<string, number>>(() =>
-    buildSessionShortcutMap(sessionsState.navList, snappedOutSessionIds.value),
+    buildSessionShortcutMap(sessionsState.navList, gridSessionIds.value),
   );
 
   function setFocus(zone: SessionsFocus): void {

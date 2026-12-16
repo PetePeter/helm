@@ -1,3 +1,5 @@
+import { dirname } from 'node:path';
+import { getConfigDir } from '../utils/app-paths.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { ConfigLoader } from '../config/loader.js';
@@ -9,7 +11,7 @@ import { ContextManager } from '../session/context-manager.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
 import { ArtifactTempRegistry, attachSessionTempCleanup } from '../session/artifact-temp-registry.js';
-import { saveArtifacts, loadArtifacts } from '../session/artifact-persistence.js';
+import { openArtifactStorage } from '../session/artifact-migration.js';
 import { DraftManager } from '../session/draft-manager.js';
 import { createDraftStore } from '../session/draft-persistence.js';
 import { TodoManager } from '../session/todo-manager.js';
@@ -35,7 +37,12 @@ import { EtaPersistence } from '../session/eta-persistence.js';
 import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
+import { awaitsHookReady } from '../session/hooks/hooked-sessions.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
+import { RoleManager } from '../session/role-manager.js';
+import { loadRoles, saveRoles } from '../session/role-persistence.js';
+import { FactoryManager } from '../session/factory-manager.js';
+import { loadFactories, saveFactories } from '../session/factory-persistence.js';
 import { loadMqttTriggers, saveMqttTriggers } from '../session/mqtt-trigger-persistence.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
 import { spawnConfiguredSession } from '../session/configured-session-spawn.js';
@@ -70,12 +77,28 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const artifactTempRegistry = new ArtifactTempRegistry();
   attachSessionTempCleanup(sessionManager, artifactTempRegistry);
   const artifactAttachmentManager = new ArtifactAttachmentManager(configDir);
+  // Per-session folders, written asynchronously and atomically; a legacy
+  // artifacts.yaml is migrated (verified, then set aside, never deleted) first.
+  // An artifact's attachments go AFTER its folder is removed, in that same flush:
+  // a crash in between leaves orphaned attachments (startup prunes them), never
+  // an artifact whose attachments have vanished.
+  const artifactStorage = openArtifactStorage({
+    dir: paths.artifactsDir,
+    legacyFile: paths.artifactsFile,
+    onRemoved: async artifactIds => {
+      for (const artifactId of artifactIds) artifactAttachmentManager.deleteForArtifact(artifactId);
+      await artifactAttachmentManager.flushNow();
+    },
+  });
+  const artifactStore = artifactStorage.store;
   const artifactManager = new ArtifactManager(
-    all => saveArtifacts(all, paths.artifactsFile),
+    artifactStore ? (all, change) => artifactStore.record(all, change) : undefined,
     Date.now,
-    artifactId => artifactAttachmentManager.deleteForArtifact(artifactId),
+    // No store (the legacy file was unreadable): nothing orders the removal, so drop attachments directly.
+    artifactStore ? undefined : artifactId => artifactAttachmentManager.deleteForArtifact(artifactId),
+    artifactStore ?? undefined,
   );
-  artifactManager.importAll(loadArtifacts(paths.artifactsFile));
+  artifactManager.importAll(artifactStorage.artifacts);
   const draftManager = new DraftManager(createDraftStore(paths.draftsDir));
   const todoManager = new TodoManager(createTodoStore(paths.todosDir));
   const userTaskManager = new UserTaskManager(createUserTaskStore(paths.userTasksDir));
@@ -176,9 +199,28 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   sessionManager.on('session:removed', ({ sessionId, reason }: SessionRemovedEvent) => {
     if (!reason) mqttTriggerManager.sessionClosed(sessionId);
   });
+  const roleManager = new RoleManager({
+    initial: loadRoles(paths.rolesFile),
+    persist: roles => saveRoles(roles, paths.rolesFile),
+    skillExists: skillId => skillManager.get(skillId) !== null,
+  });
+  sessionManager.setRoleResolver(roleId => roleManager.get(roleId));
+  // A confined claude role may not read Helm's configuration: this profile's config dir and the global one (MCP token, settings).
+  sessionManager.setRoleSettingsDir(paths.roleSettingsDir, [dirname(paths.roleSettingsDir), getConfigDir('')]);
+  const factoryManager = new FactoryManager({
+    initial: loadFactories(paths.factoriesFile),
+    persist: factories => saveFactories(factories, paths.factoriesFile),
+    projectExists: projectId => projectStore.getById(projectId) !== undefined,
+    liveSessionCount: factoryId => sessionManager.getAllSessions().filter(session => session.factoryId === factoryId).length,
+  });
   const startupPromptWatcher = new StartupPromptWatcher({
     getPrompts: cliType => configLoader.getStartupPrompts(cliType),
     updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
+    readScreen: sessionId => ptyManager.getTerminalViewport(sessionId),
+    awaitsReady: (sessionId) => {
+      const session = sessionManager.getSession(sessionId);
+      return awaitsHookReady(session, session ? configLoader.getCliTypeEntry(session.cliType) : null);
+    },
   });
 
   return {
@@ -193,6 +235,8 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     scheduledTaskManager,
     scheduledTaskHistoryManager,
     mqttTriggerManager,
+    roleManager,
+    factoryManager,
     messManager,
     recycleBinManager,
     runtimeGroupManager,
@@ -218,6 +262,8 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       patternMatcher.dispose();
       startupPromptWatcher.dispose();
       timeTracker.flush();
+      // Writes pending now, then write-through: nothing is left to a timer in a runtime that is going away.
+      artifactManager.dispose();
     },
   };
 }

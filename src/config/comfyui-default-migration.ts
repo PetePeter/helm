@@ -235,8 +235,10 @@ export function migrateComfyUiToolDefaults(files: ComfyUiDefaultMigrationFiles):
   for (const [id, currentType] of Object.entries(nextTypes)) {
     if (!isRecord(currentType) || !isRecord(currentType.comfyUi)) continue;
     foundConfiguredTool = true;
-    if (currentType.noPromptCache === undefined) {
-      nextTypes[id] = { ...currentType, noPromptCache: true };
+    // A ComfyUI tool has no prompt cache: its timer defaults to Off (0). A legacy
+    // noPromptCache value is the user's own choice; cli-type-store migrates it.
+    if (currentType.cacheExpireMinutes === undefined && currentType.noPromptCache === undefined) {
+      nextTypes[id] = { ...currentType, cacheExpireMinutes: 0 };
       cliTypesChanged = true;
     }
   }

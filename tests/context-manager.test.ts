@@ -219,7 +219,7 @@ describe('ContextManager', () => {
     expect(manager.get('ctx-1')?.projectId).toBe('project-1');
   });
 
-  it('deletes only the unreferenced contexts of the project', () => {
+  it('archives only the unreferenced contexts of the project', () => {
     const toSequence = manager.create('project-1', { title: 'Seq bound' });
     const toPlan = manager.create('project-1', { title: 'Plan bound' });
     const loose = manager.create('project-1', { title: 'Loose' });
@@ -228,9 +228,10 @@ describe('ContextManager', () => {
     manager.bind(toPlan.id, 'plan', 'plan-1');
 
     expect(manager.getUnreferencedForProject('project-1').map((c) => c.id)).toEqual([loose.id]);
-    expect(manager.deleteUnreferencedForProject('project-1')).toBe(1);
+    expect(manager.archiveUnreferencedForProject('project-1')).toBe(1);
 
-    expect(manager.get(loose.id)).toBeNull();
+    expect(manager.get(loose.id)?.archivedAt).toEqual(expect.any(Number));
+    expect(manager.listForProject('project-1').map((c) => c.id)).not.toContain(loose.id);
     expect(manager.get(toSequence.id)).not.toBeNull();
     expect(manager.get(toPlan.id)).not.toBeNull();
     expect(manager.get(otherProject.id)).not.toBeNull();

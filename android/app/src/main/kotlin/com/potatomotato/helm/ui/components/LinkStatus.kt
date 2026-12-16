@@ -420,7 +420,7 @@ private val TransportPreference.labelRes: Int
     }
 
 /** One choice in the root's surface menu: its name, and the glyph that marks its row. */
-data class ContextMenuItem(val label: String, val glyphRes: Int)
+data class ContextMenuItem(val label: String, val glyphRes: Int, val badge: String? = null)
 
 /**
  * The root's surface switch: the context label as a menu, not a caption.
@@ -442,6 +442,7 @@ private fun ContextMenu(
                 label = item.label,
                 glyph = stringResource(item.glyphRes),
                 selected = item.label == label,
+                badge = item.badge,
             )
         },
         onSelect = onSelect,

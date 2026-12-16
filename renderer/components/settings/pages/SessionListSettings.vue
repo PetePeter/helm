@@ -1,22 +1,22 @@
 <script setup lang="ts">
 /**
- * SessionListSettings.vue: Session List display settings (PTY preview density).
+ * SessionListSettings.vue: Session List display settings (PTY preview height).
  */
 import { computed } from 'vue';
 import { sessionsState } from '../../../screens/sessions-state.js';
-import { setSessionPreviewMode } from '../../../screens/sessions.js';
-import { SESSION_PREVIEW_MODES, type SessionPreviewMode } from '../../../session-groups.js';
+import { setSessionPreviewLines } from '../../../screens/sessions.js';
+import {
+  isSessionPreviewLines,
+  previewLinesLabel,
+  resolveSessionPreviewLines,
+  SESSION_PREVIEW_LINE_OPTIONS,
+} from '../../../session-preview-lines.js';
 
-const MODE_LABELS: Record<SessionPreviewMode, string> = {
-  on: 'Every session',
-  'selected-only': 'Selected session only',
-  off: 'Off (compact rows)',
-};
-
-const mode = computed(() => sessionsState.groupPrefs.sessionPreviewMode ?? 'on');
+const lines = computed(() => resolveSessionPreviewLines(sessionsState.groupPrefs));
 
 function onChange(event: Event): void {
-  void setSessionPreviewMode((event.target as HTMLSelectElement).value as SessionPreviewMode);
+  const value = Number((event.target as HTMLSelectElement).value);
+  if (isSessionPreviewLines(value)) void setSessionPreviewLines(value);
 }
 </script>
 
@@ -27,14 +27,16 @@ function onChange(event: Event): void {
     </div>
 
     <div class="settings-help">
-      <p><strong>Output preview</strong> shows the last 5 lines of each session's terminal under its row.
+      <p><strong>Preview lines</strong> shows the last lines of each session's terminal beside its row.
+        It appears only while the list is at least 420px wide; narrower lists use compact rows with no preview.
         It is read-only: clicking a row still just selects the session.</p>
+      <p>Choose <strong>Off</strong> to keep rows compact at every width.</p>
     </div>
 
     <label class="session-list-setting">
-      <span>Output preview</span>
-      <select class="app-select app-select--secondary app-select--sm focusable" :value="mode" @change="onChange">
-        <option v-for="m in SESSION_PREVIEW_MODES" :key="m" :value="m">{{ MODE_LABELS[m] }}</option>
+      <span>Preview lines</span>
+      <select class="app-select app-select--secondary app-select--sm focusable" :value="lines" @change="onChange">
+        <option v-for="n in SESSION_PREVIEW_LINE_OPTIONS" :key="n" :value="n">{{ previewLinesLabel(n) }}</option>
       </select>
     </label>
   </div>

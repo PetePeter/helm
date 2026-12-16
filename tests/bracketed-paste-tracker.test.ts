@@ -159,4 +159,40 @@ describe('BracketedPasteTracker', () => {
 
     expect(tracker.getCarryLength('s1')).toBeLessThan(ENABLE.length);
   });
+
+  describe('hasExited (CLI gone, cmd.exe left behind)', () => {
+    it('is true once the mode was on and is now off', () => {
+      const tracker = new BracketedPasteTracker();
+      tracker.observe('s1', `${ENABLE}dialog${DISABLE}C:\\work>`);
+      expect(tracker.hasExited('s1')).toBe(true);
+    });
+
+    it('is false for output that never turned the mode on (a bare shell)', () => {
+      const tracker = new BracketedPasteTracker();
+      tracker.observe('s1', `${DISABLE}C:\\work>`);
+      expect(tracker.hasExited('s1')).toBe(false);
+    });
+
+    it('is false once the mode comes back on', () => {
+      const tracker = new BracketedPasteTracker();
+      tracker.observe('s1', `${ENABLE}x${DISABLE}`);
+      tracker.observe('s1', ENABLE);
+      expect(tracker.hasExited('s1')).toBe(false);
+    });
+
+    it('counts an enable split across chunks', () => {
+      const tracker = new BracketedPasteTracker();
+      tracker.observe('s1', ENABLE.slice(0, 5));
+      tracker.observe('s1', ENABLE.slice(5));
+      tracker.observe('s1', DISABLE);
+      expect(tracker.hasExited('s1')).toBe(true);
+    });
+
+    it('forgets a cleared session', () => {
+      const tracker = new BracketedPasteTracker();
+      tracker.observe('s1', `${ENABLE}${DISABLE}`);
+      tracker.clear('s1');
+      expect(tracker.hasExited('s1')).toBe(false);
+    });
+  });
 });

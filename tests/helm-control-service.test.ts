@@ -243,24 +243,37 @@ describe('HelmControlService.sendTextToSession', () => {
     ).rejects.toThrow('Cannot send a message from a session to itself — sender and receiver must be different sessions');
   });
 
-  it('prefers exact session name matches over ID lookup results', async () => {
+  it('resolves an exact session id before a name, so a name cannot shadow an id', async () => {
     const { service, ptyManager, sessionManager } = makeService();
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
-      { id: 'codex-1', name: 'codex', cliType: 'codex' },
+      { id: 'codex-1', name: 'potato-4', cliType: 'codex' },
       { id: 'potato-4', name: 'potato', cliType: 'claude-code' },
     ]);
     (sessionManager.getSession as ReturnType<typeof vi.fn>).mockImplementation((ref: string) => {
-      if (ref === 'potato') return { id: 'codex-1', name: 'codex', cliType: 'codex' };
+      if (ref === 'codex-1') return { id: 'codex-1', name: 'potato-4', cliType: 'codex' };
       if (ref === 'potato-4') return { id: 'potato-4', name: 'potato', cliType: 'claude-code' };
       return null;
     });
 
-    const result = await service.sendTextToSession('potato', 'hello potato', {
+    const result = await service.sendTextToSession('potato-4', 'hello potato', {
       senderSessionId: 'sender',
       senderSessionName: 'Sender',
     });
 
     expect(result.ok).toBe(true);
+    expect(ptyManager.deliverText).toHaveBeenCalledWith('potato-4', expect.stringContaining('hello potato'));
+  });
+
+  it('resolves a unique exact name when no id matches', async () => {
+    const { service, ptyManager, sessionManager } = makeService();
+    (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
+      { id: 'potato-4', name: 'potato', cliType: 'claude-code' },
+    ]);
+    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockImplementation((ref: string) => (
+      ref === 'potato-4' ? { id: 'potato-4', name: 'potato', cliType: 'claude-code' } : null
+    ));
+
+    await service.sendTextToSession('potato', 'hello potato', { senderSessionId: 'sender', senderSessionName: 'Sender' });
     expect(ptyManager.deliverText).toHaveBeenCalledWith('potato-4', expect.stringContaining('hello potato'));
   });
 
@@ -282,13 +295,13 @@ describe('HelmControlService.sendTextToSession', () => {
     expect(ptyManager.deliverText).toHaveBeenCalledWith('codex-1', expect.stringContaining('hello codex'));
   });
 
-  it('rejects ambiguous session names before falling back to IDs', async () => {
+  it('rejects ambiguous session names when no id matches', async () => {
     const { service, sessionManager } = makeService();
     (sessionManager.getAllSessions as ReturnType<typeof vi.fn>).mockReturnValue([
       { id: 'first', name: 'potato', cliType: 'claude-code' },
       { id: 'second', name: 'potato', cliType: 'codex' },
     ]);
-    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'third', name: 'other', cliType: 'codex' });
+    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue(null);
 
     await expect(
       service.sendTextToSession('potato', 'hello', { senderSessionId: 'sender', senderSessionName: 'Sender' }),
@@ -1379,7 +1392,7 @@ describe('HelmControlService.closeSession', async () => {
     const result = await service.closeSession('s1');
 
     expect(ptyManager.kill).toHaveBeenCalledWith('s1');
-    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1');
+    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
     expect(result).toEqual({ ok: true, closing: false });
   });
 
@@ -1393,7 +1406,7 @@ describe('HelmControlService.closeSession', async () => {
     const result = await service.closeSession('Claude');
 
     expect(ptyManager.kill).toHaveBeenCalledWith('s1');
-    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1');
+    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
     expect(result).toEqual({ ok: true, closing: false });
   });
 
@@ -1419,7 +1432,7 @@ describe('HelmControlService.closeSession', async () => {
 
     const result = await service.closeSession('s1');
 
-    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1');
+    expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('Failed to kill PTY for session s1:'),
     );

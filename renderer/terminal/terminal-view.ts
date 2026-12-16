@@ -11,6 +11,8 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { systemClient } from '../ipc/clients.js';
 import { installMouseTrackingGuard } from './mouse-tracking-guard.js';
+import { createReplayGate } from './replay-gate.js';
+import { installUnfocusedMouseGuard } from './unfocused-mouse-guard.js';
 
 export interface TerminalViewOptions {
   sessionId: string;
@@ -24,6 +26,8 @@ export interface TerminalViewOptions {
   onTitleChange?: (title: string) => void;
   /** Let the CLI capture the mouse. Off by default so plain click-drag selects text. */
   mouseTracking?: boolean;
+  /** Terminal font size in px. Defaults to the main terminal's 14. */
+  fontSize?: number;
 }
 
 /** The one xterm internal reveal() reaches for — see reveal(). */
@@ -40,6 +44,10 @@ export class TerminalView {
   private writeCallback?: (data: string) => void;
   private scrollCallback?: (data: string) => void;
   private disposed = false;
+  private readonly replayGate = createReplayGate();
+  /** A grid tile without the keyboard is not interactive; every other terminal always is. */
+  private interactive = true;
+  private releaseMouseGuard?: () => void;
 
   constructor(options: TerminalViewOptions) {
     this.sessionId = options.sessionId;
@@ -48,7 +56,7 @@ export class TerminalView {
     this.terminal = new Terminal({
       scrollback: 10_000,
       cursorBlink: true,
-      fontSize: 14,
+      fontSize: options.fontSize ?? 14,
       fontFamily: "'Cascadia Code', 'Consolas', monospace",
       theme: {
         background: '#0a0a0a',
@@ -127,7 +135,8 @@ export class TerminalView {
 
     if (options.onData) {
       this.writeCallback = options.onData;
-      this.terminal.onData(options.onData);
+      // Answers xterm gives to queries inside a replay are not input: see replay-gate.ts.
+      this.terminal.onData(this.replayGate.guard(options.onData));
     }
 
     if (options.onScrollInput) {
@@ -155,6 +164,16 @@ export class TerminalView {
     }
   }
 
+  /**
+   * Write history that is being replayed into a freshly built terminal (a session
+   * moved between windows). Unlike `write`, the replies xterm gives to any
+   * terminal queries in it are not sent on to the PTY.
+   */
+  writeReplay(data: string): void {
+    if (this.disposed || !data) return;
+    this.replayGate.replay((text, done) => this.terminal.write(text, done), data);
+  }
+
   /** Re-fit terminal to container size */
   fit(): void {
     if (!this.disposed) {
@@ -164,6 +183,37 @@ export class TerminalView {
         // Container may not be visible yet
       }
     }
+  }
+
+  /** Change the font size (grid zoom). Callers re-fit afterwards so the PTY learns the new cols/rows. */
+  setFontSize(px: number): void {
+    if (this.disposed || this.terminal.options.fontSize === px) return;
+    this.terminal.options.fontSize = px;
+  }
+
+  /**
+   * Allow or refuse input. A grid tile is read-only until focused: its hidden
+   * textarea is taken out of the tab order and blurred, so no key can reach the
+   * PTY, and its hover and wheel are not reported to a mouse-tracking CLI.
+   * xterm's own `disableStdin` is NOT used because it also drops the terminal's
+   * replies to the CLI's queries (cursor position, device attributes), which a
+   * CLI in an unfocused tile would then wait on forever.
+   */
+  setInteractive(enabled: boolean): void {
+    if (this.disposed) return;
+    this.interactive = enabled;
+    // Only a terminal that can be unfocused (a grid tile) carries the guard: the main
+    // window's terminals keep xterm's native wheel handling with no listener of ours.
+    if (!enabled && !this.releaseMouseGuard) {
+      this.releaseMouseGuard = installUnfocusedMouseGuard(this.container, {
+        isInteractive: () => this.interactive,
+        mouseTrackingActive: () => (this.terminal.modes?.mouseTrackingMode ?? 'none') !== 'none',
+      });
+    }
+    const textarea = this.terminal.textarea;
+    if (!textarea) return;
+    textarea.tabIndex = enabled ? 0 : -1;
+    if (!enabled && document.activeElement === textarea) textarea.blur();
   }
 
   /** Move the existing xterm DOM into a new host without recreating its buffer. */
@@ -195,12 +245,12 @@ export class TerminalView {
    * only re-syncs on resize or buffer scroll — so relative scrolls (PageUp)
    * jump or stall until then. Force the sync, redraw, and take focus back.
    */
-  reveal(): void {
+  reveal(options: { focus?: boolean } = {}): void {
     if (this.disposed) return;
     // No public API re-syncs the viewport; queueSync is the internal hook xterm uses itself.
     (this.terminal as unknown as XtermInternals)._core?._viewport?.queueSync?.();
     this.terminal.refresh(0, this.terminal.rows - 1);
-    this.terminal.focus();
+    if (options.focus !== false) this.terminal.focus();
   }
 
   /** Paste text through xterm.js so it flows via terminal input handling to the PTY. */
@@ -316,6 +366,7 @@ export class TerminalView {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.releaseMouseGuard?.();
     this.terminal.dispose();
   }
 }

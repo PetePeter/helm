@@ -31,6 +31,7 @@ internal fun SessionTabScaffold(
     activity: SessionState,
     linkState: LinkState,
     tab: SessionTab,
+    inFactory: Boolean = false,
     onSelectTab: (SessionTab) -> Unit,
     onBack: () -> Unit,
     onOverflow: () -> Unit,
@@ -52,7 +53,7 @@ internal fun SessionTabScaffold(
             )
         } else header()
         afterHeader?.invoke()
-        SessionTabs(selected = tab, onSelect = onSelectTab)
+        SessionTabs(selected = tab, onSelect = onSelectTab, inFactory = inFactory)
         Box(modifier = Modifier.weight(1f)) { body() }
     }
 }

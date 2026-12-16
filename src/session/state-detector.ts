@@ -108,7 +108,8 @@ export class StateDetector extends EventEmitter {
   }
 
   /** Mark a session as resizing — processOutput skips activity promotion.
-   *  Auto-clears after 1s of no further resize events. */
+   *  Auto-clears after 1s of no further resize events. Output during the window
+   *  is our own resize repaint, not activity, so clearing never promotes it. */
   markResizing(sessionId: string): void {
     const tracking = this.getOrCreate(sessionId);
     tracking.resizing = true;
@@ -118,9 +119,6 @@ export class StateDetector extends EventEmitter {
     this.resizeTimers.set(sessionId, setTimeout(() => {
       tracking.resizing = false;
       this.resizeTimers.delete(sessionId);
-      // If output arrived during suppression, realign activity timers so the
-      // inactive countdown starts from the latest output, not from before resize.
-      this.promoteIfRecentOutput(sessionId);
     }, DEFAULT_RESIZE_CLEAR_MS));
   }
 
@@ -389,15 +387,14 @@ export class StateDetector extends EventEmitter {
     }, greyMs));
   }
 
-  /** After suppression clears, promote to active if output arrived during the
-   *  suppression window. This realigns the activity timers so the inactive
-   *  countdown starts from the actual last output, not from before suppression. */
+  /** After the restore grace clears, promote to active if output arrived during
+   *  it, realigning the inactive countdown to the actual last output. */
   private promoteIfRecentOutput(sessionId: string): void {
     const tracking = this.sessionStates.get(sessionId);
     if (!tracking || tracking.frozen || tracking.hooked || tracking.lastOutputAt === 0) return;
     const elapsed = Date.now() - tracking.lastOutputAt;
     if (elapsed < this.inactiveTimeoutMs) {
-      this.setLevel(sessionId, tracking, 'active', 'output during resize/restore');
+      this.setLevel(sessionId, tracking, 'active', 'output during restore');
       this.resetActivityTimers(sessionId);
     }
   }

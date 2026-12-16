@@ -101,9 +101,10 @@ function makeService(): HelmControlService {
     })),
     exportDirectory: vi.fn((dirPath: string) => ({ dirPath, items: [], dependencies: [] })),
     exportItem: vi.fn((id: string) => ({ item: { id, dirPath: '/proj', title: 'Task', description: 'Desc', status: 'ready' }, dependencies: [] })),
-    spawnCli: vi.fn((cliType: string, dirPath: string, name: string) => ({ id: 's2', name, cliType, workingDir: dirPath })),
+    createSession: vi.fn(async (_caller: string | undefined, p: { cliType: string; dirPath: string; name?: string }) => ({ id: 's2', name: p.name, cliType: p.cliType, workingDir: p.dirPath })),
     listSessions: vi.fn((dirPath?: string, projectId?: string) => [{ id: 's1', name: 'Claude', cliType: 'claude-code', ...(dirPath ? { workingDir: dirPath } : {}), ...(projectId ? { projectId } : {}) }]),
     getSession: vi.fn((sessionId: string) => ({ id: sessionId, name: 'Claude', cliType: 'claude-code' })),
+    lookupSession: vi.fn((sessionId: string) => ({ id: sessionId, name: 'Claude' })),
     sendTextToSession: vi.fn(async (sessionRef: string, text: string, _options?: { submit?: boolean; senderSessionId?: string; senderSessionName?: string; expectsResponse?: boolean }) => ({ success: true, sessionId: sessionRef, name: 'Claude' })),
     sendChat: vi.fn(async () => ({ sent: true })),
     sendInputToSession: vi.fn(async (sessionRef: string, _sequence: string, _options?: { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean }) => ({ success: true, sessionId: sessionRef, name: 'Claude' })),
@@ -380,7 +381,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       params: { name: 'chat_send', arguments: { message: 'Phone only' } },
     });
 
-    expect(toolPayload(await sendResponse.json())).toEqual({ sent: true });
+    expect(toolPayload(await sendResponse.json())).toEqual({ sent: true, deliveredTo: ['mobile'] });
     expect(delivered).toEqual([{ sessionId: 's1', text: 'Phone only' }]);
   });
 
@@ -1186,7 +1187,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     expect((service.createScheduledTask as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Follow up',
       scheduledTime: '2026-05-04T10:00:00Z',
-    }));
+    }), undefined); // the second argument is the calling session: a shared-bearer caller has none (it is the user)
 
     await rpc(port, 'secret-token', {
       jsonrpc: '2.0',
@@ -1210,7 +1211,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       scheduleKind: 'cron',
       cronExpression: '0 9 * * 1-5',
       endDate: '2026-12-31T23:59:59Z',
-    }));
+    }), undefined);
 
     await rpc(port, 'secret-token', {
       jsonrpc: '2.0',
@@ -1226,7 +1227,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       method: 'tools/call',
       params: { name: 'scheduler_update', arguments: { id: 'task-1', scheduleKind: 'none' } },
     });
-    expect((service.updateScheduledTask as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('task-1', { scheduleKind: 'none' });
+    expect((service.updateScheduledTask as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('task-1', { scheduleKind: 'none' }, undefined);
 
     await rpc(port, 'secret-token', {
       jsonrpc: '2.0',
@@ -1341,7 +1342,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       },
     });
     const json = await response.json();
-    expect((service.spawnCli as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('codex', 'X:\\coding\\gamepad-cli-hub', 'Builder', {});
+    expect((service.createSession as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(undefined, { cliType: 'codex', dirPath: 'X:\\coding\\gamepad-cli-hub', name: 'Builder' });
     expect(toolPayload(json)).toEqual({ id: 's2', name: 'Builder', cliType: 'codex', workingDir: 'X:\\coding\\gamepad-cli-hub' });
   });
 

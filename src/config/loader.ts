@@ -1,6 +1,5 @@
 import { headlessCommandProblem } from '../session/headless-command.js';
 import * as fs from 'fs';
-import { DEFAULT_CACHE_EXPIRE_MINUTES, DEFAULT_CACHE_WARN_MINUTES } from '../session/prompt-staleness.js';
 import * as path from 'path';
 import { isValidContextLimits, type ContextLimits } from '../session/context-limits.js';
 import { randomUUID } from 'crypto';
@@ -19,6 +18,7 @@ import {
   type EnvVarEntry,
   type HelmActionMap,
   type SpawnConfig,
+  missingProviderError,
 } from './loader-helpers.js';
 import { CliTypeStore, type ResolvedCliType } from './cli-type-store.js';
 import { BindingStore, type BindingProfileSummary } from './binding-store.js';
@@ -28,6 +28,7 @@ import { migrateCliTypeIds, defaultCliTypeMigrationFiles } from './cli-type-migr
 import { defaultComfyUiMigrationFiles, migrateComfyUiToolDefaults } from './comfyui-default-migration.js';
 import { normalizeProjectPath, dirDisplayNameFromPath } from '../session/project-identity.js';
 import type { FilterPreferenceState, PlanFilterPreferences } from '../types/filter-preference.js';
+import type { GridMonitorPrefs } from '../types/grid.js';
 import {
   DEFAULT_AUTO_MEMORY_SETTINGS,
   CLI_COST_NOTE,
@@ -56,6 +57,7 @@ import {
   type ReminderId,
 } from '../session/reminder-delivery.js';
 import { DEFAULT_MAX_AUTO_CONTINUES, type LoopConfig } from '../session/hooks/loop-driver.js';
+import { BUILT_IN_STARTUP_PROMPTS } from './startup-prompt-rules.js';
 import {
   isHookInjectionId,
   type HookInjectionId,
@@ -112,6 +114,11 @@ interface ContextMenuBinding extends BaseBinding {
 export interface SequenceListItem {
   label: string;
   sequence: string;
+  /**
+   * Initial-prompt items only: skip this item for factory roles (unattended sessions).
+   * Unset = derived from the text (see initial-prompt-audience.ts).
+   */
+  interactiveOnly?: boolean;
 }
 
 export type Binding = KeyboardBinding | VoiceBinding | VoiceTalkBinding | VoiceCallBinding | ScrollBinding | ContextMenuBinding;
@@ -150,22 +157,6 @@ export interface PatternRule {
 /** A startup-only prompt detector rule; it can observe text but cannot take an action. */
 export type StartupPromptRule = Pick<PatternRule, 'regex'>;
 
-const TRUST_FOLDER_PROMPT: StartupPromptRule = {
-  regex: 'do\\s+you\\s+trust\\s+the\\s+files\\s+in\\s+this\\s+folder\\?',
-};
-
-const BUILT_IN_STARTUP_PROMPTS: Record<'claude' | 'codex' | 'copilot', StartupPromptRule[]> = {
-  claude: [TRUST_FOLDER_PROMPT],
-  codex: [
-    { regex: 'do\\s+you\\s+trust\\s+the\\s+contents\\s+of\\s+this\\s+directory\\?' },
-    { regex: 'allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder' },
-  ],
-  copilot: [
-    { regex: 'confirm\\s+folder\\s+trust' },
-    TRUST_FOLDER_PROMPT,
-  ],
-};
-
 /**
  * Rules Helm ships per CLI family, kept out of the user's editable list.
  * Copilot CLI's bundled xterm-headless can throw this in lineFeed mid-input,
@@ -189,16 +180,6 @@ function isRunnableApi(api: ApiToolConfig): boolean {
   return typeof api.baseUrl === 'string' && !!api.baseUrl.trim() && typeof api.model === 'string' && !!api.model.trim();
 }
 
-function startupPromptFamily(config: CliTypeConfig | undefined): keyof typeof BUILT_IN_STARTUP_PROMPTS | undefined {
-  for (const command of [config?.spawnCommand, config?.resumeCommand, config?.continueCommand]) {
-    if (!command?.trim()) continue;
-    const match = /^(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(command.trim());
-    const executable = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').split(/[\\/]/).pop() ?? '';
-    const name = executable.replace(/\.(?:exe|cmd|bat)$/i, '').toLowerCase();
-    if (name === 'claude' || name === 'codex' || name === 'copilot') return name;
-  }
-  return undefined;
-}
 
 const CLI_TYPE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -249,13 +230,10 @@ export interface CliTypeConfig {
    *  percent, Helm sends the stop action and asks it whether it is stuck.
    *  Absent/0 = off (docs/session-eta.md). */
   overrunStopPercent?: number;
-  /** Minutes after the last prompt before the short prompt cache counts as expired:
-   *  Mess pokes stop, the row has faded, an orange banner shows. Default 5. */
-  cacheWarnMinutes?: number;
-  /** Minutes after the last prompt before the long cache counts as expired (red banner). Default 60. */
+  /** The one prompt-cache timer: minutes after the last prompt at which the cache
+   *  counts as expired (row fade, keep-warm just before, auto-freeze). Absent =
+   *  Default (60), 0 = Off (no cache: never stale). See prompt-staleness.ts. */
   cacheExpireMinutes?: number;
-  /** Local model: no prompt cache, so no staleness banner, row fade or auto-freeze. */
-  noPromptCache?: boolean;
   /** The model's context window in tokens — turns a chat reply's context badge into
    *  "% full". Unset: the badge shows the count alone, unless the CLI logs its own window (Codex). */
   contextWindow?: number;
@@ -347,12 +325,6 @@ export interface SidebarPrefs {
 
 const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { width: 1280 };
 
-export interface SnapOutWindowPrefs {
-  width: number;
-  height: number;
-  x?: number;
-  y?: number;
-}
 
 // ============================================================================
 // Sorting Config Types
@@ -461,7 +433,8 @@ export interface SettingsConfig {
   /** Self-update: 'auto' checks GitHub at launch, 'manual' only on "Check now". */
   updateCheck?: UpdateCheckMode;
   sidebar?: SidebarPrefs;
-  snapOutWindows?: Record<string, SnapOutWindowPrefs>;
+  /** Grid window bounds and terminal font, keyed by monitor (`WxH@scale`). */
+  gridWindows?: Record<string, GridMonitorPrefs>;
   sorting?: SortingConfig;
   planFilters?: PlanFilterConfig;
   filterPreferences?: Record<string, unknown>;
@@ -475,8 +448,6 @@ export interface SettingsConfig {
    * falls back to the default layout instead.
    */
   workspaceLayout?: unknown;
-  /** Same contract, for the shared snap-out pop-out profile. */
-  popoutWorkspaceLayout?: unknown;
   voice?: VoiceConfig;
   mcp?: McpConfig;
   fleet?: FleetConfig;
@@ -515,28 +486,14 @@ export interface SettingsConfig {
   federation?: FleetConfig;
 }
 
-/**
- * Which window profile a stored dock layout belongs to. Mirrors the renderer's
- * `DockProfileId`; duplicated as a plain union rather than imported so main
- * keeps no dependency on renderer code.
- */
-export type WorkspaceLayoutProfile = 'main' | 'popout';
-
-const WORKSPACE_LAYOUT_FIELDS = {
-  main: 'workspaceLayout',
-  popout: 'popoutWorkspaceLayout',
-} as const;
-
-function workspaceLayoutField(profile: WorkspaceLayoutProfile): 'workspaceLayout' | 'popoutWorkspaceLayout' {
-  return WORKSPACE_LAYOUT_FIELDS[profile] ?? WORKSPACE_LAYOUT_FIELDS.main;
-}
-
 export interface SessionGroupPrefs {
   order: string[];
   collapsed: string[];
   /** Bookmarked directory paths — persist as empty groups even with no sessions. */
   bookmarked?: string[];
-  /** Session List PTY preview density. Absent = 'on'. */
+  /** Lines of PTY tail each Session List row previews when wide (0 = Off). Absent = the renderer's default. */
+  sessionPreviewLines?: number;
+  /** Legacy density setting; the renderer migrates it to sessionPreviewLines and stops writing it. */
   sessionPreviewMode?: 'on' | 'off' | 'selected-only';
 }
 
@@ -860,6 +817,11 @@ export class ConfigLoader {
     return this.cliTypeStore.list();
   }
 
+  /** Changes whenever a CLI type is added, edited, removed or the file reloaded. */
+  getCliTypesRevision(): number {
+    return this.cliTypeStore.revision;
+  }
+
   /**
    * G2 deny rules for a hook provider. A HookEvent names the CLI family, not
    * the config key, so this scans for the first CLI type whose hooks block
@@ -1097,45 +1059,32 @@ export class ConfigLoader {
    * The main profile keeps the original `workspaceLayout` key so existing
    * settings load untouched; other profiles get their own field.
    */
-  getWorkspaceLayout(profile: WorkspaceLayoutProfile = 'main'): unknown {
+  getWorkspaceLayout(): unknown {
     this.ensureLoaded();
-    return this.settings![workspaceLayoutField(profile)];
+    return this.settings!.workspaceLayout;
   }
 
   /** Persist the renderer-owned dock tree without interpreting its schema here. */
-  setWorkspaceLayout(layout: unknown, profile: WorkspaceLayoutProfile = 'main'): void {
+  setWorkspaceLayout(layout: unknown): void {
     this.ensureLoaded();
-    this.settings![workspaceLayoutField(profile)] = layout;
+    this.settings!.workspaceLayout = layout;
     this.saveSettings();
   }
 
-  getSnapOutWindowPrefs(sessionId: string): SnapOutWindowPrefs | null {
+  getGridMonitorPrefs(monitorKey: string): GridMonitorPrefs | null {
     this.ensureLoaded();
-    const prefs = this.settings!.snapOutWindows?.[sessionId];
-    if (!prefs) return null;
-    return {
-      width: prefs.width,
-      height: prefs.height,
-      x: prefs.x,
-      y: prefs.y,
-    };
+    const prefs = this.settings!.gridWindows?.[monitorKey];
+    return prefs ? { ...prefs, bounds: prefs.bounds ? { ...prefs.bounds } : undefined } : null;
   }
 
-  setSnapOutWindowPrefs(sessionId: string, prefs: SnapOutWindowPrefs): void {
+  /** Merge into a monitor's grid prefs: bounds and font are saved independently. */
+  setGridMonitorPrefs(monitorKey: string, patch: GridMonitorPrefs): void {
     this.ensureLoaded();
-    this.settings!.snapOutWindows = {
-      ...(this.settings!.snapOutWindows ?? {}),
-      [sessionId]: prefs,
+    const current = this.settings!.gridWindows?.[monitorKey] ?? {};
+    this.settings!.gridWindows = {
+      ...(this.settings!.gridWindows ?? {}),
+      [monitorKey]: { ...current, ...patch },
     };
-    this.saveSettings();
-  }
-
-  clearSnapOutWindowPrefs(sessionId: string): void {
-    this.ensureLoaded();
-    if (!this.settings!.snapOutWindows?.[sessionId]) return;
-    const next = { ...this.settings!.snapOutWindows };
-    delete next[sessionId];
-    this.settings!.snapOutWindows = next;
     this.saveSettings();
   }
 
@@ -1203,9 +1152,15 @@ export class ConfigLoader {
     return this.settings!.sessionGroups ?? { order: [], collapsed: [] };
   }
 
+  /**
+   * Bookmarks are owned by add/removeBookmarkedDir (main adds one when a session
+   * is cleaned up), so a save that omits `bookmarked` leaves the stored list
+   * alone; the renderer saves order/collapse/preview lines without ever knowing it.
+   */
   setSessionGroupPrefs(prefs: SessionGroupPrefs): void {
     this.ensureLoaded();
-    this.settings!.sessionGroups = prefs;
+    const bookmarked = prefs.bookmarked ?? this.settings!.sessionGroups?.bookmarked;
+    this.settings!.sessionGroups = bookmarked === undefined ? prefs : { ...prefs, bookmarked };
     this.saveSettings();
   }
 
@@ -1606,12 +1561,11 @@ export class ConfigLoader {
     if (options?.saveMemoriesOnClose === false) tool.saveMemoriesOnClose = false;
     if (options?.disabledHookInjections?.length) tool.disabledHookInjections = [...options.disabledHookInjections];
     if (options?.overrunStopPercent && options.overrunStopPercent > 0) tool.overrunStopPercent = options.overrunStopPercent;
-    if (options?.cacheWarnMinutes && options.cacheWarnMinutes !== DEFAULT_CACHE_WARN_MINUTES) tool.cacheWarnMinutes = options.cacheWarnMinutes;
-    if (options?.cacheExpireMinutes && options.cacheExpireMinutes !== DEFAULT_CACHE_EXPIRE_MINUTES) tool.cacheExpireMinutes = options.cacheExpireMinutes;
+    // Default (absent/null) is omitted; a ComfyUI tool defaults to Off (0).
+    const cacheTimer = options?.cacheExpireMinutes === undefined && options?.comfyUi ? 0 : options?.cacheExpireMinutes;
+    if (typeof cacheTimer === 'number' && cacheTimer >= 0) tool.cacheExpireMinutes = cacheTimer;
     if (options?.contextWindow && options.contextWindow > 0) tool.contextWindow = options.contextWindow;
     if (options?.contextLimits && isValidContextLimits(options.contextLimits)) tool.contextLimits = { ...options.contextLimits };
-    if (options?.noPromptCache === true) tool.noPromptCache = true;
-    else if (options?.comfyUi) tool.noPromptCache = options.noPromptCache ?? true;
     if (options?.keepWarmPrompt) tool.keepWarmPrompt = options.keepWarmPrompt;
     if (options?.mouseTracking === true) tool.mouseTracking = true;
     if (options?.bindingProfileId) tool.bindingProfileId = options.bindingProfileId;
@@ -1656,6 +1610,8 @@ export class ConfigLoader {
       ? initialPromptDelayOrOptions
       : maybeOptions;
     const existing = this.cliTypeStore.get(key)!;
+    const providerError = missingProviderError(existing, name);
+    if (providerError) throw new Error(providerError);
     // Merge — preserve fields not provided (sequences, etc.). A rename touches
     // displayName only: the map key and `id` are identity and never change.
     existing.displayName = name;
@@ -1709,13 +1665,10 @@ export class ConfigLoader {
         if (options.overrunStopPercent > 0) existing.overrunStopPercent = options.overrunStopPercent;
         else delete existing.overrunStopPercent;
       }
-      // 0 or the default clears the key, so YAML only carries overrides.
-      for (const [field, fallback] of [['cacheWarnMinutes', DEFAULT_CACHE_WARN_MINUTES], ['cacheExpireMinutes', DEFAULT_CACHE_EXPIRE_MINUTES]] as const) {
-        const val = options[field];
-        if (val === undefined) continue;
-        if (!val || val === fallback) delete existing[field];
-        else existing[field] = val;
-      }
+      // Cache timer: null = Default (key removed), N >= 0 stored (0 = Off).
+      if (options.cacheExpireMinutes === null) delete existing.cacheExpireMinutes;
+      else if (options.cacheExpireMinutes !== undefined && options.cacheExpireMinutes >= 0) existing.cacheExpireMinutes = options.cacheExpireMinutes;
+      else if (options.comfyUi && existing.cacheExpireMinutes === undefined) existing.cacheExpireMinutes = 0;
       if (options.contextWindow !== undefined) {
         if (options.contextWindow > 0) existing.contextWindow = options.contextWindow;
         else delete existing.contextWindow;
@@ -1723,13 +1676,6 @@ export class ConfigLoader {
       if (options.contextLimits !== undefined) {
         if (options.contextLimits && isValidContextLimits(options.contextLimits)) existing.contextLimits = { ...options.contextLimits };
         else delete existing.contextLimits; // null or invalid: back to auto
-      }
-      if (options.noPromptCache !== undefined) {
-        const hasComfyUi = options.comfyUi === null ? false : options.comfyUi !== undefined ? Boolean(options.comfyUi) : Boolean(existing.comfyUi);
-        if (options.noPromptCache || hasComfyUi) existing.noPromptCache = options.noPromptCache;
-        else delete existing.noPromptCache; // omit the CLI default from YAML
-      } else if (options.comfyUi && existing.noPromptCache === undefined) {
-        existing.noPromptCache = true;
       }
       if (options.mouseTracking !== undefined) {
         if (options.mouseTracking === false) {
@@ -1776,7 +1722,7 @@ export class ConfigLoader {
 
   getBuiltInPatterns(cliType: string): PatternRule[] {
     this.ensureLoaded();
-    const family = startupPromptFamily(this.cliTypeStore.get(cliType));
+    const family = this.cliTypeStore.get(cliType)?.provider;
     return (family && BUILT_IN_PATTERNS[family]) || [];
   }
 
@@ -1784,7 +1730,8 @@ export class ConfigLoader {
     this.ensureLoaded();
     const config = this.cliTypeStore.get(cliType);
     if (Array.isArray(config?.startupPrompts)) return config.startupPrompts;
-    const family = startupPromptFamily(config);
+    // The stored provider only: a name or command is never evidence here.
+    const family = config?.provider;
     return family ? BUILT_IN_STARTUP_PROMPTS[family] : [];
   }
 

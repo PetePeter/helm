@@ -269,6 +269,18 @@ describe('UserPromptSubmit', () => {
     expect(calls.suggest[0]).toEqual(['s1', 'turn this repo into a knowledge graph', 'project-1']);
   });
 
+  it('queries the suggester with the message body, not the envelope or hook boilerplate', async () => {
+    const { injector, calls } = makeInjector();
+    const prompt = [
+      '[HELM_MSG]{"type":"inter_llm_message","fromSessionId":"f475e59d","fromSessionName":"helm plan","expectsResponse":false}Rebuild the charger firmware',
+      '<system-reminder>possibly related: skill/release</system-reminder>',
+      '[HELM_MSG_RULES]reply with session_send_text[/HELM_MSG_RULES]',
+      'possibly related: skill/video',
+    ].join('\n');
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt }));
+    expect(calls.suggest[0]![1]).toBe('Rebuild the charger firmware');
+  });
+
   it('passes the rules AND the pointer together for an envelope prompt', async () => {
     const { injector } = makeInjector({ suggest: async () => 'possibly related: memory/x' });
     const result = await injector.respond(
@@ -483,16 +495,12 @@ describe('SubagentStart memory injection', () => {
   });
 });
 
-describe('PostToolUse suggestion injection', () => {
-  it.each(['claude', 'codex', 'copilot'] as const)('encodes one tool pointer for %s', async (cli) => {
-    let receivedQuery = '';
-    const { injector } = makeInjector({
-      suggestTool: async (_sessionId, query, projectId) => {
-        receivedQuery = `${projectId}:${query}`;
-        return 'possibly related: memory/m1 (charger baud rate)';
-      },
-    });
-
+describe('PostToolUse', () => {
+  // Tool-result hints were dropped: a query built from tool JSON is mostly
+  // noise and cycled the catalog. Only the prompt path hints.
+  it.each(['claude', 'codex', 'copilot'] as const)('never hints for %s', async (cli) => {
+    let asked = 0;
+    const { injector } = makeInjector({ suggest: async () => { asked += 1; return 'possibly related: memory/m1'; } });
     const result = await injector.respond(hookEvent({
       cli,
       event: 'PostToolUse',
@@ -500,37 +508,18 @@ describe('PostToolUse suggestion injection', () => {
       toolInput: { file_path: '/repo/charger.ts' },
       toolResponse: 'RS485 charger baud rate is 9600',
     }));
-
-    expect(receivedQuery).toContain('project-1:tool Read');
-    expect(receivedQuery).toContain('charger.ts');
-    expect(receivedQuery).toContain('9600');
-    if (cli === 'copilot') {
-      expect(result?.body).toMatchObject({ additionalContext: expect.stringContaining('memory/m1') });
-    } else {
-      expect(result?.body).toMatchObject({
-        hookSpecificOutput: {
-          hookEventName: 'PostToolUse',
-          additionalContext: expect.stringContaining('memory/m1'),
-        },
-      });
-    }
+    expect(JSON.stringify(result ?? {})).not.toContain('memory/m1');
+    expect(asked).toBe(0);
   });
 
-  it('returns no hint for an unsupported provider and resets turn/session state at lifecycle boundaries', async () => {
-    const resetSuggestions = vi.fn();
-    const resetToolSuggestionTurn = vi.fn();
-    const suggestTool = vi.fn(async () => 'possibly related: skill/x');
-    const { injector } = makeInjector({ resetSuggestions, resetToolSuggestionTurn, suggestTool });
-
-    expect(await injector.respond(hookEvent({ cli: 'unknown' as HookEvent['cli'], event: 'PostToolUse' }))).toBeNull();
-    expect(suggestTool).not.toHaveBeenCalled();
+  it('resets the no-repeat ledger only at context resets', async () => {
+    let resets = 0;
+    const { injector } = makeInjector({ resetSuggestions: () => { resets += 1; } });
     await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'new turn' }));
     await injector.respond(hookEvent({ event: 'PreCompact' }));
     await injector.respond(hookEvent({ event: 'SessionStart', source: 'compact' }));
     await injector.respond(hookEvent({ event: 'SessionStart', source: 'resume' }));
-
-    expect(resetToolSuggestionTurn).toHaveBeenCalledTimes(1);
-    expect(resetSuggestions).toHaveBeenCalledTimes(2);
+    expect(resets).toBe(2);
   });
 });
 
@@ -569,21 +558,27 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'SessionStart', helmSessionId: null }))).toBeNull();
   });
 
-  it('reminds of open todos once per user turn, never of done ones', async () => {
-    const { injector } = makeInjector({
-      getTodos: () => [
-        { id: 't1', text: 'Wire the chart', status: 'open', createdAt: 1 },
-        { id: 't2', text: 'Already shipped', status: 'done', createdAt: 2, doneAt: 3 },
-      ],
-    });
+  it('reminds of open todos once per open list, never of done ones — a new turn with the same list does not re-nag', async () => {
+    const todos: SessionTodo[] = [
+      { id: 't1', text: 'Wire the chart', status: 'open', createdAt: 1 },
+      { id: 't2', text: 'Already shipped', status: 'done', createdAt: 2, doneAt: 3 },
+    ];
+    const { injector } = makeInjector({ getTodos: () => todos });
     const first = await injector.respond(hookEvent({ event: 'Stop' }));
     const reason = (first!.body as { reason: string }).reason;
     expect(reason).toContain('Wire the chart');
     expect(reason).not.toContain('Already shipped');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
-    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'next' }));
-    expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+    // U17: a worker waiting on its SM gets a message per turn; the same open list must not nag again.
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'stay idle' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+
+    // The list changed: that is new, so it is said once more.
+    todos.push({ id: 't3', text: 'Write the docs', status: 'open', createdAt: 4 });
+    const again = await injector.respond(hookEvent({ event: 'Stop' }));
+    expect((again!.body as { reason: string }).reason).toContain('Write the docs');
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
   it('lets a Stop pass when the only unfinished todo waits on the user', async () => {
@@ -600,15 +595,21 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
-  it('blocks a Stop once per user turn while an ETA is still open', async () => {
-    const eta = { at: 2, setAt: 1 };
-    const { injector } = makeInjector({}, { eta });
+  it('blocks a Stop once per open ETA (keyed by setAt), not once per turn', async () => {
+    const sessionState = { eta: { at: 2, setAt: 1 } };
+    const { injector } = makeInjector({}, sessionState);
     const first = await injector.respond(hookEvent({ event: 'Stop' }));
     expect((first!.body as { reason: string }).reason).toContain('session_eta_clear');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
+    // Waiting on other LLMs: every reply is a new turn, the ETA is the same one.
     await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'next' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+
+    // A re-set ETA is a new estimate: nudged once more.
+    sessionState.eta = { at: 5, setAt: 4 };
     expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
   it('lets a Stop pass when no ETA is open', async () => {

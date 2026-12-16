@@ -23,6 +23,23 @@ Gamepad button and keyboard shortcut mappings.
 | Any button bound to `voice-talk` | Hold to talk to Helm (the operator); release sends. The release is honoured from any pane |
 | Any button bound to `voice-call` | Start / hang up a hands-free call with Helm (voice-activity detection sends each pause). A press while the mic is still opening cancels. Starting a call brings the Sessions pane (and its Helm section) into view |
 
+### Grid window
+
+The grid window has its own pad controls; which window gets the pad is decided by
+OS focus. A focused grid takes every press and the main window ignores the pad
+until focus leaves it; with the main window (or another application) focused,
+the table above applies unchanged. Full rules: [grid-window.md](grid-window.md#gamepad).
+
+| Input | Tile cursor (no tile has the keyboard) | Focused tile (it has the keyboard) |
+|-------|----------------------------------------|------------------------------------|
+| D-Pad / Left Stick | Move the cursor between tiles on the page | The session's CLI-type binding |
+| A | Give the cursor tile the keyboard (a placeholder takes its session back) | The session's binding |
+| B | Nothing | Give the keyboard up, cursor back on that tile |
+| LB / RB | Previous / next page | The session's binding |
+| Y | Maximise / restore the cursor tile | The session's binding |
+| X | Hide the cursor tile (never the last shown one) | The session's binding |
+| Triggers, Back, Sandwich | Nothing (no spawning from a grid) | The session's binding |
+
 ### Session card columns
 
 D-pad Right walks a focused session card's buttons; **A** activates the one you
@@ -81,9 +98,8 @@ Draft and search fields, including session actions and the voice toggle. A modal
 owns keyboard input ahead of global shortcuts.
 The artifact iframe forwards Ctrl/Alt/Meta keydowns while focused, except
 Ctrl/Cmd+C, Ctrl/Cmd+A and Ctrl/Cmd+F, which stay in the artifact. The keyboard
-router handles only shortcuts with a registered action. In a snap-out window,
-pane shortcuts are limited to that window's profile; session cycling and
-main-window actions are unavailable. See the [focus-context matrix](keyboard-routing.md#shortcut-focus-context-matrix).
+router handles only shortcuts with a registered action. The grid window
+registers only Ctrl+Shift+W (close the focused tile's session) and its zoom chords; see [grid-window.md](grid-window.md). See the [focus-context matrix](keyboard-routing.md#shortcut-focus-context-matrix).
 
 ## Android hardware keyboard
 
@@ -161,9 +177,22 @@ When a button is pressed, the navigation system checks handlers in this order:
 8. Context menu (Arrow keys + Tab/Shift+Tab for button cycling)
 9. Screen-specific routing (sessions / settings — inside settings, `SettingsScreen` owns ◀▶ panes, ▲▼, A, B-back and LB/RB sub-tabs; see [settings.md](settings.md))
     - **Sessions case:** Plan screen overlay (when visible, B exits) → Session/spawn navigation
+    - **Other dock panes:** the pane's registered pad handler (`registerPanePadHandler`), if any, then the generic walk: D-pad steps through `.focusable` in DOM order, A clicks the focused one
 10. Config binding fallback (the active tool's binding profile)
 
 The first handler that returns `true` (consumed) stops the chain.
+
+## Factory Floor
+
+The Factory pane registers a pad handler, so its D-pad moves in two dimensions instead of the flat focus order. Everything else (A, B, X, Y) stays on the generic pane path, and X/Y stay pane-local.
+
+| Input | Action |
+|-------|--------|
+| D-Pad Up/Down | Next row: header (switcher, ＋ New factory, Pause, Settings) → ask banner → factory managers → intake items (one row, Left/Right between them) → one row per SM lane → attached sessions → rail (live asks, Settled toggle) → event log toggle. Keeps the board column where the target lane has one, else the nearest to its left. Up from the top lane reaches the header. Edges hold, no wrap |
+| D-Pad Left/Right | Along the row. In a lane: SM row → Queued → Done → In progress → Review → Ready cards; empty columns are skipped, cards in column order |
+| A | Clicks the focused stop: a card or member row opens its primary view (FM/SM → Chat, others → terminal); Queued / Done open plan mode; the log toggle expands or collapses the event log |
+
+Focus on a card shows its terminal preview. The board scrolls to keep focus in view on both axes, clear of the sticky SM column. While the Settings or New factory form is open the D-pad uses the generic walk. "🏭 New factory…" in the session menu (A on a row, or the terminal menu) opens the New factory form. See [factory-pane.md](factory-pane.md#gamepad).
 
 ## Draft
 

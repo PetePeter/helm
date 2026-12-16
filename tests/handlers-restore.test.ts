@@ -20,6 +20,8 @@ vi.mock('../src/session/manager.js', () => ({
     this.hasSession = vi.fn();
     this.addSession = vi.fn();
     this.removeSession = vi.fn();
+    this.setRoleResolver = vi.fn();
+    this.setRoleSettingsDir = vi.fn();
     this.setActiveSession = vi.fn();
   }),
 }));
@@ -38,6 +40,7 @@ vi.mock('../src/session/pty-manager.js', () => ({
     this.getSessionIds = vi.fn(() => []);
     this.setActivityMarker = vi.fn();
     this.setWriteGate = vi.fn();
+    this.setDeliveryGate = vi.fn();
   }),
 }));
 
@@ -222,6 +225,9 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.setTodoManager = vi.fn();
     this.setUserTaskManager = vi.fn();
     this.setMqttTriggerManager = vi.fn();
+    this.setRoleManager = vi.fn();
+    this.setHooksInstalled = vi.fn();
+    this.setFactoryManager = vi.fn();
     this.setArtifactUploadService = vi.fn();
     this.setMemoryManager = vi.fn();
     this.setMessManager = vi.fn();
@@ -230,6 +236,7 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.setHandoverDelivery = vi.fn();
     this.setCompactSnapshot = vi.fn();
     this.setReminderDelivery = vi.fn();
+    this.setEscalation = vi.fn();
     this.setChatBroker = vi.fn();
     this.setMessageFlightSink = vi.fn();
     this.setMobileDeps = vi.fn();
@@ -254,6 +261,7 @@ vi.mock('../src/electron/window-manager.js', () => ({
     this.getMainWindow = vi.fn().mockReturnValue(null);
     this.getWindow = vi.fn().mockReturnValue(null);
     this.getWindowForSession = vi.fn().mockReturnValue(null);
+    this.getWindowsForSession = vi.fn().mockReturnValue([]);
     this.getAllWindows = vi.fn().mockReturnValue([]);
     this.getWindowIdForSession = vi.fn().mockReturnValue(undefined);
   }),

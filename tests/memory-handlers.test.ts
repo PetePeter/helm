@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveRendererMemorySession } from '../src/electron/ipc/memory-handlers.js';
 
 describe('renderer memory owner resolution', () => {
-  it('uses the single session mapped to a snapped-out child window', () => {
+  it('uses the single session mapped to a single-session child window', () => {
     expect(resolveRendererMemorySession(42, 1, ['session-child'], 'session-main')).toBe('session-child');
   });
 

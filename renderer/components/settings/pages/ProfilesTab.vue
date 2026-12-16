@@ -227,7 +227,7 @@ onUnmounted(() => stopRegistryChanged?.());
       :visible="deleteTarget !== null"
       modal-id="delete-user-profile"
       :title="`Delete ${deleteTarget?.name ?? 'profile'}?`"
-      aria-label="Confirm profile deletion"
+      ariaLabel="Confirm profile deletion"
       :buttons="[{ id: 'cancel', label: 'Keep profile', variant: 'secondary' }, { id: 'delete', label: 'Delete data', variant: 'danger' }]"
       :selected-index="confirmIndex"
       cancel-action-id="cancel"

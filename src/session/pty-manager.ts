@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { createRequire } from 'node:module';
 import { logger } from '../utils/logger.js';
 import { validateProjectDirectory } from './validation.js';
+import { getActiveSandbox } from '../utils/sandbox-state.js';
 import {
   buildPastePayload,
   BRACKETED_PASTE_POLL_MS,
@@ -13,6 +14,7 @@ import {
   type TextDeliveryOptions,
 } from './delivery-context.js';
 import { BracketedPasteTracker } from './bracketed-paste-tracker.js';
+import { TerminalReplayBuffer } from './terminal-replay-buffer.js';
 import { TerminalOutputBuffer, type TerminalOutputMode, type TerminalTail } from './terminal-output-buffer.js';
 import { TerminalScreenBuffer } from './terminal-screen-buffer.js';
 
@@ -112,6 +114,8 @@ export function resolvePtyShell(
  * Events:
  * - 'data' (sessionId: string, data: string) — PTY output
  * - 'exit' (sessionId: string, exitCode: number) — PTY exited
+ * - 'exit-recovered' (sessionId: string, exitCode: number) — PTY exited, but its
+ *   exit interceptor replaced it with a new process, so no 'exit' follows
  */
 export class PtyManager extends EventEmitter {
   private ptys: Map<string, PtyProcess> = new Map();
@@ -122,7 +126,10 @@ export class PtyManager extends EventEmitter {
   private activityMarker?: (sessionId: string) => void;
   /** False for a session that may not receive stdin (frozen). Injected so PtyManager stays free of SessionManager. */
   private writeGate?: (sessionId: string) => boolean;
+  private deliveryGate?: (sessionId: string) => Promise<void>;
   private terminalOutputBuffer = new TerminalOutputBuffer();
+  /** The raw stream, deep enough to rebuild a terminal elsewhere with its scrollback. */
+  private terminalReplayBuffer = new TerminalReplayBuffer();
   private terminalScreenBuffer = new TerminalScreenBuffer();
   /** Main-process view of each CLI's DEC 2004 state, for sessions with no renderer. */
   private bracketedPaste = new BracketedPasteTracker();
@@ -133,6 +140,8 @@ export class PtyManager extends EventEmitter {
   private fitted = new Set<string>();
   /** Timestamp of each session's most recent PTY output, for quiet-window waits. */
   private lastOutputAt: Map<string, number> = new Map();
+  /** One-shot exit handlers, bound to the process they were set for. */
+  private exitInterceptors = new Map<string, { pty: PtyProcess; handler: (exitCode: number) => boolean }>();
 
   constructor(factory?: PtyFactory) {
     super();
@@ -162,7 +171,9 @@ export class PtyManager extends EventEmitter {
     // A requested cwd is part of the caller's intent: silently starting the CLI
     // somewhere else produces a session recorded against a project it never
     // opened. Only the "no directory asked for" case falls back to home.
-    let resolvedCwd = process.env.USERPROFILE || process.env.HOME || process.cwd();
+    // A sandbox never falls back to the real home dir: its scratch workspace is the default.
+    let resolvedCwd = getActiveSandbox()?.workspaceDir
+      || process.env.USERPROFILE || process.env.HOME || process.cwd();
     if (cwd) {
       try {
         validateProjectDirectory(cwd);
@@ -240,6 +251,7 @@ export class PtyManager extends EventEmitter {
 
     ptyProcess.onData((data: string) => {
       this.terminalOutputBuffer.append(sessionId, data);
+      this.terminalReplayBuffer.append(sessionId, data);
       this.terminalScreenBuffer.append(sessionId, data);
       this.bracketedPaste.observe(sessionId, data);
       this.lastOutputAt.set(sessionId, Date.now());
@@ -247,8 +259,12 @@ export class PtyManager extends EventEmitter {
     });
 
     ptyProcess.onExit(({ exitCode }: { exitCode: number }) => {
+      const interceptor = this.exitInterceptors.get(sessionId);
+      const intercept = interceptor?.pty === ptyProcess ? interceptor.handler : undefined;
+      if (intercept) this.exitInterceptors.delete(sessionId);
       this.ptys.delete(sessionId);
       this.terminalOutputBuffer.clear(sessionId);
+      this.terminalReplayBuffer.clear(sessionId);
       this.terminalScreenBuffer.clear(sessionId);
       this.bracketedPaste.clear(sessionId);
       this.writeCounts.delete(sessionId);
@@ -258,8 +274,32 @@ export class PtyManager extends EventEmitter {
       // During app shutdown every PTY dies at once; those exits are not
       // session closures, so no listener may act on them.
       if (this.shuttingDown || !broadcast) return;
+      if (intercept && this.runExitInterceptor(sessionId, exitCode, intercept)) {
+        this.emit('exit-recovered', sessionId, exitCode);
+        return;
+      }
       this.emit('exit', sessionId, exitCode);
     });
+  }
+
+  /**
+   * Give the session's current process one chance to handle its own exit.
+   * The handler returns true when it replaced the process (it may spawn the
+   * same sessionId again), which suppresses the 'exit' event. A kill() or a
+   * later process for the session drops it.
+   */
+  interceptExit(sessionId: string, handler: (exitCode: number) => boolean): void {
+    const pty = this.ptys.get(sessionId);
+    if (pty) this.exitInterceptors.set(sessionId, { pty, handler });
+  }
+
+  private runExitInterceptor(sessionId: string, exitCode: number, handler: (exitCode: number) => boolean): boolean {
+    try {
+      return handler(exitCode);
+    } catch (error) {
+      logger.error(`[PTY] Exit interceptor failed for session=${sessionId}: ${error}`);
+      return false;
+    }
   }
 
   /**
@@ -295,6 +335,15 @@ export class PtyManager extends EventEmitter {
   /** Register the gate consulted before every non-scroll stdin write. */
   setWriteGate(gate: ((sessionId: string) => boolean) | undefined): void {
     this.writeGate = gate;
+  }
+
+  /**
+   * Register the wait every text delivery passes before writing its payload and
+   * again before its submit: a CLI on a blocking startup prompt would take that
+   * Enter as the prompt's answer (see startup-prompt-gate.ts).
+   */
+  setDeliveryGate(gate: ((sessionId: string) => Promise<void>) | undefined): void {
+    this.deliveryGate = gate;
   }
 
   /** Register the activity sink invoked on every stdin write. */
@@ -335,13 +384,23 @@ export class PtyManager extends EventEmitter {
           isAlive: () => this.ptys.has(sessionId),
         });
       }
+      // After the paste-mode wait: a CLI announcing the mode is painting its
+      // first screen, which is when a startup prompt shows up.
+      await this.deliveryGate?.(sessionId);
       this.write(sessionId, buildPastePayload(text, enabled), options?.writeIntent ?? 'system');
       // The suffix stays a SEPARATE write after a settle beat: a CR concatenated
       // onto a paste block does not submit, it leaves the text sitting on the
       // prompt (the bug 5a981b3 fixed).
       if (suffix) await new Promise<void>(resolve => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
     }
-    if (suffix) this.write(sessionId, suffix, options?.writeIntent ?? 'system');
+    if (!suffix) return;
+    await this.deliveryGate?.(sessionId);
+    this.write(sessionId, suffix, options?.writeIntent ?? 'system');
+  }
+
+  /** Whether the session's CLI announced bracketed paste and has since dropped it (see BracketedPasteTracker.hasExited). */
+  hasCliLeftShell(sessionId: string): boolean {
+    return this.ptys.has(sessionId) && this.bracketedPaste.hasExited(sessionId);
   }
 
   /** Whether the session's CLI has announced bracketed paste on its output stream. */
@@ -429,7 +488,9 @@ export class PtyManager extends EventEmitter {
       logger.error(`[PTY] Kill failed for session=${sessionId}: ${error}`);
     }
     this.ptys.delete(sessionId);
+    this.exitInterceptors.delete(sessionId);
     this.terminalOutputBuffer.clear(sessionId);
+    this.terminalReplayBuffer.clear(sessionId);
     this.terminalScreenBuffer.clear(sessionId);
     this.bracketedPaste.clear(sessionId);
     this.writeCounts.delete(sessionId);
@@ -462,6 +523,7 @@ export class PtyManager extends EventEmitter {
     }
     this.ptys.clear();
     this.terminalOutputBuffer.clearAll();
+    this.terminalReplayBuffer.clearAll();
     this.terminalScreenBuffer.clearAll();
     this.bracketedPaste.clearAll();
     this.writeCounts.clear();
@@ -485,6 +547,14 @@ export class PtyManager extends EventEmitter {
     return Array.from(this.ptys.keys());
   }
 
+  /**
+   * The raw PTY stream to rebuild a terminal in another window with its scrollback
+   * (bounded; see TerminalReplayBuffer). Not for reading text: use getTerminalTail.
+   */
+  getReplay(sessionId: string): string {
+    return this.terminalReplayBuffer.replay(sessionId);
+  }
+
   /** Read recent terminal output captured from PTY stdout. */
   getTerminalTail(sessionId: string, lines: number, mode: TerminalOutputMode, stripBlankLines = false): TerminalTail {
     return this.terminalOutputBuffer.tail(sessionId, lines, mode, stripBlankLines);
@@ -493,6 +563,11 @@ export class PtyManager extends EventEmitter {
   /** Read the emulator's current screen and scrollback, after its PTY writes settle. */
   getTerminalScreenTail(sessionId: string, lines: number): Promise<string[]> {
     return this.terminalScreenBuffer.tail(sessionId, lines);
+  }
+
+  /** What the session's terminal shows right now: its visible rows, controls applied. */
+  getTerminalViewport(sessionId: string): Promise<string[]> {
+    return this.terminalScreenBuffer.viewport(sessionId);
   }
 
 }

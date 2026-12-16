@@ -15,16 +15,37 @@ import { configClient, keyboardClient, terminalClient, toolsClient } from './ipc
 import { createVoiceTalkHolds } from './voice/voice-talk-binding.js';
 import { useVoiceCall } from './composables/useVoiceCall.js';
 
-function executeScroll(binding: { direction: string; lines?: number }): void {
+/**
+ * What a binding acts on. The main window acts on its active terminal; a grid
+ * window acts on the tile that holds the keyboard. The resolver and the action
+ * switch below are shared, only the target differs.
+ */
+export interface BindingTarget {
+  /** The session whose PTY a binding writes to; null when nothing is focused. */
+  sessionId: string | null;
+  scroll(direction: 'up' | 'down', lines: number): void;
+  /**
+   * Voice-to-Helm (`voice-talk`, `voice-call`) and the context menu are main-window
+   * UI: the microphone, the call and the menu overlay live there. A grid skips them.
+   */
+  mainWindowActions: boolean;
+}
+
+function mainWindowTarget(): BindingTarget {
   const tm = getTerminalManager();
-  const activeId = tm?.getActiveSessionId();
-  if (activeId) {
-    const session = tm?.getSession(activeId);
-    if (session) {
-      const dir = binding.direction === 'up' ? 'up' as const : 'down' as const;
-      session.view.scroll(dir, binding.lines ?? 5);
-    }
-  }
+  return {
+    sessionId: tm?.getActiveSessionId() ?? null,
+    scroll: (direction, lines) => {
+      const activeId = tm?.getActiveSessionId();
+      const session = activeId ? tm?.getSession(activeId) : undefined;
+      session?.view.scroll(direction, lines);
+    },
+    mainWindowActions: true,
+  };
+}
+
+function executeScroll(binding: { direction: string; lines?: number }, target: BindingTarget): void {
+  target.scroll(binding.direction === 'up' ? 'up' : 'down', binding.lines ?? 5);
   logEvent(`Scroll: ${binding.direction}`);
 }
 
@@ -75,15 +96,31 @@ export async function initConfigCache(): Promise<void> {
   }
 }
 
+/** The binding a session's CLI type gives a button, from the one cache every window loads. */
+function resolveCliBinding(sessionId: string, button: string): Binding | null {
+  const session = state.sessions.find(s => s.id === sessionId);
+  if (!session) return null;
+  return state.cliBindingsCache[session.cliType]?.[button] ?? null;
+}
+
 export function processConfigBinding(button: string): void {
-  if (state.activeSessionId) {
-    const activeSession = state.sessions.find(s => s.id === state.activeSessionId);
-    if (activeSession) {
-      const cliBindings = state.cliBindingsCache[activeSession.cliType];
-      const cliBinding = cliBindings?.[button];
-      if (cliBinding) executeCliBinding(button, cliBinding);
-    }
-  }
+  if (!state.activeSessionId) return;
+  const binding = resolveCliBinding(state.activeSessionId, button);
+  if (binding) void executeCliBinding(button, binding, mainWindowTarget());
+}
+
+/**
+ * A button on a specific session: the grid's focused tile. Same resolver and
+ * same actions as the main window, aimed at that session instead of the main
+ * terminal manager's active one. `scroll` is how this window scrolls the tile.
+ */
+export function processBindingForSession(
+  sessionId: string,
+  button: string,
+  scroll: BindingTarget['scroll'],
+): void {
+  const binding = resolveCliBinding(sessionId, button);
+  if (binding) void executeCliBinding(button, binding, { sessionId, scroll, mainWindowActions: false });
 }
 
 export function processConfigRelease(button: string): void {
@@ -108,7 +145,8 @@ export function releaseAllHeldKeys(): void {
   ptyRoutedHolds.clear();
 }
 
-async function executeCliBinding(button: string, binding: Binding): Promise<void> {
+async function executeCliBinding(button: string, binding: Binding, target: BindingTarget): Promise<void> {
+  const action: string = binding.action;
   try {
     switch (binding.action) {
       case 'keyboard': {
@@ -116,7 +154,11 @@ async function executeCliBinding(button: string, binding: Binding): Promise<void
           console.warn(`[Renderer] Keyboard binding for ${button} missing sequence`);
           break;
         }
-        await executeSequence(binding.sequence);
+        if (!target.sessionId || !terminalClient.ptyWrite) {
+          console.warn('[Renderer] executeSequence — no active terminal');
+          break;
+        }
+        await executeSequenceForSession(target.sessionId, binding.sequence);
         break;
       }
       case 'voice': {
@@ -127,8 +169,7 @@ async function executeCliBinding(button: string, binding: Binding): Promise<void
         const keys = binding.key.split('+').map((k: string) => k.trim()).filter(Boolean);
         if (keys.length === 0) break;
 
-        const tm = getTerminalManager();
-        const activeId = tm?.getActiveSessionId();
+        const activeId = target.sessionId;
         const usePty = activeId && binding.target === 'terminal' && terminalClient.ptyWrite;
 
         if (binding.mode === 'hold') {
@@ -157,22 +198,25 @@ async function executeCliBinding(button: string, binding: Binding): Promise<void
         break;
       }
       case 'voice-talk':
+        if (!target.mainWindowActions) { console.warn(`[Renderer] ${binding.action} binding for ${button} only works in the main window`); break; }
         voiceTalkHolds.press(button);
         break;
       case 'voice-call':
+        if (!target.mainWindowActions) { console.warn(`[Renderer] ${binding.action} binding for ${button} only works in the main window`); break; }
         void useVoiceCall().toggleCall();
         break;
       case 'scroll':
-        executeScroll(binding);
+        executeScroll(binding, target);
         break;
       case 'context-menu': {
+        if (!target.mainWindowActions) { console.warn(`[Renderer] ${binding.action} binding for ${button} only works in the main window`); break; }
         const { showContextMenu } = await import('./stores/modal-bridge.js');
         const tm = getTerminalManager();
         if (tm) showContextMenu(state.activeSessionId || '');
         break;
       }
       default:
-        console.warn(`[Renderer] Unknown CLI action: ${binding.action}`);
+        console.warn(`[Renderer] Unknown CLI action: ${action}`);
     }
   } catch (error) {
     console.error(`[Renderer] CLI binding failed for ${button}:`, error);

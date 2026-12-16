@@ -18,6 +18,10 @@ export type PlanStatus = (typeof PLAN_STATUSES)[number];
 export const SETTABLE_PLAN_STATUSES = ['planning', 'ready', 'coding', 'review', 'blocked'] as const;
 export type SettablePlanStatus = (typeof SETTABLE_PLAN_STATUSES)[number];
 
+export function isSettablePlanStatus(status: string): status is SettablePlanStatus {
+  return (SETTABLE_PLAN_STATUSES as readonly string[]).includes(status);
+}
+
 export function isPlanStatus(value: unknown): value is PlanStatus {
   return typeof value === 'string' && PLAN_STATUSES.includes(value as PlanStatus);
 }
@@ -74,6 +78,8 @@ export interface PlanItem {
   stateUpdatedAt?: number;
   /** Last update timestamp */
   updatedAt: number;
+  /** Set when a Clear action archived the plan: hidden from planning, still found by id / P-number. */
+  archivedAt?: number;
 }
 
 /** A dependency edge: fromId (blocker) must be done before toId (blocked) can start. */
@@ -106,6 +112,8 @@ export interface PlanSequence {
   createdAt: number;
   /** Last update timestamp. */
   updatedAt: number;
+  /** Set when a Clear action archived the sequence: hidden from planning, still found by id. */
+  archivedAt?: number;
 }
 
 /** All plan data for a single directory. */

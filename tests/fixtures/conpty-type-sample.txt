@@ -1,0 +1,72 @@
+[?9001h[?1004h[?25l[2J[m[HMicrosoft Windows [Version 10.0.26200.9457]]0;C:\WINDOWS\SYSTEM32\cmd.exe[?25h[?25l
+(c) Microsoft Corporation. All rights reserved.[4;1HX:\deleteme\e2e>[?25htype ansi.txt
+[32m* [m[1mGrep[22m(docs/grid-window.md)
+  [90m|_ Updated with 9 additions and 2 removals[32m
+* [m[1mGrep[22m(renderer/stores/grid.ts)
+  [90m|_ Updated with 9 additions and 2 removals[32m
+* [m[1mBash[22m(renderer/grid/grid-layout.ts)
+  [90m|_ Updated with 9 additions and 2 removals[32m
+* [m[1mRead[22m(docs/grid-window.md)
+  [90m|_ Read 412 lines]0;C:\WINDOWS\SYSTEM32\cmd.exe - type  ansi.txt[m
+[32m* [m[1mBash[22m(renderer/stores/grid.ts)[K
+  [90m|_ Updated with 9 additions and 2 removals[K[m
+[32m* [m[1mGrep[22m(src/electron/grid-controller.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mWrite[22m(docs/grid-window.md)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mBash[22m(renderer/grid/grid-layout.ts)[K
+  [90m|_ Found 14 files[K[m
+[32m* [m[1mGrep[22m(renderer/grid/grid-layout.ts)[K
+  [90m|_ Found 14 files[K[m
+[32m* [m[1mWrite[22m(tests/grid/grid-registry.test.ts)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mGlob[22m(renderer/components/grid/GridTile.vue)[K
+  [90m|_ Found 14 files[K[m
+[32m* [m[1mWrite[22m(renderer/components/grid/GridTile.vue)[K
+  [90m|_ 42 passed (3.1s)[K[m
+[32m* [m[1mRead[22m(renderer/stores/grid.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mWrite[22m(renderer/grid/grid-layout.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mGlob[22m(tests/grid/grid-registry.test.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mGlob[22m(docs/grid-window.md)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mGrep[22m(renderer/stores/grid.ts)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mRead[22m(src/electron/grid-controller.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mGrep[22m(renderer/stores/grid.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mGlob[22m(renderer/stores/grid.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mWrite[22m(tests/grid/grid-registry.test.ts)[K
+  [90m|_ Updated with 9 additions and 2 removals[K[m
+[32m* [m[1mUpdate[22m(docs/grid-window.md)[K
+  [90m|_ Updated with 9 additions and 2 removals[K[m
+[32m* [m[1mBash[22m(docs/grid-window.md)[K
+  [90m|_ Found 14 files[K[m
+[32m* [m[1mUpdate[22m(renderer/grid/grid-layout.ts)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mUpdate[22m(docs/grid-window.md)[K
+  [90m|_ Found 14 files[K[m
+[32m* [m[1mGlob[22m(renderer/stores/grid.ts)[K
+  [90m|_ Updated with 9 additions and 2 removals[K[m
+[32m* [m[1mWrite[22m(docs/grid-window.md)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mGlob[22m(renderer/grid/grid-layout.ts)[K
+  [90m|_ Found 14 files[K[m
+[32m* [m[1mGlob[22m(docs/grid-window.md)[K
+  [90m|_ 42 passed (3.1s)[K[m
+[32m* [m[1mUpdate[22m(renderer/components/grid/GridTile.vue)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mBash[22m(renderer/grid/grid-layout.ts)[K
+  [90m|_ no errors[K[m
+[32m* [m[1mRead[22m(renderer/stores/grid.ts)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mBash[22m(src/electron/grid-controller.ts)[K
+  [90m|_ Read 412 lines[K[m
+[32m* [m[1mUpdate[22m(tests/grid/grid-registry.test.ts)[K
+  [90m|_ no errors[K[m
+]0;C:\WINDOWS\SYSTEM32\cmd.exe
+X:\deleteme\e2e>

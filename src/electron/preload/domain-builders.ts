@@ -24,6 +24,7 @@ function pickDomainApi<TMethodMap extends PreloadMethodMap, TDomain extends Prel
 export const preloadDomainBuilders = {
   app: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'app'),
   sessions: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'sessions'),
+  grid: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'grid'),
   terminal: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'terminal'),
   delivery: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'delivery'),
   config: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'config'),
@@ -41,6 +42,7 @@ export const preloadDomainBuilders = {
   incoming: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'incoming'),
   scheduler: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'scheduler'),
   mqtt: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'mqtt'),
+  factory: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'factory'),
   recycleBin: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'recycleBin'),
   runtimeGroups: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'runtimeGroups'),
   artifacts: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'artifacts'),
@@ -57,7 +59,7 @@ export const preloadDomainBuilders = {
 } satisfies Record<PreloadApiDomain, <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => object>;
 
 export type HelmPreloadApi<TMethodMap extends PreloadMethodMap> = {
-  [TDomain in keyof typeof preloadDomainBuilders]: ReturnType<(typeof preloadDomainBuilders)[TDomain]>;
+  [TDomain in PreloadApiDomain]: DomainApi<TMethodMap, TDomain>;
 };
 
 export function createPreloadDomains<TMethodMap extends PreloadMethodMap>(

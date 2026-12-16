@@ -76,6 +76,7 @@ class HelmClient(
     artifacts: ArtifactRepository = ArtifactRepository(),
     plans: PlanRepository = PlanRepository(),
     sequences: SequenceRepository = SequenceRepository(),
+    factories: com.potatomotato.helm.data.FactoryRepository = com.potatomotato.helm.data.FactoryRepository(),
     planWrites: PlanWrites = PlanWrites(),
     contexts: ContextRepository = ContextRepository(),
     time: TimeRepository = TimeRepository(),
@@ -84,7 +85,7 @@ class HelmClient(
     uploads: ArtifactUploads = ArtifactUploads(),
     shares: ShareFlow = ShareFlow(),
 ) {
-    val sessions = SessionClient(this, sessions, chats, alerts, control)
+    val sessions = SessionClient(this, sessions, chats, alerts, control, factories)
     val artifacts = ArtifactClient(this, artifacts, uploads, shares, control, chats)
     val plans = PlanClient(this, plans, sequences, planWrites, contexts)
     val workspace = WorkspaceClient(this, capabilities, control, time, contexts)
@@ -154,8 +155,24 @@ class HelmClient(
         sessions.state.forget()
     }
 
-    /** A newly usable channel reports the held chat cursor and refreshes sessions. */
-    fun onLinkUp(): Boolean = sessions.onLinkUp()
+    /**
+     * What this phone is called, told to the desktop on every link up so its
+     * device list never shows the machineId (a LAN pairing carries no name).
+     * Settable for the same reason as [machineId]; empty sends nothing.
+     */
+    var deviceName: String = ""
+
+    /**
+     * A newly usable channel reports the held chat cursor, refreshes sessions and
+     * names this phone. The name is fire-and-forget: the desktop keeps it only
+     * over its machineId fallback, so re-sending on every link costs nothing.
+     */
+    fun onLinkUp(): Boolean {
+        // After the cursor and the list: those are what the user is waiting on.
+        val reported = sessions.onLinkUp()
+        if (deviceName.isNotBlank()) call(METHOD_DEVICE_INFO, linkedMapOf<String, Any>("name" to deviceName)) {}
+        return reported
+    }
 
     /** One decrypted application message. Never throws: the link outlives its payloads. */
     fun onInbound(payload: ByteArray) {
@@ -370,6 +387,7 @@ class HelmClient(
         const val MOBILE_DENY_MESSAGE = "Tool not permitted"
 
         internal const val METHOD_SESSION_LIST = "session_list"
+        internal const val METHOD_FACTORY_SUMMARY = "factory_summary"
         internal const val METHOD_SESSION_SEND_TEXT = "session_send_text"
         internal const val METHOD_SESSION_SET_FROZEN = "session_set_frozen"
         internal const val METHOD_SESSION_SET_KEEP_WARM = "session_set_keep_warm"
@@ -380,6 +398,9 @@ class HelmClient(
          * which is also why it needs no allow-list entry.
          */
         internal const val METHOD_CHAT_CURSOR = "__chat_cursor__"
+
+        /** Reserved meta-method: this phone's name (desktop `RESERVED_DEVICE_INFO_METHOD`). */
+        internal const val METHOD_DEVICE_INFO = "__device_info__"
 
         /** Reserved meta-method: delete journal messages by seq / originId (desktop `RESERVED_CHAT_DELETE_METHOD`). */
         internal const val METHOD_CHAT_DELETE = "__chat_delete__"

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDockShortcutPane, paneShortcutHint } from '../renderer/dock-shortcuts.js';
 import {
-  listProfilePanes,
+  listDockPanes,
   DOCK_PANES,
   PANE_DRAFT,
   PANE_TODOS,
@@ -31,13 +31,8 @@ describe('workspace shortcuts', () => {
   });
 
   it('gives every pane its own letter', () => {
-    const letters = listProfilePanes('main').map(pane => pane.shortcut).filter(Boolean);
+    const letters = listDockPanes().map(pane => pane.shortcut).filter(Boolean);
     expect(new Set(letters).size).toBe(letters.length);
-  });
-
-  it('resolves only panes available to the selected window profile', () => {
-    expect(getDockShortcutPane(chord('t'), 'popout')).toBe(PANE_TERMINAL);
-    expect(getDockShortcutPane(chord('s'), 'popout')).toBeNull();
   });
 
   it('matches Ctrl+Shift and Meta+Shift case-insensitively', () => {

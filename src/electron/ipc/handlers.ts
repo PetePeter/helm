@@ -16,13 +16,16 @@ import { StateDetector } from '../../session/state-detector.js';
 import { PipelineQueue } from '../../session/pipeline-queue.js';
 import { NotificationManager } from '../../session/notification-manager.js';
 import { getGlobalPersistencePaths } from '../../session/persistence-paths.js';
+import { settleWithin } from '../../utils/settle-within.js';
+
+/** How long quit waits for a compaction snapshot still streaming (the whole cleanup is capped at 5 s). */
+const SNAPSHOT_SETTLE_MS = 2000;
 import { ChatBroker } from '../../session/chat/chat-broker.js';
 import { createProfileChatBrokerOptions } from '../../session/chat/profile-chat-broker-options.js';
 import { setupHandoverHandlers } from './handover-handlers.js';
 import { RuntimeGroupManager } from '../../session/runtime-group-manager.js';
 import { saveRuntimeGroups, loadRuntimeGroups } from '../../session/runtime-group-persistence.js';
-import { saveArtifacts, loadArtifacts } from '../../session/artifact-persistence.js';
-import { pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
+import { artifactIdsToKeep, pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
 import type { Draft } from '../../types/draft.js';
 import type { SessionInfo, SessionUpdatedEvent } from '../../types/session.js';
 import { createDraftStore } from '../../session/draft-persistence.js';
@@ -42,6 +45,7 @@ const API_TOOL_REQUESTS_SKILL_TYPE = 'api-tool-requests';
 import { MCP_TOOLS } from '../../mcp/tools/definitions.js';
 
 import { setupSessionHandlers } from './session-handlers.js';
+import { setupGridHandlers } from './grid-handlers.js';
 import { setupConfigHandlers } from './config-handlers.js';
 import { setupAutoMemoryHandlers } from './auto-memory-handlers.js';
 import { setupDreamingHandlers } from './dreaming-handlers.js';
@@ -56,6 +60,8 @@ import { spawnConfiguredSession } from '../../session/configured-session-spawn.j
 import { setupPtyHandlers, cancelAllPrompts, registerPromptCanceller } from './pty-handlers.js';
 import { setupPlanHandlers } from './plan-handlers.js';
 import { setupMqttHandlers } from './mqtt-handlers.js';
+import { setupFactoryHandlers } from './factory-handlers.js';
+import { escalationOf, resolveRoleContext, roleSourcesOf } from '../../session/hooks/role-context.js';
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
@@ -137,6 +143,8 @@ import { SecretStore } from '../../mcp/peer/secret-store.js';
 import { loadPeerPins, savePeerPins, loadPeerSecrets, savePeerSecrets } from '../../mcp/peer/peer-secret-persistence.js';
 import { asRecord } from '../../mcp/tools/validation.js';
 import { getConfigDir, getTempDir } from '../../utils/app-paths.js';
+import { getActiveSandbox, isServiceAllowed } from '../../utils/sandbox-state.js';
+import { sandboxHookShimPath, sandboxMobileAddresses, sandboxMobileMachineId } from '../../utils/sandbox.js';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { HookReceiver } from '../../session/hooks/hook-receiver.js';
@@ -150,6 +158,8 @@ import { createHooksInstalledFn, createRulesViaHooksFn } from '../../session/hoo
 import { trackHookedSessions } from '../../session/hooks/hooked-sessions.js';
 import { createReminderDeliveryFn } from '../../session/reminder-delivery.js';
 import { readHookIntegrationStatus, type HookInstallerDeps } from '../../session/hooks/hook-installer.js';
+import { cliTypeLoginDir } from '../../session/hooks/login-folders.js';
+import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import { hostname } from 'node:os';
 import { ProfileRuntimeComposition } from '../profile-runtime-composition.js';
 import { UserProfileStore } from '../../config/user-profile-store.js';
@@ -193,6 +203,11 @@ export function registerIPCHandlers(
   const userProfileStore = new UserProfileStore(configLoader.getGlobalConfigDir());
   const profileComposition = new ProfileRuntimeComposition({ configLoader, userProfileStore, ptyManager });
   const registry = profileComposition.registry;
+  /** A factory session's role context (null for interactive ones): the one role lookup. */
+  const roleContextOf = (session: SessionInfo) => {
+    const owner = registry.findSessionOwner(session.id);
+    return owner ? resolveRoleContext(session, roleSourcesOf(owner)) : null;
+  };
   const activeRuntimeView = new ActiveProfileRuntimeView(registry.getRequiredRuntime(userProfileStore.getActiveProfileId()));
   const activeRuntime = activeRuntimeView.runtime;
   const activeHelmControlService = createActiveServiceProxy(() =>
@@ -251,6 +266,8 @@ export function registerIPCHandlers(
   helmControlService.setTodoManager(adminRuntime.todoManager);
   helmControlService.setUserTaskManager(adminRuntime.userTaskManager);
   helmControlService.setMqttTriggerManager(adminRuntime.mqttTriggerManager);
+  helmControlService.setRoleManager(adminRuntime.roleManager);
+  helmControlService.setFactoryManager(adminRuntime.factoryManager);
   // The phone's upload reassembler (protocol 4): slots opened by the gated
   // session_artifact_attachment_add, filled by binary blob records, committed
   // by session_artifact_attachment_commit into the SAME managed storage the
@@ -311,10 +328,11 @@ export function registerIPCHandlers(
     );
     runtime.draftManager.pruneOrphans(new Set([...liveSessionIds, ...binSessionIds]));
     runtime.todoManager.pruneOrphans(new Set([...liveSessionIds, ...binSessionIds]));
-    const allArtifactIds = new Set(
-      Object.values(runtime.artifactManager.exportAll()).flat().map(a => a.id),
-    );
-    runtime.artifactAttachmentManager.pruneOrphans(allArtifactIds);
+    try {
+      runtime.artifactAttachmentManager.pruneOrphans(artifactIdsToKeep(runtime.artifactManager));
+    } catch (error) {
+      logger.error(`[IPC] Failed to prune orphaned attachments for profile ${runtime.userProfileId}: ${error}`);
+    }
   }
 
   // PlanManager loads from disk in its constructor — no explicit importAll needed
@@ -327,9 +345,15 @@ export function registerIPCHandlers(
   // The shim is seeded into the user config dir alongside the other shipped
   // defaults; the installer writes CLI configs that point HERE at it. Shared by
   // the settings handlers (below) and the G4 rules-via-hooks capability check.
+  // A sandbox reads hook status against the REAL install's shim: the CLIs' global
+  // hook entries point there, and the shim is env-driven, so it reports sandbox
+  // sessions to the sandbox. The install/uninstall handlers refuse in a sandbox.
+  const sandbox = getActiveSandbox();
   const hookDeps: HookInstallerDeps = {
     homeDir: () => homedir(),
-    shimPath: join(getGlobalPersistencePaths(getConfigDir(dirname ?? process.cwd())).hooksDir, 'helm-hook-shim.py'),
+    shimPath: sandbox
+      ? sandboxHookShimPath(sandbox)
+      : join(getGlobalPersistencePaths(getConfigDir(dirname ?? process.cwd())).hooksDir, 'helm-hook-shim.py'),
   };
   // G1 transport + G2 enforcement: receives CLI lifecycle hooks on POST /hooks,
   // correlates them by session token, logs them, and routes PreToolUse through
@@ -340,14 +364,20 @@ export function registerIPCHandlers(
   const hookReceiver = new HookReceiver({
     getSession: (sessionId) => registry.findSessionOwner(sessionId)?.sessionManager.getSession(sessionId) ?? null,
     getDenyRules: (provider) => configLoader.getHookDenyRules(provider),
+    getRole: (sessionId, roleId) => registry.findSessionOwner(sessionId)?.roleManager.get(roleId) ?? null,
   });
   // G4 dual-path capability: does a recipient session inject its inter-session
   // rules via hooks (so the prepended header can be skipped)? Read live, on
   // disk, shared by the MCP delivery service. A check
   // that fails answers false — prepend as today, never break delivery.
+  // Both reads follow the CLI type's LOGIN folder: a second account's folder is
+  // hooked only when it carries the hooks itself, whatever the default one holds.
+  const loginDirOf = (cliTypeId: string, provider: string): string | undefined =>
+    cliTypeLoginDir(configLoader, cliTypeId, provider as HookProvider, hookDeps.homeDir(), process.env);
   const rulesViaHooks = createRulesViaHooksFn(
     (cliTypeId) => configLoader.getCliTypeEntry(cliTypeId),
-    (hooks) => readHookIntegrationStatus(hooks, hookDeps),
+    (hooks, loginDir) => readHookIntegrationStatus(hooks, hookDeps, undefined, loginDir),
+    loginDirOf,
   );
   const suggestionUsageByProfile = profileComposition.suggestionUsageByProfile;
   const suggestionServices = profileComposition.suggestionServices;
@@ -390,13 +420,15 @@ export function registerIPCHandlers(
     getManifestoContext: (sessionId) => {
       const owner = registry.findSessionOwner(sessionId);
       if (!owner) return '';
+      const session = owner.sessionManager.getSession(sessionId);
       return appendSessionTodoContext(
         formatManifestoContext(owner.artifactManager.getManifestosForSession(sessionId)),
         owner.todoManager.list(sessionId),
         withDisabledHookInjections(
           owner.configLoader.getHookInjectionOverrides(),
-          owner.configLoader.getCliTypeEntry(owner.sessionManager.getSession(sessionId)?.cliType ?? '')?.disabledHookInjections,
+          owner.configLoader.getCliTypeEntry(session?.cliType ?? '')?.disabledHookInjections,
         ),
+        escalationOf(session ? roleContextOf(session) : null),
       );
     },
     // Wishes land as reviews on one all-projects skill, where skill feedback is already read.
@@ -445,6 +477,7 @@ export function registerIPCHandlers(
     switchCli: (sessionId, cliType) => activeHelmControlService.switchSessionCli(sessionId, cliType),
     clone: (sessionId, cliType) => activeHelmControlService.cloneSession(sessionId, cliType === undefined ? {} : { cliType }),
   });
+  const grid = setupGridHandlers(sessionManager, windowManager, configLoader, registry);
   // Forward-declared so config:setFleetConfig can hot-apply the live fleet
   // stack (constructed below, ~line 460). The closure is only invoked at runtime on
   // a user config change, long after the controller exists.
@@ -479,7 +512,12 @@ export function registerIPCHandlers(
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
   setupSystemHandlers(dirname ?? process.cwd());
-  setupUpdateHandlers({ tempDir: getTempDir(dirname ?? process.cwd()), modeStore: configLoader });
+  setupUpdateHandlers({
+    tempDir: getTempDir(dirname ?? process.cwd()),
+    modeStore: configLoader,
+    // A sandbox must never download or run an installer over the real install.
+    disabled: !isServiceAllowed('updater'),
+  });
 
   // Voice operator singleton (docs/voice-operator.md). Runs after
   // restoreSessions, so a persisted operator is found and left for the
@@ -507,7 +545,7 @@ export function registerIPCHandlers(
   });
   noteOperatorFlight = (flight) => operatorSessionManager.noteFlight(flight);
   try {
-    operatorSessionManager.ensure();
+    if (isServiceAllowed('voice')) operatorSessionManager.ensure();
   } catch (error) {
     logger.error(`[IPC] Operator ensure failed: ${error}`);
   }
@@ -516,6 +554,14 @@ export function registerIPCHandlers(
   setupPlanHandlers(planManager, contextManager, windowManager, incomingWatcher, dirname, () => activeHelmControlService.getSuggestedPlanService(), activeRuntime.planAttachmentManager);
   setupScheduledTaskHandlers(scheduledTaskManager, scheduledTaskHistoryManager, windowManager);
   setupMqttHandlers(mqttTriggerManager, windowManager);
+  setupFactoryHandlers({
+    factoryManager: activeRuntime.factoryManager,
+    roleManager: activeRuntime.roleManager,
+    sessionManager,
+    getService: () => activeHelmControlService,
+    windowManager,
+    onActiveProfileChanged: listener => { activeRuntimeView.onSelect(listener); },
+  });
   // Time tracking: the session's Helm project, else its directory, gets the credit.
   const whereIsDir = (dir: string, projectId?: string) => {
     const project = (projectId ? projectStore.getById(projectId) : undefined) ?? projectStore.findByPath(dir);
@@ -534,8 +580,10 @@ export function registerIPCHandlers(
   // Hooked sessions: hook events alone drive their dot and cache timer.
   const hooksInstalled = createHooksInstalledFn(
     (cliTypeId) => configLoader.getCliTypeEntry(cliTypeId),
-    (hooks) => readHookIntegrationStatus(hooks, hookDeps),
+    (hooks, loginDir) => readHookIntegrationStatus(hooks, hookDeps, undefined, loginDir),
+    loginDirOf,
   );
+  helmControlService.setHooksInstalled(hooksInstalled);
   for (const runtime of registry.all()) {
     trackHookedSessions(runtime.sessionManager, stateDetector, hooksInstalled);
     // Every context reading feeds its profile's token ledger; unchanged readings add nothing.
@@ -630,30 +678,20 @@ export function registerIPCHandlers(
   setupMemoryHandlers(memoryManager, memoryAttachmentManager, sessionManager, windowManager, artifactTempRegistry);
 
   // Memory mutations can originate from MCP or another window. Route the
-  // invalidation only to windows that own the changed session; unscoped legacy
-  // records are broadcast so they cannot leave a stale view behind.
+  // invalidation to the windows that show the changed session (the main window,
+  // plus the grid holding its terminal); unscoped legacy records are broadcast
+  // so they cannot leave a stale view behind.
   memoryManager.on('memory:changed', (event: { sessionId?: string }) => {
     const targets = event.sessionId
-      ? [windowManager.getWindowForSession(event.sessionId)].filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()))
+      ? windowManager.getWindowsForSession(event.sessionId)
       : windowManager.getAllWindows();
     for (const win of targets) win.webContents.send('memory:changed', event);
   });
 
-  // Forward artifact mutations/reveals to the main window AND the session's own
-  // popout window (mirrors the session:updated dual-window forwarding below), so
-  // whichever window is showing the session sees the change. Channel literals are
-  // spelled out per-window so the IPC contract test can find the main sender.
-  const artifactWindowsFor = (sessionId: string): BrowserWindow[] => {
-    const targets: BrowserWindow[] = [];
-    const mainWin = windowManager.getMainWindow();
-    if (mainWin && !mainWin.isDestroyed()) targets.push(mainWin);
-    const sessionWindowId = windowManager.getWindowIdForSession(sessionId);
-    if (sessionWindowId !== undefined) {
-      const sessionWindow = windowManager.getWindow(sessionWindowId);
-      if (sessionWindow && !sessionWindow.isDestroyed()) targets.push(sessionWindow);
-    }
-    return targets;
-  };
+  // Forward artifact mutations/reveals to every window that shows the session: the
+  // main window (the artifact pane is there) and any grid holding its terminal.
+  // Channel literals are spelled out per call so the IPC contract test can find the senders.
+  const artifactWindowsFor = (sessionId: string): BrowserWindow[] => windowManager.getWindowsForSession(sessionId);
   artifactManager.on('artifact:changed', (sessionId: string) => {
     for (const win of artifactWindowsFor(sessionId)) {
       win.webContents.send('artifact:changed', { sessionId });
@@ -787,17 +825,9 @@ export function registerIPCHandlers(
       const owner = registry.findSessionOwner(sessionId);
       return owner ? await suggestionServices.get(owner.userProfileId)!.suggest(sessionId, prompt, projectId) : null;
     },
-    suggestTool: async (sessionId, query, projectId) => {
-      const owner = registry.findSessionOwner(sessionId);
-      return owner ? await suggestionServices.get(owner.userProfileId)!.suggestTool(sessionId, query, projectId) : null;
-    },
     resetSuggestions: sessionId => {
       const owner = registry.findSessionOwner(sessionId);
       owner && suggestionServices.get(owner.userProfileId)?.resetSuggestions(sessionId);
-    },
-    resetToolSuggestionTurn: sessionId => {
-      const owner = registry.findSessionOwner(sessionId);
-      owner && suggestionServices.get(owner.userProfileId)?.resetToolSuggestionTurn(sessionId);
     },
     getProjectIdForDirectory: (dirPath, sessionId) => {
       const owner = sessionId ? registry.findSessionOwner(sessionId) : undefined;
@@ -809,6 +839,7 @@ export function registerIPCHandlers(
       const cli = owner.configLoader.getCliTypeEntry(session.cliType);
       return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow);
     },
+    getRoleContext: roleContextOf,
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>
       registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],
@@ -822,6 +853,9 @@ export function registerIPCHandlers(
   // restored session (same id) starts with clean slates.
   registerProfileSessionCleanup(profileComposition, {
     forgetSessionState: (runtime, sessionId) => {
+      // Every runtime, including ones created after launch, reports removals through here:
+      // a closed session's grid tile must leave with it.
+      grid.controller.sessionGone(sessionId);
       contextInjector.forgetSession(sessionId);
       suggestionServices.get(runtime.userProfileId)?.forgetSession(sessionId);
       suggestionUsageByProfile.get(runtime.userProfileId)?.forgetSession(sessionId);
@@ -842,6 +876,7 @@ export function registerIPCHandlers(
     (reminder) => configLoader.getReminderDelivery()[reminder],
   );
   helmControlService.setReminderDelivery(reminderDelivery);
+  helmControlService.setEscalation(session => escalationOf(roleContextOf(session)));
 
   const cleanupMess = setupMessHandlers(messManager, projectStore, windowManager, sessionManager);
 
@@ -866,12 +901,10 @@ export function registerIPCHandlers(
       win.webContents.send('session:updated', event);
     }
 
-    const sessionWindowId = windowManager.getWindowIdForSession(event.id);
-    if (sessionWindowId === undefined) return;
-    const sessionWindow = windowManager.getWindow(sessionWindowId);
-    if (sessionWindow && !sessionWindow.isDestroyed()) {
-      sessionWindow.webContents.send('session:updated', event);
-    }
+    // The grid showing this session, whether its tile is live or a placeholder:
+    // names, activity dots and chips there follow the same record.
+    const gridWindow = grid.windowForSession(event.id);
+    if (gridWindow) gridWindow.webContents.send('session:updated', event);
   });
   logger.info('[IPC] All handlers registered');
 
@@ -998,15 +1031,21 @@ export function registerIPCHandlers(
   profileMcpRouter = new ProfileMcpRouter(profileComposition, mobileDeviceStore);
   const mobileSecretStore = new SecretStore((secrets) => saveMobileSecrets(secrets));
   mobileSecretStore.importAll(loadMobileSecrets());
+  // A sandbox presents its own id to phones: a phone keys its pairing on it, and sharing the real
+  // desktop's hostname would collide with (or overwrite) that record on a phone paired to both.
+  const mobileMachineId = sandbox ? sandboxMobileMachineId(hostname(), sandbox) : hostname();
+  // Sandbox phone bridge binds loopback only (an emulator reaches it as 10.0.2.2) unless told otherwise.
+  const mobileBindHost = sandbox ? { host: sandbox.mobileHost } : {};
   const mobilePairing = new MobilePairing({
     deviceStore: mobileDeviceStore,
     secretStore: mobileSecretStore,
-    machineId: hostname(),
+    machineId: mobileMachineId,
   });
   // The manager owns BLE/LAN transport lifetimes and device presence. BLE loads
   // lazily; LAN settings are hot-applied through the retained transport.
   const mobileLanTransport = new SocketLinkTransport({
     ...configLoader.getMobileLanConfig(),
+    ...mobileBindHost,
     logger: (message, error) =>
       error ? logger.warn(`[mobile-lan] ${message}: ${error}`) : logger.info(`[mobile-lan] ${message}`),
   });
@@ -1017,23 +1056,34 @@ export function registerIPCHandlers(
   };
   const mobilePairingTransport = new SocketLinkTransport({
     ...pairingLanConfig(),
+    ...mobileBindHost,
     pairingOnly: true,
     logger: (message, error) =>
       error ? logger.warn(`[mobile-lan-pairing] ${message}: ${error}`) : logger.info(`[mobile-lan-pairing] ${message}`),
   });
   const mobileLinkManager = new MobileLinkManager({
-    createTransports: () => [new BleLinkClient({
-      noble: loadNoble(),
-      logger: (message, error) =>
-        error ? logger.warn(`${message}: ${error}`) : logger.info(message),
-    }), mobileLanTransport, mobilePairingTransport],
+    // A sandbox never touches the Bluetooth radio: it is the real Helm's, and a second central would
+    // fight it for the paired phones. The LAN transports are the only ones it can run.
+    createTransports: () => sandbox
+      ? [mobileLanTransport, mobilePairingTransport]
+      : [new BleLinkClient({
+        noble: loadNoble(),
+        logger: (message, error) =>
+          error ? logger.warn(`${message}: ${error}`) : logger.info(message),
+      }), mobileLanTransport, mobilePairingTransport],
     deviceStore: mobileDeviceStore,
     secretStore: mobileSecretStore,
     pairing: mobilePairing,
-    machineId: hostname(),
+    machineId: mobileMachineId,
   });
-  void mobileLinkManager.start()
-    .catch((err) => logger.error(`[mobile] Failed to start the BLE link manager: ${err}`));
+  // BLE radio, LAN port and the machine id are the real Helm's; a sandbox leaves them alone
+  // unless --sandbox-mobile asked for its own LAN bridge.
+  if (isServiceAllowed('mobile-lan')) {
+    void mobileLinkManager.start()
+      .catch((err) => logger.error(`[mobile] Failed to start the BLE link manager: ${err}`));
+  } else {
+    logger.info('[mobile] Sandbox: BLE/LAN phone transports not started');
+  }
   // mobile_* tools share the renderer's coordinator for headless pairing.
   helmControlService.setMobileDeps({
     pairing: mobilePairing,
@@ -1065,7 +1115,9 @@ export function registerIPCHandlers(
         mobileAddressAdvertiser.advertiseAll();
       },
       boundPort: () => mobileLanTransport.boundPort,
-      addresses: (port) => primaryLanAddress.addresses(port),
+      addresses: (port) => sandbox
+        ? sandboxMobileAddresses(sandbox, port, p => primaryLanAddress.addresses(p))
+        : primaryLanAddress.addresses(port),
     },
   });
   const remoteServiceForRuntime = (runtime: typeof activeRuntime) => userProfileStore.isAdmin(runtime.userProfileId)
@@ -1098,6 +1150,10 @@ export function registerIPCHandlers(
       tempDir: getTempDir(dirname ?? process.cwd()),
       remoteServiceForRuntime,
       currentPeerLinkManager: () => fleetController?.currentLinkManager() ?? null,
+      hooksInstalledFor: runtime => createHooksInstalledFn(
+        cliTypeId => runtime.configLoader.getCliTypeEntry(cliTypeId),
+        hooks => readHookIntegrationStatus(hooks, hookDeps),
+      ),
     }),
   });
   profileMcpServiceFactory = profileDomain.serviceFactory;
@@ -1246,7 +1302,9 @@ export function registerIPCHandlers(
     addresses: () => {
       const boundPort = mobileLanTransport.boundPort;
       // An empty address list tells phones to stop dialing.
-      return boundPort === null ? [] : primaryLanAddress.addresses(boundPort);
+      return sandbox
+        ? sandboxMobileAddresses(sandbox, boundPort, p => primaryLanAddress.addresses(p))
+        : boundPort === null ? [] : primaryLanAddress.addresses(boundPort);
     },
     linkedMachines: () => mobileDeviceStore.list()
       .filter((device) => device.enabled !== false && mobileLinkManager.isOnline(device.machineId))
@@ -1281,49 +1339,74 @@ export function registerIPCHandlers(
   });
 
   // Apply the persisted config now (starts the stack iff enabled).
-  void fleetController.start()
-    .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
+  if (isServiceAllowed('fleet')) {
+    void fleetController.start()
+      .catch((err) => logger.error(`[fleet] Failed to start peer transport: ${err}`));
+  } else {
+    logger.info('[fleet] Sandbox: peer transport not started');
+  }
+
+  // Artifact and attachment-index writes are async: wait for the one in flight, write the rest.
+  const drainArtifactStores = async (): Promise<void> => {
+    await Promise.allSettled(registry.all().flatMap(runtime => [
+      runtime.artifactManager.flushPersist(),
+      runtime.artifactAttachmentManager.drain(),
+    ]));
+  };
+  // A compaction snapshot still streaming gets a moment to land before anything is torn down.
+  const settleArtifactWork = async (): Promise<void> => {
+    const landed = await settleWithin([...hookTrackers.values()].map(tracker => tracker.settled()), SNAPSHOT_SETTLE_MS);
+    if (!landed) logger.warn('[IPC] A compaction snapshot was still streaming at quit; it is dropped');
+    await drainArtifactStores();
+  };
 
   return {
     cleanup: async () => {
       // Latch shutdown before PTY cleanup so exits are not treated as closed sessions.
       ptyManager.beginShutdown();
-      if (mcpStartTimer) clearTimeout(mcpStartTimer);
-      cleanupSession();
-      cleanupProfiles();
-      cancelAllPrompts();
-      cleanupMess();
-      clearInterval(timeTrackerTimer);
-      clearInterval(subagentSweepTimer);
-      clearInterval(etaSweepTimer);
-      disposeRecycleBinHandlers();
-      recycleBinPurgeMaintenance.dispose();
-      setDeliveryObserver(null);
-      sweepSubagents();
-      cleanupTimeTracking();
-      cleanupHandover();
-      operatorSessionManager.dispose();
-      mobileChatBridge.stop();
-      chatBroker.unregister(mobileChatBridge.provider);
-      profileMcpServiceFactory.dispose();
-      disposeArtifactNotifiers.forEach(dispose => dispose());
-      disposeUserTaskNotifiers.forEach(dispose => dispose());
-      profileComposition.dispose();
-      stateDetector.dispose();
-      notificationManager.dispose();
-      ptyManager.killAll();
-      for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
-      await incomingWatcher.close();
-      // Await the socket close so the next instance can bind the fixed port.
-      await localhostMcpServer.close();
-      disposePairing();
-      disposePeerManagement();
-      disposeMobile();
-      mobileAddressAdvertiser.dispose();
-      disposeAlertObservers();
-      await mobileLinkManager.stop();
-      await fleetController?.stop();
-      logger.info('[IPC] Cleanup complete');
+      // Artifact data first, before any disposal below can throw and skip it.
+      await settleArtifactWork();
+      try {
+        if (mcpStartTimer) clearTimeout(mcpStartTimer);
+        cleanupSession();
+        cleanupProfiles();
+        cancelAllPrompts();
+        cleanupMess();
+        clearInterval(timeTrackerTimer);
+        clearInterval(subagentSweepTimer);
+        clearInterval(etaSweepTimer);
+        disposeRecycleBinHandlers();
+        recycleBinPurgeMaintenance.dispose();
+        setDeliveryObserver(null);
+        sweepSubagents();
+        cleanupTimeTracking();
+        cleanupHandover();
+        operatorSessionManager.dispose();
+        mobileChatBridge.stop();
+        chatBroker.unregister(mobileChatBridge.provider);
+        profileMcpServiceFactory.dispose();
+        disposeArtifactNotifiers.forEach(dispose => dispose());
+        disposeUserTaskNotifiers.forEach(dispose => dispose());
+        profileComposition.dispose();
+        stateDetector.dispose();
+        notificationManager.dispose();
+        ptyManager.killAll();
+        for (const runtime of registry.all()) runtime.sessionManager.flushPersist();
+        await incomingWatcher.close();
+        // Await the socket close so the next instance can bind the fixed port.
+        await localhostMcpServer.close();
+        disposePairing();
+        disposePeerManagement();
+        disposeMobile();
+        mobileAddressAdvertiser.dispose();
+        disposeAlertObservers();
+        await mobileLinkManager.stop();
+        await fleetController?.stop();
+        logger.info('[IPC] Cleanup complete');
+      } finally {
+        // Whatever the disposals above changed (or failed before reaching), the artifact data still lands.
+        await drainArtifactStores();
+      }
     },
     sessionManager,
     ptyManager,

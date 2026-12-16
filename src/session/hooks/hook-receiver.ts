@@ -7,7 +7,10 @@
  * without changing the policy decision. Other events may return context or a
  * one-shot stop block.
  *
- * FAIL OPEN on every decision path: unknown tools and events allow by
+ * FAIL OPEN on every decision path — except for a session working under a
+ * factory role (docs/software-factory.md), whose checks FAIL CLOSED: for it a
+ * crashed decision is a deny, because the role exists to confine it. So is a
+ * session that cannot be looked up at all, unless it was already seen as ad hoc. The rest: unknown tools and events allow by
  * construction, and any error inside the decision machinery — a throwing
  * session lookup, a broken rule source, a throwing responder — is swallowed
  * into a no-op. A crashed or confused decision must never brick a session.
@@ -18,6 +21,8 @@ import { encodeDenyResponse, normaliseHookEvent, type HookEvent, type HookProvid
 import { decideHookPolicy } from './hook-policy.js';
 import type { InjectorResponse } from './context-injector.js';
 import type { SessionInfo } from '../../types/session.js';
+import type { RoleDefinition } from '../../types/factory.js';
+import { ADHOC_ROLE_ID } from '../role-manager.js';
 import { logger } from '../../utils/logger.js';
 
 export interface HookReceiverDeps {
@@ -26,6 +31,8 @@ export interface HookReceiverDeps {
   getSession?: (helmSessionId: string) => SessionInfo | null;
   /** Deny rules for a provider, read live from config; empty = deny nothing. */
   getDenyRules?: (cli: HookProvider) => readonly unknown[] | null;
+  /** The factory role a session works under, read live from its profile; null = no such role. */
+  getRole?: (helmSessionId: string, roleId: string) => RoleDefinition | null;
   /**
    * G4's non-deny responder (injection, nudges). Null/absent = no-op for
    * every event the policy is not involved in. Absent in G1/G2 wiring.
@@ -39,12 +46,15 @@ export interface HookReceiveResult {
 }
 
 const NO_OP: HookReceiveResult = { statusCode: 200, body: {} };
+const KNOWN_SESSION_LIMIT = 2000;
 
 export class HookReceiver extends EventEmitter {
   private readonly now: () => number;
   private readonly deps: HookReceiverDeps;
   /** The G4 responder. Comes from deps, or is bound late via setResponder. */
   private respond?: HookReceiverDeps['respond'];
+  /** Sessions last read as ad hoc (true) or as holding a factory role (false); bounded. Only used when a lookup throws. */
+  private readonly knownAdhoc = new Map<string, boolean>();
 
   constructor(deps: HookReceiverDeps = {}) {
     super();
@@ -105,10 +115,23 @@ export class HookReceiver extends EventEmitter {
    */
   private async decide(event: HookEvent): Promise<HookReceiveResult> {
     if (event.event !== 'PreToolUse') return NO_OP;
+    let session: SessionInfo | null = null;
+    let lookupFailed = false;
     try {
+      // Session first: if anything after it throws, the catch must know whether a factory role is at stake.
+      if (event.helmSessionId) {
+        try {
+          session = this.deps.getSession?.(event.helmSessionId) ?? null;
+        } catch (error) {
+          lookupFailed = true;
+          throw error;
+        }
+        if (session) this.rememberKind(event.helmSessionId, session);
+      }
       const rules = this.deps.getDenyRules?.(event.cli) ?? [];
-      const session = event.helmSessionId ? this.deps.getSession?.(event.helmSessionId) ?? null : null;
-      const decision = decideHookPolicy(event, session, rules);
+      const roleId = session?.factoryRoleId;
+      const role = roleId && roleId !== ADHOC_ROLE_ID ? this.deps.getRole?.(event.helmSessionId!, roleId) ?? null : undefined;
+      const decision = decideHookPolicy(event, session, rules, role);
       if (decision.decision === 'deny') {
         logger.info(
           `[Hook] Denied ${event.cli} ${event.toolName} session=${event.helmSessionId ?? '?'}: ${decision.reason}`,
@@ -118,9 +141,25 @@ export class HookReceiver extends EventEmitter {
       }
       return (await this.safeRespond(event)) ?? NO_OP;
     } catch (error) {
+      if (session?.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) {
+        logger.warn(`[Hook] Policy failed CLOSED for factory role ${session.factoryRoleId}, ${event.cli} ${event.toolName}: ${String(error)}`);
+        return { statusCode: 200, body: encodeDenyResponse(event, 'Helm could not check this tool call against your role, so it is refused rather than guessed at.') };
+      }
+      // If the session itself could not be read, nothing says it is NOT a confined one: only a session
+      // already seen as ad hoc keeps the fail-open it always had.
+      if (lookupFailed && event.helmSessionId && this.knownAdhoc.get(event.helmSessionId) !== true) {
+        logger.warn(`[Hook] Session lookup failed CLOSED for ${event.helmSessionId}, ${event.cli} ${event.toolName}: ${String(error)}`);
+        return { statusCode: 200, body: encodeDenyResponse(event, 'Helm could not look up which session this is, so it cannot tell whether a factory role limits it: refused rather than guessed at. Try again.') };
+      }
       logger.warn(`[Hook] Policy failed open for ${event.cli} ${event.toolName}: ${String(error)}`);
       return (await this.safeRespond(event)) ?? NO_OP;
     }
+  }
+
+  private rememberKind(helmSessionId: string, session: SessionInfo): void {
+    this.knownAdhoc.delete(helmSessionId);
+    this.knownAdhoc.set(helmSessionId, !session.factoryRoleId || session.factoryRoleId === ADHOC_ROLE_ID);
+    if (this.knownAdhoc.size > KNOWN_SESSION_LIMIT) this.knownAdhoc.delete(this.knownAdhoc.keys().next().value!);
   }
 
   /**

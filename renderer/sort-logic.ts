@@ -31,8 +31,9 @@ const ACTIVITY_PRIORITY: Record<string, number> = {
   active: 3,
 };
 
+/** Natural order: s4 sorts before s10, as a person numbers their sessions. */
 function compareText(a: string | undefined, b: string | undefined): number {
-  return (a || '').localeCompare(b || '');
+  return (a || '').localeCompare(b || '', undefined, { numeric: true });
 }
 
 function compareSessionTieBreakers(

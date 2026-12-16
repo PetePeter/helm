@@ -369,7 +369,7 @@ See [session-eta.md](session-eta.md) for the record and display details.
 
 `session_info` includes your context size at startup. For routine checks, call `session_get` with `{ "sessionId": process.env.HELM_SESSION_ID }`; it returns the same positive token count, source, and transcript timestamp in a smaller response. If the count is not available, inspect `context.reason`; do not infer a size from earlier chat badges.
 
-These calls read a bounded transcript tail for CLI sessions. `session_list` and its change feed intentionally omit context size so listing sessions does not read up to 1 MB per row.
+`session_get` and `session_info` check the transcript's size and modification time and read a bounded tail only if it changed. `session_list` and its change feed carry a compact `context` per row from an in-memory cache that refreshes in the background (see [helm-session-info.md](helm-session-info.md)), so listing never reads a transcript and a row can lag a couple of seconds.
 
 ## Restarting Helm: the `helm_restart` ritual
 
@@ -410,9 +410,11 @@ phones can never invoke `helm_restart` (hard-denied in both gates).
 The same bulk cleanup as the desktop planner (P-0805), exposed as MCP tools so the phone can drive it. All take `{ dirPath }`.
 
 - `plan_cleanup_counts` — read-only `{ donePlans, emptySequences, unreferencedContexts, unusedContexts }`. `unusedContexts` is what a full "Clear unused" removes.
-- `plan_clear_completed` — deletes done plans with their attachments and context bindings; run first. Returns `{ deleted }`.
-- `sequence_clear_empty` — deletes sequences with no member plans and releases their context bindings. Returns `{ deleted }`.
-- `context_clear_unreferenced` — deletes the project's context nodes with no bindings. Returns `{ deleted }`.
+- `plan_clear_completed` — archives done plans (keeps P-number and attachments, releases context bindings); run first. Returns `{ archived }`.
+- `sequence_clear_empty` — archives sequences with no live member plans and releases their context bindings. Returns `{ archived }`.
+- `context_clear_unreferenced` — archives the project's context nodes with no bindings. Returns `{ archived }`.
+
+Clears archive rather than delete (P-2600): archived items carry `archivedAt`, drop out of lists and dependency logic, and stay readable by id / P-number. On the desktop, the planner's read-only **Archive** view lists them, searchable by P-number or title (see [directory-plans.md](directory-plans.md#archive-view-p-2601)).
 
 Call them in that order: clearing sequences first is what turns contexts bound only to empty sequences into unreferenced ones. Replies stay tiny on purpose — large replies have broken the phone link.
 

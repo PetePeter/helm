@@ -202,6 +202,24 @@ describe('profile runtime routing', () => {
     expect(admin.recycleBinManager.peek).not.toHaveBeenCalled();
   });
 
+  it('refuses a factory session (P-2586): no spawn, the entry stays in the bin', async () => {
+    const entry = makeEntry({ factoryRoleId: 'worker', factoryId: 'f1', factoryBranch: 'P-0007-x' });
+    const source = makeRuntime('2', entry);
+    const spawn = vi.fn();
+    const restore = createProfileRecycleBinRestorer({
+      registry: { all: () => [source] } as any,
+      getActiveProfileId: () => '2',
+      ptyManager: { has: vi.fn(() => false) } as any,
+      stateDetector: { markRestored: vi.fn() } as any,
+      trackPromptCanceller: vi.fn(),
+      spawn: spawn as any,
+    });
+
+    await expect(restore(entry.id)).rejects.toThrow(/factory session.*cannot be restored/i);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(source.recycleBinManager.removeRestored).not.toHaveBeenCalled();
+  });
+
   it('rejects a mismatched expected name without spawning or committing', async () => {
     const entry = makeEntry({ name: 'Saved Name' });
     const source = makeRuntime('2', entry);

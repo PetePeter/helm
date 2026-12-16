@@ -85,6 +85,22 @@ describe('create-live-restore-point', () => {
     expect(fs.existsSync(path.join(profileConfigDir, 'restore-points'))).toBe(false);
   });
 
+  it('copies the per-session artifact folders whole', () => {
+    const appDataBase = makeAppDataBase();
+    const globalConfigDir = getConfigDir('', appDataBase);
+    write(globalConfigDir, 'sessions.yaml', 'sessions: []\n');
+    write(globalConfigDir, 'artifacts/layout.json', '{"format":1}');
+    write(globalConfigDir, 'artifacts/s1/a1/meta.json', '{"id":"a1"}');
+    write(globalConfigDir, 'artifacts/s1/a1/v1.md', 'one');
+    write(globalConfigDir, 'artifacts/s1/a1/v2.md', 'two');
+
+    const { destination, manifest } = runRestorePoint(appDataBase);
+
+    expect(manifest.files).toEqual(['sessions.yaml', 'artifacts']);
+    expect(fs.readFileSync(path.join(destination, 'artifacts', 's1', 'a1', 'v2.md'), 'utf8')).toBe('two');
+    expect(fs.readFileSync(path.join(destination, 'artifacts', 's1', 'a1', 'meta.json'), 'utf8')).toBe('{"id":"a1"}');
+  });
+
   it('does not snapshot a partially migrated config tree', () => {
     const appDataBase = makeAppDataBase();
     const globalConfigDir = getConfigDir('', appDataBase);

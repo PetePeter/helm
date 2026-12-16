@@ -26,7 +26,7 @@ export function sessionContextUsageTitle(usage: SessionContextUsageSnapshot | un
 }
 
 /** "3h 20m", "2d 4h", "12m", "<1m". */
-function formatSpan(ms: number): string {
+export function formatSpan(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return '<1m';
   const days = Math.floor(minutes / 1440);
@@ -39,6 +39,19 @@ function formatSpan(ms: number): string {
 export function formatQuotaResetIn(resetsAtEpochMs: number, now = Date.now()): string | undefined {
   if (!(resetsAtEpochMs > now)) return undefined;
   return `resets in ${formatSpan(resetsAtEpochMs - now)}`;
+}
+
+/**
+ * When a stale reading was taken: the clock time today ("14:32"), the date
+ * and time otherwise ("2026/12/14 14:32"), so "as of" is never ambiguous.
+ */
+export function formatQuotaAsOf(measuredAt: number, now = Date.now()): string {
+  const at = new Date(measuredAt);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const today = new Date(now);
+  const sameDay = at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate();
+  return sameDay ? time : `${at.getFullYear()}/${pad(at.getMonth() + 1)}/${pad(at.getDate())} ${time}`;
 }
 
 /** "runs out 50m before reset" / "lasts 6h 0m past reset" / "lasts past reset" (flat). */

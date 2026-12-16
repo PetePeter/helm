@@ -1,5 +1,5 @@
 /**
- * SuggestionScorer — the hint-only suggester used by UserPromptSubmit and PostToolUse.
+ * SuggestionScorer — the hint-only suggester used by UserPromptSubmit and SubagentStart.
  *
  * DESIGN (decided; do not re-derive — see plans P-0785/P-0786 and the
  * "scoring is on demand" context node):
@@ -11,7 +11,7 @@
  *   tier to tune and there never will be one.
  * - NO MODEL. BM25 over name + description + declared triggers, via
  *   MiniSearch — the engine memory_search uses, so hints and search agree on
- *   what a word is (typo/prefix slack on long words, stop words dropped). SemIf / Qwen / WebGPU / a Python sidecar
+ *   what a word is (stop words dropped; prefix slack on long words in the name only). SemIf / Qwen / WebGPU / a Python sidecar
  *   were all considered and rejected.
  * - SCORE ON DEMAND. The candidate list is built when a prompt arrives and
  *   thrown away. No index, no worker, no re-indexing. The interface stays
@@ -115,6 +115,11 @@ const TRIGGER_SCORE = 10;
 /** Minimum score to surface a candidate at all. */
 export const MIN_SCORE = 3.5;
 
+/** Usable query terms at or below this count score unscaled; longer queries are damped. */
+const QUERY_LENGTH_PIVOT = 8;
+/** Distinct query terms a candidate must match — one shared word is coincidence. */
+const MIN_MATCHED_TERMS = 2;
+
 function tokenize(text: string): string[] {
   return text.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 1);
 }
@@ -125,17 +130,41 @@ function triggersOf(candidate: SuggestionCandidate): string[] {
 }
 
 /**
+ * True when `phrase` occurs in `text` bounded by non-alphanumerics on both
+ * sides — "deploy" is in "please deploy" but not in "redeployment". Every
+ * occurrence is checked, not just the first. Both inputs must be lowercase.
+ */
+export function containsWholePhrase(text: string, phrase: string): boolean {
+  if (!phrase) return false;
+  for (let at = text.indexOf(phrase); at !== -1; at = text.indexOf(phrase, at + 1)) {
+    const before = at === 0 ? '' : text.charAt(at - 1);
+    const after = text.charAt(at + phrase.length);
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+  }
+  return false;
+}
+
+/**
  * Raw scores (plus the declared-trigger override) for every candidate, aligned
  * with the input order — no threshold applied. The threshold is applied by
  * the scorer that ranks: bare scores here, and the same rule in the boosted
  * composition (G5 may reorder passers but never decides a crossing).
  *
  * Names are intent (weight 3); declared triggers also index as terms (weight 2).
- * Only longer words get typo and prefix tolerance: on short ones it matches
- * unrelated words, and a wrong hint costs a fetch.
+ * Hit-rate rules (each one closed a measured source of false hints):
+ * - EVIDENCE: a candidate needs ${MIN_MATCHED_TERMS}+ distinct query terms, at
+ *   least one of them in its name or triggers. OR-ed BM25 otherwise lets a
+ *   long query clear the floor on scattered single-word coincidences.
+ * - NORMALIZED BY QUERY LENGTH: past QUERY_LENGTH_PIVOT usable terms the score
+ *   is scaled by sqrt(pivot / terms), so a 2KB query cannot outscore a
+ *   focused prompt by sheer volume of partial matches.
+ * - NO FUZZY, PREFIX ON NAME ONLY: typo slack matched unrelated words
+ *   ("shared" → "share"); a stem on the name is still intent.
+ * - TRIGGERS ARE WHOLE WORDS: "deploy" never fires inside "redeployment".
  */
 export function bm25RawScores(prompt: string, candidates: readonly SuggestionCandidate[]): number[] {
-  if (!tokenize(prompt).some((term) => processSearchTerm(term) !== null) || candidates.length === 0) {
+  const usableTerms = new Set(tokenize(prompt).map(processSearchTerm).filter((term) => term !== null));
+  if (usableTerms.size === 0 || candidates.length === 0) {
     return candidates.map(() => 0);
   }
 
@@ -151,21 +180,31 @@ export function bm25RawScores(prompt: string, candidates: readonly SuggestionCan
     triggers: triggersOf(candidate).join(' '),
   })));
   const scores = candidates.map(() => 0);
-  for (const hit of index.search(prompt, {
-    boost: { name: 3, triggers: 2 },
-    combineWith: 'OR',
-    prefix: (term) => term.length > 4,
-    fuzzy: (term) => (term.length > 5 ? 0.2 : false),
-  })) scores[hit.id as number] = hit.score;
+  const matchedTerms = candidates.map(() => new Set<string>());
+  const intent = candidates.map(() => false);
+  // Two searches, merged here: MiniSearch's nested-query OR keeps only one
+  // side's per-field match info, and the intent check needs both.
+  const nameHits = index.search(prompt, { fields: ['name'], boost: { name: 3 }, prefix: (term) => term.length > 4 });
+  const bodyHits = index.search(prompt, { fields: ['description', 'triggers'], boost: { triggers: 2 } });
+  for (const hit of [...nameHits, ...bodyHits]) {
+    const i = hit.id as number;
+    scores[i] += hit.score;
+    for (const term of hit.queryTerms) matchedTerms[i]!.add(term);
+    intent[i] ||= Object.values(hit.match).some((fields) => fields.includes('name') || fields.includes('triggers'));
+  }
+  const lengthDamping = Math.min(1, Math.sqrt(QUERY_LENGTH_PIVOT / usableTerms.size));
+  const normalized = scores.map((score, i) =>
+    matchedTerms[i]!.size >= MIN_MATCHED_TERMS && intent[i] ? score * lengthDamping : 0,
+  );
 
   const promptLower = prompt.toLowerCase();
   return candidates.map((candidate, i) => {
-    // A declared trigger phrase present verbatim wins outright — the author
-    // said "this is when", and the prompt said exactly that.
+    // A declared trigger phrase present as whole words wins outright — the
+    // author said "this is when", and the prompt said exactly that.
     const triggerHit = triggersOf(candidate).some(
-      (phrase) => phrase.length > 1 && promptLower.includes(phrase.toLowerCase()),
+      (phrase) => phrase.length > 1 && containsWholePhrase(promptLower, phrase.toLowerCase()),
     );
-    return triggerHit ? Math.max(scores[i]!, TRIGGER_SCORE) : scores[i]!;
+    return triggerHit ? Math.max(normalized[i]!, TRIGGER_SCORE) : normalized[i]!;
   });
 }
 
@@ -361,24 +400,17 @@ export interface SuggestionServiceOptions {
   maxBytes?: number;
 }
 
-const DEFAULT_TOP_K = 3;
+/** One pointer per prompt: a second-best hint is usually noise. */
+const DEFAULT_TOP_K = 1;
 const DEFAULT_MAX_BYTES = 400;
 const PAYLOAD_PREFIX = 'possibly related: ';
-const TOOL_MIN_SCORE = 5;
-const TOOL_POINTERS_PER_TURN = 2;
-const TOOL_SOFT_BUDGET_MS = 50;
 
 /** A prompt that NAMES a candidate matches it without consulting the scorer. */
 function explicitlyNamed(prompt: string, candidates: readonly SuggestionCandidate[]): SuggestionCandidate[] {
   const promptLower = prompt.toLowerCase();
   return candidates.filter((candidate) => {
     const name = candidate.name.toLowerCase();
-    if (name.length < 3) return false;
-    const at = promptLower.indexOf(name);
-    if (at === -1) return false;
-    const before = at === 0 ? ' ' : promptLower.charAt(at - 1);
-    const after = at + name.length >= promptLower.length ? ' ' : promptLower.charAt(at + name.length);
-    return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+    return name.length >= 3 && containsWholePhrase(promptLower, name);
   });
 }
 
@@ -390,8 +422,6 @@ export class SuggestionService {
   private readonly now: () => number;
   /** Per-session ledger of already-suggested items — one pointer, ever. */
   private readonly suggested = new Map<string, Set<string>>();
-  /** Successful tool hints in the current prompt turn. */
-  private readonly toolPointersThisTurn = new Map<string, number>();
 
   constructor(deps: SuggestionServiceDeps, options: SuggestionServiceOptions = {}) {
     this.deps = deps;
@@ -444,49 +474,9 @@ export class SuggestionService {
     this.resetSuggestions(sessionId);
   }
 
-  /** Build one tool-result pointer; over-budget or irrelevant work leaves no ledger state. */
-  async suggestTool(sessionId: string, query: string, projectId: string | null): Promise<string | null> {
-    if (!query.trim() || (this.toolPointersThisTurn.get(sessionId) ?? 0) >= TOOL_POINTERS_PER_TURN) return null;
-    const startedAt = this.now();
-    const recall = this.deps.memoriesEnabled?.() ?? true;
-    const candidates = this.deps.getCandidates(projectId, sessionId)
-      .filter((candidate) => recall || candidate.type !== 'memory');
-    if (candidates.length === 0) return null;
-
-    const seen = this.suggested.get(sessionId);
-    const fresh = candidates.filter((candidate) => !seen?.has(this.key(candidate)));
-    if (fresh.length === 0) return null;
-
-    const named = explicitlyNamed(query, fresh);
-    const ranked = named.length > 0
-      ? named.map((candidate) => ({ ...candidate, score: TRIGGER_SCORE }))
-      : await withinBudget(this.scorer.score(query, fresh, { sessionId, projectId, minimumScore: TOOL_MIN_SCORE }));
-    // The tool hook runs inline in the CLI: a slow scorer yields no hint rather than a stalled tool call.
-    if (!ranked) return null;
-
-    // Recheck after scoring: another concurrent hook may have used the final
-    // turn slot or suggested this item while this call was awaiting.
-    if ((this.toolPointersThisTurn.get(sessionId) ?? 0) >= TOOL_POINTERS_PER_TURN) return null;
-    const stillFresh = ranked.filter((item) =>
-      item.score >= TOOL_MIN_SCORE && !this.suggested.get(sessionId)?.has(this.key(item)),
-    );
-    const { chosen, payload } = this.format(stillFresh.slice(0, 1), 1);
-    if (chosen.length === 0 || this.now() - startedAt > TOOL_SOFT_BUDGET_MS) return null;
-
-    this.remember(sessionId, chosen);
-    this.toolPointersThisTurn.set(sessionId, (this.toolPointersThisTurn.get(sessionId) ?? 0) + 1);
-    return payload;
-  }
-
-  /** A new user prompt gets a fresh two-pointer tool budget. */
-  resetToolSuggestionTurn(sessionId: string): void {
-    this.toolPointersThisTurn.delete(sessionId);
-  }
-
   /** Compaction and clear start a new context, so prior pointers may be useful again. */
   resetSuggestions(sessionId: string): void {
     this.suggested.delete(sessionId);
-    this.toolPointersThisTurn.delete(sessionId);
   }
 
   private remember(sessionId: string, chosen: readonly ScoredSuggestion[]): void {
@@ -533,14 +523,4 @@ export class SuggestionService {
     if (!name || name.toLowerCase() === item.id.toLowerCase()) return `${item.type}/${item.id}`;
     return `${item.type}/${item.id} (${name})`;
   }
-}
-
-/** Resolve to null once the tool soft budget passes; a late or failed score is dropped. */
-function withinBudget<T>(work: Promise<T>): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), TOOL_SOFT_BUDGET_MS);
-    timer.unref?.();
-  });
-  return Promise.race([work.catch(() => null), expired]).finally(() => clearTimeout(timer));
 }

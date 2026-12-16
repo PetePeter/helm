@@ -128,7 +128,7 @@ export const useChatStore = defineStore('chat', () => {
         historyErrors.delete(sessionId);
         if (loadingGeneration === generation) loadedSessions.add(sessionId);
       })
-      .catch(error => historyErrors.set(sessionId, errorMessage(error)))
+      .catch((error) => { historyErrors.set(sessionId, errorMessage(error)); })
       .finally(() => {
         if (loadingSessions.get(sessionId) === loading) loadingSessions.delete(sessionId);
       });

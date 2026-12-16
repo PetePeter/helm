@@ -25,6 +25,28 @@ describe('ProjectStore', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  // The per-project Mess poke cooldown was removed with the stop/entry rework;
+  // projects.json files written before that still carry it.
+  it('loads a legacy projects.json that still has messPokeCooldownMinutes', () => {
+    fs.writeFileSync(projectsFile, JSON.stringify({
+      projects: [{
+        id: 'legacy-project',
+        name: 'legacy',
+        canonicalPath: norm('X:\\coding\\legacy'),
+        createdAt: 1,
+        updatedAt: 2,
+        messRetentionDays: 7,
+        messPokeCooldownMinutes: 5,
+      }],
+    }));
+
+    const store = new ProjectStore(projectsFile);
+
+    expect(store.list().map(project => project.id)).toEqual(['legacy-project']);
+    expect(store.getById('legacy-project')?.messRetentionDays).toBe(7);
+    expect(store.resolveForPath('X:\\coding\\legacy').id).toBe('legacy-project');
+  });
+
   it('returns same object reference on cache hit', () => {
     const store = new ProjectStore(projectsFile);
     const first = store.resolveForPath('X:\\coding\\repo');

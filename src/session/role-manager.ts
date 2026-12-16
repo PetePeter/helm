@@ -1,0 +1,180 @@
+/**
+ * RoleManager — the profile's roles: a job layered on top of a CLI type.
+ *
+ * A session is CLI type (the engine) + role (the job). `adhoc` is today's
+ * behaviour and the default, so a session without a role is exactly what it
+ * was before the factory existed. Roles are enforcement data (write scope,
+ * spawn right) as much as prompt text: the spawn args, the hook policy and the
+ * MCP gates all read them from here.
+ */
+import { EventEmitter } from 'node:events';
+import { BUILTIN_ROLE_IDS, MAX_ROLE_BRIEF_CHARS, ROLE_ID_PATTERN, ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
+
+export const ADHOC_ROLE_ID = 'adhoc';
+/** The root of a factory: its branch is the factory's target branch. */
+export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
+export const SEQUENCE_MANAGER_ROLE_ID = 'sequence-manager';
+export const REVIEWER_ROLE_ID = 'reviewer';
+
+/**
+ * Shipped defaults, and their only source: roles.yaml stores just custom roles and built-ins the
+ * user changed (marked `customised`), so a new release's brief always reaches an existing install.
+ */
+export const BUILTIN_ROLES: readonly RoleDefinition[] = [
+  { id: ADHOC_ROLE_ID, name: 'Ad hoc', skills: [], write: 'any', canSpawn: true, brief: '' },
+  {
+    id: 'factory-manager', name: 'Factory manager', skills: [], write: 'none', canSpawn: true,
+    brief: [
+      'You are the factory manager. You run this factory for the user and you never write code yourself.',
+      'Split the work into sequences and start one sequence manager per sequence with factory_spawn (roleId sequence-manager, sequence <short name>).',
+      'Do not start workers yourself: your sequence managers do.',
+      'New plans land in the intake (factory_status intake: startable plans in no sequence). Allocate each with sequence_assign to the sequence a sequence manager runs (sequence_create first if it needs a new one), then tell that sequence manager.',
+      'Follow progress with factory_status and by reading what your sequence managers report.',
+      'When a sequence manager reports a sequence done, review it, then land it with factory_merge. Helm pushes the target branch.',
+      'If factory_merge reports conflicts, message that sequence manager to resolve them, then merge again. If the push fails, call factory_push (Helm brings in the remote and pushes again); if that conflicts, ask the user with factory_ask.',
+      'Talk to the user only through your Helm chat: factory_ask for a decision you cannot make, factory_settle once it is resolved.',
+      'Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.',
+    ].join('\n'),
+  },
+  {
+    id: 'sequence-manager', name: 'Sequence manager', skills: [], write: 'none', canSpawn: true,
+    brief: [
+      'You are a sequence manager. You run one stream of work for the factory manager that started you, and you never write code yourself.',
+      'Break the sequence into plans and start a worker per plan with factory_spawn (roleId worker, planId). Every worker\'s finished work is reviewed before you merge it: start a FRESH reviewer for each review with factory_spawn (roleId reviewer, reviewOf the worker\'s session id, planId): Helm gives it a checkout of the worker\'s branch tip to run the tests in. Close that reviewer (session_close) once it has reported its verdict; a re-review after fixes gets a new one.',
+      'Spawn only workers and reviewers. Keep within the factory\'s worker limit.',
+      'Each worker first sends you its plan: check it against the plan item and reply go, or what to change, straight away. Read each worker\'s report. When a worker says it is done, have it reviewed, send the findings that matter back to the worker to fix, then land it with factory_merge.',
+      'When the whole sequence is done, tell your factory manager. It lands your branch.',
+      'On a merge conflict (yours with the target branch, or a worker\'s with yours), never edit: spawn a worker to merge the other branch into the conflicting one and resolve it, then land it with factory_merge.',
+      'You take orders from your factory manager, and from the user when the user writes to you directly. Ask your factory manager first (session_send_text) and keep on with unblocked work; use factory_ask only for a decision it cannot make, and factory_settle when that is resolved. Never ask in the terminal.',
+      'Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.',
+    ].join('\n'),
+  },
+  {
+    id: 'worker', name: 'Worker', skills: [], write: 'worktree', canSpawn: false,
+    brief: [
+      'You are a worker. Do the one plan you were given, and nothing else.',
+      'Read the plan with plan_get before you start. Then send your parent a short plan (files to touch, tests to add) with session_send_text and wait for its go, which arrives as a message. After the go, work through without further check-ins.',
+      'Work only inside your own worktree. Do not touch files outside it.',
+      'Commit your work in your worktree in small, clear commits. Run the tests before you say you are done.',
+      'When it is finished and committed, tell your parent "done" with session_send_text, with a two-line summary.',
+      'If you are blocked or need a decision, message your parent and keep on with anything it does not block. Do not guess.',
+      'Never merge, push, or create or delete branches or worktrees: your parent lands your work with factory_merge.',
+    ].join('\n'),
+  },
+  {
+    id: 'reviewer', name: 'Reviewer', skills: [], write: 'none', canSpawn: false,
+    brief: [
+      'You are a reviewer. You read and report; you change nothing.',
+      'Your working directory is a detached checkout of the branch you review, at its tip. Read the plan with plan_get, and the work with git diff or git log against its base.',
+      'Run the project\'s tests in this checkout (see the project\'s README or package scripts). Its build and test output stays here and is removed with it.',
+      'Check it against the plan: does it do what was asked, are there bugs, missing tests, or unrelated changes.',
+      'Report to the session that spawned you with session_send_text: the test result (command, pass or fail, failing tests), then concrete findings: file, problem, suggested fix.',
+      'If it is fine, say so in one line.',
+      'Never edit source files and never run git commands that change anything.',
+    ].join('\n'),
+  },
+];
+
+export interface RoleManagerDeps {
+  /** Saved roles: custom ones, plus built-ins marked `customised`. An unmarked built-in is ignored. */
+  initial?: readonly RoleDefinition[];
+  persist: (roles: RoleDefinition[]) => void;
+  /** When given, a role may only list skills this accepts. */
+  skillExists?: (skillId: string) => boolean;
+}
+
+export class RoleManager extends EventEmitter {
+  private readonly roles = new Map<string, RoleDefinition>();
+
+  constructor(private readonly deps: RoleManagerDeps) {
+    super();
+    for (const builtin of BUILTIN_ROLES) this.roles.set(builtin.id, copy(builtin));
+    for (const saved of deps.initial ?? []) {
+      // adhoc is the contract that "no role" means "no restriction"; a file cannot redefine it.
+      if (saved.id === ADHOC_ROLE_ID) continue;
+      // An unmarked built-in is a stale seeded copy: the shipped one wins.
+      if (BUILTIN_ROLE_IDS.includes(saved.id) && !saved.customised) continue;
+      this.roles.set(saved.id, copy(saved));
+    }
+  }
+
+  list(): RoleDefinition[] { return [...this.roles.values()].map(copy); }
+
+  get(id: string): RoleDefinition | null {
+    const role = this.roles.get(id);
+    return role ? copy(role) : null;
+  }
+
+  /** The role a session id points at; no id means adhoc. Unknown ids throw. */
+  resolve(id: string | undefined): RoleDefinition {
+    const role = this.get(id ?? ADHOC_ROLE_ID);
+    if (!role) throw new Error(`Unknown role: ${id}. Known roles: ${[...this.roles.keys()].join(', ')}`);
+    return role;
+  }
+
+  /** Create or replace a role. Validation failures throw and change nothing. */
+  set(input: Partial<RoleDefinition> & { id: string }): RoleDefinition {
+    if (input.id === ADHOC_ROLE_ID) throw new Error('The adhoc role is built in and cannot be changed');
+    const existing = this.roles.get(input.id);
+    const validated = this.validated({
+      id: input.id,
+      name: input.name ?? existing?.name ?? input.id,
+      skills: input.skills ?? existing?.skills ?? [],
+      write: input.write ?? existing?.write ?? 'none',
+      canSpawn: input.canSpawn ?? existing?.canSpawn ?? false,
+      brief: input.brief ?? existing?.brief ?? '',
+      ...((input.mcpAllow ?? existing?.mcpAllow) ? { mcpAllow: input.mcpAllow ?? existing?.mcpAllow } : {}),
+    });
+    const shipped = BUILTIN_ROLES.find(builtin => builtin.id === validated.id);
+    const role = shipped && !sameRole(validated, shipped) ? { ...validated, customised: true as const } : validated;
+    this.roles.set(role.id, role);
+    this.persist();
+    this.emit('changed', this.list());
+    return copy(role);
+  }
+
+  /** Remove a custom role, or reset a customised built-in to the shipped one. An unchanged built-in is refused. */
+  delete(id: string): void {
+    const shipped = BUILTIN_ROLES.find(builtin => builtin.id === id);
+    if (shipped) {
+      if (!this.roles.get(id)?.customised) throw new Error(`The ${id} role is built in and cannot be deleted`);
+      this.roles.set(id, copy(shipped));
+    } else if (!this.roles.delete(id)) throw new Error(`Role not found: ${id}`);
+    this.persist();
+    this.emit('changed', this.list());
+  }
+
+  /** Only what the user owns: custom roles and customised built-ins. */
+  private persist(): void {
+    this.deps.persist(this.list().filter(role => !BUILTIN_ROLE_IDS.includes(role.id) || role.customised));
+  }
+
+  private validated(role: RoleDefinition): RoleDefinition {
+    if (!ROLE_ID_PATTERN.test(role.id)) throw new Error('Role id must be lowercase letters, digits, - or _, starting with a letter (max 32)');
+    const name = typeof role.name === 'string' ? role.name.trim() : '';
+    if (!name) throw new Error('Role name is required');
+    if (!ROLE_WRITE_SCOPES.includes(role.write)) throw new Error(`write must be one of: ${ROLE_WRITE_SCOPES.join(', ')}`);
+    if (typeof role.canSpawn !== 'boolean') throw new Error('canSpawn must be a boolean');
+    if (typeof role.brief !== 'string' || role.brief.length > MAX_ROLE_BRIEF_CHARS) throw new Error(`brief must be text of at most ${MAX_ROLE_BRIEF_CHARS} characters`);
+    if (!Array.isArray(role.skills) || role.skills.some(skill => typeof skill !== 'string' || !skill)) throw new Error('skills must be a list of skill ids');
+    const unknown = role.skills.find(skill => this.deps.skillExists && !this.deps.skillExists(skill));
+    if (unknown) throw new Error(`Unknown skill: ${unknown}`);
+    if (role.mcpAllow !== undefined && (!Array.isArray(role.mcpAllow) || role.mcpAllow.some(entry => typeof entry !== 'string' || !/^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_*-]+$|^mcp__[A-Za-z0-9_-]+__\*$/.test(entry) || entry.startsWith('mcp__helm__')))) {
+      throw new Error('mcpAllow must be a list of foreign MCP tool names (mcp__<server>__<tool>, or mcp__<server>__prefix*); Helm\'s own tools are always allowed and are not listed');
+    }
+    const { customised: _customised, ...rest } = role;
+    return { ...rest, name, skills: [...new Set(role.skills)], ...(role.mcpAllow ? { mcpAllow: [...new Set(role.mcpAllow)] } : {}) };
+  }
+}
+
+function copy(role: RoleDefinition): RoleDefinition {
+  return { ...role, skills: [...role.skills], ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}) };
+}
+
+/** Same definition, ignoring the customised mark and skill order. */
+function sameRole(a: RoleDefinition, b: RoleDefinition): boolean {
+  const skills = (role: RoleDefinition) => [...role.skills].sort().join('\n');
+  const mcp = (role: RoleDefinition) => [...(role.mcpAllow ?? [])].sort().join('\n');
+  return a.name === b.name && a.write === b.write && a.canSpawn === b.canSpawn && a.brief === b.brief
+    && skills(a) === skills(b) && mcp(a) === mcp(b);
+}

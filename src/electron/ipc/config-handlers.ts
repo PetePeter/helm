@@ -7,20 +7,23 @@
 
 import { ipcMain, dialog, BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { type ConfigLoader, type PlanFilterConfig, type EditorPrefs, type FleetConfig, type WorkspaceLayoutProfile } from '../../config/loader.js';
+import { type ConfigLoader, type PlanFilterConfig, type EditorPrefs, type FleetConfig } from '../../config/loader.js';
 import { getMainProcessAdminGuard, type AdminGuard } from './admin-guard.js';
 import type { LocalhostMcpServer } from '../../mcp/localhost-mcp-server.js';
 import type { ProjectStore } from '../../session/project-store.js';
 import type { FleetStatus } from '../../mcp/peer/fleet-controller.js';
 import type { HookInstallerDeps, HookIntegrationStatus } from '../../session/hooks/hook-installer.js';
-import { buildHookSnippet, installCliHooks, probeInterpreter, readHookIntegrationStatus, uninstallCliHooks } from '../../session/hooks/hook-installer.js';
+import { buildHookSnippet, hookConfigFile, installCliHooks, probeInterpreter, readHookIntegrationStatus, uninstallCliHooks } from '../../session/hooks/hook-installer.js';
 import { HOOK_PROVIDERS, getHookProviderConfig } from '../../session/hooks/hook-providers.js';
+import { collectLoginFolderCliTypes, groupLoginFolders, loginDirKey } from '../../session/hooks/login-folders.js';
 import { PROMPT_INJECTION_PROVIDERS } from '../../session/hooks/context-injector.js';
 import { REMINDER_IDS, isReminderDeliveryMode, type ReminderDeliveryMode, type ReminderId } from '../../session/reminder-delivery.js';
 import { summarizeSuggestionUsage, type SuggestionUsageItemResolver, type SuggestionUsageStore } from '../../session/hooks/suggestion-usage-store.js';
 import { isHookInjectionId, type HookInjectionOverrides } from '../../session/hooks/hook-injections.js';
 import { normalizeProjectPath, dirDisplayNameFromPath } from '../../session/project-identity.js';
 import { logger } from '../../utils/logger.js';
+import { getActiveSandbox } from '../../utils/sandbox-state.js';
+import { SANDBOX_HOOKS_MESSAGE, sandboxHookNote } from '../../utils/sandbox.js';
 
 export function setupConfigHandlers(
   configLoader: ConfigLoader,
@@ -439,6 +442,7 @@ export function setupConfigHandlers(
     order: string[];
     collapsed: string[];
     bookmarked?: string[];
+    sessionPreviewLines?: number;
     sessionPreviewMode?: 'on' | 'off' | 'selected-only';
   }) => {
     try {
@@ -503,18 +507,18 @@ export function setupConfigHandlers(
   // treats it as an opaque settings value so an older build can still load
   // settings written by a newer renderer; the renderer validates and falls
   // back before using it.
-  ipcMain.handle('config:getWorkspaceLayout', (_event, profile?: WorkspaceLayoutProfile) => {
+  ipcMain.handle('config:getWorkspaceLayout', () => {
     try {
-      return configLoader.getWorkspaceLayout(profile);
+      return configLoader.getWorkspaceLayout();
     } catch (error) {
       logger.error(`[IPC] Failed to get workspace layout: ${error}`);
       return undefined;
     }
   });
 
-  ipcMain.handle('config:setWorkspaceLayout', (_event, layout: unknown, profile?: WorkspaceLayoutProfile) => {
+  ipcMain.handle('config:setWorkspaceLayout', (_event, layout: unknown) => {
     try {
-      configLoader.setWorkspaceLayout(layout, profile);
+      configLoader.setWorkspaceLayout(layout);
       return { success: true };
     } catch (error) {
       logger.error(`[IPC] Failed to set workspace layout: ${error}`);
@@ -616,21 +620,76 @@ export function setupConfigHandlers(
           ...buildHookSnippet(resolved, hookDeps, interpreter),
         });
       }
-      return { success: true, items };
+      return { success: true, items, ...sandboxHookNote(items.map(item => item.status)) };
     } catch (error) {
       logger.error(`[IPC] Failed to read hook integration status: ${error}`);
       return { success: false, error: String(error) };
     }
   });
 
-  ipcMain.handle('hooks:install', async (_event, provider: string) => {
+  /**
+   * The login folder a hooks:install / hooks:uninstall call targets. No folder
+   * means the provider's default one. A given folder must be one a configured
+   * CLI type of THAT provider logs in under (compared by resolved path, so `..`,
+   * case and trailing separators cannot smuggle in another one), and the write
+   * is only that provider's hook file inside it. This bounds what the RENDERER
+   * can ask for to the folders listed by hooks:getLoginFolders. It does not
+   * bound the admin: a CLI type's env is admin-edited config, so an admin can
+   * point a tool at any local folder — which is the same trust as editing the
+   * tool. UNC shares, drive roots and relative paths are never accepted.
+   */
+  const resolveTargetFolder = (provider: string, loginDir: unknown): { dir?: string } | { error: string } => {
+    if (loginDir === undefined || loginDir === null || loginDir === '') return {};
+    if (typeof loginDir !== 'string') return { error: 'Login folder must be a path' };
+    const known = groupLoginFolders(collectLoginFolderCliTypes(configLoader), hookDeps!.homeDir(), process.env).find(
+      (folder) => folder.provider === provider && folder.installable && loginDirKey(folder.dir) === loginDirKey(loginDir),
+    );
+    if (!known) return { error: `Not a login folder of any ${provider} tool: ${loginDir}` };
+    return known.isDefault ? {} : { dir: known.dir };
+  };
+
+  /**
+   * Hook state per LOGIN FOLDER: a second Claude/Codex account runs the same CLI
+   * under another CLAUDE_CONFIG_DIR / CODEX_HOME and reads its hooks from there,
+   * so each folder has its own status and its own Install. CLI types sharing a
+   * folder are grouped under it (docs/cli-hooks.md, "Login folders").
+   */
+  ipcMain.handle('hooks:getLoginFolders', async () => {
     if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
+    try {
+      const interpreter = await probeInterpreter(hookDeps);
+      const folders = [];
+      for (const folder of groupLoginFolders(collectLoginFolderCliTypes(configLoader), hookDeps.homeDir(), process.env)) {
+        const resolved = resolveHooks(folder.provider);
+        if (!resolved) continue;
+        const dir = folder.isDefault ? undefined : folder.dir;
+        folders.push({
+          ...folder,
+          label: resolved.label,
+          canInject: PROMPT_INJECTION_PROVIDERS.has(folder.provider),
+          // A relative folder cannot be read: report it as not installable, never guess.
+          status: folder.installable ? await readHookIntegrationStatus(resolved, hookDeps, interpreter, dir) : 'not-installed',
+          configFile: folder.installable ? hookConfigFile(resolved, hookDeps, dir) : undefined,
+        });
+      }
+      return { success: true, folders };
+    } catch (error) {
+      logger.error(`[IPC] Failed to read hook login folders: ${error}`);
+      return { success: false, error: String(error) };
+    }
+  });
+
+  ipcMain.handle('hooks:install', async (_event, provider: string, loginDir?: string) => {
+    if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
+    if (getActiveSandbox()) return { success: false, error: SANDBOX_HOOKS_MESSAGE };
     try {
       requireAdmin();
       const resolved = resolveHooks(provider);
       if (!resolved) return { success: false, error: `No hooks config for provider: ${provider}` };
-      const result = await installCliHooks(resolved, hookDeps);
-      logger.info(`[IPC] Hook install for ${resolved.label}: ${result.status} (written=${result.written})`);
+      const target = resolveTargetFolder(provider, loginDir);
+      if ('error' in target) return { success: false, error: target.error };
+      const result = await installCliHooks(resolved, hookDeps, target.dir);
+      logger.info(`[IPC] Hook install for ${resolved.label}${target.dir ? ` in ${target.dir}` : ''}: ${result.status} (written=${result.written})`);
       return { success: true, ...result };
     } catch (error) {
       logger.error(`[IPC] Failed to install hooks for ${provider}: ${error}`);
@@ -638,14 +697,17 @@ export function setupConfigHandlers(
     }
   });
 
-  ipcMain.handle('hooks:uninstall', (_event, provider: string) => {
+  ipcMain.handle('hooks:uninstall', (_event, provider: string, loginDir?: string) => {
     if (!hookDeps) return { success: false, error: 'Hook installer not wired' };
+    if (getActiveSandbox()) return { success: false, error: SANDBOX_HOOKS_MESSAGE };
     try {
       requireAdmin();
       const resolved = resolveHooks(provider);
       if (!resolved) return { success: false, error: `No hooks config for provider: ${provider}` };
-      const result = uninstallCliHooks(resolved, hookDeps);
-      logger.info(`[IPC] Hook uninstall for ${resolved.label}: changed=${result.changed}`);
+      const target = resolveTargetFolder(provider, loginDir);
+      if ('error' in target) return { success: false, error: target.error };
+      const result = uninstallCliHooks(resolved, hookDeps, target.dir);
+      logger.info(`[IPC] Hook uninstall for ${resolved.label}${target.dir ? ` in ${target.dir}` : ''}: changed=${result.changed}`);
       return { success: true, ...result };
     } catch (error) {
       logger.error(`[IPC] Failed to uninstall hooks for ${provider}: ${error}`);

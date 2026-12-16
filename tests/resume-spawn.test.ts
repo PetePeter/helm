@@ -40,12 +40,14 @@ class MockPtyManager extends EventEmitter {
   write = vi.fn();
   spawn = vi.fn().mockReturnValue({ pid: 1234 });
   kill = vi.fn();
+  interceptExit = vi.fn();
   killAll = vi.fn();
   resize = vi.fn();
   getPid = vi.fn();
   getSessionIds = vi.fn(() => []);
   setActivityMarker = vi.fn();
   setWriteGate = vi.fn();
+  setDeliveryGate = vi.fn();
   on = vi.fn((event: string, listener: Function) => {
     super.on(event, listener);
     return this;

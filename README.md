@@ -81,12 +81,12 @@ The desktop app ships for **Windows** (installer `.exe`) and **macOS** (universa
 - **Drafts + chip bar** — Keep prompt drafts beside the active terminal and trigger reusable quick actions with template expansions
 - **LLM notifications** — Smart delivery routing: sessions can direct notifications to other sessions or Windows toasts
 - **Voice control ready** — Designed to work with OpenWhisper for voice-to-text input
-- **Session recovery** — Sessions survive app crashes and restarts, with per-CLI resume commands and snapped-out window recovery
+- **Session recovery** — Sessions survive app crashes and restarts, with per-CLI resume commands
 - **Helm MCP server** — Control sessions from Claude Code or other AI agents via MCP tools (send text, read terminal, manage plans)
 - **Configurable submit suffix** — Per-CLI text terminator (CR/LF/CRLF) for inter-session messaging and paste delivery
 - **Projects & contexts** — Group working directories into stable project identities with reusable knowledge contexts
 - **Skills system** — Create, manage, and rate reusable instruction templates scoped per-project or globally
-- **Snap-out windows** — Detach any session or the planner into its own window for side-by-side work
+- **Grid window** — Tick several sessions in the list and open them as a grid of live terminals in their own window (see [docs/grid-window.md](docs/grid-window.md)); the planner can still be popped out
 - **Session jump keys** — Ctrl+1 through Ctrl+9 jump directly to the Nth session
 - **Toast notifications** — In-app transient notifications for events like plan imports
 - **Incoming plan import** — CLI sessions can write plan files that Helm auto-imports with validation
@@ -159,7 +159,7 @@ Plug in a controller (USB or Bluetooth). The app detects it automatically — Xb
 | Ctrl+Shift+W | Close the active session while terminal view is active |
 | Ctrl+Shift+P | Open the planner for the current session folder |
 | Ctrl+Shift+O | Open the overview for the current session folder; press again to toggle to global overview |
-| Ctrl+Shift+S | Switch back to the last selected session, including a snapped-out window |
+| Ctrl+Shift+S | Switch back to the last selected session |
 | Arrow keys | Navigate sessions (D-pad equivalents) |
 | Enter | Confirm (A button) |
 | Escape | Back (B button) |
@@ -208,11 +208,11 @@ Both overview modes show:
 
 See [docs/group-overview.md](docs/group-overview.md) for details.
 
-Any session can be detached into its own Electron window — click the snap-out button or bind a gamepad action. The detached window includes the full terminal, chip bar with plan actions, draft editor, and context menu.
+Several sessions can be shown side by side in a grid window: Ctrl+click or Shift+click rows in the session list, then **Open grid** (or use a row's *Move to new grid*). A session is shown in one place only; selecting it in the main list brings it back. See [docs/grid-window.md](docs/grid-window.md).
 
 The planner canvas can also be popped out into a separate window for side-by-side plan work.
 
-Use Ctrl+Shift+S to switch back to the last selected session, including snapped-out windows.
+Use Ctrl+Shift+S to switch back to the last selected session.
 
 ### Runtime Session Groups
 
@@ -231,7 +231,7 @@ Sessions publish readable **reports** — markdown or HTML — into a dockable r
 - ` ```mermaid ` blocks render as diagrams (loaded on demand)
 - Text is selectable and copyable — `Ctrl+C`/`Ctrl+X` copy the selection rather than interrupting the terminal
 - Images render from local file paths and `data:image/*` via the privileged `helm-img://` protocol; remote URLs and SVG are refused by design
-- Artifacts are ephemeral to a session and travel with it into a snapped-out window
+- Artifacts are ephemeral to a session
 
 See [docs/artifact-viewer.md](docs/artifact-viewer.md).
 

@@ -1,4 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
+import { assertDirAllowedInSandbox } from '../utils/sandbox.js';
 
 /**
  * Validates that a path points to an existing directory on disk.
@@ -6,6 +7,9 @@ import { existsSync, statSync } from 'node:fs';
  */
 export function validateProjectDirectory(dirPath: string): void {
   validateProjectPath(dirPath);
+  // Sandbox mode: every project create, added folder and PTY spawn passes through
+  // here, so this is the one place that keeps sandbox sessions out of real repos.
+  assertDirAllowedInSandbox(dirPath);
   if (!existsSync(dirPath)) {
     throw new Error(`Directory does not exist: ${dirPath}`);
   }

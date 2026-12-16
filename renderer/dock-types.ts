@@ -178,25 +178,6 @@ export const DOCK_PANES: readonly DockPaneDescriptor[] = Object.freeze([
   Object.freeze({ id: PANE_TODOS, kind: 'tool', title: 'Todos', icon: '☑', shortcut: 'k', closable: true, home: 'right' }),
 ]);
 
-// ---------------------------------------------------------------------------
-// Pane profiles
-//
-// A window hosts a subset of the registry: a pop-out has no session list and no
-// spawn tools, because the things they act on live in the main shell. The
-// profile is data, like the registry itself, so the default layout, the
-// validator and the View menu all read the same allow-list instead of each
-// carrying its own idea of which panes belong.
-// ---------------------------------------------------------------------------
-
-export type DockProfileId = 'main' | 'popout';
-
-export const DOCK_PROFILE_PANES: Readonly<Record<DockProfileId, readonly PaneId[]>> = Object.freeze({
-  // Derived, never re-listed: a pane added to the registry is in the main
-  // profile by construction.
-  main: Object.freeze(DOCK_PANES.map(p => p.id)),
-  popout: Object.freeze([PANE_TERMINAL, PANE_CHAT, PANE_PLAN_SCREEN, PANE_MEMORIES, PANE_MESS, PANE_ARTIFACTS, PANE_DRAFT, PANE_TODOS]),
-});
-
 /** Mutable registry for descriptors that exist only while their owner exists. */
 export class DockPaneRegistry {
   private readonly panes = new Map<PaneId, DockPaneDescriptor>();
@@ -210,9 +191,8 @@ export class DockPaneRegistry {
     return this.panes.get(id);
   }
 
-  list(profile: DockProfileId = 'main'): DockPaneDescriptor[] {
-    return [...this.panes.values()].filter(pane =>
-      DOCK_PROFILE_PANES[profile].includes(pane.id) || (profile === 'main' && pane.dynamic === true));
+  list(): DockPaneDescriptor[] {
+    return [...this.panes.values()];
   }
 
   register(descriptor: DockPaneDescriptor): void {
@@ -229,11 +209,6 @@ export class DockPaneRegistry {
     this.changed();
   }
 
-  isProfilePane(profile: DockProfileId, id: PaneId): boolean {
-    const descriptor = this.panes.get(id);
-    return !!descriptor && (DOCK_PROFILE_PANES[profile].includes(id) || (profile === 'main' && descriptor.dynamic === true));
-  }
-
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -247,17 +222,13 @@ export class DockPaneRegistry {
 export const dockPaneRegistry = new DockPaneRegistry(DOCK_PANES);
 
 /** Static panes define required workspace slots; runtime panes are optional. */
-export function listStaticProfilePanes(profile: DockProfileId): DockPaneDescriptor[] {
-  return DOCK_PANES.filter(pane => DOCK_PROFILE_PANES[profile].includes(pane.id));
+export function listStaticPanes(): DockPaneDescriptor[] {
+  return [...DOCK_PANES];
 }
 
-/** Descriptors of a profile's panes, in registry order. */
-export function listProfilePanes(profile: DockProfileId): DockPaneDescriptor[] {
-  return dockPaneRegistry.list(profile);
-}
-
-export function isProfilePane(profile: DockProfileId, paneId: PaneId): boolean {
-  return dockPaneRegistry.isProfilePane(profile, paneId);
+/** Every registered pane, static and runtime, in registry order. */
+export function listDockPanes(): DockPaneDescriptor[] {
+  return dockPaneRegistry.list();
 }
 
 export function getPaneDescriptor(paneId: PaneId): DockPaneDescriptor | undefined {

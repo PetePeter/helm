@@ -121,6 +121,7 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
                 activity = targetSession.activity,
                 linkState = state.linkState,
                 tab = home.sessionTab,
+                inFactory = targetSession.factory != null,
                 onSelectTab = actions.session.onSelectTab,
                 onBack = actions.session.onBackToList,
                 onOverflow = actions.session.onOverflow,
@@ -149,7 +150,7 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
 internal fun sessionHeaderDetails(session: HelmSession, nowMs: Long): String {
     val labels = SessionRowText.Labels(
         working = stringResource(R.string.sessions_sub_working),
-        waitingApproval = stringResource(R.string.sessions_sub_waiting),
+        waiting = stringResource(R.string.sessions_sub_waiting),
         idle = stringResource(R.string.sessions_sub_idle),
     )
     val status = SessionRowText.subLine(
