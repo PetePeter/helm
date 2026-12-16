@@ -81,7 +81,7 @@ fun SessionRow(
             } else {
                 val labels = SessionRowText.Labels(
                     working = stringResource(R.string.sessions_sub_working),
-                    waitingApproval = stringResource(R.string.sessions_sub_waiting),
+                    waiting = stringResource(R.string.sessions_sub_waiting),
                     idle = stringResource(R.string.sessions_sub_idle),
                 )
                 val age = SessionRowText.relativeTime(session.lastActiveAtEpochMs, nowMs)

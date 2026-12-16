@@ -501,11 +501,9 @@ export async function adoptReturnedSession(sessionId: string, options: { activat
     console.error('[Bootstrap] Failed to refresh sessions after a grid return:', error);
   }
 
+  // Absent after the refresh means it left the grid by being closed: nothing to adopt.
   const session = state.sessions.find(s => s.id === sessionId);
-  if (!session) {
-    console.warn(`[Bootstrap] Returned session ${sessionId} missing after refresh`);
-    return;
-  }
+  if (!session) return;
 
   const tm = getTerminalManager();
   if (!tm) return;

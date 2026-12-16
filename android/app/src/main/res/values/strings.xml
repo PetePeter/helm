@@ -53,7 +53,7 @@
     <string name="sessions_unreadable">Your desktop answered, but this app could not read the reply.</string>
 
     <string name="sessions_sub_working">Working</string>
-    <string name="sessions_sub_waiting">Waiting on approval</string>
+    <string name="sessions_sub_waiting">Waiting on you</string>
     <string name="sessions_sub_idle">Idle</string>
     <string name="sessions_eta_row_remaining">⏱ %1$dm</string>
     <string name="sessions_eta_row_overdue">⏱ +%1$dm</string>

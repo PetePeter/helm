@@ -175,6 +175,8 @@ export async function deliverPromptSequenceToSession(input: {
     else await ptyManager.deliverText(sid, chunk);
   };
 
+  // Last submit this delivery wrote; verification confirms on output after it.
+  let submittedAt: number | undefined;
   const runSequence = () => executeSequenceString({
     sessionId,
     input: processedText,
@@ -189,6 +191,7 @@ export async function deliverPromptSequenceToSession(input: {
         && !(writeIntent === 'input' && busyBeforeTextInCurrentSubmit === false);
       busyBeforeTextInCurrentSubmit = undefined;
       await deliverText(sid, '', { ...textDeliveryOptions, submitSuffix });
+      submittedAt = Date.now();
       // When verification owns recovery, let it wait for the submit hook before
       // retrying. An early Enter can still land inside the running turn.
       const verifierOwnsRecovery = verifyDelivery !== undefined && verifyDelivery.retrySubmit !== false;
@@ -257,6 +260,8 @@ export async function deliverPromptSequenceToSession(input: {
     // this resend would be waiting on a gate its own caller still held. Pulling
     // verification inside the lock deadlocks recovery outright.
     resendPayload: () => lock.run(sessionId, runSequence),
+    submittedAt,
+    deliveryStartedAt,
     promptSubmit: { since: deliveryStartedAt, lastAt: () => promptSubmitSignal.lastAt(sessionId) },
     // Busy targets can redraw their composer while a turn is running. Require
     // the submit hook even for a fresh session with no prior hook observation.

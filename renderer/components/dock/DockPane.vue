@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component } from 'vue';
-import { PANE_CHAT, type PaneId } from '../../dock-types.js';
+import { PANE_CHAT, PANE_SESSIONS, type PaneId } from '../../dock-types.js';
 
 const props = defineProps<{
   paneId: PaneId;
@@ -18,6 +18,7 @@ const paneRef = ref<HTMLElement | null>(null);
 const componentProps = computed(() => ({
   paneId: props.paneId,
   ...(props.paneId === PANE_CHAT ? { paneActive: props.active } : {}),
+  ...(props.paneId === PANE_SESSIONS ? { paneFocused: props.focused } : {}),
 }));
 
 function focusedItemId(target: EventTarget | null): string | undefined {

@@ -6,12 +6,16 @@
  * existing one); with one row ticked it offers plain "Open" instead and keeps
  * Open grid disabled, since a one-tile grid is a menu action ("Move to new grid").
  * Active and selected are independent: ticking rows never switches the terminal.
+ * Key hints show only while the list has the keyboard: the selection keys never
+ * act from a terminal, where Esc belongs to the CLI.
  */
 import { computed } from 'vue';
 import { useSessionSelectionStore } from '../../stores/session-selection.js';
 import { state } from '../../state.js';
 import { useNavigationStore } from '../../stores/navigation.js';
 import { useOpenGrid } from '../../composables/useOpenGrid.js';
+
+defineProps<{ /** The session list has the keyboard, so Esc/Enter/Shift+Enter act here. */ keysLive?: boolean }>();
 
 const selection = useSessionSelectionStore();
 const navStore = useNavigationStore();
@@ -42,7 +46,7 @@ async function openSingle(): Promise<void> {
     <span v-if="note" class="selection-bar__note">{{ note }}</span>
     <span class="selection-bar__spacer" />
     <button v-if="!canOpenGrid" type="button" class="selection-bar__btn selection-bar__btn--primary" @click="openSingle">
-      Open <kbd>Enter</kbd>
+      Open <kbd v-if="keysLive">Enter</kbd>
     </button>
     <button
       type="button"
@@ -53,9 +57,9 @@ async function openSingle(): Promise<void> {
       @click="openGrid"
     >
       <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="1.5" width="3.6" height="3.6" rx=".6" /><rect x="1.5" y="6.9" width="3.6" height="3.6" rx=".6" /><rect x="6.9" y="6.9" width="3.6" height="3.6" rx=".6" /></svg>
-      Open grid <kbd v-if="canOpenGrid">Shift+Enter</kbd>
+      Open grid <kbd v-if="keysLive && canOpenGrid">Shift+Enter</kbd>
     </button>
-    <button type="button" class="selection-bar__btn" @click="selection.clear()">Clear <kbd>Esc</kbd></button>
+    <button type="button" class="selection-bar__btn" @click="selection.clear()">Clear <kbd v-if="keysLive">Esc</kbd></button>
   </div>
 </template>
 

@@ -45,6 +45,62 @@ describe('verifyDeliveryAfterDelay — activity-timestamp polling', () => {
     expect(result.retryAttempted).toBe(false);
   });
 
+  it('confirms a one-burst reply that followed our submit before verification began (E12d)', async () => {
+    // A shell running `dir`: Enter, then its whole answer in one burst, all inside
+    // the delivery transaction. One tick only, and it predates the poll.
+    const buffer = new TerminalOutputBuffer();
+    const write = vi.fn();
+    const submittedAt = Date.now() - 10;
+    buffer.append(SESSION_ID, ' Directory of X:\\coding\n');
+
+    const result = await verifyDeliveryAfterDelay(makeRequest(buffer, { submittedAt, ptyManager: {
+      getTerminalTail: (sid, lines, mode, strip) => buffer.tail(sid, lines, mode, strip), write,
+    } }));
+
+    expect(result.status).toBe('confirmed');
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('confirms a single reply burst that lands after our submit while polling (E12d)', async () => {
+    const buffer = new TerminalOutputBuffer();
+    buffer.append(SESSION_ID, 'echo of the pasted text\n');
+    const submittedAt = Date.now();
+    const promise = verifyDeliveryAfterDelay(makeRequest(buffer, { submittedAt }));
+    setTimeout(() => buffer.append(SESSION_ID, 'whole reply at once\n'), 30);
+
+    expect((await promise).status).toBe('confirmed');
+  });
+
+  it('an echo before our submit and silence after is stuck text: only Enter is re-sent', async () => {
+    const buffer = new TerminalOutputBuffer();
+    const deliverText = vi.fn(async () => {});
+    const deliveryStartedAt = Date.now();
+    await new Promise(r => setTimeout(r, 5));
+    buffer.append(SESSION_ID, 'echo of the pasted text\n');
+    await new Promise(r => setTimeout(r, 5));
+    const submittedAt = Date.now();
+
+    const result = await verifyDeliveryAfterDelay(makeRequest(buffer, {
+      submittedAt, deliveryStartedAt,
+      ptyManager: { getTerminalTail: (sid, l, m, st) => buffer.tail(sid, l, m, st), deliverText },
+    }));
+
+    expect(result.status).toBe('retry_failed');
+    expect(deliverText.mock.calls.every(call => call[1] === '')).toBe(true);
+  });
+
+  it('no output at all since the delivery began is no_signal', async () => {
+    const buffer = new TerminalOutputBuffer();
+    buffer.append(SESSION_ID, 'old screen\n');
+    await new Promise(r => setTimeout(r, 5));
+    const now = Date.now();
+
+    const result = await verifyDeliveryAfterDelay(makeRequest(buffer, {
+      submittedAt: now, deliveryStartedAt: now, retrySubmit: false,
+    }));
+    expect(result.status).toBe('no_signal');
+  });
+
   it('returns no_signal when tail activity never advances', async () => {
     const buffer = new TerminalOutputBuffer();
     buffer.append(SESSION_ID, 'baseline only\n');

@@ -17,7 +17,7 @@ import org.junit.Test
 class SessionRowTextTest {
     private val labels = SessionRowText.Labels(
         working = "Working",
-        waitingApproval = "Waiting on approval",
+        waiting = "Waiting on you",
         idle = "Idle",
     )
 
@@ -34,7 +34,7 @@ class SessionRowTextTest {
     @Test
     fun `waiting says why it is quiet, without a cli suffix`() {
         assertEquals(
-            "Waiting on approval",
+            "Waiting on you",
             SessionRowText.subLine(
                 activity = SessionState.Waiting,
                 cliTypeName = "claude",
