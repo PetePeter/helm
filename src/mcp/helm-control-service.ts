@@ -30,6 +30,7 @@ import { HelmPlanAttachmentService } from './services/helm-plan-attachment-servi
 import { HelmContextService } from './services/helm-context-service.js';
 import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
+import { attachFactoryWorkerChecks } from '../session/factory-worker-check.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import { isMobileSessionId } from '../mobile/mobile-identity.js';
 import { isFleetSessionId } from './peer/fleet-session-id.js';
@@ -575,6 +576,7 @@ export class HelmControlService extends EventEmitter {
       this.sessionService.setScheduledSessionLookup(
         sessionId => scheduledSessionIds(schedulerManager.listTasks()).has(sessionId));
       this.sessionChangeFeed.attachScheduler(schedulerManager);
+      attachFactoryWorkerChecks(sessionManager, schedulerManager);
     }
     this.schedulerService = schedulerManager
       ? new HelmSchedulerService(schedulerManager, configLoader, projectStore, (sessionId) => {
