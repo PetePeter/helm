@@ -68,12 +68,14 @@ onBeforeUnmount(() => { if (clock) clearInterval(clock); });
 // plan:changed subscription for the whole renderer mirror); the board only selects.
 const heldIds = computed(() => heldPlanIds(factory.value?.members ?? []));
 watch(() => heldIds.value.join('|'), () => { void plansStore.trackPlans(heldIds.value); }, { immediate: true });
+// Listed sequences outlive their members, so the project's plans are mirrored too.
+watch(() => factory.value?.projectDir, dir => { if (dir) void plansStore.trackDir(dir); }, { immediate: true });
 const mirrored = computed(() => [...plansStore.byDir.values()]);
 
 const sessionIndex = computed(() => indexSessions(appStore.state.sessions));
 const board = computed(() => {
   if (!factory.value) return null;
-  const plans = selectFactoryPlans(factory.value.members, mirrored.value.flatMap(dir => dir.items));
+  const plans = selectFactoryPlans(factory.value, mirrored.value.flatMap(dir => dir.items));
   return buildFactoryBoard(factory.value, plans, mirrored.value.flatMap(dir => dir.sequences));
 });
 /** The factory manager heads the floor; its row opens Chat like everywhere else. */

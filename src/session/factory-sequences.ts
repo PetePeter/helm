@@ -16,23 +16,39 @@ export function heldPlanIds(members: readonly MemberNode[]): string[] {
   return [...new Set(allMembers(members).map(m => m.planId).filter((id): id is string => !!id))];
 }
 
+/** What decides a factory's sequences: the ones it was handed (persisted) and the ones its live members work in. */
+export interface FactorySequenceSource {
+  sequenceIds?: readonly string[];
+  members: readonly MemberNode[];
+}
+
 /**
- * The plans the board shows. A factory is made of its sequences: every plan in a
- * sequence that some member's plan belongs to (queued ones included). Plans with no
- * sequence and unrelated project plans never appear.
+ * The factory's sequence ids: its persisted list (factory_add_sequence, factory_spawn) plus the
+ * sequence of every plan a live member holds. The list keeps a sequence counted after its members close.
  */
-export function selectFactoryPlans(members: readonly MemberNode[], plans: readonly PlanItem[]): PlanItem[] {
-  const heldIds = new Set(heldPlanIds(members));
-  const sequenceIds = new Set(plans.filter(plan => heldIds.has(plan.id)).map(plan => plan.sequenceId).filter((id): id is string => !!id));
+export function factorySequenceIds(factory: FactorySequenceSource, plans: readonly PlanItem[]): Set<string> {
+  const heldIds = new Set(heldPlanIds(factory.members));
+  const held = plans.filter(plan => heldIds.has(plan.id)).map(plan => plan.sequenceId).filter((id): id is string => !!id);
+  return new Set([...(factory.sequenceIds ?? []), ...held]);
+}
+
+/**
+ * The plans the board shows. A factory is made of its sequences: every plan in one of
+ * them (queued ones included). Plans with no sequence and unrelated project plans never appear.
+ */
+export function selectFactoryPlans(factory: FactorySequenceSource, plans: readonly PlanItem[]): PlanItem[] {
+  const sequenceIds = factorySequenceIds(factory, plans);
   return plans.filter(plan => plan.status !== 'suggested' && !!plan.sequenceId && sequenceIds.has(plan.sequenceId));
 }
 
-/** The factory's sequences, and how many have every plan done. */
-export function factorySequenceProgress(members: readonly MemberNode[], plans: readonly PlanItem[]): { done: number; total: number } {
-  const bySequence = new Map<string, boolean>();
-  for (const plan of selectFactoryPlans(members, plans)) {
+/** The factory's sequences, and how many have every plan done. A listed sequence with no plans yet counts as open. */
+export function factorySequenceProgress(factory: FactorySequenceSource, plans: readonly PlanItem[]): { done: number; total: number } {
+  const bySequence = new Map<string, boolean>([...factorySequenceIds(factory, plans)].map(id => [id, false]));
+  const seen = new Set<string>();
+  for (const plan of selectFactoryPlans(factory, plans)) {
     const id = plan.sequenceId as string;
-    bySequence.set(id, (bySequence.get(id) ?? true) && plan.status === 'done');
+    bySequence.set(id, (seen.has(id) ? bySequence.get(id)! : true) && plan.status === 'done');
+    seen.add(id);
   }
   return { done: [...bySequence.values()].filter(Boolean).length, total: bySequence.size };
 }

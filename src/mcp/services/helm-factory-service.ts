@@ -264,6 +264,11 @@ export class HelmFactoryService {
       at: Date.now(), kind: 'spawn', text: `${caller.name} started ${spawned} (${result.roleId})`,
       sessionId: result.sessionId, ...(result.planId ? { planId: result.planId } : {}),
     });
+    // A member working a sequence makes it the factory's: it stays counted after the member closes.
+    const sequenceId = result.planId ? this.deps.planManager.getItem(result.planId)?.sequenceId : undefined;
+    if (sequenceId && this.factories().addSequence(factory.id, sequenceId)) {
+      logger.info(`[Factory] ${factory.name}: sequence ${sequenceId} added by factory_spawn of ${spawned}`);
+    }
     // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
     if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
     return result;
@@ -856,7 +861,7 @@ export class HelmFactoryService {
   /** Every factory reduced to what the phone's Factory view shows (factory_summary). */
   summary(): FactorySummary[] {
     return this.status().factories.map(factory => {
-      const progress = factorySequenceProgress(factory.members, this.deps.planManager.getForProject(factory.projectId));
+      const progress = factorySequenceProgress(factory, this.deps.planManager.getForProject(factory.projectId));
       const fm = allMembers(factory.members).find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
       return {
         factoryId: factory.id,
@@ -899,6 +904,42 @@ export class HelmFactoryService {
     const settled = this.factories().clearPending(caller.factoryId!, caller.id, answer, (this.deps.now ?? Date.now)());
     this.deps.sessionManager.updateSession(caller.id, { surfaced: false });
     return { ok: true, settled };
+  }
+
+  /**
+   * Hand a sequence to a factory (factory_add_sequence): the user, any session outside a factory, or the
+   * factory's own manager. Members of any factory are refused otherwise. Idempotent; the FM is told.
+   */
+  async addSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; added: boolean }> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    const who = caller ? `${caller.name} (${caller.id})` : 'the user';
+    const refuse = (reason: string): never => {
+      logger.info(`[Factory] factory_add_sequence refused for ${who}: ${reason}`);
+      throw new Error(reason);
+    };
+    const factory = this.factories().get(factoryId) ?? refuse(`Factory not found: ${factoryId}`);
+    if (caller?.factoryId && !(caller.factoryId === factory.id && caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID)) {
+      refuse(`A member of factory ${caller.factoryId} may not hand sequences to "${factory.name}"; only the user, a session outside any factory, or its factory manager may`);
+    }
+    const sequence = this.deps.planManager.getSequence(sequenceId) ?? refuse(`Sequence not found: ${sequenceId}`);
+    const projectId = sequence.projectId ?? this.deps.projectStore?.findByPath(sequence.dirPath)?.id;
+    if (projectId !== factory.projectId) refuse(`Sequence "${sequence.title}" belongs to another project than factory "${factory.name}"`);
+    const added = this.factories().addSequence(factory.id, sequence.id);
+    if (!added) {
+      logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) already listed; ${who} re-added it`);
+      return { ok: true, factoryId: factory.id, sequenceId: sequence.id, added };
+    }
+    logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) added by ${who}`);
+    const fm = this.deps.sessionManager.getAllSessions().find(s => s.factoryId === factory.id && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+    if (fm && fm.id !== caller?.id) {
+      const from = caller ? { id: caller.id, name: caller.name } : { id: 'user', name: 'user' };
+      try {
+        await this.deps.messageSession(fm.id, from, `[Helm] New sequence "${sequence.title}" (${sequence.id}) queued by ${caller?.name ?? 'the user'}.`);
+      } catch (error) {
+        logger.warn(`[Factory] ${factory.name}: could not tell ${fm.name} about sequence ${sequence.id}: ${error}`);
+      }
+    }
+    return { ok: true, factoryId: factory.id, sequenceId: sequence.id, added };
   }
 
   private requireManager(callerSessionId: string | undefined, tool: string): SessionInfo {

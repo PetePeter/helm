@@ -65,6 +65,8 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     merges: (factory.merges ?? []).map(merge => ({ ...merge })),
     events: factoryEvents(factory, id => members.find(s => s.id === id)?.name),
     members: roots.map(memberNode),
+    sequenceIds: [...(factory.sequenceIds ?? [])],
+    ...(projectDir ? { projectDir } : {}),
   };
 }
 

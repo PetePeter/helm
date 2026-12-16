@@ -37,7 +37,8 @@ function isFactory(value: unknown): value is Factory {
     && (value.asks === undefined || Array.isArray(value.asks))
     && (value.settledAsks === undefined || Array.isArray(value.settledAsks))
     && (value.merges === undefined || Array.isArray(value.merges))
-    && (value.events === undefined || Array.isArray(value.events));
+    && (value.events === undefined || Array.isArray(value.events))
+    && (value.sequenceIds === undefined || (Array.isArray(value.sequenceIds) && value.sequenceIds.every(id => typeof id === 'string')));
 }
 
 /** The ask, merge and event lists are display state: a malformed entry is dropped with a warning, never the factory with it. */

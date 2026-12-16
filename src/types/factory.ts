@@ -62,6 +62,8 @@ export interface Factory {
   merges?: FactoryMerge[];
   /** Floor events with no other home (spawn, pause, push retry, refusals), oldest first (capped; see EVENTS_KEPT). */
   events?: FactoryEvent[];
+  /** Sequences handed to the factory (factory_add_sequence, or a member spawned on one), de-duplicated. Counted after their members close (session/factory-sequences.ts). */
+  sequenceIds?: string[];
 }
 
 /**
@@ -189,6 +191,10 @@ export interface FactoryNode {
   events: FactoryEvent[];
   /** Roots: the factory manager and any attached ad hoc sessions; the rest nest by who spawned whom. */
   members: MemberNode[];
+  /** The factory's persisted sequence list (Factory.sequenceIds); with members' sequences it makes the board. */
+  sequenceIds: string[];
+  /** The project's directory, so the board can mirror its plans when no member holds one. */
+  projectDir?: string;
 }
 
 /**

@@ -512,6 +512,21 @@ flowchart LR
     S -->|SM: factory_spawn worker| W[worker claims plan]
 ```
 
+### Sequences: handed over and counted
+
+A factory is made of its sequences, and it **keeps a persisted list** of them
+(`Factory.sequenceIds`). The usual flow: an agent outside any factory (or the user) builds a
+sequence, then hands it over with `factory_add_sequence {factoryId, sequenceId}`. Allowed for the
+user, any session outside a factory, and that factory's own manager; members of other factories are
+refused. The sequence must belong to the factory's project; re-adding is a no-op. Helm tells the
+factory manager "New sequence <title> (<id>) queued by <caller>". `factory_spawn` of a member whose
+plan has a sequence adds that sequence too. Every add and refusal is logged with who and why.
+
+A factory's sequences are its list **plus** the sequences of plans its live members hold, so a
+sequence stays counted (x/y) after its manager and workers close. One rule,
+`src/session/factory-sequences.ts`, serves the desktop board and the phone's `factory_summary`;
+a listed sequence with nothing done counts as open (0/1).
+
 Managers talk to the human **only through Helm's chat**, never the terminal.
 `factory_ask {question, why, options?}` (factory manager or sequence manager) records
 the caller's ask on the factory (asking again replaces its own), sets the caller `surfaced` (its own row in the
@@ -784,7 +799,7 @@ phones, and to any session that belongs to a factory, since a role is the confin
 takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
 `factory_get`, `factory_update`, `factory_delete`, `factory_set_paused` (the mutators are local only too:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
-`factory_attach`, `factory_ask`, `factory_settle` are hard-denied to peers and phones too.
+`factory_attach`, `factory_ask`, `factory_settle`, `factory_add_sequence` are hard-denied to peers and phones too.
 `session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");
 a `worktree` role must be spawned by `factory_spawn` (it needs its own worktree), not into the
 shared checkout.

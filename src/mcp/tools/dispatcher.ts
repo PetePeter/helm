@@ -1196,6 +1196,8 @@ export async function callMcpTool(
           why: asString(args.why, 'why is required'),
           ...(args.options !== undefined ? { options: asStringArray(args.options, 'options must be a list of strings') } : {}),
         });
+      case 'factory_add_sequence':
+        return service.factoryAddSequence(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), asString(args.sequenceId, 'sequenceId is required'));
       case 'factory_settle':
         return service.factorySettle(authContext.sessionId, args.answer !== undefined ? asString(args.answer, 'answer must be a string') : undefined);
       case 'factory_set_paused':

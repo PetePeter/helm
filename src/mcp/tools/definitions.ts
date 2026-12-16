@@ -1937,6 +1937,17 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_add_sequence',
+    title: 'Hand Sequence to Factory',
+    description: 'Hand a plan sequence to a factory to build: it joins the factory\'s persisted sequence list, so the board and factory_summary count it at once (0/1) and keep counting it after its members close. Callable by the user, any session outside a factory, or that factory\'s own manager; members of other factories are refused. The sequence must belong to the factory\'s project. Idempotent. The factory manager is told "New sequence <title> (<id>) queued by <caller>".',
+    inputSchema: {
+      type: 'object',
+      properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },
+      required: ['factoryId', 'sequenceId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'factory_settle',
     title: 'Settle Factory Question',
     description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays) and records it as settled, with a short note of the answer if you pass one. Only you decide when; the user answering does not settle by itself.',

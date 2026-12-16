@@ -97,7 +97,7 @@ describe('selectFactoryPlans', () => {
       plan('unrelated'),
       plan('idea', { sequenceId: 's1', status: 'suggested' }),
     ];
-    expect(selectFactoryPlans(members, dir).map(p => p.id).sort()).toEqual(['a', 'queued']);
+    expect(selectFactoryPlans({ members }, dir).map(p => p.id).sort()).toEqual(['a', 'queued']);
   });
 });
 

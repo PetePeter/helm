@@ -61,12 +61,21 @@ export const usePlansStore = defineStore('plans', () => {
    * Mirror the directories holding these plans, and keep them fresh. Idempotent;
    * the first call subscribes to `plan:changed` once for the whole store.
    */
+  function subscribe(): void {
+    if (unsubscribe) return;
+    unsubscribe = source.onPlanChanged(dirPath => {
+      if (byDir.value.has(dirPath)) void loadDir(dirPath).catch(() => {});
+    });
+  }
+
+  /** Mirror one directory and keep it fresh (a factory's project, whose listed sequences no member may hold). Idempotent. */
+  async function trackDir(dirPath: string): Promise<void> {
+    subscribe();
+    if (!byDir.value.has(dirPath)) await loadDir(dirPath).catch(() => {});
+  }
+
   async function trackPlans(planIds: readonly string[]): Promise<void> {
-    if (!unsubscribe) {
-      unsubscribe = source.onPlanChanged(dirPath => {
-        if (byDir.value.has(dirPath)) void loadDir(dirPath).catch(() => {});
-      });
-    }
+    subscribe();
     const unknown = planIds.filter(id => !dirOfPlan.has(id));
     const found = await Promise.all(unknown.map(id => source.planGetItem(id).catch(() => null)));
     const dirs = new Set(found.filter((item): item is PlanItem => !!item).map(item => item.dirPath));
@@ -112,6 +121,7 @@ export const usePlansStore = defineStore('plans', () => {
   return {
     byDir,
     trackPlans,
+    trackDir,
     stopTracking,
     doingCounts,
     startableCounts,
