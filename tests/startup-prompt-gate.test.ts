@@ -1,0 +1,92 @@
+/**
+ * A first prompt must never be submitted into Claude Code's folder-trust prompt: its Enter answers
+ * "No, exit" and the CLI quits (factory UAT blocker). Real PtyManager, real StartupPromptWatcher
+ * marking the session, real gate — only the PTY is a recording fake.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PtyManager, type PtyProcess } from '../src/session/pty-manager.js';
+import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
+import { waitWhileStartupPrompt } from '../src/session/startup-prompt-gate.js';
+import { BUILT_IN_STARTUP_PROMPTS } from '../src/config/startup-prompt-rules.js';
+import { knownStartupPromptText } from './fixtures/startup-prompts.js';
+
+vi.mock('../src/utils/logger.js', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+const ENABLE_PASTE = '\x1b[?2004h';
+const WELCOME = '\r\n\x1b[2K Welcome to Claude Code!\r\n\r\n> ';
+
+function setup() {
+  const writes: string[] = [];
+  let onData: ((data: string) => void) | undefined;
+  let onExit: ((exit: { exitCode: number }) => void) | undefined;
+  const pty: PtyProcess = {
+    pid: 1,
+    write: data => { writes.push(data); },
+    resize: () => {},
+    kill: () => {},
+    onData: cb => { onData = cb; },
+    onExit: cb => { onExit = cb; },
+  };
+  const manager = new PtyManager({ spawn: () => pty });
+  const session: { blockedOn?: 'startup-prompt' } = {};
+  const watcher = new StartupPromptWatcher({
+    getPrompts: () => BUILT_IN_STARTUP_PROMPTS.claude,
+    updateSession: (_id, updates) => { session.blockedOn = updates.blockedOn; },
+  });
+  manager.on('data', (id: string, data: string) => watcher.processOutput(id, data));
+  manager.setDeliveryGate(id => waitWhileStartupPrompt(id, { getSession: () => session, isAlive: sid => manager.has(sid), pollMs: 10 }));
+  manager.spawn({ sessionId: 'w1', command: '' });
+  watcher.watch({ sessionId: 'w1', cliType: 'claude' });
+  return { manager, writes, watcher, output: (data: string) => onData?.(data), exit: () => onExit?.({ exitCode: 0 }) };
+}
+
+describe('delivery behind a startup prompt', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('holds a prompt and its submit while the folder-trust prompt shows, and delivers once it is answered', async () => {
+    const t = setup();
+    t.output(ENABLE_PASTE + knownStartupPromptText.claudeFolderTrust);
+
+    const done = t.manager.deliverText('w1', 'Your task is plan P-1', { withReturn: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(t.writes).toEqual([]);
+
+    t.output(WELCOME);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(t.writes.join('')).toContain('Your task is plan P-1');
+    expect(t.writes.at(-1)).toBe('\r');
+    t.watcher.dispose();
+  });
+
+  it('holds a submit whose text went out before the prompt was painted', async () => {
+    const t = setup();
+    t.output(ENABLE_PASTE);
+    const done = t.manager.deliverText('w1', 'first prompt', { withReturn: true });
+    await vi.advanceTimersByTimeAsync(0);
+    t.output(knownStartupPromptText.claudeFolderTrust);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(t.writes).not.toContain('\r');
+
+    t.output(WELCOME);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(t.writes.at(-1)).toBe('\r');
+    t.watcher.dispose();
+  });
+
+  it('lets go of a delivery whose CLI exits on the prompt, writing nothing', async () => {
+    const t = setup();
+    t.output(ENABLE_PASTE + knownStartupPromptText.claudeFolderTrust);
+    const done = t.manager.deliverText('w1', 'never lands', { withReturn: true });
+    await vi.advanceTimersByTimeAsync(100);
+    t.exit();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(t.writes).toEqual([]);
+    t.watcher.dispose();
+  });
+});
