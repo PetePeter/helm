@@ -149,3 +149,5 @@
   pasteMode: pty
   submitSuffix: \r
   helmPreambleForInterSession: false
+  # Other / plain shell: no CLI family, so no hooks, quota or folder-trust answers.
+  provider: null

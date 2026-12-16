@@ -141,12 +141,23 @@ describe('CliTypeStore', () => {
       expect(store.get('cp')?.provider).toBe('claude');
     });
 
-    it('leaves provider unset for a shell with no signal', () => {
+    it('maps a CLI tool with no signal to Other / plain shell (null), persisted', () => {
       seed('sh:\n  name: cmd\n  spawnCommand: cmd.exe\n  initialPrompt: []\n');
 
       const store = new CliTypeStore(TEST_DIR);
       store.load();
-      expect(store.get('sh')?.provider).toBeUndefined();
+      expect(store.get('sh')?.provider).toBeNull();
+      const reloaded = new CliTypeStore(TEST_DIR);
+      reloaded.load();
+      expect(reloaded.get('sh')?.provider).toBeNull();
+    });
+
+    it('leaves an API tool with no signal unmapped: only CLI tools need a provider', () => {
+      seed('api:\n  name: local\n  initialPrompt: []\n  api:\n    baseUrl: http://127.0.0.1:8080/v1\n    model: m\n');
+
+      const store = new CliTypeStore(TEST_DIR);
+      store.load();
+      expect(store.get('api')?.provider).toBeUndefined();
     });
 
     it('setCliTypeProvider sets, persists, and clears', () => {
