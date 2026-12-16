@@ -9,7 +9,8 @@
  */
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
-import type { Factory, FactoryMergeLanded, FactoryStatus, RoleDefinition } from '../../types/factory.js';
+import type { Factory, FactoryMergeLanded, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
+import { allMembers, factorySequenceProgress } from '../../session/factory-sequences.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo, SessionRemovedEvent } from '../../types/session.js';
 import type { FactoryManager } from '../../session/factory-manager.js';
@@ -920,6 +921,22 @@ export class HelmFactoryService {
         return ledger && scope ? factoryCapOf(quotaCapVerdict(ledger.get(scope)), providers.get(scope)) : null;
       },
     }, filter);
+  }
+
+  /** Every factory reduced to what the phone's Factory view shows (factory_summary). */
+  summary(): FactorySummary[] {
+    return this.status().factories.map(factory => {
+      const progress = factorySequenceProgress(factory.members, this.deps.planManager.getForProject(factory.projectId));
+      const fm = allMembers(factory.members).find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
+      return {
+        factoryId: factory.id,
+        name: factory.name,
+        ...(fm ? { fmSessionId: fm.sessionId } : {}),
+        sequencesDone: progress.done,
+        sequencesTotal: progress.total,
+        asks: factory.asks.map(ask => ({ askId: ask.sessionId, fromSessionId: ask.sessionId, fromRole: ask.roleId, text: ask.question, at: ask.at })),
+      };
+    });
   }
 
   /**

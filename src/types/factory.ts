@@ -150,6 +150,18 @@ export interface FactoryStatus {
   factories: FactoryNode[];
 }
 
+/** One factory as the phone's Factory view shows it (factory_summary). */
+export interface FactorySummary {
+  factoryId: string;
+  name: string;
+  /** The factory manager's session, when one is live: tapping the factory opens its chat. */
+  fmSessionId?: string;
+  sequencesDone: number;
+  sequencesTotal: number;
+  /** Open asks, oldest first. One per manager, so askId is the asker's session id; answering = a send to it. */
+  asks: Array<{ askId: string; fromSessionId: string; fromRole: string; text: string; at: number }>;
+}
+
 export interface FactoryNode {
   id: string;
   projectId: string;

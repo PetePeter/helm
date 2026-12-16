@@ -38,7 +38,7 @@ import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
-import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
+import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
@@ -2106,6 +2106,10 @@ export class HelmControlService extends EventEmitter {
 
   factoryStatus(filter: { projectId?: string; factoryId?: string } = {}): FactoryStatus {
     return this.factoryService.status(filter);
+  }
+
+  factorySummary(): FactorySummary[] {
+    return this.factoryService.summary();
   }
 
   factoryAsk(callerSessionId: string | undefined, input: { question: string; why: string; options?: string[] }) {

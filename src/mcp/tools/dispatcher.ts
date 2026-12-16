@@ -1188,6 +1188,8 @@ export async function callMcpTool(
           ...(typeof args.projectId === 'string' ? { projectId: args.projectId } : {}),
           ...(typeof args.factoryId === 'string' ? { factoryId: args.factoryId } : {}),
         });
+      case 'factory_summary':
+        return service.factorySummary();
       case 'factory_ask':
         return service.factoryAsk(authContext.sessionId, {
           question: asString(args.question, 'question is required'),
