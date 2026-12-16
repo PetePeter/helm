@@ -262,6 +262,34 @@ sequenceDiagram
   worktree; a session without one (a sequence manager started by hand into the main checkout)
   cannot spawn.
 
+### Folder trust for new worktrees
+
+Every worktree is a brand-new folder, and trusting a parent folder does not cover a child, so
+every member's CLI opens on its folder-trust prompt. Claude Code's defaults to *No, exit*: before
+this, the member's first prompt was delivered into it and its Enter quit the CLI.
+
+```mermaid
+flowchart LR
+    O[PTY output] --> W[StartupPromptWatcher<br/>startup-prompt-rules.ts]
+    W -->|blockedOn: startup-prompt| G[delivery gate<br/>PtyManager.deliverText]
+    G -.holds.-> P[first prompt, context text]
+    W -->|blocked event| F{factory member<br/>in its project dir<br/>or own worktree?}
+    F -->|yes| A[press the least persistent yes<br/>log: trusted folder dir for name]
+    F -->|no| C[tell the creator / alert]
+```
+
+- **Every session** is protected: while a startup prompt shows, text deliveries wait (payload and
+  submit both), and `session_send_text`, or `session_send_input` with an Enter, is refused with
+  "*name* is showing a startup prompt …; it must be answered first". Bare keys still pass.
+- **Factory members only** get an answer from Helm: a session with a `factoryId` whose working
+  directory is its factory's project directory or a worktree Helm cut beside it. The user created
+  the factory for that project; that is the consent. Each answer is a `trust` event in the log.
+- **The least persistent yes**, by the CLI type's stored provider: Claude *Yes, I trust this
+  folder* (it has no session-only choice), Codex *Open restricted* (saves no trust), Copilot CLI
+  *Yes* (this session only, not *remember*). No CLI has a flag that trusts a folder for one run,
+  so none is passed.
+- A prompt still showing 30 seconds after an answer is left to the person: Helm does not press again.
+
 ## Merging and the close gate
 
 `factory_merge {sessionId}` is callable only by the session that spawned the target
