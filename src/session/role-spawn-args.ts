@@ -39,11 +39,16 @@ export function spawnConfinement(role: Pick<RoleDefinition, 'write'>, provider: 
 export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | null, options: RoleSpawnOptions = {}): string {
   if (role.write === 'any') return '';
   switch (provider) {
-    case 'codex':
+    case 'codex': {
+      // Nobody answers a prompt in a factory session, so approvals are off (-a never); the sandbox is
+      // the limit. Under "never" codex refuses MCP calls that need approval, so Helm's own tools are
+      // pre-approved: without them a role cannot report, spawn or merge.
+      const unattended = '-a never -c mcp_servers.helm.default_tools_approval_mode="approve"';
       // A worktree's git metadata lives outside it, so a worker's commit needs those dirs writable too.
       return role.write === 'none'
-        ? '--sandbox read-only'
-        : ['--sandbox workspace-write', ...(options.writableDirs ?? []).map(dir => `--add-dir "${dir}"`)].join(' ');
+        ? `--sandbox read-only ${unattended}`
+        : ['--sandbox workspace-write', ...(options.writableDirs ?? []).map(dir => `--add-dir "${dir}"`), unattended].join(' ');
+    }
     case 'claude': {
       if (!options.claudeSettingsPath) {
         throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
@@ -96,9 +101,9 @@ const BYPASS_FLAGS: Array<{ pattern: RegExp; name: string; onlyFor?: 'none' }> =
   { pattern: /(?:^|\s)--yolo\b/, name: '--yolo' },
   { pattern: /--(?:allow-)?dangerously-skip-permissions\b/, name: '--dangerously-skip-permissions' },
   { pattern: /--permission-mode[=\s]+["']?bypassPermissions/i, name: '--permission-mode bypassPermissions' },
-  { pattern: /(?:--sandbox|(?:^|\s)-s)[=\s]+["']?danger-full-access/, name: '--sandbox danger-full-access' },
-  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?danger-full-access/, name: '-c sandbox_mode=danger-full-access' },
-  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?workspace-write/, name: '-c sandbox_mode=workspace-write', onlyFor: 'none' },
+  { pattern: /(?:--sandbox|(?:^|\s)-s)[=\s]+["']?danger-full-access["']?/, name: '--sandbox danger-full-access' },
+  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?danger-full-access["']?/, name: '-c sandbox_mode=danger-full-access' },
+  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?workspace-write["']?/, name: '-c sandbox_mode=workspace-write', onlyFor: 'none' },
   { pattern: /--allow-all-paths\b/, name: '--allow-all-paths' },
   { pattern: /--allow-all-tools\b/, name: '--allow-all-tools' },
   { pattern: /--allow-all\b(?!-)/, name: '--allow-all' },
@@ -113,6 +118,20 @@ export function findSandboxBypass(role: RoleDefinition, commandLines: ReadonlyAr
     if (flag.pattern.test(text)) return flag.name;
   }
   return null;
+}
+
+/**
+ * The command line with every sandbox-bypass flag removed. A confined role's own flags are appended
+ * after the CLI type's command, and a bypass left in front would void them (and makes `codex resume`
+ * refuse `--add-dir` outright), so confinement wins over the CLI type's convenience flags.
+ */
+export function stripSandboxBypass(role: RoleDefinition, text: string, separator = ' '): string {
+  let out = text;
+  for (const flag of BYPASS_FLAGS) {
+    if (flag.onlyFor && flag.onlyFor !== role.write) continue;
+    out = out.replace(new RegExp(flag.pattern.source, `${flag.pattern.flags.replace('g', '')}g`), separator);
+  }
+  return out.split(separator).filter(Boolean).join(separator);
 }
 
 /** Split an argument string on whitespace, honouring "double" and 'single' quotes, so a path with a space stays one argument. */

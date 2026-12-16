@@ -117,6 +117,39 @@ describe('factory_spawn: the chain of command is FM -> SM -> worker/reviewer', (
   });
 });
 
+describe('factory_spawn: a factory manager runs a single sequence itself', () => {
+  function bareFactory() {
+    const h = makeFactoryHarness({ git: true });
+    const factory = h.factories.create({ projectId: h.project.id, name: 'Solo', targetBranch: 'main', pushToRemote: false });
+    const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
+    const plan = h.planManager.create(h.workDir, 'Add the Feature!', 'do it');
+    return { h, factory, fm, plan };
+  }
+
+  it('starts a worker straight off the target branch when there is no sequence manager', async () => {
+    const { h, fm, plan } = bareFactory();
+    const worker = await h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
+    expect(worker.worktree).toMatchObject({ baseBranch: 'main' });
+    expect(h.sessions.get(worker.sessionId)).toMatchObject({ createdBySessionId: fm.id, reportsTo: fm.id });
+  });
+
+  it('is refused once the factory has two sequences', async () => {
+    const { h, factory, fm, plan } = bareFactory();
+    h.factories.addSequence(factory.id, 'seq-a');
+    h.factories.addSequence(factory.id, 'seq-b');
+    await expect(h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/only sequence managers/);
+  });
+
+  it('hands its workers to the first sequence manager it starts, and starts no more workers itself', async () => {
+    const { h, fm, plan } = bareFactory();
+    const worker = await h.service.factorySpawn(fm.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
+    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Checkout flow', cliTypeId: 'claude-code' });
+    expect(h.sessions.get(worker.sessionId)).toMatchObject({ createdBySessionId: sm.sessionId, reportsTo: sm.sessionId });
+    const other = h.planManager.create(h.workDir, 'Another', 'do it');
+    await expect(h.service.factorySpawn(fm.id, { planId: other.humanId!, roleId: 'worker', cliTypeId: 'claude-code' })).rejects.toThrow(/only sequence managers/);
+  });
+});
+
 describe('factory_spawn: other roles', () => {
   it('will not spawn an adhoc session (that is session_create)', async () => {
     const { h, sm, plan } = await setup();

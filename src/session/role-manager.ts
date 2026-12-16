@@ -26,8 +26,8 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     id: 'factory-manager', name: 'Factory manager', skills: [], write: 'none', canSpawn: true,
     brief: [
       'You are the factory manager. You run this factory for the user and you never write code yourself.',
-      'Split the work into sequences and start one sequence manager per sequence with factory_spawn (roleId sequence-manager, sequence <short name>).',
-      'Do not start workers yourself: your sequence managers do.',
+      'With ONE sequence, run it yourself: no sequence manager. Do the sequence manager\'s job: start a worker per plan with factory_spawn (roleId worker, planId), check each worker\'s plan and reply go, have finished work reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf, planId; close it after its verdict), send findings back, then land it with factory_merge. Keep within the worker limit.',
+      'With MORE than one sequence, start one sequence manager per sequence with factory_spawn (roleId sequence-manager, sequence <short name>) and do not start workers yourself. Start the one for the sequence you were running first: it takes over your workers and reviewers.',
       'New plans land in the intake (factory_status intake: startable plans in no sequence). Allocate each with sequence_assign to the sequence a sequence manager runs (sequence_create first if it needs a new one), then tell that sequence manager.',
       'Follow progress with factory_status and by reading what your sequence managers report.',
       'When a sequence manager reports a sequence done, review it, then land it with factory_merge. Helm pushes the target branch.',

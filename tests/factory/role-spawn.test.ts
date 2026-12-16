@@ -93,7 +93,7 @@ describe('role limits at spawn', () => {
   it('starts a reviewer on codex read-only and a manager on claude without the writing tools', () => {
     const h = makeFactoryHarness();
     h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
-    expect(spawnedCommand(h)).toBe('codex --sandbox read-only');
+    expect(spawnedCommand(h)).toBe('codex --sandbox read-only -a never -c mcp_servers.helm.default_tools_approval_mode="approve"');
     const manager = h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
     const settingsFile = join(h.paths.roleSettingsDir, `${manager.id}.json`);
     expect(spawnedCommand(h)).toBe(`claude --disallowedTools Edit,Write,NotebookEdit --settings "${settingsFile}"`);
@@ -153,7 +153,7 @@ describe('role limits at spawn', () => {
       ptyManager: h.ptyManager as never, sessionManager: h.sessionManager as never, configLoader: h.configLoader as never,
       sessionId: 'r1', cliType: 'codex', cwd: process.cwd(), resumeSessionName: 'cli-name',
     });
-    expect(spawnedCommand(h)).toBe('codex resume thread-9 --sandbox read-only');
+    expect(spawnedCommand(h)).toBe('codex resume thread-9 --sandbox read-only -a never -c mcp_servers.helm.default_tools_approval_mode="approve"');
   });
 
   it('refuses to resume a session whose role has since vanished, instead of resuming it unrestricted', () => {

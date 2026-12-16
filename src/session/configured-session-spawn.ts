@@ -20,7 +20,7 @@ import { getActiveSandbox } from '../utils/sandbox-state.js';
 import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 import { ADHOC_ROLE_ID } from './role-manager.js';
 import type { RoleDefinition } from '../types/factory.js';
-import { claudeRoleSettings, roleSpawnArgs, splitArgs } from './role-spawn-args.js';
+import { claudeRoleSettings, roleSpawnArgs, splitArgs, stripSandboxBypass } from './role-spawn-args.js';
 import { ensureCodexFolderTrusted } from './codex-folder-trust.js';
 import { resolveLoginDir } from './hooks/login-folders.js';
 import { worktreeMainCheckout, worktreeWritableGitDirs } from './factory-git.js';
@@ -132,7 +132,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   // caller, for a bin entry) carries it, and it must keep applying.
   const factoryRoleId = params.factoryRoleId
     ?? (isResume ? params.sessionManager.getSession(sessionId)?.factoryRoleId : undefined);
-  const roleArgs = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd, sessionId);
+  const { args: roleArgs, role: confiningRole } = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd, sessionId);
   if (cfg?.api && cfg?.comfyUi) throw new Error('A tool type cannot be both API and ComfyUI');
 
   // An API tool has no CLI: Helm hosts the agent loop and adopts it like a Remote row.
@@ -168,7 +168,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
         ...(params.creatorSessionId ? { creatorSessionId: params.creatorSessionId } : {}),
       });
       startNotified = true;
-      launched = spawnCliProcess(roleArgs ? { ...params, extraArgs: [params.extraArgs, roleArgs].filter(Boolean).join(' ') } : params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd });
+      launched = spawnCliProcess(roleArgs ? { ...params, extraArgs: [params.extraArgs, roleArgs].filter(Boolean).join(' ') } : params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd, confiningRole });
     }
     const { pty } = launched;
     const sessionInfo = {
@@ -287,8 +287,8 @@ function resolveRoleArgs(
   cfg: ReturnType<ConfigLoader['getCliTypeEntry']> | undefined,
   cwd: string | undefined,
   sessionId: string,
-): string {
-  if (!roleId || roleId === ADHOC_ROLE_ID) return '';
+): { args: string; role?: RoleDefinition } {
+  if (!roleId || roleId === ADHOC_ROLE_ID) return { args: '' };
   const role = params.sessionManager.getRoleResolver?.()?.(roleId) ?? null;
   if (!role) throw new Error(`Role "${roleId}" is not defined, so the session cannot start under it. Define it with role_set first.`);
   // Helm-hosted tools (API, ComfyUI) have no CLI to flag or hook, whatever they are named.
@@ -297,10 +297,11 @@ function resolveRoleArgs(
     ? writeClaudeRoleSettings(params.sessionManager.getRoleSettingsDir?.() ?? null, params.sessionManager.getRoleProtectedDirs?.() ?? [], sessionId, role, cwd)
     : undefined;
   if (provider === 'codex' && role.write === 'worktree' && cwd) trustCodexFolder(params, cwd);
-  return roleSpawnArgs(role, provider, {
+  const args = roleSpawnArgs(role, provider, {
     writableDirs: role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : [],
     ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
   });
+  return args ? { args, role } : { args };
 }
 
 /**
@@ -347,6 +348,8 @@ function spawnCliProcess(
     cliThreadId?: string;
     isResume: boolean;
     cwd?: string;
+    /** Set when a role confines this session: the CLI type's bypass flags are stripped. */
+    confiningRole?: RoleDefinition;
   },
 ): { pty: PtyProcess; rawCommand?: string; command?: string; args?: string[] } {
   let { rawCommand, command, args } = resolveSpawnCommand({
@@ -358,6 +361,12 @@ function spawnCliProcess(
     fallbackCommand: params.command,
     fallbackArgs: params.args,
   });
+  if (ctx.confiningRole) {
+    const role = ctx.confiningRole;
+    if (rawCommand) rawCommand = stripSandboxBypass(role, rawCommand);
+    // One argument per line, so a flag's removal never splits or merges the others.
+    if (args) args = stripSandboxBypass(role, args.join('\n'), '\n').split('\n').filter(Boolean);
+  }
   // Appended after template resolution so extra args land at the end of the
   // command line regardless of which branch produced it.
   const extraArgs = params.extraArgs?.trim();

@@ -273,6 +273,7 @@ export class HelmFactoryService {
     if (sequenceId && this.factories().addSequence(factory.id, sequenceId)) {
       logger.info(`[Factory] ${factory.name}: sequence ${sequenceId} added by factory_spawn of ${spawned}`);
     }
+    if (result.roleId === SEQUENCE_MANAGER_ROLE_ID) await this.handOverDirectMembers(caller, result.sessionId);
     // Nobody clicks a dialog here: the manager reads the warning in its result and its Helm chat.
     if (result.roleWarning) await this.postWarning(caller.id, result.roleWarning);
     return result;
@@ -295,7 +296,7 @@ export class HelmFactoryService {
     const role = this.roles().resolve(params.roleId);
     if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
     if (role.id === FACTORY_MANAGER_ROLE_ID) throw new Error('A factory manager is the root of its factory: create it with session_create (roleId + factoryId), not factory_spawn');
-    this.requireChainOfCommand(caller, role);
+    this.requireChainOfCommand(caller, factory, role);
     // The user's per-factory pool for this role decides the engine; the spawner's pick is only a preference.
     const chosen = this.poolTool(factory, role.id, params.cliTypeId) ?? params.cliTypeId;
     if (!chosen) throw new Error(`cliTypeId is required: factory "${factory.name}" has no tool pool for the ${role.id} role`);
@@ -336,13 +337,55 @@ export class HelmFactoryService {
     return weak ? { ...spawned, roleWarning: weak.warning } : spawned;
   }
 
-  /** The org is FM -> SM -> worker/reviewer: the factory manager starts only sequence managers, and only a sequence manager starts the rest. */
-  private requireChainOfCommand(caller: SessionInfo, role: RoleDefinition): void {
+  /**
+   * The org is FM -> SM -> worker/reviewer. One exception: a factory with a single sequence and no
+   * live sequence manager needs no middle layer, so its factory manager runs that sequence itself and
+   * starts workers and reviewers directly (they branch off and land on the target branch).
+   */
+  private requireChainOfCommand(caller: SessionInfo, factory: Factory, role: RoleDefinition): void {
     if (caller.factoryRoleId === FACTORY_MANAGER_ROLE_ID && role.id !== SEQUENCE_MANAGER_ROLE_ID) {
-      throw new Error(`The factory manager starts only sequence managers (roleId sequence-manager); "${role.id}" is started by a sequence manager.`);
+      if (role.canSpawn) throw new Error(`The factory manager starts sequence managers, workers and reviewers, not "${role.id}".`);
+      if (!this.fmRunsSequence(factory)) {
+        throw new Error(`Factory "${factory.name}" has ${factory.sequenceIds?.length ?? 0} sequences or a live sequence manager, so the factory manager starts only sequence managers (roleId sequence-manager); "${role.id}" is started by a sequence manager.`);
+      }
     }
     if (caller.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID && role.canSpawn) {
       throw new Error(`A sequence manager starts only workers and reviewers, not "${role.id}".`);
+    }
+  }
+
+  /** True while the factory manager runs the factory's only sequence itself: at most one sequence, no live sequence manager. */
+  private fmRunsSequence(factory: Factory): boolean {
+    if ((factory.sequenceIds?.length ?? 0) > 1) return false;
+    return !this.deps.sessionManager.getAllSessions().some(s => s.factoryId === factory.id && s.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID);
+  }
+
+  /**
+   * The first sequence manager the factory manager starts takes over the workers and reviewers the
+   * manager was running itself: they now report to, are reviewed and merged by, the new sequence manager.
+   */
+  private async handOverDirectMembers(caller: SessionInfo, smId: string): Promise<void> {
+    if (caller.factoryRoleId !== FACTORY_MANAGER_ROLE_ID) return;
+    const sm = this.deps.sessionManager.getSession(smId);
+    if (!sm) return;
+    const direct = this.deps.sessionManager.getAllSessions()
+      .filter(s => s.id !== smId && s.factoryId === caller.factoryId && s.createdBySessionId === caller.id
+        && !!s.factoryRoleId && s.factoryRoleId !== SEQUENCE_MANAGER_ROLE_ID && s.factoryRoleId !== ADHOC_ROLE_ID);
+    for (const member of direct) {
+      this.deps.sessionManager.updateSession(member.id, { createdBySessionId: smId, reportsTo: smId });
+      logger.info(`[Factory] ${member.name} handed over from ${caller.name} to ${sm.name}`);
+      try {
+        await this.deps.messageSession(member.id, { id: caller.id, name: caller.name }, `[Helm] You now report to sequence manager "${sm.name}" (${smId}). Send it your status; it reviews and merges your work from here.`);
+      } catch (error) {
+        logger.warn(`[Factory] could not tell ${member.name} about its new parent: ${error}`);
+      }
+    }
+    if (direct.length > 0) {
+      try {
+        await this.deps.messageSession(smId, { id: caller.id, name: caller.name }, `[Helm] You take over ${direct.length} member(s) the factory manager was running: ${direct.map(m => `"${m.name}" (${m.id})`).join(', ')}. They will report to you; review and merge them with factory_merge.`);
+      } catch (error) {
+        logger.warn(`[Factory] could not tell ${sm.name} about its handed-over members: ${error}`);
+      }
     }
   }
 
@@ -941,7 +984,12 @@ export class HelmFactoryService {
     if (fm && fm.id !== caller?.id) {
       const from = caller ? { id: caller.id, name: caller.name } : { id: 'user', name: 'user' };
       try {
-        await this.deps.messageSession(fm.id, from, `[Helm] New sequence "${sequence.title}" (${sequence.id}) queued by ${caller?.name ?? 'the user'}.`);
+        const now = this.factories().get(factory.id) ?? factory;
+        const hasSm = this.deps.sessionManager.getAllSessions().some(s => s.factoryId === factory.id && s.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID);
+        const handover = (now.sequenceIds?.length ?? 0) > 1 && !hasSm
+          ? ' The factory now has more than one sequence: start a sequence manager for each (factory_spawn roleId sequence-manager). The first one you start takes over the workers and reviewers you are running.'
+          : '';
+        await this.deps.messageSession(fm.id, from, `[Helm] New sequence "${sequence.title}" (${sequence.id}) queued by ${caller?.name ?? 'the user'}.${handover}`);
       } catch (error) {
         logger.warn(`[Factory] ${factory.name}: could not tell ${fm.name} about sequence ${sequence.id}: ${error}`);
       }

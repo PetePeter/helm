@@ -261,6 +261,8 @@ second worktree per review and its own cleanup; the user chose the simpler shape
 
 ## Spawning, worktrees and caps
 
+The chain is FM → SM → worker/reviewer, with one exception: while a factory has **at most one sequence and no live sequence manager**, the factory manager runs that sequence itself and starts workers and reviewers directly, cut from and landed on the target branch. A second sequence ends that: Helm tells the FM to start a sequence manager per sequence, and the **first** sequence manager it starts takes over every worker and reviewer the FM was running (`createdBySessionId` and `reportsTo` move to it, and both sides are told). From then on the FM starts only sequence managers.
+
 `factory_spawn {factoryId?, roleId, cliTypeId, planId? | sequence?}` makes the caller
 the new session's superior (`createdBySessionId`, plus `reportsTo` so the child
 reports to it). It is refused when the caller's role has `canSpawn: false`, and a

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_ROLES } from '../../src/session/role-manager.js';
-import { claudeAbsolutePattern, claudeRoleSettings, findSandboxBypass, roleSpawnArgs, spawnConfinement, splitArgs } from '../../src/session/role-spawn-args.js';
+import { claudeAbsolutePattern, claudeRoleSettings, findSandboxBypass, roleSpawnArgs, spawnConfinement, splitArgs, stripSandboxBypass } from '../../src/session/role-spawn-args.js';
 
 const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
 const SETTINGS = '/cfg/role-settings/s.json';
@@ -11,6 +11,15 @@ describe('roleSpawnArgs', () => {
       expect(roleSpawnArgs(role(roleId), 'codex')).toContain('--sandbox read-only');
     }
     expect(roleSpawnArgs(role('worker'), 'codex')).toContain('--sandbox workspace-write');
+  });
+
+  // Nobody answers a prompt in a factory session; under -a never codex refuses unapproved MCP calls,
+  // so Helm's own tools must be pre-approved or no role can report, spawn or merge.
+  it('runs codex roles unattended with Helm tools pre-approved', () => {
+    for (const roleId of ['worker', 'reviewer', 'factory-manager', 'sequence-manager']) {
+      const args = splitArgs(roleSpawnArgs(role(roleId), 'codex'));
+      expect(args).toEqual(expect.arrayContaining(['-a', 'never', '-c', 'mcp_servers.helm.default_tools_approval_mode=approve']));
+    }
   });
 
   it('gives a sandboxed codex worker the git dirs a worktree commit needs, and gives nobody else any directory', () => {
@@ -102,5 +111,26 @@ describe('splitArgs', () => {
     expect(splitArgs("--add-dir '/a b/c' --add-dir \"/d e\"")).toEqual(['--add-dir', '/a b/c', '--add-dir', '/d e']);
     expect(splitArgs('  --a   --b ')).toEqual(['--a', '--b']);
     expect(splitArgs('--empty ""')).toEqual(['--empty', '']);
+  });
+});
+
+describe('stripSandboxBypass', () => {
+  // Regression: a luna-xhigh worker (bypass flag in its CLI type) could not resume after a restart,
+  // codex refusing "--add-dir" next to --dangerously-bypass-approvals-and-sandbox.
+  it('drops the bypass flag from an argument list and leaves every other argument intact', () => {
+    const args = ['-m', 'gpt-6-luna', '-c', 'model_reasoning_effort=xhigh', '--dangerously-bypass-approvals-and-sandbox', '-c', 'model_context_window=872000'];
+    expect(stripSandboxBypass(role('worker'), args.join('\n'), '\n').split('\n'))
+      .toEqual(['-m', 'gpt-6-luna', '-c', 'model_reasoning_effort=xhigh', '-c', 'model_context_window=872000']);
+  });
+
+  it('drops two-token and quoted forms from a raw command line', () => {
+    expect(stripSandboxBypass(role('reviewer'), 'codex --sandbox danger-full-access -m x --yolo'))
+      .toBe('codex -m x');
+    expect(stripSandboxBypass(role('reviewer'), 'claude --dangerously-skip-permissions --model opus'))
+      .toBe('claude --model opus');
+  });
+
+  it('leaves a flag alone where the role allows it', () => {
+    expect(stripSandboxBypass(role('worker'), 'codex --full-auto')).toBe('codex --full-auto');
   });
 });
