@@ -54,7 +54,7 @@ const ALLOW: HookPolicyDecision = { decision: 'allow' };
 const OPERATOR_DELEGATE = 'Delegate it — session_create (with initialPrompt and task) or session_send_text (with task) to a work session.';
 const OPERATOR_DENY: HookDenyRule = {
   tools: [
-    'Read', 'Bash', 'PowerShell', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit',
+    'Read', 'Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit',
     'shell', 'apply_patch', 'view', 'create', 'edit', 'powershell',
   ],
   reason: `You are the operator: you never read, run or change code. ${OPERATOR_DELEGATE}`,

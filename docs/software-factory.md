@@ -65,7 +65,7 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
 - **Spawn arguments** per provider (`role-spawn-args.ts`): codex runs
   `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
   worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
-  `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for write:none. A restricted role on a
+  `--disallowedTools Edit,Write,NotebookEdit` for write:none. A restricted role on a
   tool Helm can neither flag nor hook (a plain shell, an API tool) gets no arguments and an
   enforcement level of `none`; so does a role whose CLI type's own command line carries a
   sandbox-bypass flag (`--yolo`, `--dangerously-bypass-approvals-and-sandbox`,
@@ -668,7 +668,7 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
   paths. A deny cannot be carved out by an allow, so "deny everything but the worktree" is not
   expressible; this is why the worktree limit is the working-directory block.
 - write:none: `Edit(//**)` (no write by any route Claude Code checks, shell redirects and `cp`
-  included) on top of the removed `Edit`/`Write`/`MultiEdit`/`NotebookEdit` tools.
+  included) on top of the removed `Edit`/`Write`/`NotebookEdit` tools.
 - `--restricted` (confines file tools to the working directories) was not used: it ignores user
   settings, which is where Helm's hooks are installed.
 
