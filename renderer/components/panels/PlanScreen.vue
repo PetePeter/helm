@@ -766,7 +766,7 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
       </template>
 
       <template #toolbar>
-        <div class="plan-header__filters">
+        <div v-if="!isArchiveView" class="plan-header__filters">
           <input
             class="plan-header__text-filter"
             type="search"
@@ -1087,7 +1087,7 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
       <span>A open / close</span>
       <span>B close</span>
     </div>
-    <div v-if="isListView" class="plan-controls-hint">
+    <div v-else-if="isListView" class="plan-controls-hint">
       <span>↑↓ select</span>
       <span>← fold / → unfold</span>
       <span>A edit</span>
