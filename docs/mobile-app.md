@@ -209,7 +209,10 @@ removes.
   re-asks whenever a `session_list` poll returns any change (an ask surfaces its
   manager's row) and keeps the last good list on failure; answering an ask is a
   plain session send to `fromSessionId`. The device's allow-list must include
-  `factory_summary`. Parsed into `FactoryRepository`; no UI yet.
+  `factory_summary`. Parsed into `FactoryRepository` and shown on the **Factory** root surface (top
+  dropdown, badge = open asks): one block per factory (name, sequences done,
+  bar), its asks inline beneath it with Yes / No (plain sends) and Reply (opens
+  the asker's chat). Tapping a block opens its FM chat.
 - **Session sheet** — the per-session actions. Forbidden ones are greyed with
   "not permitted", read from the reserved `__mobile_tools__` meta-method and
   never a hardcoded list. Actions that are *reachable but meaningless* to a

@@ -82,6 +82,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val sessions by client.sessions.state.sessions.collectAsState()
     val contextObservations by client.sessions.state.contextObservations.collectAsState()
     val reach by client.sessions.state.reach.collectAsState()
+    val factories by client.sessions.factories.factories.collectAsState()
     val threads by client.sessions.chats.threads.collectAsState()
     val pulls by client.sessions.chats.pulls.collectAsState()
     val excludedComfyReferenceIds by client.sessions.chats.excludedComfyReferenceIds.collectAsState()
@@ -443,6 +444,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             edgeBounce = edgeBounce,
             chatAttachSession = chatAttachSession,
             shareState = shareState,
+            factories = factories,
         )
         val phoneActions = phoneScaffoldActions(
             PhoneActionContext(

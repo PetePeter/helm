@@ -51,12 +51,13 @@ private val SessionTab.labelRes: Int
  * where you are.
  */
 /** Menu order: the operator first — it is where the user talks to Helm itself. */
-enum class HomeTab { Helm, Sessions, Tasks, Plans, Contexts, Time }
+enum class HomeTab { Helm, Sessions, Factory, Tasks, Plans, Contexts, Time }
 
 internal val HomeTab.labelRes: Int
     get() = when (this) {
         HomeTab.Helm -> R.string.home_tab_helm
         HomeTab.Sessions -> R.string.home_tab_sessions
+        HomeTab.Factory -> R.string.home_tab_factory
         HomeTab.Plans -> R.string.home_tab_plans
         HomeTab.Contexts -> R.string.home_tab_contexts
         HomeTab.Time -> R.string.home_tab_statistics
@@ -72,6 +73,7 @@ internal val HomeTab.glyphRes: Int
     get() = when (this) {
         HomeTab.Helm -> R.string.context_glyph_helm
         HomeTab.Sessions -> R.string.context_glyph_sessions
+        HomeTab.Factory -> R.string.context_glyph_factory
         HomeTab.Plans -> R.string.context_glyph_plans
         HomeTab.Contexts -> R.string.context_glyph_contexts
         HomeTab.Time -> R.string.context_glyph_statistics

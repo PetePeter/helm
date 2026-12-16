@@ -86,6 +86,15 @@
     <string name="sessions_filter_normal">Normal</string>
     <string name="sessions_none_match_filter">No sessions match this filter</string>
 
+    <string name="factory_empty">No factories</string>
+    <string name="factory_sequences">%1$d / %2$d</string>
+    <string name="factory_answer_yes">Yes</string>
+    <string name="factory_answer_no">No</string>
+    <string name="factory_answer_reply">Reply…</string>
+    <plurals name="factory_asks">
+        <item quantity="one">%d ask</item>
+        <item quantity="other">%d asks</item>
+    </plurals>
     <plurals name="sessions_group_count">
         <item quantity="one">%1$d session</item>
         <item quantity="other">%1$d sessions</item>
@@ -102,6 +111,7 @@
 
     <string name="home_tab_helm">Helm</string>
     <string name="home_tab_sessions">Sessions</string>
+    <string name="home_tab_factory">Factory</string>
     <string name="home_tab_plans">Plans</string>
     <string name="home_tab_contexts">Contexts</string>
     <string name="home_tab_statistics">Statistics</string>
@@ -114,6 +124,7 @@
     -->
     <string name="context_glyph_helm">☎</string>
     <string name="context_glyph_sessions">▤</string>
+    <string name="context_glyph_factory">🏭</string>
     <string name="context_glyph_plans">✦</string>
     <string name="context_glyph_contexts">◈</string>
     <string name="context_glyph_statistics">📊</string>
