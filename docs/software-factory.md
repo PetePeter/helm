@@ -53,6 +53,15 @@ has its own id rather than being a per-project setting: `id`, `projectId`, `name
 `factories.yaml` in the per-profile config dir holds them; `FactoryManager` follows
 the usual feature-manager shape (EventEmitter, injected `persist`).
 
+**Keep-warm toggles.** `keepWarmManagers` (factory manager + sequence managers) and
+`keepWarmWorkers` (everyone else, reviewers included), both default off, set on the
+desktop factory settings or via `factory_create` / `factory_update`. They drive the
+ordinary per-session `keepWarm` switch: a new member is warmed at spawn when its group's
+toggle is on, and a toggle that actually flips updates that group's live members
+(`session/factory-keep-warm.ts`, each change logged with who and why). Any other factory
+edit leaves `keepWarm` alone, so a per-session choice made afterwards survives. Attached
+ad hoc sessions follow neither toggle.
+
 Membership is stored on the session (`factoryId`, persisted), never duplicated on
 the factory: the manager asks the session table how many live sessions a factory has,
 so the two cannot drift. That is also the delete rule: a factory with live sessions

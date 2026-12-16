@@ -14,6 +14,8 @@ export interface FactorySettingsDraft {
   targetBranch: string;
   maxWorkers: number | string;
   pushToRemote: boolean;
+  keepWarmManagers: boolean;
+  keepWarmWorkers: boolean;
 }
 
 export interface FactorySettingsResult {
@@ -28,6 +30,8 @@ export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
     targetBranch: factory.targetBranch,
     maxWorkers: factory.maxWorkers,
     pushToRemote: factory.pushToRemote,
+    keepWarmManagers: factory.keepWarmManagers === true,
+    keepWarmWorkers: factory.keepWarmWorkers === true,
   };
 }
 
@@ -56,6 +60,8 @@ export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDr
   if (!errors.targetBranch && targetBranch !== factory.targetBranch) patch.targetBranch = targetBranch;
   if (!errors.maxWorkers && maxWorkers !== factory.maxWorkers) patch.maxWorkers = maxWorkers;
   if (draft.pushToRemote !== factory.pushToRemote) patch.pushToRemote = draft.pushToRemote;
+  if (draft.keepWarmManagers !== (factory.keepWarmManagers === true)) patch.keepWarmManagers = draft.keepWarmManagers;
+  if (draft.keepWarmWorkers !== (factory.keepWarmWorkers === true)) patch.keepWarmWorkers = draft.keepWarmWorkers;
   return { patch, errors };
 }
 
@@ -76,7 +82,7 @@ export interface NewFactoryResult {
 
 /** Push starts off: the form turns it on once the project checkout is found to have a remote. */
 export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
-  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, firstInstruction: '' };
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, firstInstruction: '' };
 }
 
 /** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */
@@ -91,7 +97,7 @@ export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
   if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
   const prompt = draft.firstInstruction.trim();
   return {
-    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote },
+    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}) },
     manager: { cliType: draft.cliType, ...(prompt ? { initialPrompt: prompt } : {}) },
     errors: allErrors,
   };

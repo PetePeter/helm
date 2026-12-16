@@ -151,6 +151,14 @@ async function save(): Promise<void> {
       <input v-model="draft.pushToRemote" class="focusable" type="checkbox" @change="touchPush" />
       <span>Push to remote</span>
     </label>
+    <label class="factory-settings__check">
+      <input v-model="draft.keepWarmManagers" class="focusable" type="checkbox" aria-label="Keep managers warm" />
+      <span>Keep managers warm</span>
+    </label>
+    <label class="factory-settings__check">
+      <input v-model="draft.keepWarmWorkers" class="focusable" type="checkbox" aria-label="Keep workers warm" />
+      <span>Keep workers warm</span>
+    </label>
 
     <fieldset v-if="creating" class="factory-settings__section">
       <legend>Factory manager</legend>

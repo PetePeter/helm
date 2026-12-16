@@ -54,6 +54,8 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     targetBranch: factory.targetBranch,
     maxWorkers: factory.maxWorkers,
     pushToRemote: factory.pushToRemote,
+    ...(factory.keepWarmManagers ? { keepWarmManagers: true } : {}),
+    ...(factory.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
     workerCount: members.filter(s => s.factoryRoleId && source.roleWrite(s.factoryRoleId) === 'worktree').length,
     readyCount: startable.length,
     intake,

@@ -37,7 +37,8 @@ import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type 
 import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
-import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../session/factory-manager.js';
+import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
+import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
 import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
@@ -716,6 +717,8 @@ export class HelmControlService extends EventEmitter {
   /** Wire the FactoryManager behind the factory_* MCP tools. */
   setFactoryManager(manager: FactoryManager): void {
     this.factoryManager = manager;
+    manager.on('keep-warm', (change: FactoryKeepWarmChange) => applyKeepWarmChange(this.sessionManager, change));
+    this.sessionService.setFactoryLookup(id => manager.get(id));
     this.sessionService.setFactoryNameLookup(id => manager.get(id)?.name);
     this.sessionService.setPendingMover((from, to) => { manager.movePending(from, to); });
     // A session that asked the user a question and then closes can never settle it; the factory's one slot would stay taken.

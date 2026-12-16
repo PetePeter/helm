@@ -31,7 +31,7 @@ describe('buildFactoryCreate (New factory)', () => {
 
   it('defaults to the given project, branch and tool, the default worker cap, and push off (on only once a remote is found)', () => {
     expect(newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' })).toEqual({
-      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, cliType: 'claude-code', firstInstruction: '',
+      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, cliType: 'claude-code', firstInstruction: '',
     });
   });
 
@@ -60,5 +60,14 @@ describe('buildFactoryCreate (New factory)', () => {
   it('refuses a missing project or tool with the same field rules as Settings', () => {
     const bad = buildFactoryCreate({ ...draft(), projectId: '', cliType: '', name: '', targetBranch: 'a b', maxWorkers: '0' });
     expect(Object.keys(bad.errors).sort()).toEqual(['cliType', 'maxWorkers', 'name', 'projectId', 'targetBranch']);
+  });
+});
+
+describe('keep-warm toggles in the settings patch (P-2598)', () => {
+  it('sends a toggle only when it changed, absent counting as off', async () => {
+    const { buildFactoryPatch, draftFromFactory } = await import('../renderer/factory/factory-settings.js');
+    const node = { id: 'f', projectId: 'p', name: 'A', targetBranch: 'main', maxWorkers: 3, pushToRemote: true, keepWarmWorkers: true } as never;
+    expect(buildFactoryPatch(node, draftFromFactory(node)).patch).toEqual({});
+    expect(buildFactoryPatch(node, { ...draftFromFactory(node), keepWarmManagers: true, keepWarmWorkers: false }).patch).toEqual({ keepWarmManagers: true, keepWarmWorkers: false });
   });
 });

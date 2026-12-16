@@ -64,6 +64,10 @@ export interface Factory {
   events?: FactoryEvent[];
   /** Sequences handed to the factory (factory_add_sequence, or a member spawned on one), de-duplicated. Counted after their members close (session/factory-sequences.ts). */
   sequenceIds?: string[];
+  /** Keep the factory manager and sequence managers warm (session.keepWarm). Absent = off. */
+  keepWarmManagers?: boolean;
+  /** Keep every other member (workers, reviewers) warm. Absent = off. */
+  keepWarmWorkers?: boolean;
 }
 
 /**
@@ -171,6 +175,8 @@ export interface FactoryNode {
   targetBranch: string;
   maxWorkers: number;
   pushToRemote: boolean;
+  keepWarmManagers?: boolean;
+  keepWarmWorkers?: boolean;
   /** Live sessions whose role writes in a worktree. */
   workerCount: number;
   /** Plans of the project that could be started now. */

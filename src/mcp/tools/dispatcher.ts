@@ -1158,6 +1158,8 @@ export async function callMcpTool(
           targetBranch: asString(args.targetBranch, 'targetBranch is required'),
           ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
           ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
+          ...(args.keepWarmManagers !== undefined ? { keepWarmManagers: asBoolean(args.keepWarmManagers, 'keepWarmManagers must be a boolean') } : {}),
+          ...(args.keepWarmWorkers !== undefined ? { keepWarmWorkers: asBoolean(args.keepWarmWorkers, 'keepWarmWorkers must be a boolean') } : {}),
         });
       case 'factory_list':
         return service.listFactories(typeof args.projectId === 'string' ? args.projectId : undefined);
@@ -1169,6 +1171,8 @@ export async function callMcpTool(
           ...(args.targetBranch !== undefined ? { targetBranch: asString(args.targetBranch, 'targetBranch must be a string') } : {}),
           ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
           ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
+          ...(args.keepWarmManagers !== undefined ? { keepWarmManagers: asBoolean(args.keepWarmManagers, 'keepWarmManagers must be a boolean') } : {}),
+          ...(args.keepWarmWorkers !== undefined ? { keepWarmWorkers: asBoolean(args.keepWarmWorkers, 'keepWarmWorkers must be a boolean') } : {}),
         });
       case 'factory_delete':
         return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));

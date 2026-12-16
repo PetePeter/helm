@@ -33,8 +33,13 @@ export interface FactoryManagerDeps {
   liveSessionCount: (factoryId: string) => number;
 }
 
-export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'maxWorkers' | 'pushToRemote'>>;
-export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote'>>;
+export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers'>>;
+export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers'>>;
+
+/** Which keep-warm toggle a role follows: managers (FM + SM) or workers (everything else, reviewers included). */
+export type KeepWarmGroup = 'managers' | 'workers';
+/** Emitted as 'keep-warm' when a factory's toggle flips. */
+export interface FactoryKeepWarmChange { factory: Factory; group: KeepWarmGroup; on: boolean }
 
 /** Conservative on purpose: the name reaches git argv and a worktree path. */
 const BRANCH_NAME = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9][A-Za-z0-9._/-]*(?<![/.])$/;
@@ -65,6 +70,8 @@ export class FactoryManager extends EventEmitter {
       targetBranch: params.targetBranch,
       maxWorkers: params.maxWorkers ?? DEFAULT_MAX_WORKERS,
       pushToRemote: params.pushToRemote ?? true,
+      ...(params.keepWarmManagers ? { keepWarmManagers: true } : {}),
+      ...(params.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
     });
     this.factories.set(factory.id, factory);
     this.changed();
@@ -74,7 +81,9 @@ export class FactoryManager extends EventEmitter {
   update(id: string, update: UpdateFactoryParams): Factory {
     const existing = this.mustGet(id);
     // The recorded push URL belongs to a branch and a decision to push: change either and it is re-learned.
-    const { pushUrl: recordedUrl, ...withoutUrl } = existing;
+    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, ...withoutUrl } = existing;
+    const managers = update.keepWarmManagers ?? wasManagers === true;
+    const workers = update.keepWarmWorkers ?? wasWorkers === true;
     const keepUrl = recordedUrl !== undefined
       && (update.targetBranch === undefined || update.targetBranch === existing.targetBranch)
       && (update.pushToRemote === undefined || update.pushToRemote === existing.pushToRemote);
@@ -85,9 +94,14 @@ export class FactoryManager extends EventEmitter {
       targetBranch: update.targetBranch ?? existing.targetBranch,
       maxWorkers: update.maxWorkers ?? existing.maxWorkers,
       pushToRemote: update.pushToRemote ?? existing.pushToRemote,
+      ...(managers ? { keepWarmManagers: true } : {}),
+      ...(workers ? { keepWarmWorkers: true } : {}),
     });
     this.factories.set(id, factory);
     this.changed();
+    // Only an actual flip reaches live members, so a per-session keep-warm choice survives unrelated edits.
+    if (managers !== (wasManagers === true)) this.emit('keep-warm', { factory: { ...factory }, group: 'managers', on: managers } satisfies FactoryKeepWarmChange);
+    if (workers !== (wasWorkers === true)) this.emit('keep-warm', { factory: { ...factory }, group: 'workers', on: workers } satisfies FactoryKeepWarmChange);
     return { ...factory };
   }
 
