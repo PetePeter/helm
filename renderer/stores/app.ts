@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia';
 import { computed, reactive } from 'vue';
 import type { Session, AppState } from '../state.js';
+import { sortByName } from '../utils/sort-by-name.js';
 
 export const appState: AppState = reactive({
   currentScreen: 'sessions',
@@ -87,7 +88,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function setProjects(projects: AppState['projects']) {
-    state.projects = projects;
+    state.projects = sortByName(projects);
   }
 
   function setGamepadCount(count: number) {

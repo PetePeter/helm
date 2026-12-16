@@ -1,3 +1,4 @@
+import { sortByName } from './sort-by-name.js';
 /**
  * Pure model for the new-session directory picker: groups the flat dir list
  * into projects for the master/detail layout. Kept free of Vue so a future
@@ -39,7 +40,8 @@ export function groupDirsByProject(items: readonly DirItem[]): DirGroup[] | null
   for (const group of groups.values()) {
     group.dirs.sort((a, b) => Number(!!b.isCanonical) - Number(!!a.isCanonical));
   }
-  return other.dirs.length ? [...groups.values(), other] : [...groups.values()];
+  const sorted = sortByName([...groups.values()], group => group.title);
+  return other.dirs.length ? [...sorted, other] : sorted;
 }
 
 /** Position of a path within the groups, or null when absent. */

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sortByName } from '../../utils/sort-by-name.js';
 import { beginDragGesture } from '../../drag-gesture.js';
 import { computed, reactive, ref, watch, onUnmounted } from 'vue';
 import { getDisplayTitle } from '../../types.js';
@@ -711,8 +712,7 @@ function taskCardOf(item: PlanItem) {
 }
 
 /** The project switcher lists projects A–Z (case-insensitive), whatever order the config holds. */
-const sortedDirectories = computed(() => [...(props.directories ?? [])]
-  .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })));
+const sortedDirectories = computed(() => sortByName(props.directories ?? []));
 </script>
 
 <template>
