@@ -327,7 +327,7 @@ nothing) is the common case by design:
   mission, and any pending handover note, out-of-band at startup and again after compaction or clear.
   Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
   of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local
-  models, cmd) still rely on `initialPrompt`, which stays available per CLI. Nothing is preloaded
+  models, cmd) still rely on `initialPrompt`, which stays available per CLI. A factory role gets only the mechanical `initialPrompt` items: slash commands and bare key or wait tokens. Free text is *interactive only* by default and skipped. The **Interactive only** toggle on each item row overrides that guess and is stored as `interactiveOnly` only when it differs from it (`initial-prompt-audience.ts`). The **+ Helm session init** item is marked for all roles. `renameCommand` is always sent. Nothing is preloaded
   wholesale; each source is capped at 800 chars, the whole payload at 2500,
   and whole parts are dropped from the end before anything is cut mid-line.
 - **UserPromptSubmit** — for a prompt carrying a `[HELM_MSG]` envelope, the
@@ -425,6 +425,22 @@ each text injection, including dynamic wrappers and both alerts. Template values
 such as `{{tokens}}`, `{{red}}`, and `{{content}}` are replaced when the hook
 runs. Each edit autosaves to `settings.yaml`; **Reset defaults** removes the
 overrides and restores the shipped templates.
+
+**Factory wording.** Five injections have a second template for factory roles
+(factory manager, sequence manager, worker, reviewer), which run unattended:
+`sessionInstructionsFactory`, `helmMsgRulesFactory`, `todosPromptFactory`,
+`stopTodosNudgeFactory`, `stopEtaNudgeFactory` (`FACTORY_VARIANTS` in
+`hook-injections.ts`). Each sits next to its base in the editor. Where the interactive
+text says "park it and stop" or "stand by for the reply", the factory one says "ask
+`{{askWho}}` and keep on with unblocked work". The factory session instructions also
+replace the user's personal start rules ("plan first, wait for my confirmation"), the
+rules that stalled a sequence manager in UAT (U3). One decider, `escalationOf` in
+`role-context.ts`, picks the audience: null for an interactive session (ad hoc or no
+role), which gets byte-identical text; otherwise who the role asks (FM: the user via
+`factory_ask`; SM: its factory manager, `factory_ask` only for what the FM cannot
+decide; worker and reviewer: their sequence manager). The PTY-path `[HELM_MSG_RULES]`
+directive uses the same decider. A variant has no per-CLI switch of its own: turning
+off the base injection turns off both wordings.
 
 **Per-CLI switches.** Wording is global; *whether* an injection is sent is per
 CLI type. Settings → Tools → (tool) → **Behaviour → Hook injections** is a table
