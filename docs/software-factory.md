@@ -48,7 +48,8 @@ graph LR
 A factory is one factory manager with its team on one project, working toward a target
 branch. A project can run **many at once** (say, one per feature line), so a factory
 has its own id rather than being a per-project setting: `id`, `projectId`, `name`,
-`targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true).
+`targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true for
+`factory_create`; the New factory form starts it on only when the checkout has a remote).
 `factories.yaml` in the per-profile config dir holds them; `FactoryManager` follows
 the usual feature-manager shape (EventEmitter, injected `persist`).
 

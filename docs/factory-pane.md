@@ -130,8 +130,12 @@ The settings form doubles as the create form: without a `factory` prop,
 `FactorySettingsForm` asks for the project (default: the session the menu was
 opened on, else the active session's), name, target branch (default: the
 project checkout's current branch, `factory:current-branch`, until the user
-types one), max workers and push, plus a **Factory manager** section: the tool
-(each option shows the Full/Partial/None level the Role picker shows, from the
+types one), max workers and push (default: on only when the checkout has a git
+remote, `factory:has-remote`, until the user sets the box; both defaults are
+asked once per chosen project, not on every render), plus a **Factory manager**
+section: the tool (default: the first tool that fully enforces the factory
+manager role, `defaultManagerTool`, else the first tool, until the user picks one;
+each option shows the Full/Partial/None level the Role picker shows, from the
 same `useRolePicker` + `roleLevelOn`) and an optional first instruction (the goal,
 sent as the manager's first prompt). A tool that enforces the factory manager
 role only partly or not at all shows the Role picker's warning box text
@@ -148,7 +152,7 @@ sequenceDiagram
     S->>M: factory:create
     M-->>S: factory id
     S->>M: session:create-with-role {roleId: factory-manager, factoryId}
-    Note over M: HelmControlService.createSession, the path session_create takes
+    Note over M: HelmControlService.createSession, the path session_create takes;<br/>the manager is named "FM <factory name>"
     M-->>S: session id (+ roleWarning)
     S->>S: refresh, select the new factory, close the form
 ```

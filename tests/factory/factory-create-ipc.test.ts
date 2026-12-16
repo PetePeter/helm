@@ -59,4 +59,13 @@ describe('creating a factory from the app', () => {
     expect(await invoke('factory:current-branch', h.workDir)).toBe('feat/x');
     expect(await invoke('factory:current-branch', tmpdir())).toBeNull();
   });
+
+  it('reports whether the checkout has a remote (the push default), false outside a repo', async () => {
+    const h = makeFactoryHarness({ git: true });
+    const invoke = wire(h);
+    expect(await invoke('factory:has-remote', h.workDir)).toBe(false);
+    sh(h.workDir, 'remote', 'add', 'origin', 'https://example.invalid/repo.git');
+    expect(await invoke('factory:has-remote', h.workDir)).toBe(true);
+    expect(await invoke('factory:has-remote', tmpdir())).toBe(false);
+  });
 });

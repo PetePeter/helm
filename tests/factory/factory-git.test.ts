@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
+  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
   pushTargetBranch, pushTargetUrl, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -34,6 +34,17 @@ beforeEach(() => {
   commitFile(repo, 'a.txt', 'one\n', 'init');
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+describe('hasRemote', () => {
+  it('is false for a repository with no remote, true once one is added, and false outside a repository', async () => {
+    expect(await hasRemote(repo)).toBe(false);
+    sh(repo, 'remote', 'add', 'origin', join(root, 'nowhere.git'));
+    expect(await hasRemote(repo)).toBe(true);
+    const plain = join(root, 'plain');
+    mkdirSync(plain);
+    expect(await hasRemote(plain)).toBe(false);
+  });
+});
 
 describe('worktrees', () => {
   it('cuts a branch from the target into a worktree beside the repository', async () => {
