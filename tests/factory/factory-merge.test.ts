@@ -214,11 +214,13 @@ describe('close gate', () => {
   });
 
   it('leaves adhoc sessions and branchless reviewers closable', async () => {
-    const { h, sm, plan } = await team();
+    const { h, sm, plan, worker } = await team();
     const adhoc = h.service.spawnCli('claude-code', h.workDir, 'Plain', {});
-    const reviewer = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code' });
+    const reviewer = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code', reviewOf: worker.sessionId });
     await expect(h.service.closeSession(adhoc.id, { force: true })).resolves.toMatchObject({ ok: true });
     await expect(h.service.closeSession(reviewer.sessionId, { force: true })).resolves.toMatchObject({ ok: true });
+    // Its review checkout goes with it (asynchronously, after the session row).
+    await vi.waitFor(() => expect(existsSync(reviewer.worktree!.path)).toBe(false), { timeout: 10_000 });
   });
 
   it('reaches the same refusal through the session_close tool', async () => {

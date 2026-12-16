@@ -381,7 +381,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       params: { name: 'chat_send', arguments: { message: 'Phone only' } },
     });
 
-    expect(toolPayload(await sendResponse.json())).toEqual({ sent: true });
+    expect(toolPayload(await sendResponse.json())).toEqual({ sent: true, deliveredTo: ['mobile'] });
     expect(delivered).toEqual([{ sessionId: 's1', text: 'Phone only' }]);
   });
 

@@ -75,7 +75,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
         if (blocked) throw new Error(blocked);
       }
       sessions.delete(id);
-      sessionManager.emit('session:removed', { sessionId: id });
+      sessionManager.emit('session:removed', { sessionId: id, session: { ...session }, timestamp: Date.now() });
     },
     setSessionFrozen: (id: string, frozen: boolean) => { sessions.set(id, { ...sessions.get(id), frozen }); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),

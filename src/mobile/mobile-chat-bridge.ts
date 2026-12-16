@@ -212,7 +212,8 @@ export class MobileChatBridge implements ChatBridge {
    * whether or not a phone is linked right now — gating on a live link let the
    * broker skip the append, so an offline phone had nothing to catch up from and
    * the desktop operator chat lost every reply sent while no phone was around.
-   * The live push still reports not-sent honestly when no phone took it.
+   * The live push still reports not-sent honestly when no phone took it, and
+   * `saved: true` says the desktop Chat pane has the message regardless.
    */
   isAvailable(): boolean {
     return true;
@@ -327,15 +328,15 @@ export class MobileChatBridge implements ChatBridge {
     // as honest as it ever was — not-sent with today's reason.
     const profileId = this.profileForSession(input.sessionId);
     const machines = profileId ? this.linkedMachines(profileId) : [];
-    if (machines.length === 0) return { sent: false, reason: 'No phone is linked' };
+    if (machines.length === 0) return { sent: false, saved: true, reason: 'No phone is linked' };
 
     // Every linked phone gets it; one refusing does not cancel the others.
     const sent = machines.map(machineId => this.send(machineId, payload));
     const carried = sent.some(Boolean);
     if (carried && input.kind === undefined) this.chatMessageObserver?.(input.sessionId);
     return carried
-      ? { sent: true }
-      : { sent: false, reason: 'No linked phone accepted the message' };
+      ? { sent: true, saved: true }
+      : { sent: false, saved: true, reason: 'No linked phone accepted the message' };
   }
 
   /**

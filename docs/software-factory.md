@@ -20,7 +20,7 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | `factory-manager` | none | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. |
 | `sequence-manager` | none | yes | Runs one stream of work for the factory manager; spawns workers and reviewers. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
-| `reviewer` | none | no | Reads and reports. |
+| `reviewer` | none | no | Runs the tests on a checkout of one worker's branch, reads and reports. |
 
 The built-in roles come from code only (`BUILTIN_ROLES` in `role-manager.ts`); nothing is
 seeded. `roles.yaml` in the per-profile config dir (never the repo tree) stores only what the
@@ -218,14 +218,37 @@ graph TD
     T["targetBranch (main checkout)<br/>factory manager"] --> S["S-checkout-flow<br/>sequence manager"]
     S --> W1["P-0004-add-cart<br/>worker"]
     S --> W2["P-0005-pay-button<br/>worker"]
-    S -.->|reads project dir, no branch| R[reviewer]
+    W1 -.->|detached checkout review-P-0004-add-cart| R[reviewer]
     W1 -->|factory_merge by the SM| S
     S -->|factory_merge by the FM, then push| T
 ```
 
 A sequence manager is `write: none` yet still has a worktree: it exists so Helm can
 merge its workers into it. A reviewer neither writes nor spawns, so it has nothing to
-merge and reads from the project directory (it can `git diff` any branch).
+merge and gets no branch. It gets a **detached checkout of the branch it reviews** instead.
+
+### Reviewers: one per review, with tests on a checkout of their own
+
+In UAT the reviewer started in the project directory, which was checked out on the target
+branch. It could only read `git show` there, and nobody in the factory ever ran the tests on the
+branch being merged. A reused reviewer also kept the name of its first review.
+
+- `factory_spawn` with `roleId: reviewer` **requires `reviewOf`**: a worker (session id or name)
+  that the caller spawned and that has a branch of its own. Helm runs `git worktree add --detach`
+  at that branch's tip, under `<repo>.helm-worktrees/review-<branch>`. Detached means the branch
+  stays free for its own worktree, and there is no ref to clean up.
+- The reviewer session is **named after the branch** (`review-<branch>`), whatever `name` says,
+  so the name always follows the work under review.
+- The reviewer runs the project's tests in that checkout and reports the result with its verdict.
+  Build and test artefacts land in the checkout, never in the main working tree.
+- **When the reviewer's session goes, however it goes, the checkout goes with it.** That covers
+  a close, a crash (forced removal), a failed start and Helm's own cleanup. It is the only
+  removal Helm forces: what is in it is disposable. A reviewer's checkout is not a branch of its
+  own, so the close gate lets it close and `factory_merge` refuses it.
+- **A fresh reviewer per review.** The SM closes the reviewer after its verdict, and a
+  re-review after fixes starts a new one at the new tip. A name a live reviewer still works in
+  gets a suffix (`review-<branch>-2`). A leftover checkout that no session works in is replaced.
+  The name never makes the spawn fail.
 
 ## Spawning, worktrees and caps
 
@@ -560,7 +583,9 @@ waits for that SM's go, which arrives as a message; after the go it works throug
 managers and factory managers do not stop for plan approval.
 
 **Every worker is reviewed** (user's choice). The sequence manager starts a reviewer for each
-worker's finished branch, sends the findings back to the worker to fix, and only then merges.
+worker's finished branch (`reviewOf`). The reviewer runs the tests on its own checkout of that
+branch. The SM closes the reviewer after its verdict, sends the findings back to the worker to
+fix, and only then merges. A re-review gets a fresh reviewer.
 In the first UAT the brief said "when it needs one" and no reviewer ever ran.
 
 **Role-aware Helm prompts.** Helm's own reminders, such as the todos prompt, the stop

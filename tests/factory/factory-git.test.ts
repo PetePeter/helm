@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
+  git, worktreeWritableGitDirs, branchExists, createDetachedWorktree, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
   pushTargetBranch, pushTargetUrl, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -331,5 +331,22 @@ describe("Helm's own git calls run nothing the repository configures", () => {
     writeFileSync(join(root, 'ext-marker.txt'), '');
     await expect(git(repo, ['ls-remote', `ext::sh -c "echo ran > ${join(root, 'ext-ran.txt').replace(/\\/g, '/')}"`])).rejects.toThrow();
     expect(existsSync(join(root, 'ext-ran.txt'))).toBe(false);
+  });
+});
+
+describe('createDetachedWorktree', () => {
+  it('checks out a branch tip detached, leaving the branch free for its own worktree', async () => {
+    const wt = worktreePathFor(repo, 'P-1-x');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-1-x', path: wt });
+    commitFile(wt, 'b.txt', 'two\n');
+    const review = worktreePathFor(repo, 'review-P-1-x');
+
+    await createDetachedWorktree({ repoDir: repo, branch: 'P-1-x', path: review });
+
+    expect(sh(review, 'rev-parse', 'HEAD')).toBe(sh(wt, 'rev-parse', 'HEAD'));
+    expect(sh(review, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
+    expect(await worktreeRegistered(repo, review)).toBe(true);
+    await expect(createDetachedWorktree({ repoDir: repo, branch: 'P-1-x', path: review })).rejects.toThrow(/already exists/);
+    await expect(createDetachedWorktree({ repoDir: repo, branch: 'nope', path: worktreePathFor(repo, 'review-nope') })).rejects.toThrow(/does not exist/);
   });
 });

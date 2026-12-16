@@ -35,6 +35,16 @@ selected based on link state, and each bridge reports its result independently.
 One bridge failing never silences another: each send is isolated, and a throw
 becomes a `sent: false` row rather than propagating.
 
+### What `chat_send` reports
+
+The phone bridge journals every message before it pushes, and the desktop Chat
+pane reads that journal, so its row carries `saved: true` even when no phone took
+the live push. `chat_send` folds the rows into `{ sent, deliveredTo, notDelivered }`:
+`sent` is true when ANY surface has the reply, desktop Chat included
+(`deliveredTo: ['desktop chat (saved)']`), and `notDelivered` names the surfaces
+that did not take it live (`mobile: No phone is linked`). Reporting a journaled
+reply as not-sent made agents tell the user a delivered reply had failed.
+
 The registry is **unbounded**. A new surface uses one `register()` call and an
 interface implementation; the broker, service and MCP tools stay
 transport-neutral. `chat_send` is the sole MCP reply tool and routes through
