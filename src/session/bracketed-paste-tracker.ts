@@ -26,6 +26,8 @@ const CARRY_LENGTH = SEQUENCE_LENGTH - 1;
 export class BracketedPasteTracker {
   private enabled = new Map<string, boolean>();
   private carry = new Map<string, string>();
+  /** Sessions whose CLI has announced the mode at least once. */
+  private seen = new Set<string>();
 
   /** Feed a chunk of PTY output for a session. */
   observe(sessionId: string, chunk: string): void {
@@ -36,7 +38,10 @@ export class BracketedPasteTracker {
     MODE_PATTERN.lastIndex = 0;
     let last: RegExpExecArray | null = null;
     let match: RegExpExecArray | null;
-    while ((match = MODE_PATTERN.exec(scanned)) !== null) last = match;
+    while ((match = MODE_PATTERN.exec(scanned)) !== null) {
+      last = match;
+      if (match[1] === 'h') this.seen.add(sessionId);
+    }
 
     if (last) this.enabled.set(sessionId, last[1] === 'h');
 
@@ -46,6 +51,16 @@ export class BracketedPasteTracker {
   /** Whether the session's CLI currently has bracketed paste enabled. */
   isEnabled(sessionId: string): boolean {
     return this.enabled.get(sessionId) ?? false;
+  }
+
+  /**
+   * The CLI announced bracketed paste and has since turned it off: on Windows the PTY is an
+   * interactive cmd.exe, which never sets the mode, so this is how a CLI that quit looks. Claude Code
+   * also drops the mode for a moment when its trust dialog is answered, so a caller should let a
+   * fresh "off" settle before trusting it.
+   */
+  hasExited(sessionId: string): boolean {
+    return this.seen.has(sessionId) && !this.isEnabled(sessionId);
   }
 
   /**
@@ -73,12 +88,14 @@ export class BracketedPasteTracker {
   clear(sessionId: string): void {
     this.enabled.delete(sessionId);
     this.carry.delete(sessionId);
+    this.seen.delete(sessionId);
   }
 
   /** Forget every session. */
   clearAll(): void {
     this.enabled.clear();
     this.carry.clear();
+    this.seen.clear();
   }
 
   /** Size of the retained partial sequence — exposed so tests can pin the bound. */
