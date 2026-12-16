@@ -105,6 +105,9 @@ export interface HandoverArming {
   runWhenIdle(sessionId: string, run: () => Promise<void>): void;
 }
 
+/** Longest a quick compact counts as in flight before the safety net clears it. */
+export const QUICK_COMPACT_IN_FLIGHT_MAX_MS = 5 * 60_000;
+
 type SendInputOptions = { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean };
 type SendInputResult = { ok: true; verified: boolean; deliveryStatus: string; retryCount: number; codexBusySubmitRecoverySent: boolean };
 type SendTextOptions = { senderSessionId?: string; senderSessionName?: string; expectsResponse?: boolean; userPromptSource?: UserPromptSource; comfyProfileId?: string; comfyImageSizeId?: string; comfyInputImagePath?: string; comfyInputAttachmentIds?: string[]; source?: 'desktop' };
@@ -696,7 +699,13 @@ export class HelmSessionDeliveryService {
     logger.info(`[HelmSessionDelivery] session_quick_compact for "${session.name}" (${session.id}) → ${transcriptFile}`);
     this.compactsPending.add(session.id);
     this.quickCompactsInFlight.add(session.id);
-    const landed = () => this.quickCompactsInFlight.delete(session.id);
+    // Safety net: a reload that never lands must not keep a sleeping manager from ever waking.
+    const inFlightTimeout = setTimeout(() => {
+      if (!this.quickCompactsInFlight.delete(session.id)) return;
+      logger.warn(`[HelmSessionDelivery] Quick compact of "${session.name}" (${session.id}) still in flight after ${QUICK_COMPACT_IN_FLIGHT_MAX_MS / 60_000} min: reload never confirmed landed; clearing`);
+    }, QUICK_COMPACT_IN_FLIGHT_MAX_MS);
+    inFlightTimeout.unref?.();
+    const landed = () => { clearTimeout(inFlightTimeout); this.quickCompactsInFlight.delete(session.id); };
     const clear = () => this.clearSession(session.id, {
       ...(options.senderSessionId ? { senderSessionId: options.senderSessionId } : {}),
       ...(options.senderSessionName ? { senderSessionName: options.senderSessionName } : {}),
