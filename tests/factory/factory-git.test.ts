@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
+  git, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
   pushTargetBranch, pushTargetUrl, removeStrayWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -246,21 +246,6 @@ describe('pushTargetBranch', () => {
   });
 });
 
-describe('worktreeWritableGitDirs', () => {
-  it('names the admin dir and the shared objects, refs and logs of a linked worktree, but never hooks or config', async () => {
-    const path = worktreePathFor(repo, 'P-0001-thing');
-    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path });
-    const dirs = worktreeWritableGitDirs(path).map(dir => dir.replace(/\\/g, '/').toLowerCase());
-    const common = join(repo, '.git').replace(/\\/g, '/').toLowerCase();
-    expect(dirs).toEqual([`${common}/worktrees/p-0001-thing`, `${common}/objects`, `${common}/refs`, `${common}/logs`]);
-    expect(dirs.some(dir => /hooks|config/.test(dir))).toBe(false);
-  });
-
-  it('is empty for the main checkout and for a plain directory', () => {
-    expect(worktreeWritableGitDirs(repo)).toEqual([]);
-    expect(worktreeWritableGitDirs(root)).toEqual([]);
-  });
-});
 
 describe('pushTargetBranch pushes only to the URL Helm recorded', () => {
   it('refuses a remote that was repointed, leaving the new target untouched, and never pushes to a command transport', async () => {

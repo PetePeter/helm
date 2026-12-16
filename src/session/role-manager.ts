@@ -56,7 +56,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'You are a worker. Do the one plan you were given, and nothing else.',
       'Read the plan with plan_get before you start. Then send your parent a short plan (files to touch, tests to add) with session_send_text and wait for its go, which arrives as a message. After the go, work through without further check-ins.',
       'Work only inside your own worktree. Do not touch files outside it.',
-      'Commit your work in your worktree in small, clear commits. Run the tests before you say you are done.',
+      'Commit your work in small, clear commits with factory_commit (never git commit: your sandbox cannot write git metadata). Run the tests before you say you are done.',
       'When it is finished and committed, tell your parent "done" with session_send_text, with a two-line summary.',
       'If you are blocked or need a decision, message your parent and keep on with anything it does not block. Do not guess.',
       'Never merge, push, or create or delete branches or worktrees: your parent lands your work with factory_merge.',

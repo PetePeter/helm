@@ -15,8 +15,6 @@ import type { RoleDefinition } from '../types/factory.js';
 import type { HookProvider } from './hooks/hook-normaliser.js';
 
 export interface RoleSpawnOptions {
-  /** Extra directories a write:worktree session must be able to write (see worktreeWritableGitDirs). */
-  writableDirs?: readonly string[];
   /** Path of the claude settings file for this session (see claudeRoleSettings), when the provider is claude. */
   claudeSettingsPath?: string;
 }
@@ -44,10 +42,9 @@ export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | nul
       // the limit. Under "never" codex refuses MCP calls that need approval, so Helm's own tools are
       // pre-approved: without them a role cannot report, spawn or merge.
       const unattended = '-a never -c mcp_servers.helm.default_tools_approval_mode="approve"';
-      // A worktree's git metadata lives outside it, so a worker's commit needs those dirs writable too.
-      return role.write === 'none'
-        ? `--sandbox read-only ${unattended}`
-        : ['--sandbox workspace-write', ...(options.writableDirs ?? []).map(dir => `--add-dir "${dir}"`), unattended].join(' ');
+      // No --add-dir: codex never lets a sandbox write git metadata anyway (Helm commits for the worker
+      // with factory_commit), and `codex resume <id>` refuses --add-dir outright.
+      return `--sandbox ${role.write === 'none' ? 'read-only' : 'workspace-write'} ${unattended}`;
     }
     case 'claude': {
       if (!options.claudeSettingsPath) {

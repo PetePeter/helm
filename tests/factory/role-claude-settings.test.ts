@@ -27,7 +27,7 @@ describe('claude role settings', () => {
     expect(settings.permissions.deny).toContain(`Read(${claudeAbsolutePattern(dirname(h.paths.roleSettingsDir))}/**)`);
   });
 
-  it('keeps Helm\'s config out of a codex worker\'s writable set: only the worktree\'s own git dirs are added', async () => {
+  it('keeps Helm\'s config out of a codex worker\'s command: it gets no extra writable directory', async () => {
     const h = makeFactoryHarness({ git: true });
     const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false });
     const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
@@ -35,10 +35,8 @@ describe('claude role settings', () => {
     const plan = h.planManager.create(h.workDir, 'Thing', 'do it');
     await h.service.factorySpawn(sm.sessionId, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'codex' });
     const command = (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
-    const addedDirs = [...command.matchAll(/--add-dir "([^"]+)"/g)].map(match => match[1].replace(/\\/g, '/').toLowerCase());
-    expect(addedDirs.length).toBeGreaterThan(0);
+    expect(command).not.toContain('--add-dir');
     const configDir = dirname(h.paths.roleSettingsDir).replace(/\\/g, '/').toLowerCase();
-    for (const dir of addedDirs) expect(dir.startsWith(configDir), dir).toBe(false);
     expect(command.toLowerCase().replace(/\\/g, '/')).not.toContain(configDir);
   });
 });

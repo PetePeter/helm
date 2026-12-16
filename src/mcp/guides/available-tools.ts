@@ -144,6 +144,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'factory_remove_sequence', title: 'Remove Sequence from Factory', description: 'Remove a sequence from a factory (closes its sequence manager; plans kept); refused with reasons until factory_close_check for that sequence passes. User, non-factory sessions, or that factory\'s manager.' },
     { name: 'factory_add_sequence', title: 'Hand Sequence to Factory', description: 'Hand a plan sequence to a factory to build; its manager is told. User, non-factory sessions, or that factory\'s manager.' },
     { name: 'factory_ask', title: 'Ask the User (Factory)', description: 'Manager only: put a question to the user through your Helm chat and surface yourself.' },
+    { name: 'factory_commit', title: 'Commit Worktree', description: 'Worker only: commit everything in your own worktree (Helm runs git outside your sandbox).' },
     { name: 'factory_settle', title: 'Settle Factory Question', description: 'Manager only: settle your pending question (optional answer note) and clear your surfaced flag.' },
     { name: 'factory_set_paused', title: 'Pause or Resume Factory', description: 'User only: pause a factory (no spawn, no merge) or resume it.' },
     { name: 'factory_attach', title: 'Attach Session to Factory', description: 'Attach an ad hoc session to a factory so it can talk to the factory manager; no role limits, no worktree.' },

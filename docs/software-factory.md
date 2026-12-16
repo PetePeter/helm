@@ -727,6 +727,8 @@ a CLI whose hooks are installed.
 
 ## Chain of command, hooks and sandboxes
 
+**Helm commits for workers.** A codex sandbox never lets a CLI write git metadata, and a linked worktree's metadata lives in the main checkout's `.git` anyway, so a sandboxed worker cannot `git commit`. It calls `factory_commit {message}` instead: Helm runs `git add -A` and `git commit` in the caller's own worktree, outside the sandbox (refused off its branch, outside its worktree, or with nothing to commit). Codex roles therefore get no `--add-dir`, which also keeps `codex resume <id>` working: it refuses `--add-dir` outright. Confined roles run unattended (`-a never`, Helm's MCP tools pre-approved), and any sandbox-bypass flag in the CLI type's command is stripped.
+
 - The org is **FM -> SM -> worker/reviewer**. The factory manager may start only sequence
   managers; only a sequence manager starts workers and reviewers (and not another SM).
 - **Enforcement is a level, not a gate.** What a CLI type can enforce of a restricted role

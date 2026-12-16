@@ -22,12 +22,9 @@ describe('roleSpawnArgs', () => {
     }
   });
 
-  it('gives a sandboxed codex worker the git dirs a worktree commit needs, and gives nobody else any directory', () => {
-    const writableDirs = ['/m/.git/worktrees/w', '/m/.git/objects', '/m/.git/refs', '/m/.git/logs'];
-    const worker = roleSpawnArgs(role('worker'), 'codex', { writableDirs });
-    for (const dir of writableDirs) expect(worker).toContain(`--add-dir "${dir}"`);
-    expect(roleSpawnArgs(role('reviewer'), 'codex', { writableDirs })).not.toContain('--add-dir');
-    expect(roleSpawnArgs(role('worker'), 'claude', { writableDirs, claudeSettingsPath: SETTINGS })).not.toContain('--add-dir');
+  // Regression: `codex resume <id>` refuses --add-dir, so a worker never gets one (Helm commits for it).
+  it('gives no codex role an --add-dir', () => {
+    for (const roleId of ['worker', 'reviewer']) expect(roleSpawnArgs(role(roleId), 'codex')).not.toContain('--add-dir');
   });
 
   it('points a claude role at its settings file, and takes the file-writing tools away from a write:none one', () => {

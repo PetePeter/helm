@@ -368,29 +368,6 @@ export function samePath(left: string, right: string): boolean {
   return canon(left) === canon(right);
 }
 
-/**
- * The git directories a commit from a linked worktree must write, which sit OUTSIDE the worktree
- * (its `.git` is a file pointing at `<main>/.git/worktrees/<name>`): that admin dir, plus the
- * shared object store, refs and reflogs. Hooks and config are deliberately not among them, so a
- * sandboxed worker can commit but not plant a hook that Helm's own git calls would later run.
- * Empty for anything that is not a linked worktree.
- */
-export function worktreeWritableGitDirs(worktreeDir: string): string[] {
-  try {
-    const dotGit = join(worktreeDir, '.git');
-    if (!statSync(dotGit).isFile()) return [];
-    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'))?.[1];
-    if (!pointer) return [];
-    const adminDir = resolve(worktreeDir, pointer);
-    const commonPointer = existsSync(join(adminDir, 'commondir')) ? readFileSync(join(adminDir, 'commondir'), 'utf8').trim() : '';
-    const commonDir = commonPointer ? resolve(adminDir, commonPointer) : dirname(dirname(adminDir));
-    if (!isAbsolute(commonDir)) return [];
-    return [adminDir, join(commonDir, 'objects'), join(commonDir, 'refs'), join(commonDir, 'logs')];
-  } catch {
-    return [];
-  }
-}
-
 /** The main checkout a linked worktree belongs to (the parent of the shared git dir), or null when `worktreeDir` is not a linked worktree. */
 export function worktreeMainCheckout(worktreeDir: string): string | null {
   try {

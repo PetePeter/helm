@@ -2157,6 +2157,10 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.removeSequence(callerSessionId, factoryId, sequenceId);
   }
 
+  factoryCommit(callerSessionId: string | undefined, message: string) {
+    return this.factoryService.commit(callerSessionId, message);
+  }
+
   factorySettle(callerSessionId: string | undefined, answer?: string) {
     return this.factoryService.settle(callerSessionId, answer);
   }

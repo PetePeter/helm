@@ -23,7 +23,7 @@ import type { RoleDefinition } from '../types/factory.js';
 import { claudeRoleSettings, roleSpawnArgs, splitArgs, stripSandboxBypass } from './role-spawn-args.js';
 import { ensureCodexFolderTrusted } from './codex-folder-trust.js';
 import { resolveLoginDir } from './hooks/login-folders.js';
-import { worktreeMainCheckout, worktreeWritableGitDirs } from './factory-git.js';
+import { worktreeMainCheckout } from './factory-git.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inferCliProvider } from './hooks/hook-providers.js';
@@ -298,7 +298,6 @@ function resolveRoleArgs(
     : undefined;
   if (provider === 'codex' && role.write === 'worktree' && cwd) trustCodexFolder(params, cwd);
   const args = roleSpawnArgs(role, provider, {
-    writableDirs: role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : [],
     ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
   });
   return args ? { args, role } : { args };

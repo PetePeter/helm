@@ -957,6 +957,35 @@ export class HelmFactoryService {
   }
 
   /**
+   * Commit everything in the caller's own worktree (factory_commit). A sandboxed CLI cannot write the
+   * worktree's git metadata (it lives in the main checkout's .git, which codex never lets a sandbox
+   * write), so Helm makes the commit for it, outside the sandbox. Only a member with a Helm branch,
+   * standing in its own worktree on that branch, may commit; an empty change is refused.
+   */
+  async commit(callerSessionId: string | undefined, message: string): Promise<{ ok: true; sha: string; branch: string }> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller?.factoryId) throw new Error('factory_commit is for a factory member working in its own worktree');
+    const text = message.trim();
+    if (!text) throw new Error('factory_commit needs a commit message');
+    const factory = this.factories().get(caller.factoryId);
+    const project = factory ? this.deps.projectStore?.getById(factory.projectId) : undefined;
+    if (!project) throw new Error('The factory\'s project no longer exists');
+    const dir = ownWorktree(caller, project.canonicalPath);
+    if (!dir || !caller.factoryBranch) throw new Error(`"${caller.name}" has no worktree of its own: only a member factory_spawn gave a branch may commit`);
+    return this.inRepo(project.canonicalPath, async () => {
+      const branch = await factoryGit.currentBranch(dir);
+      if (branch !== caller.factoryBranch) throw new Error(`Your worktree is on ${branch ?? 'a detached HEAD'}, not your branch ${caller.factoryBranch}: switch back before committing`);
+      await factoryGit.git(dir, ['add', '-A']);
+      const staged = (await factoryGit.git(dir, ['diff', '--cached', '--name-only'])).trim();
+      if (!staged) throw new Error('Nothing to commit: the worktree has no changes');
+      await factoryGit.git(dir, ['commit', '-m', text]);
+      const sha = (await factoryGit.git(dir, ['rev-parse', 'HEAD'])).trim();
+      logger.info(`[Factory] ${caller.name} committed ${sha.slice(0, 8)} on ${branch}`);
+      return { ok: true as const, sha, branch };
+    });
+  }
+
+  /**
    * Hand a sequence to a factory (factory_add_sequence): the user, any session outside a factory, or the
    * factory's own manager. Members of any factory are refused otherwise. Idempotent; the FM is told.
    */

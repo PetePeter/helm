@@ -1969,6 +1969,12 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_commit',
+    title: 'Commit Worktree',
+    description: 'Factory worker only. Commit everything changed in YOUR worktree on your branch (git add -A + commit, done by Helm outside your sandbox). Use this instead of git commit: a sandboxed CLI cannot write the worktree\'s git metadata. Refused when nothing changed. Returns the commit sha.',
+    inputSchema: { type: 'object', properties: { message: { type: 'string', description: 'The commit message.' } }, required: ['message'], additionalProperties: false },
+  },
+  {
     name: 'factory_settle',
     title: 'Settle Factory Question',
     description: 'Factory manager / sequence manager only. Fold back after the user has answered: clears your pending question and your surfaced flag (the chat history stays) and records it as settled, with a short note of the answer if you pass one. Only you decide when; the user answering does not settle by itself.',

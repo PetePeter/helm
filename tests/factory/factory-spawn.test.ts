@@ -248,14 +248,13 @@ describe('factory_spawn: a role on a CLI that cannot enforce it starts, and says
 });
 
 describe('factory_spawn: a codex worker', () => {
-  it('starts sandboxed to its worktree with the git dirs a commit needs added as writable', async () => {
+  it('starts sandboxed to its worktree alone (Helm commits for it), unattended', async () => {
     const { h, sm, plan } = await setup();
     const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'codex' });
     const command = (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
     expect(command).toContain('--sandbox workspace-write');
-    expect(command).toMatch(/--add-dir "[^"]*worktrees[^"]*"/);
-    expect(command).toMatch(/--add-dir "[^"]*objects"/);
-    expect(command).not.toMatch(/hooks|config/);
+    expect(command).toContain('-a never');
+    expect(command).not.toContain('--add-dir');
     expect(worker.worktree).toBeDefined();
   });
 });
