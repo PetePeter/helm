@@ -56,7 +56,7 @@ export interface FactorySpawnResult {
 }
 
 export interface FactoryMergeStep {
-  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze';
+  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze' | 'untracked files';
   ok: boolean;
   detail: string;
 }
