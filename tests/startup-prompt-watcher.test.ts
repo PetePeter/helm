@@ -4,6 +4,7 @@ import * as YAML from 'yaml';
 import type { CliTypeConfig } from '../src/config/loader.js';
 import { serializeSession } from '../src/session/session-persistence.js';
 import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
+import { CLAUDE_FOLDER_TRUST_PROMPT } from '../src/config/startup-prompt-rules.js';
 import { ansiEscapeSplitInsideText, ansiSplit, knownStartupPromptText } from './fixtures/startup-prompts.js';
 
 const shipped = Object.values(YAML.parse(readFileSync(new URL('../src/config/cli-types.yaml', import.meta.url), 'utf8')) as Record<string, CliTypeConfig>);
@@ -160,6 +161,41 @@ describe('StartupPromptWatcher', () => {
     vi.runAllTimers();
     expect(blocked).not.toHaveBeenCalled();
     watcher.dispose();
+  });
+
+  describe("Claude Code's current folder-trust prompt", () => {
+    it('is detected with the options and footer below the question, naming its rule', () => {
+      const { watcher, updateSession } = makeWatcher();
+      const blocked = vi.fn();
+      watcher.on('blocked', blocked);
+      watcher.watch({ sessionId: 'trust', cliType: 'claude' });
+      for (const chunk of ansiSplit(knownStartupPromptText.claudeFolderTrust)) watcher.processOutput('trust', chunk);
+
+      expect(updateSession).toHaveBeenCalledWith('trust', { blockedOn: 'startup-prompt' });
+      expect(blocked).toHaveBeenCalledWith(expect.objectContaining({ rule: CLAUDE_FOLDER_TRUST_PROMPT.regex, repeat: false }));
+      watcher.dispose();
+    });
+
+    it('clears once Claude moves past it to its own screen', () => {
+      const { watcher, updateSession } = makeWatcher();
+      watcher.watch({ sessionId: 'trusted', cliType: 'claude' });
+      watcher.processOutput('trusted', knownStartupPromptText.claudeFolderTrust);
+      watcher.processOutput('trusted', '\r\n\x1b[2K\x1b[1A\x1b[2K Welcome to Claude Code!\r\n\r\n cwd: X:\\repo.helm-worktrees\\w1\r\n> ');
+      expect(updateSession).toHaveBeenLastCalledWith('trusted', { blockedOn: undefined });
+      watcher.dispose();
+    });
+
+    it('stays blocked past the startup window while nobody has answered it', () => {
+      const { watcher, updateSession } = makeWatcher();
+      watcher.watch({ sessionId: 'slow', cliType: 'claude' });
+      watcher.processOutput('slow', knownStartupPromptText.claudeFolderTrust);
+      vi.advanceTimersByTime(180_000);
+      expect(updateSession).toHaveBeenLastCalledWith('slow', { blockedOn: 'startup-prompt' });
+
+      watcher.processOutput('slow', '\r\n Welcome to Claude Code!\r\n> ');
+      expect(updateSession).toHaveBeenLastCalledWith('slow', { blockedOn: undefined });
+      watcher.dispose();
+    });
   });
 
   it('keeps blockedOn out of serialized session data', () => {

@@ -56,6 +56,7 @@ import {
   type ReminderId,
 } from '../session/reminder-delivery.js';
 import { DEFAULT_MAX_AUTO_CONTINUES, type LoopConfig } from '../session/hooks/loop-driver.js';
+import { BUILT_IN_STARTUP_PROMPTS } from './startup-prompt-rules.js';
 import {
   isHookInjectionId,
   type HookInjectionId,
@@ -149,22 +150,6 @@ export interface PatternRule {
 
 /** A startup-only prompt detector rule; it can observe text but cannot take an action. */
 export type StartupPromptRule = Pick<PatternRule, 'regex'>;
-
-const TRUST_FOLDER_PROMPT: StartupPromptRule = {
-  regex: 'do\\s+you\\s+trust\\s+the\\s+files\\s+in\\s+this\\s+folder\\?',
-};
-
-const BUILT_IN_STARTUP_PROMPTS: Record<'claude' | 'codex' | 'copilot', StartupPromptRule[]> = {
-  claude: [TRUST_FOLDER_PROMPT],
-  codex: [
-    { regex: 'do\\s+you\\s+trust\\s+the\\s+contents\\s+of\\s+this\\s+directory\\?' },
-    { regex: 'allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder' },
-  ],
-  copilot: [
-    { regex: 'confirm\\s+folder\\s+trust' },
-    TRUST_FOLDER_PROMPT,
-  ],
-};
 
 /**
  * Rules Helm ships per CLI family, kept out of the user's editable list.

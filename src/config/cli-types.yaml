@@ -27,6 +27,7 @@
     export: /export {path}{Enter} {Wait 5000}
   startupPrompts:
     - regex: 'do\s+you\s+trust\s+the\s+files\s+in\s+this\s+folder\?'
+    - regex: 'yes,\s+i\s+trust\s+this\s+folder[\s\S]{0,200}?enter\s+to\s+confirm[^\n]*'
   # Model context window fallback for the phone's context badge. Claude's
   # statusline reports the actual window when a custom status line is configured;
   # transcripts do not, so this also covers sessions without that integration.
