@@ -9,6 +9,7 @@
  */
 
 import { reactive } from 'vue';
+import { ADHOC } from '../components/settings/tools/role-form.js';
 import type { HookDenyRule } from '../../src/session/hooks/hook-policy.js';
 import { isValidContextLimits, type ContextLimits } from '../../src/session/context-limits.js';
 import { getTerminalManager } from '../runtime/terminal-provider.js';
@@ -249,6 +250,8 @@ export const dirPicker = reactive({
   loading: false,
   error: '',
   requestId: 0,
+  /** The New session role choice. Kept across close, so "Choose another tool" carries it to the next picker. */
+  roleId: ADHOC,
 });
 export function openDirPicker(
   cliType: string,
@@ -275,6 +278,9 @@ export function closeDirPicker(): void {
   dirPicker.machineId = '';
   dirPicker.loading = false;
   dirPicker.error = '';
+  // A finished or cancelled New session starts the next one as Ad hoc. "Choose another tool" only hides
+  // the picker (no close), so its role carries over.
+  dirPicker.roleId = ADHOC;
 }
 
 // ============================================================================

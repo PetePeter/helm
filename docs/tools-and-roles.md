@@ -87,6 +87,43 @@ only partly" note, and the validation state when no tool enforces a role fully. 
 restricted role to a weaker tool is allowed. `factory_spawn` and `session_create` return the
 warning as `roleWarning`, and `factory_spawn` also posts it into the manager's chat.
 
+## Role picker (New session)
+
+The warning belongs where the choice is made. On this PC, the directory picker of a New session
+(Quick Spawn → tool → directory) carries a **Role** row: Ad hoc first ("no limits to enforce"),
+then every role with its write scope and its level on the chosen tool, read from the same
+`factory:roles` + `factory:enforcement` the Roles page uses and arranged by `enforcement-view.ts`
+(`rolePickerOptions`, `rolePickerWarning`). The renderer computes no level of its own.
+
+```mermaid
+graph LR
+  QS[QuickSpawnModal: tool] --> DP[DirPickerModal: role + folder]
+  DP -->|Ad hoc| PS[pty:spawn]
+  DP -->|role| CR[session:create-with-role]
+  MCP[session_create] --> CS
+  CR --> CS[HelmControlService.createSession]
+  CS --> SC[spawnCli: role limits, level recorded]
+  DP -->|Choose another tool| QS
+```
+
+- **Full** or Ad hoc: choosing a folder starts the session, as before.
+- **Partial** / **None**: a warning box shows the same text `session_create` returns as
+  `roleWarning` (None is worded more strongly). Choosing a folder then focuses **Start anyway**;
+  **Choose another tool** reopens Quick Spawn on the current tool and keeps the role choice.
+- A role `session_create` cannot start is listed but disabled with its reason. Today that is a
+  worktree role (Worker): only `factory_spawn` makes its worktree. The rule is
+  `sessionCreateRoleBlock` in `role-enforcement.ts`; the service throws its `error`, and the
+  picker shows its `hint`, so the two cannot drift.
+- A role spawn is `session_create`'s spawn: `session:create-with-role` calls
+  `HelmControlService.createSession`, which the MCP dispatcher also calls. The session gets the
+  role's brief, spawn limits and recorded level exactly as over MCP. A pending plan context
+  travels as its initial prompt.
+- Remote-machine spawns have no Role row: the peer spawn takes no role.
+
+Pad: ▲ from the top of a list reaches the Role row, ◀▶ step through the startable roles, ▼ or A
+go back to the list. On the warning buttons, ◀▶ switch between them, A activates, B returns to
+the list.
+
 ## Gamepad and narrow
 
 The pages keep the Settings model: ◀▶ switch pane (list ⇔ detail), ▲▼ move, A activate,
@@ -109,4 +146,6 @@ tab kept in view, and two-column rows stack.
 | `renderer/components/settings/tools/{role-form,enforcement-view,account-view,tool-status-view}.ts` | Pure view logic, tested in `tests/tools-roles-view.test.ts` |
 | `renderer/components/settings/tools/tools-shared.css` | One look for both pages |
 | `src/session/quota-cap.ts` | The per-account cap rule |
-| `src/electron/ipc/factory-handlers.ts` | `factory:role-set`, `factory:role-delete`, `factory:role-usage`, `factory:accounts` |
+| `src/electron/ipc/factory-handlers.ts` | `factory:role-set`, `factory:role-delete`, `factory:role-usage`, `factory:accounts`, `session:create-with-role` |
+| `renderer/components/modals/DirPickerModal.vue`, `renderer/composables/useRolePicker.ts` | The New session role row and warning |
+| `src/session/role-enforcement.ts` | Level derivation, the warning wording, and `sessionCreateRoleBlock` |

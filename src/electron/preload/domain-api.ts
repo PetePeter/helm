@@ -1361,7 +1361,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Per CLI type id and restricted role id: how much of the role that CLI can enforce (full | partial | none) and why. */
   factoryEnforcement: (): Promise<RoleEnforcementTable> => ipcRenderer.invoke('factory:enforcement'),
   /** New session with a role: the same spawn as session_create. roleWarning is set when the tool enforces the role only partly or not at all. */
-  createSessionWithRole: (params: { cliType: string; dirPath: string; roleId: string }): Promise<{ id: string; roleWarning?: string }> =>
+  createSessionWithRole: (params: { cliType: string; dirPath: string; roleId: string; initialPrompt?: string }): Promise<{ id: string; roleWarning?: string }> =>
     ipcRenderer.invoke('session:create-with-role', params),
   /** Create or patch a role (the Roles page); adhoc is refused. */
   factoryRoleSet: (input: Partial<RoleDefinition> & { id: string }): Promise<RoleDefinition> => ipcRenderer.invoke('factory:role-set', input),

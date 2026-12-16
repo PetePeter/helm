@@ -101,7 +101,7 @@ function makeService(): HelmControlService {
     })),
     exportDirectory: vi.fn((dirPath: string) => ({ dirPath, items: [], dependencies: [] })),
     exportItem: vi.fn((id: string) => ({ item: { id, dirPath: '/proj', title: 'Task', description: 'Desc', status: 'ready' }, dependencies: [] })),
-    spawnCli: vi.fn((cliType: string, dirPath: string, name: string) => ({ id: 's2', name, cliType, workingDir: dirPath })),
+    createSession: vi.fn(async (_caller: string | undefined, p: { cliType: string; dirPath: string; name?: string }) => ({ id: 's2', name: p.name, cliType: p.cliType, workingDir: p.dirPath })),
     listSessions: vi.fn((dirPath?: string, projectId?: string) => [{ id: 's1', name: 'Claude', cliType: 'claude-code', ...(dirPath ? { workingDir: dirPath } : {}), ...(projectId ? { projectId } : {}) }]),
     getSession: vi.fn((sessionId: string) => ({ id: sessionId, name: 'Claude', cliType: 'claude-code' })),
     lookupSession: vi.fn((sessionId: string) => ({ id: sessionId, name: 'Claude' })),
@@ -1342,7 +1342,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       },
     });
     const json = await response.json();
-    expect((service.spawnCli as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('codex', 'X:\\coding\\gamepad-cli-hub', 'Builder', {});
+    expect((service.createSession as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(undefined, { cliType: 'codex', dirPath: 'X:\\coding\\gamepad-cli-hub', name: 'Builder' });
     expect(toolPayload(json)).toEqual({ id: 's2', name: 'Builder', cliType: 'codex', workingDir: 'X:\\coding\\gamepad-cli-hub' });
   });
 
