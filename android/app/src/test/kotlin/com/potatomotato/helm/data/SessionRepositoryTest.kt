@@ -547,5 +547,30 @@ class SessionRepositoryTest {
         assertEquals(2560, session.comfyUiImageSizes.single().height)
     }
 
+    @Test
+    fun `factory fields parse into a membership, unknown roles fall back to adhoc, old rows have none`() {
+        val parsed = SessionWire.parseList(
+            listOf(
+                JSONObject(mapOf(
+                    "id" to "w", "factoryId" to "f1", "factoryName" to "Mill", "factoryRoleId" to "worker",
+                    "parentSessionId" to "fm", "roleEnforcement" to "partial", "surfaced" to true,
+                )),
+                JSONObject(mapOf("id" to "x", "factoryId" to "f1", "factoryRoleId" to "inspector", "roleEnforcement" to "bogus")),
+                JSONObject(mapOf("id" to "plain", "factoryRoleId" to "worker")),
+            ).toJsonArray(),
+        )!!.associateBy { it.id }
+
+        assertEquals(
+            FactoryMembership("f1", "Mill", FactoryRole.Worker, "fm", "partial", surfaced = true),
+            parsed.getValue("w").factory,
+        )
+        assertEquals(
+            FactoryMembership("f1", null, FactoryRole.Adhoc, null, null, surfaced = false),
+            parsed.getValue("x").factory,
+        )
+        // No factoryId = no factory, whatever else the row claims (and every older desktop).
+        assertNull(parsed.getValue("plain").factory)
+    }
+
     private fun List<JSONObject>.toJsonArray(): JSONArray = JSONArray().also { array -> forEach(array::put) }
 }

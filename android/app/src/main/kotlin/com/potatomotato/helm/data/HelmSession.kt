@@ -86,6 +86,8 @@ data class HelmSession(
     val eta: SessionEta? = null,
     /** Open and waiting todos carried by the desktop session row. */
     val todos: List<SessionTodo> = emptyList(),
+    /** Software Factory membership; null for a session in no factory (and from an older desktop). */
+    val factory: FactoryMembership? = null,
 ) {
     /** Lock / frozen / keep-warm / scheduled, as the desktop row shows them — every one that applies. */
     fun statusIcons(nowMs: Long): String = listOfNotNull(
@@ -125,6 +127,41 @@ data class HelmSession(
 }
 
 enum class CacheStage { Fresh, Expired, Frozen }
+
+/**
+ * A session's place in a Software Factory, as the desktop's session_list states it.
+ * [parentSessionId] is set only when the spawner is in the same factory, so a
+ * member without one is a root of its factory's tree.
+ */
+data class FactoryMembership(
+    val factoryId: String,
+    /** Null when the desktop could not name it; the list falls back to the id. */
+    val factoryName: String?,
+    val role: FactoryRole,
+    val parentSessionId: String?,
+    /** "partial" or "none" when the role is not fully enforced on this CLI. */
+    val roleEnforcement: String?,
+    /** A manager with a question to the user open. */
+    val surfaced: Boolean,
+)
+
+/**
+ * The factory roles the desktop badges. Mirrors renderer/factory/factory-roles.ts:
+ * absent or unknown role ids are [Adhoc], so a role a newer desktop invents
+ * still gets a row instead of being dropped.
+ */
+enum class FactoryRole(val wireId: String, val tag: String, val opensChat: Boolean) {
+    FactoryManager("factory-manager", "FM", opensChat = true),
+    SequenceManager("sequence-manager", "SM", opensChat = true),
+    Worker("worker", "W", opensChat = false),
+    Reviewer("reviewer", "R", opensChat = false),
+    Adhoc("adhoc", "ADHOC", opensChat = false),
+    ;
+
+    companion object {
+        fun of(wireId: String?): FactoryRole = entries.firstOrNull { it.wireId == wireId } ?: Adhoc
+    }
+}
 
 data class ComfyUiProfile(val id: String, val name: String, val kind: String, val supportsImageSize: Boolean = false, val maxReferenceImages: Int = 1)
 data class ComfyUiImageSize(val id: String, val name: String, val width: Int, val height: Int)
@@ -279,6 +316,20 @@ object SessionWire {
             noPromptCache = summary.opt("noPromptCache") == true,
             eta = parseEta(summary.optJSONObject("eta")),
             todos = parseTodos(summary.optJSONArray("todos")),
+            factory = parseFactory(summary),
+        )
+    }
+
+    private fun parseFactory(summary: JSONObject): FactoryMembership? {
+        fun text(key: String) = (summary.opt(key) as? String)?.takeIf { it.isNotBlank() }
+        val factoryId = text("factoryId") ?: return null
+        return FactoryMembership(
+            factoryId = factoryId,
+            factoryName = text("factoryName"),
+            role = FactoryRole.of(text("factoryRoleId")),
+            parentSessionId = text("parentSessionId"),
+            roleEnforcement = text("roleEnforcement")?.takeIf { it == "partial" || it == "none" },
+            surfaced = summary.opt("surfaced") == true,
         )
     }
 
