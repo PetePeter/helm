@@ -71,7 +71,11 @@ internal fun TabletScaffold(
         androidx.compose.foundation.layout.Column(modifier = state.modifier.fillMaxSize().background(HelmColors.Bg)) {
             TabletHomeAppBar(state, actions)
             if (homeTab == com.potatomotato.helm.ui.components.HomeTab.Factory) {
-                com.potatomotato.helm.ui.factory.FactoryScreen(factories = state.factories, actions = actions.root.factory)
+                com.potatomotato.helm.ui.factory.FactoryScreen(
+                    factories = state.factories,
+                    actions = actions.root.factory,
+                    focusFactoryId = state.factoryFocusId,
+                )
             } else {
                 com.potatomotato.helm.ui.tasks.UserTasksScreen(client = state.userTasks, projectName = state.projectNameOf)
             }

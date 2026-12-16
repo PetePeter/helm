@@ -280,6 +280,64 @@ class HelmHomeStateTest {
     }
 
     @Test
+    fun `factory tab jumps to the factory page and back returns to the same chat and tab`() {
+        val state = HelmHomeState().apply { selectSession("member"); sessionTab = SessionTab.Artifacts }
+
+        state.chooseSessionTab(SessionTab.Factory)
+
+        assertNull(state.selectedSessionId)
+        assertEquals(HomeTab.Factory, state.homeTab)
+        assertEquals(SessionTab.Artifacts, state.sessionTab)
+        assertEquals("member", state.factoryFocusSessionId)
+
+        state.backAtRoot(exitAlreadyPrompted = false)
+
+        assertEquals("member", state.selectedSessionId)
+        assertEquals(SessionTab.Artifacts, state.sessionTab)
+        assertEquals(HomeTab.Sessions, state.homeTab)
+        assertNull(state.factoryFocusSessionId)
+        assertFalse(state.leaving)
+    }
+
+    @Test
+    fun `opening a session from the factory page forgets the return point`() {
+        val state = HelmHomeState().apply { selectSession("member") }
+        state.chooseSessionTab(SessionTab.Factory)
+
+        state.selectSession("fm")
+        state.clearSessionSelection()
+        state.backAtRoot(exitAlreadyPrompted = false)
+
+        assertNull(state.selectedSessionId)
+        assertNull(state.factoryFocusSessionId)
+    }
+
+    @Test
+    fun `choosing another root tab forgets the return point`() {
+        val state = HelmHomeState().apply { selectSession("member") }
+        state.chooseSessionTab(SessionTab.Factory)
+
+        state.selectHomeTab(HomeTab.Plans)
+        state.selectHomeTab(HomeTab.Factory)
+        state.backAtRoot(exitAlreadyPrompted = false)
+
+        assertNull(state.selectedSessionId)
+        assertEquals(HomeTab.Plans, state.homeTab)
+    }
+
+    @Test
+    fun `factory return point survives rotation`() {
+        val state = HelmHomeState().apply { selectSession("member"); sessionTab = SessionTab.Terminal }
+        state.chooseSessionTab(SessionTab.Factory)
+
+        val restored = roundTrip(state)
+        restored.backAtRoot(exitAlreadyPrompted = false)
+
+        assertEquals("member", restored.selectedSessionId)
+        assertEquals(SessionTab.Terminal, restored.sessionTab)
+    }
+
+    @Test
     fun `Saver round trip keeps every saved selection and navigation field`() {
         val state = HelmHomeState().apply {
             selectedSessionId = "session"

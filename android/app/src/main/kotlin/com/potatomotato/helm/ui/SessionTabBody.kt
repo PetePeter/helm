@@ -70,5 +70,7 @@ internal fun SessionTabBody(
             )
         }
 
+        // A jump to the root Factory page; it never becomes the shown tab.
+        SessionTab.Factory -> Unit
     }
 }

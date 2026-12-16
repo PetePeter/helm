@@ -121,6 +121,7 @@ internal fun PhoneSessionContent(state: PhoneScaffoldState, actions: PhoneScaffo
                 activity = targetSession.activity,
                 linkState = state.linkState,
                 tab = home.sessionTab,
+                inFactory = targetSession.factory != null,
                 onSelectTab = actions.session.onSelectTab,
                 onBack = actions.session.onBackToList,
                 onOverflow = actions.session.onOverflow,

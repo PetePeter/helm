@@ -118,7 +118,11 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     onPairDesktop = actions.root.onPairDesktop,
                 )
 
-                HomeTab.Factory -> FactoryScreen(factories = state.factories, actions = actions.root.factory)
+                HomeTab.Factory -> FactoryScreen(
+                    factories = state.factories,
+                    actions = actions.root.factory,
+                    focusFactoryId = state.factoryFocusId,
+                )
 
                 HomeTab.Plans -> ProjectScoped(
                     projects = LoadViews.projects(state.projectsState),
