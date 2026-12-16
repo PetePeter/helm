@@ -57,11 +57,11 @@ describe('floor pad navigation', () => {
     expect(walk(rows, id.member('w-b'), 'down', 'down')).toBe(id.member('sm3'));
   });
 
-  it('puts the intake on one row between the managers and the lanes, walked left to right', () => {
-    const rows = floor({ intake: [{ planId: 'P-1' }, { planId: 'P-2' }] });
-    expect(walk(rows, id.member('fm'), 'down')).toBe(id.intake('P-1'));
-    expect(walk(rows, id.intake('P-1'), 'right')).toBe(id.intake('P-2'));
-    expect(walk(rows, id.intake('P-2'), 'down')).toBe(id.member('sm1'));
+  it('puts the sequence picker on one row between the managers and the lanes, walked left to right', () => {
+    const rows = floor({ available: [{ id: 's1' }, { id: 's2' }] });
+    expect(walk(rows, id.member('fm'), 'down')).toBe(id.pickSequence('s1'));
+    expect(walk(rows, id.pickSequence('s1'), 'right')).toBe(id.pickSequence('s2'));
+    expect(walk(rows, id.pickSequence('s2'), 'down')).toBe(id.member('sm1'));
     expect(walk(floor(), id.member('fm'), 'down')).toBe(id.member('sm1'));
   });
 

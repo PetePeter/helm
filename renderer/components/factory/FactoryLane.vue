@@ -40,12 +40,13 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
         <span class="factory-lane__fill" :style="{ width: `${lane.total ? (lane.done.length / lane.total) * 100 : 0}%` }" />
       </div>
       <FactoryMemberRow
-        v-if="views.get(lane.manager.member.sessionId)"
+        v-if="lane.manager && views.get(lane.manager.member.sessionId)"
         :row="lane.manager"
         :view="views.get(lane.manager.member.sessionId)!"
         :active="lane.manager.member.sessionId === activeSessionId"
         @open="forward"
       />
+      <span v-else-if="!lane.manager" class="factory-lane__waiting">Waiting for a sequence manager</span>
       <div class="factory-lane__counters">
         <AppButton
           variant="ghost"
@@ -113,6 +114,7 @@ const forward = (id: string, view: FactorySessionView) => emit('open', id, view)
 }
 .factory-lane__name { flex: 1; min-width: 0; font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
 .factory-lane__count { font-size: var(--font-size-sm); color: var(--text-secondary); }
+.factory-lane__waiting { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .factory-lane__progress {
   height: 4px;
   border-radius: 2px;

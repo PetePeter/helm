@@ -2,7 +2,7 @@
  * Gamepad movement on the factory floor, as pure data.
  *
  * The pane is laid out as rows of stops: the header (switcher, New factory, Pause, Settings), the ask banner,
- * the factory managers, the intake, one row per SM lane, the attached sessions,
+ * the factory managers, the sequence picker, one row per lane, the attached sessions,
  * the rail, then the event log toggle. Up/down moves between rows, left/right
  * within one. A lane row runs head (SM row, Queued, Done) -> In progress -> Review
  * -> Ready, so empty columns cost nothing. Up/down keeps the column where the target row has it.
@@ -21,7 +21,7 @@ export const floorFocusId = {
   settings: 'factory:settings',
   banner: 'factory-pending',
   member: (sessionId: string) => `member:${sessionId}`,
-  intake: (planId: string) => `intake:${planId}`,
+  pickSequence: (sequenceId: string) => `pick:${sequenceId}`,
   laneQueued: (laneId: string) => `lane:${laneId}:queued`,
   laneDone: (laneId: string) => `lane:${laneId}:done`,
   railAsk: (sessionId: string) => `rail-ask:${sessionId}`,
@@ -45,8 +45,8 @@ export interface FloorLayoutInput {
   hasSwitcher: boolean;
   /** The banner exists and its asker is running (a disabled banner is no stop). */
   bannerOpenable: boolean;
-  /** The factory's intake items, shown under the managers. */
-  intake?: readonly { planId: string }[];
+  /** Project sequences the user can hand to the factory, shown under the managers. */
+  available?: readonly { id: string }[];
   /** Undefined while the rail is hidden. */
   rail?: { open: readonly { sessionId: string; askerLive: boolean }[]; settled: readonly unknown[] };
   /** The event log has entries: its toggle is the floor's last stop (its rows are display only). */
@@ -60,10 +60,10 @@ export function floorRows(input: FloorLayoutInput): FloorRow[] {
   const rows: FloorRow[] = [header.map(id => ({ id, column: 0 }))];
   if (input.bannerOpenable) rows.push([{ id: floorFocusId.banner, column: 0 }]);
   rows.push(...flat(input.managers.map(row => floorFocusId.member(row.member.sessionId))));
-  rows.push((input.intake ?? []).map(item => ({ id: floorFocusId.intake(item.planId), column: 0 })));
+  rows.push((input.available ?? []).map(item => ({ id: floorFocusId.pickSequence(item.id), column: 0 })));
 
   for (const lane of input.board?.lanes ?? []) {
-    const head: string[] = [floorFocusId.member(lane.manager.member.sessionId)];
+    const head: string[] = lane.manager ? [floorFocusId.member(lane.manager.member.sessionId)] : [];
     // Queued / Done are disabled without a plans directory, so they are no stop.
     if (lane.dirPath) head.push(floorFocusId.laneQueued(lane.id), floorFocusId.laneDone(lane.id));
     const row: FloorRow = head.map(id => ({ id, column: 0 }));

@@ -117,9 +117,9 @@ Chat only needs the active session to change, so it never touches the terminal.
 
 | Area | Rule |
 |------|------|
-| Header | Name (a switcher when several factories exist), ＋ New factory, target branch, `workers/max`, push on/off, intake count (only while non-zero), "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused`; a quota cap pill while `cap.state` is not `ok` |
+| Header | Name (a switcher when several factories exist), ＋ New factory, target branch, `workers/max`, push on/off, "n ready to start" (`readyCount`: plans that can be started now, not plans awaiting merge), quota meters, Pause/Resume toggle, ⚙ Settings; a "⏸ Paused by you" pill while `paused`; a quota cap pill while `cap.state` is not `ok` |
 | Quota meters | Freshest 5h and weekly reading per CLI type among the factory's members; stale readings ignored like the session ring; amber/red thresholds shared with the ring |
-| Body | The FM row, the intake (one button per item: P-id, title, age; it opens plan mode on the plan's directory, like Queued), then the [board](#board); the asks rail on the right while any ask is open or settled |
+| Body | The FM row, the **sequence picker** (one `＋ title done/total` button per open project sequence the factory does not build yet — not listed, no SM lane, not finished; A hands it over via `factory:add-sequence`, the same path as `factory_add_sequence`, and its manager is told), then the [board](#board). The user picks sequences, never loose plans: sequence-less plans stay the factory manager's intake (factory_status) and are not shown here; the asks rail on the right while any ask is open or settled |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), name, branch, mission line, ETA, ⌨ 💬 ⋮ (the plan id sits in the card head, never twice) |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
 | New factory | "＋ New factory" next to the name/switcher, the empty state's button, the session list's "＋ New factory" (beside "＋ New Group"), and the session menu's "🏭 New factory…" (right after New Session) all call `openNewFactory(projectId)`. See [New factory](#new-factory) |
@@ -174,8 +174,10 @@ existing data only — the FactoryNode plus the plans store — by the pure
 
 **Bands.** A band is an SM, in tree order, keyed by its session id. Its sequence
 fills it once one of its subtree's plans names one; an SM with no plan yet still
-gets its band (head plus empty cells). A sequence with no SM gets no band:
-nobody is running it.
+gets its band (head plus empty cells). A sequence handed to the factory
+(`sequenceIds`) that no SM runs yet gets a band after them, keyed `seq:<id>`,
+with "Waiting for a sequence manager" in place of the SM row. Any other
+sequence gets no band.
 
 **Which plans.** Every plan of a sequence that some member's plan belongs to
 (`selectFactoryPlans`); sequence-less plans, suggestions and unrelated project
@@ -243,7 +245,7 @@ flowchart TB
 ```
 
 `factory-floor-nav.ts` is pure: `floorRows` turns the board model into rows of
-stops (header: switcher, ＋ New factory, Pause, Settings; banner, managers, the intake as one row, one row per lane, attached, rail, log toggle), and
+stops (header: switcher, ＋ New factory, Pause, Settings; banner, managers, the sequence picker as one row, one row per lane, attached, rail, log toggle), and
 `nextFloorStop` moves over them. Stops are named by `floorFocusId`, the same helper
 the templates use for `data-focus-id`, so model and DOM cannot drift. Disabled
 controls (an unopenable banner, Queued/Done without a plans directory, an ask whose

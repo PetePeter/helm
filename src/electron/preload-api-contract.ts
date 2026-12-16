@@ -314,6 +314,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryUpdate',
     'factoryDelete',
     'factoryCloseCheck',
+    'factoryAddSequence',
     'factoryRemoveSequence',
     'factoryAttach',
     'factorySetPaused',

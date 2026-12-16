@@ -516,6 +516,10 @@ existing `sequence_assign` (after `sequence_create` when it needs a new sequence
 sequence's manager; the plan then has a `sequenceId` and leaves the intake. No factory tool exists
 for it.
 
+The intake is the factory manager's view (factory_status). The pane does not list it: the user
+hands work to a factory by **sequence**, through the pane's sequence picker (`factory:add-sequence`,
+the same rule as `factory_add_sequence`); see [factory-pane.md](factory-pane.md).
+
 ```mermaid
 flowchart LR
     P[new plan, startable] -->|no sequence / session / task| I[intake]

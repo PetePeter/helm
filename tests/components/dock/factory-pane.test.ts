@@ -27,7 +27,7 @@ const seq = (id: string, order: number): PlanSequence =>
 
 /** The plan store behind the board: two sequences, plus a queued plan nobody holds yet. */
 let PLANS: PlanItem[];
-const SEQUENCES = [seq('s-a', 0), seq('s-b', 1)];
+const SEQUENCES = [seq('s-a', 0), seq('s-b', 1), seq('s-c', 2), seq('s-done', 3)];
 
 /** FM -> two SMs -> plan-holding workers and a reviewer, plus an ad-hoc member beside the FM. */
 function boardTree(): MemberNode[] {
@@ -46,11 +46,7 @@ const STATUS: FactoryStatus = {
     targetBranch: 'wip/ux',
     maxWorkers: 3,
     workerCount: 2,
-    intake: [
-      { planId: 'P-7', title: 'Settings pad focus', dirPath: 'X:/repo', queuedAt: 1 },
-      { planId: 'P-8', title: 'Session menu icons', dirPath: 'X:/repo', queuedAt: 2 },
-    ],
-    intakeCount: 2,
+    projectDir: 'X:/repo',
     pushToRemote: true,
     asks: [{ sessionId: 'sm-a', roleId: 'sequence-manager', question: 'Merge order?', at: 1 }],
   })],
@@ -72,7 +68,7 @@ function seedSessions(): void {
 
 beforeEach(() => {
   opened = [];
-  PLANS = [plan('p1', 's-a', 'coding'), plan('p2', 's-a', 'review'), plan('q1', 's-a'), plan('d1', 's-a', 'done'), plan('p3', 's-b', 'coding'), plan('pa', 's-x', 'coding'), plan('pb', 's-y', 'coding')];
+  PLANS = [plan('p1', 's-a', 'coding'), plan('p2', 's-a', 'review'), plan('q1', 's-a'), plan('d1', 's-a', 'done'), plan('p3', 's-b', 'coding'), plan('pa', 's-x', 'coding'), plan('pb', 's-y', 'coding'), plan('c1', 's-c', 'done'), plan('c2', 's-c'), plan('z1', 's-done', 'done'), plan('loose', undefined, 'ready')];
   setPlanDataSource({
     planGetItem: async id => PLANS.find(p => p.id === id) ?? null,
     planList: async dir => PLANS.filter(p => p.dirPath === dir),
@@ -223,7 +219,7 @@ describe('FactoryPane', () => {
     pad('DPadDown');
     expect(focusedId()).toBe('member:w2');
     pad('DPadUp'); pad('DPadUp');
-    expect(focusedId()).toBe('intake:P-7');
+    expect(focusedId()).toBe('pick:s-c');
     pad('DPadUp');
     expect(focusedId()).toBe('member:fm');
     pad('DPadUp');
@@ -295,7 +291,7 @@ describe('FactoryPane', () => {
     expect(opened).toEqual([]);
   });
 
-  it('labels readyCount as plans ready to start and hides the intake chip while it is zero', async () => {
+  it('labels readyCount as plans ready to start, with no plan-count chip', async () => {
     bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('sm', 'sequence-manager', [member('a', 'worker', [], { planId: 'pa' })])], { readyCount: 3, intakeCount: 0 })] });
     const w = await mountPane();
     const header = w.find('.factory-head').text();
@@ -311,13 +307,30 @@ describe('FactoryPane', () => {
     expect(head.findAll('button').map(b => b.text())).not.toContain('⏸ Paused by you');
   });
 
-  it('shows the intake count once there is intake, and lists the items as pad stops under the managers', async () => {
+  // The user picks sequences, never loose plans: running, listed and finished sequences are not offered.
+  it('offers the project\'s open sequences the factory does not build yet, and hands one over on click', async () => {
+    const added: Array<[string, string]> = [];
+    (window as { helm?: unknown }).helm = { factory: {
+      factoryAddSequence: async (id: string, sequenceId: string) => { added.push([id, sequenceId]); return { ok: true, factoryId: id, sequenceId, added: true }; },
+    } };
     const w = await mountPane();
-    expect(w.find('.factory-head').text()).toContain('📥 2');
-    const items = w.findAll('[data-focus-id^="intake:"]');
-    expect(items.map(i => i.attributes('data-focus-id'))).toEqual(['intake:P-7', 'intake:P-8']);
-    expect(items[0].text()).toContain('P-7');
-    expect(items[0].text()).toContain('Settings pad focus');
+    const picks = w.findAll('[data-focus-id^="pick:"]');
+    expect(picks.map(p => p.attributes('data-focus-id'))).toEqual(['pick:s-c']);
+    expect(picks[0].text()).toContain('seq-s-c 1/2');
+    expect(w.text()).not.toContain('title-loose');
+    await picks[0].trigger('click');
+    await flushPromises();
+    expect(added).toEqual([['f1', 's-c']]);
+  });
+
+  it('gives a handed sequence no manager runs yet its own band, and stops offering it', async () => {
+    bridge.factoryStatus = async () => ({ factories: [{ ...STATUS.factories[0], sequenceIds: ['s-c'] }] });
+    const w = await mountPane();
+    const band = w.find('[aria-label="seq-s-c"]');
+    expect(band.exists()).toBe(true);
+    expect(band.text()).toContain('1/2');
+    expect(band.text()).toContain('Waiting for a sequence manager');
+    expect(w.findAll('[data-focus-id^="pick:"]')).toHaveLength(0);
   });
 
   it('renders an empty state when there are no factories', async () => {

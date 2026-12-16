@@ -59,14 +59,15 @@ export interface BoardCard {
 }
 
 export interface BoardLane {
-  /** A band is an SM: keyed by its session id. */
+  /** A band is an SM, keyed by its session id; a listed sequence no SM runs yet is keyed `seq:<id>`. */
   id: string;
   title: string;
   /** The SM's sequence, once one of its plans names it. */
   sequenceId?: string;
   /** Plans directory of the sequence, for "+N earlier" → Plans view. */
   dirPath?: string;
-  manager: FactoryTreeRow;
+  /** Absent for a sequence handed to the factory that no SM runs yet. */
+  manager?: FactoryTreeRow;
   /** The lane's SM has an open ask: its head cell is highlighted. */
   asking: boolean;
   /** Files of the open conflict that stopped the SM's branch landing on the target. */
@@ -160,12 +161,7 @@ export function buildFactoryBoard(
   const mergedPlanIds = new Set(factory.merges.filter(m => m.state === 'merged').map(m => m.planId).filter((id): id is string => !!id));
   const conflicts = openConflicts(factory.merges);
 
-  // A band is an SM, in tree order. Its sequence fills it once one of its plans
-  // names it; an SM with no plan yet still gets its (empty) band. Sequences
-  // without an SM get no band: nobody is running them.
-  const lanes = members.filter(m => factoryRole(m.roleId).tone === 'sm').map((sm): BoardLane => {
-    const subtree = allMembers(sm.children);
-    const sequenceId = subtree.map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
+  const fill = (sequenceId: string | undefined) => {
     const columns = emptyColumns();
     const queued: BoardCard[] = [];
     const done: BoardCard[] = [];
@@ -175,6 +171,18 @@ export function buildFactoryBoard(
       const stage = card.stage;
       (stage === 'queued' ? queued : stage === 'done' ? done : columns[stage]).push(card);
     }
+    return { columns, queued, done, lanePlans };
+  };
+  const laneTotal = (lane: Pick<BoardLane, 'columns' | 'queued' | 'done'>) =>
+    lane.queued.length + lane.done.length + BOARD_STAGES.reduce((sum, stage) => sum + lane.columns[stage].length, 0);
+
+  // A band is an SM, in tree order. Its sequence fills it once one of its plans
+  // names it; an SM with no plan yet still gets its (empty) band. A sequence
+  // handed to the factory that no SM runs yet gets a band too, after them.
+  const smLanes = members.filter(m => factoryRole(m.roleId).tone === 'sm').map((sm): BoardLane => {
+    const subtree = allMembers(sm.children);
+    const sequenceId = subtree.map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
+    const { columns, queued, done, lanePlans } = fill(sequenceId);
     // Live work with no plan yet is shown, never hidden.
     for (const worker of subtree.filter(m => factoryRole(m.roleId).tone === 'worker' && !m.planId)) {
       columns.inProgress.push({ key: `session:${worker.sessionId}`, title: worker.name, stage: 'inProgress', blocked: false, owner: memberRow(worker) });
@@ -192,9 +200,25 @@ export function buildFactoryBoard(
       columns,
       queued,
       done,
-      total: queued.length + done.length + BOARD_STAGES.reduce((sum, stage) => sum + columns[stage].length, 0),
+      total: laneTotal({ columns, queued, done }),
     };
   });
+  const running = new Set(smLanes.map(lane => lane.sequenceId).filter((id): id is string => !!id));
+  const waitingLanes = factory.sequenceIds.filter(id => !running.has(id)).map((sequenceId): BoardLane => {
+    const { columns, queued, done, lanePlans } = fill(sequenceId);
+    return {
+      id: `seq:${sequenceId}`,
+      title: sequenceById.get(sequenceId)?.title ?? sequenceId,
+      sequenceId,
+      dirPath: lanePlans[0]?.dirPath ?? sequenceById.get(sequenceId)?.dirPath,
+      asking: false,
+      columns,
+      queued,
+      done,
+      total: laneTotal({ columns, queued, done }),
+    };
+  });
+  const lanes = [...smLanes, ...waitingLanes];
 
   const attached = factory.members.filter(m => factoryRole(m.roleId).tone === 'adhoc').map(memberRow);
   const total = lanes.reduce((sum, lane) => sum + lane.total, 0);

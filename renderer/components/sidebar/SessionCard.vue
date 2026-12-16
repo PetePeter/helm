@@ -709,8 +709,8 @@ function onCardClick(e: MouseEvent): void {
         >{{ STATE_LABELS[s] || s }}</button>
       </div>
 
-      <!-- Line 2: mission, else the CLI's terminal title. One line, ellipsis, no scrolling.
-           Always rendered: every row is the same height, titled or not, selected or not. -->
+      <!-- Line 2: mission, else the CLI's terminal title. Wraps up to three lines, then an ellipsis; no scrolling.
+           Always rendered, so an untitled row still keeps its second line. -->
       <div class="session-meta-line">
         <span
           v-if="stateFlag"
@@ -1149,20 +1149,24 @@ function onCardClick(e: MouseEvent): void {
 
 .session-meta-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--spacing-xs);
   min-width: 0;
 }
 .session-state-flag { flex: 0 0 auto; font-size: var(--font-size-sm); cursor: help; }
-/* One line, clipped with an ellipsis — never a scrolling marquee. */
+/* Wraps so the whole mission reads; capped at three lines with an ellipsis (full text on hover) — never a marquee. */
 .session-card .session-meta {
   flex: 1 1 auto;
   min-width: 0;
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* ── Selected-row extras, trailing line 2 ─────────────────── */

@@ -84,6 +84,39 @@ const listedSequences = computed(() => {
   return (factory.value?.sequenceIds ?? []).map(id => ({ id, title: titles.get(id) ?? id }));
 });
 
+/**
+ * The project's open sequences the factory does not build yet: the picker the user hands work from.
+ * Sequences, never loose plans — the factory manager allocates plans, the user picks sequences.
+ */
+const availableSequences = computed(() => {
+  const dir = factory.value?.projectDir;
+  const mirror = dir ? plansStore.byDir.get(dir) : undefined;
+  if (!factory.value || !mirror) return [];
+  const taken = new Set([...factory.value.sequenceIds, ...(board.value?.lanes.map(lane => lane.sequenceId) ?? [])]);
+  return mirror.sequences
+    .filter(sequence => !taken.has(sequence.id))
+    .map(sequence => {
+      const members = mirror.items.filter(plan => plan.sequenceId === sequence.id && plan.status !== 'suggested');
+      return { id: sequence.id, title: sequence.title, done: members.filter(plan => plan.status === 'done').length, total: members.length };
+    })
+    .filter(sequence => sequence.total === 0 || sequence.done < sequence.total)
+    .sort((a, b) => a.title.localeCompare(b.title));
+});
+const handing = ref<string | null>(null);
+const handFailure = ref('');
+async function handSequence(sequenceId: string): Promise<void> {
+  if (!factory.value) return;
+  handing.value = sequenceId;
+  handFailure.value = '';
+  try {
+    await factoryClient.factoryAddSequence(factory.value.id, sequenceId);
+  } catch (error) {
+    handFailure.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    handing.value = null;
+  }
+}
+
 const sessionIndex = computed(() => indexSessions(appStore.state.sessions));
 const board = computed(() => {
   if (!factory.value) return null;
@@ -152,7 +185,7 @@ const floor = computed(() => floorRows({
   managers: managers.value,
   hasSwitcher: store.factories.length > 1,
   bannerOpenable: bannerOpenable.value,
-  intake: factory.value?.intake,
+  available: availableSequences.value,
   rail: railVisible.value ? rail.value : undefined,
   log: events.value.length > 0,
 }));
@@ -247,7 +280,6 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         <span class="factory-kv">Push <b>{{ factory.pushToRemote ? 'on' : 'off' }}</b></span>
         <Badge v-if="factory.paused" tone="warn" title="No new spawns or merges until you resume; running workers carry on">⏸ Paused by you</Badge>
         <Badge v-if="capView" :tone="capView.tone" :title="capView.banner">{{ capView.label }}</Badge>
-        <span v-if="factory.intakeCount > 0" class="factory-chip" title="Plans waiting for allocation">📥 {{ factory.intakeCount }}</span>
         <span v-if="factory.readyCount > 0" class="factory-chip factory-chip--ready" title="Plans that can be started now">{{ factory.readyCount }} ready to start</span>
 
         <span v-for="group in quotaGroups" :key="group.cliType" class="factory-quota">
@@ -343,18 +375,20 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
             </template>
           </div>
 
-          <div v-if="factory.intake.length" class="factory-intake" aria-label="Intake: plans waiting for allocation">
+          <div v-if="availableSequences.length" class="factory-intake" aria-label="Sequences to hand to this factory">
             <AppButton
-              v-for="item in factory.intake"
-              :key="item.planId"
+              v-for="sequence in availableSequences"
+              :key="sequence.id"
               variant="ghost"
               size="sm"
               class="focusable"
-              :data-focus-id="floorFocusId.intake(item.planId)"
-              title="Waiting for the factory manager to allocate it to a sequence; opens plan mode"
-              @click="openPlanDir(item.dirPath)"
-            >📥 {{ item.planId }} {{ item.title }} · {{ ago(item.queuedAt) }}</AppButton>
+              :data-focus-id="floorFocusId.pickSequence(sequence.id)"
+              :disabled="handing === sequence.id"
+              title="Hand this sequence to the factory: its manager is told and it gets a band"
+              @click="handSequence(sequence.id)"
+            >＋ {{ sequence.title }} {{ sequence.done }}/{{ sequence.total }}</AppButton>
           </div>
+          <p v-if="handFailure" class="factory-cap factory-cap--warn" role="status">{{ handFailure }}</p>
 
           <FactoryBoard
             v-if="board"
