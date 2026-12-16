@@ -175,6 +175,19 @@ describe('useAppBootstrap adoptReturnedSession', () => {
     expect(mockSwitchTo).toHaveBeenCalledWith('sess-1');
   });
 
+  it('a session closed from the grid is gone, not missing: no warning, no terminal (E12a)', async () => {
+    (globalThis as typeof globalThis & { window: any }).window.sessionStore.load.mockResolvedValue([]);
+    state.gridSessions.add('closed-1');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const mod = await import('../renderer/composables/useAppBootstrap.js');
+    await mod.adoptReturnedSession('closed-1');
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(mockAdoptTerminal).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('keeps persisted sessions that are in a grid in the sidebar refresh even without a local terminal', async () => {
     (globalThis as typeof globalThis & { window: any }).window.sessionStore.load.mockResolvedValue([
       {
