@@ -47,6 +47,9 @@ const factory = computed(() => store.selected);
 const settingsOpen = ref(false);
 /** The Close factory dialog (docs/software-factory.md, Closing a factory). */
 const closeOpen = ref(false);
+/** The sequence the close dialog removes (P-2597); none: it closes the factory. */
+const removing = ref<{ id: string; title: string } | null>(null);
+const removeOpen = computed({ get: () => removing.value !== null, set: open => { if (!open) removing.value = null; } });
 /** New factory is open: the store holds it so the context menu can open it too. */
 const creating = computed(() => store.createFor !== null);
 
@@ -74,6 +77,12 @@ watch(() => heldIds.value.join('|'), () => { void plansStore.trackPlans(heldIds.
 // Listed sequences outlive their members, so the project's plans are mirrored too.
 watch(() => factory.value?.projectDir, dir => { if (dir) void plansStore.trackDir(dir); }, { immediate: true });
 const mirrored = computed(() => [...plansStore.byDir.values()]);
+
+/** The factory's listed sequences, by title, for the remove actions behind Settings. */
+const listedSequences = computed(() => {
+  const titles = new Map(mirrored.value.flatMap(dir => dir.sequences).map(sequence => [sequence.id, sequence.title]));
+  return (factory.value?.sequenceIds ?? []).map(id => ({ id, title: titles.get(id) ?? id }));
+});
 
 const sessionIndex = computed(() => indexSessions(appStore.state.sessions));
 const board = computed(() => {
@@ -290,8 +299,13 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
           <span>Close this factory: its manager stops; plans, sequences and branches stay.</span>
           <AppButton variant="danger" size="sm" class="focusable" @click="closeOpen = true">Close factory…</AppButton>
         </div>
+        <div v-for="sequence in listedSequences" :key="sequence.id" class="factory-danger" :data-sequence="sequence.id">
+          <span>Remove sequence {{ sequence.title }}: its manager stops; its plans stay.</span>
+          <AppButton variant="danger" size="sm" class="focusable" @click="removing = sequence">Remove sequence…</AppButton>
+        </div>
       </template>
       <FactoryCloseDialog v-if="closeOpen" v-model:visible="closeOpen" :factory="factory" @closed="settingsOpen = false" />
+      <FactoryCloseDialog v-if="removing" v-model:visible="removeOpen" :factory="factory" :sequence="removing" />
 
       <button
         v-if="banner"

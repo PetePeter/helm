@@ -11,9 +11,9 @@ import FactoryCloseDialog from '../../../renderer/components/factory/FactoryClos
 import { canClose, createRechecker, nameMatches, refusalText } from '../../../renderer/factory/close-dialog.js';
 import type { CloseReadiness } from '../../../src/session/factory-close.js';
 
-const mocks = vi.hoisted(() => ({ factoryCloseCheck: vi.fn(), factoryDelete: vi.fn() }));
+const mocks = vi.hoisted(() => ({ factoryCloseCheck: vi.fn(), factoryDelete: vi.fn(), factoryRemoveSequence: vi.fn() }));
 vi.mock('../../../renderer/ipc/clients.js', () => ({
-  factoryClient: { factoryCloseCheck: mocks.factoryCloseCheck, factoryDelete: mocks.factoryDelete },
+  factoryClient: { factoryCloseCheck: mocks.factoryCloseCheck, factoryDelete: mocks.factoryDelete, factoryRemoveSequence: mocks.factoryRemoveSequence },
 }));
 
 const ids = ['liveMembers', 'unmergedWork', 'openAsks', 'activePlans', 'failedPushes'] as const;
@@ -140,10 +140,27 @@ describe('FactoryCloseDialog', () => {
     expect(wrapper!.emitted('update:visible')).toEqual([[false]]);
   });
 
-  it('passes the sequence through to the check', async () => {
+  it('sequence mode: scoped check, sequence wording, confirms by the sequence title and removes it', async () => {
     mocks.factoryCloseCheck.mockResolvedValue(readiness());
-    wrapper = mount(FactoryCloseDialog, { props: { visible: true, factory: { id: 'f1', name: 'F' }, sequenceId: 's1' }, attachTo: document.body });
+    wrapper = mount(FactoryCloseDialog, { props: { visible: true, factory: { id: 'f1', name: 'F' }, sequence: { id: 's1', title: 'Calc' } }, attachTo: document.body });
     await flushPromises();
     expect(mocks.factoryCloseCheck).toHaveBeenCalledWith('f1', 's1');
+    expect(document.querySelector('.modal-title')?.textContent).toBe('Remove sequence Calc from F?');
+    const scope = document.querySelector('.factory-close__scope')?.textContent ?? '';
+    expect(scope).toContain('its SM, its worktree and S-branch, its link to the factory.');
+    expect(scope).toContain('its plans, the sequence, the factory.');
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Sequence title"]')!;
+    field.value = 'F'; field.dispatchEvent(new Event('input'));
+    await flushPromises();
+    expect(closeButton().disabled).toBe(true);
+    field.value = 'Calc'; field.dispatchEvent(new Event('input'));
+    await flushPromises();
+    expect(closeButton().textContent).toContain('Remove sequence');
+    mocks.factoryRemoveSequence.mockResolvedValue({ ok: true, factoryId: 'f1', sequenceId: 's1', closedSessionIds: ['sm'], leftBehind: [], notes: [] });
+    closeButton().click();
+    await flushPromises();
+    expect(mocks.factoryRemoveSequence).toHaveBeenCalledWith('f1', 's1');
+    expect(mocks.factoryDelete).not.toHaveBeenCalled();
+    expect(wrapper!.emitted('removed')).toEqual([['s1']]);
   });
 });

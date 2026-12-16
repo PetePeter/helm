@@ -552,7 +552,11 @@ members; no plan of it in coding or review. No force. Callers: the user, a sessi
 factory, or that factory's own manager; other members are refused. On pass Helm closes the
 manager, removes its worktree and merged S-* branch with the `factory_cleanup` steps, then unlinks
 the sequence from `Factory.sequenceIds`. A cleanup step that fails is logged as a warning and
-returned in `leftBehind`; the unlink still happens. Plans and the sequence are kept. Peers and the
+returned in `leftBehind`; the unlink still happens. Cleanup targets each matched manager's recorded
+branch, the title slug only when none is recorded. On the desktop, Settings lists each sequence
+with a **Remove sequence…** action (beside Close factory, away from the floor's everyday buttons); it
+opens the Close-factory dialog in sequence mode: the scoped checklist, type the sequence title to
+confirm, Removed: its SM, worktree, S-branch and factory link; Kept: its plans, the sequence, the factory. Plans and the sequence are kept. Peers and the
 phone are denied the tool. Every check, refusal (caller + reasons) and removal step is logged.
 
 Managers talk to the human **only through Helm's chat**, never the terminal.
