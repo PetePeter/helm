@@ -37,6 +37,7 @@ import { EtaPersistence } from '../session/eta-persistence.js';
 import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
+import { awaitsHookReady } from '../session/hooks/hooked-sessions.js';
 import { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { RoleManager } from '../session/role-manager.js';
 import { loadRoles, saveRoles } from '../session/role-persistence.js';
@@ -216,7 +217,10 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     getPrompts: cliType => configLoader.getStartupPrompts(cliType),
     updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
     readScreen: sessionId => ptyManager.getTerminalViewport(sessionId),
-    awaitsReady: sessionId => sessionManager.getSession(sessionId)?.hooked === true,
+    awaitsReady: (sessionId) => {
+      const session = sessionManager.getSession(sessionId);
+      return awaitsHookReady(session, session ? configLoader.getCliTypeEntry(session.cliType) : null);
+    },
   });
 
   return {
