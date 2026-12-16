@@ -70,6 +70,13 @@ export const RESERVED_CHAT_CURSOR_METHOD = '__chat_cursor__';
  * restart (`restartHelm(resume)`), not the AI's. Still gated by the device's
  * allow-list under the `helm_restart` name, so a narrowed phone loses it.
  */
+/**
+ * The phone saying what it is called (`{ name }`), sent on every link up. Fills
+ * the machineId fallback a LAN pairing leaves as the device name; see
+ * MobileDeviceStore.adoptReportedName. Answered in-gate, never dispatched.
+ */
+export const RESERVED_DEVICE_INFO_METHOD = '__device_info__';
+
 export const RESERVED_RESTART_HELM_METHOD = '__restart_helm__';
 
 /**
@@ -231,7 +238,7 @@ function ownsTargetSession(
 
 export interface MobileGateDeps {
   /** The paired-phone registry. Owns the allow-list and the enabled flag. */
-  deviceStore: Pick<MobileDeviceStore, 'isToolAllowed' | 'get'>;
+  deviceStore: Pick<MobileDeviceStore, 'isToolAllowed' | 'get' | 'adoptReportedName'>;
   adminGuard?: AdminGuard;
   /** Confirms the paired device still points at a configured runtime. */
   profileExists?: (userProfileId: string) => boolean;
@@ -317,6 +324,15 @@ export class MobileGate {
     // device the registry currently trusts.
     if (method === RESERVED_CHAT_CURSOR_METHOD) {
       this.consumeOrThrow(deviceId, method);
+      this.logOutcome(deviceId, method, 'ok');
+      return { ok: true };
+    }
+
+    // 2b''''. The phone's own name. A malformed report is ignored, not refused.
+    if (method === RESERVED_DEVICE_INFO_METHOD) {
+      this.consumeOrThrow(deviceId, method);
+      const name = (params as { name?: unknown } | null)?.name;
+      if (typeof name === 'string') this.deviceStore.adoptReportedName(deviceId, name);
       this.logOutcome(deviceId, method, 'ok');
       return { ok: true };
     }

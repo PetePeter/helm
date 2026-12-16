@@ -178,6 +178,38 @@ describe('MobileDeviceStore', () => {
   });
 });
 
+describe('MobileDeviceStore.adoptReportedName', () => {
+  function addUnnamed(store: MobileDeviceStore): MobileDevice {
+    // LAN pairing has no advertised name, so the record falls back to the machineId.
+    return store.add({ machineId: 'b1c2-uuid', name: 'b1c2-uuid', pskRef: 'mobile-b1c2-uuid', allow: [] });
+  }
+
+  it('replaces the machineId fallback with the name the phone reports', () => {
+    const store = makeStore();
+    const device = addUnnamed(store);
+    expect(store.adoptReportedName(device.id, '  Pixel 8 Pro ')).toBe(true);
+    expect(store.get(device.id)?.name).toBe('Pixel 8 Pro');
+  });
+
+  it('never overwrites a real name — a user rename or an advertised one wins', () => {
+    const store = makeStore();
+    const device = addPixel(store);
+    expect(store.adoptReportedName(device.id, 'Something Else')).toBe(false);
+    expect(store.get(device.id)?.name).toBe(device.name);
+  });
+
+  it('treats the report as untrusted: strips control characters, caps the length, ignores blanks', () => {
+    const store = makeStore();
+    const device = addUnnamed(store);
+    expect(store.adoptReportedName(device.id, ' \u0007\n ')).toBe(false);
+    expect(store.get(device.id)?.name).toBe('b1c2-uuid');
+    expect(store.adoptReportedName(device.id, `Pix\u0000el\n${'x'.repeat(200)}`)).toBe(true);
+    const name = store.get(device.id)!.name;
+    expect(name.startsWith('Pix el ')).toBe(true);
+    expect(name.length).toBeLessThanOrEqual(64);
+  });
+});
+
 describe('sanitizeMobileDevices', () => {
   it('drops entries that are not structurally sound', () => {
     const sane = sanitizeMobileDevices([

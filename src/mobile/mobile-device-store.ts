@@ -18,6 +18,9 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { logger } from '../utils/logger.js';
+
+/** Longest self-reported phone name kept; anything past it is noise in a device row. */
+const MAX_REPORTED_NAME_LENGTH = 64;
 import type { MobileDevice } from '../types/mobile-device.js';
 import { toolGlobMatch } from '../utils/glob-matcher.js';
 import { sanitizeMobileDevices } from './mobile-device-sanitize.js';
@@ -118,6 +121,30 @@ export class MobileDeviceStore extends EventEmitter {
     if (patch.userProfileId !== undefined) device.userProfileId = patch.userProfileId;
     this.markChanged();
     return this.copy(device);
+  }
+
+  /**
+   * Adopt the name a linked phone reports for itself (`__device_info__`).
+   *
+   * Only fills the machineId FALLBACK that LAN pairing leaves behind — a name
+   * the user gave, or one the BLE advertisement carried, always wins. The
+   * report is phone-authored and therefore untrusted: control characters go,
+   * whitespace collapses, and the length is capped before it reaches the UI.
+   */
+  adoptReportedName(id: string, reported: string): boolean {
+    const device = this.devices.find(d => d.id === id);
+    if (!device || device.name !== device.machineId) return false;
+    const name = reported
+      .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_REPORTED_NAME_LENGTH)
+      .trim();
+    if (!name) return false;
+    device.name = name;
+    this.markChanged();
+    logger.info(`[MobileDeviceStore] Named device "${name}" (${device.id}) from its own report`);
+    return true;
   }
 
   /** Delete a device. Returns whether one was removed. */
