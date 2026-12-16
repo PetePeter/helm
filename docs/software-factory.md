@@ -71,7 +71,7 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
 - **Spawn arguments** per provider (`role-spawn-args.ts`): codex runs
   `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
   worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
-  `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for write:none. A restricted role on a
+  `--disallowedTools Edit,Write,NotebookEdit` for write:none. A restricted role on a
   tool Helm can neither flag nor hook (a plain shell, an API tool) gets no arguments and an
   enforcement level of `none`; so does a role whose CLI type's own command line carries a
   sandbox-bypass flag (`--yolo`, `--dangerously-bypass-approvals-and-sandbox`,
@@ -476,7 +476,12 @@ session list) and posts the question into the caller's chat through the existing
 `sendChat` fan-out, which is what shows it in the chat view and notifies the phone.
 `factory_settle {answer?}` moves the caller's ask into `settledAsks` (with `settledAt` and the
 manager's note of the answer, last 10 kept) and clears `surfaced`; the chat history stays.
-The user answering does **not** settle: the manager decides when to fold back. Asks are a list,
+The manager normally decides when to fold back, but a **human-sent** prompt reaching the asker after the ask
+(typed in its terminal, or a desktop or phone chat reply — the prompts that stamp `lastUserPromptAt`) settles it
+too, noted `answered outside factory_ask`: otherwise a manager that acts on a terminal answer without calling
+`factory_settle` leaves a stale question on the floor. What Helm delivers itself (inter-LLM envelopes, scheduler
+prompts, plan/sequence delivery, initial prompts, hook nudges) never stamps it, so never settles. A factory tool
+call is not the signal: a manager may spawn or merge while still waiting on the answer. Asks are a list,
 one open ask per manager, so the factory manager and every sequence manager can wait on the
 user at once. An ask is dropped when the asker's session is removed, and it moves to the
 replacement when a CLI switch replaces the asker. The renderer reads asks only through
@@ -488,6 +493,7 @@ stateDiagram-v2
     [*] --> Open: factory_ask
     Open --> Open: factory_ask again (replaces own)
     Open --> Settled: factory_settle {answer?}
+    Open --> Settled: human prompt to the asker after the ask
     Open --> Moved: CLI switch
     Moved --> Open
     Open --> [*]: asker removed
@@ -679,7 +685,7 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
   paths. A deny cannot be carved out by an allow, so "deny everything but the worktree" is not
   expressible; this is why the worktree limit is the working-directory block.
 - write:none: `Edit(//**)` (no write by any route Claude Code checks, shell redirects and `cp`
-  included) on top of the removed `Edit`/`Write`/`MultiEdit`/`NotebookEdit` tools.
+  included) on top of the removed `Edit`/`Write`/`NotebookEdit` tools.
 - `--restricted` (confines file tools to the working directories) was not used: it ignores user
   settings, which is where Helm's hooks are installed.
 

@@ -558,21 +558,27 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'SessionStart', helmSessionId: null }))).toBeNull();
   });
 
-  it('reminds of open todos once per user turn, never of done ones', async () => {
-    const { injector } = makeInjector({
-      getTodos: () => [
-        { id: 't1', text: 'Wire the chart', status: 'open', createdAt: 1 },
-        { id: 't2', text: 'Already shipped', status: 'done', createdAt: 2, doneAt: 3 },
-      ],
-    });
+  it('reminds of open todos once per open list, never of done ones — a new turn with the same list does not re-nag', async () => {
+    const todos: SessionTodo[] = [
+      { id: 't1', text: 'Wire the chart', status: 'open', createdAt: 1 },
+      { id: 't2', text: 'Already shipped', status: 'done', createdAt: 2, doneAt: 3 },
+    ];
+    const { injector } = makeInjector({ getTodos: () => todos });
     const first = await injector.respond(hookEvent({ event: 'Stop' }));
     const reason = (first!.body as { reason: string }).reason;
     expect(reason).toContain('Wire the chart');
     expect(reason).not.toContain('Already shipped');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
-    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'next' }));
-    expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+    // U17: a worker waiting on its SM gets a message per turn; the same open list must not nag again.
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'stay idle' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+
+    // The list changed: that is new, so it is said once more.
+    todos.push({ id: 't3', text: 'Write the docs', status: 'open', createdAt: 4 });
+    const again = await injector.respond(hookEvent({ event: 'Stop' }));
+    expect((again!.body as { reason: string }).reason).toContain('Write the docs');
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
   it('lets a Stop pass when the only unfinished todo waits on the user', async () => {
@@ -589,15 +595,21 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
-  it('blocks a Stop once per user turn while an ETA is still open', async () => {
-    const eta = { at: 2, setAt: 1 };
-    const { injector } = makeInjector({}, { eta });
+  it('blocks a Stop once per open ETA (keyed by setAt), not once per turn', async () => {
+    const sessionState = { eta: { at: 2, setAt: 1 } };
+    const { injector } = makeInjector({}, sessionState);
     const first = await injector.respond(hookEvent({ event: 'Stop' }));
     expect((first!.body as { reason: string }).reason).toContain('session_eta_clear');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
+    // Waiting on other LLMs: every reply is a new turn, the ETA is the same one.
     await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'next' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+
+    // A re-set ETA is a new estimate: nudged once more.
+    sessionState.eta = { at: 5, setAt: 4 };
     expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
   it('lets a Stop pass when no ETA is open', async () => {

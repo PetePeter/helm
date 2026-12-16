@@ -738,7 +738,8 @@ export class HelmFactoryService {
 
   /**
    * The manager decides when to fold back: its ask moves to the factory's settled history (with its
-   * note of the answer, if given) and its surfaced flag clears; the chat history stays. Answering never settles by itself.
+   * note of the answer, if given) and its surfaced flag clears; the chat history stays. A human-sent prompt to the asker
+   * after the ask also settles it (see HelmControlService.setFactoryManager); Helm's own deliveries never do.
    */
   settle(callerSessionId: string | undefined, answer?: string): { ok: true; settled: boolean } {
     const caller = this.requireManager(callerSessionId, 'factory_settle');

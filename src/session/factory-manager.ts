@@ -11,6 +11,9 @@ import { randomUUID } from 'node:crypto';
 import { appendEvent } from './factory-event-log.js';
 import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
 
+/** The note on an ask the user answered without the asker calling factory_settle. */
+export const ANSWERED_OUTSIDE = 'answered outside factory_ask';
+
 /** How many settled asks a factory remembers. */
 export const SETTLED_ASKS_KEPT = 10;
 /** How many merges a factory remembers. */
@@ -161,6 +164,19 @@ export class FactoryManager extends EventEmitter {
       ...(push.error ? { detail: push.error } : {}),
     });
     return this.put({ ...factory, merges, events });
+  }
+
+  /**
+   * The asker got a human-sent prompt at `promptAt` (typed in its terminal, or a desktop/phone chat reply):
+   * that is the user answering outside factory_ask, so an ask it made before then settles. Returns true when one did.
+   */
+  settleAnsweredOutside(sessionId: string, promptAt: number): boolean {
+    let settled = false;
+    for (const factory of this.factories.values()) {
+      if (!factory.asks?.some(ask => ask.sessionId === sessionId && ask.at < promptAt)) continue;
+      settled = this.clearPending(factory.id, sessionId, ANSWERED_OUTSIDE, promptAt) || settled;
+    }
+    return settled;
   }
 
   /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. */

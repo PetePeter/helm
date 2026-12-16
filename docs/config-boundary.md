@@ -59,7 +59,7 @@ macOS and Linux branches untested on a Windows CI host.
 | `getUserDataDir(appData?)` | `<appData>/Helm` |
 | `getConfigDir(_dirname, appData?)` | `<appData>/Helm/config` |
 | `getLogDir(_dirname, appData?)` | `<appData>/Helm/logs` |
-| `getTempDir(_dirname, appData?)` | `<appData>/Helm/tmp` (e.g. large-text temp files, the phone-share inbox) |
+| `getTempDir(_dirname, appData?)` | `<appData>/Helm/tmp` (e.g. large-text temp files, the phone-share inbox). Helm deletes its own large-text files 24h after writing them (at startup and hourly); the notice tells recipients not to, since a worktree-confined CLI cannot touch files outside its working dir |
 | `getSessionDataDir(_dirname, appData?)` | `<appData>/Helm/session-data` (Electron/Chromium runtime data) |
 | `getRendererHtmlPath(dirname)` | `dist/renderer/index.html` — Vite output, relative to `dist-electron/` |
 | `getAppRootDir(dirname)` | One level up from `dist-electron/`; works in dev and inside asar |
