@@ -279,6 +279,10 @@ sequenceDiagram
   never written to. While it lives the worktree is registered as an extra directory
   of its project, which is what lets the working-directory gate, project grouping and
   plan claim treat it like any project folder; it is removed again at merge.
+  A CLI still exiting can hold the directory, so git unregisters it but an empty shell stays
+  (UAT U20). Helm sweeps those: after every merge or `factory_cleanup` (a worker's or a sequence's
+  land) and whenever a factory member session closes, it removes directories under the root that
+  are EMPTY and that `git worktree list` does not list. Anything with content, or registered, stays.
 - **Caps**: `maxWorkers` is per factory and counts live `write:worktree` sessions.
   The quota cap is per ACCOUNT, read from the profile's quota ledger (`quota-scope.ts`: a CLI
   type's provider and config home; several CLI types can share one account): a current reading
@@ -345,6 +349,12 @@ switches the user's branch or merges over their work).
   (the existing `frozen` flag: it accepts no input) while it merges, so nothing is committed under
   the merge. It is thawed again on a conflict or any refusal, so it can take the resolve message;
   a child the user had frozen stays frozen.
+- **Waiting for idle (UAT U21)**: a child still mid-turn is waited for, up to 45 s (the caller's
+  tool call blocks meanwhile, and CLI tool timeouts can be short), driven by `session:updated`, not
+  polling. If it is still working, the refusal says Helm will message the caller, and Helm does, once,
+  the next time the child goes idle (`"<child>" is idle: call factory_merge again`, sent as the child).
+  Why: telling the child "finish and stop" makes it active again, so an immediate retry always
+  refused and both sides then waited for a signal nobody sent.
 - **Empty is not merged**: a branch whose tip is still the commit it was cut from (recorded at
   spawn, `factoryBaseSha`) has no work: `factory_merge` refuses it instead of reading "already part
   of the parent" as a merge that landed, and closes, removes and deletes nothing. A merge Helm made

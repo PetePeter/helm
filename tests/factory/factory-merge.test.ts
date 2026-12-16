@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
-import { branchExists } from '../../src/session/factory-git.js';
+import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { SessionManager } from '../../src/session/manager.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 
@@ -103,6 +103,58 @@ describe('factory_merge: a worker into its sequence manager', () => {
   it('refuses a sequence manager that still has live workers', async () => {
     const { fm, sm, merge } = await team();
     await expect(merge(fm.id, sm.sessionId)).rejects.toThrow(/live session/);
+  });
+});
+
+describe('leftover empty worktree directories (UAT U20)', () => {
+  it('a merge sweeps empty directories git no longer lists, and keeps one with content', async () => {
+    const { h, sm, worker, merge } = await team();
+    const stray = worktreePathFor(h.workDir, 'P-9-gone');
+    const kept = worktreePathFor(h.workDir, 'notes');
+    mkdirSync(stray);
+    mkdirSync(kept);
+    writeFileSync(join(kept, 'x.txt'), 'x');
+    expect((await merge(sm.sessionId, worker.sessionId)).ok).toBe(true);
+    expect(existsSync(stray)).toBe(false);
+    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(sm.worktree!.path)).toBe(true);
+  });
+
+  it('a member session closing sweeps them too', async () => {
+    const { h, worker } = await team();
+    const stray = worktreePathFor(h.workDir, 'S-gone');
+    mkdirSync(stray);
+    h.sessionManager.removeSession(worker.sessionId, { force: true });
+    await vi.waitFor(() => expect(existsSync(stray)).toBe(false));
+    expect(existsSync(worker.worktree!.path)).toBe(true);
+  });
+});
+
+describe('factory_merge: a child that is still working (UAT U21)', () => {
+  it('waits for an active child to go idle, then merges', async () => {
+    const { h, sm, worker, merge } = await team();
+    h.service.setFactoryMergeIdleWait(5_000);
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    const pending = merge(sm.sessionId, worker.sessionId);
+    setTimeout(() => h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'idle' }), 20);
+    expect((await pending).ok).toBe(true);
+  });
+
+  it('refuses after the wait, says Helm will message, and messages the caller once when the child goes idle', async () => {
+    const { h, sm, worker, merge } = await team();
+    h.service.setFactoryMergeIdleWait(10);
+    const name = h.sessions.get(worker.sessionId)!.name as string;
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/still working.*Helm will message you/s);
+    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/still working/);
+    const notices = () => h.delivered.filter(d => d.sessionId === sm.sessionId && /is idle: call factory_merge again/.test(d.text));
+    expect(notices()).toEqual([]);
+
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'idle' });
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'idle' });
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    expect(notices()[0].text).toContain(name);
   });
 });
 

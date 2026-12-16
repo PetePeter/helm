@@ -2,7 +2,7 @@
  * createVoiceCall — the renderer half of desktop voice. Real controller over a
  * fake IPC bridge, a fake recorder and a fake speaker.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createVoiceCall, type VoiceCallClient, type VoiceRecorder, type VoicePlayer, type VoiceMic } from '../renderer/voice/voice-call';
 
 type ReplyListener = (reply: { sessionId: string; text: string }) => void;
@@ -93,7 +93,11 @@ function make() {
   return createVoiceCall({ client, recorder, player, mic, hasOperator: () => operatorOn, resumeDelayMs: 0 });
 }
 
-const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+/**
+ * Let the call's async work run. Fake timers: the call's own resume timer and these flushes run in
+ * a fixed order however loaded the machine is (real 0 ms timers raced under the full suite).
+ */
+const flush = () => vi.advanceTimersByTimeAsync(1);
 
 beforeEach(() => {
   client = new FakeClient();
@@ -101,7 +105,10 @@ beforeEach(() => {
   player = new FakePlayer();
   mic = new FakeMic();
   operatorOn = true;
+  vi.useFakeTimers();
 });
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('voice call hold-to-talk', () => {
   it('press records, release transcribes and asks the operator', async () => {

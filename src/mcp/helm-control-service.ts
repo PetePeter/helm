@@ -411,6 +411,16 @@ export class HelmControlService extends EventEmitter {
   private quotaLedger: () => import('../session/quota-ledger.js').QuotaLedger | null = () => null;
   private factoryManager: FactoryManager | null = null;
   private readonly factoryService: HelmFactoryService;
+
+  /** How long factory_merge waits for an active child to go idle (tests shorten it). */
+  setFactoryMergeIdleWait(ms: number): void {
+    this.factoryService.mergeIdleWaitMs = ms;
+  }
+
+  /** Settles once the factory's background worktree sweeps have finished. */
+  factorySwept(): Promise<void> {
+    return this.factoryService.whenSwept();
+  }
   private hooksInstalled: ((cliTypeId: string) => Promise<boolean>) | null = null;
   private readonly skillAnalyticsManager: SkillAnalyticsManager;
 
@@ -524,6 +534,7 @@ export class HelmControlService extends EventEmitter {
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
+      messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, { senderSessionId: from.id, senderSessionName: from.name }),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
       quotaLedger: () => this.quotaLedger(),
       providerFor: cliTypeId => {

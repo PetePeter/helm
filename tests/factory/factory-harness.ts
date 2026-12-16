@@ -20,7 +20,12 @@ import { unusedPlanAttachmentManager } from '../helpers/plan-attachment-manager.
 import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 
 const tempRoots: string[] = [];
-afterEach(() => { for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const services: HelmControlService[] = [];
+afterEach(async () => {
+  // A member closing starts a background worktree sweep: let it finish before its repository goes.
+  await Promise.all(services.splice(0).map(service => service.factorySwept()));
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 export const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
@@ -59,7 +64,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
       const projectId = info.workingDir ? projectStore.findByPath(info.workingDir)?.id : undefined;
       sessions.set(info.id, { ...info, ...(projectId ? { projectId } : {}) });
     },
-    // Emits session:updated like the real SessionManager, so update listeners (factory ask settling) run.
+    // Emits session:updated like the real SessionManager, so update listeners (factory ask settling, merge idle wait) run.
     updateSession: (id: string, update: Record<string, any>) => {
       sessions.set(id, { ...sessions.get(id), ...update });
       sessionManager.emit('session:updated', { ...sessions.get(id), timestamp: Date.now() });
@@ -117,6 +122,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     planManager, sessionManager as never, ptyManager as never, configLoader as never,
     unusedPlanAttachmentManager(), undefined, undefined, projectStore,
   );
+  services.push(service);
   service.setRoleManager(roles);
   service.setHooksInstalled(async cliTypeId => hooksInstalled.has(cliTypeId));
   const factories = new FactoryManager({

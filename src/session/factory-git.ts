@@ -7,7 +7,7 @@
  * names reach git only after the caller validated them.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -201,6 +201,30 @@ export async function deleteMergedBranch(repoDir: string, branch: string, into: 
   }
   await git(repoDir, ['branch', '-D', branch]);
   return 'deleted';
+}
+
+/**
+ * Remove EMPTY directories under the project's worktree root that git does not list as worktrees:
+ * the shell a removal leaves when a process still held the directory (UAT U20). Never touches a
+ * registered worktree or a directory with anything in it. Returns what was removed.
+ */
+export async function removeStrayWorktreeDirs(repoDir: string): Promise<string[]> {
+  const root = worktreeRoot(repoDir);
+  if (!existsSync(root)) return [];
+  const registered = new Set(await registeredWorktrees(repoDir));
+  const removed: string[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const dir = join(root, entry.name);
+    if (!entry.isDirectory() || registered.has(normalize(dir))) continue;
+    try {
+      if (readdirSync(dir).length > 0) continue;
+      rmdirSync(dir); // fails on a non-empty directory: nothing with content can go
+      removed.push(dir);
+    } catch {
+      // Still held or no longer empty: the next sweep tries again.
+    }
+  }
+  return removed;
 }
 
 /** Drop the admin records of worktrees whose directory is gone. */
