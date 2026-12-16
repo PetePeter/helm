@@ -190,6 +190,7 @@ export const PRELOAD_API_DOMAINS = {
     'timeTimesheet',
     'timeTokens',
     'timeEstimates',
+    'timeFactory',
     'timeCsv',
     'timeActivity',
     'timeKeys',

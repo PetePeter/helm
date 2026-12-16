@@ -37,6 +37,9 @@ export interface EtaRecord {
   cliType: string;
   dir: string;
   sessionName: string;
+  /** The factory the session worked in, and its factory role: the Factory stats tab. */
+  factoryId?: string;
+  factoryRoleId?: string;
   note?: string;
   /** Why the scope changed, on a rescoped record. */
   reason?: string;
@@ -46,6 +49,8 @@ export interface EtaWhere {
   cliType: string;
   dir: string;
   sessionName: string;
+  factoryId?: string;
+  factoryRoleId?: string;
 }
 
 export interface EtaSummary {
@@ -182,8 +187,14 @@ export function summarizeEstimates(all: EtaRecord[]): EtaSummary {
 }
 
 /** Where an estimate is learned and filed: the session's CLI and folder. */
-export function etaWhereOf(session: Pick<SessionInfo, 'cliType' | 'workingDir' | 'name'>): EtaWhere {
-  return { cliType: session.cliType, dir: session.workingDir ?? '', sessionName: session.name };
+export function etaWhereOf(session: Pick<SessionInfo, 'cliType' | 'workingDir' | 'name' | 'factoryId' | 'factoryRoleId'>): EtaWhere {
+  return {
+    cliType: session.cliType,
+    dir: session.workingDir ?? '',
+    sessionName: session.name,
+    ...(session.factoryId ? { factoryId: session.factoryId } : {}),
+    ...(session.factoryRoleId ? { factoryRoleId: session.factoryRoleId } : {}),
+  };
 }
 
 /** Close every open estimate past its cap as unmarked and drop it from its session. */

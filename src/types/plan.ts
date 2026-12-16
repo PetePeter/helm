@@ -82,6 +82,21 @@ export interface PlanItem {
   archivedAt?: number;
 }
 
+/** One plan status change, as appended to plan-history.jsonl. `from` is null at creation. */
+export interface PlanTransition {
+  planId: string;
+  humanId?: string;
+  dirPath: string;
+  sequenceId?: string;
+  /** Session holding the plan at the moment of the change. */
+  sessionId?: string;
+  /** CLI type of that session, stamped by the recorder (model proxy). */
+  cliType?: string;
+  from: PlanStatus | null;
+  to: PlanStatus;
+  at: number;
+}
+
 /** A dependency edge: fromId (blocker) must be done before toId (blocked) can start. */
 export interface PlanDependency {
   /** The blocker item ID */

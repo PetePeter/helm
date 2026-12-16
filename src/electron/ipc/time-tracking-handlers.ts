@@ -3,6 +3,7 @@ import { ipcMain } from 'electron';
 import { buildTimesheetChartModel, buildTokenChartModel } from '../../session/chart-model.js';
 import { buildEstimateView, type EstimateView } from '../../session/eta-stats.js';
 import type { EtaTracker } from '../../session/eta-tracker.js';
+import { buildFactoryStatsView, type FactoryStatsSource, type FactoryStatsView } from '../../session/factory-stats.js';
 import { buildKeySheet, buildTimesheet, buildTokenSheet, periodEdges, summarizeProjects, timesheetToCsv, SUBMIT_WEIGHT, type KeyQueryResult, type SessionWhere, type Timesheet, type TimesheetPeriod, type TimesheetQueryResult, type TimeTracker, type TokenQueryResult } from '../../session/time-tracker.js';
 
 const PERIODS: readonly TimesheetPeriod[] = ['hour', 'day', 'week', 'month'];
@@ -72,6 +73,21 @@ export function estimatesQuery(etas: EstimateSource, labelOf: (cliType: string) 
   return buildEstimateView(etas.query(0, Infinity), p, a, dir || null, labelOf);
 }
 
+/** The Statistics pane's Factory tab: plan flow through factories in the period, optionally one factory. */
+export function factoryQuery(
+  source: FactoryStatsSource,
+  etas: EstimateSource | undefined,
+  labelOf: (cliType: string) => string,
+  period: unknown,
+  anchor: unknown,
+  factoryId?: unknown,
+  now = Date.now(),
+): FactoryStatsView {
+  const [p, a] = validatePeriod(period, anchor);
+  if (factoryId !== undefined && factoryId !== null && typeof factoryId !== 'string') throw new Error('factoryId must be a string');
+  return buildFactoryStatsView(source.history(), etas?.query(0, Infinity) ?? [], source.factories(), p, a, factoryId || null, labelOf, now);
+}
+
 /** The phone's existing reserved route selects any Statistics view. */
 export function statisticsQuery(
   tracker: SlotSource,
@@ -79,7 +95,8 @@ export function statisticsQuery(
   cliTypes: string[],
   labelOf: (cliType: string) => string,
   etas?: EstimateSource,
-): TimesheetQueryResult | TokenQueryResult | KeyQueryResult | EstimateView {
+  factory?: FactoryStatsSource,
+): TimesheetQueryResult | TokenQueryResult | KeyQueryResult | EstimateView | FactoryStatsView {
   if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('statistics params must be an object');
   const request = params as Record<string, unknown>;
   switch (request.view ?? 'timesheet') {
@@ -89,7 +106,10 @@ export function statisticsQuery(
     case 'estimates':
       if (!etas) throw new Error('estimates are unavailable');
       return estimatesQuery(etas, labelOf, request.period, request.anchor, request.dir);
-    default: throw new Error('view must be timesheet, tokens, keys or estimates');
+    case 'factory':
+      if (!factory) throw new Error('factory stats are unavailable');
+      return factoryQuery(factory, etas, labelOf, request.period, request.anchor, request.factoryId);
+    default: throw new Error('view must be timesheet, tokens, keys, estimates or factory');
   }
 }
 
@@ -129,7 +149,11 @@ export function setupTimeTrackingHandlers(
   cliTypes: () => string[],
   cliTypeLabel: (cliType: string) => string,
   etas?: EstimateSource,
+  factory?: FactoryStatsSource,
 ): () => void {
+  if (factory) {
+    ipcMain.handle('time:factory', (_event, period: unknown, anchor: unknown, factoryId: unknown) => factoryQuery(factory, etas, cliTypeLabel, period, anchor, factoryId));
+  }
   if (etas) {
     ipcMain.handle('time:estimates', (_event, period: unknown, anchor: unknown, dir: unknown) => estimatesQuery(etas, cliTypeLabel, period, anchor, dir));
   }
@@ -170,5 +194,6 @@ export function setupTimeTrackingHandlers(
     ipcMain.removeHandler('time:timesheet');
     ipcMain.removeHandler('time:csv');
     if (etas) ipcMain.removeHandler('time:estimates');
+    if (factory) ipcMain.removeHandler('time:factory');
   };
 }

@@ -67,7 +67,7 @@ describe('statisticsQuery', () => {
 
   it('rejects an unknown view', () => {
     expect(() => statisticsQuery(tracker(), { view: 'models', period: 'day', anchor: NOW }, [], id => id))
-      .toThrow('view must be timesheet, tokens, keys or estimates');
+      .toThrow('view must be timesheet, tokens, keys, estimates or factory');
   });
 
   it('returns project keypress counts without mixing in tokens or time', () => {

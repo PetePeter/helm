@@ -484,7 +484,8 @@ describe('FactoryPane', () => {
       await form.trigger('submit');
       await flushPromises();
 
-      expect(created).toEqual([{ projectId: 'p1', name: 'Alpha', targetBranch: 'feat/x', maxWorkers: 3, pushToRemote: true }]);
+      // Managers keep warm by default (780dec51).
+      expect(created).toEqual([{ projectId: 'p1', name: 'Alpha', targetBranch: 'feat/x', maxWorkers: 3, pushToRemote: true, keepWarmManagers: true }]);
       expect(started).toEqual([{ cliType: 'codex', dirPath: 'X:/repo', initialPrompt: 'Ship U1', roleId: 'factory-manager', factoryId: 'f-new' }]);
       expect(w.find('form[aria-label="New factory"]').exists()).toBe(false);
     });

@@ -34,6 +34,8 @@ import { PlanAttachmentManager } from '../session/plan-attachment-manager.js';
 import { TimePersistence } from '../session/time-persistence.js';
 import { TimeTracker } from '../session/time-tracker.js';
 import { EtaPersistence } from '../session/eta-persistence.js';
+import { PlanHistory } from '../session/plan-history.js';
+import type { PlanTransition } from '../types/plan.js';
 import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
@@ -154,6 +156,12 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     },
   });
   const etaTracker = new EtaTracker({ persistence: new EtaPersistence(paths.timeTrackingDir) });
+  // Plan status history for the Factory stats tab; the holder's CLI stands in for the model.
+  const planHistory = new PlanHistory(paths.timeTrackingDir);
+  planManager.on('plan:state', (transition: PlanTransition) => {
+    const cliType = transition.sessionId ? sessionManager.getSession(transition.sessionId)?.cliType : undefined;
+    planHistory.append(cliType ? { ...transition, cliType } : transition);
+  });
   const patternMatcher = new PatternMatcher(
     (sessionId, data) => ptyManager.deliverText(sessionId, data),
     // Built-ins follow the user's rules so user rule indices stay stable for cooldowns and edits.
@@ -265,6 +273,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     skillAnalyticsManager,
     timeTracker,
     etaTracker,
+    planHistory,
     patternMatcher,
     startupPromptWatcher,
     dispose: () => {

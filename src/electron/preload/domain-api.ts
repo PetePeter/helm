@@ -23,6 +23,7 @@ import type { AutoMemorySettings, AutoMemoryState, SilentRunResult } from '../..
 import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
+import type { FactoryStatsView } from '../../session/factory-stats.js';
 import type { ApiToolConfig as ApiToolOptions } from '../../config/loader.js';
 import type { VoiceConfig } from '../../config/loader.js';
 import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-manager.js';
@@ -765,6 +766,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** ETA accuracy for a period, optionally one folder: tiles, charts, recent rows. */
   timeEstimates: (period: TimesheetPeriod, anchor: number, dir?: string | null): Promise<EstimateView> =>
     ipcRenderer.invoke('time:estimates', period, anchor, dir ?? null),
+  timeFactory: (period: TimesheetPeriod, anchor: number, factoryId?: string | null): Promise<FactoryStatsView> =>
+    ipcRenderer.invoke('time:factory', period, anchor, factoryId ?? null),
 
   /** One project's timesheet: minutes per directory per day/week/month column. */
   timeTimesheet: (projectKey: string, period: TimesheetPeriod, anchor: number): Promise<Timesheet> =>

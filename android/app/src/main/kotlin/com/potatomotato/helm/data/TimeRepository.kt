@@ -29,7 +29,7 @@ enum class TimePeriod(val wire: String) {
     }
 }
 
-enum class TimeView(val wire: String) { Timesheet("timesheet"), Tokens("tokens") }
+enum class TimeView(val wire: String) { Timesheet("timesheet"), Tokens("tokens"), Factory("factory") }
 
 /**
  * One ask: a view and period around [anchorEpochMs]; every project's totals,
@@ -41,6 +41,8 @@ data class TimeAsk(
     val projectKey: String?,
     val projectName: String? = null,
     val view: TimeView = TimeView.Timesheet,
+    /** Factory view: one factory, or null for all. */
+    val factoryId: String? = null,
 )
 
 data class TimeProjectTotal(val projectKey: String, val projectName: String, val userMinutes: Int, val aiMinutes: Int, val tokens: Long = 0)
@@ -54,6 +56,22 @@ data class TimeSheet(
     val totalAi: List<Int>,
     val totalTokens: List<Long> = emptyList(),
 )
+
+/** The Factory view (desktop src/session/factory-stats.ts). Null minutes = nothing to average. */
+data class FactoryStats(
+    val factories: List<Pair<String, String>>,
+    val done: Int,
+    val avgCycleMin: Int?,
+    val medianCycleMin: Int?,
+    val bouncesPerPlan: Double?,
+    val etaTotal: Int,
+    val etaOnTimePct: Int?,
+    val stalledMin: Int,
+    val stages: List<Pair<String, Int>>,
+    val byCli: List<FactoryCliRow>,
+)
+
+data class FactoryCliRow(val label: String, val done: Int, val avgCycleMin: Int?, val bounces: Int)
 
 data class TimeTokenRow(val cliType: String, val label: String, val tokens: List<Long>)
 
@@ -102,6 +120,9 @@ sealed interface TimeAnswer {
         val sheet: TimeTokenSheet,
         override val chartModel: TimeChartModel? = null,
     ) : TimeAnswer
+    data class Factory(val stats: FactoryStats) : TimeAnswer {
+        override val chartModel: TimeChartModel? get() = null
+    }
 }
 
 /** The state of the Statistics screen, keyed by the ask that produced it. */
@@ -138,7 +159,11 @@ class TimeRepository {
     fun arrived(ask: TimeAsk, result: Any?): Boolean {
         if (asked != null && asked != ask) return true
         val answer = parse(result as? JSONObject, ask.view) ?: run {
-            val expected = if (ask.view == TimeView.Tokens) "a token sheet with `columns`, `rows`, and `totals`" else "an object with `projects` or `sheet`"
+            val expected = when (ask.view) {
+                TimeView.Tokens -> "a token sheet with `columns`, `rows`, and `totals`"
+                TimeView.Factory -> "factory stats with `summary`, `stages`, and `byCli`"
+                TimeView.Timesheet -> "an object with `projects` or `sheet`"
+            }
             WireShape.undecodable<Unit>("a __timesheet__ result", expected, result)
             return false
         }
@@ -153,6 +178,7 @@ class TimeRepository {
 
     private fun parse(json: JSONObject?, view: TimeView): TimeAnswer? {
         if (json == null) return null
+        if (view == TimeView.Factory) return parseFactory(json)
         val chartModel = parseChartModel(json.optJSONObject("chartModel"))
         if (view == TimeView.Tokens) {
             val sheet = json.optJSONObject("sheet") ?: return null
@@ -201,6 +227,39 @@ class TimeRepository {
                 totalTokens = longs(totals?.optJSONArray("tokens")),
             ),
             chartModel = chartModel,
+        )
+    }
+
+    private fun parseFactory(json: JSONObject): TimeAnswer.Factory? {
+        val summary = json.optJSONObject("summary") ?: return null
+        val stages = json.optJSONObject("stages") ?: return null
+        val labels = stages.optJSONArray("labels") ?: return null
+        val minutes = ints(stages.optJSONArray("minutes"))
+        val byCli = json.optJSONArray("byCli") ?: return null
+        val factories = json.optJSONArray("factories")
+        fun JSONObject.intOrNull(key: String): Int? = if (isNull(key) || !has(key)) null else optInt(key)
+        return TimeAnswer.Factory(
+            FactoryStats(
+                factories = factories?.let { a ->
+                    (0 until a.length()).mapNotNull { i ->
+                        val o = a.optJSONObject(i) ?: return@mapNotNull null
+                        val id = o.opt("id") as? String ?: return@mapNotNull null
+                        id to (o.opt("name") as? String ?: id)
+                    }
+                }.orEmpty(),
+                done = summary.optInt("done"),
+                avgCycleMin = summary.intOrNull("avgCycleMin"),
+                medianCycleMin = summary.intOrNull("medianCycleMin"),
+                bouncesPerPlan = if (summary.isNull("bouncesPerPlan")) null else summary.optDouble("bouncesPerPlan"),
+                etaTotal = summary.optInt("etaTotal"),
+                etaOnTimePct = summary.intOrNull("etaOnTimePct"),
+                stalledMin = summary.optInt("stalledMin"),
+                stages = (0 until labels.length()).map { i -> (labels.opt(i) as? String ?: "") to minutes.getOrElse(i) { 0 } },
+                byCli = (0 until byCli.length()).mapNotNull { i ->
+                    val o = byCli.optJSONObject(i) ?: return@mapNotNull null
+                    FactoryCliRow(o.opt("label") as? String ?: return@mapNotNull null, o.optInt("done"), o.intOrNull("avgCycleMin"), o.optInt("bounces"))
+                },
+            ),
         )
     }
 

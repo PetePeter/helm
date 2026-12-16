@@ -120,6 +120,7 @@ class WorkspaceClient internal constructor(
         time.requested(ask)
         val params = linkedMapOf<String, Any>("view" to ask.view.wire, "period" to ask.period.wire, "anchor" to ask.anchorEpochMs)
         if (ask.view == com.potatomotato.helm.data.TimeView.Timesheet) ask.projectKey?.let { params["projectKey"] = it }
+        if (ask.view == com.potatomotato.helm.data.TimeView.Factory) ask.factoryId?.let { params["factoryId"] = it }
         return core.call(HelmClient.METHOD_TIMESHEET, params) { outcome ->
             when (outcome) {
                 is HelmClient.Outcome.Ok -> if (!time.arrived(ask, outcome.result)) time.failed(ask, HelmClient.UNREADABLE_TIME)

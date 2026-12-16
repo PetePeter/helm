@@ -79,6 +79,7 @@ import { TimeTracker, SLOT_MS, SUBMIT_WEIGHT } from '../../session/time-tracker.
 import { TimePersistence } from '../../session/time-persistence.js';
 import { EtaTracker, etaWhereOf, sweepOverdueEtas } from '../../session/eta-tracker.js';
 import { EtaPersistence } from '../../session/eta-persistence.js';
+import { factoryStatsSource } from '../../session/factory-stats.js';
 import { setDeliveryObserver } from '../../session/sequence-delivery.js';
 import { setupProjectHandlers } from './project-handlers.js';
 import { setupSkillHandlers } from './skill-handlers.js';
@@ -627,7 +628,8 @@ export function registerIPCHandlers(
     for (const runtime of registry.all()) sweepOverdueEtas(runtime.sessionManager, runtime.etaTracker);
     void profileComposition.sweepEtaOverruns();
   }, 60_000);
-  const cleanupTimeTracking = setupTimeTrackingHandlers(timeTracker, whereIsDir, () => configLoader.getCliTypes(), id => configLoader.getCliTypeLabel(id), etaTracker);
+  const cleanupTimeTracking = setupTimeTrackingHandlers(timeTracker, whereIsDir, () => configLoader.getCliTypes(), id => configLoader.getCliTypeLabel(id), etaTracker,
+    factoryStatsSource(activeRuntime.planHistory, activeRuntime.factoryManager));
   // Keep lightweight handler fixtures (and embedders that do not enable
   // project services) compatible with the optional Mess surface.
   const messManager = activeMessManager;
@@ -1189,7 +1191,8 @@ export function registerIPCHandlers(
     timesheet: (params, profileId) => {
       const runtime = profileComposition.getRequiredRuntime(profileId ?? '1');
       return statisticsQuery(runtime.timeTracker, params, runtime.configLoader.getCliTypes(),
-        id => runtime.configLoader.getCliTypeLabel(id), runtime.etaTracker);
+        id => runtime.configLoader.getCliTypeLabel(id), runtime.etaTracker,
+        factoryStatsSource(runtime.planHistory, runtime.factoryManager));
     },
   });
 

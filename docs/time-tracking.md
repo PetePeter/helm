@@ -114,3 +114,17 @@ Android receives the same `ChartModel` and inlines its packaged `assets/chartjs/
 - [Chart.js v4.5.1 package and MIT licence](https://github.com/chartjs/Chart.js/tree/v4.5.1).
 - [uPlot v1.6.32 package](https://www.npmjs.com/package/uplot/v/1.6.32) and [bar/tooltip plugin discussion](https://github.com/leeoniya/uPlot/issues/344).
 - [ECharts modular imports](https://echarts.apache.org/handbook/en/basics/import/), [legend selection](https://echarts.apache.org/handbook/en/concepts/legend/), [multiple axes](https://echarts.apache.org/handbook/en/concepts/axis/), and [Apache-2.0 licence](https://github.com/apache/echarts/blob/6.1.0/LICENSE).
+
+### Factory tab
+
+How plans flow through Software Factories (desktop tab and phone view `factory`; `src/session/factory-stats.ts`). Helm stores only a plan's latest state, so `PlanManager` reports every status change on `plan:state` and the profile runtime appends it to `time-tracking/plan-history.jsonl` (`src/session/plan-history.ts`), stamped with the holding session's CLI type. History starts when this shipped; older plans are not backfilled.
+
+A plan belongs to a factory if it ever changed state inside one of the factory's sequences, and then its whole history counts, including the queue time before it joined the sequence. A **Factory** picker narrows to one factory. For plans done in the period, the tab shows:
+
+- **Plans done:** a bar per period column.
+- **Cycle:** average and median time from first `coding` to `done`.
+- **Time per stage:** average minutes in queued (`ready`), `coding`, `review` and `blocked`.
+- **Review bounces:** how often a plan left `review` for anything other than `done`.
+- **ETA on time:** factory sessions' scored estimates. `EtaRecord` now carries `factoryId`/`factoryRoleId`.
+- **Stalled:** time when some plan was ready and none was coding, meaning work was waiting and nobody picked it up.
+- **By CLI:** done, cycle and bounces per CLI type that last held each plan.

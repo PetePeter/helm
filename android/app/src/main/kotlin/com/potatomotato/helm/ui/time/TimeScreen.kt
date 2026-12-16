@@ -51,6 +51,7 @@ import com.potatomotato.helm.data.TimeSheet
 import com.potatomotato.helm.data.TimeTokenSheet
 import com.potatomotato.helm.data.TimeTokenRow
 import com.potatomotato.helm.data.TimeView
+import com.potatomotato.helm.data.FactoryStats
 import com.potatomotato.helm.ui.artifacts.ContainedWebView
 import com.potatomotato.helm.ui.components.LoadBody
 import com.potatomotato.helm.ui.components.LoadView
@@ -93,6 +94,9 @@ fun TimeScreen(
             Toggle(stringResource(R.string.statistics_view_tokens), selected = ask.view == TimeView.Tokens) {
                 onAsk(ask.copy(view = TimeView.Tokens))
             }
+            Toggle(stringResource(R.string.statistics_view_factory), selected = ask.view == TimeView.Factory) {
+                onAsk(ask.copy(view = TimeView.Factory))
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(HelmSpacing.Sm),
@@ -127,8 +131,20 @@ fun TimeScreen(
         }
         LoadBody(
             view = view,
-            loadingText = stringResource(if (ask.view == TimeView.Timesheet) R.string.time_loading else R.string.statistics_tokens_loading),
-            emptyText = stringResource(if (ask.view == TimeView.Timesheet) R.string.time_empty else R.string.statistics_tokens_empty),
+            loadingText = stringResource(
+                when (ask.view) {
+                    TimeView.Timesheet -> R.string.time_loading
+                    TimeView.Tokens -> R.string.statistics_tokens_loading
+                    TimeView.Factory -> R.string.statistics_factory_loading
+                },
+            ),
+            emptyText = stringResource(
+                when (ask.view) {
+                    TimeView.Timesheet -> R.string.time_empty
+                    TimeView.Tokens -> R.string.statistics_tokens_empty
+                    TimeView.Factory -> R.string.statistics_factory_empty
+                },
+            ),
             isEmpty = { answer -> answer.isEmptyForDisplay() },
             onRefresh = { onFetch(ask) },
         ) { answer ->
@@ -138,6 +154,49 @@ fun TimeScreen(
                 }
                 is TimeAnswer.Sheet -> FolderSheet(ask.period, answer.sheet, answer.chartModel)
                 is TimeAnswer.Tokens -> TokenSheetView(ask.period, answer.sheet, answer.chartModel)
+                is TimeAnswer.Factory -> FactoryStatsView(answer.stats, ask.factoryId) { onAsk(ask.copy(factoryId = it)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FactoryStatsView(stats: FactoryStats, factoryId: String?, onPick: (String?) -> Unit) {
+    val scrollState = rememberScrollState()
+    val dash = "–"
+    fun mins(m: Int?): String = if (m == null) dash else formatMinutes(m)
+    val summary = listOf(
+        stringResource(R.string.statistics_factory_done) to stats.done.toString(),
+        stringResource(R.string.statistics_factory_avg_cycle) to mins(stats.avgCycleMin),
+        stringResource(R.string.statistics_factory_median_cycle) to mins(stats.medianCycleMin),
+        stringResource(R.string.statistics_factory_bounces) to (stats.bouncesPerPlan?.let { String.format(Locale.ROOT, "%.1f", it) } ?: dash),
+        stringResource(R.string.statistics_factory_eta) to (stats.etaOnTimePct?.let { "$it% (${stats.etaTotal})" } ?: dash),
+        stringResource(R.string.statistics_factory_stalled) to mins(stats.stalledMin),
+    )
+    val cols = stringResource(R.string.statistics_factory_cols).split(',')
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = HelmSpacing.Md)) {
+        if (stats.factories.size > 1 || factoryId != null) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = HelmSpacing.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Xs),
+                ) {
+                    Toggle(stringResource(R.string.statistics_factory_all), selected = factoryId == null) { onPick(null) }
+                    stats.factories.forEach { (id, name) -> Toggle(name, selected = id == factoryId) { onPick(id) } }
+                }
+            }
+        }
+        itemsIndexed(summary) { index, (label, value) ->
+            StatisticsTableRow(label, listOf(value), scrollState, stripeIndex = index)
+        }
+        if (stats.done > 0) {
+            item { StatisticsTableRow(stringResource(R.string.statistics_factory_stages), emptyList(), scrollState, header = true) }
+            itemsIndexed(stats.stages) { index, (label, minutes) ->
+                StatisticsTableRow(label, listOf(formatMinutes(minutes)), scrollState, stripeIndex = index)
+            }
+            item { StatisticsTableRow(stringResource(R.string.statistics_factory_by_cli), cols, scrollState, header = true) }
+            itemsIndexed(stats.byCli) { index, row ->
+                StatisticsTableRow(row.label, listOf(row.done.toString(), mins(row.avgCycleMin), row.bounces.toString()), scrollState, stripeIndex = index)
             }
         }
     }
@@ -243,6 +302,8 @@ internal fun TimeAnswer.isEmptyForDisplay(): Boolean = when (this) {
     is TimeAnswer.Projects -> projects.isEmpty()
     is TimeAnswer.Sheet -> sheet.rows.isEmpty()
     is TimeAnswer.Tokens -> visibleTokenRows(sheet).isEmpty()
+    // The factory picker and summary still show with nothing done.
+    is TimeAnswer.Factory -> false
 }
 
 internal fun tokenChartSeriesColor(model: TimeChartModel?, cliType: String): String? =

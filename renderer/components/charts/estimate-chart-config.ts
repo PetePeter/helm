@@ -110,3 +110,20 @@ export function buildTrendConfig(view: EstimateView, theme: EstimateChartTheme):
     },
   };
 }
+
+/** One accent bar series over labelled columns (Factory tab: plans done, minutes per stage). */
+export function buildBarConfig(labels: string[], values: number[], series: string, theme: EstimateChartTheme, xTitle?: string): ChartConfiguration {
+  return {
+    type: 'bar',
+    data: { labels, datasets: [{ label: series, data: values, backgroundColor: theme.accent }] },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: plugins(theme, false),
+      scales: {
+        x: axis(theme, xTitle),
+        y: { ...axis(theme), beginAtZero: true, ticks: { color: theme.textMuted, precision: 0 } },
+      },
+    },
+  };
+}

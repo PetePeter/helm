@@ -131,4 +131,32 @@ class TimeRepositoryTest {
         assertEquals(java.time.LocalDate.of(2026, 8, 28), date(TimePeriod.Week.step(anchor, -1)))
         assertEquals(java.time.LocalDate.of(2027, 9, 28), date(TimePeriod.Month.step(anchor, 1)))
     }
+
+    @Test
+    fun `factory stats parse, with nulls kept as nothing-to-average`() {
+        val repo = TimeRepository()
+        val ask = week.copy(view = TimeView.Factory)
+        repo.requested(ask)
+        assertTrue(repo.arrived(ask, JSONObject("""{"factories":[{"id":"fa","name":"alpha"}],
+            "summary":{"done":2,"avgCycleMin":43,"medianCycleMin":null,"bouncesPerPlan":0.5,"etaTotal":0,"etaOnTimePct":null,"stalledMin":10},
+            "stages":{"labels":["queued","coding"],"minutes":[20,30]},
+            "throughput":{"labels":[],"values":[]},
+            "byCli":[{"cliType":"claude","label":"Claude","done":1,"avgCycleMin":null,"bounces":1}]}""")))
+
+        val stats = ((LoadViews.time(repo.state.value, ask) as LoadView.Ready).data as TimeAnswer.Factory).stats
+        assertEquals(listOf("fa" to "alpha"), stats.factories)
+        assertEquals(43, stats.avgCycleMin)
+        assertEquals(null, stats.medianCycleMin)
+        assertEquals(null, stats.etaOnTimePct)
+        assertEquals(listOf("queued" to 20, "coding" to 30), stats.stages)
+        assertEquals(listOf(FactoryCliRow("Claude", 1, null, 1)), stats.byCli)
+    }
+
+    @Test
+    fun `a factory answer without a summary is unreadable`() {
+        val repo = TimeRepository()
+        val ask = week.copy(view = TimeView.Factory)
+        repo.requested(ask)
+        assertFalse(repo.arrived(ask, JSONObject("""{"stages":{"labels":[]},"byCli":[]}""")))
+    }
 }

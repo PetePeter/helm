@@ -12,6 +12,7 @@ import { columnLabel, formatMultiplier } from '../../../src/session/chart-model.
 import { formatTokens } from '../../../src/session/format-tokens.js';
 import { formatMinutes, useTimesheetPane } from '../../composables/useTimesheetPane.js';
 import EstimatesView from './EstimatesView.vue';
+import FactoryStatsView from './FactoryStatsView.vue';
 import StatsChart from '../charts/StatsChart.vue';
 
 const PERIODS: { id: TimesheetPeriod; label: string }[] = [
@@ -40,7 +41,7 @@ const range = computed(() => {
 
 <template>
   <section class="timesheet-pane" aria-label="Statistics">
-    <PanelHeader title="Statistics" icon="📊" :subtitle="tab === 'tokens' ? 'Tokens per CLI' : tab === 'keys' ? 'Keypresses per project' : tab === 'estimates' ? 'ETA accuracy' : selectedProject?.projectName ?? 'All projects'">
+    <PanelHeader title="Statistics" icon="📊" :subtitle="tab === 'tokens' ? 'Tokens per CLI' : tab === 'keys' ? 'Keypresses per project' : tab === 'estimates' ? 'ETA accuracy' : tab === 'factory' ? 'Plan flow through factories' : selectedProject?.projectName ?? 'All projects'">
       <template #toolbar>
         <div class="timesheet-toolbar">
           <div class="timesheet-toggle" role="tablist" aria-label="Statistics">
@@ -48,6 +49,7 @@ const range = computed(() => {
             <button type="button" role="tab" :aria-selected="tab === 'tokens'" :class="{ 'is-active': tab === 'tokens' }" @click="tab = 'tokens'">🪙 Tokens</button>
             <button type="button" role="tab" :aria-selected="tab === 'keys'" :class="{ 'is-active': tab === 'keys' }" @click="tab = 'keys'">⌨ Keys</button>
             <button type="button" role="tab" :aria-selected="tab === 'estimates'" :class="{ 'is-active': tab === 'estimates' }" @click="tab = 'estimates'">🏁 Estimates</button>
+            <button type="button" role="tab" :aria-selected="tab === 'factory'" :class="{ 'is-active': tab === 'factory' }" @click="tab = 'factory'">🏭 Factory</button>
           </div>
           <div class="timesheet-toggle" role="group" aria-label="View">
             <button
@@ -67,6 +69,7 @@ const range = computed(() => {
     </PanelHeader>
 
     <EstimatesView v-if="tab === 'estimates'" :period="period" :anchor="anchor" />
+    <FactoryStatsView v-else-if="tab === 'factory'" :period="period" :anchor="anchor" />
     <template v-else-if="tab === 'keys'">
       <EmptyState v-if="keyError" title="Keypresses unavailable" hint="Restart Helm to load the new statistics service, then try again." icon="⌨">
         <template #action><button type="button" @click="refresh">Retry</button></template>

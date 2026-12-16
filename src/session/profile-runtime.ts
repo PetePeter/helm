@@ -1,3 +1,4 @@
+import type { PlanHistory } from './plan-history.js';
 import type { MqttTriggerManager } from './mqtt-trigger-manager.js';
 import type { RoleManager } from './role-manager.js';
 import type { FactoryManager } from './factory-manager.js';
@@ -61,6 +62,7 @@ export interface ProfileRuntime {
   readonly skillAnalyticsManager: SkillAnalyticsManager;
   readonly timeTracker: TimeTracker;
   readonly etaTracker: EtaTracker;
+  readonly planHistory: PlanHistory;
   readonly patternMatcher: PatternMatcher;
   readonly startupPromptWatcher: StartupPromptWatcher;
   dispose(): void;

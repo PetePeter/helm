@@ -17,7 +17,7 @@ import {
   loadPlanSequences,
   savePlanSequences,
 } from './persistence.js';
-import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSequence, PlanTask } from '../types/plan.js';
+import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSequence, PlanTask, PlanTransition } from '../types/plan.js';
 import { isStartable, PLAN_STATUSES, SETTABLE_PLAN_STATUSES } from '../types/plan.js';
 import { mergePlanTask } from './operator-tasks.js';
 import type { ProjectStore } from './project-store.js';
@@ -179,6 +179,7 @@ export class PlanManager extends EventEmitter {
       updatedAt: now,
     };
     this.items.set(item.id, item);
+    this.emitTransition(item, null, item.status, now);
     savePlanFile(item, this.paths?.plansDir);
 
     // Recompute startable for the new item and any dependents
@@ -600,10 +601,8 @@ export class PlanManager extends EventEmitter {
     if (item.status === 'planning' || item.status === 'ready') return item;
     if (item.status !== 'suggested') return null;
 
-    item.status = 'planning';
+    this.transition(item, 'planning');
     item.stateInfo = undefined;
-    item.updatedAt = Date.now();
-    item.stateUpdatedAt = item.updatedAt;
     this.recomputeStartable(item.dirPath);
     this.saveDir(item.dirPath, { skipSequences: true });
     this.emit('plan:changed', item.dirPath);
@@ -650,10 +649,8 @@ export class PlanManager extends EventEmitter {
     const items = this.getForDirectory(item.dirPath);
     if (!isStartable(item, this.dependencies, items) && item.status !== 'ready') return null;
 
-    item.status = 'coding';
+    this.transition(item, 'coding');
     item.stateInfo = undefined;
-    item.updatedAt = Date.now();
-    item.stateUpdatedAt = item.updatedAt;
 
     savePlanFile(item, this.paths?.plansDir);
     this.emit('plan:changed', item.dirPath);
@@ -672,11 +669,9 @@ export class PlanManager extends EventEmitter {
 
     const prevStatus = item.status;
     item.completionNotes = completionNotes.trim();
-    item.status = 'done';
+    this.transition(item, 'done');
     item.stateInfo = undefined;
     item.sessionId = undefined;
-    item.updatedAt = Date.now();
-    item.stateUpdatedAt = item.updatedAt;
 
     this.recomputeStartable(item.dirPath);
     this.saveDir(item.dirPath, { skipSequences: true });
@@ -696,10 +691,8 @@ export class PlanManager extends EventEmitter {
       .map(d => this.items.get(d.fromId));
     const allBlockersDone = blockers.every(b => b?.status === 'done');
 
-    item.status = allBlockersDone ? 'ready' : 'planning';
+    this.transition(item, allBlockersDone ? 'ready' : 'planning');
     item.stateInfo = undefined;
-    item.updatedAt = Date.now();
-    item.stateUpdatedAt = item.updatedAt;
 
     this.recomputeStartable(item.dirPath);
     this.saveDir(item.dirPath, { skipSequences: true });
@@ -728,7 +721,7 @@ export class PlanManager extends EventEmitter {
     }
 
     const prevStatus = item.status;
-    item.status = status;
+    this.transition(item, status);
     // Handle stateInfo:
     // - If new state is 'blocked', store the provided stateInfo (reason)
     // - If transitioning from blocked to a non-paused state, preserve provided stateInfo (reason unblocked)
@@ -744,9 +737,6 @@ export class PlanManager extends EventEmitter {
       // For paused states (review, blocked), keep existing or clear
       item.stateInfo = PAUSED_PLAN_STATUSES.has(status as PlanStatus) ? item.stateInfo : undefined;
     }
-
-    item.updatedAt = Date.now();
-    item.stateUpdatedAt = item.updatedAt;
 
     savePlanFile(item, this.paths?.plansDir);
 
@@ -1023,8 +1013,35 @@ export class PlanManager extends EventEmitter {
         .filter(Boolean);
 
       const allDone = blockers.length === 0 || blockers.every(b => b!.status === 'done');
-      item.status = allDone ? 'ready' : 'planning';
+      const next = allDone ? 'ready' : 'planning';
+      // A computed flip is history, not an edit: stateUpdatedAt keeps meaning "last set".
+      if (item.status !== next) this.emitTransition(item, item.status, next, Date.now());
+      item.status = next;
     }
+  }
+
+  /** Set a plan's status, stamp it, and report the change on 'plan:state' (history feed). */
+  private transition(item: PlanItem, to: PlanStatus): void {
+    const at = Date.now();
+    const from = item.status;
+    item.status = to;
+    item.updatedAt = at;
+    item.stateUpdatedAt = at;
+    if (from !== to) this.emitTransition(item, from, to, at);
+  }
+
+  private emitTransition(item: PlanItem, from: PlanStatus | null, to: PlanStatus, at: number): void {
+    const transition: PlanTransition = {
+      planId: item.id,
+      ...(item.humanId ? { humanId: item.humanId } : {}),
+      dirPath: item.dirPath,
+      ...(item.sequenceId ? { sequenceId: item.sequenceId } : {}),
+      ...(item.sessionId ? { sessionId: item.sessionId } : {}),
+      from,
+      to,
+      at,
+    };
+    this.emit('plan:state', transition);
   }
 
   private canSetState(item: PlanItem, next: SettablePlanStatus): boolean {
