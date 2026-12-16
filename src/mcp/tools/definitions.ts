@@ -1893,7 +1893,7 @@ export const MCP_TOOLS: McpTool[] = [
       properties: {
         factoryId: { type: 'string', description: 'Factory to spawn into; defaults to your own factory.' },
         planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); required for a worker; must belong to the factory\'s project.' },
-        sequence: { type: 'string', description: 'Short sequence name for a role that can spawn (sequence-manager); becomes the branch S-<slug>.' },
+        sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): pass the title of the sequence it runs; it becomes the branch S-<slug>, which is how factory_remove_sequence finds this manager.' },
         roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine).' },
         name: { type: 'string' },

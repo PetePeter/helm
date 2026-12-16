@@ -1383,7 +1383,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** The close checklist (read-only); pass sequenceId to judge one sequence. */
   factoryCloseCheck: (id: string, sequenceId?: string): Promise<CloseReadiness> => ipcRenderer.invoke('factory:close-check', id, sequenceId),
   /** Remove a sequence from a factory: refused with the failing checks unless factoryCloseCheck(id, sequenceId) passes; closes its sequence manager, keeps its plans. */
-  factoryRemoveSequence: (id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[] }> =>
+  factoryRemoveSequence: (id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[]; notes: string[] }> =>
     ipcRenderer.invoke('factory:remove-sequence', id, sequenceId),
   factorySetPaused: (factoryId: string, paused: boolean): Promise<Factory> => ipcRenderer.invoke('factory:set-paused', factoryId, paused),
   factoryAttach: (sessionId: string, factoryId: string): Promise<{ ok: true; sessionId: string; factoryId: string }> => ipcRenderer.invoke('factory:attach', sessionId, factoryId),

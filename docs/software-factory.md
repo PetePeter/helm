@@ -540,7 +540,9 @@ a listed sequence with nothing done counts as open (0/1).
 `factory:remove-sequence`, preload `factoryRemoveSequence`) uses the factory close rule
 (`src/session/factory-close.ts`) scoped to that sequence; `factory_close_check {factoryId, sequenceId}`
 shows the same checklist. The sequence's members are the members holding one of its plans plus its
-sequence manager (the session on `S-<slug of the sequence title>`) and everyone that manager spawned.
+sequence manager (the session on `S-<slug of the sequence title>`, so factory_spawn passes the
+sequence title; or one that spawned a holder of its plans) and everyone that manager spawned. With no
+manager found, removal still unlinks and says so in `notes` and the log.
 MUST: no live worker or reviewer of it (its manager may be live: removal closes it, as closing a
 factory closes its manager); no worktree or unmerged branch of it (the manager's own S-* worktree
 passes while that branch holds no commit missing from the target branch); no open ask from its

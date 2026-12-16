@@ -1034,11 +1034,11 @@ export class HelmFactoryService {
     const node = this.status({ factoryId: factory.id }).factories.find(f => f.id === factory.id);
     const sequences = sequenceId ? new Set([sequenceId]) : factorySequenceIds({ sequenceIds: factory.sequenceIds, members: node?.members ?? [] }, plans);
     const tree = node?.members ?? [];
-    // In sequence scope its manager (the S-* branch) and whoever it spawned count too, though they may hold no plan of it.
-    const smBranch = sequenceId ? this.sequenceBranch(sequenceId) : undefined;
-    const managers = smBranch ? allMembers(tree).filter(m => m.roleId === SEQUENCE_MANAGER_ROLE_ID && m.branch === smBranch) : [];
-    const managerIds = new Set(managers.map(m => m.sessionId));
     const inScope = (m: MemberNode) => !sequenceId || (!!m.planId && planById.get(m.planId)?.sequenceId === sequenceId);
+    // In sequence scope its manager and whoever it spawned count too, though they may hold no plan of it.
+    const smBranch = sequenceId ? this.sequenceBranch(sequenceId) : undefined;
+    const managers = sequenceId ? sequenceManagers(tree, smBranch, inScope) : [];
+    const managerIds = new Set(managers.map(m => m.sessionId));
     const scoped = sequenceId
       ? [...new Map([...allMembers(tree).filter(inScope), ...managers.flatMap(m => allMembers([m]))].map(m => [m.sessionId, m])).values()]
       : allMembers(tree);
@@ -1092,7 +1092,7 @@ export class HelmFactoryService {
    * reported), and unlinks it from the factory. Plans and the sequence itself are kept.
    */
   async removeSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<{
-    ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; steps: FactoryMergeStep[]; leftBehind: string[];
+    ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; steps: FactoryMergeStep[]; leftBehind: string[]; notes: string[];
   }> {
     const caller = callerSessionId && !isMobileSessionId(callerSessionId) ? this.deps.sessionManager.getSession(callerSessionId) : null;
     const who = caller ? `${caller.name} (${caller.id})` : 'the user';
@@ -1109,11 +1109,17 @@ export class HelmFactoryService {
     const readiness = await this.closeCheck(factory.id, sequence.id);
     if (!readiness.ok) refuse(`Sequence "${sequence.title}" cannot be removed from "${factory.name}" yet: ${closeRefusal(readiness)}`);
     const branch = `S-${slugify(sequence.title)}`;
-    const managers = this.deps.sessionManager.getAllSessions()
-      .filter(s => s.factoryId === factory.id && s.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID && s.factoryBranch === branch);
+    const planIds = new Set(this.deps.planManager.getForProject(factory.projectId).filter(p => p.sequenceId === sequence.id).map(p => p.id));
+    const tree = this.status({ factoryId: factory.id }).factories.find(node => node.id === factory.id)?.members ?? [];
+    const managers = sequenceManagers(tree, branch, m => !!m.planId && planIds.has(m.planId));
+    const notes: string[] = [];
+    if (!managers.length) {
+      notes.push('no sequence manager found for this sequence; close it by hand if one runs');
+      logger.warn(`[Factory] ${factory.name}: no sequence manager found for "${sequence.title}" (${sequence.id}); close it by hand if one runs`);
+    }
     for (const manager of managers) {
-      this.deps.sessionService.hardCloseSession(manager.id);
-      logger.info(`[Factory] ${factory.name}: closed sequence manager ${manager.name} (${manager.id}) of "${sequence.title}"`);
+      this.deps.sessionService.hardCloseSession(manager.sessionId);
+      logger.info(`[Factory] ${factory.name}: closed sequence manager ${manager.name} (${manager.sessionId}) of "${sequence.title}"`);
     }
     const steps = await this.removeSequenceBranch(factory, branch).catch((error): FactoryMergeStep[] =>
       [{ step: 'remove worktree', ok: false, detail: error instanceof Error ? error.message : String(error) }]);
@@ -1121,7 +1127,7 @@ export class HelmFactoryService {
     for (const step of steps) logger[step.ok ? 'info' : 'warn'](`[Factory] ${factory.name}: ${step.step} for "${sequence.title}": ${step.detail}`);
     this.factories().removeSequence(factory.id, sequence.id);
     logger.info(`[Factory] ${factory.name}: sequence "${sequence.title}" (${sequence.id}) removed by ${who}; ${managers.length} manager(s) closed; unlinked${leftBehind.length ? `; left behind: ${leftBehind.join(' | ')}` : ''}`);
-    return { ok: true, factoryId: factory.id, sequenceId: sequence.id, closedSessionIds: managers.map(m => m.id), steps, leftBehind };
+    return { ok: true, factoryId: factory.id, sequenceId: sequence.id, closedSessionIds: managers.map(m => m.sessionId), steps, leftBehind, notes };
   }
 
   /** The sequence manager's worktree and S-* branch, through the same cleanup as factory_cleanup. Nothing there: no steps. */
@@ -1164,6 +1170,12 @@ async function attempt(step: FactoryMergeStep['step'], run: () => Promise<string
 export function slugify(title: string): string {
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/g, '');
   return slug || 'work';
+}
+
+/** A sequence's managers: those on its S-* branch, or that spawned a member holding one of its plans. */
+function sequenceManagers(tree: readonly MemberNode[], branch: string | undefined, holdsPlan: (m: MemberNode) => boolean): MemberNode[] {
+  return allMembers(tree).filter(m => m.roleId === SEQUENCE_MANAGER_ROLE_ID
+    && ((!!branch && m.branch === branch) || allMembers(m.children).some(holdsPlan)));
 }
 
 /** The Helm worktree of a session's OWN branch. A reviewer has no branch: the worktree it stands in is its worker's, never its own. */

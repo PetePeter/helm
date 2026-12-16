@@ -26,7 +26,7 @@ export interface FactoryHandlerService {
   setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory;
   deleteFactory(callerSessionId: undefined, id: string): Promise<{ ok: true; closedSessionIds: string[] }>;
   factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness>;
-  factoryRemoveSequence(callerSessionId: string | undefined, id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[] }>;
+  factoryRemoveSequence(callerSessionId: string | undefined, id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[]; notes: string[] }>;
 }
 
 const CHANGE_DEBOUNCE_MS = 250;

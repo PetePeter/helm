@@ -151,3 +151,19 @@ describe('factory_remove_sequence', () => {
     expect(h.planManager.getSequence(sequence.id)).toBeTruthy();
   });
 });
+
+describe('factory_remove_sequence manager match', () => {
+  it('finds a sequence manager by the plans its workers hold; with none it still unlinks and says so', async () => {
+    const { h, factory: f, fm, plan, sm } = await team();
+    const sequence = h.planManager.createSequence(h.workDir, 'Payments'); // title does not match S-checkout
+    h.planManager.assignSequence(plan.id, sequence.id);
+    h.factories.addSequence(f.id, sequence.id);
+    await expect(h.service.factoryRemoveSequence(fm.id, f.id, sequence.id)).rejects.toThrow(/liveMembers: .*worker/);
+    expect((await h.service.factoryCloseCheck(f.id, sequence.id)).checks.find(c => c.id === 'liveMembers')?.detail).not.toContain('sequence-manager');
+    expect(sm).toBeTruthy();
+
+    const { h: h2, f: f2, fm: fm2, sequence: s2 } = quiet();
+    await expect(h2.service.factoryRemoveSequence(fm2.id, f2.id, s2.id)).resolves.toMatchObject({ closedSessionIds: [], notes: [expect.stringMatching(/no sequence manager found/)] });
+    expect(h2.factories.get(f2.id)?.sequenceIds ?? []).not.toContain(s2.id);
+  });
+});
