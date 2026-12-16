@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PtyManager, type PtyProcess } from '../src/session/pty-manager.js';
 import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
-import { waitWhileStartupPrompt } from '../src/session/startup-prompt-gate.js';
+import { CliExitedError, waitWhileStartupPrompt } from '../src/session/startup-prompt-gate.js';
 import { StateDetector } from '../src/session/state-detector.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
 import { BUILT_IN_STARTUP_PROMPTS } from '../src/config/startup-prompt-rules.js';
@@ -47,6 +47,8 @@ function setup(options: { hooked?: boolean } = {}) {
     getSession: () => session,
     isAlive: sid => manager.has(sid),
     isHeld: sid => watcher.isHoldingDelivery(sid),
+    hasCliExited: sid => manager.hasCliLeftShell(sid),
+    onCliExited: sid => watcher.reportCliExited(sid),
     pollMs: 10,
   }));
   manager.spawn({ sessionId: 'w1', command: '', ...CLAUDE_TRUST_CAPTURE_SIZE });
@@ -125,6 +127,47 @@ describe('delivery behind a startup prompt', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await done;
     expect(t.session.blockedOn).toBeUndefined();
+    expect(t.writes.join('')).toContain('Your context prompt');
+    expect(t.writes.at(-1)).toBe('\r');
+    t.dispose();
+  });
+
+  it('drops a held first prompt, once alerted, when the CLI quit at its trust dialog and cmd.exe owns the PTY (UAT U14c)', async () => {
+    const t = setup({ hooked: true });
+    const exits: unknown[] = [];
+    t.watcher.on('cli-exited', event => exits.push(event));
+    const done = t.manager.deliverText('w1', 'Your context prompt', { withReturn: true });
+    const outcome = done.then(() => 'delivered', (error: unknown) => error);
+    t.output(claudeTrustCapture.dialog);
+    // "No, exit": the CLI is gone, the shell prints its exit text and a fresh prompt below the dead dialog.
+    t.output('\r\nExiting.\r\n\r\nMicrosoft Windows [Version 10.0.26200]\r\n(c) Microsoft Corporation.\r\n\r\nC:\\work\\toycalc>echo done\r\ndone\r\n\r\nC:\\work\\toycalc>');
+    await vi.advanceTimersByTimeAsync(70_000);
+
+    const result = await outcome;
+    expect(result).toBeInstanceOf(CliExitedError);
+    expect(t.writes).toEqual([]);
+    const second = t.manager.deliverText('w1', 'again', { withReturn: true }).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await second;
+    expect(exits).toEqual([{ sessionId: 'w1', cliType: 'claude' }]);
+    t.dispose();
+  });
+
+  it("does not drop the prompt for Claude Code's brief bracketed-paste off while its trust dialog is answered", async () => {
+    const t = setup({ hooked: true });
+    const done = t.manager.deliverText('w1', 'Your context prompt', { withReturn: true });
+    t.output(claudeTrustCapture.dialog);
+    await vi.advanceTimersByTimeAsync(1_000);
+    t.watcher.markReady('w1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The dialog is erased (mode still off), and the mode comes back a moment later.
+    const reEnable = claudeTrustCapture.answered.indexOf('\x1b[?2004h');
+    t.output(claudeTrustCapture.answered.slice(0, reEnable));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(t.writes).toEqual([]);
+    t.output(claudeTrustCapture.answered.slice(reEnable));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await done;
     expect(t.writes.join('')).toContain('Your context prompt');
     expect(t.writes.at(-1)).toBe('\r');
     t.dispose();

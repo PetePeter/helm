@@ -19,6 +19,13 @@ export interface StartupPromptBlockedEvent {
   repeat: boolean;
 }
 
+/** A CLI that quit during startup, leaving its held first prompt with nowhere to go (UAT U14c). */
+export interface StartupCliExitedEvent {
+  sessionId: string;
+  cliType: string;
+  creatorSessionId?: string;
+}
+
 export interface StartupPromptWatcherOptions {
   getPrompts: (cliType: string) => StartupPromptRule[];
   updateSession: (sessionId: string, updates: { blockedOn: 'startup-prompt' | undefined }) => void;
@@ -81,6 +88,9 @@ export function livePromptMatch(screen: string, regex: RegExp): RegExpMatchArray
  */
 export class StartupPromptWatcher extends EventEmitter {
   private readonly watches = new Map<string, WatchState>();
+  /** Every watched session's start, kept past the watch so a later exit can still be attributed. */
+  private readonly starts = new Map<string, StartupPromptStart>();
+  private readonly exitReported = new Set<string>();
   private readonly startupWindowMs: number;
   private readonly reminderDelayMs: number;
 
@@ -93,6 +103,8 @@ export class StartupPromptWatcher extends EventEmitter {
   /** Arm only configured CLI types; unknown types stay inert. */
   watch(start: StartupPromptStart): void {
     this.finish(start.sessionId, true);
+    this.starts.set(start.sessionId, start);
+    this.exitReported.delete(start.sessionId);
     let configured: StartupPromptRule[];
     try {
       configured = this.options.getPrompts(start.cliType);
@@ -154,13 +166,29 @@ export class StartupPromptWatcher extends EventEmitter {
     return Boolean(state.blockedPrompt) || Boolean(this.options.awaitsReady?.(sessionId));
   }
 
+  /** A held delivery found the CLI gone: say so once per spawn, for whoever started it. */
+  reportCliExited(sessionId: string): void {
+    const start = this.starts.get(sessionId);
+    if (!start || this.exitReported.has(sessionId)) return;
+    this.exitReported.add(sessionId);
+    this.emit('cli-exited', {
+      sessionId,
+      cliType: start.cliType,
+      ...(start.creatorSessionId ? { creatorSessionId: start.creatorSessionId } : {}),
+    } satisfies StartupCliExitedEvent);
+  }
+
   /** Drop timers without mutating a session that is already being removed. */
   removeSession(sessionId: string): void {
     this.finish(sessionId, false);
+    this.starts.delete(sessionId);
+    this.exitReported.delete(sessionId);
   }
 
   dispose(): void {
     for (const sessionId of [...this.watches.keys()]) this.finish(sessionId, true);
+    this.starts.clear();
+    this.exitReported.clear();
     this.removeAllListeners();
   }
 
