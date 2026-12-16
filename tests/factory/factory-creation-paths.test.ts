@@ -115,7 +115,7 @@ describe('scheduler and MQTT deliveries carry the creating session\'s identity',
 
   it('refuses a scheduled task that would deliver into a factory from outside it', async () => {
     const { call, created } = withSchedulers();
-    await expect(call('scheduler_create', direct('worker'), 'outsider')).rejects.toThrow(/attach a session to factory/);
+    await expect(call('scheduler_create', direct('worker'), 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
     expect(created).toHaveLength(0);
     // The user is never restricted.
     await expect(call('scheduler_create', direct('worker'))).resolves.toMatchObject({ id: 't1' });
@@ -140,7 +140,7 @@ describe('scheduler and MQTT deliveries carry the creating session\'s identity',
     const { h, call, rules } = withSchedulers();
     const rule = { name: 'r', topic: 'a/b', prompt: 'p' };
     await expect(call('mqtt_rule_create', { ...rule, sessionId: 'outsider' }, 'worker')).rejects.toThrow(/only message sessions inside it/);
-    await expect(call('mqtt_rule_create', { ...rule, sessionId: 'worker' }, 'outsider')).rejects.toThrow(/attach a session to factory/);
+    await expect(call('mqtt_rule_create', { ...rule, sessionId: 'worker' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
     await expect(call('mqtt_rule_create', { ...rule, cliType: 'claude-code', dirPath: h.workDir }, 'worker')).rejects.toThrow(/factory member/);
     await expect(call('mqtt_rule_create', { ...rule, targetSession: 'caller', onClose: 'respawn' }, 'worker')).rejects.toThrow(/factory member/);
     expect(rules).toHaveLength(0);

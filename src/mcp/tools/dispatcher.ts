@@ -182,7 +182,7 @@ function draftTarget(service: HelmControlService, authContext: AuthContext, args
   const target = service.lookupSession(args.sessionId);
   if (!target) throw new Error(`Session not found: ${args.sessionId}`);
   // A draft is a pad the target reads: the factory messaging boundary applies to writing and reading it.
-  if (target.id !== caller) service.assertMayDeliver(caller, target.id);
+  if (target.id !== caller) service.assertMayDeliver(caller, target.id, { message: true });
   return target.id;
 }
 

@@ -68,7 +68,7 @@ describe('recorded events', () => {
     h.sessions.set('worker', { id: 'worker', name: 'worker', cliType: 'claude-code', factoryId: factory.id, factoryRoleId: 'worker' });
     h.sessions.set('outsider', { id: 'outsider', name: 'outsider', cliType: 'claude-code' });
     expect(() => h.service.assertMayDeliver('worker', 'outsider')).toThrow(/only message sessions inside it/);
-    expect(() => h.service.assertMayDeliver('outsider', 'worker')).toThrow(/attach a session/);
+    expect(() => h.service.assertMayDeliver('outsider', 'worker')).toThrow(/only its factory manager is reachable/);
     const events = h.factories.get(factory.id)!.events!;
     expect(kinds(events)).toEqual(['sealBlock', 'sealBlock']);
     expect(events[0]).toMatchObject({ sessionId: 'worker', detail: expect.stringMatching(/only message sessions inside it/) });

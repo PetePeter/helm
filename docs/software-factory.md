@@ -445,7 +445,7 @@ flowchart LR
 
 ## The messaging boundary and ad hoc members
 
-A factory is **sealed both ways**, by one function (`canDeliver`, in
+A factory is **sealed both ways**, with one door for messages, by one function (`canDeliver`, in
 `factory-messaging.ts`) that every inter-session send asks: `session_send_text`,
 `session_send_input`, `session_clear` / `compact` / `quick_compact`, another
 session's draft, and a Mess poke to a named session.
@@ -453,8 +453,10 @@ session's draft, and a Mess poke to a named session.
 | Sender | Target | Result |
 |---|---|---|
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
-| outside any factory (or another factory, or a Fleet peer) | a factory member | refused: *attach a session to factory X to talk to its factory manager* |
-| a factory member | a session outside its factory | refused |
+| outside any factory | its factory manager (any factory) | allowed **by message only** (`session_send_text`, a draft, a Mess poke); keys, clear, compact, close, rename and the like stay refused |
+| factory manager | a session outside every factory | allowed by message only, so it can answer |
+| outside any factory (or another factory, or a Fleet peer) | any other factory member | refused: *only its factory manager is reachable from outside factory X* |
+| any other factory member | a session outside its factory | refused |
 | role session | role session, same factory | allowed |
 | attached ad hoc member | factory manager / sequence manager | allowed |
 | factory manager / sequence manager | attached ad hoc member | allowed |

@@ -47,7 +47,7 @@ describe('a tool that names a session meets the seal', () => {
   it.each(REF_TOOLS)('%s: an outsider cannot reach a factory member, nor a member an outsider', async (tool, args) => {
     const { call } = setup();
     for (const target of ['fm', 'sm', 'worker', 'attached']) {
-      await expect(call(tool, args(target), 'outsider'), `${tool} outsider -> ${target}`).rejects.toThrow(/attach a session to factory|only message sessions inside it|only the factory manager/);
+      await expect(call(tool, args(target), 'outsider'), `${tool} outsider -> ${target}`).rejects.toThrow(/only its factory manager is reachable|only message sessions inside it|only the factory manager/);
     }
     for (const caller of ['fm', 'sm', 'worker']) {
       await expect(call(tool, args('outsider'), caller), `${tool} ${caller} -> outsider`).rejects.toThrow(/only message sessions inside it/);
@@ -120,7 +120,7 @@ describe('the seal covers every tool with a session reference by default', () =>
     const { gate } = setup();
     for (const tool of ['session_artifact_list', 'session_artifact_get', 'session_artifact_create', 'session_artifact_delete', 'session_artifact_update', 'session_rename',
       'session_todo_list', 'session_eta_set', 'session_draft_get', 'some_future_session_tool']) {
-      expect(() => gate(tool, { sessionId: 'worker' }, 'outsider'), `${tool} outsider -> worker`).toThrow(/attach a session to factory|only the factory manager/);
+      expect(() => gate(tool, { sessionId: 'worker' }, 'outsider'), `${tool} outsider -> worker`).toThrow(/only its factory manager is reachable|only the factory manager/);
       expect(() => gate(tool, { sessionId: 'outsider2' }, 'worker'), `${tool} worker -> outsider`).toThrow(/only message sessions inside it/);
       expect(() => gate(tool, { sessionId: 'worker' }, 'fm'), `${tool} fm -> worker`).not.toThrow();
       expect(() => gate(tool, { sessionId: 'outsider2' }, 'outsider'), `${tool} outsider -> outsider2`).not.toThrow();
@@ -130,7 +130,7 @@ describe('the seal covers every tool with a session reference by default', () =>
 
   it('seals session_rename by name as well as by id, and leaves the exempt tool alone', () => {
     const { gate } = setup();
-    expect(() => gate('session_rename', { name: 'worker', newName: 'x' }, 'outsider')).toThrow(/attach a session to factory/);
+    expect(() => gate('session_rename', { name: 'worker', newName: 'x' }, 'outsider')).toThrow(/only its factory manager is reachable/);
     expect(() => gate('session_info', { sessionId: 'worker' }, 'outsider')).not.toThrow();
   });
 

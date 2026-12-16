@@ -65,7 +65,7 @@ describe('renaming a factory member', () => {
     const { h, call } = setup();
     // The seal stops an outsider, and a member naming an outsider, first; inside a factory the rename rule itself answers.
     await expect(call('session_rename', { sessionId: 'fm', newName: 'boss' }, 'worker')).rejects.toThrow(/factory member/);
-    await expect(call('session_rename', { sessionId: 'worker', newName: 'x' }, 'outsider')).rejects.toThrow(/attach a session to factory/);
+    await expect(call('session_rename', { sessionId: 'worker', newName: 'x' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
     await expect(call('session_rename', { sessionId: 'attached', newName: 'x' }, 'fm')).rejects.toThrow(/factory member/);
     expect(h.sessions.get('fm')?.name).toBe('fm');
   });
@@ -93,7 +93,7 @@ describe('the Fleet sender override', () => {
 
   it('keeps a peer out of a factory whatever sender id it claims', async () => {
     const { call } = setup();
-    await expect(call('session_send_text', { sessionId: 'worker', text: 'hi', senderSessionId: 'fleet:laptop:abc' }, 'peer:laptop')).rejects.toThrow(/attach a session to factory/);
+    await expect(call('session_send_text', { sessionId: 'worker', text: 'hi', senderSessionId: 'fleet:laptop:abc' }, 'peer:laptop')).rejects.toThrow(/only its factory manager is reachable/);
   });
 });
 
@@ -118,7 +118,7 @@ describe('who counts as the user', () => {
   it('the voice operator reaches into a factory like the user does; a plain outsider does not', () => {
     const { h } = setup();
     expect(() => h.service.assertMayDeliver('operator-1', 'worker')).not.toThrow();
-    expect(() => h.service.assertMayDeliver('outsider', 'worker')).toThrow(/attach a session/);
+    expect(() => h.service.assertMayDeliver('outsider', 'worker')).toThrow(/only its factory manager is reachable/);
   });
 });
 

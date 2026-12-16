@@ -1396,7 +1396,7 @@ export class HelmControlService extends EventEmitter {
   }
 
   postMess(sessionId: string, text: string, targetSessionId?: string): { ok: true } {
-    if (targetSessionId) this.assertMayDeliver(sessionId, targetSessionId);
+    if (targetSessionId) this.assertMayDeliver(sessionId, targetSessionId, { message: true });
     return this.requireMessService().post(sessionId, text, targetSessionId);
   }
 
@@ -1922,7 +1922,7 @@ export class HelmControlService extends EventEmitter {
    * session checked is the session reached. A Fleet address or a remote row is outside every
    * factory. Null when nothing local matches: the delivery then reports its own "not found".
    */
-  resolveDeliveryTarget(senderSessionId: string | undefined, targetRef: string): SessionInfo | null {
+  resolveDeliveryTarget(senderSessionId: string | undefined, targetRef: string, options: { message?: boolean } = {}): SessionInfo | null {
     const party = this.partyFor(senderSessionId);
     const profile = this.profileId();
     // A session row that names no profile belongs to this service's.
@@ -1934,7 +1934,7 @@ export class HelmControlService extends EventEmitter {
     const target = this.sessionManager.getSession(targetRef) ?? this.uniqueSessionByName(targetRef);
     if (!target) return null;
     // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
-    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId()), sender, target);
+    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId(), options), sender, target);
     return target;
   }
 
@@ -1944,9 +1944,9 @@ export class HelmControlService extends EventEmitter {
     return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}), ...(session.workingDir ? { workingDir: session.workingDir } : {}) } : null;
   }
 
-  /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. */
-  assertMayDeliver(senderSessionId: string | undefined, targetRef: string): void {
-    this.resolveDeliveryTarget(senderSessionId, targetRef);
+  /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. `message` opens the outside<->factory-manager door. */
+  assertMayDeliver(senderSessionId: string | undefined, targetRef: string, options: { message?: boolean } = {}): void {
+    this.resolveDeliveryTarget(senderSessionId, targetRef, options);
   }
 
   private uniqueSessionByName(name: string): SessionInfo | null {
@@ -2487,7 +2487,7 @@ export class HelmControlService extends EventEmitter {
     text: string,
     options?: Parameters<HelmSessionDeliveryService['sendTextToSession']>[2],
   ) {
-    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef);
+    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef, { message: true });
     return this.sessionDelivery.sendTextToSession(target?.id ?? sessionRef, text, options);
   }
 

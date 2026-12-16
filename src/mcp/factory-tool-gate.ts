@@ -15,7 +15,7 @@ export interface FactoryGateService {
   /** The calling local session's role and factory, or null for a phone, a peer proxy or an unknown id. */
   factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string; workingDir?: string } | null;
   /** Throws when the factory messaging boundary (and the profile wall) refuses `sender` reaching `targetRef`. */
-  assertMayDeliver(senderSessionId: string | undefined, targetRef: string): void;
+  assertMayDeliver(senderSessionId: string | undefined, targetRef: string, options?: { message?: boolean }): void;
   lookupSession(ref: string): { id: string } | null;
 }
 
@@ -74,6 +74,9 @@ export function assertFactoryToolAllowed(service: FactoryGateService, tool: stri
   if (roleHolder) assertFilesStayInWorktree(tool, args, info!);
 }
 
+/** Tools that only message a session: an outside session may use them on any factory manager (and it back). */
+const MESSAGE_TOOLS = new Set(['session_send_text', 'session_draft_get', 'session_draft_set', 'session_draft_append', 'mess_post']);
+
 /** The session this call names, run through the factory seal and the profile wall (the seal's message wins over any other refusal). */
 function assertSealed(service: FactoryGateService, caller: string, tool: string, args: Record<string, unknown>, roleHolderId: string | undefined): void {
   if (EXEMPT.has(tool)) return;
@@ -82,7 +85,7 @@ function assertSealed(service: FactoryGateService, caller: string, tool: string,
   if (!ref) return; // defaults to the caller's own session
   const target = service.lookupSession(ref);
   if (target?.id === caller) return;
-  service.assertMayDeliver(caller, ref);
+  service.assertMayDeliver(caller, ref, { message: MESSAGE_TOOLS.has(tool) });
   if (roleHolderId && OWN_ONLY.has(tool) && target) {
     throw new Error(`${tool} on another session is not available under the factory role "${roleHolderId}": it applies to your own session only. Helm sets up a member's mission and plan when it spawns it.`);
   }

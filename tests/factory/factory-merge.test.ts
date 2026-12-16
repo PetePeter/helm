@@ -293,7 +293,7 @@ describe('close gate', () => {
     const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
     // The parent is inside the seal, so it reaches the close gate; a session outside the factory is stopped by the seal first.
     await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: sm.sessionId })).rejects.toThrow(/factory_merge/);
-    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/attach a session to factory/);
+    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/only its factory manager is reachable/);
   });
 });
 
