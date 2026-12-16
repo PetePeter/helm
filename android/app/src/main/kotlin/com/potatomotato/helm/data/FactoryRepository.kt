@@ -1,5 +1,6 @@
 package com.potatomotato.helm.data
 
+import com.potatomotato.helm.ui.components.SessionState
 import com.potatomotato.helm.wire.WireShape
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,25 @@ data class FactorySummary(
     val sequencesDone: Int,
     val sequencesTotal: Int,
     val asks: List<FactoryAsk>,
+    /** Each sequence's plans done / total: the factory list's progress bars. */
+    val sequences: List<FactorySequence> = emptyList(),
+    /** Every live member: the factory detail's FM, SM and worker rows. */
+    val members: List<FactoryMember> = emptyList(),
+)
+
+data class FactorySequence(val id: String, val title: String, val done: Int, val total: Int)
+
+/** A live factory member. The ETA window is epoch ms; both ends or neither. */
+data class FactoryMember(
+    val sessionId: String,
+    val name: String,
+    val role: FactoryRole,
+    val planId: String? = null,
+    val planTitle: String? = null,
+    val activity: SessionState = SessionState.Idle,
+    val lastActiveAtEpochMs: Long? = null,
+    val etaStartedAtEpochMs: Long? = null,
+    val etaAtEpochMs: Long? = null,
 )
 
 /** An open question a manager is waiting on the user for. One per manager, so [askId] is its session id. */
@@ -58,6 +78,39 @@ class FactoryRepository {
             sequencesDone = (entry.opt("sequencesDone") as? Number)?.toInt() ?: 0,
             sequencesTotal = (entry.opt("sequencesTotal") as? Number)?.toInt() ?: 0,
             asks = if (asks == null) emptyList() else (0 until asks.length()).mapNotNull { parseAsk(asks.optJSONObject(it)) },
+            sequences = objects(entry.opt("sequences")).mapNotNull(::parseSequence),
+            members = objects(entry.opt("members")).mapNotNull(::parseMember),
+        )
+    }
+
+    private fun objects(value: Any?): List<JSONObject> =
+        (value as? JSONArray)?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) } } ?: emptyList()
+
+    private fun parseSequence(entry: JSONObject): FactorySequence? {
+        val id = entry.opt("id") as? String ?: return null
+        return FactorySequence(
+            id = id,
+            title = entry.opt("title") as? String ?: id,
+            done = (entry.opt("done") as? Number)?.toInt() ?: 0,
+            total = (entry.opt("total") as? Number)?.toInt() ?: 0,
+        )
+    }
+
+    private fun parseMember(entry: JSONObject): FactoryMember? {
+        val id = entry.opt("sessionId") as? String ?: return null
+        val start = (entry.opt("etaStartedAt") as? Number)?.toLong()
+        val end = (entry.opt("etaAt") as? Number)?.toLong()
+        val window = start != null && end != null && end > start
+        return FactoryMember(
+            sessionId = id,
+            name = entry.opt("name") as? String ?: id,
+            role = FactoryRole.of(entry.opt("roleId") as? String),
+            planId = entry.opt("planId") as? String,
+            planTitle = entry.opt("planTitle") as? String,
+            activity = SessionWire.activityOf(entry.opt("activityLevel")),
+            lastActiveAtEpochMs = (entry.opt("lastActiveAt") as? Number)?.toLong(),
+            etaStartedAtEpochMs = if (window) start else null,
+            etaAtEpochMs = if (window) end else null,
         )
     }
 

@@ -352,7 +352,7 @@ object SessionWire {
      * the older one. Anything unrecognised — including a level a future Helm
      * invents — falls back to idle rather than crashing the list.
      */
-    private fun activityOf(level: Any?): SessionState = when (level) {
+    internal fun activityOf(level: Any?): SessionState = when (level) {
         "active" -> SessionState.Active
         "inactive" -> SessionState.Waiting
         else -> SessionState.Idle

@@ -87,7 +87,14 @@
     <string name="sessions_none_match_filter">No sessions match this filter</string>
 
     <string name="factory_empty">No factories</string>
-    <string name="factory_sequences">%1$d / %2$d</string>
+    <string name="factory_sequences">%1$d / %2$d plans</string>
+    <string name="factory_workers_active">%1$d / %2$d workers active</string>
+    <string name="factory_workers">Workers</string>
+    <string name="factory_back">Factories</string>
+    <string name="factory_eta_left">%dm left</string>
+    <string name="factory_eta_over">%dm over</string>
+    <string name="factory_no_eta">no ETA set</string>
+    <string name="factory_no_eta_idle">no ETA set · idle %dm</string>
     <string name="factory_answer_yes">Yes</string>
     <string name="factory_answer_no">No</string>
     <string name="factory_answer_reply">Reply…</string>

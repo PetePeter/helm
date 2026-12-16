@@ -1,6 +1,10 @@
 package com.potatomotato.helm.ui.factory
 
+import com.potatomotato.helm.data.FactoryMember
+import com.potatomotato.helm.data.FactoryRole
+import com.potatomotato.helm.data.FactorySequence
 import com.potatomotato.helm.data.FactorySummary
+import com.potatomotato.helm.ui.components.SessionState
 
 /** The Factory page's pure rules: what the badge counts, which block leads, how full a bar is. */
 internal object FactoryPage {
@@ -11,7 +15,44 @@ internal object FactoryPage {
     fun ordered(factories: List<FactorySummary>): List<FactorySummary> =
         factories.sortedWith(compareBy<FactorySummary> { it.asks.isEmpty() }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
-    /** Sequences done over total; a factory with nothing planned reads empty, not full. */
-    fun progress(factory: FactorySummary): Float =
-        if (factory.sequencesTotal <= 0) 0f else (factory.sequencesDone.toFloat() / factory.sequencesTotal).coerceIn(0f, 1f)
+    /** A sequence's plans done over total; a sequence with no plans reads empty, not full. */
+    fun progress(sequence: FactorySequence): Float =
+        if (sequence.total <= 0) 0f else (sequence.done.toFloat() / sequence.total).coerceIn(0f, 1f)
+
+    /** Managers (FM, then SMs) for the detail's top rows. */
+    fun managers(factory: FactorySummary): List<FactoryMember> =
+        factory.members.filter { it.role == FactoryRole.FactoryManager } +
+            factory.members.filter { it.role == FactoryRole.SequenceManager }
+
+    /** Everyone else: workers, reviewers, ad-hoc members, by plan id so a plan's worker and reviewer sit together. */
+    fun workers(factory: FactorySummary): List<FactoryMember> =
+        factory.members.filter { it.role != FactoryRole.FactoryManager && it.role != FactoryRole.SequenceManager }
+            .sortedWith(compareBy(nullsLast()) { it.planId })
+
+    /** The factory row's one-line activity: busy workers over all workers. */
+    fun activeWorkers(factory: FactorySummary): Pair<Int, Int> =
+        workers(factory).let { all -> all.count { it.activity == SessionState.Active } to all.size }
+
+    /** Where a member stands against its estimate. */
+    sealed interface Eta {
+        /** [fraction] of the window used; [minutes] left (rounded up). */
+        data class Left(val fraction: Float, val minutes: Long) : Eta
+        /** Past the estimate by [minutes] (at least 1). */
+        data class Over(val minutes: Long) : Eta
+        /** No estimate; idle for [idleMinutes] when the last activity is known. */
+        data class None(val idleMinutes: Long?) : Eta
+    }
+
+    fun eta(member: FactoryMember, nowMs: Long): Eta {
+        val start = member.etaStartedAtEpochMs
+        val end = member.etaAtEpochMs
+        if (start == null || end == null || end <= start) {
+            return Eta.None(member.lastActiveAtEpochMs?.let { ((nowMs - it).coerceAtLeast(0L)) / MINUTE })
+        }
+        if (nowMs >= end) return Eta.Over(((nowMs - end) / MINUTE).coerceAtLeast(1L))
+        val fraction = ((nowMs - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+        return Eta.Left(fraction, (end - nowMs + MINUTE - 1) / MINUTE)
+    }
+
+    private const val MINUTE = 60_000L
 }

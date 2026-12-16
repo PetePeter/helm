@@ -176,8 +176,27 @@ export interface FactorySummary {
   fmSessionId?: string;
   sequencesDone: number;
   sequencesTotal: number;
+  /** Each sequence's plans done / total (the per-sequence progress bar). */
+  sequences: Array<{ id: string; title: string; done: number; total: number }>;
+  /** Every live member (FM, SMs, workers, reviewers) with its plan and ETA window (epoch ms) for the phone's floor view. */
+  members: FactorySummaryMember[];
   /** Open asks, oldest first. One per manager, so askId is the asker's session id; answering = a send to it. */
   asks: Array<{ askId: string; fromSessionId: string; fromRole: string; text: string; at: number }>;
+}
+
+export interface FactorySummaryMember {
+  sessionId: string;
+  name: string;
+  roleId: string;
+  /** The P-id when the plan has one, else its UUID. */
+  planId?: string;
+  planTitle?: string;
+  /** The activity dot's level (invariant 8: activity, not pipeline state). */
+  activityLevel?: string;
+  lastActiveAt?: number;
+  /** The estimate's window: elapsed = now - etaStartedAt against etaAt - etaStartedAt. */
+  etaStartedAt?: number;
+  etaAt?: number;
 }
 
 export interface FactoryNode {

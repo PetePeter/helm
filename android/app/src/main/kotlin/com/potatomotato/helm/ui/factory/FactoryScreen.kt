@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.factory
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,7 +39,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.potatomotato.helm.R
 import com.potatomotato.helm.data.FactoryAsk
+import com.potatomotato.helm.data.FactoryMember
+import com.potatomotato.helm.data.FactorySequence
 import com.potatomotato.helm.data.FactorySummary
+import com.potatomotato.helm.ui.components.StateDot
 import com.potatomotato.helm.ui.components.ChipStyle
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.components.HelmChip
@@ -49,13 +61,20 @@ internal data class FactoryActions(
 )
 
 /**
- * The reduced Factory page: one block per factory (name, sequences done, bar),
- * with that factory's open asks directly beneath it.
+ * The Factory page: a list of factories (per-sequence plan progress, open asks), and
+ * tapping one opens its floor (managers, then workers with ETA bars). Any member row opens its chat.
  */
 @Composable
 internal fun FactoryScreen(factories: List<FactorySummary>, actions: FactoryActions, focusFactoryId: String? = null) {
     if (factories.isEmpty()) {
         LoadNote(stringResource(R.string.factory_empty))
+        return
+    }
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    val open = factories.firstOrNull { it.factoryId == openId }
+    if (open != null) {
+        BackHandler { openId = null }
+        FactoryDetail(open, actions, onBack = { openId = null })
         return
     }
     val ordered = FactoryPage.ordered(factories)
@@ -67,19 +86,18 @@ internal fun FactoryScreen(factories: List<FactorySummary>, actions: FactoryActi
     }
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         items(ordered, key = { it.factoryId }) { factory ->
-            FactoryBlock(factory, actions)
+            FactoryBlock(factory, actions, onOpen = { openId = factory.factoryId })
         }
     }
 }
 
 @Composable
-private fun FactoryBlock(factory: FactorySummary, actions: FactoryActions) {
-    val fm = factory.fmSessionId
+private fun FactoryBlock(factory: FactorySummary, actions: FactoryActions, onOpen: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (fm != null) Modifier.clickable { actions.onOpenSession(fm) } else Modifier)
+                .clickable(onClick = onOpen)
                 .padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Lg),
             verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
         ) {
@@ -92,11 +110,6 @@ private fun FactoryBlock(factory: FactorySummary, actions: FactoryActions) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(
-                    text = stringResource(R.string.factory_sequences, factory.sequencesDone, factory.sequencesTotal),
-                    color = HelmColors.Dim,
-                    style = MaterialTheme.typography.labelMedium,
                 )
                 Spacer(Modifier.weight(1f))
                 if (factory.asks.isNotEmpty()) {
@@ -112,21 +125,148 @@ private fun FactoryBlock(factory: FactorySummary, actions: FactoryActions) {
                     )
                 }
             }
-            LinearProgressIndicator(
-                progress = { FactoryPage.progress(factory) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(HelmSpacing.Xs)
-                    .clip(RoundedCornerShape(HelmRadius.Pill)),
-                color = HelmColors.Accent,
-                trackColor = HelmColors.Surface2,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
+            val (active, workers) = FactoryPage.activeWorkers(factory)
+            Text(
+                text = stringResource(R.string.factory_workers_active, active, workers),
+                color = HelmColors.Dim,
+                style = MaterialTheme.typography.labelMedium,
             )
+            factory.sequences.forEach { SequenceRow(it) }
         }
         factory.asks.forEach { AskCard(it, actions) }
         Hairline(color = HelmColors.Separator)
     }
+}
+
+@Composable
+private fun SequenceRow(sequence: FactorySequence) {
+    Column(verticalArrangement = Arrangement.spacedBy(HelmSpacing.Xs)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = sequence.title,
+                color = HelmColors.Txt,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.factory_sequences, sequence.done, sequence.total),
+                color = HelmColors.Dim,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        Bar(FactoryPage.progress(sequence), HelmColors.Accent)
+    }
+}
+
+@Composable
+private fun Bar(fraction: Float, color: Color) {
+    LinearProgressIndicator(
+        progress = { fraction },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(HelmSpacing.Xs)
+            .clip(RoundedCornerShape(HelmRadius.Pill)),
+        color = color,
+        trackColor = HelmColors.Surface2,
+        gapSize = 0.dp,
+        drawStopIndicator = {},
+    )
+}
+
+/** One factory's floor: back row, managers, then workers with ETA bars. */
+@Composable
+private fun FactoryDetail(factory: FactorySummary, actions: FactoryActions, onBack: () -> Unit) {
+    val nowMs = rememberMinuteNow()
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "back") {
+            Text(
+                text = "‹ " + stringResource(R.string.factory_back) + " · " + factory.name,
+                color = HelmColors.Txt,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Lg),
+            )
+            factory.asks.forEach { AskCard(it, actions) }
+        }
+        items(FactoryPage.managers(factory), key = { it.sessionId }) { member ->
+            MemberRow(member, nowMs, actions, showEta = false)
+        }
+        item(key = "workers") {
+            Hairline(color = HelmColors.Separator)
+            Text(
+                text = stringResource(R.string.factory_workers),
+                color = HelmColors.Dim,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Sm),
+            )
+        }
+        items(FactoryPage.workers(factory), key = { it.sessionId }) { member ->
+            MemberRow(member, nowMs, actions, showEta = true)
+        }
+    }
+}
+
+@Composable
+private fun MemberRow(member: FactoryMember, nowMs: Long, actions: FactoryActions, showEta: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { actions.onOpenSession(member.sessionId) }
+            .padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Md),
+        verticalArrangement = Arrangement.spacedBy(HelmSpacing.Xs),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+            StateDot(state = member.activity)
+            Text(
+                text = listOfNotNull(member.planId, member.planTitle ?: member.name).joinToString(" "),
+                color = HelmColors.Txt,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            HelmChip(text = member.role.tag, selected = false, onClick = { actions.onOpenSession(member.sessionId) })
+        }
+        if (showEta) EtaLine(FactoryPage.eta(member, nowMs))
+    }
+}
+
+@Composable
+private fun EtaLine(eta: FactoryPage.Eta) {
+    when (eta) {
+        is FactoryPage.Eta.Left -> {
+            Bar(eta.fraction, HelmColors.Accent)
+            Text(stringResource(R.string.factory_eta_left, eta.minutes), color = HelmColors.Dim, style = MaterialTheme.typography.labelSmall)
+        }
+        is FactoryPage.Eta.Over -> {
+            Bar(1f, HelmColors.Danger)
+            Text(stringResource(R.string.factory_eta_over, eta.minutes), color = HelmColors.Danger, style = MaterialTheme.typography.labelSmall)
+        }
+        is FactoryPage.Eta.None -> Text(
+            text = eta.idleMinutes?.let { stringResource(R.string.factory_no_eta_idle, it) } ?: stringResource(R.string.factory_no_eta),
+            color = HelmColors.Dim,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/** Wall clock that ticks on the minute: ETA labels are whole minutes. */
+@Composable
+private fun rememberMinuteNow(): Long {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val current = System.currentTimeMillis()
+            delay(60_000L - current % 60_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    return nowMs
 }
 
 /** An open ask: full border + tint (never an accent stripe), quick answers inline. */

@@ -36,6 +36,20 @@ describe('factory_summary', () => {
     expect(summary).toMatchObject({
       factoryId: factory.id, name: 'Toycalc', fmSessionId: fm.id, sequencesDone: 1, sequencesTotal: 2,
     });
+    expect(summary.sequences).toEqual(expect.arrayContaining([
+      { id: seqA.id, title: 'A', done: 0, total: 2 },
+      { id: seqB.id, title: 'B', done: 1, total: 1 },
+    ]));
+    expect(summary.sequences).toHaveLength(2);
+
+    const worker = summary.members.find(m => m.planId === open.humanId)!;
+    expect(worker).toMatchObject({ roleId: 'worker', planTitle: 'Open' });
+    expect(worker.etaAt).toBeUndefined();
+    h.sessionManager.updateSession(worker.sessionId, { eta: { at: 2_000, setAt: 1_500, startedAt: 1_000 } });
+    expect(h.service.factorySummary()[0].members.find(m => m.sessionId === worker.sessionId))
+      .toMatchObject({ etaStartedAt: 1_000, etaAt: 2_000 });
+    expect(summary.members.map(m => m.roleId)).toEqual(expect.arrayContaining(['factory-manager', 'sequence-manager', 'worker']));
+
     expect(summary.asks).toEqual([
       { askId: sm.sessionId, fromSessionId: sm.sessionId, fromRole: 'sequence-manager', text: 'allow negative b?', at: expect.any(Number) },
     ]);

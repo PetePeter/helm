@@ -52,3 +52,14 @@ export function factorySequenceProgress(factory: FactorySequenceSource, plans: r
   }
   return { done: [...bySequence.values()].filter(Boolean).length, total: bySequence.size };
 }
+
+/** Per sequence of the factory: its plans done / total (the phone's per-sequence progress bar). Insertion order. */
+export function factorySequencePlanCounts(factory: FactorySequenceSource, plans: readonly PlanItem[]): Map<string, { done: number; total: number }> {
+  const counts = new Map([...factorySequenceIds(factory, plans)].map(id => [id, { done: 0, total: 0 }]));
+  for (const plan of selectFactoryPlans(factory, plans)) {
+    const count = counts.get(plan.sequenceId as string)!;
+    count.total += 1;
+    if (plan.status === 'done') count.done += 1;
+  }
+  return counts;
+}

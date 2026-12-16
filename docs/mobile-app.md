@@ -202,17 +202,22 @@ removes.
   for a normal session, so additive (no protocol bump); the phone builds its
   factory groups from these without the factory tree.
 - **Factory summary** — `factory_summary` answers one row per factory:
-  `factoryId`, `name`, `fmSessionId`, `sequencesDone`/`sequencesTotal` and open
-  `asks` (`askId` = the asking manager's session id, `fromSessionId`, `fromRole`,
+  `factoryId`, `name`, `fmSessionId`, `sequencesDone`/`sequencesTotal`,
+  `sequences` (`id`, `title`, plans `done`/`total`), `members` (`sessionId`,
+  `name`, `roleId`, `planId`, `planTitle`, `activityLevel`, `lastActiveAt`, and
+  the ETA window `etaStartedAt`/`etaAt`) and open `asks` (`askId` = the asking manager's session id, `fromSessionId`, `fromRole`,
   `text`, `at`). Sequence progress uses the desktop board's rule
   (`src/session/factory-sequences.ts`), so the two never disagree. The phone
   re-asks whenever a `session_list` poll returns any change (an ask surfaces its
   manager's row) and keeps the last good list on failure; answering an ask is a
   plain session send to `fromSessionId`. The device's allow-list must include
   `factory_summary`. Parsed into `FactoryRepository` and shown on the **Factory** root surface (top
-  dropdown, badge = open asks): one block per factory (name, sequences done,
-  bar), its asks inline beneath it with Yes / No (plain sends) and Reply (opens
-  the asker's chat). Tapping a block opens its FM chat.
+  dropdown, badge = open asks): one block per factory (name, workers active,
+  one "N / M plans" bar per sequence), its asks inline beneath it with Yes / No
+  (plain sends) and Reply (opens the asker's chat). Tapping a block opens its
+  floor: FM and SM rows, then workers/reviewers, each with an elapsed-vs-estimate
+  bar ("7m left", red "4m over"; no estimate → "no ETA set · idle Nm"). The bar
+  ticks on a local minute clock; tapping a row opens that member's chat.
 - **Session sheet** — the per-session actions. Forbidden ones are greyed with
   "not permitted", read from the reserved `__mobile_tools__` meta-method and
   never a hardcoded list. Actions that are *reachable but meaningless* to a

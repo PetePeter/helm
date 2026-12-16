@@ -12,7 +12,7 @@ import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
 import type { Factory, FactoryPoolRole, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
 import { pickPoolTool } from '../../session/factory-tool-pools.js';
-import { allMembers, factorySequenceIds, factorySequenceProgress } from '../../session/factory-sequences.js';
+import { allMembers, factorySequenceIds, factorySequencePlanCounts, factorySequenceProgress } from '../../session/factory-sequences.js';
 import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness } from '../../session/factory-close.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
 import type { SessionInfo, SessionRemovedEvent } from '../../types/session.js';
@@ -911,14 +911,32 @@ export class HelmFactoryService {
   /** Every factory reduced to what the phone's Factory view shows (factory_summary). */
   summary(): FactorySummary[] {
     return this.status().factories.map(factory => {
-      const progress = factorySequenceProgress(factory, this.deps.planManager.getForProject(factory.projectId));
-      const fm = allMembers(factory.members).find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
+      const plans = this.deps.planManager.getForProject(factory.projectId);
+      const progress = factorySequenceProgress(factory, plans);
+      const members = allMembers(factory.members);
+      const fm = members.find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
+      const planById = new Map(plans.map(plan => [plan.id, plan]));
       return {
         factoryId: factory.id,
         name: factory.name,
         ...(fm ? { fmSessionId: fm.sessionId } : {}),
         sequencesDone: progress.done,
         sequencesTotal: progress.total,
+        sequences: [...factorySequencePlanCounts(factory, plans)].map(([id, count]) => ({
+          id, title: this.deps.planManager.getSequence(id)?.title ?? id, ...count,
+        })),
+        members: members.map(member => {
+          const session = this.deps.sessionManager.getSession(member.sessionId);
+          const plan = member.planId ? planById.get(member.planId) : undefined;
+          const eta = session?.eta;
+          return {
+            sessionId: member.sessionId, name: member.name, roleId: member.roleId,
+            ...(plan ? { planId: plan.humanId ?? plan.id, planTitle: plan.title } : {}),
+            ...(session?.activityLevel ? { activityLevel: session.activityLevel } : {}),
+            ...(session?.lastActiveAt ? { lastActiveAt: session.lastActiveAt } : {}),
+            ...(eta ? { etaStartedAt: eta.startedAt ?? eta.setAt, etaAt: eta.at } : {}),
+          };
+        }),
         asks: factory.asks.map(ask => ({ askId: ask.sessionId, fromSessionId: ask.sessionId, fromRole: ask.roleId, text: ask.question, at: ask.at })),
       };
     });
