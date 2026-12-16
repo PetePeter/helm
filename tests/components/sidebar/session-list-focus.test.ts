@@ -118,19 +118,19 @@ describe('SessionList highlight rendering', () => {
     state.activeSessionId = null;
     const w = mountList();
 
-    expect(w.get('.session-list-footer__link').text()).toBe('Show hidden (1)');
-    await w.get('.session-list-footer__link').trigger('click');
+    expect(w.get('.session-list-hidden-toggle').text()).toBe('Show hidden (1)');
+    await w.get('.session-list-hidden-toggle').trigger('click');
     expect(sessionsState.showHiddenSessions).toBe(true);
 
     state.activeSessionId = 'hidden';
     await nextTick();
     expect(sessionsState.showHiddenSessions).toBe(true);
-    expect(w.get('.session-list-footer__link').text()).toBe('Hide hidden (1)');
+    expect(w.get('.session-list-hidden-toggle').text()).toBe('Hide hidden (1)');
   });
 
   it('has no footer link when nothing is hidden', () => {
     state.sessions = [{ id: 'shown', name: 'Shown', cliType: 'claude-code', processId: 1 }];
-    expect(mountList().find('.session-list-footer').exists()).toBe(false);
+    expect(mountList().find('.session-list-hidden-toggle').exists()).toBe(false);
   });
 
   it('highlights the card matching focusedNavItem', () => {
