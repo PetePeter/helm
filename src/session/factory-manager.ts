@@ -9,6 +9,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { appendEvent } from './factory-event-log.js';
+import { normalizeToolPools } from './factory-tool-pools.js';
 import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
 
 /** The note on an ask the user answered without the asker calling factory_settle. */
@@ -33,8 +34,14 @@ export interface FactoryManagerDeps {
   liveSessionCount: (factoryId: string) => number;
 }
 
-export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers'>>;
-export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers'>>;
+/** The toolPools field as stored: only roles with a pool, absent when none. */
+function withToolPools(value: unknown): { toolPools?: Factory['toolPools'] } {
+  const pools = normalizeToolPools(value);
+  return pools ? { toolPools: pools } : {};
+}
+
+export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
+export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
 
 /** Which keep-warm toggle a role follows: managers (FM + SM) or workers (everything else, reviewers included). */
 export type KeepWarmGroup = 'managers' | 'workers';
@@ -72,6 +79,7 @@ export class FactoryManager extends EventEmitter {
       pushToRemote: params.pushToRemote ?? true,
       ...(params.keepWarmManagers ? { keepWarmManagers: true } : {}),
       ...(params.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
+      ...withToolPools(params.toolPools),
     });
     this.factories.set(factory.id, factory);
     this.changed();
@@ -81,7 +89,7 @@ export class FactoryManager extends EventEmitter {
   update(id: string, update: UpdateFactoryParams): Factory {
     const existing = this.mustGet(id);
     // The recorded push URL belongs to a branch and a decision to push: change either and it is re-learned.
-    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, ...withoutUrl } = existing;
+    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, toolPools: oldPools, ...withoutUrl } = existing;
     const managers = update.keepWarmManagers ?? wasManagers === true;
     const workers = update.keepWarmWorkers ?? wasWorkers === true;
     const keepUrl = recordedUrl !== undefined
@@ -96,6 +104,7 @@ export class FactoryManager extends EventEmitter {
       pushToRemote: update.pushToRemote ?? existing.pushToRemote,
       ...(managers ? { keepWarmManagers: true } : {}),
       ...(workers ? { keepWarmWorkers: true } : {}),
+      ...withToolPools(update.toolPools !== undefined ? update.toolPools : oldPools),
     });
     this.factories.set(id, factory);
     this.changed();

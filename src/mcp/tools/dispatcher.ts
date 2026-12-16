@@ -1184,7 +1184,7 @@ export async function callMcpTool(
           ...(args.planId !== undefined ? { planId: asString(args.planId, 'planId must be a string') } : {}),
           ...(args.sequence !== undefined ? { sequence: asString(args.sequence, 'sequence must be a string') } : {}),
           roleId: asString(args.roleId, 'roleId is required'),
-          cliTypeId: asString(args.cliTypeId, 'cliTypeId is required'),
+          ...(args.cliTypeId !== undefined ? { cliTypeId: asString(args.cliTypeId, 'cliTypeId must be a string') } : {}),
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
           ...(args.reviewOf !== undefined ? { reviewOf: asString(args.reviewOf, 'reviewOf must be a string') } : {}),

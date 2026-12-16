@@ -40,7 +40,8 @@ function isFactory(value: unknown): value is Factory {
     && (value.events === undefined || Array.isArray(value.events))
     && (value.sequenceIds === undefined || (Array.isArray(value.sequenceIds) && value.sequenceIds.every(id => typeof id === 'string')))
     && (value.keepWarmManagers === undefined || typeof value.keepWarmManagers === 'boolean')
-    && (value.keepWarmWorkers === undefined || typeof value.keepWarmWorkers === 'boolean');
+    && (value.keepWarmWorkers === undefined || typeof value.keepWarmWorkers === 'boolean')
+    && (value.toolPools === undefined || isRecord(value.toolPools));
 }
 
 /** The ask, merge and event lists are display state: a malformed entry is dropped with a warning, never the factory with it. */

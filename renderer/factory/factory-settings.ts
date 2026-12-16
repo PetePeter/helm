@@ -4,7 +4,8 @@
  * is caught at the field instead of as a rejected round trip.
  */
 
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type FactoryNode, type RoleEnforcementTable } from '../../src/types/factory.js';
+import { DEFAULT_MAX_WORKERS, FACTORY_POOL_ROLES, MAX_FACTORY_WORKERS, type FactoryNode, type FactoryPoolRole, type FactoryToolPools, type RoleEnforcementTable } from '../../src/types/factory.js';
+import { normalizeToolPools } from '../../src/session/factory-tool-pools.js';
 import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
 import { FACTORY_MANAGER_ROLE_ID, type FactoryPatch } from './factory-source.js';
 
@@ -16,6 +17,21 @@ export interface FactorySettingsDraft {
   pushToRemote: boolean;
   keepWarmManagers: boolean;
   keepWarmWorkers: boolean;
+  /** Per role, the tools with their caps as edited (max arrives as input text). An empty list = the spawner picks. */
+  toolPools: Record<FactoryPoolRole, Array<{ cliType: string; max: number | string }>>;
+}
+
+function poolsDraft(pools?: FactoryToolPools): FactorySettingsDraft['toolPools'] {
+  return Object.fromEntries(FACTORY_POOL_ROLES.map(role => [role, (pools?.[role] ?? []).map(tool => ({ ...tool }))])) as FactorySettingsDraft['toolPools'];
+}
+
+/** The pools as sent: caps parsed, bad rows dropped; undefined when no role has one. */
+export function poolsFromDraft(draft: FactorySettingsDraft['toolPools'] | undefined): FactoryToolPools | undefined {
+  const parsed = Object.fromEntries(FACTORY_POOL_ROLES.map(role => [role, (draft?.[role] ?? []).map(row => ({
+    cliType: row.cliType,
+    max: typeof row.max === 'string' ? (row.max.trim() === '' ? NaN : Number(row.max)) : row.max,
+  }))]));
+  return normalizeToolPools(parsed);
 }
 
 export interface FactorySettingsResult {
@@ -32,6 +48,7 @@ export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
     pushToRemote: factory.pushToRemote,
     keepWarmManagers: factory.keepWarmManagers === true,
     keepWarmWorkers: factory.keepWarmWorkers === true,
+    toolPools: poolsDraft(factory.toolPools),
   };
 }
 
@@ -62,6 +79,9 @@ export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDr
   if (draft.pushToRemote !== factory.pushToRemote) patch.pushToRemote = draft.pushToRemote;
   if (draft.keepWarmManagers !== (factory.keepWarmManagers === true)) patch.keepWarmManagers = draft.keepWarmManagers;
   if (draft.keepWarmWorkers !== (factory.keepWarmWorkers === true)) patch.keepWarmWorkers = draft.keepWarmWorkers;
+  // Sent whole when anything changed: an emptied role must reach the backend as cleared.
+  const pools = poolsFromDraft(draft.toolPools);
+  if (draft.toolPools && JSON.stringify(pools ?? {}) !== JSON.stringify(normalizeToolPools(factory.toolPools) ?? {})) patch.toolPools = pools ?? {};
   return { patch, errors };
 }
 
@@ -82,7 +102,7 @@ export interface NewFactoryResult {
 
 /** Push starts off: the form turns it on once the project checkout is found to have a remote. */
 export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
-  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, firstInstruction: '' };
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, toolPools: poolsDraft(), firstInstruction: '' };
 }
 
 /** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */
@@ -97,7 +117,7 @@ export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
   if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
   const prompt = draft.firstInstruction.trim();
   return {
-    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}) },
+    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}), ...(poolsFromDraft(draft.toolPools) ? { toolPools: poolsFromDraft(draft.toolPools) } : {}) },
     manager: { cliType: draft.cliType, ...(prompt ? { initialPrompt: prompt } : {}) },
     errors: allErrors,
   };

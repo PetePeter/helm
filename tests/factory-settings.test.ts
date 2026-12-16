@@ -32,6 +32,7 @@ describe('buildFactoryCreate (New factory)', () => {
   it('defaults to the given project, branch and tool, the default worker cap, and push off (on only once a remote is found)', () => {
     expect(newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' })).toEqual({
       projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: false, keepWarmWorkers: false, cliType: 'claude-code', firstInstruction: '',
+      toolPools: { 'sequence-manager': [], worker: [], reviewer: [] },
     });
   });
 

@@ -266,6 +266,16 @@ reports to it). It is refused when the caller's role has `canSpawn: false`, and 
 child joins the caller's factory (naming a different one is refused). The factory
 manager itself is the root: it is made with `session_create` (`roleId` + `factoryId`).
 
+**Tool pools.** The user sets, per factory and per spawned role (sequence manager, worker,
+reviewer), the tools that role may run, each with its own cap (`Factory.toolPools`, e.g.
+`worker: [{cliType: 'codex', max: 2}, {cliType: 'claude-code', max: 1}]`; a cap of 0 parks a
+tool). Set in the New factory form and editable any time under ⚙ Settings; it applies to the next
+spawn. With a pool, `factory_spawn` picks the tool (`pickPoolTool` in
+`src/session/factory-tool-pools.ts`): the requested `cliTypeId` while it has room, else the first
+tool with room, counting that role's live members per tool; it refuses when every tool is at its
+cap. Without a pool the spawner's `cliTypeId` is used and is required. `maxWorkers` still caps all
+workers together.
+
 ```mermaid
 sequenceDiagram
     participant P as Parent session

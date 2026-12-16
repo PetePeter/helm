@@ -9,7 +9,8 @@
  */
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
-import type { Factory, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
+import type { Factory, FactoryPoolRole, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
+import { pickPoolTool } from '../../session/factory-tool-pools.js';
 import { allMembers, factorySequenceIds, factorySequenceProgress } from '../../session/factory-sequences.js';
 import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness } from '../../session/factory-close.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
@@ -41,7 +42,8 @@ export interface FactorySpawnParams {
   /** Required for a role that can spawn (a sequence manager): names its branch, S-<slug>. */
   sequence?: string;
   roleId: string;
-  cliTypeId: string;
+  /** The engine; when the factory has a tool pool for the role, the pool decides (this is only a preference). */
+  cliTypeId?: string;
   name?: string;
   /** Extra instruction after the role brief; a default naming the work is used when absent. */
   prompt?: string;
@@ -293,8 +295,11 @@ export class HelmFactoryService {
     if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
     if (role.id === FACTORY_MANAGER_ROLE_ID) throw new Error('A factory manager is the root of its factory: create it with session_create (roleId + factoryId), not factory_spawn');
     this.requireChainOfCommand(caller, role);
-    const cliTypeId = this.deps.resolveCliTypeId(params.cliTypeId);
-    if (!cliTypeId) throw new Error(`Unknown CLI type: ${params.cliTypeId}`);
+    // The user's per-factory pool for this role decides the engine; the spawner's pick is only a preference.
+    const chosen = this.poolTool(factory, role.id, params.cliTypeId) ?? params.cliTypeId;
+    if (!chosen) throw new Error(`cliTypeId is required: factory "${factory.name}" has no tool pool for the ${role.id} role`);
+    const cliTypeId = this.deps.resolveCliTypeId(chosen);
+    if (!cliTypeId) throw new Error(`Unknown CLI type: ${chosen}`);
     const weak = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
     const roleEnforcement = weak?.level;
     const project = this.deps.projectStore?.getById(factory.projectId);
@@ -948,6 +953,20 @@ export class HelmFactoryService {
     const isManager = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID || caller?.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID;
     if (!caller || !isManager || !caller.factoryId) throw new Error(`${tool} is for a factory manager or sequence manager of a factory`);
     return caller;
+  }
+
+  /** The pool's pick for a role, counting that role's live members per tool (by resolved CLI type id); undefined without a pool. */
+  private poolTool(factory: Factory, roleId: string, requested: string | undefined): string | undefined {
+    const pool = factory.toolPools?.[roleId as FactoryPoolRole];
+    if (!pool?.length) return undefined;
+    const resolve = (id: string) => this.deps.resolveCliTypeId(id) ?? id;
+    const running = new Map<string, number>();
+    for (const s of this.deps.sessionManager.getAllSessions()) {
+      if (s.factoryId !== factory.id || s.factoryRoleId !== roleId) continue;
+      const id = resolve(s.cliType);
+      running.set(id, (running.get(id) ?? 0) + 1);
+    }
+    return pickPoolTool(roleId, pool.map(tool => ({ cliType: resolve(tool.cliType), max: tool.max })), running, requested ? resolve(requested) : undefined);
   }
 
   /** Workers running in this factory: live sessions whose role writes in a worktree. */

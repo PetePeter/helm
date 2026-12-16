@@ -68,7 +68,19 @@ export interface Factory {
   keepWarmManagers?: boolean;
   /** Keep every other member (workers, reviewers) warm. Absent = off. */
   keepWarmWorkers?: boolean;
+  /** Per spawned role, the tools it may run, each with its own cap; set by the user (session/factory-tool-pools.ts). */
+  toolPools?: FactoryToolPools;
 }
+
+/** Roles whose tools the user sets per factory; the factory manager's is chosen when it is started. */
+export const FACTORY_POOL_ROLES = ['sequence-manager', 'worker', 'reviewer'] as const;
+export type FactoryPoolRole = typeof FACTORY_POOL_ROLES[number];
+export interface FactoryPoolTool {
+  cliType: string;
+  /** Live members of the role on this tool at most; 0 parks the tool. */
+  max: number;
+}
+export type FactoryToolPools = Partial<Record<FactoryPoolRole, FactoryPoolTool[]>>;
 
 /**
  * What the floor's event log shows. merge / conflict / ask / settle are derived from the merge and ask
@@ -177,6 +189,7 @@ export interface FactoryNode {
   pushToRemote: boolean;
   keepWarmManagers?: boolean;
   keepWarmWorkers?: boolean;
+  toolPools?: FactoryToolPools;
   /** Live sessions whose role writes in a worktree. */
   workerCount: number;
   /** Plans of the project that could be started now. */

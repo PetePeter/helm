@@ -60,6 +60,18 @@ let branchTouched = false;
 const branches = ref<string[]>([]);
 let pushTouched = false;
 function touchBranch(): void { branchTouched = true; }
+/** Member tools: per role a list of tools, each with its own cap; a tool already listed is not offered again. */
+const POOL_ROWS = [
+  { id: 'sequence-manager', label: 'Sequence managers' },
+  { id: 'worker', label: 'Workers' },
+  { id: 'reviewer', label: 'Reviewers' },
+] as const;
+type PoolRoleId = typeof POOL_ROWS[number]['id'];
+const poolChoices = (role: PoolRoleId) => tools.value.filter(tool => !draft.toolPools[role].some(row => row.cliType === tool));
+function addPoolTool(role: PoolRoleId): void {
+  const tool = poolChoices(role)[0];
+  if (tool) draft.toolPools[role].push({ cliType: tool, max: 1 });
+}
 /** The dropdown's "+ New branch…" entry: a value no git branch can have. */
 const NEW_BRANCH = '\u0000new-branch';
 const BRANCH_PREFIX = 'feature/';
@@ -190,6 +202,23 @@ async function save(): Promise<void> {
       <span>Keep workers warm</span>
     </label>
 
+    <!-- Editable any time; applies to the next spawn. An empty role is the spawner's choice. -->
+    <fieldset class="factory-settings__section">
+      <legend>Member tools (each tool's max at once)</legend>
+      <div v-for="role in POOL_ROWS" :key="role.id" class="factory-settings__field" :data-pool="role.id">
+        <span>{{ role.label }}<template v-if="!draft.toolPools[role.id].length"> — chosen by its manager</template></span>
+        <div v-for="(row, index) in draft.toolPools[role.id]" :key="row.cliType" class="factory-settings__row">
+          <select v-model="row.cliType" class="focusable" :aria-label="`${role.label} tool ${index + 1}`">
+            <option :value="row.cliType">{{ getCliDisplayName(row.cliType) }}</option>
+            <option v-for="tool in poolChoices(role.id)" :key="tool" :value="tool">{{ getCliDisplayName(tool) }}</option>
+          </select>
+          <input v-model="row.max" class="focusable factory-settings__max" type="number" min="0" step="1" :aria-label="`${role.label} tool ${index + 1} max`" />
+          <AppButton variant="ghost" size="sm" class="focusable" :aria-label="`Remove ${role.label} tool ${index + 1}`" @click="draft.toolPools[role.id].splice(index, 1)">✕</AppButton>
+        </div>
+        <AppButton v-if="poolChoices(role.id).length" variant="secondary" size="sm" class="focusable" :aria-label="`Add ${role.label} tool`" @click="addPoolTool(role.id)">＋ Tool</AppButton>
+      </div>
+    </fieldset>
+
     <fieldset v-if="creating" class="factory-settings__section">
       <legend>Factory manager</legend>
       <label class="factory-settings__field">
@@ -260,6 +289,7 @@ async function save(): Promise<void> {
 .factory-settings__field--wide { flex-basis: 100%; }
 .factory-settings__row { display: flex; align-items: center; gap: var(--spacing-sm); }
 .factory-settings__row select { flex: 1; min-width: 0; }
+.factory-settings__max { width: 4.5em; }
 .factory-settings__field input,
 .factory-settings__field select,
 .factory-settings__field textarea {
