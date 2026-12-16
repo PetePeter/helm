@@ -46,6 +46,12 @@ describe('buildLargeTextTempFileNotice', () => {
   it('no longer asks the recipient to delete a file it may not be allowed to touch', () => {
     const notice = buildLargeTextTempFileNotice('C:/tmp/helm-large-text-x.md', 'message');
     expect(notice).toContain('Read the full file at: C:/tmp/helm-large-text-x.md');
-    expect(notice).not.toMatch(/delete/i);
+    expect(notice).not.toMatch(/delete the temp file/i);
+    expect(notice).toContain('do not delete it');
+  });
+
+  it('never ends on the path: the delivery appends its directive with no separator', () => {
+    const notice = buildLargeTextTempFileNotice('C:/tmp/helm-large-text-x.md', 'message');
+    expect(notice.split('\n').at(-1)).not.toContain('helm-large-text-x.md');
   });
 });

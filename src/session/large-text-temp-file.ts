@@ -7,6 +7,8 @@ import { getTempDir } from '../utils/app-paths.js';
 const DEFAULT_LARGE_TEXT_THRESHOLD = 1024;
 const FILE_PREFIX = 'helm-large-text-';
 /** How long a large-text file outlives its delivery: long enough for a slow or queued recipient to read it. */
+/** Tells the recipient not to try: a worktree-confined CLI cannot delete outside its dir. */
+export const LARGE_TEXT_CLEANUP_LINE = 'Helm deletes this file itself; do not delete it.';
 export const LARGE_TEXT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function getLargeTextThreshold(): number {
@@ -37,6 +39,8 @@ export function buildLargeTextTempFileNotice(tempPath: string, label: string): s
   return [
     `A large ${label} was written to a Helm temp file.`,
     `Read the full file at: ${tempPath}`,
+    // Last line on purpose: the delivery appends its directive with no separator, so the path must not end the notice.
+    LARGE_TEXT_CLEANUP_LINE,
   ].join('\n');
 }
 
