@@ -570,9 +570,10 @@ describe('deliverPromptSequenceToSession', () => {
       mocks.ptyManager.getTerminalTail = ((sid: string, lines: number, mode: any, strip?: boolean) =>
         buffer.tail(sid, lines, mode, strip)) as any;
 
-      // One advance — no further activity. Fires after the submit settle delay so
-      // verification observes it as a fresh Phase 1 advance, then nothing more.
-      setTimeout(() => buffer.append('s1', 'echo of input\n'), 450);
+      // The text echoes into the prompt; Enter then changes nothing.
+      mocks.ptyManager.deliverText.mockImplementation(async (sid: string, chunk: string) => {
+        if (chunk) setTimeout(() => buffer.append(sid, 'echo of input\n'), 5);
+      });
 
       const result = await deliver(text, mocks, {
         verifyDelivery: { label: 'test delivery', delayMs: 0 },
@@ -583,6 +584,25 @@ describe('deliverPromptSequenceToSession', () => {
       const submitCalls = mocks.ptyManager.deliverText.mock.calls.filter((c: any[]) => c[2]?.submitSuffix === '\r');
       expect(submitCalls).toHaveLength(3);
       expect(submitCalls.every((c: any[]) => c[1] === '')).toBe(true);
+    });
+
+    it('confirms a shell that answers its submit in one burst, with no stray Enters (E12d)', async () => {
+      const { TerminalOutputBuffer } = await import('../src/session/terminal-output-buffer.js');
+      const mocks = makeMocks();
+      const buffer = new TerminalOutputBuffer();
+      mocks.ptyManager.getTerminalTail = ((sid: string, lines: number, mode: any, strip?: boolean) =>
+        buffer.tail(sid, lines, mode, strip)) as any;
+      // Echo on the text, the whole `dir` listing at once on Enter, then quiet.
+      mocks.ptyManager.deliverText.mockImplementation(async (sid: string, chunk: string) => {
+        if (chunk) buffer.append(sid, 'dir\n');
+        else setTimeout(() => buffer.append(sid, ' Directory of X:\\coding\n'), 5);
+      });
+
+      const result = await deliver('dir', mocks, { verifyDelivery: { label: 'test delivery', delayMs: 0 } });
+
+      expect(result?.status).toBe('confirmed');
+      const submitCalls = mocks.ptyManager.deliverText.mock.calls.filter((c: any[]) => c[2]?.submitSuffix === '\r');
+      expect(submitCalls).toHaveLength(1);
     });
 
     it('re-sends the whole payload when the CLI never showed any activity', async () => {

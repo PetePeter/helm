@@ -49,6 +49,16 @@ export interface DeliveryVerificationRequest {
    * a submit at or after `since`. `lastAt` undefined means no hook has been seen yet.
    */
   promptSubmit?: { since: number; lastAt: () => number | undefined };
+  /**
+   * When the delivery wrote its submit suffix. Output after it means the CLI acted
+   * on the submit, so the first pass confirms on it even as a single burst: a shell
+   * running `dir` answers once and goes quiet, and that answer can land before
+   * verification starts polling. Without it the two-tick rule reads such a target as
+   * stuck and sends it stray Enters.
+   */
+  submittedAt?: number;
+  /** When the delivery began writing: output between it and `submittedAt` is the echo of our text. */
+  deliveryStartedAt?: number;
   /** Busy targets must wait for a submit hook even when no hook event has been seen yet. */
   requirePromptSubmit?: boolean;
   ptyManager: {
@@ -156,7 +166,7 @@ export async function verifyDeliveryAfterDelay(
   };
 
   const startedAt = Date.now();
-  const firstPass = await runVerificationPass(request, budgets);
+  const firstPass = await runVerificationPass(request, budgets, request.submittedAt);
   const elapsed = () => Date.now() - startedAt;
 
   if (firstPass.status === 'confirmed') {
@@ -225,8 +235,10 @@ export async function verifyDeliveryAfterDelay(
 async function runVerificationPass(
   request: DeliveryVerificationRequest,
   budgets: Budgets,
+  submittedAt?: number,
 ): Promise<PhaseOutcome> {
   if (hookSubmitApplies(request)) return runHookPass(request, budgets);
+  if (submittedAt !== undefined) return runSubmitPass(request, budgets, submittedAt);
 
   // Baseline: default to "just before now" so any tick from here counts as advanced.
   const baselineOutputAt = currentLastOutputAt(request) ?? (Date.now() - 1);
@@ -263,6 +275,27 @@ async function runVerificationPass(
   }
 
   return { status: 'confirmed', detail: 'tail activity advanced twice — CLI is producing output' };
+}
+
+/** Submit pass: any output after our own submit shows the CLI took it. */
+async function runSubmitPass(
+  request: DeliveryVerificationRequest,
+  budgets: Budgets,
+  submittedAt: number,
+): Promise<PhaseOutcome> {
+  const answered = await pollUntil(
+    () => (currentLastOutputAt(request) ?? 0) > submittedAt,
+    budgets.seen,
+    budgets.poll,
+  );
+  if (answered) return { status: 'confirmed', detail: 'output followed the submit' };
+  // The text echoed but Enter changed nothing: it sits in the prompt, so only the
+  // submit is worth re-sending. No echo at all means it never arrived.
+  const echoed = (currentLastOutputAt(request) ?? 0) > (request.deliveryStartedAt ?? Infinity);
+  const detail = `no output after the submit within ${budgets.seen}ms`;
+  return echoed
+    ? { status: 'suspected_stuck', detail: `text echoed but ${detail}` }
+    : { status: 'no_signal', detail };
 }
 
 function hookSubmitApplies(request: DeliveryVerificationRequest): boolean {
