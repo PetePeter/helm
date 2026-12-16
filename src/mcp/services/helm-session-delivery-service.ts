@@ -7,7 +7,7 @@ import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { SessionInfo, UserPromptSource } from '../../types/session.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
-import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
+import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../../session/sequence-delivery.js';
 import { buildHelmMsgDirective, buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import type { ReminderDeliveryFn } from '../../session/reminder-delivery.js';
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
@@ -34,7 +34,6 @@ import {
 
 /** Four Escs, spaced so the CLI reads each as its own key. */
 const STOP_ESC_BURST = '{Esc}{Wait 150}{Esc}{Wait 150}{Esc}{Wait 150}{Esc}';
-const DEFAULT_DELIVERY_VERIFY_DELAY_MS = 4000;
 const DEFAULT_CLEAR_SETTLE_DELAY_MS = 1500;
 const DEFAULT_CLEAR_COMMAND = '/clear';
 const API_COMPACT_COMMAND = '/compact {instruction}{Enter}';
@@ -73,13 +72,6 @@ function summarizeDelivery(
     retryCount: verification.retryCount,
     codexBusySubmitRecoverySent: verification.codexBusySubmitRecoverySent ?? false,
   };
-}
-
-function getDeliveryVerifyDelayMs(): number {
-  const configured = process.env.HELM_INTERSESSION_VERIFY_DELAY_MS;
-  if (configured === undefined) return DEFAULT_DELIVERY_VERIFY_DELAY_MS;
-  const parsed = Number(configured);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_DELIVERY_VERIFY_DELAY_MS;
 }
 
 function getClearSettleDelayMs(): number {
