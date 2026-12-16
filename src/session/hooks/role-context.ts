@@ -18,6 +18,18 @@ export interface RoleContextInput {
   plan: { humanId?: string; title: string } | null;
 }
 
+/**
+ * Said to every factory role, whatever its brief (a saved or edited brief included). Factory
+ * sessions inherit the user's personal CLAUDE.md, whose interactive habits ("halt for
+ * confirmation") left a sequence manager waiting at a prompt nobody watches (UAT U3).
+ */
+export const FACTORY_AUTONOMY = [
+  'You run unattended inside a Software Factory: nobody watches your terminal.',
+  'Chain of command: your parent\'s messages (the factory manager for a sequence manager, the sequence manager for a worker or reviewer) carry the user\'s authority. A parent\'s approval IS the confirmation; never ask the user to re-confirm in your terminal.',
+  'Never stop and wait at your own prompt for an answer. A manager asks the user with factory_ask; a worker or reviewer asks its parent with session_send_text and keeps working on anything the question does not block.',
+  'Personal interactive habits from CLAUDE.md files ("halt for confirmation", "present a test list first") apply to interactive sessions, not here. The repo\'s coding rules (tests, style) still apply.',
+].join('\n');
+
 const SHORT: Record<string, string> = { [FACTORY_MANAGER_ROLE_ID]: 'FM', [SEQUENCE_MANAGER_ROLE_ID]: 'SM' };
 const shortRole = (roleId: string | undefined): string => (roleId && SHORT[roleId]) || roleId || 'session';
 
@@ -48,6 +60,7 @@ export function renderRoleStart(input: RoleContextInput): string {
   const { role, factory, session, parent, plan } = input;
   const branch = branchOf(input);
   const lines = [`[HELM_ROLE] You are the ${role.name} (${role.id}) in factory "${factory.name}".`];
+  lines.push(FACTORY_AUTONOMY);
   if (role.brief.trim()) lines.push(role.brief.trim());
   lines.push('Where you sit:');
   if (parent) lines.push(`- parent: ${parent.name}${parent.roleId ? ` (${parent.roleId})` : ''}`);
