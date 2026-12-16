@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.ble.BlePermissions
+import com.potatomotato.helm.ble.BluetoothAccess
 import com.potatomotato.helm.ble.HelmLinkService
 import com.potatomotato.helm.link.HelmPairing
 import com.potatomotato.helm.link.PairingState
@@ -122,6 +123,8 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStart() {
         super.onStart()
+        // A Bluetooth grant made in system settings while away is picked up here.
+        BluetoothAccess.refresh(this)
         HelmPairing.rearm("the app was opened")
     }
 
@@ -230,12 +233,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HelmRoot() {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(BlePermissions.allGranted(context)) }
+    // Notifications only: Bluetooth is asked for where it is used, so a phone
+    // that pairs over Wi-Fi never sees a Bluetooth prompt (E11).
+    var granted by remember { mutableStateOf(BlePermissions.startupGranted(context)) }
 
     val request = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        granted = BlePermissions.allGranted(context)
+        granted = BlePermissions.startupGranted(context)
         if (granted) HelmLinkService.start(context)
     }
 
@@ -244,7 +249,7 @@ private fun HelmRoot() {
             PermissionRationale(
                 title = stringResource(R.string.permission_title),
                 body = stringResource(R.string.permission_body),
-                onGrant = { request.launch(BlePermissions.missing(context).toTypedArray()) },
+                onGrant = { request.launch(BlePermissions.missingStartup(context).toTypedArray()) },
             )
         }
         return

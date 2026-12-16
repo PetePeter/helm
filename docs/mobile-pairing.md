@@ -89,6 +89,37 @@ dropped `machineId`, so re-pairing forked duplicates. One shared sanitizer
 makes that class of drift structurally impossible. `tests/mobile-device-store.test.ts`
 round-trips the store through YAML and asserts no field is lost.
 
+## The phone names itself
+
+A BLE pairing can carry the advertised name; a LAN pairing carries none, so the
+record's `name` falls back to the `machineId` UUID. On every link up the phone
+sends the reserved `__device_info__` call with `{ name }` — the user-set device
+name, else maker + model, else "Android phone" (`phoneDisplayName`,
+`PhoneIdentity.kt`). The gate answers it in-gate and
+`MobileDeviceStore.adoptReportedName` keeps it **only over the machineId
+fallback**, so a rename on the desktop always wins. The name is phone-authored,
+so it is treated as untrusted: control characters stripped, whitespace collapsed,
+64-character cap.
+
+## Permissions: Bluetooth only where it is used
+
+The app's startup gate asks for notifications only. The Bluetooth grant is the
+third gate on the peripheral (`bluetoothRadioAllowed`: transport preference ×
+energy phase × `BluetoothAccess.granted`) and is requested from the pairing
+screen's "Pair over Bluetooth" action. Without it the link service still runs
+and the LAN dialler carries the link, so pairing over Wi-Fi never shows a
+Bluetooth prompt. The Wi-Fi field hints the format it needs: `IP:port`.
+
+## Data sent before the desktop confirms
+
+Whichever side confirms the SAS first may start talking at once — the phone asks
+for the session list the moment it goes Linked. The desktop's `SecureChannel`
+holds that data across its own SAS prompt and hands it to the **first `message`
+listener**, not to whoever is listening at `confirmSas` time: `MobilePairing`
+confirms before the link manager adopts the channel, and flushing at confirm
+dropped the request, so the list only arrived after the phone's 10 s request
+deadline plus a retry.
+
 ## Atomic finalize
 
 `MobilePairing.finalize()` mirrors `PeerPairing.tryFinalize()`: write the device

@@ -15,6 +15,7 @@ import {
   RESERVED_RESTART_HELM_METHOD,
   RESERVED_RING_ANSWERED_METHOD,
   RESERVED_TIMESHEET_METHOD,
+  RESERVED_DEVICE_INFO_METHOD,
   stripCallerIdentityOverrides,
   MOBILE_DENY_MESSAGE,
   isMobileUnreachableTool,
@@ -53,6 +54,7 @@ function build(
     restartImpl?: (resume: boolean) => unknown;
     noRestart?: boolean;
     userProfileId?: string;
+    name?: string;
     profileExists?: (userProfileId: string) => boolean;
     unbound?: boolean;
     sessionLookup?: {
@@ -73,7 +75,7 @@ function build(
   const store = new MobileDeviceStore(undefined, now);
   const device = store.add({
     machineId: 'phone-machine',
-    name: 'Pixel 8',
+    name: opts.name ?? 'Pixel 8',
     pskRef: 'psk-ref',
     allow,
     ...(opts.userProfileId !== undefined ? { userProfileId: opts.userProfileId } : {}),
@@ -90,6 +92,7 @@ function build(
         return opts.unbound && found ? { ...found, userProfileId: undefined } : found;
       },
       isToolAllowed: store.isToolAllowed.bind(store),
+      adoptReportedName: store.adoptReportedName.bind(store),
     },
     dispatch: async (method, params, ctx) => {
       calls.push({ method, params, ctx });
@@ -458,6 +461,27 @@ describe('MobileGate — timesheet', () => {
   it('denies a disabled device', async () => {
     const { gate, deviceId } = build(['*'], { enabled: false });
     await expect(gate.handle(deviceId, RESERVED_TIMESHEET_METHOD, {})).rejects.toThrow(MOBILE_DENY_MESSAGE);
+  });
+});
+
+describe('MobileGate — device info', () => {
+  it('names a LAN-paired phone from its report, in-gate, without dispatching', async () => {
+    const { gate, store, deviceId, calls } = build(['session_list'], { name: 'phone-machine' });
+    await expect(gate.handle(deviceId, RESERVED_DEVICE_INFO_METHOD, { name: 'Pixel 9' })).resolves.toEqual({ ok: true });
+    expect(store.get(deviceId)?.name).toBe('Pixel 9');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('ignores a malformed report rather than failing the call', async () => {
+    const { gate, store, deviceId } = build(['session_list'], { name: 'phone-machine' });
+    await expect(gate.handle(deviceId, RESERVED_DEVICE_INFO_METHOD, { name: 42 })).resolves.toEqual({ ok: true });
+    expect(store.get(deviceId)?.name).toBe('phone-machine');
+  });
+
+  it('denies a disabled device', async () => {
+    const { gate, store, deviceId } = build(['*'], { enabled: false, name: 'phone-machine' });
+    await expect(gate.handle(deviceId, RESERVED_DEVICE_INFO_METHOD, { name: 'Pixel 9' })).rejects.toThrow(MOBILE_DENY_MESSAGE);
+    expect(store.get(deviceId)?.name).toBe('phone-machine');
   });
 });
 

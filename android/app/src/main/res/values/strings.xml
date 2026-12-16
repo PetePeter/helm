@@ -33,6 +33,8 @@
     <string name="pairing_cancel">Cancel</string>
     <string name="pairing_pair_desktop">Pair a desktop</string>
     <string name="pairing_by_address_label">Or pair over Wi-Fi: the desktop address</string>
+    <string name="pairing_allow_bluetooth">Pair over Bluetooth (asks for permission)</string>
+    <string name="pairing_by_address_hint">IP:port, e.g. 192.168.1.20:47475</string>
     <string name="pairing_by_address_button">Pair over Wi-Fi</string>
     <string name="pairing_handshaking">Verifying…</string>
     <string name="pairing_handshaking_detail">Your desktop connected. Waiting for it to answer.</string>
@@ -547,8 +549,8 @@
     <string name="exit_quit">Quit Helm</string>
     <string name="exit_cancel">Stay here</string>
 
-    <string name="permission_title">Bluetooth permission needed</string>
-    <string name="permission_body">Helm links to your desktop over Bluetooth LE. Without Bluetooth and notification permission the phone cannot advertise, so your desktop can never find it.</string>
+    <string name="permission_title">Notification permission needed</string>
+    <string name="permission_body">Helm keeps its link to your desktop alive in the background, which Android only allows with a notification. Bluetooth is asked for later, only if you pair over Bluetooth.</string>
     <string name="permission_grant">Grant permission</string>
     <string name="permission_settings">Open settings</string>
 

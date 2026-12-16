@@ -77,7 +77,7 @@ class ShareActivity : ComponentActivity() {
         val mimeType = intent.type
         val client = HelmPairing.client
         // A cold start from the share sheet: the link service may not be up yet.
-        if (BlePermissions.allGranted(this)) HelmLinkService.start(this)
+        if (BlePermissions.startupGranted(this)) HelmLinkService.start(this)
         if (savedInstanceState == null) client.artifacts.shares.reset()
         client.sessions.refreshSessions()
         client.workspace.refreshCapabilities()

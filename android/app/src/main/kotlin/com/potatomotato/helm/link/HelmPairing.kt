@@ -19,6 +19,7 @@ import com.potatomotato.helm.data.PhoneIdentity
 import com.potatomotato.helm.data.PrefsUnreadStore
 import com.potatomotato.helm.data.PskStore
 import com.potatomotato.helm.data.pairedDesktops
+import com.potatomotato.helm.data.phoneDisplayName
 import com.potatomotato.helm.log.HelmLog
 import com.potatomotato.helm.notify.AndroidNotifications
 import com.potatomotato.helm.notify.IncomingRing
@@ -135,6 +136,7 @@ object HelmPairing {
         // The machineId the desktop prefixes onto an echoed reply's originId —
         // without it this phone cannot recognise its own words in a replay.
         client.machineId = PhoneIdentity.machineId(context)
+        client.deviceName = phoneDisplayName(context)
         client.linkedDesktop = { (controller?.state?.value as? PairingState.Linked)?.desktopId.orEmpty() }
         // Where a pulled chat file lands. Downloads, like an artifact download:
         // a file the user cannot find in the place they look for files has not
