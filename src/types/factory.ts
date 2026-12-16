@@ -66,7 +66,7 @@ export interface Factory {
  * What the floor's event log shows. merge / conflict / ask / settle are derived from the merge and ask
  * lists (session/factory-event-log.ts); the rest are recorded in `Factory.events`, one point each.
  */
-export const FACTORY_EVENT_KINDS = ['spawn', 'merge', 'conflict', 'ask', 'settle', 'pause', 'resume', 'pushRetry', 'sealBlock', 'closeRefused'] as const;
+export const FACTORY_EVENT_KINDS = ['spawn', 'merge', 'conflict', 'ask', 'settle', 'pause', 'resume', 'pushRetry', 'sealBlock', 'closeRefused', 'trust'] as const;
 export type FactoryEventKind = typeof FACTORY_EVENT_KINDS[number];
 
 /** One line of the floor's event log. */

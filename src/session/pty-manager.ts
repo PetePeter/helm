@@ -126,6 +126,7 @@ export class PtyManager extends EventEmitter {
   private activityMarker?: (sessionId: string) => void;
   /** False for a session that may not receive stdin (frozen). Injected so PtyManager stays free of SessionManager. */
   private writeGate?: (sessionId: string) => boolean;
+  private deliveryGate?: (sessionId: string) => Promise<void>;
   private terminalOutputBuffer = new TerminalOutputBuffer();
   /** The raw stream, deep enough to rebuild a terminal elsewhere with its scrollback. */
   private terminalReplayBuffer = new TerminalReplayBuffer();
@@ -336,6 +337,15 @@ export class PtyManager extends EventEmitter {
     this.writeGate = gate;
   }
 
+  /**
+   * Register the wait every text delivery passes before writing its payload and
+   * again before its submit: a CLI on a blocking startup prompt would take that
+   * Enter as the prompt's answer (see startup-prompt-gate.ts).
+   */
+  setDeliveryGate(gate: ((sessionId: string) => Promise<void>) | undefined): void {
+    this.deliveryGate = gate;
+  }
+
   /** Register the activity sink invoked on every stdin write. */
   setActivityMarker(marker: ((sessionId: string) => void) | undefined): void {
     this.activityMarker = marker;
@@ -374,13 +384,18 @@ export class PtyManager extends EventEmitter {
           isAlive: () => this.ptys.has(sessionId),
         });
       }
+      // After the paste-mode wait: a CLI announcing the mode is painting its
+      // first screen, which is when a startup prompt shows up.
+      await this.deliveryGate?.(sessionId);
       this.write(sessionId, buildPastePayload(text, enabled), options?.writeIntent ?? 'system');
       // The suffix stays a SEPARATE write after a settle beat: a CR concatenated
       // onto a paste block does not submit, it leaves the text sitting on the
       // prompt (the bug 5a981b3 fixed).
       if (suffix) await new Promise<void>(resolve => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
     }
-    if (suffix) this.write(sessionId, suffix, options?.writeIntent ?? 'system');
+    if (!suffix) return;
+    await this.deliveryGate?.(sessionId);
+    this.write(sessionId, suffix, options?.writeIntent ?? 'system');
   }
 
   /** Whether the session's CLI has announced bracketed paste on its output stream. */

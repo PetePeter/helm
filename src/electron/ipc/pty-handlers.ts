@@ -15,6 +15,7 @@ import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { lastTerminalTitle } from '../../utils/terminal-title.js';
+import { waitWhileStartupPrompt } from '../../session/startup-prompt-gate.js';
 import type { ProfileRuntimeRegistry } from '../../session/profile-runtime-registry.js';
 
 // Track cancel functions for initial prompt pre-loading per session
@@ -144,6 +145,11 @@ export function setupPtyHandlers(
     const ownerManager = managerFor(sessionId);
     return !!ownerManager && !ownerManager.getSession(sessionId)?.frozen;
   });
+  // Held, not dropped: a queued first prompt waits out the CLI's startup prompt, then lands.
+  ptyManager.setDeliveryGate(sessionId => waitWhileStartupPrompt(sessionId, {
+    getSession: sid => managerFor(sid)?.getSession(sid),
+    isAlive: sid => ptyManager.has(sid),
+  }));
 
   // pty:write - Write data to a session's PTY stdin
   ipcMain.handle('pty:write', (event, sessionId: string, data: string, options?: PtyWriteOptions) => {

@@ -27,6 +27,7 @@ class MockPtyManager extends EventEmitter {
   write = vi.fn();
   setActivityMarker = vi.fn();
   setWriteGate = vi.fn();
+  setDeliveryGate = vi.fn();
   kill = vi.fn();
   resize = vi.fn();
   getReplay = vi.fn(() => 'first line\r\nsecond line');

@@ -4,7 +4,8 @@ import * as YAML from 'yaml';
 import type { CliTypeConfig } from '../src/config/loader.js';
 import { serializeSession } from '../src/session/session-persistence.js';
 import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
-import { ansiEscapeSplitInsideText, ansiSplit, knownStartupPromptText } from './fixtures/startup-prompts.js';
+import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST } from '../src/config/startup-prompt-rules.js';
+import { ansiEscapeSplitInsideText, ansiSplit, cliMainScreen, knownStartupPromptText } from './fixtures/startup-prompts.js';
 
 const shipped = Object.values(YAML.parse(readFileSync(new URL('../src/config/cli-types.yaml', import.meta.url), 'utf8')) as Record<string, CliTypeConfig>);
 const rules = {
@@ -160,6 +161,45 @@ describe('StartupPromptWatcher', () => {
     vi.runAllTimers();
     expect(blocked).not.toHaveBeenCalled();
     watcher.dispose();
+  });
+
+  describe.each([
+    ['claude', knownStartupPromptText.claudeFolderTrust, CLAUDE_FOLDER_TRUST],
+    ['codex', knownStartupPromptText.codexFolderTrust, CODEX_FOLDER_TRUST],
+    ['copilot', knownStartupPromptText.copilotFolderTrust, COPILOT_FOLDER_TRUST],
+  ] as const)("%s's current folder-trust prompt", (cliType, screen, prompt) => {
+    it('is detected with its options below the question, naming its rule', () => {
+      const { watcher, updateSession } = makeWatcher();
+      const blocked = vi.fn();
+      watcher.on('blocked', blocked);
+      watcher.watch({ sessionId: 'trust', cliType });
+      for (const chunk of ansiSplit(screen)) watcher.processOutput('trust', chunk);
+
+      expect(updateSession).toHaveBeenCalledWith('trust', { blockedOn: 'startup-prompt' });
+      expect(blocked).toHaveBeenCalledWith(expect.objectContaining({ rule: prompt.rule.regex, repeat: false }));
+      watcher.dispose();
+    });
+
+    it('clears once the CLI moves past it to its own screen', () => {
+      const { watcher, updateSession } = makeWatcher();
+      watcher.watch({ sessionId: 'trusted', cliType });
+      watcher.processOutput('trusted', screen);
+      watcher.processOutput('trusted', cliMainScreen);
+      expect(updateSession).toHaveBeenLastCalledWith('trusted', { blockedOn: undefined });
+      watcher.dispose();
+    });
+
+    it('stays blocked past the startup window while nobody has answered it', () => {
+      const { watcher, updateSession } = makeWatcher();
+      watcher.watch({ sessionId: 'slow', cliType });
+      watcher.processOutput('slow', screen);
+      vi.advanceTimersByTime(180_000);
+      expect(updateSession).toHaveBeenLastCalledWith('slow', { blockedOn: 'startup-prompt' });
+
+      watcher.processOutput('slow', cliMainScreen);
+      expect(updateSession).toHaveBeenLastCalledWith('slow', { blockedOn: undefined });
+      watcher.dispose();
+    });
   });
 
   it('keeps blockedOn out of serialized session data', () => {

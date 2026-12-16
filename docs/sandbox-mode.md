@@ -137,7 +137,9 @@ byte-for-byte what the CLI type says. Claude's `--mcp-config` is variadic, which
 
 Verified end to end: a sandbox Claude session called `session_info`, the **sandbox** answered as that session, and
 the real Helm's log recorded nothing. (Claude shows its folder-trust prompt in a new workspace, with the cursor on
-*No, exit* — send `{Down}{Enter}`.)
+*No, exit* — send `{Down}{Enter}`. Helm holds the session's first prompt until that prompt is
+answered, so its Enter can no longer pick *No, exit*; a factory member answers it itself, see
+[software-factory.md](software-factory.md#folder-trust-for-new-worktrees).)
 
 Two things a sandbox cannot isolate: your CLI types' own commands run as configured (for example a
 `codex-profiles load …` prefix switches the real Codex profile), and Claude itself records folder trust and

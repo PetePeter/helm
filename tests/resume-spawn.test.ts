@@ -47,6 +47,7 @@ class MockPtyManager extends EventEmitter {
   getSessionIds = vi.fn(() => []);
   setActivityMarker = vi.fn();
   setWriteGate = vi.fn();
+  setDeliveryGate = vi.fn();
   on = vi.fn((event: string, listener: Function) => {
     super.on(event, listener);
     return this;

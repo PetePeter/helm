@@ -14,6 +14,8 @@ export interface StartupPromptBlockedEvent {
   cliType: string;
   creatorSessionId?: string;
   excerpt: string;
+  /** The matched rule's regex source: names which prompt it is. */
+  rule: string;
   repeat: boolean;
 }
 
@@ -106,7 +108,7 @@ export class StartupPromptWatcher extends EventEmitter {
       ...start,
       prompts,
       rawTail: '',
-      startupTimer: setTimeout(() => this.finish(start.sessionId, true), this.startupWindowMs),
+      startupTimer: setTimeout(() => this.endStartupWindow(start.sessionId), this.startupWindowMs),
     };
     this.watches.set(start.sessionId, state);
   }
@@ -149,6 +151,20 @@ export class StartupPromptWatcher extends EventEmitter {
     this.removeAllListeners();
   }
 
+  /**
+   * The window bounds watching a CLI that never shows a prompt. One still waiting on its answer stays
+   * watched: clearing blockedOn under a live prompt would release a held initial prompt into it.
+   */
+  private endStartupWindow(sessionId: string): void {
+    const state = this.watches.get(sessionId);
+    if (!state) return;
+    if (!state.blockedPrompt) {
+      this.finish(sessionId, true);
+      return;
+    }
+    state.startupTimer = setTimeout(() => this.endStartupWindow(sessionId), this.startupWindowMs);
+  }
+
   private repeatIfStillBlocked(state: WatchState): void {
     state.reminderTimer = undefined;
     if (this.watches.get(state.sessionId) !== state || !state.blockedPrompt) return;
@@ -167,6 +183,7 @@ export class StartupPromptWatcher extends EventEmitter {
       cliType: state.cliType,
       ...(state.creatorSessionId ? { creatorSessionId: state.creatorSessionId } : {}),
       excerpt,
+      rule: state.blockedPrompt?.source ?? '',
       repeat,
     } satisfies StartupPromptBlockedEvent);
   }

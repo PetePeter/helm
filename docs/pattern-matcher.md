@@ -81,14 +81,17 @@ Rules live in the profile YAML under each CLI's `patterns` array, so switching
 profiles switches the whole rule set along with everything else.
 
 Startup trust prompts use a separate regex-only `startupPrompts` array. These
-rules are case-insensitive and observe the first 60 seconds of CLI output; they
-never run pattern actions or write an answer to the blocked session. Helm tells
-the creator session to resolve the prompt, or raises an alert when the creator
-is unavailable. Shipped Claude Code, Codex, and Copilot CLI patterns are based
-on known prompt text and still need live verification. Custom CLI entries with
-no `startupPrompts` value inherit defaults when their spawn, resume, or continue
-command starts with `claude`, `codex`, or `copilot`; `startupPrompts: []` disables
-that fallback.
+rules are case-insensitive and observe CLI output from spawn until the CLI is ready
+(60 seconds, extended while a prompt is still showing). A match must end the output,
+so a rule for a dialog whose question sits above its options anchors on an option and
+runs on through a short window to the end. A match marks the session `blockedOn:
+'startup-prompt'`, which holds every text delivery and refuses `session_send_text`
+until the prompt is gone (see
+[software-factory.md](software-factory.md#folder-trust-for-new-worktrees)). The rules
+themselves never write; Helm tells the creator session, or raises an alert, unless a
+factory member answers its own folder-trust prompt. The shipped rules live in
+`src/config/startup-prompt-rules.ts`. A CLI type with no `startupPrompts` value
+inherits its stored `provider`'s defaults; `startupPrompts: []` disables them.
 
 ## Matching pipeline
 
