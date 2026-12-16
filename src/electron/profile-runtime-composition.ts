@@ -33,7 +33,7 @@ import { Bm25SuggestionScorer, BoostedSuggestionScorer, SuggestionService } from
 import { createSuggestionCandidateSource } from '../session/hooks/suggestion-candidates.js';
 import { SuggestionUsageStore } from '../session/hooks/suggestion-usage-store.js';
 import { HelmSessionDeliveryService } from '../mcp/services/helm-session-delivery-service.js';
-import { routeStartupPrompt } from '../session/startup-prompt-routing.js';
+import { routeStartupExit, routeStartupPrompt, type StartupPromptRoutingDependencies } from '../session/startup-prompt-routing.js';
 import { logger } from '../utils/logger.js';
 import { HelmChatService } from '../mcp/services/helm-chat-service.js';
 import { AutoMemoryRecorder, splitTurns } from '../session/auto-memory-judge.js';
@@ -426,6 +426,11 @@ export class ProfileRuntimeComposition {
     const onHook = (event: HookEvent) => {
       if (event.event === 'SessionStart' && event.helmSessionId) startupPromptWatcher.markReady(event.helmSessionId);
     };
+    const routing: StartupPromptRoutingDependencies = {
+      getSession: sessionId => sessionManager.getSession(sessionId),
+      sendSystemReminder: (sessionId, text) => delivery.sendSystemReminder(sessionId, text),
+      notify: (sessionId, title, content) => { notificationManager.notifyLlmDirected(sessionId, title, content); },
+    };
     const onBlocked = async (event: Parameters<typeof routeStartupPrompt>[0]) => {
       const answered = await answerFactoryFolderTrust(event, {
         getSession: sessionId => sessionManager.getSession(sessionId),
@@ -440,24 +445,24 @@ export class ProfileRuntimeComposition {
         return false;
       });
       if (answered) return;
-      await routeStartupPrompt(event, {
-        getSession: sessionId => sessionManager.getSession(sessionId),
-        sendSystemReminder: (sessionId, text) => delivery.sendSystemReminder(sessionId, text),
-        notify: (sessionId, title, content) => { notificationManager.notifyLlmDirected(sessionId, title, content); },
-      });
+      await routeStartupPrompt(event, routing);
     };
+
+    const onCliExited = (event: Parameters<typeof routeStartupExit>[0]) => routeStartupExit(event, routing);
 
     sessionManager.on('session:starting', onStarting);
     sessionManager.on('session:spawn-failed', onSpawnFailed);
     sessionManager.on('session:removed', onRemoved);
     hookReceiver.on('hook', onHook);
     startupPromptWatcher.on('blocked', onBlocked);
+    startupPromptWatcher.on('cli-exited', onCliExited);
     this.trackSessionCleanup(runtime.userProfileId, () => {
       sessionManager.off('session:starting', onStarting);
       sessionManager.off('session:spawn-failed', onSpawnFailed);
       sessionManager.off('session:removed', onRemoved);
       hookReceiver.off('hook', onHook);
       startupPromptWatcher.off('blocked', onBlocked);
+      startupPromptWatcher.off('cli-exited', onCliExited);
     });
   }
 
