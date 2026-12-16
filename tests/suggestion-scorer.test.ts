@@ -112,9 +112,9 @@ describe('Bm25SuggestionScorer', () => {
     }
   });
 
-  it('still suggests through a typo in a long word', async () => {
+  it('still matches a real multi-term hit', async () => {
     const scorer = new Bm25SuggestionScorer();
-    const ranked = await scorer.score('my helm chain stall needs recovrey', ALL);
+    const ranked = await scorer.score('my helm chain stall needs recovery', ALL);
     expect(ranked[0]?.id).toBe('helm-chain-stall-recovery');
   });
 
@@ -122,6 +122,76 @@ describe('Bm25SuggestionScorer', () => {
     const scorer = new Bm25SuggestionScorer();
     const ranked = await scorer.score('rename the variable and run the linter again', ALL);
     expect(ranked).toEqual([]);
+  });
+});
+
+describe('hit-rate regressions (false hits the research listed)', () => {
+  const RELEASE: SuggestionCandidate = {
+    type: 'memory',
+    id: 'release-signed-apk',
+    name: 'Release-signed test APKs',
+    description: 'The phone has the release app; a debug APK will not install over it.',
+  };
+  const SHARE: SuggestionCandidate = {
+    type: 'skill',
+    id: 'share-file',
+    name: 'Share file',
+    description: 'Send a local file to the paired phone over the share channel.',
+  };
+  const DEPLOY: SuggestionCandidate = {
+    type: 'skill',
+    id: 'deploy-guide',
+    name: 'Deploy guide',
+    description: 'Two-step release flow. Trigger: deploy',
+  };
+  const pool = [...ALL, RELEASE, SHARE, DEPLOY];
+  const scorer = new Bm25SuggestionScorer();
+  const ids = async (prompt: string) => (await scorer.score(prompt, pool)).map((item) => item.id);
+
+  it('one coincidental word is not evidence — two distinct terms are required', async () => {
+    expect(await ids('write the release notes for yesterday')).not.toContain('release-signed-apk');
+    expect(await ids('the phone will not install the release apk')).toContain('release-signed-apk');
+  });
+
+  it('a match only in the description needs a name or trigger term too', async () => {
+    expect(await ids('the debug app will not install')).not.toContain('release-signed-apk');
+  });
+
+  it('no fuzzy matching: a near-spelling is not a match', async () => {
+    expect(await ids('shared filed on the paired phones')).not.toContain('share-file');
+  });
+
+  it('prefix matching applies to the name only, not the description', async () => {
+    // "sensor" only prefixes the description's "sensors": no evidence.
+    expect(await ids('controllers and sensor wiring')).not.toContain('eo-genius-charger');
+    // "charge" prefixes the name's "charger": still a name hit.
+    expect(await ids('the genius charge controller')).toContain('eo-genius-charger');
+  });
+
+  it('a declared trigger counts only as a whole word, never as a substring', async () => {
+    expect(await ids('the redeployment finished')).not.toContain('deploy-guide');
+    expect(await ids('please deploy it')).toContain('deploy-guide');
+  });
+
+  it('a long noisy envelope does not clear the floor on scattered single-word matches', async () => {
+    // Each candidate shares ONE word with this message — OR-ed BM25 plus
+    // prefix/fuzzy slack used to surface them; none is evidence.
+    const envelope = JSON.stringify({
+      type: 'inter_llm_message',
+      fromSessionId: 'f475e59d-bf7e-44e4-b9a8-24cb5250da11',
+      fromSessionName: 'helm plan',
+      expectsResponse: false,
+      text: 'merged the release branch; the graphs look fine, share the stalled logs and import nothing new',
+    });
+    expect(await ids(envelope)).toEqual([]);
+  });
+
+  it('a long query is damped, so volume alone cannot beat a focused prompt', async () => {
+    const focused = 'the phone will not install the release apk';
+    const padded = `${focused} ${'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike'}`;
+    const score = async (prompt: string) =>
+      (await scorer.score(prompt, pool, { minimumScore: 0 })).find((item) => item.id === 'release-signed-apk')!.score;
+    expect(await score(padded)).toBeLessThan(await score(focused));
   });
 });
 
@@ -208,8 +278,10 @@ describe('SuggestionService', () => {
       getCandidates: () => [candidate],
       scorer: new BoostedSuggestionScorer(new Bm25SuggestionScorer(), signals, { usageMax: 10 }),
     });
-    expect(await new Bm25SuggestionScorer().score('RS485 charger', [candidate])).toHaveLength(1);
-    expect(await boosted.suggestTool('s1', 'RS485 charger', null)).toBeNull();
+    // Nine usable terms: lightly damped, so the base sits between the 3.5 and 5 floors.
+    const weak = 'charger RS485 baud during the morning field check today please';
+    expect(await new Bm25SuggestionScorer().score(weak, [candidate])).toHaveLength(1);
+    expect(await boosted.suggestTool('s1', weak, null)).toBeNull();
 
     const aboveFloor = new SuggestionService({ getCandidates: () => [candidate] });
     expect(await aboveFloor.suggestTool('s1', 'charger RS485 baud', null)).toContain('skill/charger-guide');
@@ -272,6 +344,14 @@ describe('SuggestionService', () => {
     const payload = await service.suggest('s1', 'rebuild the kernel with new module flags', null);
     // Deterministic truncation: the top three in ranked order.
     expect(payload).toBe('possibly related: skill/k-0 (kernel-0), skill/k-1 (kernel-1), skill/k-2 (kernel-2)');
+  });
+
+  it('sends one pointer per prompt by default — a second-best hint is usually noise', async () => {
+    const many: SuggestionCandidate[] = Array.from({ length: 3 }, (_, i) => ({
+      type: 'skill' as const, id: `k-${i}`, name: `kernel-${i}`, description: 'kernel flags',
+    }));
+    const service = new SuggestionService({ getCandidates: () => many, scorer: rankAll });
+    expect(await service.suggest('s1', 'rebuild the kernel', null)).toBe('possibly related: skill/k-0 (kernel-0)');
   });
 
   it('enforces the byte cap without truncating mid-tuple', async () => {
