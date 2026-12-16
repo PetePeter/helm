@@ -77,6 +77,8 @@ describe('auto-save for API sessions', () => {
   function setup(options: { autoSave?: boolean; picked?: string; autoMemory?: boolean; historyDir?: string; tools?: boolean } = {}) {
     const live = { value: true };
     const hooks: string[] = [];
+    /** Resolvers waiting for the next Stop hook: a turn's end is awaited as the event, not polled for. */
+    let stopWaiters: Array<() => void> = [];
     const chats: string[] = [];
     const passes: Array<Promise<JudgeOutcome>> = [];
     const historyDir = options.historyDir ?? dir;
@@ -90,7 +92,10 @@ describe('auto-save for API sessions', () => {
       listSkills: () => [],
       getMission: () => undefined,
       recordToolRequest: () => {},
-      emitHook: (event) => hooks.push(event.event),
+      emitHook: (event) => {
+        hooks.push(event.event);
+        if (event.event.startsWith('Stop')) { const waiters = stopWaiters; stopWaiters = []; waiters.forEach(resolve => resolve()); }
+      },
       historyDir,
       createMemory: () => ({ id: 'm' }),
       linkMemory: () => {},
@@ -112,16 +117,15 @@ describe('auto-save for API sessions', () => {
       create: (sessionId, atom) => { memory.createForSession(sessionId, { ...atom, sessionBound: true }); },
       update: (sessionId, id, atom) => { memory.updateForSession(sessionId, id, atom); },
     });
-    const proc = host.create({ sessionId: 's1', cliType: 'api-local', sessionName: 'worker', cliSessionName: 'abc-1', api });
+    // cwd: the temp dir, so a Glob call reads a near-empty folder, not the whole repository (slow under load).
+    const proc = host.create({ sessionId: 's1', cliType: 'api-local', sessionName: 'worker', cliSessionName: 'abc-1', api, cwd: dir });
     const historyFile = path.join(historyDir, 'abc-1.json');
     /** Run one turn to its end, judge pass included. */
     const turn = async (text: string): Promise<JudgeOutcome | undefined> => {
-      const stops = hooks.filter((hook) => hook.startsWith('Stop')).length;
       const judged = passes.length;
+      const stopped = new Promise<void>(resolve => stopWaiters.push(resolve));
       proc.write(`${text}\r`);
-      // A turn is real HTTP round-trips (plus a tool call): under full-suite load
-      // it can outrun waitFor's 1s default, which made this suite flaky.
-      await vi.waitFor(() => expect(hooks.filter((hook) => hook.startsWith('Stop')).length).toBe(stops + 1), { timeout: 10_000 });
+      await stopped;
       return passes.length > judged ? passes.at(-1) : undefined;
     };
     return { memory, proc, turn, hooks, chats, historyFile, live };

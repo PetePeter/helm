@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyDeliveryAfterDelay } from '../src/session/delivery-verification.js';
 import type { DeliveryVerificationRequest } from '../src/session/delivery-verification.js';
 import { TerminalOutputBuffer } from '../src/session/terminal-output-buffer.js';
@@ -275,6 +275,16 @@ describe('verifyDeliveryAfterDelay — recovery', () => {
 });
 
 describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
+  // Fake clock and timers: the repaints at 20/300 ms must land inside the polling windows however
+  // loaded the machine is (with real timers they drifted out under the full suite).
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function settle<T>(verification: Promise<T>): Promise<T> {
+    await vi.runAllTimersAsync();
+    return verification;
+  }
+
   // A TUI composer repaint after paste ticks the tail twice without submitting.
   function repaintTwice(buffer: TerminalOutputBuffer): void {
     setTimeout(() => buffer.append(SESSION_ID, 'pasted into composer\n'), 20);
@@ -307,7 +317,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     }));
     repaintTwice(buffer);
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('retry_confirmed');
     expect(result.retryCount).toBe(1);
@@ -320,7 +330,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     const { request, deliverText } = hookRequest(buffer, () => submittedAt);
     setTimeout(() => { submittedAt = Date.now(); }, 30);
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('confirmed');
     expect(deliverText).not.toHaveBeenCalled();
@@ -330,7 +340,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     const buffer = new TerminalOutputBuffer();
     const { request, deliverText } = hookRequest(buffer, () => Date.now());
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('confirmed');
     expect(deliverText).not.toHaveBeenCalled();
@@ -342,7 +352,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     const { request, deliverText } = hookRequest(buffer, () => stale);
     repaintTwice(buffer);
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('retry_failed');
     expect(result.retryCount).toBe(2);
@@ -356,7 +366,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     const { request, deliverText } = hookRequest(buffer, () => 0);
     repaintTwice(buffer);
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('retry_failed');
     expect(deliverText.mock.calls.every(call => call[1] === '')).toBe(true);
@@ -369,7 +379,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     Object.assign(request, { requirePromptSubmit: true });
     repaintTwice(buffer);
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('retry_failed');
     expect(result.retryCount).toBe(1);
@@ -383,7 +393,7 @@ describe('verifyDeliveryAfterDelay — prompt-submit hook confirmation', () => {
     const { request, deliverText } = hookRequest(buffer, () => undefined);
     repaintTwice(buffer);
 
-    const result = await verifyDeliveryAfterDelay(request);
+    const result = await settle(verifyDeliveryAfterDelay(request));
 
     expect(result.status).toBe('confirmed');
     expect(deliverText).not.toHaveBeenCalled();
