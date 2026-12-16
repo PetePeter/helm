@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger.js';
+import { ADHOC_ROLE_ID } from '../../session/role-manager.js';
 import { fillTemplate } from '../../config/template-placeholders.js';
 import { assertSessionWritable } from '../../session/frozen.js';
 import { randomUUID } from 'node:crypto';
@@ -798,8 +799,20 @@ export class HelmSessionDeliveryService {
   async compactSession(
     sessionRef: string,
     options?: { instruction?: string; handover?: string },
-  ): Promise<{ ok: true; action: 'compact'; sessionId: string; handoverPending: boolean; note: string }> {
+  ): Promise<{ ok: true; action: 'compact'; sessionId: string; handoverPending: boolean; note: string } | Awaited<ReturnType<HelmSessionDeliveryService['quickCompactSession']>>> {
     const session = this.requireRunningSession(sessionRef);
+    // A factory role's CLI summary (codex /compact keeps recent turns too) barely shrinks a manager's
+    // context; its state lives in Helm (factory_status, plans), so a fresh context is the real compact.
+    if (session.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID) {
+      try {
+        const quick = await this.quickCompactSession(session.id, options?.handover ? { handover: options.handover } : {});
+        logger.info(`[HelmSessionDelivery] session_compact for factory role "${session.name}" (${session.id}) ran as a quick compact`);
+        return quick;
+      } catch (error) {
+        // No transcript yet (hooks never reported one): the CLI's own compact is the only one possible.
+        logger.warn(`[HelmSessionDelivery] Quick compact of factory role "${session.name}" (${session.id}) impossible, using the CLI's compact: ${error}`);
+      }
+    }
     if (this.alreadyCompacted(session, 'session_compact')) {
       return { ok: true, action: 'compact', sessionId: session.id, handoverPending: false, note: ALREADY_COMPACTED_NOTE };
     }

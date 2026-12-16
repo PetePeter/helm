@@ -100,6 +100,18 @@ describe('session_compact', () => {
     expect(result.note).toMatch(/~1 minute/);
   });
 
+  // Regression: a codex factory manager's /compact kept a summary plus recent turns, so its context
+  // stayed big; a factory role's compact is a quick compact (fresh context + transcript) instead.
+  it('tries a quick compact for a factory role, and falls back to the CLI compact when no transcript is known', async () => {
+    const { service, session } = makeService({ helmActions: { compact: '/compact $instruction{Enter}' } });
+    Object.assign(session, { factoryRoleId: 'factory-manager', factoryId: 'f1' });
+    // No transcript known in this harness, so the quick compact is impossible: it falls back to the CLI's compact.
+    const result = await service.compactSession('s1', {});
+    await afterIdle();
+    expect(result.action).toBe('compact');
+    expect(deliveredText()).toBe('/compact {Enter}');
+  });
+
   it('substitutes empty string when no instruction is given', async () => {
     const { service } = makeService({ helmActions: { compact: '/compact $instruction{Enter}' } });
     await service.compactSession('s1', {});
