@@ -162,13 +162,15 @@ class HelmClient(
     var deviceName: String = ""
 
     /**
-     * A newly usable channel names this phone, reports the held chat cursor and
-     * refreshes sessions. The name is fire-and-forget: the desktop keeps it only
+     * A newly usable channel reports the held chat cursor, refreshes sessions and
+     * names this phone. The name is fire-and-forget: the desktop keeps it only
      * over its machineId fallback, so re-sending on every link costs nothing.
      */
     fun onLinkUp(): Boolean {
+        // After the cursor and the list: those are what the user is waiting on.
+        val reported = sessions.onLinkUp()
         if (deviceName.isNotBlank()) call(METHOD_DEVICE_INFO, linkedMapOf<String, Any>("name" to deviceName)) {}
-        return sessions.onLinkUp()
+        return reported
     }
 
     /** One decrypted application message. Never throws: the link outlives its payloads. */
