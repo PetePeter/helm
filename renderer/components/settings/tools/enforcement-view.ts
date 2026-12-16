@@ -44,6 +44,11 @@ export function noFullEnforcementNote(roleName: string, rows: readonly RunsOnRow
   return `No tool in this profile enforces "${roleName}" fully: ${fix}`;
 }
 
+/** A role's level on one tool; null when the tool or the role (one with no limit) is not in the table. */
+export function roleLevelOn(table: RoleEnforcementTable, toolId: string, roleId: string): EnforcementLevel | null {
+  return table[toolId]?.roles[roleId]?.level ?? null;
+}
+
 export interface RolePickerOption {
   id: string;
   name: string;
@@ -64,7 +69,7 @@ export function rolePickerOptions(roles: readonly RoleDefinition[], table: RoleE
       id: role.id,
       name: role.name,
       scope: role.write === 'any' ? 'no limits' : ROLE_WRITE_TAGS[role.write],
-      level: table[toolId]?.roles[role.id]?.level ?? null,
+      level: roleLevelOn(table, toolId, role.id),
       ...(block ? { disabledHint: block.hint } : {}),
     };
   });

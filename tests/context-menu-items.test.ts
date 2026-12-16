@@ -36,6 +36,12 @@ describe('buildContextMenuGroups', () => {
     expect(findItem(session, 'new-session').enabled).toBe(true);
   });
 
+  it('offers New factory right after New Session, wherever sessions may be created', () => {
+    const ids = groups({ mode: 'session' }).flatMap(group => group.items).map(item => item.id);
+    expect(ids[ids.indexOf('new-session') + 1]).toBe('new-factory');
+    expect(findItem(groups({ mode: 'terminal', canSpawn: false }), 'new-factory').enabled).toBe(false);
+  });
+
   it('labels the row action Show when the session is hidden', () => {
     const hidden = groups({ mode: 'session', session: { ...base.session, hidden: true } });
 

@@ -1,5 +1,5 @@
 /**
- * The New session role picker's data: the profile's roles and the enforcement table, read when the
+ * The role picker's data (New session, and the New factory form's factory manager): the profile's roles and the enforcement table, read when the
  * picker opens, arranged by enforcement-view.ts (the Tools and Roles pages' logic). Levels are
  * derived in main; nothing is computed here.
  */
@@ -27,5 +27,5 @@ export function useRolePicker(active: () => boolean, cliType: () => string, role
     const role = roles.value.find(r => r.id === roleId());
     return role ? rolePickerWarning(table.value, cliType(), role) : null;
   });
-  return { options, warning };
+  return { options, warning, table };
 }

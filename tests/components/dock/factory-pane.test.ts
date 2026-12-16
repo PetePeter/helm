@@ -18,6 +18,7 @@ import type { PlanItem, PlanSequence } from '../../../src/types/plan.js';
 import { factory, member } from '../../factory-test-data.js';
 import { getPanePadHandler } from '../../../renderer/input/pane-pad-handlers.js';
 import { PANE_FACTORY } from '../../../renderer/factory/factory-pane.js';
+import { rolePickerWarning } from '../../../renderer/components/settings/tools/enforcement-view.js';
 
 const plan = (id: string, sequenceId: string | undefined, status: PlanItem['status'] = 'planning'): PlanItem =>
   ({ id, humanId: `P-${id}`, dirPath: 'X:/repo', title: `title-${id}`, description: '', status, sequenceId, createdAt: 1, updatedAt: 1 });
@@ -79,7 +80,13 @@ beforeEach(() => {
     onPlanChanged: () => () => {},
   });
   update = vi.fn(async () => ({ ok: true }));
-  bridge = { factoryStatus: async () => STATUS, factoryUpdate: update, onFactoryChanged: () => () => {} };
+  bridge = {
+    factoryStatus: async () => STATUS,
+    factoryUpdate: update,
+    factoryCreate: async params => ({ id: 'f-new', ...params }),
+    createSessionWithRole: async () => ({ id: 'fm-new' }),
+    onFactoryChanged: () => () => {},
+  };
   setFactorySource(createFactorySource(bridge));
   const navigator: FactoryNavigator = {
     openSession: async (sessionId, view) => { opened.push([sessionId, view]); },
@@ -99,6 +106,10 @@ afterEach(() => {
   state.sessions.splice(0, state.sessions.length);
   state.sessionActivityLevels.clear();
   contextMenu.visible = false;
+  useFactories().closeCreate();
+  state.projects = [];
+  state.cliTypes = [];
+  delete (window as { helm?: unknown }).helm;
 });
 
 async function mountPane(): Promise<VueWrapper> {
@@ -323,5 +334,80 @@ describe('FactoryPane', () => {
     await w.find('select').setValue('f2');
     await flushPromises();
     expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sb', 'member:b']);
+  });
+
+  describe('New factory', () => {
+    /** The preload's factory domain as the role picker and the branch default read it. */
+    function backend(level: 'full' | 'partial') {
+      const { state } = useAppStore();
+      state.projects = [{ id: 'p1', name: 'Repo', canonicalPath: 'X:/repo', alternatePaths: [] }, { id: 'p2', name: 'Other', canonicalPath: 'X:/other', alternatePaths: [] }];
+      state.cliTypes = ['claude-code', 'codex'];
+      state.sessions.push({ id: 'mine', name: 'mine', cliType: 'claude-code', processId: 1, projectId: 'p1' });
+      state.activeSessionId = 'mine';
+      (window as { helm?: unknown }).helm = { factory: {
+        factoryRoles: async () => [{ id: 'factory-manager', name: 'Factory manager', write: 'none' }],
+        factoryEnforcement: async () => ({
+          'claude-code': { name: 'Claude Code', roles: { 'factory-manager': { level: 'full', reason: 'hooks' } } },
+          codex: { name: 'Codex', roles: { 'factory-manager': { level, reason: 'no write hook' } } },
+        }),
+        factoryCurrentBranch: async (dir: string) => (dir === 'X:/repo' ? 'feat/x' : 'main'),
+      } };
+    }
+
+    it('with no factory, the empty state offers New factory in plain words and opens the form', async () => {
+      bridge.factoryStatus = async () => ({ factories: [] });
+      backend('full');
+      const w = await mountPane();
+      expect(w.text()).not.toContain('backend');
+      await w.findAll('button').find(b => b.text().includes('New factory'))!.trigger('click');
+      await flushPromises();
+      expect(w.find('form[aria-label="New factory"]').exists()).toBe(true);
+      expect((w.find('select[aria-label="Project"]').element as HTMLSelectElement).value).toBe('p1');
+      expect((w.find('input[aria-label="Target branch"]').element as HTMLInputElement).value).toBe('feat/x');
+    });
+
+    it('creates the factory, then starts its manager there with the tool and first instruction', async () => {
+      const created: unknown[] = [];
+      const started: unknown[] = [];
+      bridge.factoryCreate = async params => { created.push(params); return { id: 'f-new' }; };
+      bridge.createSessionWithRole = async params => { started.push(params); return { id: 'fm-new' }; };
+      backend('full');
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      const form = w.find('form[aria-label="New factory"]');
+      await form.find('input[aria-label="Factory name"]').setValue('Alpha');
+      await form.find('select[aria-label="Factory manager tool"]').setValue('codex');
+      await form.find('textarea[aria-label="First instruction"]').setValue('Ship U1');
+      await form.trigger('submit');
+      await flushPromises();
+
+      expect(created).toEqual([{ projectId: 'p1', name: 'Alpha', targetBranch: 'feat/x', maxWorkers: 3, pushToRemote: true }]);
+      expect(started).toEqual([{ cliType: 'codex', dirPath: 'X:/repo', initialPrompt: 'Ship U1', roleId: 'factory-manager', factoryId: 'f-new' }]);
+      expect(w.find('form[aria-label="New factory"]').exists()).toBe(false);
+    });
+
+    it('shows the Role picker\'s level and warning for a tool that enforces the manager only partly', async () => {
+      backend('partial');
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      expect(w.find('[data-testid="role-warning"]').exists()).toBe(false);
+      await w.find('select[aria-label="Factory manager tool"]').setValue('codex');
+      await flushPromises();
+      expect(w.find('[data-testid="role-warning"]').text()).toBe(rolePickerWarning(
+        { codex: { name: 'Codex', roles: { 'factory-manager': { level: 'partial', reason: 'no write hook' } } } }, 'codex', { id: 'factory-manager', name: 'Factory manager' },
+      )!.text);
+      expect(w.find('form[aria-label="New factory"]').text()).toContain('Partial');
+    });
+
+    it('a pad user reaches every field and button: all are focusable controls', async () => {
+      backend('full');
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      const labels = w.find('form[aria-label="New factory"]').findAll('.focusable').map(el => el.attributes('aria-label') ?? el.text());
+      expect(labels).toEqual(['Project', 'Factory name', 'Target branch', 'Max workers', '', 'Factory manager tool', 'First instruction', 'Create', 'Cancel']);
+    });
   });
 });

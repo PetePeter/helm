@@ -71,3 +71,9 @@ export async function openFactoryPane(factoryId: string): Promise<void> {
   useFactories().select(factoryId);
   await getFactoryNavigator()?.showFactoryPane();
 }
+
+/** New factory (the session menu, the pane's header): open the pane in create mode on `projectId`. */
+export async function openNewFactory(projectId: string | null): Promise<void> {
+  useFactories().openCreate(projectId);
+  await getFactoryNavigator()?.showFactoryPane();
+}
