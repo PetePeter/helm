@@ -59,7 +59,10 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
       const projectId = info.workingDir ? projectStore.findByPath(info.workingDir)?.id : undefined;
       sessions.set(info.id, { ...info, ...(projectId ? { projectId } : {}) });
     },
-    updateSession: (id: string, update: Record<string, any>) => { sessions.set(id, { ...sessions.get(id), ...update }); },
+    updateSession: (id: string, update: Record<string, any>) => {
+      sessions.set(id, { ...sessions.get(id), ...update });
+      sessionManager.emit('session:updated', { ...sessions.get(id), timestamp: Date.now() });
+    },
     // The real SessionManager's close guard: a user-driven removal asks it; force (the process is gone) and Helm's own cleanup do not.
     setCloseGuard: (guard: (session: Record<string, any>) => string | null) => { closeGuard = guard; },
     closeBlock: (id: string) => { const session = sessions.get(id); return session ? closeGuard?.(session) ?? null : null; },

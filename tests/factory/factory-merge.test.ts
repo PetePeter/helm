@@ -106,6 +106,34 @@ describe('factory_merge: a worker into its sequence manager', () => {
   });
 });
 
+describe('factory_merge: a child that is still working (UAT U21)', () => {
+  it('waits for an active child to go idle, then merges', async () => {
+    const { h, sm, worker, merge } = await team();
+    h.service.setFactoryMergeIdleWait(5_000);
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    const pending = merge(sm.sessionId, worker.sessionId);
+    setTimeout(() => h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'idle' }), 20);
+    expect((await pending).ok).toBe(true);
+  });
+
+  it('refuses after the wait, says Helm will message, and messages the caller once when the child goes idle', async () => {
+    const { h, sm, worker, merge } = await team();
+    h.service.setFactoryMergeIdleWait(10);
+    const name = h.sessions.get(worker.sessionId)!.name as string;
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/still working.*Helm will message you/s);
+    await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/still working/);
+    const notices = () => h.delivered.filter(d => d.sessionId === sm.sessionId && /is idle: call factory_merge again/.test(d.text));
+    expect(notices()).toEqual([]);
+
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'idle' });
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'idle' });
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    expect(notices()[0].text).toContain(name);
+  });
+});
+
 describe('factory_merge: a sequence manager into the factory manager', () => {
   async function landed(pushToRemote: boolean) {
     const t = await team({ pushToRemote });

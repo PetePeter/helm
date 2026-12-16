@@ -91,6 +91,8 @@ export interface FactoryServiceDeps {
   /** Every CLI type: id and display name, for the enforcement table. */
   listCliTypes: () => Array<{ id: string; name: string }>;
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
+  /** Deliver a message into a session's CLI (PTY) on behalf of another session, e.g. a child's "I am idle". */
+  messageSession: (toSessionId: string, from: { id: string; name: string }, text: string) => Promise<unknown>;
   /** What the recycle bin kept of a closed session: the handle a retry needs once the session row is gone. */
   removedSession?: (sessionId: string) => RemovedSessionRecord | null;
   now?: () => number;
@@ -127,7 +129,51 @@ export class HelmFactoryService {
   /** Serialises per factory (the worker cap is check-then-act across awaits) and per repository (git's own locks). */
   private readonly mutex = new KeyedMutex();
 
+  /** How long factory_merge waits for an active child to go idle. Short: the caller's tool call blocks meanwhile; the idle notice covers the rest. */
+  mergeIdleWaitMs = 45_000;
+  /** caller:child pairs already promised an idle notice, so a retry loop does not stack them. */
+  private readonly idleNotices = new Set<string>();
+
   constructor(private readonly deps: FactoryServiceDeps) {}
+
+  private isActive(sessionId: string): boolean {
+    return this.deps.sessionManager.getSession(sessionId)?.activityLevel === 'active';
+  }
+
+  /** Resolves once the session is no longer active (or gone), or false after timeoutMs. Driven by session:updated, no polling. */
+  private whenIdle(sessionId: string, timeoutMs?: number): Promise<boolean> {
+    if (!this.isActive(sessionId)) return Promise.resolve(true);
+    const manager = this.deps.sessionManager;
+    return new Promise(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (idle: boolean) => {
+        manager.off('session:updated', onUpdate);
+        manager.off('session:removed', onUpdate);
+        if (timer) clearTimeout(timer);
+        resolve(idle);
+      };
+      const onUpdate = () => { if (!this.isActive(sessionId)) finish(true); };
+      manager.on('session:updated', onUpdate);
+      manager.on('session:removed', onUpdate);
+      if (timeoutMs !== undefined) timer = setTimeout(() => finish(false), timeoutMs);
+    });
+  }
+
+  /** Message the caller once, the next time the child goes idle. */
+  private noticeWhenIdle(caller: SessionInfo, child: SessionInfo): void {
+    const key = `${caller.id}:${child.id}`;
+    if (this.idleNotices.has(key)) return;
+    this.idleNotices.add(key);
+    void this.whenIdle(child.id).then(async () => {
+      this.idleNotices.delete(key);
+      if (!this.deps.sessionManager.hasSession(caller.id) || !this.deps.sessionManager.hasSession(child.id)) return;
+      try {
+        await this.deps.messageSession(caller.id, { id: child.id, name: child.name }, `[Helm] "${child.name}" is idle: call factory_merge again.`);
+      } catch (error) {
+        logger.warn(`[Factory] Could not send the idle notice for ${child.name} to ${caller.name}: ${error}`);
+      }
+    });
+  }
 
   private inRepo<T>(projectDir: string, task: () => Promise<T>): Promise<T> {
     return this.mutex.run(`repo:${factoryGit.worktreeRoot(projectDir)}`, task);
@@ -397,6 +443,11 @@ export class HelmFactoryService {
     const recorded = child.factoryBranch;
     if (!recorded) throw new Error(`Session "${child.name}" has no recorded branch, so Helm will not guess which one to merge.`);
     const home = this.branchHome(caller, factory, projectDir);
+    // Outside the repo lock: a long wait must not hold up other merges in the same repo.
+    if (!await this.whenIdle(child.id, this.mergeIdleWaitMs)) {
+      this.noticeWhenIdle(caller, child);
+      throw new Error(`"${child.name}" is still working after ${Math.round(this.mergeIdleWaitMs / 1000)} s. Helm will message you when it goes idle: stop and wait for that message, then call factory_merge again. Do not message it again (that keeps it working).`);
+    }
     return this.inRepo(projectDir, () => this.mergeLocked({ caller, child, factory, projectId: project.id, projectDir, childDir, recorded, home }));
   }
 
@@ -411,7 +462,8 @@ export class HelmFactoryService {
       throw new Error(`"${child.name}" is on ${head ? `"${head}"` : 'a detached HEAD'}, not its recorded branch "${recorded}": check out "${recorded}" and commit there first. Helm merges only the branch it gave the session.`);
     }
     if (child.activityLevel === 'active') {
-      throw new Error(`"${child.name}" is still working: wait until it is idle (ask it to finish and stop), then call factory_merge again.`);
+      this.noticeWhenIdle(caller, child);
+      throw new Error(`"${child.name}" is still working. Helm will message you when it goes idle: stop and wait for that message, then call factory_merge again.`);
     }
     const live = this.deps.sessionManager.getAllSessions().filter(s => s.createdBySessionId === child.id).length;
     if (live > 0) throw new Error(`"${child.name}" still has ${live} live session(s) working from its branch: merge or close them first.`);
