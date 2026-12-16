@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.components
 
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,6 +83,8 @@ data class HelmDropdownItem(
     val supportingText: String? = null,
     val switchChecked: Boolean? = null,
     val onLongClick: (() -> Unit)? = null,
+    /** A count pill after the label (open asks); null draws none. */
+    val badge: String? = null,
 )
 
 /**
@@ -163,6 +166,18 @@ fun HelmDropdown(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                            item.badge?.let { badge ->
+                                Text(
+                                    text = badge,
+                                    color = HelmColors.OnAccent,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(HelmRadius.Pill))
+                                        .background(HelmColors.Accent)
+                                        .padding(horizontal = HelmSpacing.Sm, vertical = HelmSpacing.Xs),
+                                )
                             }
                         }
                     },

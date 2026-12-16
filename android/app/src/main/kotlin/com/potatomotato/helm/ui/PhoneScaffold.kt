@@ -125,6 +125,7 @@ internal data class PhoneScaffoldState(
     val edgeBounce: Animatable<Float, AnimationVector1D>,
     val chatAttachSession: HelmSession?,
     val shareState: ShareState,
+    val factories: List<com.potatomotato.helm.data.FactorySummary>,
 ) {
     /** A project's display name for the task board, when the projects answer has it. */
     val projectNameOf: (String) -> String?
@@ -218,6 +219,10 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                 { input.dial(input.operator.id) }
             } else null,
             onOpenSession = { session -> home.selectSession(session.id) },
+            factory = com.potatomotato.helm.ui.factory.FactoryActions(
+                onOpenSession = home::selectSession,
+                onAnswer = { sessionId, text -> client.sessions.sendChat(sessionId, text) },
+            ),
             onLongPressSession = { session -> home.openSessionSheet(session.id) },
             onNewSession = home::openNewSessionForm,
             onPairDesktop = onPairDesktop,
@@ -502,6 +507,7 @@ internal data class PhoneRootActions(
     val onOpenOperatorTasks: (String) -> Unit,
     val onCallOperator: (() -> Unit)?,
     val onOpenSession: (HelmSession) -> Unit,
+    val factory: com.potatomotato.helm.ui.factory.FactoryActions,
     val onLongPressSession: (HelmSession) -> Unit,
     val onNewSession: () -> Unit,
     val onPairDesktop: () -> Unit,

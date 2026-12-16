@@ -169,6 +169,7 @@ private fun PreviewHomeAppBar(compact: Boolean = false) {
         linkState = LinkState.Linked,
         homeTab = HomeTab.Sessions,
         notificationsEnabled = true,
+        factoryAsks = 0,
         onSelectHomeTab = {},
         onLinkClick = {},
         onToggleNotifications = {},
