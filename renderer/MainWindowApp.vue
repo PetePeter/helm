@@ -132,6 +132,8 @@ const state = appStore.state;
 import { useChipBarStore } from './stores/chip-bar.js';
 import { useNavigationStore } from './stores/navigation.js';
 import { useSessionsScreenStore } from './stores/sessions-screen.js';
+import { useFactories } from './stores/factories.js';
+import { claimedFactorySessionIds } from './factory/factory-list.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
 import { createSelectionKeyHandlers } from './keyboard/handlers/selection-keys.js';
 import { useSessionSelectionStore } from './stores/session-selection.js';
@@ -558,6 +560,7 @@ const contextMenuSessionFlags = computed(() => {
     hooked: !!s?.hooked,
     hidden: !!s?.hidden,
     remote: !!s?.remote,
+    factoryMember: !!s && claimedFactorySessionIds(useFactories().factories).has(s.id),
   };
 });
 

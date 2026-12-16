@@ -7,6 +7,7 @@ import type { Session } from './state.js';
 import { RUNTIME_GROUP_COLORS, type RuntimeGroup } from '../src/types/runtime-group.js';
 import { hasCaseInsensitivePaths } from './utils/platform.js';
 import { withoutOperator } from './operator-summary.js';
+import { isHidden } from './hidden-sessions.js';
 import type { LegacySessionPreviewMode, SessionPreviewLines } from './session-preview-lines.js';
 import type { FactoryNode } from '../src/types/factory.js';
 import { buildFactoryGroups, claimedFactorySessionIds, type FactoryGroupInfo } from './factory/factory-list.js';
@@ -56,9 +57,10 @@ export function filterVisibleSessions(
   sessions: Session[],
   activeSessionId: string | null,
   showHidden: boolean,
+  factoryMembers: ReadonlySet<string> = new Set(),
 ): Session[] {
   return sessions.filter(session =>
-    showHidden || !session.hidden || !!session.remote || session.id === activeSessionId,
+    showHidden || !isHidden(session, factoryMembers) || session.id === activeSessionId,
   );
 }
 

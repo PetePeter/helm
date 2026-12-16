@@ -293,8 +293,15 @@ flowchart LR
 factory into an ordinary `SessionGroup` (`kind: 'factory'`, nav id
 `factory:<id>`) whose sessions are the live members in tree order, from the same
 `flattenFactoryTree` the pane uses. Because a factory is a group, the D-pad, the
-wheel, focus, hidden-session filtering and flash all work unchanged. A member
-with no live session has no card, but its children still show.
+wheel, focus and flash all work unchanged. A member with no live session has
+no card, but its children still show.
+
+**Members are never hidden.** Collapsing the FM or an SM is how a factory folds
+away, so a member is never spawned hidden, the Hide row action is not offered on
+one, `setSessionHidden` refuses it, and the list neither filters nor counts a
+member that an older build stored as hidden (`isHidden` in
+`renderer/hidden-sessions.ts` is the one rule). Otherwise an SM could vanish and
+leave its workers sitting under the FM.
 
 **What each tap does.**
 

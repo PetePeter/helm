@@ -16,7 +16,7 @@ import { state, type Session } from '../state.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import type { ProjectDirectoryItem } from '../screens/planner-directories.js';
 import { useFactories } from './factories.js';
-import { applySessionListFilter, sessionPrimaryView, type SessionListFilter, type SessionPrimaryView } from '../factory/factory-list.js';
+import { applySessionListFilter, claimedFactorySessionIds, sessionPrimaryView, type SessionListFilter, type SessionPrimaryView } from '../factory/factory-list.js';
 
 export type SessionsFocus = 'sessions' | 'spawn' | 'plans';
 
@@ -103,13 +103,17 @@ const derivedNavList = computed<NavItem[]>(() => buildFlatNavList(
   sessionsState.visibleSessions.filter(session => !!session.remote),
 ));
 
+/** Factory members: never hidden (their tree folds them), so neither filtered nor counted. */
+const factoryMemberIds = computed(() => claimedFactorySessionIds(factoryTree()?.factories ?? []));
+
 const visibleSessions = computed(() => filterVisibleSessions(
   state.sessions,
   state.activeSessionId,
   sessionsState.showHiddenSessions,
+  factoryMemberIds.value,
 ));
 
-const hiddenSessionCount = computed(() => countHiddenSessions(state.sessions));
+const hiddenSessionCount = computed(() => countHiddenSessions(state.sessions, factoryMemberIds.value));
 
 export const sessionsState: SessionsScreenState = reactive({
   activeFocus: 'sessions',

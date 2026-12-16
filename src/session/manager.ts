@@ -378,6 +378,10 @@ export class SessionManager extends EventEmitter {
 
   /** Persist whether a session is hidden from the Session List. */
   setSessionHidden(sessionId: string, hidden: boolean): SessionInfo {
+    // A factory member lives in its factory tree; collapsing its FM or SM folds it away instead.
+    if (hidden && this.sessions.get(sessionId)?.factoryId) {
+      throw new Error(`Session "${sessionId}" is a factory member and cannot be hidden: collapse its manager instead`);
+    }
     this.updateSession(sessionId, { hidden });
     return this.sessions.get(sessionId)!;
   }

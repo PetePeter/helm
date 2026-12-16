@@ -12,8 +12,16 @@ import type { Session } from './state.js';
  * regardless, but excluding it made "only hidden session is active" read as
  * nothing hidden, so the footer link vanished and could not be toggled back.
  */
-export function countHiddenSessions(sessions: readonly Session[]): number {
-  return sessions.filter(session => !session.remote && session.hidden).length;
+export function countHiddenSessions(sessions: readonly Session[], factoryMembers: ReadonlySet<string> = new Set()): number {
+  return sessions.filter(session => isHidden(session, factoryMembers)).length;
+}
+
+/**
+ * The one hidden rule. A factory member is never hidden, whatever its flag says:
+ * its factory tree, folded by collapsing its FM or SM, is where it lives.
+ */
+export function isHidden(session: Session, factoryMembers: ReadonlySet<string>): boolean {
+  return !session.remote && !!session.hidden && !factoryMembers.has(session.id);
 }
 
 /** The list footer's link text, or null when there is nothing to reveal. */

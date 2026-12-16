@@ -40,7 +40,7 @@ defineProps<{
   contextMenuIsInGrid: boolean;
   contextMenuGroupName?: string | null;
   contextMenuMode?: 'terminal' | 'session' | 'chat';
-  contextMenuSessionFlags?: { locked: boolean; frozen: boolean; keepWarm: boolean; hidden: boolean; remote: boolean; hooked: boolean };
+  contextMenuSessionFlags?: { locked: boolean; frozen: boolean; keepWarm: boolean; hidden: boolean; remote: boolean; hooked: boolean; factoryMember: boolean };
   bindingEditorVisible: boolean;
   bindingEditorButton: string;
   bindingEditorProfileName: string;
