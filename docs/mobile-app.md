@@ -195,6 +195,12 @@ removes.
 - **Session list by machine** — a Remote row (`remote.machineName` on
   `session_list`) groups under 🖥 its machine, after the desktop's own
   project groups (`HelmSession.groupLabel`).
+- **Factory fields on `session_list`** — a Software Factory member's row carries
+  `factoryId`, `factoryName`, `factoryRoleId` (absent = adhoc), `parentSessionId`
+  (its spawner, only when in the same factory — otherwise it is a root, as in
+  the desktop tree), `roleEnforcement` and `surfaced`. All optional and absent
+  for a normal session, so additive (no protocol bump); the phone builds its
+  factory groups from these without the factory tree.
 - **Session sheet** — the per-session actions. Forbidden ones are greyed with
   "not permitted", read from the reserved `__mobile_tools__` meta-method and
   never a hardcoded list. Actions that are *reachable but meaningless* to a
