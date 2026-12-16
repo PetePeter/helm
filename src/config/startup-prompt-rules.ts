@@ -20,13 +20,23 @@ const LEGACY_CODEX_PROMPTS: StartupPromptRule[] = [
 ];
 
 const ARROW_DOWN = '\x1b[B';
-const ENTER = '\r';
+export const ENTER = '\r';
 
+/**
+ * How to accept a CLI's folder-trust dialog with the least persistent "yes" it offers. The answer is
+ * judged on the rendered screen: Enter goes only once the option row carrying `selectedMarker` reads
+ * as `acceptOption` (UAT U14b: an arrow sent on the dialog's first paint was lost, and the Enter then
+ * confirmed "No, exit").
+ */
 export interface FolderTrustPrompt {
   provider: HookProvider;
   rule: StartupPromptRule;
-  /** Picks the least persistent "yes" the CLI offers. Each string is its own keypress. */
-  acceptKeys: readonly string[];
+  /** Case-insensitive regex for the accept option's label, as it reads after the cursor glyph. */
+  acceptOption: string;
+  /** The cursor glyph that marks the selected option row. */
+  selectedMarker: string;
+  /** Steps the cursor toward the accept option. Absent: the accept option is the default and Helm never moves. */
+  moveKey?: string;
 }
 
 /**
@@ -37,7 +47,9 @@ export interface FolderTrustPrompt {
 export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'claude',
   rule: { regex: 'yes,\\s+i\\s+trust\\s+this\\s+folder' },
-  acceptKeys: [ARROW_DOWN, ENTER],
+  acceptOption: '^yes,\\s+i\\s+trust\\s+this\\s+folder',
+  selectedMarker: '\u276f',
+  moveKey: ARROW_DOWN,
 };
 
 /**
@@ -49,7 +61,9 @@ export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
 export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'codex',
   rule: { regex: 'open\\s+restricted' },
-  acceptKeys: [ARROW_DOWN, ENTER],
+  acceptOption: '^(\\d+\\.\\s+)?open\\s+restricted',
+  selectedMarker: '\u203a',
+  moveKey: ARROW_DOWN,
 };
 
 /**
@@ -60,7 +74,8 @@ export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
 export const COPILOT_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'copilot',
   rule: { regex: 'remember\\s+this\\s+folder\\s+for\\s+future\\s+sessions' },
-  acceptKeys: [ENTER],
+  acceptOption: '^yes$',
+  selectedMarker: '\u276f',
 };
 
 export const FOLDER_TRUST_PROMPTS: readonly FolderTrustPrompt[] = [CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST];

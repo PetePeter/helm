@@ -433,6 +433,7 @@ export class ProfileRuntimeComposition {
         getFactory: factoryId => runtime.factoryManager.get(factoryId),
         projectDir: projectId => runtime.projectStore.getById(projectId)?.canonicalPath,
         write: (sessionId, data) => { this.ptyManager.write(sessionId, data, 'system'); },
+        readScreen: sessionId => this.ptyManager.getTerminalViewport(sessionId),
         recordEvent: (factoryId, factoryEvent) => { runtime.factoryManager.recordEvent(factoryId, factoryEvent); },
       }).catch((error: unknown) => {
         logger.warn(`[StartupPrompt] Factory folder trust failed for ${event.sessionId}: ${String(error)}`);

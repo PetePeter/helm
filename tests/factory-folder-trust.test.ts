@@ -1,8 +1,10 @@
 /**
  * Factory members answer the folder-trust prompt themselves; nobody else does (factory UAT blocker).
- * Real FactoryManager for the event log, real directories for the worktree check.
+ * Real FactoryManager for the event log, real directories for the worktree check, and the real
+ * TerminalScreenBuffer rendering a fake TUI (seeded with real captures) that repaints its selection
+ * when it reads the arrow key: the answer is judged on the rendered screen, as in the app.
  */
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +12,9 @@ import { answerFactoryFolderTrust } from '../src/session/factory-folder-trust.js
 import { FactoryManager } from '../src/session/factory-manager.js';
 import { worktreePathFor } from '../src/session/factory-git.js';
 import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST, LEGACY_TRUST_FOLDER_PROMPT } from '../src/config/startup-prompt-rules.js';
+import { TerminalScreenBuffer } from '../src/session/terminal-screen-buffer.js';
+import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
+import { knownStartupPromptText } from './fixtures/startup-prompts.js';
 import type { HookProvider } from '../src/session/hooks/hook-normaliser.js';
 import type { SessionInfo } from '../src/types/session.js';
 
@@ -24,11 +29,69 @@ const elsewhere = join(root, 'other');
 for (const dir of [projectDir, worktree, elsewhere]) mkdirSync(dir, { recursive: true });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function setup(session: Partial<SessionInfo>, provider: HookProvider = 'claude') {
+const ARROW_DOWN = '\x1b[B';
+const ENTER = '\r';
+const SIZE = CLAUDE_TRUST_CAPTURE_SIZE;
+
+/**
+ * A TUI dialog on a real screen buffer. It paints `bytes`, then owns the option rows: the cursor
+ * glyph sits on `selected`, and each arrow it reads moves it one row (unless the arrow is lost).
+ */
+async function fakeTui(bytes: string, marker: string, selected: number) {
+  const screens = new TerminalScreenBuffer();
+  screens.attach('s1', SIZE);
+  screens.append('s1', bytes);
+  const painted = await screens.viewport('s1');
+  const markerRow = painted.findIndex(line => line.includes(marker));
+  const column = painted[markerRow].indexOf(marker);
+  // The option rows: the marked one and its neighbours that start their label at the same column.
+  const rows: number[] = [];
+  for (let row = 0; row < painted.length; row++) {
+    const line = painted[row];
+    const label = line.slice(column + 1).trim();
+    if (row === markerRow || (label && line.slice(0, column + 1).replace(/[\s\u2502]/g, '') === '' && Math.abs(row - markerRow) <= 3 && line.length > column + 2)) rows.push(row);
+  }
+  const lines = rows.map(row => painted[row].slice(0, column) + ' ' + painted[row].slice(column + 1));
+  const writes: string[] = [];
+  const state = { selected, lostArrows: 0, extraPaints: 0 };
+  const repaint = () => {
+    screens.append('s1', rows.map((row, index) => {
+      const line = index === state.selected ? lines[index].slice(0, column) + marker + lines[index].slice(column + 1) : lines[index];
+      return `\x1b[${row + 1};1H\x1b[2K${line}`;
+    }).join(''));
+  };
+  repaint();
+  let paintCount = 0;
+  return {
+    writes,
+    state,
+    labels: lines.map(line => line.trim().replace(/^\u2502\s*/, '')),
+    write: (data: string) => {
+      writes.push(data);
+      if (data !== ARROW_DOWN) return;
+      if (state.lostArrows > 0) { state.lostArrows--; return; }
+      state.selected = Math.min(state.selected + 1, rows.length - 1);
+      repaint();
+    },
+    readScreen: async () => {
+      // A dialog still painting in: each read sees a new frame until the extra paints run out.
+      if (state.extraPaints > 0) { state.extraPaints--; screens.append('s1', `\x1b[${SIZE.rows};1H\x1b[2Kframe ${++paintCount}`); }
+      return screens.viewport('s1');
+    },
+  };
+}
+
+type Tui = Awaited<ReturnType<typeof fakeTui>>;
+
+const claudeTui = () => fakeTui(claudeTrustCapture.dialog, '\u276f', 0);
+const codexTui = () => fakeTui(knownStartupPromptText.codexFolderTrust, '\u203a', 0);
+const copilotTui = (selected = 0) => fakeTui(knownStartupPromptText.copilotFolderTrust, '\u276f', selected);
+
+function setup(session: Partial<SessionInfo>, tui: Tui | null, provider: HookProvider = 'claude') {
   const factories = new FactoryManager({ persist: () => {}, projectExists: () => true, liveSessionCount: () => 0 });
   const factory = factories.create({ projectId: 'p1', name: 'F', targetBranch: 'main' });
   const member: SessionInfo = { id: 's1', name: 'worker-1', cliType: 'claude', processId: 1, factoryId: factory.id, workingDir: worktree, ...session };
-  const writes: string[] = [];
+  const writes: string[] = tui?.writes ?? [];
   const answer = (rule = CLAUDE_FOLDER_TRUST.rule.regex, repeat = false) => answerFactoryFolderTrust(
     { sessionId: 's1', cliType: 'claude', excerpt: 'Yes, I trust this folder', rule, repeat },
     {
@@ -36,59 +99,117 @@ function setup(session: Partial<SessionInfo>, provider: HookProvider = 'claude')
       providerOf: () => provider,
       getFactory: id => factories.get(id),
       projectDir: id => (id === 'p1' ? projectDir : undefined),
-      write: (_id, data) => { writes.push(data); },
+      write: (_id, data) => { if (tui) tui.write(data); else writes.push(data); },
+      readScreen: () => (tui ? tui.readScreen() : Promise.resolve([])),
       recordEvent: (id, event) => { factories.recordEvent(id, event); },
-      keyGapMs: 0,
+      pollMs: 1,
     },
   );
   return { answer, writes, events: () => factories.get(factory.id)?.events ?? [] };
 }
 
+afterEach(() => { vi.useRealTimers(); });
+
 describe('answerFactoryFolderTrust', () => {
   it.each([['its own worktree', worktree], ['the project dir', projectDir]])('accepts for a factory member in %s, and logs it once', async (_label, dir) => {
-    const t = setup({ workingDir: dir });
+    const tui = await claudeTui();
+    const t = setup({ workingDir: dir }, tui);
     await expect(t.answer()).resolves.toBe(true);
-    // The cursor starts on "No, exit": one step down, then Enter.
-    expect(t.writes).toEqual(['\x1b[B', '\r']);
+    // The real capture's cursor starts on "No, exit": one step down, seen on screen, then Enter.
+    expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
+    expect(tui.labels[tui.state.selected]).toBe('Yes, I trust this folder');
     expect(t.events()).toEqual([expect.objectContaining({ kind: 'trust', text: `trusted folder ${dir} for worker-1`, sessionId: 's1' })]);
   });
 
-  it.each([
-    ['codex', CODEX_FOLDER_TRUST, ['\x1b[B', '\r']],
-    ['copilot', COPILOT_FOLDER_TRUST, ['\r']],
-  ] as const)('picks the least persistent yes for %s', async (provider, prompt, keys) => {
-    const t = setup({}, provider);
-    await expect(t.answer(prompt.rule.regex)).resolves.toBe(true);
-    expect(t.writes).toEqual(keys);
+  it('never presses Enter when the arrow is lost and the cursor stays on "No, exit" (UAT U14b)', async () => {
+    const tui = await claudeTui();
+    tui.state.lostArrows = Infinity;
+    const t = setup({}, tui);
+    await expect(t.answer()).resolves.toBe(false);
+    expect(t.writes).not.toContain(ENTER);
+    expect(t.writes.length).toBeGreaterThan(0);
+    expect(t.writes.length).toBeLessThanOrEqual(3);
+    expect(t.events()).toEqual([]);
+  });
+
+  it('moves again after a lost arrow, and presses Enter once the accept option shows selected', async () => {
+    const tui = await claudeTui();
+    tui.state.lostArrows = 1;
+    const t = setup({}, tui);
+    await expect(t.answer()).resolves.toBe(true);
+    expect(t.writes).toEqual([ARROW_DOWN, ARROW_DOWN, ENTER]);
+  });
+
+  it('waits for the dialog to stop repainting before the first key', async () => {
+    const tui = await claudeTui();
+    tui.state.extraPaints = 5;
+    const t = setup({}, tui);
+    const before: number[] = [];
+    const read = tui.readScreen;
+    tui.readScreen = async () => { if (tui.state.extraPaints > 0) before.push(tui.writes.length); return read(); };
+    await expect(t.answer()).resolves.toBe(true);
+    expect(before.length).toBe(5);
+    expect(before.every(count => count === 0)).toBe(true);
+    expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
+  });
+
+  it('presses nothing, and raises no alert, when the prompt has left the screen', async () => {
+    const tui = await claudeTui();
+    const t = setup({}, tui);
+    tui.readScreen = async () => ['> ready'];
+    await expect(t.answer()).resolves.toBe(true);
+    expect(t.writes).toEqual([]);
+  });
+
+  it('codex: steps from "Trust and continue" to "Open restricted", which saves nothing', async () => {
+    const tui = await codexTui();
+    const t = setup({}, tui, 'codex');
+    await expect(t.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
+    expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
+    expect(tui.labels[tui.state.selected]).toBe('2. Open restricted');
+  });
+
+  it('copilot: presses Enter only after seeing "Yes" (this session only) selected', async () => {
+    const tui = await copilotTui();
+    const t = setup({}, tui, 'copilot');
+    await expect(t.answer(COPILOT_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
+    expect(t.writes).toEqual([ENTER]);
+  });
+
+  it('copilot: with the cursor anywhere else it presses nothing', async () => {
+    const tui = await copilotTui(1);
+    const t = setup({}, tui, 'copilot');
+    await expect(t.answer(COPILOT_FOLDER_TRUST.rule.regex)).resolves.toBe(false);
+    expect(t.writes).toEqual([]);
   });
 
   it("goes by the CLI type's stored provider, not by which rule matched", async () => {
-    const t = setup({}, 'codex');
+    const t = setup({}, null, 'codex');
     await expect(t.answer(CLAUDE_FOLDER_TRUST.rule.regex)).resolves.toBe(false);
     expect(t.writes).toEqual([]);
   });
 
   it('leaves a session outside any factory to its user', async () => {
-    const t = setup({ factoryId: undefined });
+    const t = setup({ factoryId: undefined }, null);
     await expect(t.answer()).resolves.toBe(false);
     expect(t.writes).toEqual([]);
   });
 
   it('leaves a factory member in an unrelated folder to its user', async () => {
-    const t = setup({ workingDir: elsewhere });
+    const t = setup({ workingDir: elsewhere }, null);
     await expect(t.answer()).resolves.toBe(false);
     expect(t.writes).toEqual([]);
     expect(t.events()).toEqual([]);
   });
 
   it('does not press again when the prompt outlives an answer', async () => {
-    const t = setup({});
+    const t = setup({}, null);
     await expect(t.answer(CLAUDE_FOLDER_TRUST.rule.regex, true)).resolves.toBe(false);
     expect(t.writes).toEqual([]);
   });
 
   it('only answers a prompt whose keys it knows', async () => {
-    const t = setup({});
+    const t = setup({}, null);
     await expect(t.answer(LEGACY_TRUST_FOLDER_PROMPT.regex)).resolves.toBe(false);
     expect(t.writes).toEqual([]);
   });
