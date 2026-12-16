@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { logger } from '../utils/logger.js';
 import type { PlanManager } from './plan-manager.js';
 import type { ProfilePersistencePaths } from './persistence-paths.js';
 import {
@@ -46,7 +47,7 @@ export class ContextManager extends EventEmitter {
 
   listForProject(projectId: string): ContextNode[] {
     return [...this.contexts.values()]
-      .filter((context) => context.projectId === projectId)
+      .filter((context) => context.projectId === projectId && !context.archivedAt)
       .sort((a, b) => a.createdAt - b.createdAt || a.title.localeCompare(b.title));
   }
 
@@ -129,19 +130,27 @@ export class ContextManager extends EventEmitter {
     return this.listForProject(projectId).filter((context) => !bound.has(context.id));
   }
 
-  /** Delete every unreferenced context in the project. Returns the count deleted. */
-  deleteUnreferencedForProject(projectId: string): number {
+  /**
+   * Archive every unreferenced context in the project (P-2600): hidden from the
+   * project list, still reachable by id. Returns the count archived.
+   */
+  archiveUnreferencedForProject(projectId: string): number {
     const unreferenced = this.getUnreferencedForProject(projectId);
     if (unreferenced.length === 0) return 0;
-    for (const context of unreferenced) this.contexts.delete(context.id);
+    const now = Date.now();
+    for (const context of unreferenced) {
+      context.archivedAt = now;
+      context.updatedAt = now;
+    }
     this.persist();
     this.emit('context:changed', projectId);
+    logger.info(`[ContextManager] Archived ${unreferenced.length} unreferenced context(s) in project ${projectId}: ${unreferenced.map((c) => c.id).join(', ')}`);
     return unreferenced.length;
   }
 
   bind(contextId: string, targetType: ContextBindingTargetType, targetId: string): boolean {
     const context = this.contexts.get(contextId);
-    if (!context || !this.isValidBindingTarget(context, targetType, targetId)) return false;
+    if (!context || context.archivedAt || !this.isValidBindingTarget(context, targetType, targetId)) return false;
     if (this.bindings.some((binding) => binding.contextId === contextId && binding.targetType === targetType && binding.targetId === targetId)) {
       return true;
     }
@@ -387,10 +396,10 @@ export class ContextManager extends EventEmitter {
   private isValidBindingTarget(context: ContextNode, targetType: ContextBindingTargetType, targetId: string): boolean {
     if (targetType === 'sequence') {
       const sequence = this.planManager.getSequence(targetId);
-      return !!sequence && sequence.projectId === context.projectId;
+      return !!sequence && !sequence.archivedAt && sequence.projectId === context.projectId;
     }
     const plan = this.planManager.getItem(targetId);
-    return !!plan && plan.projectId === context.projectId;
+    return !!plan && !plan.archivedAt && plan.projectId === context.projectId;
   }
 
   private cleanupOrphans(): void {

@@ -200,7 +200,7 @@ export class PlanManager extends EventEmitter {
   /** Update an existing plan item's title, description, and/or type. */
   updateWithType(id: string, updates: { title?: string; description?: string; type?: PlanType; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null }): PlanItem | null {
     const item = this.items.get(id);
-    if (!item) return null;
+    if (!item || item.archivedAt) return null;
 
     if (updates.title !== undefined) item.title = updates.title;
     if (updates.description !== undefined) item.description = updates.description;
@@ -250,6 +250,7 @@ export class PlanManager extends EventEmitter {
     const projectId = this.resolveProjectId(dirPath);
     return [...this.sequences.values()]
       .filter((sequence) => {
+        if (sequence.archivedAt) return false;
         if (projectId && sequence.projectId) return sequence.projectId === projectId;
         return sequence.dirPath === dirPath;
       })
@@ -297,16 +298,27 @@ export class PlanManager extends EventEmitter {
     return true;
   }
 
-  /** Sequences in the directory's project that no plan belongs to. */
+  /** Sequences in the directory's project that no live (unarchived) plan belongs to. */
   getEmptySequencesForDirectory(dirPath: string): PlanSequence[] {
-    const used = new Set([...this.items.values()].map((item) => item.sequenceId));
+    const used = new Set([...this.items.values()].filter((item) => !item.archivedAt).map((item) => item.sequenceId));
     return this.getSequencesForDirectory(dirPath).filter((sequence) => !used.has(sequence.id));
   }
 
-  /** Delete every empty sequence in the directory's project. Returns the deleted sequences. */
-  deleteEmptySequencesForDirectory(dirPath: string): PlanSequence[] {
+  /**
+   * Archive every empty sequence in the directory's project (P-2600). Archived
+   * sequences leave the planning lists but stay reachable by id. Returns them.
+   */
+  archiveEmptySequencesForDirectory(dirPath: string): PlanSequence[] {
     const empty = this.getEmptySequencesForDirectory(dirPath);
-    for (const sequence of empty) this.deleteSequence(sequence.id);
+    if (empty.length === 0) return empty;
+    const now = Date.now();
+    for (const sequence of empty) {
+      sequence.archivedAt = now;
+      sequence.updatedAt = now;
+    }
+    savePlanSequences([...this.sequences.values()], this.paths?.planSequencesFile);
+    this.emit('plan:changed', dirPath);
+    logger.info(`[PlanManager] Archived ${empty.length} empty sequence(s) in ${dirPath}: ${empty.map((s) => s.id).join(', ')}`);
     return empty;
   }
 
@@ -326,10 +338,10 @@ export class PlanManager extends EventEmitter {
   /** Assign or unassign a plan to a sequence in the same directory. */
   assignSequence(planId: string, sequenceId: string | null): PlanItem | null {
     const item = this.items.get(planId);
-    if (!item) return null;
+    if (!item || item.archivedAt) return null;
     if (sequenceId) {
       const sequence = this.sequences.get(sequenceId);
-      if (!sequence || !this.areInSameProject(item, sequence)) return null;
+      if (!sequence || sequence.archivedAt || !this.areInSameProject(item, sequence)) return null;
       item.sequenceId = sequenceId;
     } else {
       item.sequenceId = undefined;
@@ -375,10 +387,24 @@ export class PlanManager extends EventEmitter {
     if (!item) return false;
 
     const dirPath = item.dirPath;
-    const incoming = this.dependencies.filter(d => d.toId === id);
-    const outgoing = this.dependencies.filter(d => d.fromId === id);
     deletePlanFile(id, this.paths?.plansDir);
     this.items.delete(id);
+    const rewired = this.detachDependencies(id);
+    this.recomputeStartable(dirPath);
+    this.saveDir(dirPath);
+    this.emit('plan:changed', dirPath);
+    logger.info(`[PlanManager] Deleted plan ${id}; rewired ${rewired} dependency link(s)`);
+    return true;
+  }
+
+  /**
+   * Remove a plan from the dependency graph, rewiring each blocker to each
+   * dependent so removing a middle node never unblocks its dependents early.
+   * Returns the number of rewired edges.
+   */
+  private detachDependencies(id: string): number {
+    const incoming = this.dependencies.filter(d => d.toId === id);
+    const outgoing = this.dependencies.filter(d => d.fromId === id);
     this.dependencies = this.dependencies.filter(d => d.fromId !== id && d.toId !== id);
     let rewired = 0;
     for (const parent of incoming) {
@@ -389,21 +415,29 @@ export class PlanManager extends EventEmitter {
         }
       }
     }
+    return rewired;
+  }
+
+  /**
+   * Archive all done plans for a directory (P-2600): they leave the planning
+   * lists and the dependency graph but keep their file, id and P-number.
+   * Returns the archived items.
+   */
+  archiveCompletedForDirectory(dirPath: string): PlanItem[] {
+    const doneItems = this.getForDirectory(dirPath).filter(i => i.status === 'done');
+    if (doneItems.length === 0) return doneItems;
+    const now = Date.now();
+    for (const item of doneItems) {
+      item.archivedAt = now;
+      item.updatedAt = now;
+      this.detachDependencies(item.id);
+      savePlanFile(item, this.paths?.plansDir);
+    }
     this.recomputeStartable(dirPath);
     this.saveDir(dirPath);
     this.emit('plan:changed', dirPath);
-    logger.info(`[PlanManager] Deleted plan ${id}; rewired ${rewired} dependency link(s)`);
-    return true;
-  }
-
-  /** Delete all completed (done) plan items for a directory. Returns count deleted. */
-  deleteCompletedForDirectory(dirPath: string): number {
-    const doneItems = this.getForDirectory(dirPath).filter(i => i.status === 'done');
-    for (const item of doneItems) this.delete(item.id);
-    if (doneItems.length > 0) {
-      logger.info(`[PlanManager] Cleared ${doneItems.length} completed plan(s) in ${dirPath}`);
-    }
-    return doneItems.length;
+    logger.info(`[PlanManager] Archived ${doneItems.length} completed plan(s) in ${dirPath}: ${doneItems.map(i => i.humanId ?? i.id).join(', ')}`);
+    return doneItems;
   }
 
   /** Get all plan items owned by a project. */
@@ -479,10 +513,11 @@ export class PlanManager extends EventEmitter {
     return { status: 'missing' };
   }
 
-  /** Get all plan items for a directory. */
+  /** Get all live (unarchived) plan items for a directory. */
   getForDirectory(dirPath: string): PlanItem[] {
     const projectId = this.resolveProjectId(dirPath);
     return [...this.items.values()].filter((item) => {
+      if (item.archivedAt) return false;
       if (projectId && item.projectId) return item.projectId === projectId;
       return item.dirPath === dirPath;
     });
@@ -490,7 +525,7 @@ export class PlanManager extends EventEmitter {
 
   /** Get all directories that currently have plans. */
   getAllPlanDirectories(): string[] {
-    return [...new Set([...this.items.values()].map((item) => item.dirPath))];
+    return [...new Set([...this.items.values()].filter((item) => !item.archivedAt).map((item) => item.dirPath))];
   }
 
   /** Get startable items for a directory (computed: items with status 'ready' or items where dependencies are all done). */
@@ -646,7 +681,7 @@ export class PlanManager extends EventEmitter {
   /** Reopen a done plan — transitions back to ready or planning based on current dependencies. */
   reopenItem(id: string): PlanItem | null {
     const item = this.items.get(id);
-    if (!item || item.status !== 'done') return null;
+    if (!item || item.status !== 'done' || item.archivedAt) return null;
 
     const blockers = this.dependencies
       .filter(d => d.toId === id)
@@ -905,7 +940,7 @@ export class PlanManager extends EventEmitter {
 
     const from = this.items.get(fromId);
     const to = this.items.get(toId);
-    if (!from || !to) return false;
+    if (!from || !to || from.archivedAt || to.archivedAt) return false;
     if (!this.areInSameProject(from, to)) return false;
     if (this.dependencies.some(d => d.fromId === fromId && d.toId === toId)) return false;
     if (this.wouldCreateCycle(fromId, toId)) return false;

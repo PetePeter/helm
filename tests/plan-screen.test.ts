@@ -1409,7 +1409,7 @@ describe('plan screen bridge', () => {
       return mod;
     }
 
-    it('previews the one-click cleanup with every count it will delete, and deletes nothing yet', async () => {
+    it('previews the one-click cleanup with every count it will archive, and archives nothing yet', async () => {
       const mod = await openScreen();
       mod.onPlanCleanup();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1417,7 +1417,7 @@ describe('plan screen bridge', () => {
       expect(mockPlanCleanupCounts).toHaveBeenCalledWith('/test/dir');
       expect(bulkCleanup).toMatchObject({
         visible: true,
-        title: 'Clear unused items?',
+        title: 'Archive unused items?',
         dirName: 'dir',
         lines: [
           { count: 2, noun: 'completed plan' },

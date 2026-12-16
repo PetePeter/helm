@@ -754,7 +754,7 @@ const sortedDirectories = computed(() => [...(props.directories ?? [])]
           <button class="plan-header__btn plan-header__btn--secondary" @click="emit('exportDir')">⬆ Export Dir</button>
           <button
             class="plan-header__btn plan-header__btn--secondary"
-            title="Clear completed plans, empty sequences, then contexts with no plan or sequence"
+            title="Archive completed plans, empty sequences, then contexts with no plan or sequence"
             @click="emit('cleanup')"
           >Clear unused</button>
           <span v-if="notice" class="plan-notice plan-notice--visible">{{ notice }}</span>

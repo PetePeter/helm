@@ -78,6 +78,8 @@ export interface PlanItem {
   stateUpdatedAt?: number;
   /** Last update timestamp */
   updatedAt: number;
+  /** Set when a Clear action archived the plan: hidden from planning, still found by id / P-number. */
+  archivedAt?: number;
 }
 
 /** A dependency edge: fromId (blocker) must be done before toId (blocked) can start. */
@@ -110,6 +112,8 @@ export interface PlanSequence {
   createdAt: number;
   /** Last update timestamp. */
   updatedAt: number;
+  /** Set when a Clear action archived the sequence: hidden from planning, still found by id. */
+  archivedAt?: number;
 }
 
 /** All plan data for a single directory. */

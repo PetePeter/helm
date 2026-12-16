@@ -370,12 +370,12 @@ describe('plan cleanup IPC handlers (P-0805)', () => {
     });
 
     expect(await handlers.get('plan:clear-empty-sequences')!({}, '/proj')).toBe(1);
-    // Deleting the sequence released its binding, so the context is now unreferenced.
+    // Archiving the sequence released its binding, so the context is now unreferenced.
     expect(await handlers.get('plan:cleanup-counts')!({}, '/proj')).toMatchObject({ unreferencedContexts: 1 });
     expect(await handlers.get('plan:clear-unreferenced-contexts')!({}, '/proj')).toBe(1);
 
     expect(planManager.getSequence(used.id)).not.toBeNull();
-    expect(contextManager.get(boundToEmpty.id)).toBeNull();
+    expect(contextManager.get(boundToEmpty.id)?.archivedAt).toEqual(expect.any(Number));
     expect(contextManager.get(boundToPlan.id)).not.toBeNull();
     expect(contextManager.listForProject('project-2')).toHaveLength(1);
   });
