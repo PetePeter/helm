@@ -38,7 +38,7 @@ describe('closeReadiness', () => {
 function quiet() {
   const h = makeFactoryHarness({ git: true });
   const f = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false });
-  const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: f.id });
+  const fm = h.service.spawnCli('claude-code', h.workDir, 'Boss', { roleId: 'factory-manager', factoryId: f.id });
   const sequence = h.planManager.createSequence(h.workDir, 'Calc');
   const plan = h.planManager.create(h.workDir, 'Add', 'x');
   h.planManager.assignSequence(plan.id, sequence.id);
@@ -105,7 +105,7 @@ describe('factory_delete / factory_close_check', () => {
     h.factories.setPending(f.id, { sessionId: fm.id, roleId: 'factory-manager', question: 'Which DB?', at: Date.now() });
     h.factories.recordMerge(f.id, { state: 'merged', from: 'S-a', into: 'main', sha: 'abc', push: 'failed', at: Date.now() });
     const checks = (await h.service.factoryCloseCheck(f.id)).checks;
-    expect(checks.find(c => c.id === 'openAsks')).toMatchObject({ ok: false, detail: expect.stringContaining('FM') });
+    expect(checks.find(c => c.id === 'openAsks')).toMatchObject({ ok: false, detail: expect.stringContaining('Boss') });
     expect(checks.find(c => c.id === 'failedPushes')).toMatchObject({ ok: false });
   });
 });

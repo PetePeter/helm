@@ -1896,7 +1896,7 @@ export const MCP_TOOLS: McpTool[] = [
         sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): pass the title of the sequence it runs; it becomes the branch S-<slug>, which is how factory_remove_sequence finds this manager.' },
         roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine). When the factory has a tool pool for the role (set by the user, each tool with its own cap), the pool decides and this is only a preference; required only without a pool.' },
-        name: { type: 'string' },
+        name: { type: 'string', description: 'Display name: the work, never the role (the row\'s badge shows the role; a leading role word is stripped). Defaults to the plan (P-number and title) or the sequence.' },
         prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the work.' },
         reviewOf: { type: 'string', description: 'Required for a reviewer: the worker (session id or name) whose branch it reviews.' },
       },

@@ -69,10 +69,11 @@ the factory: the manager asks the session table how many live sessions a factory
 so the two cannot drift. That is also the delete rule: a factory with live sessions
 cannot be deleted. An adhoc session belongs to no factory.
 
-A factory manager started without a name (the New factory form, `session_create` with
-`roleId: factory-manager`) is named `FM <factory name>`, not after its CLI type, so the
-session list shows which factory it runs. Sequence managers, workers and reviewers keep
-the names `factory_spawn` gives them.
+A member's name never repeats its role: the row's role badge already shows it. A factory
+manager started without a name (the New factory form, `session_create` with
+`roleId: factory-manager`) is named after its factory; `factory_spawn` defaults to the plan
+(P-number and title) or the sequence. A leading role word in a given name ("FM …",
+"Sequence manager …") is stripped.
 
 ## Why enforcement is layered
 
@@ -475,7 +476,7 @@ session's draft, and a Mess poke to a named session.
 |---|---|---|
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
 | outside any factory | its factory manager (any factory) | allowed **by message only** (`session_send_text`, a draft, a Mess poke); keys, clear, compact, close, rename and the like stay refused |
-| factory manager | a session outside every factory | allowed by message only, so it can answer |
+| factory manager | a session outside every factory | allowed by message only, and only to one that has messaged it (`factoryRepliesTo` on the manager's row, persisted): it can answer, never open a conversation |
 | outside any factory (or another factory, or a Fleet peer) | any other factory member | refused: *only its factory manager is reachable from outside factory X* |
 | any other factory member | a session outside its factory | refused |
 | role session | role session, same factory | allowed |

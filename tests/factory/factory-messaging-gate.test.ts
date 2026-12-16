@@ -198,3 +198,18 @@ describe('a value that lands in a sequence is text, never keys (export path, com
     expect(hostile.presses).toBe(plain.presses);
   });
 });
+
+describe('a factory manager answers only an outsider that messaged it', () => {
+  it('cannot open a conversation, may answer once messaged, recorded on its row (which persists)', async () => {
+    const { h, add, call, sent } = setup();
+    add('bystander');
+    await expect(call('session_send_text', { sessionId: 'outsider', text: 'hi' }, 'fm')).rejects.toThrow(/only message sessions inside it/);
+    await call('session_send_text', { sessionId: 'fm', text: 'status?' }, 'outsider');
+    expect(h.sessions.get('fm')?.factoryRepliesTo).toEqual(['outsider']);
+    await call('session_send_text', { sessionId: 'outsider', text: 'all good' }, 'fm');
+    expect(sent.at(-1)?.ref).toBe('outsider');
+    await expect(call('session_send_text', { sessionId: 'bystander', text: 'hi' }, 'fm')).rejects.toThrow(/only message sessions inside it/);
+    // Messages only: control over the outsider stays sealed.
+    expect(() => h.service.assertMayDeliver('fm', 'outsider')).toThrow(/only message sessions inside it/);
+  });
+});

@@ -1,4 +1,5 @@
 import type { SessionEtaInput } from '../session/session-eta.js';
+import { memberName } from '../session/member-name.js';
 import { artifactKindLabel, type ArtifactKindLabel } from '../session/artifact-kind-label.js';
 import { assertBodyReadable } from '../session/artifact-lazy-version.js';
 import { expireAfterMs } from '../session/prompt-staleness.js';
@@ -1878,8 +1879,10 @@ export class HelmControlService extends EventEmitter {
     if (opts.factoryId) {
       const factory = this.requireFactories().mustGet(opts.factoryId);
       if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
-      // A factory manager is named after its factory, not its CLI type, unless the caller names it.
-      if (!name?.trim() && opts.roleId === FACTORY_MANAGER_ROLE_ID) name = `FM ${factory.name}`;
+      // A member is named after its work, never its role (the badge shows that): a manager after its factory.
+      if (name?.trim() || opts.roleId === FACTORY_MANAGER_ROLE_ID) {
+        name = memberName(this.requireRoles().resolve(opts.roleId), name, opts.roleId === FACTORY_MANAGER_ROLE_ID ? factory.name : '');
+      }
     }
     const block = opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? sessionCreateRoleBlock(this.requireRoles().resolve(opts.roleId)) : null;
     if (block) throw new Error(block.error);
@@ -1952,6 +1955,7 @@ export class HelmControlService extends EventEmitter {
     if (!target) return null;
     // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
     this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId(), options), sender, target);
+    if (options.message) this.grantFactoryReply(sender, target);
     return target;
   }
 
@@ -1959,6 +1963,13 @@ export class HelmControlService extends EventEmitter {
   factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string; workingDir?: string } | null {
     const session = this.sessionManager?.getSession?.(sessionId);
     return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}), ...(session.workingDir ? { workingDir: session.workingDir } : {}) } : null;
+  }
+
+  /** An outside session that messages a factory manager may be answered by it (factory-messaging.ts): record who. */
+  private grantFactoryReply(sender: MessagingParty | null, target: SessionInfo): void {
+    if (!sender || sender.factoryId || sender.role === 'operator' || !target.factoryId || target.factoryRoleId !== FACTORY_MANAGER_ROLE_ID) return;
+    if (target.factoryRepliesTo?.includes(sender.id)) return;
+    this.sessionManager.updateSession(target.id, { factoryRepliesTo: [...(target.factoryRepliesTo ?? []), sender.id] });
   }
 
   /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. `message` opens the outside<->factory-manager door. */

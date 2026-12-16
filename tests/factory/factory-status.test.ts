@@ -41,7 +41,7 @@ describe('factory_status', () => {
     expect(node.paused).toBe(false);
     expect(node.members.map(m => [m.roleId, m.sessionId])).toEqual([['factory-manager', fm.id], ['adhoc', 'attached']]);
     const fmNode = node.members[0];
-    expect(fmNode).toMatchObject({ name: 'FM', branch: 'main' });
+    expect(fmNode).toMatchObject({ name: 'Alpha', branch: 'main' });
     expect(fmNode.children).toHaveLength(1);
     expect(fmNode.children[0]).toMatchObject({ sessionId: sm.sessionId, roleId: 'sequence-manager', branch: 'S-checkout' });
     expect(fmNode.children[0].children).toEqual([

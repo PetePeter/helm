@@ -95,7 +95,7 @@ describe('factory_spawn: the branch model is the same at every level', () => {
   it('names an unnamed factory manager after its factory, not its CLI type (the New factory form and session_create)', async () => {
     const { h, factory, sm } = await setup();
     const unnamed = await h.service.createSession(undefined, { cliType: 'claude-code', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id });
-    expect(h.sessions.get(unnamed.id)?.name).toBe('FM Alpha');
+    expect(h.sessions.get(unnamed.id)?.name).toBe('Alpha');
     const named = h.service.spawnCli('claude-code', h.workDir, 'Boss', { roleId: 'factory-manager', factoryId: factory.id });
     expect(h.sessions.get(named.id)?.name).toBe('Boss');
     expect(h.sessions.get(sm.sessionId)?.name).not.toMatch(/^FM /);
@@ -143,7 +143,7 @@ describe('factory_spawn: refusals leave nothing behind', () => {
   it('refuses a name another factory already owns, without touching the existing branch', async () => {
     const { h, sm } = await setup();
     const other = h.factories.create({ projectId: h.project.id, name: 'Beta', targetBranch: 'main' });
-    const otherManager = h.service.spawnCli('claude-code', h.workDir, 'FM 2', { roleId: 'factory-manager', factoryId: other.id });
+    const otherManager = h.service.spawnCli('claude-code', h.workDir, 'Manager 2', { roleId: 'factory-manager', factoryId: other.id });
     await expect(h.service.factorySpawn(otherManager.id, { roleId: 'sequence-manager', sequence: 'Checkout flow', cliTypeId: 'claude-code' })).rejects.toThrow(/already exists/);
     expect(existsSync(sm.worktree!.path)).toBe(true);
     expect([...h.sessions.values()].filter(s => s.factoryRoleId === 'sequence-manager')).toHaveLength(1);

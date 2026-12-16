@@ -7,6 +7,7 @@
  * denies the raw git commands to every factory role, so this is the only way
  * one comes or goes.
  */
+import { memberName } from '../../session/member-name.js';
 import { logger } from '../../utils/logger.js';
 import type { PlanItem } from '../../types/plan.js';
 import type { Factory, FactoryPoolRole, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
@@ -317,7 +318,7 @@ export class HelmFactoryService {
     const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedWorker(caller, params.reviewOf) : null;
     const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence, reviewed?.factoryBranch ?? null);
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
-    const label = params.name ?? `${role.name} ${plan?.humanId ?? params.sequence ?? ''}`.trim();
+    const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}` : params.sequence ?? '');
     if (reviewed) {
       const created = this.deps.sessionService.spawnCli(cliTypeId, reviewed.workingDir, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
