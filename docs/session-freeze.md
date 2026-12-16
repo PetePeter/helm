@@ -59,7 +59,7 @@ missed:
   an error instead of a silent drop.
 
 `LoopDriver` never Stop-blocks a frozen session (a block is a new prompt), and
-`MessNotifier` skips it (frozen is the one condition both agree on). The operator is never auto-frozen.
+`MessNotifier` skips it (frozen is the one condition both agree on). The operator is never auto-frozen. Neither is a factory member (`factoryId` set): frozen refuses all stdin, so a worker's report would never reach its SM and the factory would stall; the exemption is logged once at debug level.
 
 Ways to thaw: the row's ⋮ menu (or right-click the frozen terminal) →
 Unfreeze, the Unfreeze button on the terminal overlay, or MCP
