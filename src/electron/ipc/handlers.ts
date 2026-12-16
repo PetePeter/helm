@@ -818,17 +818,9 @@ export function registerIPCHandlers(
       const owner = registry.findSessionOwner(sessionId);
       return owner ? await suggestionServices.get(owner.userProfileId)!.suggest(sessionId, prompt, projectId) : null;
     },
-    suggestTool: async (sessionId, query, projectId) => {
-      const owner = registry.findSessionOwner(sessionId);
-      return owner ? await suggestionServices.get(owner.userProfileId)!.suggestTool(sessionId, query, projectId) : null;
-    },
     resetSuggestions: sessionId => {
       const owner = registry.findSessionOwner(sessionId);
       owner && suggestionServices.get(owner.userProfileId)?.resetSuggestions(sessionId);
-    },
-    resetToolSuggestionTurn: sessionId => {
-      const owner = registry.findSessionOwner(sessionId);
-      owner && suggestionServices.get(owner.userProfileId)?.resetToolSuggestionTurn(sessionId);
     },
     getProjectIdForDirectory: (dirPath, sessionId) => {
       const owner = sessionId ? registry.findSessionOwner(sessionId) : undefined;

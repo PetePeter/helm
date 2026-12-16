@@ -1,5 +1,5 @@
 /**
- * SuggestionScorer — the hint-only suggester used by UserPromptSubmit and PostToolUse.
+ * SuggestionScorer — the hint-only suggester used by UserPromptSubmit and SubagentStart.
  *
  * DESIGN (decided; do not re-derive — see plans P-0785/P-0786 and the
  * "scoring is on demand" context node):
@@ -364,9 +364,6 @@ export interface SuggestionServiceOptions {
 const DEFAULT_TOP_K = 3;
 const DEFAULT_MAX_BYTES = 400;
 const PAYLOAD_PREFIX = 'possibly related: ';
-const TOOL_MIN_SCORE = 5;
-const TOOL_POINTERS_PER_TURN = 2;
-const TOOL_SOFT_BUDGET_MS = 50;
 
 /** A prompt that NAMES a candidate matches it without consulting the scorer. */
 function explicitlyNamed(prompt: string, candidates: readonly SuggestionCandidate[]): SuggestionCandidate[] {
@@ -390,8 +387,6 @@ export class SuggestionService {
   private readonly now: () => number;
   /** Per-session ledger of already-suggested items — one pointer, ever. */
   private readonly suggested = new Map<string, Set<string>>();
-  /** Successful tool hints in the current prompt turn. */
-  private readonly toolPointersThisTurn = new Map<string, number>();
 
   constructor(deps: SuggestionServiceDeps, options: SuggestionServiceOptions = {}) {
     this.deps = deps;
@@ -444,49 +439,9 @@ export class SuggestionService {
     this.resetSuggestions(sessionId);
   }
 
-  /** Build one tool-result pointer; over-budget or irrelevant work leaves no ledger state. */
-  async suggestTool(sessionId: string, query: string, projectId: string | null): Promise<string | null> {
-    if (!query.trim() || (this.toolPointersThisTurn.get(sessionId) ?? 0) >= TOOL_POINTERS_PER_TURN) return null;
-    const startedAt = this.now();
-    const recall = this.deps.memoriesEnabled?.() ?? true;
-    const candidates = this.deps.getCandidates(projectId, sessionId)
-      .filter((candidate) => recall || candidate.type !== 'memory');
-    if (candidates.length === 0) return null;
-
-    const seen = this.suggested.get(sessionId);
-    const fresh = candidates.filter((candidate) => !seen?.has(this.key(candidate)));
-    if (fresh.length === 0) return null;
-
-    const named = explicitlyNamed(query, fresh);
-    const ranked = named.length > 0
-      ? named.map((candidate) => ({ ...candidate, score: TRIGGER_SCORE }))
-      : await withinBudget(this.scorer.score(query, fresh, { sessionId, projectId, minimumScore: TOOL_MIN_SCORE }));
-    // The tool hook runs inline in the CLI: a slow scorer yields no hint rather than a stalled tool call.
-    if (!ranked) return null;
-
-    // Recheck after scoring: another concurrent hook may have used the final
-    // turn slot or suggested this item while this call was awaiting.
-    if ((this.toolPointersThisTurn.get(sessionId) ?? 0) >= TOOL_POINTERS_PER_TURN) return null;
-    const stillFresh = ranked.filter((item) =>
-      item.score >= TOOL_MIN_SCORE && !this.suggested.get(sessionId)?.has(this.key(item)),
-    );
-    const { chosen, payload } = this.format(stillFresh.slice(0, 1), 1);
-    if (chosen.length === 0 || this.now() - startedAt > TOOL_SOFT_BUDGET_MS) return null;
-
-    this.remember(sessionId, chosen);
-    this.toolPointersThisTurn.set(sessionId, (this.toolPointersThisTurn.get(sessionId) ?? 0) + 1);
-    return payload;
-  }
-
-  /** A new user prompt gets a fresh two-pointer tool budget. */
-  resetToolSuggestionTurn(sessionId: string): void {
-    this.toolPointersThisTurn.delete(sessionId);
-  }
-
   /** Compaction and clear start a new context, so prior pointers may be useful again. */
   resetSuggestions(sessionId: string): void {
     this.suggested.delete(sessionId);
-    this.toolPointersThisTurn.delete(sessionId);
   }
 
   private remember(sessionId: string, chosen: readonly ScoredSuggestion[]): void {
@@ -533,14 +488,4 @@ export class SuggestionService {
     if (!name || name.toLowerCase() === item.id.toLowerCase()) return `${item.type}/${item.id}`;
     return `${item.type}/${item.id} (${name})`;
   }
-}
-
-/** Resolve to null once the tool soft budget passes; a late or failed score is dropped. */
-function withinBudget<T>(work: Promise<T>): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), TOOL_SOFT_BUDGET_MS);
-    timer.unref?.();
-  });
-  return Promise.race([work.catch(() => null), expired]).finally(() => clearTimeout(timer));
 }
