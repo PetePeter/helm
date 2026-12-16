@@ -2116,6 +2116,10 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.ask(callerSessionId, input);
   }
 
+  factoryAddSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string) {
+    return this.factoryService.addSequence(callerSessionId, factoryId, sequenceId);
+  }
+
   factorySettle(callerSessionId: string | undefined, answer?: string) {
     return this.factoryService.settle(callerSessionId, answer);
   }

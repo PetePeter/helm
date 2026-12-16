@@ -116,6 +116,14 @@ export class FactoryManager extends EventEmitter {
     return this.put({ ...factory, events: appendEvent(factory.events, event) });
   }
 
+  /** Add a sequence to the factory's list. Idempotent: returns false when it was already listed. */
+  addSequence(id: string, sequenceId: string): boolean {
+    const factory = this.mustGet(id);
+    if (factory.sequenceIds?.includes(sequenceId)) return false;
+    this.put({ ...factory, sequenceIds: [...(factory.sequenceIds ?? []), sequenceId] });
+    return true;
+  }
+
   /** Record the question a manager is waiting on: one open ask per manager, so asking again replaces the caller's own. */
   setPending(id: string, ask: FactoryPending): Factory {
     const factory = this.mustGet(id);

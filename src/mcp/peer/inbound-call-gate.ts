@@ -74,6 +74,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   'factory_attach',
   'factory_ask',
   'factory_settle',
+  'factory_add_sequence',
   // Mobile pairing + grant administration: LOCAL AI ONLY. A phone that could
   // reach these would pair further devices or widen its own allow-list — the
   // gate would be handing out the keys to itself. A peer has no business

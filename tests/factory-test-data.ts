@@ -23,6 +23,7 @@ export function factory(id: string, members: MemberNode[] = [], extra: Partial<F
     merges: [],
     events: [],
     members,
+    sequenceIds: [],
     ...extra,
   };
 }
