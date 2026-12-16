@@ -55,11 +55,13 @@ const addableSkills = computed(() => skills.value.filter(skill => !draft.value?.
 
 async function refresh(): Promise<void> {
   try {
-    const [list, enforcement, used] = await Promise.all([factoryClient.factoryRoles(), factoryClient.factoryEnforcement(), factoryClient.factoryRoleUsage()]);
+    // The enforcement table probes every CLI type and is slow: the role list must not wait for it.
+    const enforcement = factoryClient.factoryEnforcement();
+    const [list, used] = await Promise.all([factoryClient.factoryRoles(), factoryClient.factoryRoleUsage()]);
     roles.value = list;
-    table.value = enforcement;
     usage.value = used;
     loadError.value = '';
+    table.value = await enforcement;
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : String(error);
   }
