@@ -19,6 +19,8 @@ const testAppData = realpathSync(mkdtempSync(join(tmpdir(), 'helm-vitest-appdata
 process.env.APPDATA = testAppData;
 process.env.XDG_CONFIG_HOME = testAppData;
 process.env.HOME = testAppData;
+// os.homedir() on Windows reads USERPROFILE, not HOME: name the CLI login folders Helm writes into explicitly.
+process.env.CODEX_HOME = join(testAppData, '.codex');
 
 // Cleanup runs on worker exit, not in afterAll: Vitest 4 rejects a top-level
 // afterAll in a setup file ("failed to find the current suite") because there

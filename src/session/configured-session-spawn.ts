@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { isFactoryRole } from './hooks/role-context.js';
 import { randomUUID } from 'crypto';
 import type { ConfigLoader, ResolvedCliType } from '../config/loader.js';
@@ -20,6 +21,8 @@ import { sandboxMcpFamily, sandboxMcpLaunch } from '../utils/sandbox.js';
 import { ADHOC_ROLE_ID } from './role-manager.js';
 import type { RoleDefinition } from '../types/factory.js';
 import { claudeRoleSettings, roleSpawnArgs, splitArgs } from './role-spawn-args.js';
+import { ensureCodexFolderTrusted } from './codex-folder-trust.js';
+import { resolveLoginDir } from './hooks/login-folders.js';
 import { worktreeMainCheckout, worktreeWritableGitDirs } from './factory-git.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -293,10 +296,26 @@ function resolveRoleArgs(
   const claudeSettingsPath = provider === 'claude' && role.write !== 'any'
     ? writeClaudeRoleSettings(params.sessionManager.getRoleSettingsDir?.() ?? null, params.sessionManager.getRoleProtectedDirs?.() ?? [], sessionId, role, cwd)
     : undefined;
+  if (provider === 'codex' && role.write === 'worktree' && cwd) trustCodexFolder(params, cwd);
   return roleSpawnArgs(role, provider, {
     writableDirs: role.write === 'worktree' && cwd ? worktreeWritableGitDirs(cwd) : [],
     ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
   });
+}
+
+/**
+ * A confined codex resume needs its folder trusted up front (see codex-folder-trust.ts), in the
+ * login folder this CLI type's sessions use. A failure is logged, not thrown: a fresh spawn still
+ * gets the trust prompt, which Helm answers.
+ */
+function trustCodexFolder(params: ConfiguredSessionSpawnParams, cwd: string): void {
+  try {
+    const env = { ...process.env, ...(resolveConfiguredSpawnEnv(params.configLoader, params.cliType) ?? {}) };
+    const login = resolveLoginDir('codex', env, homedir());
+    if (login.installable && ensureCodexFolderTrusted(login.dir, cwd)) logger.info(`[ConfiguredSessionSpawn] Trusted ${cwd} for codex in ${login.dir}`);
+  } catch (error) {
+    logger.warn(`[ConfiguredSessionSpawn] Could not record codex trust for ${cwd}: ${error}`);
+  }
 }
 
 /** One settings file per session under the profile's config dir (never the repo tree); rewritten on every start so a resume keeps its limits. */
