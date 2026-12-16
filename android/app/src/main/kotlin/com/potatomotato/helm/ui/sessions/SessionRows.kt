@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.sessions
 
+import com.potatomotato.helm.data.FactoryRole
 import com.potatomotato.helm.data.HelmSession
 import kotlin.math.roundToInt
 
@@ -13,12 +14,19 @@ import kotlin.math.roundToInt
  */
 sealed interface RowEntry {
 
-    /** A project (or, for Remote rows, machine) group heading. [count] is the group's size, collapsed or not. */
-    data class Header(val label: String, val collapsed: Boolean, val count: Int) : RowEntry
+    /**
+     * A project (or, for Remote rows, machine; or factory) group heading. [count]
+     * is the group's size, collapsed or not. [key] is what the collapsed set
+     * holds — a factory's is prefixed so it never folds a same-named project.
+     */
+    data class Header(val label: String, val collapsed: Boolean, val count: Int, val key: String = label) : RowEntry
 
-    /** One session row. */
-    data class Session(val session: HelmSession) : RowEntry
+    /** One session row; [depth] and [role] are set only inside a factory group. */
+    data class Session(val session: HelmSession, val depth: Int = 0, val role: FactoryRole? = null) : RowEntry
 }
+
+/** The list filter, mirroring the desktop's: factory members, everything else, or both. */
+enum class SessionListFilter { All, Factory, Normal }
 
 data class SessionUnreadNeighbors(val earlierSessions: Int, val laterSessions: Int)
 
@@ -76,16 +84,33 @@ object SessionRows {
         )
     }
 
+    /** Collapse key of a factory group; prefixed so it can never collide with a project label. */
+    fun factoryKey(factoryId: String): String = "factory:$factoryId"
+
+    fun filter(sessions: List<HelmSession>, filter: SessionListFilter): List<HelmSession> = when (filter) {
+        SessionListFilter.All -> sessions
+        SessionListFilter.Factory -> sessions.filter { it.factory != null }
+        SessionListFilter.Normal -> sessions.filter { it.factory == null }
+    }
+
     /**
-     * Group [HelmSession.groupLabel]-sorted sessions into headers and rows.
-     * A collapsed group contributes its header only — the header keeps the
-     * group's existence and size on screen.
+     * Factory groups first (desktop order), each member at its tree depth;
+     * then the remaining [HelmSession.groupLabel]-sorted sessions under
+     * project headers. A collapsed group contributes its header only — the
+     * header keeps the group's existence and size on screen.
      */
     fun build(sessions: List<HelmSession>, collapsed: Set<String>): List<RowEntry> {
-        val counts = sessions.groupingBy { it.groupLabel }.eachCount()
+        val (members, normal) = sessions.partition { it.factory != null }
         val rows = mutableListOf<RowEntry>()
+        for ((factoryId, group) in members.groupBy { it.factory!!.factoryId }) {
+            val key = factoryKey(factoryId)
+            val name = group.firstNotNullOfOrNull { it.factory!!.factoryName } ?: factoryId
+            rows += RowEntry.Header("\uD83C\uDFED $name", key in collapsed, group.size, key)
+            if (key !in collapsed) rows += factoryTree(group)
+        }
+        val counts = normal.groupingBy { it.groupLabel }.eachCount()
         var lastLabel: String? = null
-        for (session in sessions) {
+        for (session in normal) {
             if (session.groupLabel != lastLabel) {
                 lastLabel = session.groupLabel
                 rows += RowEntry.Header(
@@ -97,6 +122,26 @@ object SessionRows {
             if (session.groupLabel !in collapsed) rows += RowEntry.Session(session)
         }
         return rows
+    }
+
+    /**
+     * Depth-first over same-factory parents, siblings in list order. A member
+     * whose parent is not listed is a root; a parent cycle cannot hide anyone
+     * because unvisited members are promoted to roots at the end.
+     */
+    private fun factoryTree(group: List<HelmSession>): List<RowEntry.Session> {
+        val ids = group.mapTo(HashSet()) { it.id }
+        val children = group.groupBy { it.factory!!.parentSessionId?.takeIf { p -> p in ids && p != it.id } }
+        val out = mutableListOf<RowEntry.Session>()
+        val seen = HashSet<String>()
+        fun visit(session: HelmSession, depth: Int) {
+            if (!seen.add(session.id)) return
+            out += RowEntry.Session(session, depth, session.factory!!.role)
+            children[session.id]?.forEach { visit(it, depth + 1) }
+        }
+        children[null]?.forEach { visit(it, 0) }
+        group.forEach { visit(it, 0) }
+        return out
     }
 
     /** The label set with one label flipped. */

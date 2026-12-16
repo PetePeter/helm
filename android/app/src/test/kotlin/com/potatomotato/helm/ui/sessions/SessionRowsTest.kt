@@ -1,5 +1,7 @@
 package com.potatomotato.helm.ui.sessions
 
+import com.potatomotato.helm.data.FactoryMembership
+import com.potatomotato.helm.data.FactoryRole
 import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.ui.components.SessionState
 import org.junit.Assert.assertEquals
@@ -154,6 +156,86 @@ class SessionRowsTest {
         assertEquals("9+", SessionRows.unreadBadgeLabel(42))
         assertEquals(null, SessionRows.unreadBadgeLabel(0))
     }
+
+    @Test
+    fun `factory sessions lead in their own group, nested by same-factory parent`() {
+        val rows = SessionRows.build(
+            listOf(
+                s("n1", "/repo/alpha"),
+                f("w1", "fx", parent = "fm", role = FactoryRole.Worker),
+                f("fm", "fx", role = FactoryRole.FactoryManager),
+                f("sm", "fx", parent = "fm", role = FactoryRole.SequenceManager),
+                f("w2", "fx", parent = "sm", role = FactoryRole.Worker),
+            ),
+            collapsed = emptySet(),
+        )
+
+        val header = rows.first() as RowEntry.Header
+        assertEquals("🏭 Fab", header.label)
+        assertEquals(SessionRows.factoryKey("fx"), header.key)
+        assertEquals(4, header.count)
+        val members = rows.drop(1).take(4).map { it as RowEntry.Session }
+        assertEquals(listOf("fm" to 0, "w1" to 1, "sm" to 1, "w2" to 2), members.map { it.session.id to it.depth })
+        assertEquals(FactoryRole.SequenceManager, members[2].role)
+        // The normal project group follows, flat and role-less.
+        assertEquals("alpha", (rows[5] as RowEntry.Header).label)
+        assertEquals(RowEntry.Session(s("n1", "/repo/alpha")), rows[6])
+    }
+
+    @Test
+    fun `a member whose parent is not in the list is a root, and an unnamed factory shows its id`() {
+        val rows = SessionRows.build(
+            listOf(f("w1", "fx", parent = "gone", name = null), f("w2", "fx", parent = "w1", name = null)),
+            collapsed = emptySet(),
+        )
+
+        assertEquals("🏭 fx", (rows[0] as RowEntry.Header).label)
+        assertEquals(listOf(0, 1), rows.drop(1).map { (it as RowEntry.Session).depth })
+    }
+
+    @Test
+    fun `a parent cycle still lists every member once`() {
+        val rows = SessionRows.build(
+            listOf(f("a", "fx", parent = "b"), f("b", "fx", parent = "a")),
+            collapsed = emptySet(),
+        )
+
+        assertEquals(setOf("a", "b"), rows.mapNotNull { (it as? RowEntry.Session)?.session?.id }.toSet())
+        assertEquals(3, rows.size)
+    }
+
+    @Test
+    fun `a collapsed factory keeps its header and count but no rows, and never collapses a same-named project`() {
+        val rows = SessionRows.build(
+            listOf(f("fm", "fx"), f("w1", "fx", parent = "fm"), s("n1", "/repo/Fab")),
+            collapsed = setOf(SessionRows.factoryKey("fx")),
+        )
+
+        val header = rows[0] as RowEntry.Header
+        assertTrue(header.collapsed)
+        assertEquals(2, header.count)
+        assertEquals("Fab", (rows[1] as RowEntry.Header).label)
+        assertEquals("n1", (rows[2] as RowEntry.Session).session.id)
+    }
+
+    @Test
+    fun `the filter splits factory members from everything else`() {
+        val all = listOf(s("n1", "/repo/alpha"), f("fm", "fx"), s("n2", "/repo/beta"))
+
+        assertEquals(all, SessionRows.filter(all, SessionListFilter.All))
+        assertEquals(listOf("fm"), SessionRows.filter(all, SessionListFilter.Factory).map { it.id })
+        assertEquals(listOf("n1", "n2"), SessionRows.filter(all, SessionListFilter.Normal).map { it.id })
+    }
+
+    private fun f(
+        id: String,
+        factoryId: String,
+        parent: String? = null,
+        role: FactoryRole = FactoryRole.Worker,
+        name: String? = "Fab",
+    ) = s(id, "/repo/factory").copy(
+        factory = FactoryMembership(factoryId, name, role, parent, roleEnforcement = null, surfaced = false),
+    )
 
     private fun s(id: String, projectPath: String) = HelmSession(
         id = id,

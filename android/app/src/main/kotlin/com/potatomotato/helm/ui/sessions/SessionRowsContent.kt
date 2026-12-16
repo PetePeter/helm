@@ -57,8 +57,8 @@ internal fun SessionRowsContent(
     LazyColumn(state = listState, modifier = modifier.fillMaxSize().background(HelmColors.Bg)) {
         for (entry in rows) {
             when (entry) {
-                is RowEntry.Header -> item(key = "header:${entry.label}") {
-                    ProjectHeader(entry.label, entry.collapsed, entry.count) { onToggleGroup(entry.label) }
+                is RowEntry.Header -> item(key = "header:${entry.key}") {
+                    ProjectHeader(entry.label, entry.collapsed, entry.count) { onToggleGroup(entry.key) }
                 }
 
                 is RowEntry.Session -> item(key = entry.session.id) {
