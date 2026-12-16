@@ -42,7 +42,8 @@ const HELM_PLUMBING: RegExp[] = [
   /\[\/?HELM_[A-Z_]*(?:[:\s][^\]\n]*)?\]/g, // any remaining tag, e.g. [HELM_MSG: …reply to "<old id>"…]
 ];
 
-/** Whole lines injected by hooks or Helm delivery. */
+/** Whole lines injected by hooks or Helm delivery. The large-text notice no longer says "Delete the temp file…"
+ *  (Helm sweeps those files itself); the line stays here for transcripts written before that change. */
 const PLUMBING_LINE =
   /^\s*(?:\[HELM_(?:MISSION|MESS)\]|possibly related: |Startable plan here: |\S+ hook additional context:|Stop hook feedback:|\S+ hook blocking error|A large .+ was written to a Helm temp file\.|Read the full file at: |Delete the temp file after processing\.|Your AIAGENT state is unset)/;
 

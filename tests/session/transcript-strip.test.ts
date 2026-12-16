@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
   buildTranscriptResumePrompt, readFileChunks, stripTranscript, stripTranscriptChunks,
 } from '../../src/session/transcript-strip.js';
+import { buildLargeTextTempFileNotice } from '../../src/session/large-text-temp-file.js';
 import { buildKeepWarmPrompt, HEARTBEAT_OPEN, HEARTBEAT_CLOSE } from '../../src/session/keep-warm-prompt.js';
 
 const KEEP_WARM_PROMPT = buildKeepWarmPrompt();
@@ -221,6 +222,11 @@ describe('stripTranscript — Helm plumbing', () => {
       `${envelope('mobile:7a11')}A large session_send_text payload was written to a Helm temp file.\n` +
         'Read the full file at: C:\tmp\helm-large-text-1.md\nDelete the temp file after processing.',
     );
+    expect(md).not.toMatch(/temp file|helm-large-text/);
+  });
+
+  it('drops the current large-text notice (built by the real builder, no delete line)', () => {
+    const md = strip(`${envelope('mobile:7a11')}${buildLargeTextTempFileNotice('C:/tmp/helm-large-text-2.md', 'session_send_text payload')}`);
     expect(md).not.toMatch(/temp file|helm-large-text/);
   });
 

@@ -24,6 +24,7 @@ import { migrateUserDataFolder } from './user-data-migration.js';
 import { configureElectronAppIdentity } from './app-identity.js';
 import { ConfigLoader } from '../config/loader.js';
 import { logger } from '../utils/logger.js';
+import { sweepLargeTextTempFiles } from '../session/large-text-temp-file.js';
 import { getRendererHtmlPath, isPackaged, seedConfigIfNeeded, getConfigDir, getProfileConfigDir, migrateLegacyUserDataIfNeeded } from '../utils/app-paths.js';
 import { registerHelmImgProtocol } from './helm-img-protocol-handler.js';
 import { registerHelmArtifactProtocol } from './helm-artifact-protocol.js';
@@ -404,6 +405,18 @@ app.whenReady().then(async () => {
   // Migrate user data folder from old name to new name (packaged builds only)
   // Skipped in a sandbox: it renames folders under the real %APPDATA%.
   if (!sandbox) migrateUserDataFolder(process.env.APPDATA || process.env.HOME || '.', app.isPackaged);
+
+  // Recipients are not asked to delete large-text files (a worktree-confined CLI cannot): Helm reaps them past their TTL.
+  const sweepLargeText = (): void => {
+    try {
+      const deleted = sweepLargeTextTempFiles();
+      if (deleted) logger.info(`[Main] Swept ${deleted} stale large-text temp file(s)`);
+    } catch (error) {
+      logger.warn(`[Main] Large-text temp sweep failed: ${error}`);
+    }
+  };
+  sweepLargeText();
+  setInterval(sweepLargeText, 60 * 60 * 1000).unref();
 
   // A failed sandbox step must not leave a half-started instance holding the lock: say so, release it, quit.
   const abortSandboxStartup = (label: string, error: unknown): void => {

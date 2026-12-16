@@ -1,9 +1,13 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { logger } from '../utils/logger.js';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getTempDir } from '../utils/app-paths.js';
 
 const DEFAULT_LARGE_TEXT_THRESHOLD = 1024;
+const FILE_PREFIX = 'helm-large-text-';
+/** How long a large-text file outlives its delivery: long enough for a slow or queued recipient to read it. */
+export const LARGE_TEXT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function getLargeTextThreshold(): number {
   const configured = process.env.HELM_LARGE_TEXT_TEMP_FILE_THRESHOLD;
@@ -24,7 +28,7 @@ export function writeLargeTextTempFile(text: string, label: string): string {
   }
 
   const safeLabel = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'message';
-  const tempPath = join(tmpDir, `helm-large-text-${safeLabel}-${Date.now()}-${randomUUID().slice(0, 8)}.md`);
+  const tempPath = join(tmpDir, `${FILE_PREFIX}${safeLabel}-${Date.now()}-${randomUUID().slice(0, 8)}.md`);
   writeFileSync(tempPath, text, 'utf8');
   return tempPath;
 }
@@ -33,6 +37,29 @@ export function buildLargeTextTempFileNotice(tempPath: string, label: string): s
   return [
     `A large ${label} was written to a Helm temp file.`,
     `Read the full file at: ${tempPath}`,
-    'Delete the temp file after processing.',
   ].join('\n');
+}
+
+/**
+ * Helm deletes its own large-text files once they are past the TTL. The recipient is not asked to:
+ * a session confined to a worktree cannot touch files outside it and would waste a turn trying.
+ * Only Helm's large-text files are touched; the temp dir is shared. Returns how many were deleted.
+ */
+export function sweepLargeTextTempFiles(options: { dir?: string; maxAgeMs?: number; now?: number } = {}): number {
+  const dir = options.dir ?? getTempDir('');
+  const cutoff = (options.now ?? Date.now()) - (options.maxAgeMs ?? LARGE_TEXT_TTL_MS);
+  if (!existsSync(dir)) return 0;
+  let deleted = 0;
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith(FILE_PREFIX)) continue;
+    const path = join(dir, name);
+    try {
+      if (statSync(path).mtimeMs >= cutoff) continue;
+      unlinkSync(path);
+      deleted++;
+    } catch (error) {
+      logger.warn(`[LargeText] Could not sweep ${path}: ${error}`);
+    }
+  }
+  return deleted;
 }
