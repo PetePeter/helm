@@ -5,6 +5,7 @@ import com.potatomotato.helm.data.FactoryRole
 import com.potatomotato.helm.data.FactorySequence
 import com.potatomotato.helm.data.FactorySummary
 import com.potatomotato.helm.ui.components.SessionState
+import com.potatomotato.helm.ui.sessions.SessionProgress
 
 /** The Factory page's pure rules: what the badge counts, which block leads, how full a bar is. */
 internal object FactoryPage {
@@ -43,16 +44,12 @@ internal object FactoryPage {
         data class None(val idleMinutes: Long?) : Eta
     }
 
-    fun eta(member: FactoryMember, nowMs: Long): Eta {
-        val start = member.etaStartedAtEpochMs
-        val end = member.etaAtEpochMs
-        if (start == null || end == null || end <= start) {
-            return Eta.None(member.lastActiveAtEpochMs?.let { ((nowMs - it).coerceAtLeast(0L)) / MINUTE })
+    fun eta(member: FactoryMember, nowMs: Long): Eta =
+        when (val p = SessionProgress.eta(member.etaStartedAtEpochMs, member.etaAtEpochMs, nowMs)) {
+            is SessionProgress.EtaLeft -> Eta.Left(p.fraction, p.minutes)
+            is SessionProgress.EtaOver -> Eta.Over(p.minutes)
+            else -> Eta.None(member.lastActiveAtEpochMs?.let { ((nowMs - it).coerceAtLeast(0L)) / MINUTE })
         }
-        if (nowMs >= end) return Eta.Over(((nowMs - end) / MINUTE).coerceAtLeast(1L))
-        val fraction = ((nowMs - start).toFloat() / (end - start)).coerceIn(0f, 1f)
-        return Eta.Left(fraction, (end - nowMs + MINUTE - 1) / MINUTE)
-    }
 
     private const val MINUTE = 60_000L
 }

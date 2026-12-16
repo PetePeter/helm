@@ -25,6 +25,7 @@ import com.potatomotato.helm.R
 import com.potatomotato.helm.data.ContextHistory
 import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.ui.rememberEtaNow
+import com.potatomotato.helm.data.FactorySummary
 import com.potatomotato.helm.ui.components.Hairline
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSize
@@ -43,6 +44,8 @@ internal fun SessionRowsContent(
     onLongPress: (HelmSession) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    /** The desktop's factory summaries: the FM and SM rows' progress bars. */
+    factories: List<FactorySummary> = emptyList(),
 ) {
     val rows = remember(sessions, collapsedGroups) { SessionRows.build(sessions, collapsedGroups) }
     val etas = remember(rows) { rows.mapNotNull { (it as? RowEntry.Session)?.session?.eta } }
@@ -71,6 +74,7 @@ internal fun SessionRowsContent(
                         compact = compact,
                         depth = entry.depth,
                         role = entry.role,
+                        progress = if (compact) null else SessionProgress.of(entry.session, factories, nowMs),
                         onClick = { onOpen(entry.session) },
                         onLongClick = { onLongPress(entry.session) },
                     )

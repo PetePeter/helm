@@ -191,6 +191,8 @@ export interface FactorySummaryMember {
   /** The P-id when the plan has one, else its UUID. */
   planId?: string;
   planTitle?: string;
+  /** A sequence manager's sequence (an id in `sequences`): the phone's SM progress bar. */
+  sequenceId?: string;
   /** The activity dot's level (invariant 8: activity, not pipeline state). */
   activityLevel?: string;
   lastActiveAt?: number;

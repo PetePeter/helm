@@ -90,6 +90,7 @@
     <string name="factory_sequences">%1$d / %2$d plans</string>
     <string name="factory_workers_active">%1$d / %2$d workers active</string>
     <string name="factory_workers">Workers</string>
+    <string name="sessions_progress_sequences">%1$d / %2$d seq</string>
     <string name="factory_back">Factories</string>
     <string name="factory_eta_left">%dm left</string>
     <string name="factory_eta_over">%dm over</string>

@@ -118,6 +118,18 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `eta start is startedAt, else setAt, and ignored when not before the deadline`() {
+        val parsed = SessionWire.parseList(listOf(
+            summary("a").put("eta", JSONObject(mapOf("at" to 3000L, "setAt" to 2000L, "startedAt" to 1000L))),
+            summary("b").put("eta", JSONObject(mapOf("at" to 3000L, "setAt" to 2000L))),
+            summary("c").put("eta", JSONObject(mapOf("at" to 3000L, "setAt" to 4000L))),
+        ).toJsonArray())!!
+        assertEquals(1000L, parsed[0].eta!!.startedAtEpochMs)
+        assertEquals(2000L, parsed[1].eta!!.startedAtEpochMs)
+        assertNull(parsed[2].eta!!.startedAtEpochMs)
+    }
+
+    @Test
     fun `an eta carried by a session delta replaces the held row`() {
         val repository = SessionRepository()
         val before = summary("s1").put("eta", JSONObject(mapOf("at" to 1_700_000_720_000L)))

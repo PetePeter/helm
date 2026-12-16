@@ -35,6 +35,8 @@ data class FactoryMember(
     val role: FactoryRole,
     val planId: String? = null,
     val planTitle: String? = null,
+    /** A sequence manager's sequence: its session-row bar. */
+    val sequenceId: String? = null,
     val activity: SessionState = SessionState.Idle,
     val lastActiveAtEpochMs: Long? = null,
     val etaStartedAtEpochMs: Long? = null,
@@ -107,6 +109,7 @@ class FactoryRepository {
             role = FactoryRole.of(entry.opt("roleId") as? String),
             planId = entry.opt("planId") as? String,
             planTitle = entry.opt("planTitle") as? String,
+            sequenceId = entry.opt("sequenceId") as? String,
             activity = SessionWire.activityOf(entry.opt("activityLevel")),
             lastActiveAtEpochMs = (entry.opt("lastActiveAt") as? Number)?.toLong(),
             etaStartedAtEpochMs = if (window) start else null,

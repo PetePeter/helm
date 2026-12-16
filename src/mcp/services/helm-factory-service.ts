@@ -906,13 +906,18 @@ export class HelmFactoryService {
       const members = allMembers(factory.members);
       const fm = members.find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
       const planById = new Map(plans.map(plan => [plan.id, plan]));
+      const sequenceCounts = factorySequencePlanCounts(factory, plans);
+      // A sequence manager runs the sequence its branch names (S-<slug>), else the one its members' plans sit in.
+      const smSequence = (sm: MemberNode): string | undefined =>
+        [...sequenceCounts.keys()].find(id => this.sequenceBranch(id) === sm.branch)
+        ?? allMembers(sm.children).map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
       return {
         factoryId: factory.id,
         name: factory.name,
         ...(fm ? { fmSessionId: fm.sessionId } : {}),
         sequencesDone: progress.done,
         sequencesTotal: progress.total,
-        sequences: [...factorySequencePlanCounts(factory, plans)].map(([id, count]) => ({
+        sequences: [...sequenceCounts].map(([id, count]) => ({
           id, title: this.deps.planManager.getSequence(id)?.title ?? id, ...count,
         })),
         members: members.map(member => {
@@ -922,6 +927,7 @@ export class HelmFactoryService {
           return {
             sessionId: member.sessionId, name: member.name, roleId: member.roleId,
             ...(plan ? { planId: plan.humanId ?? plan.id, planTitle: plan.title } : {}),
+            ...(member.roleId === SEQUENCE_MANAGER_ROLE_ID && smSequence(member) ? { sequenceId: smSequence(member) } : {}),
             ...(session?.activityLevel ? { activityLevel: session.activityLevel } : {}),
             ...(session?.lastActiveAt ? { lastActiveAt: session.lastActiveAt } : {}),
             ...(eta ? { etaStartedAt: eta.startedAt ?? eta.setAt, etaAt: eta.at } : {}),

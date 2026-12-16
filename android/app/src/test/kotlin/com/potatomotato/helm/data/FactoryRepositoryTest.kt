@@ -41,7 +41,7 @@ class FactoryRepositoryTest {
         val factory = repo.factories.value.single()
         assertEquals(listOf(FactorySequence("s1", "Calc", 1, 6)), factory.sequences)
         assertEquals(
-            FactoryMember("w", "worker-1", FactoryRole.Worker, "P-7", "Add", SessionState.Active, null, 1000L, 2000L),
+            FactoryMember("w", "worker-1", FactoryRole.Worker, "P-7", "Add", activity = SessionState.Active, etaStartedAtEpochMs = 1000L, etaAtEpochMs = 2000L),
             factory.members[0],
         )
         assertEquals(FactoryMember("r", "r", FactoryRole.Reviewer, lastActiveAtEpochMs = 500L), factory.members[1])

@@ -116,6 +116,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     onLongPress = actions.root.onLongPressSession,
                     onNewSession = actions.root.onNewSession,
                     onPairDesktop = actions.root.onPairDesktop,
+                    factories = state.factories,
                 )
 
                 HomeTab.Factory -> FactoryScreen(

@@ -177,7 +177,12 @@ data class SessionQuotaUsage(
     val history: List<QuotaHistoryPoint> = emptyList(),
 )
 
-data class SessionEta(val atEpochMs: Long, val range: SessionEtaRange? = null)
+data class SessionEta(
+    val atEpochMs: Long,
+    val range: SessionEtaRange? = null,
+    /** When the estimate opened (startedAt, else setAt): the row bar's left end. */
+    val startedAtEpochMs: Long? = null,
+)
 data class SessionEtaRange(val loEpochMs: Long, val hiEpochMs: Long, val samples: Int)
 
 /**
@@ -361,14 +366,15 @@ object SessionWire {
     private fun parseEta(value: JSONObject?): SessionEta? {
         value ?: return null
         val at = (value.opt("at") as? Number)?.toLong()?.takeIf { it > 0 } ?: return null
-        val rangeValue = value.optJSONObject("range") ?: return SessionEta(at)
+        val started = ((value.opt("startedAt") ?: value.opt("setAt")) as? Number)?.toLong()?.takeIf { it in 1 until at }
+        val rangeValue = value.optJSONObject("range") ?: return SessionEta(at, startedAtEpochMs = started)
         val lo = (rangeValue.opt("lo") as? Number)?.toLong()?.takeIf { it > 0 }
         val hi = (rangeValue.opt("hi") as? Number)?.toLong()?.takeIf { it > 0 }
         val samples = (rangeValue.opt("samples") as? Number)?.toInt()?.takeIf { it > 0 }
         val range = if (lo != null && hi != null && lo <= hi && samples != null) {
             SessionEtaRange(lo, hi, samples)
         } else null
-        return SessionEta(at, range)
+        return SessionEta(at, range, started)
     }
 
     private fun parseContext(value: JSONObject?): SessionContext? {

@@ -70,6 +70,7 @@ fun SessionListScreen(
     onPairDesktop: () -> Unit,
     selectedId: String? = null,
     modifier: Modifier = Modifier,
+    factories: List<com.potatomotato.helm.data.FactorySummary> = emptyList(),
 ) {
     val keyboardFocus = LocalKeyboardFocusState.current
 
@@ -107,6 +108,7 @@ fun SessionListScreen(
             onOpen = onOpen,
             onLongPress = onLongPress,
             modifier = Modifier.weight(1f).fillMaxWidth(),
+            factories = factories,
         )
 
         NewSessionButton(capabilities = capabilities, spawnInFlight = spawnInFlight, onClick = onNewSession)

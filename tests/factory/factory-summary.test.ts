@@ -48,6 +48,8 @@ describe('factory_summary', () => {
     h.sessionManager.updateSession(worker.sessionId, { eta: { at: 2_000, setAt: 1_500, startedAt: 1_000 } });
     expect(h.service.factorySummary()[0].members.find(m => m.sessionId === worker.sessionId))
       .toMatchObject({ etaStartedAt: 1_000, etaAt: 2_000 });
+    // The SM's workers hold plans of A and B; its branch S-s names neither, so the first member plan's sequence wins.
+    expect(summary.members.find(m => m.roleId === 'sequence-manager')?.sequenceId).toBe(seqA.id);
     expect(summary.members.map(m => m.roleId)).toEqual(expect.arrayContaining(['factory-manager', 'sequence-manager', 'worker']));
 
     expect(summary.asks).toEqual([

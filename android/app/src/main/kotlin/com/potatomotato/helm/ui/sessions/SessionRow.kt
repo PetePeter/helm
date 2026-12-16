@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,8 @@ fun SessionRow(
     depth: Int = 0,
     /** The factory role badge; null outside a factory group. */
     role: FactoryRole? = null,
+    /** The row's bar (SessionProgress.of); null = none. */
+    progress: SessionProgress? = null,
 ) {
     val badge = SessionRows.unreadBadgeLabel(unreadCount)
 
@@ -113,7 +116,7 @@ fun SessionRow(
                             modifier = Modifier.weight(1f).basicMarquee(),
                         )
                         // Optional extras take room only when present; the name gets the rest.
-                        eta?.let {
+                        eta?.takeIf { progress !is SessionProgress.EtaLeft && progress !is SessionProgress.EtaOver }?.let {
                             Text(
                                 text = stringResource(
                                     if (it.overdue) R.string.sessions_eta_row_overdue else R.string.sessions_eta_row_remaining,
@@ -163,6 +166,7 @@ fun SessionRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    progress?.let { ProgressLine(it) }
                 }
                 // Unread chat is a count badge, not a sub-line word: findable without
                 // reading anything. Takes no room when there is nothing unread.
@@ -244,3 +248,38 @@ private val COMPACT_DEPTH_INDENT = 8.dp
 private val COMPACT_RING_SIZE = 20.dp
 private val COMPACT_BADGE_GUTTER = 2.dp
 private val COMPACT_BADGE_MAX_WIDTH = 28.dp
+
+/** Thin bar plus its label under the row's sub-line: accent, or danger once an ETA is overrun. */
+@Composable
+private fun ProgressLine(progress: SessionProgress) {
+    val over = progress is SessionProgress.EtaOver
+    val label = when (progress) {
+        is SessionProgress.Sequences -> stringResource(R.string.sessions_progress_sequences, progress.done, progress.total)
+        is SessionProgress.Plans -> stringResource(R.string.factory_sequences, progress.done, progress.total)
+        is SessionProgress.EtaLeft -> stringResource(R.string.factory_eta_left, progress.minutes)
+        is SessionProgress.EtaOver -> stringResource(R.string.factory_eta_over, progress.minutes)
+    }
+    Row(
+        modifier = Modifier.padding(top = HelmSpacing.Xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
+    ) {
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { progress.fraction },
+            modifier = Modifier
+                .weight(1f)
+                .height(HelmSpacing.Xs)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(com.potatomotato.helm.ui.theme.HelmRadius.Pill)),
+            color = if (over) HelmColors.Danger else HelmColors.Accent,
+            trackColor = HelmColors.Surface2,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
+        Text(
+            text = label,
+            color = if (over) HelmColors.Danger else HelmColors.Dim,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+    }
+}
