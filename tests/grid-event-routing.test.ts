@@ -72,7 +72,7 @@ describe('pattern schedule events', () => {
     const { windowManager, main, grid } = setupWindows();
     const patternMatcher = Object.assign(new EventEmitter(), { processOutput: vi.fn(), cancelSchedule: vi.fn() });
     const sessionManager = { getSession: vi.fn(), updateSession: vi.fn(), removeSession: vi.fn(), hasSession: () => true };
-    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn() });
+    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn(), setDeliveryGate: vi.fn() });
     const stateDetector = Object.assign(new EventEmitter(), { markActive: vi.fn() });
     const registry = new ProfileRuntimeRegistry([{
       userProfileId: 'admin', sessionManager, patternMatcher,
@@ -95,7 +95,7 @@ describe('pattern schedule events', () => {
     const { windowManager, main, grid } = setupWindows();
     const sessionManager = { getSession: vi.fn(), updateSession: vi.fn(), removeSession: vi.fn(), hasSession: () => true };
     const patternMatcher = Object.assign(new EventEmitter(), { processOutput: vi.fn() });
-    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn() });
+    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn(), setDeliveryGate: vi.fn() });
     const stateDetector = Object.assign(new EventEmitter(), { markActive: vi.fn(), processOutput: vi.fn(), isHooked: () => false });
     const registry = new ProfileRuntimeRegistry([{
       userProfileId: 'admin', sessionManager, patternMatcher,
@@ -115,7 +115,7 @@ describe('pattern schedule events', () => {
     sessionManager.addSession({ id: 'held', name: 's4', cliType: 'shell', processId: 1 }, true);
     const updates: Array<string | undefined> = [];
     sessionManager.on('session:updated', e => updates.push(e.title));
-    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn() });
+    const ptyManager = Object.assign(new EventEmitter(), { setActivityMarker: vi.fn(), setWriteGate: vi.fn(), setDeliveryGate: vi.fn() });
     const stateDetector = Object.assign(new EventEmitter(), { markActive: vi.fn(), processOutput: vi.fn(), isHooked: () => false });
     setupPtyHandlers(ptyManager as any, stateDetector as any, sessionManager, new EventEmitter() as any, windowManager);
 

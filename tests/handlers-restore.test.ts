@@ -40,6 +40,7 @@ vi.mock('../src/session/pty-manager.js', () => ({
     this.getSessionIds = vi.fn(() => []);
     this.setActivityMarker = vi.fn();
     this.setWriteGate = vi.fn();
+    this.setDeliveryGate = vi.fn();
   }),
 }));
 
