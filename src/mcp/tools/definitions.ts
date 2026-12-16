@@ -1834,6 +1834,8 @@ export const MCP_TOOLS: McpTool[] = [
         targetBranch: { type: 'string', description: 'Existing branch the factory lands work on, e.g. main.' },
         maxWorkers: { type: 'integer', minimum: 1, maximum: 16, description: 'Workers running at once in this factory (default 3).' },
         pushToRemote: { type: 'boolean', description: 'Push targetBranch after a successful merge (default true).' },
+        keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm). Default off; a change applies to live members.' },
+        keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
       },
       required: ['projectId', 'name', 'targetBranch'],
       additionalProperties: false,
@@ -1854,7 +1856,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_update',
     title: 'Update Factory',
-    description: 'Patch a factory\'s name, targetBranch, maxWorkers or pushToRemote. Running sessions keep the worktrees they already have. Local-only.',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote or keep-warm toggles. Running sessions keep the worktrees they already have. Local-only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1863,6 +1865,8 @@ export const MCP_TOOLS: McpTool[] = [
         targetBranch: { type: 'string' },
         maxWorkers: { type: 'integer', minimum: 1, maximum: 16 },
         pushToRemote: { type: 'boolean' },
+        keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm). Default off; a change applies to live members.' },
+        keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
       },
       required: ['factoryId'],
       additionalProperties: false,

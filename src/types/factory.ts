@@ -62,6 +62,10 @@ export interface Factory {
   merges?: FactoryMerge[];
   /** Floor events with no other home (spawn, pause, push retry, refusals), oldest first (capped; see EVENTS_KEPT). */
   events?: FactoryEvent[];
+  /** Keep the factory manager and sequence managers warm (session.keepWarm). Absent = off. */
+  keepWarmManagers?: boolean;
+  /** Keep every other member (workers, reviewers) warm. Absent = off. */
+  keepWarmWorkers?: boolean;
 }
 
 /**
@@ -169,6 +173,8 @@ export interface FactoryNode {
   targetBranch: string;
   maxWorkers: number;
   pushToRemote: boolean;
+  keepWarmManagers?: boolean;
+  keepWarmWorkers?: boolean;
   /** Live sessions whose role writes in a worktree. */
   workerCount: number;
   /** Plans of the project that could be started now. */

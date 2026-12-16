@@ -23,6 +23,8 @@ import { placeSessionInRuntimeGroup } from '../../session/runtime-group-placemen
 import { peerIdFromProxySessionId } from '../peer/proxy-identity.js';
 import { deviceIdFromMobileSessionId } from '../../mobile/mobile-identity.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
+import { applyKeepWarmOnSpawn } from '../../session/factory-keep-warm.js';
+import type { Factory } from '../../types/factory.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
 import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
 import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
@@ -189,6 +191,11 @@ export class HelmSessionService {
     this.factoryNameLookup = lookup;
   }
   private factoryNameLookup: ((factoryId: string) => string | undefined) | null = null;
+  /** The factory a new member joins, for its keep-warm toggles. */
+  setFactoryLookup(lookup: (factoryId: string) => Factory | null): void {
+    this.factoryLookup = lookup;
+  }
+  private factoryLookup: ((factoryId: string) => Factory | null) | null = null;
 
   /** Late-bound: carries a session's artifacts to the session that continues it. */
   setSessionArtifactCopier(copier: (fromSessionId: string, toSessionId: string) => (() => void) | void): void {
@@ -345,6 +352,8 @@ export class HelmSessionService {
         ...(creator.role === 'operator' ? { reportsTo: creator.id } : {}),
       });
     }
+    const factory = opts.factoryId ? this.factoryLookup?.(opts.factoryId) : null;
+    if (factory) applyKeepWarmOnSpawn(this.sessionManager, factory, { id: sessionId, name: this.sessionManager.getSession(sessionId)?.name ?? sessionId }, opts.roleId);
 
     // A session is always made for its project; the runtime group is an optional
     // overlay. Placement is skipped entirely when no group manager is wired.
