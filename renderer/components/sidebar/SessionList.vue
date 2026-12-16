@@ -425,6 +425,14 @@ function onNewGroupDrop(e: DragEvent): void {
         title="Create a new Software Factory"
         @click="emit('newFactory')"
       >＋ New factory</button>
+      <!-- At the top, beside the list actions: under a long list it scrolled out of sight. -->
+      <button
+        v-if="hiddenLabel"
+        type="button"
+        class="runtime-action session-list-hidden-toggle"
+        :aria-pressed="sessionsState.showHiddenSessions"
+        @click="toggleShowHiddenSessions"
+      >{{ hiddenLabel }}</button>
     </div>
 
     <div
@@ -558,15 +566,6 @@ function onNewGroupDrop(e: DragEvent): void {
       </span>
     </div>
 
-    <!-- Hidden sessions are one quiet link under the list, not a toolbar button. -->
-    <div v-if="hiddenLabel" class="session-list-footer">
-      <button
-        type="button"
-        class="session-list-footer__link"
-        :aria-pressed="sessionsState.showHiddenSessions"
-        @click="toggleShowHiddenSessions"
-      >{{ hiddenLabel }}</button>
-    </div>
   </div>
 </template>
 
@@ -596,21 +595,6 @@ function onNewGroupDrop(e: DragEvent): void {
   position: relative;
 }
 
-.session-list-footer {
-  display: flex;
-  flex: 0 0 auto;
-  justify-content: flex-end;
-  padding: 0 var(--spacing-xs);
-}
-.session-list-footer__link {
-  background: none;
-  border: none;
-  padding: 2px 4px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-.session-list-footer__link:hover { color: var(--accent); text-decoration: underline; }
 
 /* Runtime group creation and actions. */
 .runtime-list-actions {
