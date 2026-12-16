@@ -398,6 +398,11 @@ export class PtyManager extends EventEmitter {
     this.write(sessionId, suffix, options?.writeIntent ?? 'system');
   }
 
+  /** Whether the session's CLI announced bracketed paste and has since dropped it (see BracketedPasteTracker.hasExited). */
+  hasCliLeftShell(sessionId: string): boolean {
+    return this.ptys.has(sessionId) && this.bracketedPaste.hasExited(sessionId);
+  }
+
   /** Whether the session's CLI has announced bracketed paste on its output stream. */
   isBracketedPasteEnabled(sessionId: string): boolean {
     return this.bracketedPaste.isEnabled(sessionId);

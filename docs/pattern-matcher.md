@@ -102,6 +102,14 @@ the key that steps toward it (`moveKey`), so the answer is verified on the rende
 before any Enter. A CLI type with no `startupPrompts` value
 inherits its stored `provider`'s defaults; `startupPrompts: []` disables them.
 
+On Windows the PTY is an interactive cmd.exe, so it outlives a CLI that quits during startup
+(*No, exit* on its trust dialog). A delivery that was held is therefore checked when it is
+released: if the CLI had turned bracketed paste (DEC 2004) on and it is still off after a 1.5 s
+settle, the CLI is gone and cmd.exe owns the PTY. The text is dropped (`CliExitedError`), and
+the creator session is told once, or an alert is raised (UAT U14c). The settle exists because
+Claude Code turns the mode off for a moment while its trust dialog is answered. Known gap: a CLI
+that crashes before it ever turns the mode on is not detected this way.
+
 ## Matching pipeline
 
 1. **ANSI strip.** The shared `stripAnsiSequences()` helper removes CSI and OSC sequences

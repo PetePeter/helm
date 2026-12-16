@@ -150,6 +150,8 @@ export function setupPtyHandlers(
     getSession: sid => managerFor(sid)?.getSession(sid),
     isAlive: sid => ptyManager.has(sid),
     isHeld: sid => ownerFor(sid)?.startupPromptWatcher.isHoldingDelivery(sid) ?? Promise.resolve(false),
+    hasCliExited: sid => ptyManager.hasCliLeftShell(sid),
+    onCliExited: sid => ownerFor(sid)?.startupPromptWatcher.reportCliExited(sid),
   }));
 
   // pty:write - Write data to a session's PTY stdin
