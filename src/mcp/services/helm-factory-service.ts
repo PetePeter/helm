@@ -159,14 +159,44 @@ export class HelmFactoryService {
     return this.sweeps;
   }
 
+  /**
+   * Backoff for a leftover a closing session's process still holds (UAT U25): Windows keeps the
+   * directory until the process has exited, which can outlast the close by seconds. Bounded, no
+   * periodic timer: after the last try the next member close or merge sweeps it.
+   */
+  private static readonly STRAY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+  private readonly strayRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  /** Stop pending leftover retries. */
+  dispose(): void {
+    for (const timer of this.strayRetryTimers) clearTimeout(timer);
+    this.strayRetryTimers.clear();
+  }
+
   /** Remove empty, unregistered directories under the project's worktree root (UAT U20). Best effort. */
-  private async sweepStrayWorktreeDirs(projectDir: string): Promise<void> {
+  private async sweepStrayWorktreeDirs(projectDir: string, retry = 0): Promise<void> {
     try {
-      const removed = await this.inRepo(projectDir, () => factoryGit.removeStrayWorktreeDirs(projectDir));
+      const { removed, held } = await this.inRepo(projectDir, () => factoryGit.removeStrayWorktreeDirs(projectDir));
       if (removed.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${removed.join(', ')}`);
+      if (held.length) this.retryStraySweep(projectDir, retry);
     } catch (error) {
       logger.warn(`[Factory] Could not sweep leftover worktree directories of ${projectDir}: ${error}`);
     }
+  }
+
+  /** Sweep again after the next backoff step. whenSwept() does not wait for it: it joins `sweeps` only when it fires. */
+  private retryStraySweep(projectDir: string, retry: number): void {
+    const delay = HelmFactoryService.STRAY_RETRY_DELAYS_MS[retry];
+    if (delay === undefined) {
+      logger.warn(`[Factory] Leftover worktree directories of ${projectDir} are still held; the next sweep removes them`);
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.strayRetryTimers.delete(timer);
+      this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(projectDir, retry + 1));
+    }, delay);
+    timer.unref?.();
+    this.strayRetryTimers.add(timer);
   }
 
   private isActive(sessionId: string): boolean {
@@ -456,7 +486,9 @@ export class HelmFactoryService {
       // A live process holds its directory on Windows for a moment after it exits: retry longer than a merge does.
       await this.inRepo(projectDir, () => factoryGit.removeWorktreeWhenFree(projectDir, path, { force: true, tries: 20 }));
     } catch (error) {
-      logger.error(`[Factory] Could not remove the review checkout ${path}: ${error}`);
+      // Usually the reviewer's process still exiting: git has let go, the empty directory goes on a later sweep.
+      logger.warn(`[Factory] Could not remove the review checkout ${path} yet, retrying shortly: ${error}`);
+      this.retryStraySweep(projectDir, 0);
     }
     if (projectId) {
       this.deps.projectStore?.removeDirectory(projectId, path);
@@ -698,8 +730,9 @@ export class HelmFactoryService {
       return outcome === 'absent' ? `${branch} was already deleted` : branch;
     }));
     // Already inside the repo lock. Best effort: a leftover is not a failed merge.
-    const strays = await factoryGit.removeStrayWorktreeDirs(projectDir).catch(() => []);
+    const { removed: strays, held } = await factoryGit.removeStrayWorktreeDirs(projectDir).catch(() => ({ removed: [], held: [] }));
     if (strays.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${strays.join(', ')}`);
+    if (held.length) this.retryStraySweep(projectDir, 0);
     return steps;
   }
 

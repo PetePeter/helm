@@ -584,11 +584,12 @@ export class HelmControlService extends EventEmitter {
     this.mobileService = new HelmMobileService(() => this.mobileDeps ?? undefined);
   }
 
-  /** Release runtime-owned feed listeners and pending ring retries. */
+  /** Release runtime-owned feed listeners and pending ring and leftover-directory retries. */
   dispose(): void {
     this.sessionService.unwatchContext();
     this.sessionChangeFeed.dispose();
     this.ringRetry?.dispose();
+    this.factoryService.dispose();
   }
 
   // ---------------------------------------------------------------------------

@@ -23,7 +23,8 @@ const tempRoots: string[] = [];
 const services: HelmControlService[] = [];
 afterEach(async () => {
   // A member closing starts a background worktree sweep: let it finish before its repository goes.
-  await Promise.all(services.splice(0).map(service => service.factorySwept()));
+  await Promise.all(services.map(service => service.factorySwept()));
+  for (const service of services.splice(0)) service.dispose();
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 

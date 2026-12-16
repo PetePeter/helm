@@ -167,6 +167,9 @@ export async function removeWorktreeWhenFree(repoDir: string, path: string, opti
     try {
       if (registered) await removeWorktree(repoDir, path, { force: options.force });
       else await pruneWorktrees(repoDir);
+      // git leaves the directory behind when a process held it, and prune never deletes one: an
+      // EMPTY leftover goes here (rmdir refuses anything with content), so its name is reusable (UAT U25).
+      if (existsSync(path) && readdirSync(path).length === 0) rmdirSync(path);
       if (!existsSync(path)) return 'removed';
       throw new Error(`"${path}" is still on disk after git removed it`);
     } catch (error) {
@@ -206,13 +209,15 @@ export async function deleteMergedBranch(repoDir: string, branch: string, into: 
 /**
  * Remove EMPTY directories under the project's worktree root that git does not list as worktrees:
  * the shell a removal leaves when a process still held the directory (UAT U20). Never touches a
- * registered worktree or a directory with anything in it. Returns what was removed.
+ * registered worktree or a directory with anything in it. Returns what was removed, and the empty
+ * ones a process still holds (`held`), which the caller may retry shortly.
  */
-export async function removeStrayWorktreeDirs(repoDir: string): Promise<string[]> {
+export async function removeStrayWorktreeDirs(repoDir: string): Promise<{ removed: string[]; held: string[] }> {
   const root = worktreeRoot(repoDir);
-  if (!existsSync(root)) return [];
-  const registered = new Set(await registeredWorktrees(repoDir));
   const removed: string[] = [];
+  const held: string[] = [];
+  if (!existsSync(root)) return { removed, held };
+  const registered = new Set(await registeredWorktrees(repoDir));
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const dir = join(root, entry.name);
     if (!entry.isDirectory() || registered.has(normalize(dir))) continue;
@@ -221,10 +226,10 @@ export async function removeStrayWorktreeDirs(repoDir: string): Promise<string[]
       rmdirSync(dir); // fails on a non-empty directory: nothing with content can go
       removed.push(dir);
     } catch {
-      // Still held or no longer empty: the next sweep tries again.
+      if (existsSync(dir)) held.push(dir); // still held by a process that is exiting
     }
   }
-  return removed;
+  return { removed, held };
 }
 
 /** Drop the admin records of worktrees whose directory is gone. */
