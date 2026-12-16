@@ -266,6 +266,7 @@ export const EVENT_TAG: Record<FactoryEventKind, { tone: MergeRow['badge']['tone
   pushRetry: { tone: 'accent', label: 'push' },
   sealBlock: { tone: 'error', label: 'seal' },
   closeRefused: { tone: 'error', label: 'close' },
+  trust: { tone: 'neutral', label: 'trust' },
 };
 
 /** The header's push-failure banner: how many landed merges are not on the remote, and the latest reason. Null when every push went through. */

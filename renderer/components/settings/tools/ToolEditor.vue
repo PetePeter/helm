@@ -59,18 +59,25 @@ function normalizeSubmitSuffix(value?: string): SubmitSuffixOption {
   return '\\r';
 }
 
-/** The CLI families a tool can be mapped onto; '' = not mapped. */
+/**
+ * A CLI tool must name its provider: '' is "not chosen yet" (edits are not saved), 'other' is the
+ * answer for a plain shell or any CLI Helm has no family for, stored as null.
+ */
 const PROVIDER_OPTIONS = [
-  { value: '', label: 'Not mapped' },
+  { value: '', label: 'Choose a provider', disabled: true },
   { value: 'claude', label: 'Claude' },
   { value: 'codex', label: 'Codex' },
   { value: 'copilot', label: 'Copilot' },
+  { value: 'other', label: 'Other / plain shell' },
 ] as const;
 export type ToolProvider = 'claude' | 'codex' | 'copilot';
+const PROVIDER_FAMILIES: readonly string[] = ['claude', 'codex', 'copilot'];
+const NO_PROVIDER_ERROR = 'Choose a provider (Other / plain shell if none fits) before this tool is saved';
 
 export interface ToolEditorData {
   /** Which CLI family this tool speaks; absent = not mapped. */
-  provider?: string;
+  /** null = Other / plain shell; absent = not chosen yet. */
+  provider?: string | null;
   /** Deny rules in force per provider (read only here; edited in cli-types.yaml). */
   denyRulesByProvider?: Record<string, HookDenyRule[]>;
   api?: ToolEditorApiConfig | null;
@@ -233,15 +240,17 @@ const helmActionStop = ref('');
 
 // The kind is fixed at creation; an API tool has Helm run the agent loop itself.
 const toolKind = ref<ToolKind>('cli');
-const provider = ref('');
+/** The dropdown's answer; `provider` is the CLI family it names, '' for Other (no hooks, quota or enforcement). */
+const providerChoice = ref('');
+const provider = computed(() => (PROVIDER_FAMILIES.includes(providerChoice.value) ? providerChoice.value : ''));
 const providerError = ref('');
 async function onProviderChange(event: Event): Promise<void> {
   const next = (event.target as HTMLSelectElement).value;
-  const previous = provider.value;
-  provider.value = next;
+  const previous = providerChoice.value;
+  providerChoice.value = next;
   providerError.value = '';
-  const ok = await props.setProvider?.(formKey, next === '' ? null : next as ToolProvider).catch(() => false);
-  if (ok === false) { provider.value = previous; providerError.value = 'Could not save the provider'; }
+  const ok = await props.setProvider?.(formKey, next === 'other' ? null : next as ToolProvider).catch(() => false);
+  if (ok === false) { providerChoice.value = previous; providerError.value = 'Could not save the provider'; }
 }
 const denyRules = computed(() => props.initialData.denyRulesByProvider?.[provider.value] ?? []);
 function denyRuleWhen(rule: HookDenyRule): string {
@@ -394,7 +403,7 @@ const TABS_BY_KIND: Record<ToolKind, TabId[]> = {
 /** A tab's warning count: hooks missing in the folder, or a CLI tool with no provider. */
 function tabWarnings(id: TabId): number {
   if (id === 'hooks') return props.status?.hook.warns ? 1 : 0;
-  if (id === 'basics') return toolKind.value === 'cli' && !provider.value ? 1 : 0;
+  if (id === 'basics') return toolKind.value === 'cli' && !providerChoice.value ? 1 : 0;
   return 0;
 }
 const tabs = computed(() => TABS_BY_KIND[toolKind.value].map(id => ({ id, label: TAB_LABELS[id], warnings: tabWarnings(id) })));
@@ -492,7 +501,7 @@ function initForm(): void {
   manualContextLimits.value = Boolean(d.contextLimits);
   contextAmber.value = d.contextLimits?.amber ?? 0;
   contextRed.value = d.contextLimits?.red ?? 0;
-  provider.value = d.provider ?? '';
+  providerChoice.value = d.provider === null ? 'other' : d.provider ?? '';
   providerError.value = '';
   keepWarmPrompt.value = d.keepWarmPrompt ?? '';
   bindingProfileId.value = d.bindingProfileId ?? '';
@@ -551,6 +560,10 @@ function removeEnvItem(index: number): void {
 /** The old Save button's checks; false leaves the edit unsaved with its error shown. */
 function validate(): boolean {
   nameError.value = props.validateName?.(name.value) ?? null;
+  if (toolKind.value === 'cli' && !providerChoice.value) {
+    providerError.value = NO_PROVIDER_ERROR;
+    return false;
+  }
   if (nameError.value || !contextLimitsValid.value || !cacheMinutesValid.value) return false;
   if (toolKind.value === 'comfyui') {
     if (!commitComfyProfile()) return false;
@@ -640,7 +653,7 @@ let formKey = '';
 
 const autosave = useAutosave(async () => {
   if (!validate()) {
-    throw new Error(nameError.value ?? (comfyError.value || 'Context warnings: red must be above amber'));
+    throw new Error(nameError.value ?? (providerError.value || comfyError.value || 'Context warnings: red must be above amber'));
   }
   const signature = editSignature.value;
   const ok = await props.save(formKey, collectValues());
@@ -704,8 +717,8 @@ onMounted(async () => {
           <div class="te-grid-2col">
             <div v-if="toolKind === 'cli'" class="te-field">
               <label for="te-provider">Provider</label>
-              <select id="te-provider" ref="providerSelect" :value="provider" class="te-select focusable" @change="onProviderChange">
-                <option v-for="option in PROVIDER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+              <select id="te-provider" ref="providerSelect" :value="providerChoice" class="te-select focusable" @change="onProviderChange">
+                <option v-for="option in PROVIDER_OPTIONS" :key="option.value" :value="option.value" :disabled="'disabled' in option">{{ option.label }}</option>
               </select>
               <p class="te-section__hint">Which CLI family this tool speaks. Decides hooks, injections, role enforcement and quota.</p>
               <p v-if="providerError" class="te-error" role="alert">{{ providerError }}</p>
@@ -721,8 +734,8 @@ onMounted(async () => {
           </div>
         </fieldset>
 
-        <p v-if="toolKind === 'cli' && !provider" class="te-warn" role="status">
-          No provider is set, so hooks, injections, quota and role enforcement are off for this tool.
+        <p v-if="toolKind === 'cli' && !providerChoice" class="te-warn" role="status">
+          No provider is chosen, so edits to this tool are not saved. Pick Other / plain shell if none fits.
           <button type="button" class="te-link focusable" @click="chooseProvider">Choose provider</button>
         </p>
         <AccountCard

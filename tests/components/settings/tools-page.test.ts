@@ -15,7 +15,7 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
 const tool = (key: string, name: string) => ({ key, name, command: name.toLowerCase(), hasInitialPrompt: false, initialPromptCount: 0 });
 const data = (name: string) => ({
   name, env: [], initialPromptDelay: 0, spawnCommand: '', resumeCommand: '', continueCommand: '', renameCommand: '',
-  largeTextAsTempFile: false, submitSuffix: '\r', helmActions: { clear: '', compact: '', export: '' }, initialPrompt: [],
+  largeTextAsTempFile: false, submitSuffix: '\r', helmActions: { clear: '', compact: '', export: '' }, initialPrompt: [], provider: null,
 });
 
 function mountPage(overrides: Record<string, unknown> = {}) {

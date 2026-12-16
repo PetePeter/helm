@@ -31,6 +31,8 @@ const DEFAULT_DATA = {
   submitSuffix: '\\r',
   helmActions: { clear: '', compact: '', export: '' },
   initialPrompt: [] as Array<{ label: string; sequence: string }>,
+  // Other / plain shell: a CLI tool's provider question is answered.
+  provider: null as string | null,
 };
 
 type Saved = { key: string; values: ToolEditorValues };
@@ -312,11 +314,29 @@ describe('ToolEditor', () => {
     expect(saves).toEqual([]);
 
     ok = false;
-    await w.find('#te-provider').setValue('');
+    await w.find('#te-provider').setValue('other');
     await settle();
     expect(calls[1]).toEqual(['tool-1', null]);
     expect(select().value).toBe('codex');
     expect(w.find('[role="alert"]').text()).toContain('Could not save the provider');
+  });
+
+  it('does not save a CLI tool with no provider chosen, says why, and saves once Other / plain shell is picked', async () => {
+    const w = factory({
+      initialData: { ...DEFAULT_DATA, provider: undefined },
+      setProvider: async () => true,
+    });
+    expect((w.find('#te-provider').element as HTMLSelectElement).value).toBe('');
+
+    await w.find('#te-name').setValue('My agent');
+    await settle();
+    expect(saves).toEqual([]);
+    expect(w.find('[role="alert"]').text()).toContain('Choose a provider (Other / plain shell if none fits)');
+
+    await w.find('#te-provider').setValue('other');
+    await w.find('#te-name').setValue('My agent 2');
+    await settle();
+    expect(lastSaved()?.name).toBe('My agent 2');
   });
 
   it('shows the deny rules of the mapped provider read only, following a provider change', async () => {

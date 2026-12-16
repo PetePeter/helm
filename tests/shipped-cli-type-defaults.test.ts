@@ -43,10 +43,10 @@ describe('shipped cli-types.yaml', () => {
     expect(comfyTypes).toEqual([]);
   });
 
-  it('maps each agent type to its provider up front — the shell stays unmapped', () => {
+  it('maps each agent type to its provider up front — the shell is Other / plain shell (null)', () => {
     // Shipped WITH the provider field so the load-time auto-migration has
     // nothing to stamp and the file stays byte-pristine on first load.
-    expect(entries.map(([, c]) => c.provider)).toEqual(['claude', 'codex', 'copilot', undefined]);
+    expect(entries.map(([, c]) => c.provider)).toEqual(['claude', 'codex', 'copilot', null]);
   });
 
   it('ships the same shell deletion guardrail for Claude, Codex, and Copilot', () => {

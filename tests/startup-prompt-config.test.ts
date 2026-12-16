@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as YAML from 'yaml';
 import { ConfigLoader } from '../src/config/loader.js';
+import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST, LEGACY_TRUST_FOLDER_PROMPT } from '../src/config/startup-prompt-rules.js';
 
 const profileDir = mkdtempSync(path.join(tmpdir(), 'helm-startup-prompts-'));
 const ids = {
@@ -12,6 +13,10 @@ const ids = {
   claudePath: '91000000-0000-4000-8000-000000000003',
   unknown: '91000000-0000-4000-8000-000000000004',
   copilot: '91000000-0000-4000-8000-000000000005',
+  claudeSeeded: '91000000-0000-4000-8000-000000000006',
+  claudeOwn: '91000000-0000-4000-8000-000000000007',
+  codexSeeded: '91000000-0000-4000-8000-000000000008',
+  copilotSeeded: '91000000-0000-4000-8000-000000000009',
 };
 
 writeFileSync(path.join(profileDir, 'settings.yaml'), YAML.stringify({
@@ -24,6 +29,11 @@ writeFileSync(path.join(profileDir, 'cli-types.yaml'), YAML.stringify({
   [ids.codexOff]: { id: ids.codexOff, name: 'Codex Off', displayName: 'Codex Off', spawnCommand: 'codex', startupPrompts: [] },
   [ids.claudePath]: { id: ids.claudePath, name: 'Claude Path', displayName: 'Claude Path', spawnCommand: '"C:\\Tools\\claude.exe" --session-id x' },
   [ids.unknown]: { id: ids.unknown, name: 'Custom', displayName: 'Custom', spawnCommand: 'my-agent' },
+  // Seeded before Claude Code changed its trust wording: only the legacy rule.
+  [ids.claudeSeeded]: { id: ids.claudeSeeded, name: 'Claude Seeded', displayName: 'Claude Seeded', spawnCommand: 'claude', provider: 'claude', startupPrompts: [LEGACY_TRUST_FOLDER_PROMPT] },
+  [ids.claudeOwn]: { id: ids.claudeOwn, name: 'Claude Own', displayName: 'Claude Own', spawnCommand: 'claude', provider: 'claude', startupPrompts: [{ regex: 'my own rule' }] },
+  [ids.codexSeeded]: { id: ids.codexSeeded, name: 'Codex Seeded', displayName: 'Codex Seeded', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder' }] },
+  [ids.copilotSeeded]: { id: ids.copilotSeeded, name: 'Copilot Seeded', displayName: 'Copilot Seeded', spawnCommand: 'copilot', provider: 'copilot', startupPrompts: [{ regex: 'confirm\\s+folder\\s+trust' }] },
   [ids.copilot]: { id: ids.copilot, name: 'Copilot Custom', displayName: 'Copilot Custom', spawnCommand: 'copilot --agent' },
 }), 'utf8');
 
@@ -33,14 +43,28 @@ loader.load();
 describe('ConfigLoader.getStartupPrompts', () => {
   it('uses the launch command when custom CLI types omit startupPrompts', () => {
     const rules = loader.getStartupPrompts(ids.codex);
-    expect(rules).toHaveLength(2);
-    expect(rules.map(rule => rule.regex)).toEqual(expect.arrayContaining([
+    expect(rules.map(rule => rule.regex)).toEqual([
       expect.stringContaining('contents'),
       expect.stringContaining('allow'),
-    ]));
+      CODEX_FOLDER_TRUST.rule.regex,
+    ]);
     expect(loader.getStartupPrompts(ids.claudePath)[0].regex).toContain('files');
     expect(loader.getStartupPrompts(ids.copilot)[0].regex).toContain('confirm');
     expect(loader.getStartupPrompts(ids.unknown)).toEqual([]);
+  });
+
+  it.each([
+    ['claude', ids.claudeSeeded, CLAUDE_FOLDER_TRUST],
+    ['codex', ids.codexSeeded, CODEX_FOLDER_TRUST],
+    ['copilot', ids.copilotSeeded, COPILOT_FOLDER_TRUST],
+  ])("adds %s's current folder-trust rule beside a seeded legacy list", (_provider, id, prompt) => {
+    const rules = loader.getStartupPrompts(id).map(rule => rule.regex);
+    expect(rules).toHaveLength(2);
+    expect(rules.at(-1)).toBe(prompt.rule.regex);
+  });
+
+  it('leaves a list the user wrote alone', () => {
+    expect(loader.getStartupPrompts(ids.claudeOwn)).toEqual([{ regex: 'my own rule' }]);
   });
 
   it('respects an explicit empty list as disabled', () => {

@@ -593,6 +593,7 @@ describe('ConfigLoader', () => {
       loader.load();
       addCli(loader, 'timer', 'Timer', [], 0, { cacheExpireMinutes: 0 });
       const id = cliRef(loader, 'timer');
+      loader.setCliTypeProvider(id, null);
       const reread = () => { const l = new ConfigLoader(TEST_DIR); l.load(); return l.getCliTypeEntry(id)!; };
       expect(reread().cacheExpireMinutes).toBe(0);
 
@@ -834,9 +835,22 @@ describe('ConfigLoader', () => {
       expect(loader.getCliTypeEntry(cliRef(loader, 'claude-code'))!.largeTextAsTempFile).toBeUndefined();
     });
 
+    it('refuses to save a CLI tool until its provider is chosen; Other (null) is a choice, and API tools need none', () => {
+      loader.load();
+      const id = addCli(loader, 'unmapped', 'Unmapped', [], 0, {});
+      expect(() => loader.updateCliType(id, 'Unmapped', [], 0, {})).toThrow(/Choose a provider for Unmapped \(Other \/ plain shell if none fits\)/);
+
+      loader.setCliTypeProvider(id, null);
+      expect(() => loader.updateCliType(id, 'Unmapped', [], 0, {})).not.toThrow();
+
+      const apiId = addCli(loader, 'api-tool', 'API Tool', [], 0, { api: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'm' } });
+      expect(() => loader.updateCliType(apiId, 'API Tool', [], 0, {})).not.toThrow();
+    });
+
     it('updateCliType toggles mouseTracking and omits the false default', () => {
       loader.load();
       addCli(loader, 'mouse-tool', 'Mouse Tool', [], 0, { mouseTracking: true });
+      loader.setCliTypeProvider(cliRef(loader, 'mouse-tool'), 'claude');
       expect(loader.getCliTypeEntry(cliRef(loader, 'mouse-tool'))!.mouseTracking).toBe(true);
 
       loader.updateCliType(cliRef(loader, 'mouse-tool'), 'Mouse Tool', [], 0, { mouseTracking: false });

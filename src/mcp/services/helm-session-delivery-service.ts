@@ -24,6 +24,8 @@ import {
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
 import { scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
+import { isShowingStartupPrompt, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
+import { parseSequence } from '../../input/sequence-parser.js';
 import {
   buildLargeTextTempFileNotice,
   shouldSendLargeTextAsTempFile,
@@ -309,6 +311,8 @@ export class HelmSessionDeliveryService {
       throw new Error('Cannot send a message from a session to itself — sender and receiver must be different sessions');
     }
     assertSessionWritable(session);
+    // Its submit would answer the prompt; Claude's folder trust answers "No, exit" and the CLI quits.
+    if (isShowingStartupPrompt(session)) throw new Error(startupPromptRefusal(session));
     const held = this.holdBehindHandover(session.id, () => this.sendText(sessionRef, text, options, false), mayHold);
     if (held) return { ...held, ...reportTargetBusy(session, false) };
     const hasComfyImageInput = Boolean(options?.comfyInputImagePath || options?.comfyInputAttachmentIds?.length);
@@ -510,6 +514,10 @@ export class HelmSessionDeliveryService {
     }
     if (session.comfyUiTool) {
       throw new Error('ComfyUI sessions accept prompts through chat; terminal input is disabled.');
+    }
+    // Bare keys stay allowed, so a caller can still move a prompt's cursor; an Enter would answer it.
+    if (isShowingStartupPrompt(session) && sequenceSubmits(sequence, options.impliedSubmit ?? false)) {
+      throw new Error(startupPromptRefusal(session));
     }
     // Keys disturb a compacting TUI and reset the silence the handover waits on.
     const held = this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), mayHold);
@@ -925,4 +933,12 @@ export class HelmSessionDeliveryService {
     }
     return nameMatches[0] ?? null;
   }
+}
+
+/** Whether delivering `sequence` would press Enter. */
+function sequenceSubmits(sequence: string, impliedSubmit: boolean): boolean {
+  const actions = parseSequence(sequence);
+  if (actions.some(action => action.type === 'noSubmit')) impliedSubmit = false;
+  return impliedSubmit || actions.some(action =>
+    (action.type === 'key' && (action.key === 'Enter' || action.key === 'Send')) || (action.type === 'text' && /[\r\n]/.test(action.value)));
 }

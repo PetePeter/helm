@@ -404,10 +404,13 @@ export function useSettingsController(options: {
       const toolsData = await toolsClient.toolsGetAll();
       const value = toolsData?.cliTypes?.[key];
       if (!value) return null;
-      return addToolFrom({
+      const id = await addToolFrom({
         ...buildToolEditorData(value, key),
         name: makeUniqueCloneName(value.displayName || value.name || key),
       }, `Cloned ${getCliDisplayName(key)} to`);
+      // The copy answers the provider question the same way, or it could not be saved.
+      if (id && value.provider !== undefined) await setToolProvider(id, value.provider);
+      return id;
     } catch (error) {
       console.error('Failed to clone CLI type:', error);
       return null;
@@ -441,7 +444,7 @@ export function useSettingsController(options: {
       await loadToolEditorProfiles();
       return {
         ...buildToolEditorData(value, key),
-        provider: value.provider ?? '',
+        provider: value.provider,
         denyRulesByProvider: denyRulesByProvider(toolsData.cliTypes),
       };
     } catch (error) {

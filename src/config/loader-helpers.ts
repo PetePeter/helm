@@ -97,6 +97,18 @@ export interface ComfyUiToolConfig {
   profiles: ComfyUiProfileConfig[];
 }
 
+/** A tool that runs a CLI in its PTY (not an API agent loop, not a ComfyUI chat): it must name its provider. */
+export function isCliTool(config: { api?: unknown; comfyUi?: unknown }): boolean {
+  return !config.api && !config.comfyUi;
+}
+
+/** Why a CLI tool with no provider is not saved. null (Other / plain shell) is an answer; absent is not. */
+export function missingProviderError(config: { api?: unknown; comfyUi?: unknown; provider?: unknown }, name: string): string | null {
+  return isCliTool(config) && config.provider === undefined
+    ? `Choose a provider for ${name} (Other / plain shell if none fits) before saving it`
+    : null;
+}
+
 export type CliTypeOptions = {
   /** API tool block; null clears it on update. */
   api?: ApiToolConfig | null;
