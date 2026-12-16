@@ -203,6 +203,11 @@ resolver hangs off the `SessionManager` (like the spawn cwd context) rather than
 being passed by each caller, a resume re-reads the role from the session row, and
 recycle-bin entries carry `factoryRoleId` / `factoryId`.
 
+A factory session is **not restorable from the recycle bin** (P-2586): its place in the tree and
+its worktree are gone by then. The one shared restorer (desktop, MCP `recycle_bin_restore`,
+phone) refuses an entry with a `factoryId`; the bin still lists it, and `factory_cleanup` still
+reads it.
+
 The parent link is the existing `createdBySessionId` / `reportsTo`; no second
 hierarchy is stored.
 
@@ -218,37 +223,29 @@ graph TD
     T["targetBranch (main checkout)<br/>factory manager"] --> S["S-checkout-flow<br/>sequence manager"]
     S --> W1["P-0004-add-cart<br/>worker"]
     S --> W2["P-0005-pay-button<br/>worker"]
-    W1 -.->|detached checkout review-P-0004-add-cart| R[reviewer]
+    W1 -.->|reviewer works in W1's worktree| R[reviewer]
     W1 -->|factory_merge by the SM| S
     S -->|factory_merge by the FM, then push| T
 ```
 
 A sequence manager is `write: none` yet still has a worktree: it exists so Helm can
 merge its workers into it. A reviewer neither writes nor spawns, so it has nothing to
-merge and gets no branch. It gets a **detached checkout of the branch it reviews** instead.
+merge and gets no branch. It works **in the worktree of the worker it reviews** instead.
 
-### Reviewers: one per review, with tests on a checkout of their own
+### Reviewers: one per review, in the worker's worktree
 
-In UAT the reviewer started in the project directory, which was checked out on the target
-branch. It could only read `git show` there, and nobody in the factory ever ran the tests on the
-branch being merged. A reused reviewer also kept the name of its first review.
+In UAT the reviewer started in the project directory, on the target branch, so nobody ran the
+tests on the branch being merged. A separate detached review checkout fixed that but cost a
+second worktree per review and its own cleanup; the user chose the simpler shape (P-2586).
 
 - `factory_spawn` with `roleId: reviewer` **requires `reviewOf`**: a worker (session id or name)
-  that the caller spawned and that has a branch of its own. Helm runs `git worktree add --detach`
-  at that branch's tip, under `<repo>.helm-worktrees/review-<branch>`. Detached means the branch
-  stays free for its own worktree, and there is no ref to clean up.
-- The reviewer session is **named after the branch** (`review-<branch>`), whatever `name` says,
-  so the name always follows the work under review.
-- The reviewer runs the project's tests in that checkout and reports the result with its verdict.
-  Build and test artefacts land in the checkout, never in the main working tree.
-- **When the reviewer's session goes, however it goes, the checkout goes with it.** That covers
-  a close, a crash (forced removal), a failed start and Helm's own cleanup. It is the only
-  removal Helm forces: what is in it is disposable. A reviewer's checkout is not a branch of its
-  own, so the close gate lets it close and `factory_merge` refuses it.
+  that the caller spawned and that has a branch of its own. The reviewer starts in **that
+  worker's worktree**, on its branch, and runs the tests there.
+- The reviewer has no `factoryBranch`, so the worktree is never its own: the close gate lets it
+  close, `factory_merge` refuses it, and closing or crashing it never removes or sweeps the
+  worker's worktree or branch.
 - **A fresh reviewer per review.** The SM closes the reviewer after its verdict, and a
-  re-review after fixes starts a new one at the new tip. A name a live reviewer still works in
-  gets a suffix (`review-<branch>-2`). A leftover checkout that no session works in is replaced.
-  The name never makes the spawn fail.
+  re-review after fixes starts a new one.
 
 ## Spawning, worktrees and caps
 
