@@ -1121,8 +1121,13 @@ export class HelmFactoryService {
       this.deps.sessionService.hardCloseSession(manager.sessionId);
       logger.info(`[Factory] ${factory.name}: closed sequence manager ${manager.name} (${manager.sessionId}) of "${sequence.title}"`);
     }
-    const steps = await this.removeSequenceBranch(factory, branch).catch((error): FactoryMergeStep[] =>
-      [{ step: 'remove worktree', ok: false, detail: error instanceof Error ? error.message : String(error) }]);
+    // Each manager's recorded branch; the title slug only when none is recorded.
+    const branches = [...new Set(managers.map(m => m.branch).filter((b): b is string => !!b && b !== factory.targetBranch))];
+    const steps: FactoryMergeStep[] = [];
+    for (const target of branches.length ? branches : [branch]) {
+      steps.push(...await this.removeSequenceBranch(factory, target).catch((error): FactoryMergeStep[] =>
+        [{ step: 'remove worktree', ok: false, detail: `${target}: ${error instanceof Error ? error.message : String(error)}` }]));
+    }
     const leftBehind = steps.filter(step => !step.ok).map(step => `${step.step}: ${step.detail}`);
     for (const step of steps) logger[step.ok ? 'info' : 'warn'](`[Factory] ${factory.name}: ${step.step} for "${sequence.title}": ${step.detail}`);
     this.factories().removeSequence(factory.id, sequence.id);

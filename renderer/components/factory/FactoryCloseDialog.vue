@@ -5,7 +5,8 @@
  * and the typed name matches exactly; warnings show but never block. factory:delete applies the
  * same rule again, so a refusal (the floor changed in between) is shown inline.
  *
- * `sequenceId` narrows the check to one sequence, for the remove-sequence action (P-2597).
+ * `sequence` switches it to removing that one sequence (P-2597): the check is scoped to it, the
+ * confirm is its title, and factory:remove-sequence applies the scoped rule again.
  *
  * Gamepad: D-pad moves between the name field, Cancel and Close (focus starts on Cancel);
  * A activates; B closes. Not a ConfirmDialog: its digit/space interception would eat typing.
@@ -17,7 +18,7 @@ import { useAppStore } from '../../stores/app.js';
 import { useFactories } from '../../stores/factories.js';
 import { factoryClient } from '../../ipc/clients.js';
 import { toDirection } from '../../utils.js';
-import { canClose, CLOSE_CHECK_LABELS, createRechecker, refusalText } from '../../factory/close-dialog.js';
+import { canClose, CLOSE_CHECK_LABELS, closeDialogText, createRechecker, refusalText } from '../../factory/close-dialog.js';
 import type { CloseReadiness } from '../../../src/session/factory-close.js';
 
 const MODAL_ID = 'factory-close';
@@ -28,9 +29,9 @@ type Stop = typeof STOPS[number];
 const props = defineProps<{
   visible: boolean;
   factory: { id: string; name: string };
-  sequenceId?: string;
+  sequence?: { id: string; title: string };
 }>();
-const emit = defineEmits<{ 'update:visible': [value: boolean]; closed: [factoryId: string] }>();
+const emit = defineEmits<{ 'update:visible': [value: boolean]; closed: [factoryId: string]; removed: [sequenceId: string] }>();
 
 const appStore = useAppStore();
 const store = useFactories();
@@ -45,14 +46,15 @@ const typed = ref('');
 const stop = ref<Stop>('cancel');
 const nameInput = ref<HTMLInputElement | null>(null);
 
-const tag = () => `${props.factory.name} (${props.factory.id})${props.sequenceId ? ` sequence ${props.sequenceId}` : ''}`;
+const tag = () => `${props.factory.name} (${props.factory.id})${props.sequence ? ` sequence ${props.sequence.title} (${props.sequence.id})` : ''}`;
+const text = computed(() => closeDialogText(props.factory.name, props.sequence?.title));
 const enabled = computed(() => canClose({
-  readiness: readiness.value, checking: checking.value, closing: closing.value, typed: typed.value, name: props.factory.name,
+  readiness: readiness.value, checking: checking.value, closing: closing.value, typed: typed.value, name: text.value.confirmName,
 }));
 const failing = computed(() => readiness.value?.checks.filter(check => !check.ok).length ?? 0);
 
 const rechecker = createRechecker(
-  () => factoryClient.factoryCloseCheck(props.factory.id, props.sequenceId),
+  () => factoryClient.factoryCloseCheck(props.factory.id, props.sequence?.id),
   result => {
     if ('readiness' in result) {
       readiness.value = result.readiness;
@@ -87,16 +89,23 @@ async function confirm(): Promise<void> {
   if (!enabled.value) return;
   closing.value = true;
   refusal.value = null;
-  console.info(`[FactoryClose] close attempt ${tag()}`);
+  console.info(`[FactoryClose] ${props.sequence ? 'remove' : 'close'} attempt ${tag()}`);
   try {
-    const result = await factoryClient.factoryDelete(props.factory.id);
-    console.info(`[FactoryClose] closed ${tag()}; sessions closed: ${result.closedSessionIds.join(', ') || 'none'}`);
-    emit('closed', props.factory.id);
+    if (props.sequence) {
+      const result = await factoryClient.factoryRemoveSequence(props.factory.id, props.sequence.id);
+      console.info(`[FactoryClose] removed ${tag()}; sessions closed: ${result.closedSessionIds.join(', ') || 'none'}`
+        + `${result.leftBehind.length ? `; left behind: ${result.leftBehind.join(' | ')}` : ''}${result.notes.length ? `; ${result.notes.join('; ')}` : ''}`);
+      emit('removed', props.sequence.id);
+    } else {
+      const result = await factoryClient.factoryDelete(props.factory.id);
+      console.info(`[FactoryClose] closed ${tag()}; sessions closed: ${result.closedSessionIds.join(', ') || 'none'}`);
+      emit('closed', props.factory.id);
+    }
     dismiss();
     await store.refresh();
   } catch (error) {
     refusal.value = refusalText(error);
-    console.warn(`[FactoryClose] close refused ${tag()}:`, refusal.value);
+    console.warn(`[FactoryClose] ${props.sequence ? 'remove' : 'close'} refused ${tag()}:`, refusal.value);
     rechecker.now();
   } finally {
     closing.value = false;
@@ -152,13 +161,13 @@ defineExpose({ handleButton, stop });
 
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="modal-overlay modal--visible" role="dialog" aria-label="Close factory">
+    <div v-if="visible" class="modal-overlay modal--visible" role="dialog" :aria-label="text.action">
       <div class="modal factory-close">
         <div class="modal-header">
-          <h3 class="modal-title">Close factory {{ factory.name }}?</h3>
+          <h3 class="modal-title">{{ text.title }}</h3>
         </div>
         <div class="modal-body factory-close__body">
-          <p class="factory-close__lead">Closing is allowed only when every check passes.</p>
+          <p class="factory-close__lead">{{ text.lead }}</p>
 
           <p v-if="checkError" class="factory-close__error" role="alert">Could not check: {{ checkError }}</p>
           <p v-else-if="!readiness" class="factory-close__checking" role="status">Checking…</p>
@@ -184,22 +193,22 @@ defineExpose({ handleButton, stop });
           </p>
 
           <p v-if="readiness?.ok" class="factory-close__scope">
-            <b>Removed:</b> the factory record, its asks and floor log. The FM session closes.<br>
-            <b>Kept:</b> plans, sequences, the repo and its branches.
+            <b>Removed:</b> {{ text.removed }}<br>
+            <b>Kept:</b> {{ text.kept }}
           </p>
 
           <label class="factory-close__field">
-            <span>Type the factory name to confirm</span>
+            <span>{{ text.nameLabel }}</span>
             <input
               ref="nameInput"
               v-model="typed"
               class="factory-close__input"
               :class="{ 'factory-close__input--focused': stop === 'name' }"
-              :placeholder="factory.name"
+              :placeholder="text.confirmName"
               :disabled="!readiness?.ok"
               spellcheck="false"
               autocomplete="off"
-              aria-label="Factory name"
+              :aria-label="sequence ? 'Sequence title' : 'Factory name'"
               @focus="stop = 'name'"
             >
           </label>
@@ -221,7 +230,7 @@ defineExpose({ handleButton, stop });
             :disabled="!enabled"
             :class="{ 'app-button--focused': stop === 'close', 'factory-close__danger': enabled }"
             @click="confirm"
-          >{{ closing ? 'Closing…' : 'Close factory' }}</AppButton>
+          >{{ closing ? text.busy : text.action }}</AppButton>
         </div>
       </div>
     </div>
