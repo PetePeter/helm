@@ -70,6 +70,19 @@ export class TerminalScreenBuffer {
     );
   }
 
+  /** The rows on screen now (no scrollback), once every write so far has been applied. */
+  async viewport(sessionId: string): Promise<string[]> {
+    const terminal = this.terminals.get(sessionId);
+    if (!terminal) return [];
+    await this.pendingWrites.get(sessionId);
+    if (this.terminals.get(sessionId) !== terminal) return [];
+
+    const buffer = terminal.buffer.active;
+    return Array.from({ length: terminal.rows }, (_, index) =>
+      buffer.getLine(buffer.baseY + index)?.translateToString(true) ?? '',
+    );
+  }
+
   clear(sessionId: string): void {
     this.pendingFlushes.get(sessionId)?.();
     this.pendingFlushes.delete(sessionId);

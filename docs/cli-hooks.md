@@ -322,6 +322,10 @@ pressure alerts and stop nudges, and can add an alert alongside a PreToolUse
 decision. Each context source is independently optional — and **null** (send
 nothing) is the common case by design:
 
+- **SessionStart** also marks the CLI ready for its first instruction: until it fires (or the
+  60-second startup window ends) text deliveries to a hooked session are held, so a first prompt
+  never lands under a folder-trust dialog that has not painted yet. See
+  [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).
 - **SessionStart** — the **Session instructions** injection (standing rules
   for every hooked session; default `Call session_info…`), then the session's claimed plan, its
   mission, and any pending handover note, out-of-band at startup and again after compaction or clear.

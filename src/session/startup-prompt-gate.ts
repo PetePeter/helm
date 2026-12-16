@@ -19,14 +19,22 @@ export function startupPromptRefusal(session: Pick<SessionInfo, 'name'>): string
 
 /**
  * Resolves once the session is past its startup prompt, or gone. No time budget: a person may take
- * as long as they like to answer, and the alternative is answering "No, exit" for them.
+ * as long as they like to answer, and the alternative is answering "No, exit" for them. `isHeld`
+ * asks the StartupPromptWatcher, which reads the screen fresh, so a prompt painted after the last
+ * output check still holds the write; `blockedOn` covers a session it no longer watches.
  */
 export async function waitWhileStartupPrompt(
   sessionId: string,
-  deps: { getSession: (sessionId: string) => Pick<SessionInfo, 'blockedOn'> | null | undefined; isAlive: (sessionId: string) => boolean; pollMs?: number },
+  deps: {
+    getSession: (sessionId: string) => Pick<SessionInfo, 'blockedOn'> | null | undefined;
+    isAlive: (sessionId: string) => boolean;
+    isHeld?: (sessionId: string) => Promise<boolean>;
+    pollMs?: number;
+  },
 ): Promise<void> {
   const pollMs = deps.pollMs ?? STARTUP_PROMPT_POLL_MS;
-  while (deps.isAlive(sessionId) && isShowingStartupPrompt(deps.getSession(sessionId))) {
+  const held = async () => isShowingStartupPrompt(deps.getSession(sessionId)) || (await deps.isHeld?.(sessionId) ?? false);
+  while (deps.isAlive(sessionId) && await held()) {
     await new Promise<void>(resolve => setTimeout(resolve, pollMs));
   }
 }

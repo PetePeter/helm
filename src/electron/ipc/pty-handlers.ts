@@ -145,10 +145,11 @@ export function setupPtyHandlers(
     const ownerManager = managerFor(sessionId);
     return !!ownerManager && !ownerManager.getSession(sessionId)?.frozen;
   });
-  // Held, not dropped: a queued first prompt waits out the CLI's startup prompt, then lands.
+  // Held, not dropped: a queued first prompt waits out the CLI's startup prompt (or, for a hooked CLI, its readiness), then lands.
   ptyManager.setDeliveryGate(sessionId => waitWhileStartupPrompt(sessionId, {
     getSession: sid => managerFor(sid)?.getSession(sid),
     isAlive: sid => ptyManager.has(sid),
+    isHeld: sid => ownerFor(sid)?.startupPromptWatcher.isHoldingDelivery(sid) ?? Promise.resolve(false),
   }));
 
   // pty:write - Write data to a session's PTY stdin

@@ -215,6 +215,8 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const startupPromptWatcher = new StartupPromptWatcher({
     getPrompts: cliType => configLoader.getStartupPrompts(cliType),
     updateSession: (sessionId, updates) => sessionManager.updateSession(sessionId, updates),
+    readScreen: sessionId => ptyManager.getTerminalViewport(sessionId),
+    awaitsReady: sessionId => sessionManager.getSession(sessionId)?.hooked === true,
   });
 
   return {
