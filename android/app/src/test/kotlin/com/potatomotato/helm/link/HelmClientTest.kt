@@ -424,6 +424,23 @@ class HelmClientTest {
         assertFalse(client.sessions.chats.thread("s1").single().fromPhone)
     }
 
+    /** E11: a LAN pairing has no advertised name, so the desktop showed the machineId UUID. */
+    @Test
+    fun `link up tells the desktop this phone's name`() {
+        client.deviceName = "Pixel 9"
+        client.onLinkUp()
+
+        val info = sent.map { JSONObject(String(it, Charsets.UTF_8)) }.single { it.getString("method") == "__device_info__" }
+        assertEquals("Pixel 9", info.getJSONObject("params").getString("name"))
+    }
+
+    @Test
+    fun `no name means no device info call`() {
+        client.onLinkUp()
+
+        assertTrue(sent.none { JSONObject(String(it, Charsets.UTF_8)).getString("method") == "__device_info__" })
+    }
+
     /** Regression: a second desktop's live pushes were dropped under the first one's higher seq. */
     @Test
     fun `a chat record is counted against the desktop the link is up with`() {

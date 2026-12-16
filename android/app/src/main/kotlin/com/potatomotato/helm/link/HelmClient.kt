@@ -154,8 +154,22 @@ class HelmClient(
         sessions.state.forget()
     }
 
-    /** A newly usable channel reports the held chat cursor and refreshes sessions. */
-    fun onLinkUp(): Boolean = sessions.onLinkUp()
+    /**
+     * What this phone is called, told to the desktop on every link up so its
+     * device list never shows the machineId (a LAN pairing carries no name).
+     * Settable for the same reason as [machineId]; empty sends nothing.
+     */
+    var deviceName: String = ""
+
+    /**
+     * A newly usable channel names this phone, reports the held chat cursor and
+     * refreshes sessions. The name is fire-and-forget: the desktop keeps it only
+     * over its machineId fallback, so re-sending on every link costs nothing.
+     */
+    fun onLinkUp(): Boolean {
+        if (deviceName.isNotBlank()) call(METHOD_DEVICE_INFO, linkedMapOf<String, Any>("name" to deviceName)) {}
+        return sessions.onLinkUp()
+    }
 
     /** One decrypted application message. Never throws: the link outlives its payloads. */
     fun onInbound(payload: ByteArray) {
@@ -380,6 +394,9 @@ class HelmClient(
          * which is also why it needs no allow-list entry.
          */
         internal const val METHOD_CHAT_CURSOR = "__chat_cursor__"
+
+        /** Reserved meta-method: this phone's name (desktop `RESERVED_DEVICE_INFO_METHOD`). */
+        internal const val METHOD_DEVICE_INFO = "__device_info__"
 
         /** Reserved meta-method: delete journal messages by seq / originId (desktop `RESERVED_CHAT_DELETE_METHOD`). */
         internal const val METHOD_CHAT_DELETE = "__chat_delete__"
