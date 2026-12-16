@@ -69,9 +69,9 @@ describe('factory_spawn on a weaker tool', () => {
   });
 
   it('adds nothing when the tool enforces the role fully', async () => {
-    const { h, sm } = await team();
+    const { h, sm, worker } = await team();
     const { posted } = harness(h);
-    const result = await h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId: 'claude-code' });
+    const result = await h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId: 'claude-code', reviewOf: worker.sessionId });
     expect(result).not.toHaveProperty('roleWarning');
     expect(posted).toEqual([]);
   });

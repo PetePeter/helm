@@ -49,10 +49,10 @@ const FINISHING: Record<string, string> = {
   [FACTORY_MANAGER_ROLE_ID]:
     'Land a finished sequence with factory_merge (Helm pushes the target branch for you; if that push fails, retry with factory_push). Need a decision from the user? factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   [SEQUENCE_MANAGER_ROLE_ID]:
-    'Have each finished worker reviewed, then land it with factory_merge, then tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
+    'Have each finished worker reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf the worker) and close that reviewer after its verdict, then land the work with factory_merge, then tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:
     'Commit your work in your worktree, then tell your parent you are done with session_send_text. Do not merge, push or touch branches: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
-  reviewer: 'Report your findings to the session that spawned you with session_send_text, then stop. You change nothing.',
+  reviewer: 'Your working directory is a detached checkout of the branch you review. Run the project\'s tests there, then report the test result and your findings to the session that spawned you with session_send_text, then stop. You change no source files.',
 };
 
 /** The full block for SessionStart: brief first, then the facts about this session. */

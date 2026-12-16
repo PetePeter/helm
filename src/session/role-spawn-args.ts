@@ -49,7 +49,7 @@ export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | nul
         throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
       }
       const settings = `--settings "${options.claudeSettingsPath}"`;
-      return role.write === 'none' ? `--disallowedTools Edit,MultiEdit,Write,NotebookEdit ${settings}` : settings;
+      return role.write === 'none' ? `--disallowedTools Edit,Write,NotebookEdit ${settings}` : settings;
     }
     default:
       return '';

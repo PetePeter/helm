@@ -64,6 +64,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
       const projectId = info.workingDir ? projectStore.findByPath(info.workingDir)?.id : undefined;
       sessions.set(info.id, { ...info, ...(projectId ? { projectId } : {}) });
     },
+    // Emits session:updated like the real SessionManager, so update listeners (factory ask settling, merge idle wait) run.
     updateSession: (id: string, update: Record<string, any>) => {
       sessions.set(id, { ...sessions.get(id), ...update });
       sessionManager.emit('session:updated', { ...sessions.get(id), timestamp: Date.now() });
@@ -79,7 +80,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
         if (blocked) throw new Error(blocked);
       }
       sessions.delete(id);
-      sessionManager.emit('session:removed', { sessionId: id, session, timestamp: Date.now() });
+      sessionManager.emit('session:removed', { sessionId: id, session: { ...session }, timestamp: Date.now() });
     },
     setSessionFrozen: (id: string, frozen: boolean) => { sessions.set(id, { ...sessions.get(id), frozen }); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),

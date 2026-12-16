@@ -25,7 +25,9 @@ describe('roleSpawnArgs', () => {
     expect(roleSpawnArgs(role('worker'), 'claude', { claudeSettingsPath: SETTINGS })).toContain(`--settings "${SETTINGS}"`);
     const manager = roleSpawnArgs(role('factory-manager'), 'claude', { claudeSettingsPath: SETTINGS });
     expect(manager).toContain(`--settings "${SETTINGS}"`);
-    for (const tool of ['Edit', 'MultiEdit', 'Write', 'NotebookEdit']) expect(manager).toContain(tool);
+    for (const tool of ['Edit', 'Write', 'NotebookEdit']) expect(manager).toContain(tool);
+    // Current Claude Code has no MultiEdit; denying it makes the CLI warn "matches no tool".
+    expect(manager).not.toContain('MultiEdit');
     expect(roleSpawnArgs(role('worker'), 'claude', { claudeSettingsPath: SETTINGS })).not.toContain('--disallowedTools');
   });
 

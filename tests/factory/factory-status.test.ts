@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { makeFactoryHarness, team } from './factory-harness.js';
+import { deliverPromptSequenceToSession } from '../../src/session/sequence-delivery.js';
 import type { ChatBroker } from '../../src/session/chat/chat-broker.js';
 import type { FactoryStatus } from '../../src/types/factory.js';
 
@@ -184,6 +185,47 @@ describe('factory_ask / factory_settle', () => {
     expect(((await call('factory_status', {})) as FactoryStatus).factories[0].asks).toEqual([]);
     expect(posted).toHaveLength(1);
     expect(await call('factory_settle', {}, fm.id)).toMatchObject({ settled: false });
+  });
+
+  // U4: the user answered in the manager's own terminal (or chat), the manager acted on it and never called
+  // factory_settle — the floor kept showing a stale question. A human-sent prompt now settles it.
+  it('settles when a human prompt reaches the asker after the ask, noting it was answered outside factory_ask', async () => {
+    const { h, factory, fm } = await team();
+    withChat(h);
+    await callAs(h)('factory_ask', { question: 'Ship?', why: 'W' }, fm.id);
+    const askedAt = h.factories.get(factory.id)!.asks![0].at;
+
+    h.sessionManager.updateSession(fm.id, { lastUserPromptAt: askedAt + 1, lastUserPromptSource: 'terminal' });
+
+    expect(h.factories.get(factory.id)?.asks ?? []).toEqual([]);
+    expect(h.factories.get(factory.id)?.settledAsks).toEqual([expect.objectContaining({ sessionId: fm.id, question: 'Ship?', answer: 'answered outside factory_ask' })]);
+    expect(h.sessions.get(fm.id)?.surfaced).toBe(false);
+  });
+
+  it('does not settle on a human prompt from before the ask (a stale stamp, e.g. restored after restart)', async () => {
+    const { h, factory, fm } = await team();
+    withChat(h);
+    await callAs(h)('factory_ask', { question: 'Ship?', why: 'W' }, fm.id);
+    const askedAt = h.factories.get(factory.id)!.asks![0].at;
+    h.sessionManager.updateSession(fm.id, { lastUserPromptAt: askedAt - 1, lastUserPromptSource: 'chat' });
+    expect(h.factories.get(factory.id)?.asks).toHaveLength(1);
+  });
+
+  it('does not settle on a prompt Helm delivers itself: a scheduler prompt or another session\'s message', async () => {
+    const { h, factory, fm, sm } = await team();
+    withChat(h);
+    await callAs(h)('factory_ask', { question: 'Ship?', why: 'W' }, fm.id);
+
+    // The scheduler's own delivery path (ScheduledTaskManager.deliverScheduledPrompt).
+    await deliverPromptSequenceToSession({
+      sessionId: fm.id, text: 'Scheduled: check the floor', deliveryContext: 'background',
+      ptyManager: h.ptyManager as never, sessionManager: h.sessionManager as never, configLoader: h.configLoader as never,
+    });
+    // An inter-LLM envelope from the SM.
+    await callAs(h)('session_send_text', { sessionId: fm.id, text: 'Worker done' }, sm.sessionId);
+
+    expect(h.factories.get(factory.id)?.asks).toHaveLength(1);
+    expect(h.sessions.get(fm.id)?.surfaced).toBe(true);
   });
 });
 

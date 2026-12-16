@@ -96,7 +96,7 @@ describe('role limits at spawn', () => {
     expect(spawnedCommand(h)).toBe('codex --sandbox read-only');
     const manager = h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
     const settingsFile = join(h.paths.roleSettingsDir, `${manager.id}.json`);
-    expect(spawnedCommand(h)).toBe(`claude --disallowedTools Edit,MultiEdit,Write,NotebookEdit --settings "${settingsFile}"`);
+    expect(spawnedCommand(h)).toBe(`claude --disallowedTools Edit,Write,NotebookEdit --settings "${settingsFile}"`);
     const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
     expect(settings.permissions.deny).toContain('Edit(//**)');
     expect(settings.permissions.deny).toContain(`Read(${claudeAbsolutePattern(dirname(h.paths.roleSettingsDir))}/**)`);

@@ -170,9 +170,13 @@ export class ContextInjector {
   private readonly nudged = new Map<string, Set<string>>();
   /** The one-shot Stop ledger: a session is nudged at most once. CAP = 1. */
   private readonly stopNudged = new Set<string>();
-  /** Open-todo Stop reminder: once per user turn, re-armed by the next prompt. */
-  private readonly stopTodosNudged = new Set<string>();
-  private readonly stopEtaNudged = new Set<string>();
+  /**
+   * Open-todo and open-ETA Stop reminders: once per open todo list (its ids) and once per ETA (its setAt).
+   * Not per user turn: a session waiting on other LLMs gets a turn per reply, and the same list or
+   * estimate must not nag on each one. A changed list or a re-set ETA is news, so it re-arms.
+   */
+  private readonly stopTodosNudged = new Map<string, string>();
+  private readonly stopEtaNudged = new Map<string, number>();
   /** Recent Stop-block times per session, epoch ms — the breaker's window. */
   private readonly stopBlocks = new Map<string, number[]>();
   /** Parent Agent prompts awaiting their SubagentStart, FIFO per session. */
@@ -222,10 +226,6 @@ export class ContextInjector {
     const session = this.deps.getSession(event.helmSessionId);
     if (!session) return null;
 
-    if (event.event === 'UserPromptSubmit' || event.event === 'UserPromptTransformed') {
-      this.stopTodosNudged.delete(session.id);
-      this.stopEtaNudged.delete(session.id);
-    }
     if (event.event === 'PreCompact' ||
       (event.event === 'SessionStart' && ['clear', 'compact'].includes(event.source?.toLowerCase() ?? ''))) {
       this.deps.resetSuggestions?.(session.id);
@@ -616,10 +616,12 @@ export class ContextInjector {
     // The plan nudge fires once per session (the second Stop always passes);
     // the todo reminder once per user turn.
     const nudge = plan && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
-    const openTodos = this.stopTodosNudged.has(session.id) || !this.enabled(session, 'stopTodosNudge')
-      ? []
-      : (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open');
-    const openEta = session.eta !== undefined && this.enabled(session, 'stopEtaNudge') && !this.stopEtaNudged.has(session.id);
+    const allOpen = this.enabled(session, 'stopTodosNudge')
+      ? (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open')
+      : [];
+    const todosKey = allOpen.map(todo => todo.id).sort().join('\n');
+    const openTodos = this.stopTodosNudged.get(session.id) === todosKey ? [] : allOpen;
+    const openEta = session.eta !== undefined && this.enabled(session, 'stopEtaNudge') && this.stopEtaNudged.get(session.id) !== session.eta.setAt;
     if (!nudge && openTodos.length === 0 && !openEta) return null;
 
     const lines: string[] = [];
@@ -628,11 +630,11 @@ export class ContextInjector {
       lines.push(this.injection(session, 'stopPlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
     }
     if (openTodos.length) {
-      this.stopTodosNudged.add(session.id);
+      this.stopTodosNudged.set(session.id, todosKey);
       lines.push(this.injection(session, 'stopTodosNudge', { todos: openTodos.map(todo => `- ${todo.text}`).join('\n') }));
     }
     if (openEta) {
-      this.stopEtaNudged.add(session.id);
+      this.stopEtaNudged.set(session.id, session.eta!.setAt);
       lines.push(this.injection(session, 'stopEtaNudge'));
     }
     logger.info(`[HookInject] Stop nudge session=${session.id} (${session.name}): blocked once`);

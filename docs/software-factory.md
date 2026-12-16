@@ -20,7 +20,7 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | `factory-manager` | none | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. |
 | `sequence-manager` | none | yes | Runs one stream of work for the factory manager; spawns workers and reviewers. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
-| `reviewer` | none | no | Reads and reports. |
+| `reviewer` | none | no | Runs the tests on a checkout of one worker's branch, reads and reports. |
 
 The built-in roles come from code only (`BUILTIN_ROLES` in `role-manager.ts`); nothing is
 seeded. `roles.yaml` in the per-profile config dir (never the repo tree) stores only what the
@@ -71,7 +71,7 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
 - **Spawn arguments** per provider (`role-spawn-args.ts`): codex runs
   `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
   worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
-  `--disallowedTools Edit,MultiEdit,Write,NotebookEdit` for write:none. A restricted role on a
+  `--disallowedTools Edit,Write,NotebookEdit` for write:none. A restricted role on a
   tool Helm can neither flag nor hook (a plain shell, an API tool) gets no arguments and an
   enforcement level of `none`; so does a role whose CLI type's own command line carries a
   sandbox-bypass flag (`--yolo`, `--dangerously-bypass-approvals-and-sandbox`,
@@ -218,14 +218,37 @@ graph TD
     T["targetBranch (main checkout)<br/>factory manager"] --> S["S-checkout-flow<br/>sequence manager"]
     S --> W1["P-0004-add-cart<br/>worker"]
     S --> W2["P-0005-pay-button<br/>worker"]
-    S -.->|reads project dir, no branch| R[reviewer]
+    W1 -.->|detached checkout review-P-0004-add-cart| R[reviewer]
     W1 -->|factory_merge by the SM| S
     S -->|factory_merge by the FM, then push| T
 ```
 
 A sequence manager is `write: none` yet still has a worktree: it exists so Helm can
 merge its workers into it. A reviewer neither writes nor spawns, so it has nothing to
-merge and reads from the project directory (it can `git diff` any branch).
+merge and gets no branch. It gets a **detached checkout of the branch it reviews** instead.
+
+### Reviewers: one per review, with tests on a checkout of their own
+
+In UAT the reviewer started in the project directory, which was checked out on the target
+branch. It could only read `git show` there, and nobody in the factory ever ran the tests on the
+branch being merged. A reused reviewer also kept the name of its first review.
+
+- `factory_spawn` with `roleId: reviewer` **requires `reviewOf`**: a worker (session id or name)
+  that the caller spawned and that has a branch of its own. Helm runs `git worktree add --detach`
+  at that branch's tip, under `<repo>.helm-worktrees/review-<branch>`. Detached means the branch
+  stays free for its own worktree, and there is no ref to clean up.
+- The reviewer session is **named after the branch** (`review-<branch>`), whatever `name` says,
+  so the name always follows the work under review.
+- The reviewer runs the project's tests in that checkout and reports the result with its verdict.
+  Build and test artefacts land in the checkout, never in the main working tree.
+- **When the reviewer's session goes, however it goes, the checkout goes with it.** That covers
+  a close, a crash (forced removal), a failed start and Helm's own cleanup. It is the only
+  removal Helm forces: what is in it is disposable. A reviewer's checkout is not a branch of its
+  own, so the close gate lets it close and `factory_merge` refuses it.
+- **A fresh reviewer per review.** The SM closes the reviewer after its verdict, and a
+  re-review after fixes starts a new one at the new tip. A name a live reviewer still works in
+  gets a suffix (`review-<branch>-2`). A leftover checkout that no session works in is replaced.
+  The name never makes the spawn fail.
 
 ## Spawning, worktrees and caps
 
@@ -486,7 +509,12 @@ session list) and posts the question into the caller's chat through the existing
 `sendChat` fan-out, which is what shows it in the chat view and notifies the phone.
 `factory_settle {answer?}` moves the caller's ask into `settledAsks` (with `settledAt` and the
 manager's note of the answer, last 10 kept) and clears `surfaced`; the chat history stays.
-The user answering does **not** settle: the manager decides when to fold back. Asks are a list,
+The manager normally decides when to fold back, but a **human-sent** prompt reaching the asker after the ask
+(typed in its terminal, or a desktop or phone chat reply — the prompts that stamp `lastUserPromptAt`) settles it
+too, noted `answered outside factory_ask`: otherwise a manager that acts on a terminal answer without calling
+`factory_settle` leaves a stale question on the floor. What Helm delivers itself (inter-LLM envelopes, scheduler
+prompts, plan/sequence delivery, initial prompts, hook nudges) never stamps it, so never settles. A factory tool
+call is not the signal: a manager may spawn or merge while still waiting on the answer. Asks are a list,
 one open ask per manager, so the factory manager and every sequence manager can wait on the
 user at once. An ask is dropped when the asker's session is removed, and it moves to the
 replacement when a CLI switch replaces the asker. The renderer reads asks only through
@@ -498,6 +526,7 @@ stateDiagram-v2
     [*] --> Open: factory_ask
     Open --> Open: factory_ask again (replaces own)
     Open --> Settled: factory_settle {answer?}
+    Open --> Settled: human prompt to the asker after the ask
     Open --> Moved: CLI switch
     Moved --> Open
     Open --> [*]: asker removed
@@ -564,7 +593,9 @@ waits for that SM's go, which arrives as a message; after the go it works throug
 managers and factory managers do not stop for plan approval.
 
 **Every worker is reviewed** (user's choice). The sequence manager starts a reviewer for each
-worker's finished branch, sends the findings back to the worker to fix, and only then merges.
+worker's finished branch (`reviewOf`). The reviewer runs the tests on its own checkout of that
+branch. The SM closes the reviewer after its verdict, sends the findings back to the worker to
+fix, and only then merges. A re-review gets a fresh reviewer.
 In the first UAT the brief said "when it needs one" and no reviewer ever ran.
 
 **Role-aware Helm prompts.** Helm's own reminders, such as the todos prompt, the stop
@@ -689,7 +720,7 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
   paths. A deny cannot be carved out by an allow, so "deny everything but the worktree" is not
   expressible; this is why the worktree limit is the working-directory block.
 - write:none: `Edit(//**)` (no write by any route Claude Code checks, shell redirects and `cp`
-  included) on top of the removed `Edit`/`Write`/`MultiEdit`/`NotebookEdit` tools.
+  included) on top of the removed `Edit`/`Write`/`NotebookEdit` tools.
 - `--restricted` (confines file tools to the working directories) was not used: it ignores user
   settings, which is where Helm's hooks are installed.
 

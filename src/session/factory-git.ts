@@ -135,6 +135,19 @@ export async function createWorktree(options: { repoDir: string; baseBranch: str
   await git(repoDir, ['worktree', 'add', '-b', branch, path, `refs/heads/${baseBranch}`]);
 }
 
+/**
+ * Check out the tip of `branch`, DETACHED, into a new worktree at `path`: a reviewer's own copy of
+ * the work it reviews, where it can run the tests. Detached, so the branch stays free for the
+ * worktree that owns it, and the checkout holds no ref of its own to clean up.
+ */
+export async function createDetachedWorktree(options: { repoDir: string; branch: string; path: string }): Promise<void> {
+  const { repoDir, branch, path } = options;
+  if (!(await branchExists(repoDir, branch))) throw new Error(`Branch "${branch}" does not exist in ${repoDir}`);
+  if (existsSync(path) || await worktreeRegistered(repoDir, path)) throw new Error(`Worktree "${path}" already exists`);
+  mkdirSync(dirname(path), { recursive: true });
+  await git(repoDir, ['worktree', 'add', '--detach', path, `refs/heads/${branch}`]);
+}
+
 export async function removeWorktree(repoDir: string, path: string, options: { force?: boolean } = {}): Promise<void> {
   await git(repoDir, ['worktree', 'remove', ...(options.force ? ['--force'] : []), path]);
 }

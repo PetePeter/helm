@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  git, worktreeWritableGitDirs, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
+  git, worktreeWritableGitDirs, branchExists, createDetachedWorktree, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
   pushTargetBranch, pushTargetUrl, removeStrayWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
@@ -334,12 +334,31 @@ describe("Helm's own git calls run nothing the repository configures", () => {
   });
 });
 
+describe('createDetachedWorktree', () => {
+  it('checks out a branch tip detached, leaving the branch free for its own worktree', async () => {
+    const wt = worktreePathFor(repo, 'P-1-x');
+    await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-1-x', path: wt });
+    commitFile(wt, 'b.txt', 'two\n');
+    const review = worktreePathFor(repo, 'review-P-1-x');
+
+    await createDetachedWorktree({ repoDir: repo, branch: 'P-1-x', path: review });
+
+    expect(sh(review, 'rev-parse', 'HEAD')).toBe(sh(wt, 'rev-parse', 'HEAD'));
+    expect(sh(review, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
+    expect(await worktreeRegistered(repo, review)).toBe(true);
+    await expect(createDetachedWorktree({ repoDir: repo, branch: 'P-1-x', path: review })).rejects.toThrow(/already exists/);
+    await expect(createDetachedWorktree({ repoDir: repo, branch: 'nope', path: worktreePathFor(repo, 'review-nope') })).rejects.toThrow(/does not exist/);
+  });
+});
+
 describe('removeStrayWorktreeDirs (UAT U20)', () => {
   it('removes only empty directories under the worktree root that git does not list as worktrees', async () => {
     const live = worktreePathFor(repo, 'P-1-live');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-1-live', path: live });
     const stray = worktreePathFor(repo, 'S-done');
     mkdirSync(stray);
+    const review = worktreePathFor(repo, 'review-P-1-live');
+    await createDetachedWorktree({ repoDir: repo, branch: 'P-1-live', path: review });
     const notEmpty = worktreePathFor(repo, 'someone-else');
     mkdirSync(notEmpty);
     writeFileSync(join(notEmpty, 'keep.txt'), 'x');
@@ -348,6 +367,7 @@ describe('removeStrayWorktreeDirs (UAT U20)', () => {
     expect(existsSync(stray)).toBe(false);
     expect(existsSync(notEmpty)).toBe(true);
     expect(existsSync(live)).toBe(true);
+    expect(existsSync(review)).toBe(true);
   });
 
   it('is a no-op when the project has no worktree root', async () => {

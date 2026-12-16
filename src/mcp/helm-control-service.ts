@@ -710,6 +710,13 @@ export class HelmControlService extends EventEmitter {
     (this.sessionManager as Partial<EventEmitter>).on?.('session:removed', (event: { sessionId?: string; reason?: string }) => {
       if (event?.sessionId && !event.reason) manager.clearPendingForSession(event.sessionId);
     });
+    // The user answered in the asker's terminal or chat and it acted without factory_settle: the floor must not keep a
+    // stale question. lastUserPromptAt is stamped only for human-sent prompts (terminal keys, desktop chat, phone),
+    // never for what Helm delivers itself (inter-LLM envelopes, scheduler, plan/sequence delivery, initial prompts, nudges).
+    (this.sessionManager as Partial<EventEmitter>).on?.('session:updated', (event: { id?: string; lastUserPromptAt?: number }) => {
+      if (!event?.id || event.lastUserPromptAt === undefined) return;
+      if (manager.settleAnsweredOutside(event.id, event.lastUserPromptAt)) this.sessionManager.updateSession(event.id, { surfaced: false });
+    });
   }
 
   /** Wire the DraftManager behind the session_draft_* MCP tools. */

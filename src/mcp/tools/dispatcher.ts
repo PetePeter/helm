@@ -1181,6 +1181,7 @@ export async function callMcpTool(
           cliTypeId: asString(args.cliTypeId, 'cliTypeId is required'),
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
+          ...(args.reviewOf !== undefined ? { reviewOf: asString(args.reviewOf, 'reviewOf must be a string') } : {}),
         });
       case 'factory_status':
         return service.factoryStatus({

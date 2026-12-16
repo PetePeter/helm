@@ -71,7 +71,10 @@ export interface ChatUploadedAttachment extends ChatAttachmentRef {
 
 /** What one bridge reports about one send. Never throws out of a broker. */
 export interface ChatSendResult {
+  /** A live surface took the message (a phone, Telegram, ...). */
   sent: boolean;
+  /** The message was kept in the chat journal, which the desktop Chat pane shows, whether or not a live push happened. */
+  saved?: boolean;
   reason?: string;
 }
 
