@@ -214,6 +214,33 @@ function copyDirRecursive(
     // copyFileSync is NOT patched for asar reads.
     const content = fs.readFileSync(srcPath);
     if (exists && content.equals(fs.readFileSync(destPath))) continue;
+    if (exists) replaceShipped(destPath, content);
+    else fs.writeFileSync(destPath, content);
+  }
+}
+
+/**
+ * Replace a shipped file a CLI may be executing right now: Windows refuses to overwrite a
+ * running exe (EBUSY) but lets it be renamed, so the old image moves aside and the new one
+ * lands. Never throws: a stale shim is better than a Helm that cannot start. Aside copies
+ * from earlier runs are swept once nothing runs them.
+ */
+function replaceShipped(destPath: string, content: Buffer): void {
+  const dir = path.dirname(destPath);
+  const aside = `${path.basename(destPath)}.old-`;
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(aside)) {
+      try { fs.unlinkSync(path.join(dir, name)); } catch { /* still running: next start */ }
+    }
+  }
+  try {
     fs.writeFileSync(destPath, content);
+  } catch {
+    try {
+      fs.renameSync(destPath, path.join(dir, `${aside}${Date.now()}`));
+      fs.writeFileSync(destPath, content);
+    } catch (error) {
+      console.warn(`[seedConfig] kept the old ${destPath}: ${error}`);
+    }
   }
 }

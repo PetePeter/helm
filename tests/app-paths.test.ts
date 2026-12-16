@@ -267,6 +267,30 @@ describe('seedConfigIfNeeded', () => {
     expect(fs.readFileSync(path.join(targetConfigDir, 'hooks', 'helm-claude-statusline.json'), 'utf8')).toBe('{"command":"mine"}');
   });
 
+  it.runIf(process.platform === 'win32')('replaces a hook exe a CLI is running right now instead of failing startup', async () => {
+    // Regression: a rebuilt helm-hook.exe hit EBUSY against the running copy and Helm never came back from restart.
+    const { spawn } = await import('node:child_process');
+    const hooks = path.join(targetConfigDir, 'hooks');
+    fs.mkdirSync(path.join(sourceConfigDir, 'hooks'), { recursive: true });
+    fs.mkdirSync(hooks, { recursive: true });
+    const running = path.join(hooks, 'helm-hook.exe');
+    fs.copyFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'ping.exe'), running);
+    fs.writeFileSync(path.join(sourceConfigDir, 'hooks', 'helm-hook.exe'), 'new exe');
+    const child = spawn(running, ['-n', '30', '127.0.0.1'], { stdio: 'ignore' });
+    await new Promise(resolve => child.once('spawn', resolve));
+    try {
+      expect(() => seedConfigIfNeeded(sourceConfigDir, targetConfigDir)).not.toThrow();
+      expect(fs.readFileSync(running, 'utf8')).toBe('new exe');
+      expect(fs.readdirSync(hooks).some(name => name.startsWith('helm-hook.exe.old-'))).toBe(true);
+    } finally {
+      child.kill();
+      await new Promise(resolve => child.once('exit', resolve));
+    }
+    fs.writeFileSync(path.join(sourceConfigDir, 'hooks', 'helm-hook.exe'), 'newer exe');
+    seedConfigIfNeeded(sourceConfigDir, targetConfigDir);
+    expect(fs.readdirSync(hooks).filter(name => name.startsWith('helm-hook.exe'))).toEqual(['helm-hook.exe']);
+  });
+
   it('does not overwrite existing config', () => {
     // Pre-create target with custom content
     fs.mkdirSync(targetConfigDir, { recursive: true });
