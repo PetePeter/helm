@@ -1,10 +1,11 @@
 /**
  * Owns the Factory dock pane's descriptor.
  *
- * The pane exists only while the backend reports a factory, or while the user
- * is creating one (New factory), so a build without factories never shows an empty tab. Un-registering hides the pane without
- * touching its saved slot (the dock projects it away), which means the tab
- * returns where the user left it when a factory reappears.
+ * The pane is always registered, even with no factory: its empty state holds the
+ * New factory button, and without it a mouse user on a fresh install (no session
+ * for the session menu, no pad for the context button) could not start a factory.
+ * The title follows the selected factory, or the New factory form. A tab the user
+ * closes stays closed (listed in the View menu) until they reopen it.
  */
 
 import { watch, type WatchStopHandle } from 'vue';
@@ -26,18 +27,14 @@ export function useFactoryPane(dock: Pick<DockWorkspace, 'ensurePane'>): Factory
   const store = useFactories();
   let stopWatching: WatchStopHandle | undefined;
 
-  /** Null while there is nothing to show: no factory and no New factory form. */
-  function paneTitle(): string | null {
-    if (store.selected) return factoryPaneTitle(store.selected);
-    return store.createFor ? NEW_FACTORY_TITLE : null;
+  /** The selected factory's title, the New factory form's, or the generic one for the empty state. */
+  function paneTitle(): string {
+    if (!store.selected && store.createFor) return NEW_FACTORY_TITLE;
+    return factoryPaneTitle(store.selected);
   }
 
   function reconcile(): void {
     const title = paneTitle();
-    if (!title) {
-      unregisterDockPane(PANE_FACTORY);
-      return;
-    }
     if (getPaneDescriptor(PANE_FACTORY)?.title !== title) {
       registerDockPane({
         id: PANE_FACTORY,

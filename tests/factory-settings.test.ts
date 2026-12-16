@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFactoryCreate, buildFactoryPatch, draftFromFactory, newFactoryDraft } from '../renderer/factory/factory-settings.js';
+import { buildFactoryCreate, buildFactoryPatch, defaultManagerTool, draftFromFactory, newFactoryDraft } from '../renderer/factory/factory-settings.js';
 import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS } from '../src/types/factory.js';
 import { factory } from './factory-test-data.js';
 
@@ -29,15 +29,28 @@ describe('buildFactoryPatch', () => {
 describe('buildFactoryCreate (New factory)', () => {
   const draft = () => ({ ...newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' }), name: 'Alpha' });
 
-  it('defaults to the given project, branch and tool, the default worker cap, and push on', () => {
+  it('defaults to the given project, branch and tool, the default worker cap, and push off (on only once a remote is found)', () => {
     expect(newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' })).toEqual({
-      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: true, cliType: 'claude-code', firstInstruction: '',
+      projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, cliType: 'claude-code', firstInstruction: '',
     });
+  });
+
+  it('defaults the manager tool to the first one that fully enforces the factory manager role', () => {
+    const table = {
+      luna: { name: 'Luna', roles: { 'factory-manager': { level: 'none' as const, reason: '' } } },
+      codex: { name: 'Codex', roles: { 'factory-manager': { level: 'partial' as const, reason: '' } } },
+      claude: { name: 'Claude', roles: { 'factory-manager': { level: 'full' as const, reason: '' } } },
+      haiku: { name: 'Haiku', roles: { 'factory-manager': { level: 'full' as const, reason: '' } } },
+    };
+    expect(defaultManagerTool(['luna', 'codex', 'claude', 'haiku'], table)).toBe('claude');
+    expect(defaultManagerTool(['luna', 'codex'], table)).toBe('luna');
+    expect(defaultManagerTool(['luna'], {})).toBe('luna');
+    expect(defaultManagerTool([], table)).toBe('');
   });
 
   it('builds the factory and its manager, trimmed, with no prompt when the first instruction is blank', () => {
     expect(buildFactoryCreate({ ...draft(), name: ' Alpha ', maxWorkers: '5', firstInstruction: '  ' })).toEqual({
-      factory: { projectId: 'p1', name: 'Alpha', targetBranch: 'main', maxWorkers: 5, pushToRemote: true },
+      factory: { projectId: 'p1', name: 'Alpha', targetBranch: 'main', maxWorkers: 5, pushToRemote: false },
       manager: { cliType: 'claude-code' },
       errors: {},
     });

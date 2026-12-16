@@ -48,7 +48,8 @@ graph LR
 A factory is one factory manager with its team on one project, working toward a target
 branch. A project can run **many at once** (say, one per feature line), so a factory
 has its own id rather than being a per-project setting: `id`, `projectId`, `name`,
-`targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true).
+`targetBranch`, `maxWorkers` (default 3, max 16) and `pushToRemote` (default true for
+`factory_create`; the New factory form starts it on only when the checkout has a remote).
 `factories.yaml` in the per-profile config dir holds them; `FactoryManager` follows
 the usual feature-manager shape (EventEmitter, injected `persist`).
 
@@ -56,6 +57,11 @@ Membership is stored on the session (`factoryId`, persisted), never duplicated o
 the factory: the manager asks the session table how many live sessions a factory has,
 so the two cannot drift. That is also the delete rule: a factory with live sessions
 cannot be deleted. An adhoc session belongs to no factory.
+
+A factory manager started without a name (the New factory form, `session_create` with
+`roleId: factory-manager`) is named `FM <factory name>`, not after its CLI type, so the
+session list shows which factory it runs. Sequence managers, workers and reviewers keep
+the names `factory_spawn` gives them.
 
 ## Why enforcement is layered
 

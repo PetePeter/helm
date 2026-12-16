@@ -308,6 +308,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryAccounts',
     'factoryCreate',
     'factoryCurrentBranch',
+    'factoryHasRemote',
     'factoryUpdate',
     'factoryDelete',
     'factoryAttach',

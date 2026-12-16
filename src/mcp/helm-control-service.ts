@@ -1842,8 +1842,10 @@ export class HelmControlService extends EventEmitter {
   spawnCli(cliType: string, dirPath: string, name: string | undefined, opts: SpawnCliOptions = {}) {
     this.requireCallerMaySpawn(opts.creatorSessionId, opts);
     if (opts.factoryId) {
-      this.requireFactories().mustGet(opts.factoryId);
+      const factory = this.requireFactories().mustGet(opts.factoryId);
       if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
+      // A factory manager is named after its factory, not its CLI type, unless the caller names it.
+      if (!name?.trim() && opts.roleId === FACTORY_MANAGER_ROLE_ID) name = `FM ${factory.name}`;
     }
     const block = opts.roleId && opts.roleId !== ADHOC_ROLE_ID ? sessionCreateRoleBlock(this.requireRoles().resolve(opts.roleId)) : null;
     if (block) throw new Error(block.error);

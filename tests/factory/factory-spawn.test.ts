@@ -91,6 +91,15 @@ describe('factory_spawn: the branch model is the same at every level', () => {
     const { h, fm } = await setup();
     await expect(h.service.factorySpawn(fm.id, { roleId: 'factory-manager', cliTypeId: 'claude-code' })).rejects.toThrow(/root of its factory/);
   });
+
+  it('names an unnamed factory manager after its factory, not its CLI type (the New factory form and session_create)', async () => {
+    const { h, factory, sm } = await setup();
+    const unnamed = await h.service.createSession(undefined, { cliType: 'claude-code', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id });
+    expect(h.sessions.get(unnamed.id)?.name).toBe('FM Alpha');
+    const named = h.service.spawnCli('claude-code', h.workDir, 'Boss', { roleId: 'factory-manager', factoryId: factory.id });
+    expect(h.sessions.get(named.id)?.name).toBe('Boss');
+    expect(h.sessions.get(sm.sessionId)?.name).not.toMatch(/^FM /);
+  });
 });
 
 describe('factory_spawn: the chain of command is FM -> SM -> worker/reviewer', () => {

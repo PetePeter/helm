@@ -4,9 +4,9 @@
  * is caught at the field instead of as a rejected round trip.
  */
 
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type FactoryNode } from '../../src/types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type FactoryNode, type RoleEnforcementTable } from '../../src/types/factory.js';
 import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
-import type { FactoryPatch } from './factory-source.js';
+import { FACTORY_MANAGER_ROLE_ID, type FactoryPatch } from './factory-source.js';
 
 /** The editable fields as the form holds them (numbers arrive as input text). */
 export interface FactorySettingsDraft {
@@ -74,8 +74,14 @@ export interface NewFactoryResult {
   errors: Partial<Record<keyof NewFactoryDraft, string>>;
 }
 
+/** Push starts off: the form turns it on once the project checkout is found to have a remote. */
 export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
-  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: true, firstInstruction: '' };
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, firstInstruction: '' };
+}
+
+/** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */
+export function defaultManagerTool(tools: readonly string[], table: RoleEnforcementTable): string {
+  return tools.find(id => table[id]?.roles[FACTORY_MANAGER_ROLE_ID]?.level === 'full') ?? tools[0] ?? '';
 }
 
 export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {

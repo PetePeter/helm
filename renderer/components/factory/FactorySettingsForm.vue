@@ -17,6 +17,7 @@ import { FACTORY_MANAGER_ROLE_ID } from '../../factory/factory-source.js';
 import {
   buildFactoryCreate,
   buildFactoryPatch,
+  defaultManagerTool,
   draftFromFactory,
   newFactoryDraft,
   type NewFactoryResult,
@@ -51,17 +52,31 @@ const saving = ref(false);
 
 const projectDir = computed(() => projects.value.find(p => p.id === draft.projectId)?.canonicalPath ?? '');
 
-// The target defaults to the project's current branch until the user types one.
+// Per project, asked once when it is chosen: the target defaults to the checkout's current branch
+// until the user types one, and Push is on only when the checkout has a remote, until the user sets it.
 let branchTouched = false;
+let pushTouched = false;
 function touchBranch(): void { branchTouched = true; }
+function touchPush(): void { pushTouched = true; }
 watch(projectDir, async (dir) => {
-  if (!creating || branchTouched || !dir) return;
-  let branch: string | null = null;
-  try { branch = await factoryClient.factoryCurrentBranch(dir); } catch { /* no default: the user types one */ }
+  if (!creating || !dir) return;
+  const [branch, remote] = await Promise.all([
+    branchTouched ? null : factoryClient.factoryCurrentBranch(dir).catch(() => null),
+    pushTouched ? null : factoryClient.factoryHasRemote(dir).catch(() => false),
+  ]);
+  if (dir !== projectDir.value) return;
   if (!branchTouched && branch) draft.targetBranch = branch;
+  if (!pushTouched && remote !== null) draft.pushToRemote = remote;
 }, { immediate: true });
 
 const { table, warning } = useRolePicker(() => creating, () => draft.cliType, () => FACTORY_MANAGER_ROLE_ID);
+
+// The manager tool defaults to the first that fully enforces the role, once the levels are known; a pick the user made stays.
+let toolTouched = false;
+function touchTool(): void { toolTouched = true; }
+watch(table, (levels) => {
+  if (creating && !toolTouched) draft.cliType = defaultManagerTool(tools.value, levels);
+});
 const toolLevel = computed(() => roleLevelOn(table.value, draft.cliType, FACTORY_MANAGER_ROLE_ID));
 
 function toolLabel(toolId: string): string {
@@ -133,7 +148,7 @@ async function save(): Promise<void> {
       <small v-if="errors.maxWorkers" class="factory-settings__error">{{ errors.maxWorkers }}</small>
     </label>
     <label class="factory-settings__check">
-      <input v-model="draft.pushToRemote" class="focusable" type="checkbox" />
+      <input v-model="draft.pushToRemote" class="focusable" type="checkbox" @change="touchPush" />
       <span>Push to remote</span>
     </label>
 
@@ -142,7 +157,7 @@ async function save(): Promise<void> {
       <label class="factory-settings__field">
         <span>Tool</span>
         <span class="factory-settings__row">
-          <select v-model="draft.cliType" class="focusable" aria-label="Factory manager tool">
+          <select v-model="draft.cliType" class="focusable" aria-label="Factory manager tool" @change="touchTool">
             <option v-for="tool in tools" :key="tool" :value="tool">{{ toolLabel(tool) }}</option>
           </select>
           <Badge v-if="toolLevel" :tone="ENFORCEMENT_TONES[toolLevel]">{{ ENFORCEMENT_LABELS[toolLevel] }}</Badge>

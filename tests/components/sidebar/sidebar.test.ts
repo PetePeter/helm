@@ -741,6 +741,14 @@ describe('SessionList', () => {
     expect(w.emitted('newGroup')).toEqual([[]]);
   });
 
+  it('offers New factory beside New Group, so a mouse user can start a factory without the session menu', async () => {
+    const w = mount(SessionList, { props: makeSessionListProps() });
+    const actions = w.findAll('.runtime-list-actions .runtime-action').map(b => b.text());
+    expect(actions.slice(-2)).toEqual(['＋ New Group', '＋ New factory']);
+    await w.findAll('.runtime-list-actions .runtime-action').find(b => b.text().includes('New factory'))!.trigger('click');
+    expect(w.emitted('newFactory')).toEqual([[]]);
+  });
+
   it('forwards session and group events', async () => {
     const w = mount(SessionList, { props: makeSessionListProps() });
     await w.find('.group-name').trigger('click');

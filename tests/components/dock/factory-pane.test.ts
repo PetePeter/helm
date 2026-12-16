@@ -338,10 +338,10 @@ describe('FactoryPane', () => {
 
   describe('New factory', () => {
     /** The preload's factory domain as the role picker and the branch default read it. */
-    function backend(level: 'full' | 'partial') {
+    function backend(level: 'full' | 'partial', cliTypes = ['claude-code', 'codex']) {
       const { state } = useAppStore();
       state.projects = [{ id: 'p1', name: 'Repo', canonicalPath: 'X:/repo', alternatePaths: [] }, { id: 'p2', name: 'Other', canonicalPath: 'X:/other', alternatePaths: [] }];
-      state.cliTypes = ['claude-code', 'codex'];
+      state.cliTypes = cliTypes;
       state.sessions.push({ id: 'mine', name: 'mine', cliType: 'claude-code', processId: 1, projectId: 'p1' });
       state.activeSessionId = 'mine';
       (window as { helm?: unknown }).helm = { factory: {
@@ -351,8 +351,38 @@ describe('FactoryPane', () => {
           codex: { name: 'Codex', roles: { 'factory-manager': { level, reason: 'no write hook' } } },
         }),
         factoryCurrentBranch: async (dir: string) => (dir === 'X:/repo' ? 'feat/x' : 'main'),
+        factoryHasRemote: async (dir: string) => { remoteChecks.push(dir); return dir === 'X:/repo'; },
       } };
     }
+    let remoteChecks: string[] = [];
+    beforeEach(() => { remoteChecks = []; });
+
+    it('ticks Push only for a checkout with a remote, asking once per project, and leaves a box the user set alone', async () => {
+      backend('full');
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      const form = w.find('form[aria-label="New factory"]');
+      const push = () => (form.find('input[type="checkbox"]').element as HTMLInputElement).checked;
+      expect(push()).toBe(true);
+      await form.find('select[aria-label="Project"]').setValue('p2');
+      await flushPromises();
+      expect(push()).toBe(false);
+      expect(remoteChecks).toEqual(['X:/repo', 'X:/other']);
+      await form.find('input[type="checkbox"]').setValue(true);
+      await form.find('select[aria-label="Project"]').setValue('p1');
+      await form.find('select[aria-label="Project"]').setValue('p2');
+      await flushPromises();
+      expect(push()).toBe(true);
+    });
+
+    it('preselects the first tool that fully enforces the factory manager, not simply the first tool', async () => {
+      backend('partial', ['codex', 'claude-code']);
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      expect((w.find('select[aria-label="Factory manager tool"]').element as HTMLSelectElement).value).toBe('claude-code');
+    });
 
     it('with no factory, the empty state offers New factory in plain words and opens the form', async () => {
       bridge.factoryStatus = async () => ({ factories: [] });

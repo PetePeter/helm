@@ -127,6 +127,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   newGroup: [];
+  /** New factory: the mouse path that needs no session (the session menu does) and no pad. */
+  newFactory: [];
   newGroupWithSession: [sessionId: string];
   groupRename: [groupId: string];
   groupClose: [groupId: string];
@@ -418,6 +420,11 @@ function onNewGroupDrop(e: DragEvent): void {
         @dragleave="onNewGroupDragLeave"
         @drop="onNewGroupDrop"
       >＋ New Group</button>
+      <button
+        class="runtime-action"
+        title="Create a new Software Factory"
+        @click="emit('newFactory')"
+      >＋ New factory</button>
     </div>
 
     <div

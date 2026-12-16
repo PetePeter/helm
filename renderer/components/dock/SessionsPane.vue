@@ -23,6 +23,7 @@ import { useRecycleBin } from '../../composables/useRecycleBin.js';
 import { resolveGroupDisplayName } from '../../session-groups.js';
 import { getCliDisplayName } from '../../utils.js';
 import { useHelmMainPaneContext } from '../../dock-pane-context.js';
+import { openNewFactory } from '../../factory/factory-navigator.js';
 
 defineProps<{ /** The dock has keyboard focus on this pane. */ paneFocused?: boolean }>();
 
@@ -42,6 +43,12 @@ const navStore = useNavigationStore();
 const sessionsScreenStore = useSessionsScreenStore();
 const llmNotificationsStore = useLlmNotificationsStore();
 const flashAttention = useFlashAttention();
+
+/** New factory from the list: on the active session's project, like the Factory pane's button. */
+function newFactory(): void {
+  const active = state.sessions.find(session => session.id === state.activeSessionId);
+  void openNewFactory(active?.projectId ?? null);
+}
 const recycleBin = useRecycleBin();
 
 onMounted(() => { void chat.start(chatSessionIds.value); });
@@ -93,6 +100,7 @@ const navIndexMap = computed(() => {
       :session-shortcut-map="sessionsScreenStore.sessionShortcutMap"
       :preview-lines="sessionsState.groupPrefs.sessionPreviewLines"
       @new-group="pane.groups.newGroup"
+      @new-factory="newFactory"
       @new-group-with-session="pane.groups.newGroupWithSession"
       @group-rename="pane.groups.rename"
       @group-close="pane.groups.close"

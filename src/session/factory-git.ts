@@ -64,6 +64,15 @@ export async function currentBranch(dir: string): Promise<string | null> {
   return name === 'HEAD' ? null : name;
 }
 
+/** True when the checkout has any git remote; false with none, or outside a repository (the New factory push default). */
+export async function hasRemote(dir: string): Promise<boolean> {
+  try {
+    return (await git(dir, ['remote'])).trim() !== '';
+  } catch {
+    return false;
+  }
+}
+
 /** Uncommitted changes to tracked files: what a merge of the branch would leave behind. Untracked files are not work. */
 export async function hasTrackedChanges(dir: string): Promise<boolean> {
   return (await git(dir, ['status', '--porcelain', '--untracked-files=no'])).trim().length > 0;

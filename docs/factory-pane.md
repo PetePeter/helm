@@ -95,11 +95,13 @@ graph LR
 | `winding` | an account is at weekly ≥ 85% or 5h ≥ 90%: no new spawns, running workers finish | error pill + banner with the reason and when the window resets (`resumesAt`) |
 | `stale` | no current reading (stale, reset, or never reported): 1 worker at a time | warn pill + banner with the reason |
 
-**The tab exists only while a factory does, or while one is being created.**
-`useFactoryPane` registers the dynamic pane `factory:main` (titled `🏭 <name>`,
-or `🏭 New factory` while the New factory form is open with no factory yet) and
-unregisters it when neither holds. Unregistering hides the tab without
-touching its saved slot, so it returns where the user left it. The id is
+**The tab always exists, even with no factory.** `useFactoryPane` registers the
+dynamic pane `factory:main` (titled `🏭 <name>`, `🏭 New factory` while the New
+factory form is open with no factory yet, else `🏭 Factory` over the empty state
+and its New factory button) and docks it once. Without it a mouse user on a fresh
+install (no session for the session menu, no pad for the context button) had no
+way to start a factory. A tab the user closes is listed as closed in the View
+menu and stays closed until reopened. The id is
 namespaced because a persisted layout may name the pane before the first status
 arrives, and the dock only accepts such an id when it is namespaced. A pane the
 user closed is not reopened by a later status push; `openFactoryPane` restores it.
@@ -120,7 +122,7 @@ Chat only needs the active session to change, so it never touches the terminal.
 | Body | The FM row, the intake (one button per item: P-id, title, age; it opens plan mode on the plan's directory, like Queued), then the [board](#board); the asks rail on the right while any ask is open or settled |
 | Row | Activity dot, role tag (FM/SM/W/R/ADHOC), name, branch, mission line, ETA, ⌨ 💬 ⋮ (the plan id sits in the card head, never twice) |
 | Session gone | A member whose session is not in the store is dimmed, grey and "not running"; it has no actions because there is nothing to act on |
-| New factory | "＋ New factory" next to the name/switcher, the empty state's button, and the session menu's "🏭 New factory…" (right after New Session) all call `openNewFactory(projectId)`. See [New factory](#new-factory) |
+| New factory | "＋ New factory" next to the name/switcher, the empty state's button, the session list's "＋ New factory" (beside "＋ New Group"), and the session menu's "🏭 New factory…" (right after New Session) all call `openNewFactory(projectId)`. See [New factory](#new-factory) |
 | Settings | Name, target branch, max workers (1 to `MAX_FACTORY_WORKERS`, imported from `src/types/factory.ts`), push. Only changed fields are sent, after local checks; the backend's refusal is shown without Electron's "Error invoking remote method" wrapper |
 | Gamepad / keyboard | The row is the one D-pad stop; Enter and Space on it open it. Its ⌨ 💬 ⋮ buttons join the focus order only while focus is inside the row, so a full floor is one stop per row. The pane takes initial focus on an openable pending banner, else the first row |
 
@@ -130,8 +132,12 @@ The settings form doubles as the create form: without a `factory` prop,
 `FactorySettingsForm` asks for the project (default: the session the menu was
 opened on, else the active session's), name, target branch (default: the
 project checkout's current branch, `factory:current-branch`, until the user
-types one), max workers and push, plus a **Factory manager** section: the tool
-(each option shows the Full/Partial/None level the Role picker shows, from the
+types one), max workers and push (default: on only when the checkout has a git
+remote, `factory:has-remote`, until the user sets the box; both defaults are
+asked once per chosen project, not on every render), plus a **Factory manager**
+section: the tool (default: the first tool that fully enforces the factory
+manager role, `defaultManagerTool`, else the first tool, until the user picks one;
+each option shows the Full/Partial/None level the Role picker shows, from the
 same `useRolePicker` + `roleLevelOn`) and an optional first instruction (the goal,
 sent as the manager's first prompt). A tool that enforces the factory manager
 role only partly or not at all shows the Role picker's warning box text
@@ -148,7 +154,7 @@ sequenceDiagram
     S->>M: factory:create
     M-->>S: factory id
     S->>M: session:create-with-role {roleId: factory-manager, factoryId}
-    Note over M: HelmControlService.createSession, the path session_create takes
+    Note over M: HelmControlService.createSession, the path session_create takes;<br/>the manager is named "FM <factory name>"
     M-->>S: session id (+ roleWarning)
     S->>S: refresh, select the new factory, close the form
 ```
