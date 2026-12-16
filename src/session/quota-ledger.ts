@@ -65,15 +65,22 @@ function supersedes(held: StoredQuotaReading, next: SessionQuotaUsageSnapshot, n
   return !movesBackwards(held.fiveHour, next.fiveHour) && !movesBackwards(held.weekly, next.weekly);
 }
 
-function sameWindows(a: SessionQuotaUsageSnapshot, b: SessionQuotaUsageSnapshot): boolean {
-  return a.fiveHour.usedPercent === b.fiveHour.usedPercent
-    && a.fiveHour.resetsAtEpochMs === b.fiveHour.resetsAtEpochMs
-    && a.weekly.usedPercent === b.weekly.usedPercent
-    && a.weekly.resetsAtEpochMs === b.weekly.resetsAtEpochMs;
+function sameWindow(a: SessionQuotaWindowSnapshot | undefined, b: SessionQuotaWindowSnapshot | undefined): boolean {
+  return a?.usedPercent === b?.usedPercent && a?.resetsAtEpochMs === b?.resetsAtEpochMs;
 }
 
-function movesBackwards(held: SessionQuotaWindowSnapshot, next: SessionQuotaWindowSnapshot): boolean {
+function sameWindows(a: SessionQuotaUsageSnapshot, b: SessionQuotaUsageSnapshot): boolean {
+  return sameWindow(a.fiveHour, b.fiveHour) && sameWindow(a.weekly, b.weekly);
+}
+
+/** A window present on one side only (the plan gained or lost its 5h limit) is not a regression. */
+function movesBackwards(held: SessionQuotaWindowSnapshot | undefined, next: SessionQuotaWindowSnapshot | undefined): boolean {
+  if (!held || !next) return false;
   return next.resetsAtEpochMs === held.resetsAtEpochMs && next.usedPercent < held.usedPercent;
+}
+
+function copyWindows(snapshot: SessionQuotaUsageSnapshot): Pick<SessionQuotaUsageSnapshot, 'fiveHour' | 'weekly'> {
+  return { ...(snapshot.fiveHour ? { fiveHour: { ...snapshot.fiveHour } } : {}), weekly: { ...snapshot.weekly } };
 }
 
 /**
@@ -119,7 +126,7 @@ export class QuotaLedger {
   latest(scope: string): SessionQuotaUsageSnapshot | undefined {
     const entry = this.entries.get(scope);
     if (!entry) return undefined;
-    return { fiveHour: { ...entry.fiveHour }, weekly: { ...entry.weekly }, measuredAtEpochMs: entry.measuredAtEpochMs };
+    return { ...copyWindows(entry), measuredAtEpochMs: entry.measuredAtEpochMs };
   }
 
   /**
@@ -135,8 +142,7 @@ export class QuotaLedger {
 
     const provider = held?.provider ?? this.providerOf(scope);
     const next: StoredQuotaReading = {
-      fiveHour: { ...snapshot.fiveHour },
-      weekly: { ...snapshot.weekly },
+      ...copyWindows(snapshot),
       measuredAtEpochMs: snapshot.measuredAtEpochMs,
       ...(provider ? { provider } : {}),
     };
@@ -218,9 +224,10 @@ export class QuotaLedger {
 
   private isMaterial(saved: StoredQuotaReading | undefined, next: StoredQuotaReading): boolean {
     if (!saved) return true;
-    return Math.abs(next.fiveHour.usedPercent - saved.fiveHour.usedPercent) >= SAVE_PERCENT_STEP
+    return Math.abs((next.fiveHour?.usedPercent ?? 0) - (saved.fiveHour?.usedPercent ?? 0)) >= SAVE_PERCENT_STEP
       || Math.abs(next.weekly.usedPercent - saved.weekly.usedPercent) >= SAVE_PERCENT_STEP
-      || next.fiveHour.resetsAtEpochMs !== saved.fiveHour.resetsAtEpochMs
+      || !next.fiveHour !== !saved.fiveHour
+      || next.fiveHour?.resetsAtEpochMs !== saved.fiveHour?.resetsAtEpochMs
       || next.weekly.resetsAtEpochMs !== saved.weekly.resetsAtEpochMs
       || next.provider !== saved.provider
       || next.measuredAtEpochMs - saved.measuredAtEpochMs >= SAVE_REFRESH_MS;

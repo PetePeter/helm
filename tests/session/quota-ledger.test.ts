@@ -118,6 +118,18 @@ describe('QuotaLedger readings', () => {
     expect(ledger.get('acct-1')?.fiveHour.usedPercent).toBe(55);
   });
 
+  it('takes a weekly-only reading over a held 5h+weekly one, and keeps it across a restart', () => {
+    const clock = { now: T0 };
+    const ledger = makeLedger(clock);
+    ledger.record('acct-3', reading(T0, { five: 0, week: 57 }));
+    clock.now = T0 + MIN;
+    const weeklyOnly: SessionQuotaUsageSnapshot = { weekly: { usedPercent: 3, resetsAtEpochMs: T0 + 100 * HOUR }, measuredAtEpochMs: T0 + MIN };
+    expect(ledger.record('acct-3', weeklyOnly)).toBe(true);
+    expect(ledger.get('acct-3')).toMatchObject({ weekly: { usedPercent: 3 }, fresh: true, valid: true });
+    expect(ledger.get('acct-3')?.fiveHour).toBeUndefined();
+    expect(makeLedger(clock).latest('acct-3')).toEqual(weeklyOnly);
+  });
+
   it('survives a restart: a new ledger reloads the latest reading, now stale', () => {
     const clock = { now: T0 };
     makeLedger(clock).record('acct-1', reading(T0, { five: 33, week: 71 }));

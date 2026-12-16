@@ -23,7 +23,7 @@ export function createQuotaHistoryStore(filePath: string): QuotaHistoryStore {
         for (const [scope, points] of Object.entries(raw)) {
           if (!Array.isArray(points)) continue;
           const valid = points.filter((p): p is QuotaHistoryPoint =>
-            isRecord(p) && isNumber(p.at) && isNumber(p.fiveHour) && isNumber(p.weekly));
+            isRecord(p) && isNumber(p.at) && (p.fiveHour === undefined || isNumber(p.fiveHour)) && isNumber(p.weekly));
           if (valid.length) result.set(scope, valid);
         }
       } catch (error) {

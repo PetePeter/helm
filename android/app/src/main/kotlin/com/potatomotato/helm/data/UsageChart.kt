@@ -35,11 +35,12 @@ object UsageChart {
             history.samples.filter { inSpan(it.at) }.map { UsageChartPoint(x(it.at), contextPercent(it.tokens, limits)!!) }
         val quotaPoints = quota?.let { q ->
             (q.history.map { Triple(it.at, it.fiveHour, it.weekly) } +
-                Triple(q.measuredAtEpochMs, q.fiveHour.usedPercent, q.weekly.usedPercent)).filter { inSpan(it.first) }
+                Triple(q.measuredAtEpochMs, q.fiveHour?.usedPercent, q.weekly.usedPercent)).filter { inSpan(it.first) }
         } ?: emptyList()
-        val fiveHour = quotaPoints.map { UsageChartPoint(x(it.first), it.second) }
+        // A weekly-only plan has no 5h line.
+        val fiveHour = quotaPoints.mapNotNull { p -> p.second?.let { UsageChartPoint(x(p.first), it) } }
         val weekly = quotaPoints.map { UsageChartPoint(x(it.first), it.third) }
-        if (context.isEmpty() && fiveHour.isEmpty()) return null
+        if (context.isEmpty() && fiveHour.isEmpty() && weekly.isEmpty()) return null
         val peak = maxOf(100f, context.maxOfOrNull { it.pct } ?: 0f)
         return UsageChartModel(
             ceiling = if (peak > 100f) peak * 1.05f else 100f,

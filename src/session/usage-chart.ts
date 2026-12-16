@@ -52,14 +52,14 @@ export function usageChart(
   const history = (quota?.history ?? []).filter((p) => inSpan(p.at));
   const reading = quota && inSpan(quota.measuredAtEpochMs) ? quota : undefined;
   const fiveHour = [
-    ...history.map((p) => ({ x: x(p.at), pct: p.fiveHour })),
-    ...(reading && now <= reading.fiveHour.resetsAtEpochMs ? [{ x: x(reading.measuredAtEpochMs), pct: reading.fiveHour.usedPercent }] : []),
+    ...history.flatMap((p) => (p.fiveHour === undefined ? [] : [{ x: x(p.at), pct: p.fiveHour }])),
+    ...(reading?.fiveHour && now <= reading.fiveHour.resetsAtEpochMs ? [{ x: x(reading.measuredAtEpochMs), pct: reading.fiveHour.usedPercent }] : []),
   ];
   const weekly = [
     ...history.map((p) => ({ x: x(p.at), pct: p.weekly })),
     ...(reading && now <= reading.weekly.resetsAtEpochMs ? [{ x: x(reading.measuredAtEpochMs), pct: reading.weekly.usedPercent }] : []),
   ];
-  if (!context.length && !fiveHour.length) return null;
+  if (!context.length && !fiveHour.length && !weekly.length) return null;
 
   const peak = Math.max(100, ...context.map((p) => p.pct));
   return {

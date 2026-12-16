@@ -23,9 +23,9 @@ export function quotaCapVerdict(reading: QuotaUsageReading | null): QuotaCapVerd
   if (!reading) return { state: 'limited', reason: 'missing' };
   if (!reading.fresh || !reading.valid) return { state: 'limited', reason: 'stale' };
   const weekly = reading.weekly.usedPercent ?? 0;
-  const fiveHour = reading.fiveHour.usedPercent ?? 0;
+  const fiveHour = reading.fiveHour?.usedPercent ?? 0;
   if (weekly >= QUOTA_SPAWN_CAP_PERCENT) return { state: 'paused', window: 'weekly', usedPercent: weekly, capPercent: QUOTA_SPAWN_CAP_PERCENT, resetsAtEpochMs: reading.weekly.resetsAtEpochMs };
-  if (fiveHour >= QUOTA_FIVE_HOUR_CAP_PERCENT) return { state: 'paused', window: 'fiveHour', usedPercent: fiveHour, capPercent: QUOTA_FIVE_HOUR_CAP_PERCENT, resetsAtEpochMs: reading.fiveHour.resetsAtEpochMs };
+  if (fiveHour >= QUOTA_FIVE_HOUR_CAP_PERCENT) return { state: 'paused', window: 'fiveHour', usedPercent: fiveHour, capPercent: QUOTA_FIVE_HOUR_CAP_PERCENT, resetsAtEpochMs: reading.fiveHour!.resetsAtEpochMs };
   return { state: 'allowed', weekly, fiveHour };
 }
 

@@ -6,7 +6,7 @@ package com.potatomotato.helm.data
  * the slope across the last hour of readings, ignoring readings from before a
  * window reset (a drop in used %).
  */
-data class QuotaHistoryPoint(val at: Long, val fiveHour: Float, val weekly: Float)
+data class QuotaHistoryPoint(val at: Long, val fiveHour: Float?, val weekly: Float)
 
 data class QuotaBurn(
     /** Percent of the window used per hour; 0 when not rising. */
@@ -36,8 +36,8 @@ object QuotaBurns {
     }
 
     fun burn(usage: SessionQuotaUsage, key: QuotaWindowKey, now: Long): QuotaBurn? {
-        val window = usage.window(key)
-        val points = usage.history.map { it.at to it.used(key) } + (usage.measuredAtEpochMs to window.usedPercent)
+        val window = usage.window(key) ?: return null
+        val points = usage.history.mapNotNull { p -> p.used(key)?.let { p.at to it } } + (usage.measuredAtEpochMs to window.usedPercent)
 
         // Only the run since the last reset (a drop in used %) is this window.
         var start = points.lastIndex
@@ -64,7 +64,7 @@ object QuotaBurns {
     }
 
     private fun SessionQuotaUsage.window(key: QuotaWindowKey) = if (key == QuotaWindowKey.FiveHour) fiveHour else weekly
-    private fun QuotaHistoryPoint.used(key: QuotaWindowKey) = if (key == QuotaWindowKey.FiveHour) fiveHour else weekly
+    private fun QuotaHistoryPoint.used(key: QuotaWindowKey): Float? = if (key == QuotaWindowKey.FiveHour) fiveHour else weekly
 }
 
 /** "3h 20m", "2d 4h", "12m", "<1m" — the desktop card's spans. */

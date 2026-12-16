@@ -10,7 +10,8 @@ export interface SessionQuotaWindowSnapshot {
  * clock (describeQuotaUsage), so a quiet account keeps its last known value.
  */
 export interface SessionQuotaUsageSnapshot {
-  fiveHour: SessionQuotaWindowSnapshot;
+  /** Absent for plans with only a weekly limit (e.g. some Codex plans report no 5h window). */
+  fiveHour?: SessionQuotaWindowSnapshot;
   weekly: SessionQuotaWindowSnapshot;
   measuredAtEpochMs: number;
   /** Coarse recent readings for the burn rate and graph; see quota-burn.ts. */
@@ -82,15 +83,19 @@ const WEEKLY_WINDOW_MINUTES = 7 * 24 * 60;
 /** token_count lines arrive every turn, so a small tail always holds the latest. */
 const CODEX_QUOTA_TAIL_BYTES = 256 * 1024;
 
-/** Codex reports limits by slot; the slot order is not a contract, the window length is. */
-function codexWindow(limits: JsonRecord, minutes: number, now: number): SessionQuotaWindowSnapshot | undefined {
+/**
+ * Codex reports limits by slot; the slot order is not a contract, the window length is.
+ * 'absent' = the plan has no such window; undefined = reported but malformed or expired.
+ */
+function codexWindow(limits: JsonRecord, minutes: number, now: number): SessionQuotaWindowSnapshot | 'absent' | undefined {
   const window = [limits.primary, limits.secondary].map(record).find(value => value?.window_minutes === minutes);
-  return window && parseWindow({ used_percentage: window.used_percent, resets_at: window.resets_at }, now);
+  if (!window) return 'absent';
+  return parseWindow({ used_percentage: window.used_percent, resets_at: window.resets_at }, now);
 }
 
 /**
  * Codex writes `rate_limits` on each `token_count` event in its rollout JSONL.
- * undefined = not a token_count line; null = a line without both windows.
+ * undefined = not a token_count line; null = a line without a weekly window.
  * The snapshot is stamped with the line's own time so an old log is never fresh.
  */
 export function parseCodexRateLimits(
@@ -104,9 +109,10 @@ export function parseCodexRateLimits(
   if (!limits) return null;
   const fiveHour = codexWindow(limits, FIVE_HOUR_WINDOW_MINUTES, now);
   const weekly = codexWindow(limits, WEEKLY_WINDOW_MINUTES, now);
-  if (!fiveHour || !weekly) return null;
+  // Some plans have only a weekly limit; a missing weekly or any malformed window is unusable.
+  if (!fiveHour || !weekly || weekly === 'absent') return null;
   const measuredAt = typeof value.timestamp === 'string' ? Date.parse(value.timestamp) : NaN;
-  return { fiveHour, weekly, measuredAtEpochMs: Number.isFinite(measuredAt) ? measuredAt : now };
+  return { ...(fiveHour !== 'absent' ? { fiveHour } : {}), weekly, measuredAtEpochMs: Number.isFinite(measuredAt) ? measuredAt : now };
 }
 
 /** The latest Codex quota in a transcript tail; undefined when unreadable or never reported. */
@@ -146,14 +152,14 @@ function usableWindow(window: SessionQuotaWindowSnapshot, now: number): boolean 
 
 /**
  * A reading the ledger may take: complete, in range, measured no later than
- * now, and both windows still open. Age is NOT a criterion: an old reading
+ * now, and every reported window still open. Age is NOT a criterion: an old reading
  * that is still true is the last known value, not noise.
  */
 export function isUsableQuotaUsage(snapshot: SessionQuotaUsageSnapshot, now: number): boolean {
   return Number.isFinite(snapshot.measuredAtEpochMs)
     && snapshot.measuredAtEpochMs > 0
     && snapshot.measuredAtEpochMs <= now
-    && usableWindow(snapshot.fiveHour, now)
+    && (snapshot.fiveHour === undefined || usableWindow(snapshot.fiveHour, now))
     && usableWindow(snapshot.weekly, now);
 }
 
@@ -165,12 +171,13 @@ export interface QuotaWindowReading {
 
 /** What a stored reading means at a given moment; the one shape every consumer reads. */
 export interface QuotaUsageReading {
-  fiveHour: QuotaWindowReading;
+  /** Absent when the plan has no 5h limit. */
+  fiveHour?: QuotaWindowReading;
   weekly: QuotaWindowReading;
   measuredAt: number;
   /** Measured within the freshness limit; false means "as of measuredAt", still the best known value. */
   fresh: boolean;
-  /** Both windows still open, so every percent is known. */
+  /** Every reported window still open, so every percent is known. */
   valid: boolean;
 }
 
@@ -191,14 +198,14 @@ export function describeQuotaUsage(
   now: number,
   maxAgeMs: number = SESSION_QUOTA_USAGE_MAX_AGE_MS,
 ): QuotaUsageReading {
-  const fiveHour = windowReading(snapshot.fiveHour, now);
+  const fiveHour = snapshot.fiveHour && windowReading(snapshot.fiveHour, now);
   const weekly = windowReading(snapshot.weekly, now);
   return {
-    fiveHour,
+    ...(fiveHour ? { fiveHour } : {}),
     weekly,
     measuredAt: snapshot.measuredAtEpochMs,
     fresh: now - snapshot.measuredAtEpochMs <= maxAgeMs,
-    valid: fiveHour.usedPercent !== null && weekly.usedPercent !== null,
+    valid: (!fiveHour || fiveHour.usedPercent !== null) && weekly.usedPercent !== null,
   };
 }
 

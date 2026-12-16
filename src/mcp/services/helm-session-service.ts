@@ -46,10 +46,10 @@ import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 function summarizeQuotaUsage(quota: SessionQuotaUsageSnapshot | null | undefined): SessionSummary['quotaUsage'] {
   if (!quota) return null;
   const reading = describeQuotaUsage(quota, Date.now());
-  const fiveHour = reading.fiveHour.usedPercent === null ? null : quota.fiveHour;
+  const fiveHour = !reading.fiveHour || reading.fiveHour.usedPercent === null ? null : quota.fiveHour ?? null;
   const weekly = reading.weekly.usedPercent === null ? null : quota.weekly;
   if (!fiveHour && !weekly) return null;
-  if (fiveHour && weekly && reading.fresh) return quota;
+  if ((fiveHour || !quota.fiveHour) && weekly && reading.fresh) return { ...quota, fiveHour };
   return { ...quota, fiveHour, weekly, ...(reading.fresh ? {} : { stale: true as const }) };
 }
 

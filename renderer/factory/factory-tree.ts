@@ -244,13 +244,16 @@ export function factoryQuotaGroups(
   }
   return [...freshest].map(([cliType, quota]) => ({
     cliType,
-    meters: (['fiveHour', 'weekly'] as const).map(key => ({
-      key,
-      label: key === 'fiveHour' ? '5h' : 'Week',
-      usedPercent: Math.round(quota[key].usedPercent),
-      level: quotaUsageLevel(quota[key].usedPercent),
-      resetsAtEpochMs: quota[key].resetsAtEpochMs,
-    })),
+    meters: (['fiveHour', 'weekly'] as const).flatMap(key => {
+      const window = quota[key];
+      return window ? [{
+        key,
+        label: key === 'fiveHour' ? '5h' : 'Week',
+        usedPercent: Math.round(window.usedPercent),
+        level: quotaUsageLevel(window.usedPercent),
+        resetsAtEpochMs: window.resetsAtEpochMs,
+      }] : [];
+    }),
   }));
 }
 

@@ -11,8 +11,8 @@ import type { SessionQuotaUsageSnapshot } from './quota-usage.js';
 
 export interface QuotaHistoryPoint {
   at: number;
-  /** Percent used of each window at [at]. */
-  fiveHour: number;
+  /** Percent used of each window at [at]; fiveHour absent on weekly-only plans. */
+  fiveHour?: number;
   weekly: number;
 }
 
@@ -48,7 +48,11 @@ export function appendQuotaHistory(
   const kept = history.filter((point) => now - point.at <= QUOTA_HISTORY_SPAN_MS);
   const last = kept[kept.length - 1];
   if (last && now - last.at < QUOTA_HISTORY_BUCKET_MS) return kept;
-  return [...kept, { at: now, fiveHour: snapshot.fiveHour.usedPercent, weekly: snapshot.weekly.usedPercent }];
+  return [...kept, {
+    at: now,
+    ...(snapshot.fiveHour ? { fiveHour: snapshot.fiveHour.usedPercent } : {}),
+    weekly: snapshot.weekly.usedPercent,
+  }];
 }
 
 export function quotaGraphReady(history: readonly QuotaHistoryPoint[], measuredAt: number): boolean {
@@ -62,7 +66,12 @@ export function quotaBurn(
   now: number,
 ): QuotaBurn | null {
   const current = snapshot[key];
-  const points = [...history.map((p) => ({ at: p.at, used: p[key] })), { at: snapshot.measuredAtEpochMs, used: current.usedPercent }];
+  if (!current) return null;
+  const past = history.flatMap((p) => {
+    const used = p[key];
+    return used === undefined ? [] : [{ at: p.at, used }];
+  });
+  const points = [...past, { at: snapshot.measuredAtEpochMs, used: current.usedPercent }];
 
   // Only the run since the last reset (a drop in used %) is this window.
   let start = points.length - 1;

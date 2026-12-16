@@ -63,6 +63,29 @@ describe('parseCodexRateLimits', () => {
     expired.payload.rate_limits.primary.resets_at = Math.floor(now / 1000) - 1;
     expect(parseCodexRateLimits(expired, now)).toBeNull();
   });
+
+  // Regression: a plan with only a weekly limit (Codex prolite) was discarded, so the row kept another account's stale reading.
+  it('accepts a weekly-only plan, with no 5h window', () => {
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const nowS = now / 1000;
+    const line = {
+      timestamp: new Date(now).toISOString(),
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        rate_limits: {
+          limit_id: 'codex',
+          primary: { used_percent: 4, window_minutes: 10080, resets_at: nowS + WEEK_S },
+          secondary: null,
+          plan_type: 'prolite',
+        },
+      },
+    };
+    const parsed = parseCodexRateLimits(line, now);
+    expect(parsed).toEqual({ weekly: { usedPercent: 4, resetsAtEpochMs: now + WEEK_S * 1000 }, measuredAtEpochMs: now });
+    expect(describeQuotaUsage(parsed!, now)).toMatchObject({ weekly: { usedPercent: 4 }, fresh: true, valid: true });
+    expect(describeQuotaUsage(parsed!, now).fiveHour).toBeUndefined();
+  });
 });
 
 describe('readCodexTranscriptQuota', () => {

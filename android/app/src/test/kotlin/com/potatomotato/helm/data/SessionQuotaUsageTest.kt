@@ -29,6 +29,20 @@ class SessionQuotaUsageTest {
     }
 
     @Test
+    fun acceptsWeeklyOnlyPlans() {
+        // Regression: a Codex plan with only a weekly limit was dropped entirely.
+        val measuredAt = System.currentTimeMillis()
+        val weeklyOnly = JSONObject()
+            .put("weekly", window(12, measuredAt + 6 * 24 * 60 * 60_000L))
+            .put("measuredAtEpochMs", measuredAt)
+        assertEquals(SessionQuotaUsage(
+            fiveHour = null,
+            weekly = SessionQuotaWindow(12f, measuredAt + 6 * 24 * 60 * 60_000L),
+            measuredAtEpochMs = measuredAt,
+        ), SessionWire.parseList(JSONArray().put(sessionRow(weeklyOnly)))!!.single().quotaUsage)
+    }
+
+    @Test
     fun rejectsInvalidPercentagesAndResetsBeforeMeasurement() {
         val measuredAt = System.currentTimeMillis()
         val malformed = JSONObject()

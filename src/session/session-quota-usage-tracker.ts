@@ -128,7 +128,7 @@ export class SessionQuotaUsageTracker {
     const now = this.now();
     let next = Infinity;
     for (const { reading } of this.ledger.accounts()) {
-      for (const resetsAt of reading ? [reading.fiveHour.resetsAtEpochMs, reading.weekly.resetsAtEpochMs] : []) {
+      for (const resetsAt of reading ? [reading.fiveHour?.resetsAtEpochMs ?? Infinity, reading.weekly.resetsAtEpochMs] : []) {
         if (resetsAt >= now) next = Math.min(next, resetsAt);
       }
     }

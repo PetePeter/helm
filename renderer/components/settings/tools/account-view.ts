@@ -43,7 +43,8 @@ export function accountCardView(reading: QuotaUsageReading | null, cap: QuotaCap
   if (!reading) return { windows: [], freshness: { badge: 'none', text: 'no reading yet: it arrives from a running session' }, cap: capView(cap) };
   const age = `measured ${formatSpan(now - reading.measuredAt)} ago`;
   return {
-    windows: [windowView('5h', reading.fiveHour, now), windowView('Week', reading.weekly, now)],
+    // A weekly-only plan has no 5h window to show.
+    windows: [...(reading.fiveHour ? [windowView('5h', reading.fiveHour, now)] : []), windowView('Week', reading.weekly, now)],
     freshness: reading.fresh
       ? { badge: 'fresh', text: age }
       : { badge: 'stale', text: reading.valid ? `${age}; the windows are still open, so the numbers are kept` : `${age}; a window has reset since` },

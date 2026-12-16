@@ -28,11 +28,12 @@ function parseWindow(value: unknown): SessionQuotaWindowSnapshot | undefined {
 
 function parseReading(value: unknown): StoredQuotaReading | undefined {
   if (!isRecord(value) || !isNumber(value.measuredAtEpochMs) || value.measuredAtEpochMs <= 0) return undefined;
-  const fiveHour = parseWindow(value.fiveHour);
+  // fiveHour may be absent (weekly-only plan); present but malformed rejects the reading.
+  const fiveHour = value.fiveHour === undefined ? undefined : parseWindow(value.fiveHour);
   const weekly = parseWindow(value.weekly);
-  if (!fiveHour || !weekly) return undefined;
+  if ((value.fiveHour !== undefined && !fiveHour) || !weekly) return undefined;
   const provider = value.provider === 'claude' || value.provider === 'codex' ? value.provider : undefined;
-  return { fiveHour, weekly, measuredAtEpochMs: value.measuredAtEpochMs, ...(provider ? { provider } : {}) };
+  return { ...(fiveHour ? { fiveHour } : {}), weekly, measuredAtEpochMs: value.measuredAtEpochMs, ...(provider ? { provider } : {}) };
 }
 
 export function createQuotaSnapshotStore(filePath: string): QuotaSnapshotStore {

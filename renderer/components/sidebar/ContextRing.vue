@@ -19,8 +19,8 @@ import { contextPercent, usageChart, type UsageChartPoint } from '../../../src/s
 function sameQuotaReading(a: QuotaUsageReading, b: QuotaUsageReading): boolean {
   return a.fresh === b.fresh
     && a.measuredAt === b.measuredAt
-    && a.fiveHour.usedPercent === b.fiveHour.usedPercent
-    && a.fiveHour.resetsAtEpochMs === b.fiveHour.resetsAtEpochMs
+    && a.fiveHour?.usedPercent === b.fiveHour?.usedPercent
+    && a.fiveHour?.resetsAtEpochMs === b.fiveHour?.resetsAtEpochMs
     && a.weekly.usedPercent === b.weekly.usedPercent
     && a.weekly.resetsAtEpochMs === b.weekly.resetsAtEpochMs;
 }
@@ -59,7 +59,11 @@ const quotaAsOf = computed(() => (quotaStale.value && reading.value ? formatQuot
 const quotaArcs = computed(() => {
   const r = reading.value;
   if (!r) return [];
-  return ([['fiveHour', 'left'], ['weekly', 'right']] as const).map(([key, side]) => ({ key, side, used: r[key].usedPercent }));
+  // A weekly-only plan draws no 5h arc.
+  return ([['fiveHour', 'left'], ['weekly', 'right']] as const).flatMap(([key, side]) => {
+    const window = r[key];
+    return window ? [{ key, side, used: window.usedPercent }] : [];
+  });
 });
 const indicatorSize = computed(() => props.size + (quota.value ? 2 * (quotaGap.value + thickness.value) : 0));
 const ringRadius = computed(() => (props.size - thickness.value) / 2);
@@ -90,7 +94,10 @@ const usageRows = computed(() => {
   const r = reading.value;
   if (q && r) {
     for (const [key, label] of [['fiveHour', '5h'], ['weekly', 'Week']] as const) {
-      const used = r[key].usedPercent;
+      const window = r[key];
+      const held = q[key];
+      if (!window || !held) continue;
+      const used = window.usedPercent;
       if (used === null) {
         // The window ended after this reading, so its percent is no longer true.
         rows.push({ key, label, usedPercent: null, level: 'unknown', resetIn: 'window reset, awaiting a new reading' });
@@ -103,7 +110,7 @@ const usageRows = computed(() => {
         label,
         usedPercent: Math.round(used),
         level: quotaUsageLevel(used),
-        resetIn: formatQuotaResetIn(q[key].resetsAtEpochMs, now.value),
+        resetIn: formatQuotaResetIn(held.resetsAtEpochMs, now.value),
         burn: formatQuotaBurn(burn),
         burnHot: burn?.beforeReset ?? false,
       });

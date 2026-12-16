@@ -169,7 +169,8 @@ data class ComfyUiImageSize(val id: String, val name: String, val width: Int, va
 data class SessionContext(val tokens: Long, val window: Long?, val level: ContextLevel?)
 data class SessionQuotaWindow(val usedPercent: Float, val resetsAtEpochMs: Long)
 data class SessionQuotaUsage(
-    val fiveHour: SessionQuotaWindow,
+    /** Null on weekly-only plans (some Codex plans have no 5h limit). */
+    val fiveHour: SessionQuotaWindow?,
     val weekly: SessionQuotaWindow,
     val measuredAtEpochMs: Long,
     /** Coarse recent readings for the burn rate and graph; see [QuotaBurns]. */
@@ -385,11 +386,13 @@ object SessionWire {
 
     internal fun parseQuotaUsage(value: JSONObject?): SessionQuotaUsage? {
         value ?: return null
-        val fiveHour = parseQuotaWindow(value.optJSONObject("fiveHour")) ?: return null
+        // Absent (weekly-only plan) is fine; present but malformed rejects the reading.
+        val fiveHourJson = value.optJSONObject("fiveHour")
+        val fiveHour = fiveHourJson?.let { parseQuotaWindow(it) ?: return null }
         val weekly = parseQuotaWindow(value.optJSONObject("weekly")) ?: return null
         val measuredAtEpochMs = (value.opt("measuredAtEpochMs") as? Number)?.toLong()
             ?.takeIf { it > 0 } ?: return null
-        if (fiveHour.resetsAtEpochMs <= measuredAtEpochMs || weekly.resetsAtEpochMs <= measuredAtEpochMs) return null
+        if ((fiveHour != null && fiveHour.resetsAtEpochMs <= measuredAtEpochMs) || weekly.resetsAtEpochMs <= measuredAtEpochMs) return null
         return SessionQuotaUsage(fiveHour, weekly, measuredAtEpochMs, parseQuotaHistory(value.optJSONArray("history")))
     }
 
@@ -398,7 +401,7 @@ object SessionWire {
         return (0 until value.length()).mapNotNull { i ->
             val point = value.optJSONObject(i) ?: return@mapNotNull null
             val at = (point.opt("at") as? Number)?.toLong() ?: return@mapNotNull null
-            val fiveHour = (point.opt("fiveHour") as? Number)?.toFloat() ?: return@mapNotNull null
+            val fiveHour = (point.opt("fiveHour") as? Number)?.toFloat()
             val weekly = (point.opt("weekly") as? Number)?.toFloat() ?: return@mapNotNull null
             QuotaHistoryPoint(at, fiveHour, weekly)
         }

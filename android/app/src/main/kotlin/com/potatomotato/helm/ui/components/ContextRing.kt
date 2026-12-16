@@ -96,15 +96,17 @@ fun ContextRing(
                 val quotaTopLeft = Offset(stroke / 2f, stroke / 2f)
                 drawArc(HelmColors.Line, 180f, 180f, useCenter = false, topLeft = quotaTopLeft, size = quotaArcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
                 drawArc(HelmColors.Line, 0f, 180f, useCenter = false, topLeft = quotaTopLeft, size = quotaArcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
-                drawArc(
-                    color = quotaLevelColor(quotaUsage.fiveHour.usedPercent),
-                    startAngle = 180f,
-                    sweepAngle = 180f * (1f - quotaUsage.fiveHour.usedPercent / 100f),
-                    useCenter = false,
-                    topLeft = quotaTopLeft,
-                    size = quotaArcSize,
-                    style = Stroke(stroke, cap = StrokeCap.Butt),
-                )
+                quotaUsage.fiveHour?.let { fiveHour ->
+                    drawArc(
+                        color = quotaLevelColor(fiveHour.usedPercent),
+                        startAngle = 180f,
+                        sweepAngle = 180f * (1f - fiveHour.usedPercent / 100f),
+                        useCenter = false,
+                        topLeft = quotaTopLeft,
+                        size = quotaArcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Butt),
+                    )
+                }
                 drawArc(
                     color = quotaLevelColor(quotaUsage.weekly.usedPercent),
                     startAngle = 0f,
@@ -177,7 +179,7 @@ fun ContextRingButton(
                         }
                     }
                     if (quotaUsage != null) {
-                        QuotaRow("5h", HelmColors.Quota5h, quotaUsage.fiveHour, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now))
+                        quotaUsage.fiveHour?.let { QuotaRow("5h", HelmColors.Quota5h, it, QuotaBurns.burn(quotaUsage, QuotaWindowKey.FiveHour, now)) }
                         QuotaRow("Week", HelmColors.QuotaWeek, quotaUsage.weekly, QuotaBurns.burn(quotaUsage, QuotaWindowKey.Weekly, now))
                     }
                 }
