@@ -32,7 +32,6 @@ const skills = ref<Array<{ id: string; name: string }>>([]);
 const loadError = ref('');
 const selectedId = ref<string | null>(null);
 const draft = ref<RoleDefinition | null>(null);
-const moreOpen = ref(false);
 const confirmingDelete = ref(false);
 const addingSkill = ref(false);
 
@@ -55,11 +54,13 @@ const addableSkills = computed(() => skills.value.filter(skill => !draft.value?.
 
 async function refresh(): Promise<void> {
   try {
-    const [list, enforcement, used] = await Promise.all([factoryClient.factoryRoles(), factoryClient.factoryEnforcement(), factoryClient.factoryRoleUsage()]);
+    // The enforcement table probes every CLI type and is slow: the role list must not wait for it.
+    const enforcement = factoryClient.factoryEnforcement();
+    const [list, used] = await Promise.all([factoryClient.factoryRoles(), factoryClient.factoryRoleUsage()]);
     roles.value = list;
-    table.value = enforcement;
     usage.value = used;
     loadError.value = '';
+    table.value = await enforcement;
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : String(error);
   }
@@ -77,7 +78,6 @@ watch(roles, list => {
 let savedSignature = '';
 watch(selectedId, async id => {
   await autosave.flush();
-  moreOpen.value = false;
   confirmingDelete.value = false;
   addingSkill.value = false;
   const role = roles.value.find(item => item.id === id);
@@ -119,7 +119,6 @@ function onAdd(): void {
 }
 
 function onClone(): void {
-  moreOpen.value = false;
   if (draft.value) void create(cloneRoleDraft(draft.value, roles.value));
 }
 
@@ -128,7 +127,6 @@ async function onDelete(): Promise<void> {
   if (!role || !(roleIsDeletable(role.id) || roleIsResettable(role))) return;
   if (!confirmingDelete.value) { confirmingDelete.value = true; return; }
   confirmingDelete.value = false;
-  moreOpen.value = false;
   autosave.cancel();
   await trackSave(() => factoryClient.factoryRoleDelete(role.id));
   await refresh();
@@ -157,17 +155,14 @@ function removeSkill(id: string): void {
             <span class="tools-page__kind">{{ WRITE_OPTIONS.find(o => o.id === draft!.write)?.label }}</span>
             <span v-if="!draft.canSpawn" class="tools-page__kind">cannot start sessions</span>
             <span v-if="locked" class="tools-page__kind">locked</span>
-            <div v-if="!locked" class="tools-page__more">
-              <AppButton variant="secondary" size="sm" class="focusable" :aria-expanded="String(moreOpen)" @click="moreOpen = !moreOpen; confirmingDelete = false">More</AppButton>
-              <div v-if="moreOpen" class="tools-page__menu" role="menu">
-                <button type="button" role="menuitem" class="tools-page__menu-item focusable" @click="onClone">Clone</button>
-                <button v-if="roleIsDeletable(draft.id)" type="button" role="menuitem" class="tools-page__menu-item tools-page__menu-item--danger focusable" @click="onDelete">{{ confirmingDelete ? 'Delete anyway' : 'Delete' }}</button>
-                <button v-else-if="roleIsResettable(draft)" type="button" role="menuitem" class="tools-page__menu-item tools-page__menu-item--danger focusable" @click="onDelete">{{ confirmingDelete ? 'Reset anyway' : 'Reset to default' }}</button>
-                <p v-if="confirmingDelete" class="tools-page__menu-note">{{ roleIsResettable(draft) ? `Reset ${draft.name} to the shipped brief? Press again to confirm.` : inUseWarning ?? `Delete ${draft.name}? Press again to confirm.` }}</p>
-                <p v-if="!roleIsDeletable(draft.id)" class="tools-page__menu-note">Built-in: it can be edited, not deleted.</p>
-              </div>
+            <div v-if="!locked" class="tools-page__actions">
+              <AppButton variant="secondary" size="sm" class="focusable" @click="onClone">Clone</AppButton>
+              <AppButton v-if="roleIsDeletable(draft.id)" variant="danger" size="sm" class="focusable" @click="onDelete">{{ confirmingDelete ? 'Delete anyway' : 'Delete' }}</AppButton>
+              <AppButton v-else-if="roleIsResettable(draft)" variant="danger" size="sm" class="focusable" @click="onDelete">{{ confirmingDelete ? 'Reset anyway' : 'Reset to default' }}</AppButton>
             </div>
           </div>
+          <p v-if="!locked && confirmingDelete" class="te-section__hint tools-page__note" role="status">{{ roleIsResettable(draft) ? `Reset ${draft.name} to the shipped brief? Press again to confirm.` : inUseWarning ?? `Delete ${draft.name}? Press again to confirm.` }}</p>
+          <p v-if="!locked && !roleIsDeletable(draft.id)" class="te-section__hint tools-page__note">Built-in: it can be edited, not deleted.</p>
           <div class="tool-editor__body">
             <p v-if="locked" class="te-section__hint">Ad hoc is the unrestricted default every session without a role runs under, so it cannot be changed.</p>
 

@@ -16,6 +16,7 @@ import type { HudAction } from '../grid/grid-hud-keys.js';
 import { tileKeyCode, labelForCode } from '../grid/grid-hud-keys.js';
 import { TerminalView } from '../terminal/terminal-view.js';
 import { fitAndSyncPty } from '../terminal/fit-and-sync-pty.js';
+import { useFlashAttention } from './useFlashAttention.js';
 import { configClient, eventsClient, gridClient, sessionsClient, terminalClient } from '../ipc/clients.js';
 import { loadStoredSessions } from '../session-store.js';
 import { state } from '../state.js';
@@ -119,6 +120,9 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
   }, { flush: 'post' });
 
   watch(() => grid.ownerId, (id) => host.setOwner(id));
+  // Flash attention, as in the Session List: a tile pulses until the user focuses it.
+  const flash = useFlashAttention();
+  watch(() => grid.ownerId, (id) => { if (id) flash.clear(id); });
   watch(() => grid.font, (font) => {
     host.setFontSize(font);
     scheduleFontPersist(font);
@@ -272,6 +276,11 @@ export function useGridWindow(areaRef: Ref<HTMLElement | null>) {
         if (grid.hidden.has(sessionId)) grid.toggleChipById(sessionId);
         focusTile(sessionId);
       }),
+      eventsClient.onFlashAttention?.(({ sessionId }: { sessionId: string }) => {
+        // The user is already looking at it: the focused tile of a focused grid window.
+        if (sessionId === grid.ownerId && document.hasFocus()) return;
+        flash.start({ sessionId });
+      }) ?? (() => {}),
       eventsClient.onSessionUpdated?.((updated: any) => { if (updated?.id) appStore.upsertSession(updated); }) ?? (() => {}),
     );
     grid.setSnapshot(await gridClient.gridGetSnapshot());

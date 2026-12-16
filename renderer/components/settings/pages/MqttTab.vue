@@ -3,6 +3,7 @@
  * MQTT triggers — broker connection and topic → prompt rules.
  * The broker password is write-only here: the page only learns whether one is set.
  */
+import { sortByName } from '../../../utils/sort-by-name.js';
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import AppButton from '../../common/AppButton.vue';
 import Badge from '../../common/Badge.vue';
@@ -175,7 +176,7 @@ onMounted(async () => {
   offChanged = eventsClient.onMqttChanged(apply);
   const initial = await run(() => mqttClient.mqttGet());
   if (initial) apply(initial);
-  projects.value = await projectsClient.projectList().catch(() => []) ?? [];
+  projects.value = sortByName(await projectsClient.projectList().catch(() => []) ?? []);
 });
 
 onUnmounted(() => offChanged?.());

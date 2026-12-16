@@ -376,6 +376,22 @@ describe('FactoryPane', () => {
       expect(push()).toBe(true);
     });
 
+    it('offers the project\'s local branches as a sorted dropdown, current branch preselected', async () => {
+      backend('full');
+      (window as { helm: { factory: Record<string, unknown> } }).helm.factory.factoryBranches =
+        async (dir: string) => (dir === 'X:/repo' ? ['main', 'feat/x', 'Dev'] : []);
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      const select = w.find('select[aria-label="Target branch"]');
+      expect(select.findAll('option').map(o => o.text())).toEqual(['Dev', 'feat/x', 'main']);
+      expect((select.element as HTMLSelectElement).value).toBe('feat/x');
+      await w.find('select[aria-label="Project"]').setValue('p2');
+      await flushPromises();
+      expect(w.find('select[aria-label="Target branch"]').exists()).toBe(false);
+      expect(w.find('input[aria-label="Target branch"]').exists()).toBe(true);
+    });
+
     it('preselects the first tool that fully enforces the factory manager, not simply the first tool', async () => {
       backend('partial', ['codex', 'claude-code']);
       const w = await mountPane();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { compareNames } from '../../../utils/sort-by-name.js';
 import AppButton from '../../common/AppButton.vue';
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { configClient, eventsClient, projectsClient, schedulerClient, toolsClient } from '../../../ipc/clients.js';
@@ -26,7 +27,7 @@ let offProjectsChanged: (() => void) | null = null;
 const promptEdited = computed(() => prompt.value !== DEFAULT_DREAM_PROMPT);
 const dreamTasks = computed(() => tasks.value
   .filter((task) => task.systemKind === 'dream')
-  .sort((a, b) => projectLabel(a).localeCompare(projectLabel(b))));
+  .sort((a, b) => compareNames(projectLabel(a), projectLabel(b))));
 const projectById = computed(() => new Map(projects.value.map((project) => [project.id, project])));
 /** Rows the enable switch applies to: a dream without a CLI cannot run. */
 const enableableTasks = computed(() => dreamTasks.value.filter((task) => task.cliType));

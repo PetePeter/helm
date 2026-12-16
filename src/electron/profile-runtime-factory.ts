@@ -44,7 +44,8 @@ import { loadRoles, saveRoles } from '../session/role-persistence.js';
 import { FactoryManager } from '../session/factory-manager.js';
 import { loadFactories, saveFactories } from '../session/factory-persistence.js';
 import { loadMqttTriggers, saveMqttTriggers } from '../session/mqtt-trigger-persistence.js';
-import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
+import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../session/sequence-delivery.js';
+import { logger } from '../utils/logger.js';
 import { spawnConfiguredSession } from '../session/configured-session-spawn.js';
 import type { PtyManager } from '../session/pty-manager.js';
 
@@ -169,6 +170,16 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     deliver: async (sessionId, text) => {
       await deliverPromptSequenceToSession({
         sessionId, text, ptyManager, sessionManager, configLoader, literal: true, deliveryContext: 'background',
+        // Codex can drop the submit and leave the prompt in its composer: verify and re-press Enter,
+        // in the background so a slow session never stalls the MQTT message handler.
+        verifyDelivery: {
+          label: 'mqtt trigger', delayMs: getDeliveryVerifyDelayMs(), retrySubmit: true, background: true,
+          onComplete: (result) => {
+            if (result.status !== 'confirmed' && result.status !== 'retry_confirmed') {
+              logger.warn(`[MQTT] Delivery to ${sessionId} not confirmed: ${result.status} (${result.detail})`);
+            }
+          },
+        },
       });
     },
     spawn: ({ cliType, dirPath, name, prompt }) => {

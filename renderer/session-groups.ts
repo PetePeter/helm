@@ -11,6 +11,7 @@ import { isHidden } from './hidden-sessions.js';
 import type { LegacySessionPreviewMode, SessionPreviewLines } from './session-preview-lines.js';
 import type { FactoryNode } from '../src/types/factory.js';
 import { buildFactoryGroups, claimedFactorySessionIds, type FactoryGroupInfo } from './factory/factory-list.js';
+import { compareNames } from './utils/sort-by-name.js';
 
 // ============================================================================
 // Types
@@ -183,7 +184,7 @@ export function groupSessionsByDirectory(
   // Then: remaining dirs alphabetically
   const remaining = [...buckets.keys()]
     .filter(d => !seen.has(d))
-    .sort((a, b) => dirDisplayName(a).localeCompare(dirDisplayName(b)));
+    .sort((a, b) => compareNames(dirDisplayName(a), dirDisplayName(b)));
   orderedDirs.push(...remaining);
 
   const collapsedSet = new Set(prefs.collapsed);

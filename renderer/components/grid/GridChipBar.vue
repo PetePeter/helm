@@ -10,6 +10,9 @@
 import { computed } from 'vue';
 import { getActivityColor } from '../../state-colors.js';
 import { useGridContext } from './grid-context.js';
+import { useFlashAttention } from '../../composables/useFlashAttention.js';
+
+const flash = useFlashAttention();
 
 const ctx = useGridContext();
 const grid = ctx.grid;
@@ -54,7 +57,7 @@ function chipTitle(chip: { inMain: boolean; hidden: boolean }): string {
       :key="chip.id"
       type="button"
       class="grid-chip"
-      :class="{ 'grid-chip--on': !chip.hidden && !chip.inMain, 'grid-chip--off': chip.hidden && !chip.inMain, 'grid-chip--main': chip.inMain }"
+      :class="{ 'grid-chip--on': !chip.hidden && !chip.inMain, 'grid-chip--off': chip.hidden && !chip.inMain, 'grid-chip--main': chip.inMain, 'grid-chip--flash-pulse': flash.entries.get(chip.id)?.phase === 'pulse', 'grid-chip--flash-solid': flash.entries.get(chip.id)?.phase === 'solid' }"
       :data-chip="chip.id"
       :title="chipTitle(chip)"
       @click="onChip($event, chip.id)"
@@ -109,4 +112,11 @@ function chipTitle(chip: { inMain: boolean; hidden: boolean }): string {
   background: var(--accent); color: var(--accent-contrast); font: 700 10px var(--font-mono); margin-right: -2px;
 }
 .grid-chip--off .grid-chip__num, .grid-chip--main .grid-chip__num { background: var(--bg-tertiary); color: var(--text-secondary); }
+/* Flash attention, as on the tile header: the chip matters most when its tile is switched off. */
+@keyframes grid-chip-flash-beat {
+  0%,   49% { background-color: var(--bg-secondary); color: var(--text-primary); }
+  50%, 100% { background-color: var(--accent); color: var(--accent-contrast); }
+}
+.grid-chip.grid-chip--flash-pulse { animation: grid-chip-flash-beat 1s infinite; border-style: solid; }
+.grid-chip.grid-chip--flash-solid { background-color: var(--accent); color: var(--accent-contrast); border-style: solid; }
 </style>

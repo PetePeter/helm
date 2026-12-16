@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sortByName } from '../../../utils/sort-by-name.js';
 import AppButton from '../../common/AppButton.vue';
 /** Project-scoped feedback used to reorder relevant memory and skill hints. */
 import { computed, onMounted, ref, watch } from 'vue';
@@ -25,7 +26,7 @@ const typeFilters: Array<{ id: TypeFilter; label: string }> = [
 
 const projectOptions = computed(() => [
   { id: 'all', name: 'All projects' },
-  ...(usage.value?.projects ?? []).map(({ id, name }) => ({ id, name })),
+  ...sortByName((usage.value?.projects ?? []).map(({ id, name }) => ({ id, name }))),
   ...((usage.value?.items.some((item) => item.projects.some(({ id }) => id === UNATTRIBUTED_SCOPE_ID)))
     ? [{ id: UNATTRIBUTED_SCOPE_ID, name: 'Unattributed legacy' }]
     : []),

@@ -109,6 +109,16 @@ export function setDeliveryObserver(observer: DeliveryObserver | null): void {
   deliveryObserver = observer;
 }
 
+const DEFAULT_DELIVERY_VERIFY_DELAY_MS = 4000;
+
+/** How long verification waits before judging a delivery; HELM_INTERSESSION_VERIFY_DELAY_MS overrides. */
+export function getDeliveryVerifyDelayMs(): number {
+  const configured = process.env.HELM_INTERSESSION_VERIFY_DELAY_MS;
+  if (configured === undefined) return DEFAULT_DELIVERY_VERIFY_DELAY_MS;
+  const parsed = Number(configured);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_DELIVERY_VERIFY_DELAY_MS;
+}
+
 export async function deliverPromptSequenceToSession(input: {
   sessionId: string;
   text: string;

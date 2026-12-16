@@ -21,6 +21,7 @@ import { formatSessionEta } from '../../session-eta.js';
 import { getCliDisplayName } from '../../utils.js';
 import { GRID_ICONS } from './grid-icons.js';
 import { useGridContext } from './grid-context.js';
+import { useFlashAttention } from '../../composables/useFlashAttention.js';
 
 const props = defineProps<{
   sessionId: string;
@@ -36,6 +37,9 @@ const session = computed(() => ctx.sessionsById.value.get(props.sessionId));
 const name = computed(() => session.value?.name ?? props.sessionId);
 const cliName = computed(() => (session.value ? getCliDisplayName(session.value.cliType) : ''));
 const isInMain = computed(() => grid.inMain.has(props.sessionId));
+const flash = useFlashAttention();
+/** Flash attention on the header only: discreet, the terminal stays readable. */
+const flashPhase = computed(() => flash.entries.get(props.sessionId)?.phase ?? null);
 const isOwner = computed(() => grid.ownerId === props.sessionId && !isInMain.value);
 const isMaximised = computed(() => grid.view.maximisedId === props.sessionId);
 /** The pad cursor sits here. The keyboard owner already wears the stronger ring, so it keeps just that. */
@@ -93,6 +97,8 @@ function onHeaderDoubleClick(event: MouseEvent): void {
       'grid-tile--inmain': isInMain,
       'grid-tile--pad': isPadCursor,
       'grid-tile--pad-idle': isPadCursor && !grid.padActive,
+      'grid-tile--flash-pulse': flashPhase === 'pulse',
+      'grid-tile--flash-solid': flashPhase === 'solid',
     }"
     :data-session-id="sessionId"
     @mousedown.capture="onPress"
@@ -173,6 +179,14 @@ function onHeaderDoubleClick(event: MouseEvent): void {
 .grid-tile--inmain { border-style: dashed; border-color: #555; cursor: pointer; }
 .grid-tile--inmain .grid-tile__head { opacity: 0.65; }
 .grid-tile--inmain .grid-tile__actions { opacity: 0.35; }
+
+/* Flash attention: the Session List's discrete beat (bg + text switch together), header only. */
+@keyframes grid-flash-beat {
+  0%,   49% { background-color: var(--bg-secondary); color: var(--text-primary); }
+  50%, 100% { background-color: var(--accent); color: var(--accent-contrast); }
+}
+.grid-tile--flash-pulse .grid-tile__head { animation: grid-flash-beat 1s infinite; }
+.grid-tile--flash-solid .grid-tile__head { background-color: var(--accent); color: var(--accent-contrast); }
 
 .grid-tile__head {
   height: 28px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px;

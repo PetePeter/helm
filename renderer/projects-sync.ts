@@ -9,6 +9,7 @@
 
 import { state } from './state.js';
 import { eventsClient, projectsClient } from './ipc/clients.js';
+import { sortByName } from './utils/sort-by-name.js';
 
 export type RendererProjectRecord = {
   id: string;
@@ -21,7 +22,7 @@ export async function refreshProjects(): Promise<void> {
   if (!projectsClient.projectList) return;
   try {
     const projects = (await projectsClient.projectList()) || [];
-    state.projects = projects.map((project: RendererProjectRecord) => ({
+    state.projects = sortByName(projects as RendererProjectRecord[]).map((project: RendererProjectRecord) => ({
       id: project.id,
       name: project.name,
       canonicalPath: project.canonicalPath,
