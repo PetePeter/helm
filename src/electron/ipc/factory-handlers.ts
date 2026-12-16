@@ -10,7 +10,7 @@ import type { RoleManager } from '../../session/role-manager.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { WindowManager } from '../window-manager.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
-import { currentBranch, hasRemote } from '../../session/factory-git.js';
+import { currentBranch, hasRemote, localBranches } from '../../session/factory-git.js';
 import type { CloseReadiness } from '../../session/factory-close.js';
 import type { SessionAddedEvent, SessionInfo, SessionRemovedEvent, SessionUpdatedEvent } from '../../types/session.js';
 
@@ -83,6 +83,9 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:current-branch', (_event, dirPath: string): Promise<string | null> =>
     currentBranch(dirPath).catch(() => null));
   // The New factory form's push default: on only when the checkout has a remote to push to.
+  // The New factory form's target branch choices: the checkout's local branches, [] outside a repo.
+  ipcMain.handle('factory:branches', (_event, dirPath: string): Promise<string[]> =>
+    localBranches(dirPath).catch(() => []));
   ipcMain.handle('factory:has-remote', (_event, dirPath: string): Promise<boolean> => hasRemote(dirPath));
   ipcMain.handle('factory:create', (_event, params: CreateFactoryParams): Factory => deps.factoryManager.create(params));
   ipcMain.handle('factory:update', (_event, id: string, update: UpdateFactoryParams): Factory => deps.factoryManager.update(id, update));

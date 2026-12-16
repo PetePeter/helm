@@ -23,6 +23,7 @@ import {
   type NewFactoryResult,
 } from '../../factory/factory-settings.js';
 import { factoryClient } from '../../ipc/clients.js';
+import { sortByName } from '../../utils/sort-by-name.js';
 import { getCliDisplayName } from '../../utils.js';
 import type { FactoryNode } from '../../../src/types/factory.js';
 
@@ -55,16 +56,20 @@ const projectDir = computed(() => projects.value.find(p => p.id === draft.projec
 // Per project, asked once when it is chosen: the target defaults to the checkout's current branch
 // until the user types one, and Push is on only when the checkout has a remote, until the user sets it.
 let branchTouched = false;
+/** The project's local branches: the target is picked from these; empty (not a repo) falls back to typing. */
+const branches = ref<string[]>([]);
 let pushTouched = false;
 function touchBranch(): void { branchTouched = true; }
 function touchPush(): void { pushTouched = true; }
 watch(projectDir, async (dir) => {
   if (!creating || !dir) return;
-  const [branch, remote] = await Promise.all([
+  const [branch, remote, list] = await Promise.all([
     branchTouched ? null : factoryClient.factoryCurrentBranch(dir).catch(() => null),
     pushTouched ? null : factoryClient.factoryHasRemote(dir).catch(() => false),
+    factoryClient.factoryBranches?.(dir).catch(() => []) ?? [],
   ]);
   if (dir !== projectDir.value) return;
+  branches.value = sortByName(list, name => name);
   if (!branchTouched && branch) draft.targetBranch = branch;
   if (!pushTouched && remote !== null) draft.pushToRemote = remote;
 }, { immediate: true });
@@ -139,7 +144,11 @@ async function save(): Promise<void> {
     </label>
     <label class="factory-settings__field">
       <span>Target branch</span>
-      <input v-model="draft.targetBranch" class="focusable factory-settings__mono" aria-label="Target branch" @input="touchBranch" />
+      <select v-if="branches.length" v-model="draft.targetBranch" class="focusable factory-settings__mono" aria-label="Target branch" @change="touchBranch">
+        <option v-if="draft.targetBranch && !branches.includes(draft.targetBranch)" :value="draft.targetBranch">{{ draft.targetBranch }}</option>
+        <option v-for="name in branches" :key="name" :value="name">{{ name }}</option>
+      </select>
+      <input v-else v-model="draft.targetBranch" class="focusable factory-settings__mono" aria-label="Target branch" @input="touchBranch" />
       <small v-if="errors.targetBranch" class="factory-settings__error">{{ errors.targetBranch }}</small>
     </label>
     <label class="factory-settings__field factory-settings__field--narrow">
