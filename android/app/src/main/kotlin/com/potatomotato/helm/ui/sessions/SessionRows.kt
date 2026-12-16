@@ -93,6 +93,14 @@ object SessionRows {
         SessionListFilter.Normal -> sessions.filter { it.factory == null }
     }
 
+    /**
+     * Session ids in the order the list draws them — the one source for
+     * prev/next swipes, the picker drag and keyboard selection. Sessions in a
+     * collapsed group are skipped, as they are off screen.
+     */
+    fun navigationOrder(sessions: List<HelmSession>, collapsed: Set<String>): List<String> =
+        build(sessions, collapsed).mapNotNull { (it as? RowEntry.Session)?.session?.id }
+
     /** The chips earn their row only when there is a factory to filter on, or a filter to undo. */
     fun showFilter(sessions: List<HelmSession>, filter: SessionListFilter): Boolean =
         filter != SessionListFilter.All || sessions.any { it.factory != null }

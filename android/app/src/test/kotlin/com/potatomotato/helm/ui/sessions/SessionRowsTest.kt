@@ -237,6 +237,22 @@ class SessionRowsTest {
         assertTrue(SessionRows.showFilter(normal, SessionListFilter.Factory))
     }
 
+    @Test
+    fun `navigation follows the drawn order, factories first, skipping folded groups`() {
+        val sessions = listOf(
+            s("n1", "/repo/alpha"),
+            f("w1", "fx", parent = "fm"),
+            s("b1", "/repo/beta"),
+            f("fm", "fx", role = FactoryRole.FactoryManager),
+        )
+
+        assertEquals(listOf("fm", "w1", "n1", "b1"), SessionRows.navigationOrder(sessions, emptySet()))
+        assertEquals(listOf("fm", "w1", "b1"), SessionRows.navigationOrder(sessions, setOf("alpha")))
+        // Swipe from the factory's last member lands on the first normal row, as drawn.
+        val order = SessionRows.navigationOrder(sessions, emptySet())
+        assertEquals("n1", SessionRows.adjacentSessionId(order, "w1", 1))
+    }
+
     private fun f(
         id: String,
         factoryId: String,

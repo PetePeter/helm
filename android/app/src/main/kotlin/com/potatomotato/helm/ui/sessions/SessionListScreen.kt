@@ -11,14 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.R
@@ -29,7 +24,6 @@ import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.data.Reach
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.SessionListState
-import com.potatomotato.helm.data.SharedPreferencesSessionListFilterStore
 import com.potatomotato.helm.data.answered
 import com.potatomotato.helm.data.permits
 import com.potatomotato.helm.data.sessionListState
@@ -55,7 +49,12 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
  */
 @Composable
 fun SessionListScreen(
+    /** Already filtered; HelmHome owns the filter so navigation follows the same list. */
     sessions: List<HelmSession>,
+    filter: SessionListFilterUi,
+    /** Folded group keys, hoisted into HelmHomeState for the same reason. */
+    collapsed: Set<String>,
+    onToggleGroup: (String) -> Unit,
     linkState: LinkState,
     reach: Reach,
     capabilities: Capabilities,
@@ -73,14 +72,6 @@ fun SessionListScreen(
     selectedId: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    // A Set is not Bundle-saveable; a List of the same strings is. The collapsed
-    // set is rebuilt on read, so duplicates cannot accumulate.
-    var collapsedList by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val collapsed = collapsedList.toSet()
-    val appContext = LocalContext.current.applicationContext
-    val filterStore = remember(appContext) { SharedPreferencesSessionListFilterStore(appContext) }
-    var filter by remember(filterStore) { mutableStateOf(filterStore.load()) }
-    val shown = remember(sessions, filter) { SessionRows.filter(sessions, filter) }
     val keyboardFocus = LocalKeyboardFocusState.current
 
     Column(
@@ -99,23 +90,21 @@ fun SessionListScreen(
             )
         }
 
-        if (SessionRows.showFilter(sessions, filter)) {
-            FilterChips(filter) { filter = it; filterStore.save(it) }
-        }
+        if (filter.visible) FilterChips(filter.filter, filter.onSelect)
 
         // The spawner stays pinned below either branch: zero sessions is exactly
         // when the user most needs to start one.
-        if (shown.isEmpty()) {
+        if (sessions.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                EmptyList(sessionListState(linkState, sessions, reach))
+                EmptyList(sessionListState(linkState, sessions, reach), hiddenByFilter = filter.hidesAll)
             }
         } else SessionRowsContent(
-            sessions = shown,
+            sessions = sessions,
             unread = unread,
             contextHistories = contextHistories,
             collapsedGroups = collapsed,
             selectedId = selectedId,
-            onToggleGroup = { label -> collapsedList = SessionRows.toggle(collapsed, label).toList() },
+            onToggleGroup = onToggleGroup,
             onOpen = onOpen,
             onLongPress = onLongPress,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -124,6 +113,15 @@ fun SessionListScreen(
         NewSessionButton(capabilities = capabilities, spawnInFlight = spawnInFlight, onClick = onNewSession)
     }
 }
+
+/** The filter as the list screen needs it; built by HelmHome, which owns the state. */
+data class SessionListFilterUi(
+    val filter: SessionListFilter,
+    val visible: Boolean,
+    /** Sessions exist but the filter hides every one — a different empty state from "no sessions". */
+    val hidesAll: Boolean,
+    val onSelect: (SessionListFilter) -> Unit,
+)
 
 @Composable
 private fun FilterChips(filter: SessionListFilter, onSelect: (SessionListFilter) -> Unit) {
@@ -218,13 +216,15 @@ fun SessionSwipePicker(
  * dumb reader of the answer.
  */
 @Composable
-private fun EmptyList(state: SessionListState) {
-    val message = when (state) {
+private fun EmptyList(state: SessionListState, hiddenByFilter: Boolean) {
+    // [sessions] arrives filtered, so an empty list with sessions behind it is
+    // the filter's doing — saying "no sessions" there would be a lie.
+    val message = if (hiddenByFilter) R.string.sessions_none_match_filter else when (state) {
         SessionListState.NoLink -> R.string.sessions_no_link
         SessionListState.NotPermitted -> R.string.sessions_not_permitted
         SessionListState.Unreadable -> R.string.sessions_unreadable
         SessionListState.Loading -> R.string.sessions_loading
-        // Populated never reaches here — the list drew itself.
+        // Populated cannot reach here: the list is non-empty whenever it is drawn.
         SessionListState.Empty, SessionListState.Populated -> R.string.sessions_none
     }
 

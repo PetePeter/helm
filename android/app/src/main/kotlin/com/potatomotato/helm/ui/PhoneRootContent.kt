@@ -100,6 +100,9 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
 
                 HomeTab.Sessions -> com.potatomotato.helm.ui.sessions.SessionListScreen(
                     sessions = state.listedSessions,
+                    filter = state.sessionFilter,
+                    collapsed = state.homeState.collapsedSessionGroups,
+                    onToggleGroup = state.homeState::toggleSessionGroup,
                     linkState = state.linkState,
                     reach = state.reach,
                     capabilities = state.capabilities,

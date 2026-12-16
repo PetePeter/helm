@@ -84,6 +84,7 @@
     <string name="sessions_filter_all">All</string>
     <string name="sessions_filter_factory">Factory</string>
     <string name="sessions_filter_normal">Normal</string>
+    <string name="sessions_none_match_filter">No sessions match this filter</string>
 
     <plurals name="sessions_group_count">
         <item quantity="one">%1$d session</item>
