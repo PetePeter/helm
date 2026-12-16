@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionManager } from '../../../src/session/manager.js';
 import { StateDetector } from '../../../src/session/state-detector.js';
-import { trackHookedSessions } from '../../../src/session/hooks/hooked-sessions.js';
+import { awaitsHookReady, trackHookedSessions } from '../../../src/session/hooks/hooked-sessions.js';
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -28,7 +28,7 @@ describe('trackHookedSessions', () => {
 
     expect(sessions.getSession('a')?.hooked).toBe(true);
     expect(detector.isHooked('a')).toBe(true);
-    expect(sessions.getSession('b')?.hooked).toBeUndefined();
+    expect(sessions.getSession('b')?.hooked).toBe(false);
     expect(detector.isHooked('b')).toBe(false);
   });
 
@@ -65,5 +65,33 @@ describe('trackHookedSessions', () => {
 
     expect(sessions.getSession('a')?.hooked).toBe(true);
     expect(detector.isHooked('a')).toBe(true);
+  });
+
+  it('startup hold: a hooked CLI type holds from the first instant; a resolved false releases at once', async () => {
+    const sessions = setup(new Set());
+    const hookedType = { provider: 'claude' as const };
+    sessions.addSession({ id: 'a', name: 'a', cliType: 'claude', processId: 1 });
+    expect(awaitsHookReady(sessions.getSession('a'), hookedType)).toBe(true);
+    await flush();
+    expect(awaitsHookReady(sessions.getSession('a'), hookedType)).toBe(false);
+  });
+
+  it('startup hold: an unhooked CLI type never holds', async () => {
+    const sessions = setup(new Set());
+    sessions.addSession({ id: 'b', name: 'b', cliType: 'plain', processId: 1 });
+    expect(awaitsHookReady(sessions.getSession('b'), { provider: null })).toBe(false);
+    expect(awaitsHookReady(sessions.getSession('b'), null)).toBe(false);
+    await flush();
+    expect(awaitsHookReady(sessions.getSession('b'), null)).toBe(false);
+  });
+
+  it('a CLI switch makes the session unresolved again until the new type answers', async () => {
+    const sessions = setup(new Set(['claude']));
+    sessions.addSession({ id: 'a', name: 'a', cliType: 'plain', processId: 1 });
+    await flush();
+    sessions.updateSession('a', { cliType: 'claude' });
+    expect(sessions.getSession('a')?.hooked).toBeUndefined();
+    await flush();
+    expect(sessions.getSession('a')?.hooked).toBe(true);
   });
 });
