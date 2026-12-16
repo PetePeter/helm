@@ -731,28 +731,22 @@ export async function callMcpTool(
               'A session opened without it sits idle with nothing to do.',
           );
         }
-        const weakRole = typeof args.roleId === 'string' ? await service.roleEnforcementFor(asString(args.cliType, 'cliType is required'), args.roleId) : undefined;
-        const created = service.spawnCli(
-          asString(args.cliType, 'cliType is required'),
-          asString(args.dirPath, 'dirPath is required'),
+        // A restricted role on a weaker tool starts anyway, and says so as roleWarning. Only the user
+        // (no caller session) starts a role here, so there is no manager chat to post into.
+        const result = await service.createSession(authContext.sessionId, {
+          cliType: asString(args.cliType, 'cliType is required'),
+          dirPath: asString(args.dirPath, 'dirPath is required'),
           // Optional: the phone's spawn form leaves it blank, and an unnamed
           // spawn falls back to the CLI type's display name — the same default
           // the desktop's own spawn uses.
-          typeof args.name === 'string' ? args.name : undefined,
-          {
-            ...(authContext.sessionId ? { creatorSessionId: authContext.sessionId } : {}),
-            ...(typeof args.runtimeGroupId === 'string' ? { runtimeGroupId: args.runtimeGroupId } : {}),
-            ...(typeof args.initialPrompt === 'string' ? { initialPrompt: args.initialPrompt } : {}),
-            ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
-            ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
-            ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
-            ...(weakRole ? { roleEnforcement: weakRole.level } : {}),
-          },
-        );
-        // A restricted role on a weaker tool starts anyway, and says so in the result. Only the user
-        // (no caller session) starts a role here, so there is no manager chat to post into.
-        const result = weakRole ? { ...created, roleWarning: weakRole.warning } : created;
-        return operatorTask ? { ...result, ...trackOperatorTask(service, operatorTask, created.id) } : result;
+          ...(typeof args.name === 'string' ? { name: args.name } : {}),
+          ...(typeof args.runtimeGroupId === 'string' ? { runtimeGroupId: args.runtimeGroupId } : {}),
+          ...(typeof args.initialPrompt === 'string' ? { initialPrompt: args.initialPrompt } : {}),
+          ...(typeof args.expectsResponse === 'boolean' ? { expectsResponse: args.expectsResponse } : {}),
+          ...(args.roleId !== undefined ? { roleId: asString(args.roleId, 'roleId must be a string') } : {}),
+          ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
+        });
+        return operatorTask ? { ...result, ...trackOperatorTask(service, operatorTask, result.id) } : result;
       }
       case 'session_group_list':
         return service.listSessionGroups();

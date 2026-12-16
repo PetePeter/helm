@@ -2,11 +2,15 @@
  * How the Tools and Roles pages read factory:enforcement (per tool, per restricted role:
  * full | partial | none + reason). The level is derived in main; this only arranges it.
  */
-import type { EnforcementLevel, RoleEnforcement, RoleEnforcementTable } from '../../../../src/types/factory.js';
+import type { EnforcementLevel, RoleDefinition, RoleEnforcement, RoleEnforcementTable, RoleWriteScope } from '../../../../src/types/factory.js';
+import { roleEnforcementWarning, sessionCreateRoleBlock } from '../../../../src/session/role-enforcement.js';
+import { roleIsLocked } from './role-form.js';
 
 export const ENFORCEMENT_LABELS: Record<EnforcementLevel, string> = { full: 'Full', partial: 'Partial', none: 'None' };
 /** Badge tones: the level reads as ok / warn / error, never a hand-picked colour. */
 export const ENFORCEMENT_TONES: Record<EnforcementLevel, 'ok' | 'warn' | 'error'> = { full: 'ok', partial: 'warn', none: 'error' };
+/** A role's write scope as a short tag (Roles page, New session role picker). */
+export const ROLE_WRITE_TAGS: Record<RoleWriteScope, string> = { none: 'read only', worktree: 'worktree', any: 'any' };
 const RANK: Record<EnforcementLevel, number> = { full: 2, partial: 1, none: 0 };
 
 /** A tool's level for the status box: its weakest over the restricted roles. null = not in the table. */
@@ -38,4 +42,38 @@ export function noFullEnforcementNote(roleName: string, rows: readonly RunsOnRow
   const partial = rows.filter(row => row.level === 'partial').map(row => row.toolName);
   const fix = partial.length ? `install hooks for ${partial.join(', ')}.` : 'add a Claude Code or Codex tool with hooks installed.';
   return `No tool in this profile enforces "${roleName}" fully: ${fix}`;
+}
+
+export interface RolePickerOption {
+  id: string;
+  name: string;
+  /** The write scope tag; Ad hoc reads "no limits". */
+  scope: string;
+  /** The level on the chosen tool; null for a role with no limit to enforce (Ad hoc): the table lists restricted roles only. */
+  level: EnforcementLevel | null;
+  /** Set when session_create cannot start the role from the dialog: the option is disabled with this hint. */
+  disabledHint?: string;
+}
+
+/** The New session role picker: every role with its scope and its level on `toolId`, Ad hoc first. */
+export function rolePickerOptions(roles: readonly RoleDefinition[], table: RoleEnforcementTable, toolId: string): RolePickerOption[] {
+  const ordered = [...roles].sort((a, b) => Number(roleIsLocked(b.id)) - Number(roleIsLocked(a.id)));
+  return ordered.map(role => {
+    const block = sessionCreateRoleBlock(role);
+    return {
+      id: role.id,
+      name: role.name,
+      scope: role.write === 'any' ? 'no limits' : ROLE_WRITE_TAGS[role.write],
+      level: table[toolId]?.roles[role.id]?.level ?? null,
+      ...(block ? { disabledHint: block.hint } : {}),
+    };
+  });
+}
+
+/** The warning box for a role on a tool that cannot fully enforce it; null for Full or a role with no limit. */
+export function rolePickerWarning(table: RoleEnforcementTable, toolId: string, role: Pick<RoleDefinition, 'id' | 'name'>): { level: 'partial' | 'none'; text: string } | null {
+  const entry = table[toolId]?.roles[role.id];
+  if (!entry || entry.level === 'full') return null;
+  const level = entry.level;
+  return { level, text: roleEnforcementWarning(table[toolId].name, role.name, { level, reason: entry.reason }) };
 }

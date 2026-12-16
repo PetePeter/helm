@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { makeFactoryHarness, team } from './factory-harness.js';
 import type { ChatBroker } from '../../src/session/chat/chat-broker.js';
+import { sessionCreateRoleBlock } from '../../src/session/role-enforcement.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -73,5 +74,28 @@ describe('factory_spawn on a weaker tool', () => {
     const result = await h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId: 'claude-code' });
     expect(result).not.toHaveProperty('roleWarning');
     expect(posted).toEqual([]);
+  });
+});
+
+describe('the desktop New session role picker (session:create-with-role)', () => {
+  // The desktop spawns through the same service method as session_create: same record, same warning.
+  it('records the role and its level and returns the same warning session_create does', async () => {
+    const h = makeFactoryHarness();
+    const { call } = harness(h);
+    const viaMcp = await call('session_create', { cliType: 'plain', dirPath: process.cwd(), roleId: 'reviewer' }) as { roleWarning?: string };
+    const viaDesktop = await h.service.createSession(undefined, { cliType: 'plain', dirPath: process.cwd(), roleId: 'reviewer' });
+
+    expect(h.sessions.get(viaDesktop.id)).toMatchObject({ factoryRoleId: 'reviewer', roleEnforcement: 'none' });
+    expect(viaDesktop.roleWarning).toBe(viaMcp.roleWarning);
+  });
+
+  it('refuses a role the picker disables, with the reason the picker shows', async () => {
+    const h = makeFactoryHarness();
+    const worker = h.roles.resolve('worker');
+    const block = sessionCreateRoleBlock(worker);
+
+    expect(block?.hint).toMatch(/factory_spawn/);
+    await expect(h.service.createSession(undefined, { cliType: 'claude-code', dirPath: process.cwd(), roleId: 'worker' })).rejects.toThrow(block!.error);
+    expect(h.ptyManager.spawn).not.toHaveBeenCalled();
   });
 });

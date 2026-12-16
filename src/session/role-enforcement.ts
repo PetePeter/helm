@@ -53,3 +53,26 @@ export function deriveRoleEnforcement(role: Pick<RoleDefinition, 'id' | 'write'>
 export function recordedEnforcement(enforcement: RoleEnforcement): Exclude<EnforcementLevel, 'full'> | undefined {
   return enforcement.level === 'full' ? undefined : enforcement.level;
 }
+
+/** The one wording for a weakly enforced role: session_create, factory_spawn and the New session dialog all show it. */
+export function roleEnforcementWarning(toolName: string, roleName: string, enforcement: { level: 'partial' | 'none'; reason: string }): string {
+  const reason = enforcement.reason.trim().replace(/\.?$/, '.');
+  return enforcement.level === 'partial'
+    ? `${toolName} enforces the ${roleName} role only partly: ${reason} The session starts; only the lever in force stops writes outside the role's limit.`
+    : `${toolName} cannot enforce the ${roleName} role at all: ${reason} The session starts with the role's brief only; nothing stops it from writing.`;
+}
+
+/**
+ * Why session_create (and so the New session dialog) cannot start a role, or null when it can.
+ * One rule for both: the service throws `error`, the dialog disables the role and shows `hint`.
+ */
+export function sessionCreateRoleBlock(role: Pick<RoleDefinition, 'id' | 'write'>): { error: string; hint: string } | null {
+  // A worktree role writes only inside its own git worktree, and only factory_spawn makes one.
+  if (role.write === 'worktree') {
+    return {
+      error: `Role "${role.id}" works inside its own git worktree: spawn it with factory_spawn, not session_create.`,
+      hint: 'Started by a sequence manager (factory_spawn).',
+    };
+  }
+  return null;
+}
