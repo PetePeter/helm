@@ -336,6 +336,10 @@ flowchart LR
   read again. The screen is re-read before every move (a wrapping list is never overshot), at
   most three moves. Copilot has no `moveKey`: its default *Yes* is verified, never steered to.
   When the selection can't be verified, Helm presses nothing and alerts as for any session.
+- **A dead dialog is not a prompt** (UAT U14d). After *No, exit* and a relaunch in the same inline
+  terminal, the old dialog stays on screen above the exit text and the new CLI. A match counts
+  only with at most four non-blank lines below it, so content below clears `blockedOn` and
+  deliveries flow again.
 - A prompt still showing 30 seconds after an answer is left to the person: Helm does not press again.
 
 ## Merging and the close gate

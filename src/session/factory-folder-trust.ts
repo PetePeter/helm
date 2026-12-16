@@ -20,7 +20,7 @@ import type { HookProvider } from './hooks/hook-normaliser.js';
 import type { Factory, FactoryEvent } from '../types/factory.js';
 import type { SessionInfo } from '../types/session.js';
 import { isProjectWorktree, samePath } from './factory-git.js';
-import type { StartupPromptBlockedEvent } from './startup-prompt-watcher.js';
+import { livePromptMatch, type StartupPromptBlockedEvent } from './startup-prompt-watcher.js';
 import { logger } from '../utils/logger.js';
 
 export interface FactoryFolderTrustDeps {
@@ -71,7 +71,7 @@ async function steerAndAccept(sessionId: string, prompt: FolderTrustPrompt, deps
     sameReads = screen === last ? sameReads + 1 : 1;
     last = screen;
     if (sameReads < SETTLE_READS) continue;
-    if (!promptRegex.test(screen)) return 'gone';
+    if (!livePromptMatch(screen, promptRegex)) return 'gone';
     const selected = selectedOption(rows, prompt.selectedMarker);
     if (selected !== null && acceptRegex.test(selected)) {
       deps.write(sessionId, ENTER);

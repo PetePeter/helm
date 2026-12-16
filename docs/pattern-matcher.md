@@ -86,7 +86,10 @@ visible rows of PtyManager's headless-xterm screen, the model behind `session_re
 mode `screen`), from spawn until the CLI is ready (60 seconds, extended while a prompt is still
 showing). Not the output stream: TUIs repaint their dialogs in place (cursor home, erase-line,
 words spaced by cursor-forward), and a prompt already answered is gone from the screen though its
-bytes remain in history. When several rules match, the lowest on screen names the prompt, so
+bytes remain in history. A match only counts while it is the live bottom of the screen: at most
+four non-blank lines (its other options and footer) below it. An inline TUI leaves a dead dialog
+above whatever came next (exit text, a relaunched CLI), and that must not block the session
+forever (UAT U14d). When several rules match, the lowest on screen names the prompt, so
 the current rules anchor on an option label. A match marks the session `blockedOn:
 'startup-prompt'`, which holds every text delivery and refuses `session_send_text`
 until the prompt is gone (see
