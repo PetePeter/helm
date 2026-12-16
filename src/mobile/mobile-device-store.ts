@@ -18,12 +18,12 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { logger } from '../utils/logger.js';
-
-/** Longest self-reported phone name kept; anything past it is noise in a device row. */
-const MAX_REPORTED_NAME_LENGTH = 64;
 import type { MobileDevice } from '../types/mobile-device.js';
 import { toolGlobMatch } from '../utils/glob-matcher.js';
 import { sanitizeMobileDevices } from './mobile-device-sanitize.js';
+
+/** Longest self-reported phone name kept; anything past it is noise in a device row. */
+const MAX_REPORTED_NAME_LENGTH = 64;
 
 export interface AddMobileDeviceInput {
   machineId: string;
