@@ -10,8 +10,7 @@ The rules below keep the row to two lines; nothing was deleted, only moved.
 graph TB
   subgraph Row
     L1["Line 1: dot, name, at most 2 chips, one status icon, ETA or age"]
-    L2["Line 2: mission, else terminal title (one line, ellipsis)"]
-    L3["Line 3, selected row only: chips folded into +N, working plan, prompt timer"]
+    L2["Line 2: mission, else terminal title (one line, ellipsis); selected row ends it with the +N chips, working plan, prompt timer"]
   end
   H["Hover / keyboard / gamepad focus: state, 🔗, 📝, ⋮, ✕"] -.floats over line 1.-> L1
   T["Row tooltip: state, every status, folded chips, plan, timers"] -.hover.-> Row
@@ -23,8 +22,11 @@ graph TB
   Chat (`N new`), scheduled resume, todos, 🔥 subagents, 🔁 loop, 📄 artifacts
   (`planRowChips` in `renderer/session-row.ts`). When more apply, the last slot
   becomes `+N` rather than another chip, so a busy row is visibly "more", not
-  wider. The folded ones are listed in the `+N` tooltip and rendered in full on
-  the selected row's third line, so a click target such as 📄 is never lost.
+  wider. The folded ones are listed in the `+N` tooltip and rendered in full at
+  the end of the selected row's line 2, so a click target such as 📄 is never
+  lost. There is no third line: every row is two lines, selected or not, titled
+  or not (an untitled row keeps an empty line 2), so the list never jumps as
+  the selection moves.
 - **One status icon.** ❄️ frozen, 🔒 locked, 🕒 scheduled task, ⏰ keep-warm,
   most important first (`rowStatusIcons`). A frozen row takes no input at all,
   which outranks a lock; the tooltip lists every one that applies.

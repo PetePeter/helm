@@ -59,11 +59,11 @@ describe('SessionCard chip budget', () => {
     expect(w.get('.session-card__info').attributes('title')).toContain('2 artifacts');
   });
 
-  it('puts the folded chips on the selected row, still clickable', async () => {
+  it('puts the folded chips at the end of the selected row\'s line 2 (no third line), still clickable', async () => {
     expect(mountCard(BUSY).find('.session-extras').exists()).toBe(false);
 
     const w = mountCard({ ...BUSY, isActive: true });
-    const extras = w.get('.session-extras');
+    const extras = w.get('.session-meta-line .session-extras');
     expect(extras.find('.session-chat-unread').exists()).toBe(true);
     expect(extras.find('.session-loop-indicator').exists()).toBe(true);
     await extras.get('.session-artifact-entry').trigger('click');
@@ -86,6 +86,12 @@ describe('SessionCard chip budget', () => {
 });
 
 describe('SessionCard line 2', () => {
+  it('is always there, so an untitled row is as tall as a titled one (E8)', () => {
+    const w = mountCard({});
+    expect(w.get('.session-meta-line .session-meta').text()).toBe('');
+  });
+
+
   it('is one clipped line, never a scrolling ticker', () => {
     const w = mountCard({}, { mission: { text: 'Ship the declutter', setBy: 'ai', setAt: 1 } });
     expect(w.get('.session-meta').text()).toBe('Ship the declutter');

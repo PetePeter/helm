@@ -386,7 +386,7 @@ const rowTooltip = computed(() => {
 const stateFlag = computed(() => props.sessionState && props.sessionState !== 'idle' ? stateLabel.value : '');
 const stateIcon = computed(() => stateLabel.value.split(' ')[0] ?? '');
 
-/** The selected row gets a third line for everything that did not fit above. */
+/** The selected row ends line 2 with everything that did not fit on line 1. */
 const showExtras = computed(() =>
   props.isActive && (chipPlan.value.overflow.length > 0 || !!props.workingPlanLabel || userPromptSince.value !== undefined),
 );
@@ -709,8 +709,9 @@ function onCardClick(e: MouseEvent): void {
         >{{ STATE_LABELS[s] || s }}</button>
       </div>
 
-      <!-- Line 2: mission, else the CLI's terminal title. One line, ellipsis, no scrolling. -->
-      <div v-if="metaText || stateFlag" class="session-meta-line">
+      <!-- Line 2: mission, else the CLI's terminal title. One line, ellipsis, no scrolling.
+           Always rendered: every row is the same height, titled or not, selected or not. -->
+      <div class="session-meta-line">
         <span
           v-if="stateFlag"
           class="session-state-flag"
@@ -718,47 +719,47 @@ function onCardClick(e: MouseEvent): void {
           :title="stateFlag"
           :aria-label="stateFlag"
         >{{ stateIcon }}</span>
-        <span v-if="metaText" class="session-meta" :title="metaText">{{ metaText }}</span>
+        <span class="session-meta" :title="metaText || undefined">{{ metaText || '\u00a0' }}</span>
+        <!-- Selected row only: what did not fit on line 1, at line 2's end so the row keeps its height. -->
+        <div v-if="showExtras" class="session-extras">
+          <SessionRowChips
+            :keys="chipPlan.overflow"
+            :notification-count="notificationCount"
+            :notifications-open="notificationsOpen"
+            :unread-chat-count="unreadChatCount"
+            :scheduled-at="scheduledAt"
+            :todos="todos ?? []"
+            :pending-subagents="pendingSubagents"
+            :loop-continues="loopContinues"
+            :artifact-count="artifactCount"
+            :flashing="isFlashing"
+            @toggle-notifications="notificationsOpen = !notificationsOpen"
+            @show-artifacts="emit('showArtifacts', session.id)"
+            @cancel-schedule="emit('cancelSchedule', session.id)"
+          />
+          <span v-if="workingPlanLabel" class="session-working-plan" :title="workingPlanTooltip">{{ workingPlanLabel }}</span>
+          <span
+            v-if="userPromptSince !== undefined"
+            class="session-timer session-timer-with-icon session-user-prompt-timer"
+            :class="`source-${session.lastUserPromptSource}`"
+            :title="userPromptTimerTooltip"
+          >
+            <svg v-if="session.lastUserPromptSource === 'phone'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="5" y="2.5" width="10" height="15" rx="2" />
+              <path d="M8 5h4M9 14.5h2" />
+            </svg>
+            <svg v-else-if="session.lastUserPromptSource === 'chat'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3 4.5h14v10H9l-4 3v-3H3z" />
+            </svg>
+            <svg v-else class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="1.8" />
+              <path d="m5.5 7 2.2 2-2.2 2M9.5 11h4" />
+            </svg>
+            <ElapsedClock :since="userPromptSince" />
+          </span>
+        </div>
       </div>
 
-      <!-- Line 3, selected row only: what did not fit above. -->
-      <div v-if="showExtras" class="session-extras">
-        <SessionRowChips
-          :keys="chipPlan.overflow"
-          :notification-count="notificationCount"
-          :notifications-open="notificationsOpen"
-          :unread-chat-count="unreadChatCount"
-          :scheduled-at="scheduledAt"
-          :todos="todos ?? []"
-          :pending-subagents="pendingSubagents"
-          :loop-continues="loopContinues"
-          :artifact-count="artifactCount"
-          :flashing="isFlashing"
-          @toggle-notifications="notificationsOpen = !notificationsOpen"
-          @show-artifacts="emit('showArtifacts', session.id)"
-          @cancel-schedule="emit('cancelSchedule', session.id)"
-        />
-        <span v-if="workingPlanLabel" class="session-working-plan" :title="workingPlanTooltip">{{ workingPlanLabel }}</span>
-        <span
-          v-if="userPromptSince !== undefined"
-          class="session-timer session-timer-with-icon session-user-prompt-timer"
-          :class="`source-${session.lastUserPromptSource}`"
-          :title="userPromptTimerTooltip"
-        >
-          <svg v-if="session.lastUserPromptSource === 'phone'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-            <rect x="5" y="2.5" width="10" height="15" rx="2" />
-            <path d="M8 5h4M9 14.5h2" />
-          </svg>
-          <svg v-else-if="session.lastUserPromptSource === 'chat'" class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M3 4.5h14v10H9l-4 3v-3H3z" />
-          </svg>
-          <svg v-else class="session-timer-icon" viewBox="0 0 20 20" aria-hidden="true">
-            <rect x="2.5" y="3.5" width="15" height="13" rx="1.8" />
-            <path d="m5.5 7 2.2 2-2.2 2M9.5 11h4" />
-          </svg>
-          <ElapsedClock :since="userPromptSince" />
-        </span>
-      </div>
 
       <!-- Opened from the 🔔 chip; closed by the chip or once the last notification is dismissed. -->
       <NotificationCarousel
@@ -1164,9 +1165,10 @@ function onCardClick(e: MouseEvent): void {
   text-overflow: ellipsis;
 }
 
-/* ── Line 3 (selected row) ────────────────────────────────── */
+/* ── Selected-row extras, trailing line 2 ─────────────────── */
 
 .session-extras {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);

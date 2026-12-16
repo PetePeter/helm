@@ -126,14 +126,14 @@ describe('SessionCard', () => {
     expect(w.find('.session-meta').text()).toBe('Refactoring auth module');
   });
 
-  it('hides meta line when title matches displayName', () => {
+  it('leaves line 2 empty when the title only repeats the displayName', () => {
     const w = mount(SessionCard, {
       props: makeCardProps({
         session: { id: 's1', name: 'Claude', cliType: 'claude-code', title: 'Claude' },
         displayName: 'Claude',
       }),
     });
-    expect(w.find('.session-meta').exists()).toBe(false);
+    expect(w.get('.session-meta').text()).toBe('');
   });
 
   it('shows an outlined unread Chat count after the session name and hides it at zero', () => {
