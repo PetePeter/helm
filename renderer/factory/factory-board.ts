@@ -83,6 +83,8 @@ export interface FactoryBoard {
   isEmpty: boolean;
   /** There is work on the floor and all of it has merged. */
   allDone: boolean;
+  /** Something has merged into the target branch: an empty floor is clear, not unstarted. Events alone do not count — they begin before any landing. */
+  hasLanded: boolean;
 }
 
 /** A standalone row for a member shown outside the tree: no nesting, nothing to collapse. */
@@ -215,6 +217,7 @@ export function buildFactoryBoard(
     attached,
     isEmpty: lanes.length === 0 && attached.length === 0,
     allDone: total > 0 && merged === total,
+    hasLanded: factory.merges.some(merge => merge.state === 'merged' && merge.into === factory.targetBranch),
   };
 }
 

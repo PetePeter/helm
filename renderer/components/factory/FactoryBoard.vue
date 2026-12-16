@@ -38,7 +38,13 @@ const stageCounts = computed(() => Object.fromEntries(BOARD_STAGES.map(stage => 
 <template>
   <div class="factory-board" :style="{ '--board-columns': gridColumns }">
     <EmptyState
-      v-if="board.isEmpty"
+      v-if="board.isEmpty && board.hasLanded"
+      title="Floor clear"
+      hint="Every sequence has landed. A band appears here when the factory manager starts the next one."
+      icon="🏭"
+    />
+    <EmptyState
+      v-else-if="board.isEmpty"
       title="Nothing on the floor yet"
       hint="A band appears here for each sequence manager the factory manager starts."
       icon="🏭"
