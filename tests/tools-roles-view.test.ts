@@ -7,7 +7,7 @@ import { BUILTIN_ROLES } from '../src/session/role-manager.js';
 import { quotaCapVerdict } from '../src/session/quota-cap.js';
 import type { QuotaUsageReading } from '../src/session/quota-usage.js';
 import type { RoleDefinition, RoleEnforcementTable } from '../src/types/factory.js';
-import { cloneRoleDraft, deleteWarning, newRoleId, roleBriefError, roleNameError, roleIsDeletable, roleIsLocked } from '../renderer/components/settings/tools/role-form.js';
+import { cloneRoleDraft, deleteWarning, newRoleId, roleBriefError, roleNameError, roleIsDeletable, roleIsLocked, roleIsResettable } from '../renderer/components/settings/tools/role-form.js';
 import { noFullEnforcementNote, rolePickerOptions, rolePickerWarning, roleRunsOn, toolEnforcement, weakToolsNote } from '../renderer/components/settings/tools/enforcement-view.js';
 import { accountCardView, quotaBarTone } from '../renderer/components/settings/tools/account-view.js';
 
@@ -38,6 +38,13 @@ describe('role form', () => {
     expect(roleIsLocked('worker')).toBe(false);
     expect(roleIsDeletable('worker')).toBe(false);
     expect(roleIsDeletable('tester')).toBe(true);
+  });
+
+  it('offers reset only on a customised built-in', () => {
+    const role = { id: 'worker', name: 'Worker', skills: [], write: 'worktree' as const, canSpawn: false, brief: '' };
+    expect(roleIsResettable(role)).toBe(false);
+    expect(roleIsResettable({ ...role, customised: true })).toBe(true);
+    expect(roleIsResettable({ ...role, id: 'tester', customised: true })).toBe(false);
   });
 
   it('clones under a fresh name and id, keeping the permissions and brief', () => {

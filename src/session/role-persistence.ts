@@ -12,7 +12,7 @@ export function saveRoles(roles: readonly RoleDefinition[], filePath: string): v
   }
 }
 
-/** Malformed entries drop; RoleManager restores any missing built-in. */
+/** Malformed entries drop; RoleManager ignores unmarked built-ins and restores missing ones. */
 export function loadRoles(filePath: string): RoleDefinition[] {
   try {
     if (!existsSync(filePath)) return [];
@@ -32,5 +32,6 @@ function isRole(value: unknown): value is RoleDefinition {
     && typeof value.canSpawn === 'boolean'
     && typeof value.brief === 'string'
     && Array.isArray(value.skills) && value.skills.every(skill => typeof skill === 'string')
+    && (value.customised === undefined || value.customised === true)
     && (value.mcpAllow === undefined || (Array.isArray(value.mcpAllow) && value.mcpAllow.every(entry => typeof entry === 'string')));
 }
