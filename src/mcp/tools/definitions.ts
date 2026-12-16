@@ -1877,7 +1877,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_spawn',
     title: 'Spawn Factory Member',
-    description: 'Spawn a session working under a factory role; YOU become its superior (it reports to you). Every factory session except the factory manager gets its OWN git branch in a Helm-managed worktree, cut from YOUR branch (the factory manager\'s branch is the factory\'s targetBranch): a sequence manager gets S-<slug> (pass sequence), a worker gets P-<plan number>-<slug> (pass planId; it claims the plan). A reviewer has nothing to merge and reads from the project directory. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
+    description: 'Spawn a session working under a factory role; YOU become its superior (it reports to you). Every factory session except the factory manager gets its OWN git branch in a Helm-managed worktree, cut from YOUR branch (the factory manager\'s branch is the factory\'s targetBranch): a sequence manager gets S-<slug> (pass sequence), a worker gets P-<plan number>-<slug> (pass planId; it claims the plan). A reviewer has nothing to merge: pass reviewOf (one of YOUR workers); Helm gives it a detached checkout of that worker\'s branch tip (review-<branch>) to run the tests in, names it after the branch, and removes the checkout when the reviewer closes. Start a fresh reviewer per review and close it after its verdict. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1888,6 +1888,7 @@ export const MCP_TOOLS: McpTool[] = [
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine).' },
         name: { type: 'string' },
         prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the work.' },
+        reviewOf: { type: 'string', description: 'Required for a reviewer: the worker (session id or name) whose branch it reviews.' },
       },
       required: ['roleId', 'cliTypeId'],
       additionalProperties: false,

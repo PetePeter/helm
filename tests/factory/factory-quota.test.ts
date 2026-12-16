@@ -37,7 +37,7 @@ async function setup() {
   });
   let n = 0;
   const worker = (cliTypeId = 'claude-code') => h.service.factorySpawn(sm.sessionId, { roleId: 'worker', planId: h.planManager.create(h.workDir, `Task ${++n}`, 'x').humanId!, cliTypeId });
-  const reviewer = (cliTypeId = 'claude-code') => h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId });
+  const reviewer = (reviewOf?: string) => h.service.factorySpawn(sm.sessionId, { roleId: 'reviewer', cliTypeId: 'claude-code', ...(reviewOf ? { reviewOf } : {}) });
   return { h, clock, ledger, snapshot, worker, reviewer };
 }
 
@@ -111,8 +111,8 @@ describe('an unknown reading does not lift the cap: one running worker per accou
 
   it('still starts managers and reviewers, which are not workers', async () => {
     const t = await setup();
-    await t.worker();
-    await expect(t.reviewer()).resolves.toBeDefined();
+    const worker = await t.worker();
+    await expect(t.reviewer(worker.sessionId)).resolves.toBeDefined();
   });
 
   it('counts the account\'s workers across factories of the profile', async () => {

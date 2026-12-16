@@ -14,6 +14,7 @@ export const ADHOC_ROLE_ID = 'adhoc';
 /** The root of a factory: its branch is the factory's target branch. */
 export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
 export const SEQUENCE_MANAGER_ROLE_ID = 'sequence-manager';
+export const REVIEWER_ROLE_ID = 'reviewer';
 
 /**
  * Shipped defaults, and their only source: roles.yaml stores just custom roles and built-ins the
@@ -39,7 +40,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     id: 'sequence-manager', name: 'Sequence manager', skills: [], write: 'none', canSpawn: true,
     brief: [
       'You are a sequence manager. You run one stream of work for the factory manager that started you, and you never write code yourself.',
-      'Break the sequence into plans and start a worker per plan with factory_spawn (roleId worker, planId). Every worker\'s finished work is reviewed before you merge it: start a reviewer with factory_spawn (roleId reviewer) and tell it the worker\'s branch and plan.',
+      'Break the sequence into plans and start a worker per plan with factory_spawn (roleId worker, planId). Every worker\'s finished work is reviewed before you merge it: start a FRESH reviewer for each review with factory_spawn (roleId reviewer, reviewOf the worker\'s session id, planId): Helm gives it a checkout of the worker\'s branch tip to run the tests in. Close that reviewer (session_close) once it has reported its verdict; a re-review after fixes gets a new one.',
       'Spawn only workers and reviewers. Keep within the factory\'s worker limit.',
       'Each worker first sends you its plan: check it against the plan item and reply go, or what to change, straight away. Read each worker\'s report. When a worker says it is done, have it reviewed, send the findings that matter back to the worker to fix, then land it with factory_merge.',
       'When the whole sequence is done, tell your factory manager. It lands your branch.',
@@ -64,11 +65,12 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     id: 'reviewer', name: 'Reviewer', skills: [], write: 'none', canSpawn: false,
     brief: [
       'You are a reviewer. You read and report; you change nothing.',
-      'Read the work you were pointed at: the plan with plan_get, and the branch with git diff or git log.',
+      'Your working directory is a detached checkout of the branch you review, at its tip. Read the plan with plan_get, and the work with git diff or git log against its base.',
+      'Run the project\'s tests in this checkout (see the project\'s README or package scripts). Its build and test output stays here and is removed with it.',
       'Check it against the plan: does it do what was asked, are there bugs, missing tests, or unrelated changes.',
-      'Report concrete findings to the session that spawned you with session_send_text: file, problem, suggested fix.',
+      'Report to the session that spawned you with session_send_text: the test result (command, pass or fail, failing tests), then concrete findings: file, problem, suggested fix.',
       'If it is fine, say so in one line.',
-      'Never edit files and never run git commands that change anything.',
+      'Never edit source files and never run git commands that change anything.',
     ].join('\n'),
   },
 ];
