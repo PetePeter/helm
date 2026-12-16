@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,13 +53,20 @@ internal data class FactoryActions(
  * with that factory's open asks directly beneath it.
  */
 @Composable
-internal fun FactoryScreen(factories: List<FactorySummary>, actions: FactoryActions) {
+internal fun FactoryScreen(factories: List<FactorySummary>, actions: FactoryActions, focusFactoryId: String? = null) {
     if (factories.isEmpty()) {
         LoadNote(stringResource(R.string.factory_empty))
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(FactoryPage.ordered(factories), key = { it.factoryId }) { factory ->
+    val ordered = FactoryPage.ordered(factories)
+    val listState = rememberLazyListState()
+    // Scroll once per jump: a later poll must not yank the page back while reading.
+    LaunchedEffect(focusFactoryId) {
+        val index = ordered.indexOfFirst { it.factoryId == focusFactoryId }
+        if (index >= 0) listState.scrollToItem(index)
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+        items(ordered, key = { it.factoryId }) { factory ->
             FactoryBlock(factory, actions)
         }
     }

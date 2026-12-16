@@ -127,6 +127,10 @@ internal data class PhoneScaffoldState(
     val shareState: ShareState,
     val factories: List<com.potatomotato.helm.data.FactorySummary>,
 ) {
+    /** The factory a session Factory tab jumped to, for the Factory page to scroll to. */
+    val factoryFocusId: String?
+        get() = homeState.factoryFocusSessionId?.let { id -> sessions.firstOrNull { it.id == id }?.factory?.factoryId }
+
     /** A project's display name for the task board, when the projects answer has it. */
     val projectNameOf: (String) -> String?
         get() = { id ->

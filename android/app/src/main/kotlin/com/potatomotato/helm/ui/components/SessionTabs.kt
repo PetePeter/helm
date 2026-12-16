@@ -28,7 +28,17 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
  * get a tab each — the same shape the desktop pane uses. The sheet keeps only the
  * things that DO something (rename, compact, close, snapshot, spawn).
  */
-enum class SessionTab { Chat, Terminal, Artifacts, Plans }
+/**
+ * [Factory] is a jump, not a body: it opens the root Factory page on the
+ * session's factory, so it is shown only for factory members.
+ */
+enum class SessionTab {
+    Chat, Terminal, Artifacts, Plans, Factory;
+
+    companion object {
+        fun visible(inFactory: Boolean): List<SessionTab> = if (inFactory) entries else entries - Factory
+    }
+}
 
 private val SessionTab.labelRes: Int
     get() = when (this) {
@@ -36,6 +46,7 @@ private val SessionTab.labelRes: Int
         SessionTab.Terminal -> R.string.session_tab_terminal
         SessionTab.Artifacts -> R.string.session_tab_artifacts
         SessionTab.Plans -> R.string.session_tab_plans
+        SessionTab.Factory -> R.string.home_tab_factory
     }
 
 /**
@@ -92,9 +103,10 @@ fun SessionTabs(
     selected: SessionTab,
     onSelect: (SessionTab) -> Unit,
     modifier: Modifier = Modifier,
+    inFactory: Boolean = false,
 ) {
     TabRow(
-        tabs = SessionTab.entries,
+        tabs = SessionTab.visible(inFactory),
         selected = selected,
         labelRes = { it.labelRes },
         onSelect = onSelect,

@@ -42,7 +42,22 @@ internal enum class Destination {
  */
 internal class HelmHomeState {
     /** Saveable so rotation returns to the selected session instead of the list. */
-    var selectedSessionId by mutableStateOf<String?>(null)
+    private var selectedId by mutableStateOf<String?>(null)
+    var selectedSessionId: String?
+        get() = selectedId
+        set(value) {
+            // Opening any session leaves the Factory page some other way, so a
+            // later Back must not jump to a stale chat.
+            if (value != null) factoryReturn = null
+            selectedId = value
+        }
+
+    /** Where Back from the Factory page returns after the session Factory tab jumped there. */
+    private var factoryReturn by mutableStateOf<FactoryReturn?>(null)
+
+    /** The session whose factory the Factory page scrolls to, while a jump is pending return. */
+    val factoryFocusSessionId: String?
+        get() = factoryReturn?.sessionId
     var destination by mutableStateOf(Destination.Thread)
 
     /**
@@ -225,15 +240,32 @@ internal class HelmHomeState {
     }
 
     fun chooseSessionTab(value: SessionTab) {
-        sessionTab = value
+        if (value == SessionTab.Factory) jumpToFactory() else sessionTab = value
+    }
+
+    /** Leave the open chat for the Factory page, remembering the chat and tab for Back. */
+    private fun jumpToFactory() {
+        val sessionId = selectedSessionId ?: return
+        val back = FactoryReturn(sessionId, sessionTab, homeTab)
+        selectedSessionId = null
+        destination = Destination.Thread
+        homeTab = HomeTab.Factory
+        factoryReturn = back
     }
 
     fun selectHomeTab(value: HomeTab) {
+        factoryReturn = null
         tabTrail = HomeTabHistory(tabTrail).pick(homeTab, value).trail
         homeTab = value
     }
 
     fun backAtRoot(exitAlreadyPrompted: Boolean) {
+        factoryReturn?.takeIf { homeTab == HomeTab.Factory }?.let { back ->
+            homeTab = back.homeTab
+            sessionTab = back.sessionTab
+            selectedSessionId = back.sessionId
+            return
+        }
         val previous = HomeTabHistory(tabTrail).back()
         if (previous == null || exitAlreadyPrompted) {
             leaving = !leaving
@@ -309,6 +341,8 @@ internal class HelmHomeState {
                     it.collapsedLanes.sorted().joinToString("\u0000"),
                     it.openSequenceId.orEmpty(), it.openContextId.orEmpty(),
                     it.collapsedSessionGroups.sorted().joinToString("\u0000"), it.sessionListFilter.name,
+                    it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
+                    it.factoryReturn?.homeTab?.name.orEmpty(),
                 )
             },
             restore = { saved ->
@@ -329,8 +363,14 @@ internal class HelmHomeState {
                     openContextId = saved[17].ifEmpty { null }
                     collapsedSessionGroups = saved[18].split('\u0000').filter(String::isNotEmpty).toSet()
                     sessionListFilter = SessionListFilter.entries.firstOrNull { it.name == saved[19] } ?: SessionListFilter.All
+                    factoryReturn = saved[20].ifEmpty { null }?.let { id ->
+                        FactoryReturn(id, SessionTab.valueOf(saved[21]), HomeTab.valueOf(saved[22]))
+                    }
                 }
             },
         )
     }
 }
+
+/** The chat and tabs a session Factory tab jump came from. */
+private data class FactoryReturn(val sessionId: String, val sessionTab: SessionTab, val homeTab: HomeTab)
