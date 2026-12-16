@@ -93,6 +93,10 @@ object SessionRows {
         SessionListFilter.Normal -> sessions.filter { it.factory == null }
     }
 
+    /** The chips earn their row only when there is a factory to filter on, or a filter to undo. */
+    fun showFilter(sessions: List<HelmSession>, filter: SessionListFilter): Boolean =
+        filter != SessionListFilter.All || sessions.any { it.factory != null }
+
     /**
      * Factory groups first (desktop order), each member at its tree depth;
      * then the remaining [HelmSession.groupLabel]-sorted sessions under

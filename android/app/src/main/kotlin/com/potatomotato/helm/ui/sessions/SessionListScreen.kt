@@ -13,10 +13,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import com.potatomotato.helm.R
@@ -27,11 +29,13 @@ import com.potatomotato.helm.data.HelmSession
 import com.potatomotato.helm.data.Reach
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.SessionListState
+import com.potatomotato.helm.data.SharedPreferencesSessionListFilterStore
 import com.potatomotato.helm.data.answered
 import com.potatomotato.helm.data.permits
 import com.potatomotato.helm.data.sessionListState
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.Hairline
+import com.potatomotato.helm.ui.components.HelmChip
 import com.potatomotato.helm.ui.components.PrimaryButton
 import com.potatomotato.helm.ui.keyboard.LocalKeyboardFocusState
 import com.potatomotato.helm.ui.keyboard.keyboardFocusTarget
@@ -73,6 +77,10 @@ fun SessionListScreen(
     // set is rebuilt on read, so duplicates cannot accumulate.
     var collapsedList by rememberSaveable { mutableStateOf(listOf<String>()) }
     val collapsed = collapsedList.toSet()
+    val appContext = LocalContext.current.applicationContext
+    val filterStore = remember(appContext) { SharedPreferencesSessionListFilterStore(appContext) }
+    var filter by remember(filterStore) { mutableStateOf(filterStore.load()) }
+    val shown = remember(sessions, filter) { SessionRows.filter(sessions, filter) }
     val keyboardFocus = LocalKeyboardFocusState.current
 
     Column(
@@ -91,14 +99,18 @@ fun SessionListScreen(
             )
         }
 
+        if (SessionRows.showFilter(sessions, filter)) {
+            FilterChips(filter) { filter = it; filterStore.save(it) }
+        }
+
         // The spawner stays pinned below either branch: zero sessions is exactly
         // when the user most needs to start one.
-        if (sessions.isEmpty()) {
+        if (shown.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 EmptyList(sessionListState(linkState, sessions, reach))
             }
         } else SessionRowsContent(
-            sessions = sessions,
+            sessions = shown,
             unread = unread,
             contextHistories = contextHistories,
             collapsedGroups = collapsed,
@@ -110,6 +122,28 @@ fun SessionListScreen(
         )
 
         NewSessionButton(capabilities = capabilities, spawnInFlight = spawnInFlight, onClick = onNewSession)
+    }
+}
+
+@Composable
+private fun FilterChips(filter: SessionListFilter, onSelect: (SessionListFilter) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Sm),
+        horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
+    ) {
+        for (option in SessionListFilter.entries) {
+            HelmChip(
+                text = stringResource(
+                    when (option) {
+                        SessionListFilter.All -> R.string.sessions_filter_all
+                        SessionListFilter.Factory -> R.string.sessions_filter_factory
+                        SessionListFilter.Normal -> R.string.sessions_filter_normal
+                    },
+                ),
+                selected = option == filter,
+                onClick = { onSelect(option) },
+            )
+        }
     }
 }
 

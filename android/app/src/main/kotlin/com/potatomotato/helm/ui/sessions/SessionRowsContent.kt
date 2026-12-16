@@ -69,6 +69,8 @@ internal fun SessionRowsContent(
                         nowMs = nowMs,
                         selected = entry.session.id == selectedId,
                         compact = compact,
+                        depth = entry.depth,
+                        role = entry.role,
                         onClick = { onOpen(entry.session) },
                         onLongClick = { onLongPress(entry.session) },
                     )

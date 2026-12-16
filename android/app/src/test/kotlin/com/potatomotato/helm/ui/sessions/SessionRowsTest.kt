@@ -227,6 +227,16 @@ class SessionRowsTest {
         assertEquals(listOf("n1", "n2"), SessionRows.filter(all, SessionListFilter.Normal).map { it.id })
     }
 
+    @Test
+    fun `filter chips show with a factory session, or while a filter is still on`() {
+        val normal = listOf(s("n1", "/repo/alpha"))
+
+        assertFalse(SessionRows.showFilter(normal, SessionListFilter.All))
+        assertTrue(SessionRows.showFilter(normal + f("fm", "fx"), SessionListFilter.All))
+        // The factory went away while filtered: the chips stay so the user can get back to All.
+        assertTrue(SessionRows.showFilter(normal, SessionListFilter.Factory))
+    }
+
     private fun f(
         id: String,
         factoryId: String,
