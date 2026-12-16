@@ -206,6 +206,13 @@ export class SecureChannel extends EventEmitter {
 
   private constructor(options: SecureChannelOptions) {
     super();
+    // Data held across the SAS prompt is delivered to the FIRST listener, not
+    // dropped on the floor at confirm time: the desktop confirms inside
+    // MobilePairing and the link manager attaches its listener only afterwards.
+    // `newListener` fires before the listener is added, hence the microtask.
+    this.on('newListener', (event: string) => {
+      if (event === 'message' && this.pendingMessages.length > 0) queueMicrotask(() => this.flushPending());
+    });
     this.pipe = options.pipe;
     this.role = options.role;
     this.machineId = options.machineId;
@@ -608,6 +615,7 @@ export class SecureChannel extends EventEmitter {
   }
 
   private flushPending(): void {
+    if (this.sasConfirmationRequired || this.listenerCount('message') === 0) return;
     while (this.pendingMessages.length > 0 && !this.isClosed) {
       this.emit('message', this.pendingMessages.shift() as Buffer);
     }
