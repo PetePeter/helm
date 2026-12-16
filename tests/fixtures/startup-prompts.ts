@@ -53,5 +53,5 @@ export function ansiEscapeSplitInsideText(text: string): [string, string] {
   return [`${text.slice(0, splitAt)}\x1b[3`, `3m${text.slice(splitAt)}\x1b[0m`];
 }
 
-/** What a CLI paints once past its trust prompt: more than the rules' trailing window. */
-export const cliMainScreen = `\r\n Welcome!\r\n${' cwd: X:\\repo.helm-worktrees\\w1  \u00b7  tips and status line\r\n'.repeat(8)}> `;
+/** What a CLI paints once past its trust prompt: it clears the dialog and draws its own screen. */
+export const cliMainScreen = `\x1b[H\x1b[2J\r\n Welcome!\r\n${' cwd: X:\\repo.helm-worktrees\\w1  \u00b7  tips and status line\r\n'.repeat(8)}> `;

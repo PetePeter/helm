@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { StartupPromptRule } from '../config/loader.js';
-import { compileCaseInsensitiveRegex, stripAnsiSequences } from './pattern-matcher.js';
+import { compileCaseInsensitiveRegex } from './pattern-matcher.js';
 import { logger } from '../utils/logger.js';
 
 export interface StartupPromptStart {
@@ -22,9 +22,15 @@ export interface StartupPromptBlockedEvent {
 export interface StartupPromptWatcherOptions {
   getPrompts: (cliType: string) => StartupPromptRule[];
   updateSession: (sessionId: string, updates: { blockedOn: 'startup-prompt' | undefined }) => void;
+  /** The session's visible terminal rows, controls applied (PtyManager.getTerminalViewport). */
+  readScreen: (sessionId: string) => Promise<string[]>;
+  /**
+   * True for a CLI that reports readiness (its SessionStart hook): until then a first prompt is held,
+   * since its startup prompt may not have painted yet. Others are only held while a prompt shows.
+   */
+  awaitsReady?: (sessionId: string) => boolean;
   startupWindowMs?: number;
   reminderDelayMs?: number;
-  tailLimit?: number;
 }
 
 interface CompiledPrompt {
@@ -34,50 +40,38 @@ interface CompiledPrompt {
 
 interface WatchState extends StartupPromptStart {
   prompts: CompiledPrompt[];
-  rawTail: string;
   startupTimer: ReturnType<typeof setTimeout>;
   reminderTimer?: ReturnType<typeof setTimeout>;
   blockedPrompt?: CompiledPrompt;
+  /** The live match's text, for reminders. */
+  excerpt?: string;
+  /** Readiness arrived; the watch ends as soon as no prompt is on screen. */
+  ready: boolean;
+  /** The screen read in flight, and whether output arrived since it started. */
+  checking?: Promise<void>;
+  recheck: boolean;
 }
 
 const DEFAULT_STARTUP_WINDOW_MS = 60_000;
 const DEFAULT_REMINDER_DELAY_MS = 30_000;
-const DEFAULT_TAIL_LIMIT = 4_000;
 const MAX_EXCERPT_LENGTH = 240;
 
-/** Find the final reset in the bounded tail so text from the previous screen is discarded. */
-function outputAfterLastScreenReset(rawTail: string): string {
-  let keepFrom = 0;
-  for (const match of rawTail.matchAll(/\x1b(?:\[(?:2|3)J|c)/g)) {
-    keepFrom = (match.index ?? 0) + match[0].length;
-  }
-  return rawTail.slice(keepFrom);
-}
-
-function findLastRegexMatch(text: string, regex: RegExp): RegExpMatchArray | null {
-  const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`;
-  let lastMatch: RegExpMatchArray | null = null;
-  for (const match of text.matchAll(new RegExp(regex.source, flags))) lastMatch = match;
-  return lastMatch;
-}
-
-function matchIsAtTail(text: string, match: RegExpMatchArray): boolean {
-  const matchEnd = (match.index ?? -1) + match[0].length;
-  return matchEnd >= 0 && /^\s*$/.test(text.slice(matchEnd));
-}
-
-/** Observes a new CLI's startup output and reports trust prompts without answering them. */
+/**
+ * Observes a new CLI's startup screen and reports trust prompts without answering them.
+ *
+ * It judges what the terminal shows now, not the output stream: TUIs repaint their dialogs in place
+ * (cursor home, erase, redraw), so a prompt's text is never "the end of the output", and a prompt
+ * already answered is gone from the screen even though its bytes are still in the history.
+ */
 export class StartupPromptWatcher extends EventEmitter {
   private readonly watches = new Map<string, WatchState>();
   private readonly startupWindowMs: number;
   private readonly reminderDelayMs: number;
-  private readonly tailLimit: number;
 
   constructor(private readonly options: StartupPromptWatcherOptions) {
     super();
     this.startupWindowMs = options.startupWindowMs ?? DEFAULT_STARTUP_WINDOW_MS;
     this.reminderDelayMs = options.reminderDelayMs ?? DEFAULT_REMINDER_DELAY_MS;
-    this.tailLimit = options.tailLimit ?? DEFAULT_TAIL_LIMIT;
   }
 
   /** Arm only configured CLI types; unknown types stay inert. */
@@ -107,38 +101,41 @@ export class StartupPromptWatcher extends EventEmitter {
     const state: WatchState = {
       ...start,
       prompts,
-      rawTail: '',
+      ready: false,
+      recheck: false,
       startupTimer: setTimeout(() => this.endStartupWindow(start.sessionId), this.startupWindowMs),
     };
     this.watches.set(start.sessionId, state);
   }
 
-  /** Feed a raw PTY chunk. Text is retained only for this bounded startup window. */
-  processOutput(sessionId: string, rawText: string): void {
+  /** Output arrived: re-read the screen. Only the rendered screen is judged, never the chunk. */
+  processOutput(sessionId: string, _rawText?: string): void {
     const state = this.watches.get(sessionId);
-    if (!state) return;
-    state.rawTail = outputAfterLastScreenReset((state.rawTail + rawText).slice(-this.tailLimit));
-
-    const found = state.prompts
-      .map(prompt => ({ prompt, match: this.findCurrentMatch(state, prompt) }))
-      .find(candidate => candidate.match);
-    if (!found?.match) {
-      this.clearBlocked(state);
-      return;
-    }
-    if (state.blockedPrompt === found.prompt) return;
-
-    const wasBlocked = Boolean(state.blockedPrompt);
-    this.clearReminder(state);
-    state.blockedPrompt = found.prompt;
-    if (!wasBlocked) this.updateBlockedOn(sessionId, 'startup-prompt');
-    this.emitBlocked(state, found.match[0], false);
-    state.reminderTimer = setTimeout(() => this.repeatIfStillBlocked(state), this.reminderDelayMs);
+    if (state) void this.check(state);
   }
 
-  /** A correlated hook or active signal means the CLI is ready for its first instruction. */
+  /**
+   * A correlated hook means the CLI is ready for its first instruction. A prompt still on screen keeps
+   * the watch (and the hold) until it is answered: hook order is the CLI's business, not a guarantee.
+   */
   markReady(sessionId: string): void {
-    this.finish(sessionId, true);
+    const state = this.watches.get(sessionId);
+    if (!state) return;
+    state.ready = true;
+    // Judged on a fresh read: the dialog may have painted since the last check.
+    void this.check(state);
+  }
+
+  /**
+   * Whether a text delivery must wait: a startup prompt is on screen now (read fresh, so a dialog
+   * painted after the last check still counts), or a CLI that reports readiness has not yet done so.
+   */
+  async isHoldingDelivery(sessionId: string): Promise<boolean> {
+    const state = this.watches.get(sessionId);
+    if (!state) return false;
+    await this.check(state);
+    if (this.watches.get(sessionId) !== state) return false;
+    return Boolean(state.blockedPrompt) || Boolean(this.options.awaitsReady?.(sessionId));
   }
 
   /** Drop timers without mutating a session that is already being removed. */
@@ -165,15 +162,60 @@ export class StartupPromptWatcher extends EventEmitter {
     state.startupTimer = setTimeout(() => this.endStartupWindow(sessionId), this.startupWindowMs);
   }
 
-  private repeatIfStillBlocked(state: WatchState): void {
+  private async repeatIfStillBlocked(state: WatchState): Promise<void> {
     state.reminderTimer = undefined;
-    if (this.watches.get(state.sessionId) !== state || !state.blockedPrompt) return;
-    const match = this.findCurrentMatch(state, state.blockedPrompt);
-    if (!match) {
+    const before = state.blockedPrompt;
+    if (!before) return;
+    await this.check(state);
+    if (this.watches.get(state.sessionId) !== state || state.blockedPrompt !== before || !state.excerpt) return;
+    this.emitBlocked(state, state.excerpt, true);
+  }
+
+  /** Serialised per session: one read at a time, re-run once if output arrived meanwhile. */
+  private check(state: WatchState): Promise<void> {
+    if (state.checking) {
+      state.recheck = true;
+      return state.checking;
+    }
+    const run = async (): Promise<void> => {
+      do {
+        state.recheck = false;
+        let screen: string;
+        try {
+          screen = (await this.options.readScreen(state.sessionId)).map(line => line.trimEnd()).join('\n');
+        } catch (error) {
+          logger.debug(`[StartupPromptWatcher] Could not read screen for ${state.sessionId}: ${String(error)}`);
+          return;
+        }
+        if (this.watches.get(state.sessionId) !== state) return;
+        this.judge(state, screen);
+      } while (state.recheck && this.watches.get(state.sessionId) === state);
+    };
+    state.checking = run().finally(() => { state.checking = undefined; });
+    return state.checking;
+  }
+
+  private judge(state: WatchState, screen: string): void {
+    // A dialog's question sits above its options: when several rules match, the lowest on screen is
+    // the one to name, since the current rules (which say how to answer) anchor on option labels.
+    const found = state.prompts
+      .map(prompt => ({ prompt, match: screen.match(prompt.regex) }))
+      .filter(candidate => candidate.match)
+      .sort((a, b) => (b.match?.index ?? 0) - (a.match?.index ?? 0))[0];
+    if (!found?.match) {
       this.clearBlocked(state);
+      if (state.ready) this.finish(state.sessionId, true);
       return;
     }
-    this.emitBlocked(state, match[0], true);
+    state.excerpt = found.match[0];
+    if (state.blockedPrompt === found.prompt) return;
+
+    const wasBlocked = Boolean(state.blockedPrompt);
+    this.clearReminder(state);
+    state.blockedPrompt = found.prompt;
+    if (!wasBlocked) this.updateBlockedOn(state.sessionId, 'startup-prompt');
+    this.emitBlocked(state, found.match[0], false);
+    state.reminderTimer = setTimeout(() => { void this.repeatIfStillBlocked(state); }, this.reminderDelayMs);
   }
 
   private emitBlocked(state: WatchState, matchedText: string, repeat: boolean): void {
@@ -186,12 +228,6 @@ export class StartupPromptWatcher extends EventEmitter {
       rule: state.blockedPrompt?.source ?? '',
       repeat,
     } satisfies StartupPromptBlockedEvent);
-  }
-
-  private findCurrentMatch(state: WatchState, prompt: CompiledPrompt): RegExpMatchArray | null {
-    const cleanTail = stripAnsiSequences(state.rawTail);
-    const match = findLastRegexMatch(cleanTail, prompt.regex);
-    return match && matchIsAtTail(cleanTail, match) ? match : null;
   }
 
   private clearBlocked(state: WatchState): void {

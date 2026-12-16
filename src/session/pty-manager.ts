@@ -560,4 +560,9 @@ export class PtyManager extends EventEmitter {
     return this.terminalScreenBuffer.tail(sessionId, lines);
   }
 
+  /** What the session's terminal shows right now: its visible rows, controls applied. */
+  getTerminalViewport(sessionId: string): Promise<string[]> {
+    return this.terminalScreenBuffer.viewport(sessionId);
+  }
+
 }

@@ -343,7 +343,7 @@ export class ProfileRuntimeComposition {
       this.contextUsageTrackers.set(userProfileId, contextUsageTracker);
 
       const delivery = this.deliveryServices.get(userProfileId)!;
-      this.registerStartupPromptWatcher(runtime, stateDetector, hookReceiver, notificationManager, delivery);
+      this.registerStartupPromptWatcher(runtime, hookReceiver, notificationManager, delivery);
       this.messNotifiers.set(userProfileId, new MessNotifier(
         runtime.messManager,
         runtime.sessionManager,
@@ -413,7 +413,6 @@ export class ProfileRuntimeComposition {
 
   private registerStartupPromptWatcher(
     runtime: ProfileRuntime,
-    stateDetector: StateDetector,
     hookReceiver: HookReceiver,
     notificationManager: NotificationManager,
     delivery: HelmSessionDeliveryService,
@@ -422,9 +421,8 @@ export class ProfileRuntimeComposition {
     const onStarting = (event: { sessionId: string; cliType: string; creatorSessionId?: string }) => startupPromptWatcher.watch(event);
     const onSpawnFailed = (event: { sessionId: string }) => startupPromptWatcher.removeSession(event.sessionId);
     const onRemoved = (event: SessionRemovedEvent) => startupPromptWatcher.removeSession(event.sessionId);
-    const onActivity = (event: { sessionId: string; level: string }) => {
-      if (event.level === 'active') startupPromptWatcher.markReady(event.sessionId);
-    };
+    // Only a hook says the CLI is ready. Activity never does: Helm's own first prompt is PTY input,
+    // and counting it ended the watch before the folder-trust dialog painted (UAT U14).
     const onHook = (event: HookEvent) => {
       if (event.event === 'SessionStart' && event.helmSessionId) startupPromptWatcher.markReady(event.helmSessionId);
     };
@@ -451,14 +449,12 @@ export class ProfileRuntimeComposition {
     sessionManager.on('session:starting', onStarting);
     sessionManager.on('session:spawn-failed', onSpawnFailed);
     sessionManager.on('session:removed', onRemoved);
-    stateDetector.on('activity-change', onActivity);
     hookReceiver.on('hook', onHook);
     startupPromptWatcher.on('blocked', onBlocked);
     this.trackSessionCleanup(runtime.userProfileId, () => {
       sessionManager.off('session:starting', onStarting);
       sessionManager.off('session:spawn-failed', onSpawnFailed);
       sessionManager.off('session:removed', onRemoved);
-      stateDetector.off('activity-change', onActivity);
       hookReceiver.off('hook', onHook);
       startupPromptWatcher.off('blocked', onBlocked);
     });

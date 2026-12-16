@@ -2,10 +2,9 @@
  * Startup prompt rules Helm ships: the one place that knows what a CLI's blocking first screen
  * looks like (session/startup-prompt-watcher.ts) and how to accept a folder-trust prompt.
  *
- * The watcher only counts a match that ends the output — that is how it tells the live prompt
- * from one already answered and scrolled past. A folder-trust dialog puts its question above its
- * options, so each current rule anchors on an option label and runs on through a short window
- * (the remaining options and the key hints) to the end.
+ * The watcher matches against what the terminal shows now (its rendered rows), so a prompt already
+ * answered and repainted or scrolled away never matches. Each current rule names an option label
+ * only that dialog shows.
  */
 import type { CliTypeConfig, StartupPromptRule } from './loader.js';
 import type { HookProvider } from '../session/hooks/hook-normaliser.js';
@@ -37,7 +36,7 @@ export interface FolderTrustPrompt {
  */
 export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'claude',
-  rule: { regex: 'yes,\\s+i\\s+trust\\s+this\\s+folder[\\s\\S]{0,300}' },
+  rule: { regex: 'yes,\\s+i\\s+trust\\s+this\\s+folder' },
   acceptKeys: [ARROW_DOWN, ENTER],
 };
 
@@ -49,7 +48,7 @@ export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
  */
 export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'codex',
-  rule: { regex: 'open\\s+restricted[\\s\\S]{0,300}' },
+  rule: { regex: 'open\\s+restricted' },
   acceptKeys: [ARROW_DOWN, ENTER],
 };
 
@@ -60,7 +59,7 @@ export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
  */
 export const COPILOT_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'copilot',
-  rule: { regex: 'remember\\s+this\\s+folder\\s+for\\s+future\\s+sessions[\\s\\S]{0,300}' },
+  rule: { regex: 'remember\\s+this\\s+folder\\s+for\\s+future\\s+sessions' },
   acceptKeys: [ENTER],
 };
 
@@ -83,6 +82,8 @@ export function folderTrustPromptFor(provider: HookProvider | null | undefined, 
   return FOLDER_TRUST_PROMPTS.find(prompt => prompt.provider === provider && prompt.rule.regex === rule);
 }
 
+const SUPERSEDED_TAIL = '[\\s\\S]{0,300}';
+
 /**
  * A seeded config never gets new shipped defaults, so a list still holding only shipped legacy wording
  * would miss the CLI's current prompt. Add the current rule beside it; a list the user emptied or
@@ -92,6 +93,12 @@ export function upgradeShippedStartupPrompts(config: CliTypeConfig): boolean {
   const rules = config.startupPrompts;
   const current = FOLDER_TRUST_PROMPTS.find(prompt => prompt.provider === config.provider);
   if (!Array.isArray(rules) || !current) return false;
+  // Earlier releases shipped the current rule with a trailing window (match had to end the output).
+  const superseded = rules.findIndex(entry => entry?.regex === `${current.rule.regex}${SUPERSEDED_TAIL}`);
+  if (superseded >= 0) {
+    rules[superseded] = { ...current.rule };
+    return true;
+  }
   const has = (rule: StartupPromptRule) => rules.some(entry => entry?.regex === rule.regex);
   if (!LEGACY_PROMPTS[current.provider].some(has) || has(current.rule)) return false;
   rules.push({ ...current.rule });

@@ -17,6 +17,7 @@ const ids = {
   claudeOwn: '91000000-0000-4000-8000-000000000007',
   codexSeeded: '91000000-0000-4000-8000-000000000008',
   copilotSeeded: '91000000-0000-4000-8000-000000000009',
+  claudeTailed: '91000000-0000-4000-8000-00000000000a',
 };
 
 writeFileSync(path.join(profileDir, 'settings.yaml'), YAML.stringify({
@@ -34,6 +35,8 @@ writeFileSync(path.join(profileDir, 'cli-types.yaml'), YAML.stringify({
   [ids.claudeOwn]: { id: ids.claudeOwn, name: 'Claude Own', displayName: 'Claude Own', spawnCommand: 'claude', provider: 'claude', startupPrompts: [{ regex: 'my own rule' }] },
   [ids.codexSeeded]: { id: ids.codexSeeded, name: 'Codex Seeded', displayName: 'Codex Seeded', spawnCommand: 'codex', provider: 'codex', startupPrompts: [{ regex: 'allow\\s+Codex\\s+to\\s+work\\s+in\\s+this\\s+folder' }] },
   [ids.copilotSeeded]: { id: ids.copilotSeeded, name: 'Copilot Seeded', displayName: 'Copilot Seeded', spawnCommand: 'copilot', provider: 'copilot', startupPrompts: [{ regex: 'confirm\\s+folder\\s+trust' }] },
+  // Seeded when the rule carried a trailing window (the match had to end the output).
+  [ids.claudeTailed]: { id: ids.claudeTailed, name: 'Claude Tailed', displayName: 'Claude Tailed', spawnCommand: 'claude', provider: 'claude', startupPrompts: [LEGACY_TRUST_FOLDER_PROMPT, { regex: `${CLAUDE_FOLDER_TRUST.rule.regex}[\\s\\S]{0,300}` }] },
   [ids.copilot]: { id: ids.copilot, name: 'Copilot Custom', displayName: 'Copilot Custom', spawnCommand: 'copilot --agent' },
 }), 'utf8');
 
@@ -61,6 +64,11 @@ describe('ConfigLoader.getStartupPrompts', () => {
     const rules = loader.getStartupPrompts(id).map(rule => rule.regex);
     expect(rules).toHaveLength(2);
     expect(rules.at(-1)).toBe(prompt.rule.regex);
+  });
+
+  it('replaces a seeded trailing-window rule with the current one, which the folder-trust answer recognises', () => {
+    expect(loader.getStartupPrompts(ids.claudeTailed).map(rule => rule.regex))
+      .toEqual([LEGACY_TRUST_FOLDER_PROMPT.regex, CLAUDE_FOLDER_TRUST.rule.regex]);
   });
 
   it('leaves a list the user wrote alone', () => {
