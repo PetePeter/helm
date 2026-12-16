@@ -60,6 +60,11 @@ let branchTouched = false;
 const branches = ref<string[]>([]);
 let pushTouched = false;
 function touchBranch(): void { branchTouched = true; }
+/** The dropdown's "+ New branch…" entry: a value no git branch can have. */
+const NEW_BRANCH = '\u0000new-branch';
+const BRANCH_PREFIX = 'feature/';
+const newBranchName = ref('');
+const makingBranch = computed(() => creating && draft.targetBranch === NEW_BRANCH);
 function touchPush(): void { pushTouched = true; }
 watch(projectDir, async (dir) => {
   if (!creating || !dir) return;
@@ -103,9 +108,20 @@ async function saveEdit(factory: FactoryNode): Promise<void> {
 }
 
 async function create(): Promise<void> {
-  const result = buildFactoryCreate(draft);
+  // "New branch": validate as feature/<name>, then create it locally (no checkout, no push) before the factory.
+  const making = makingBranch.value;
+  const target = making ? `${BRANCH_PREFIX}${newBranchName.value.trim()}` : draft.targetBranch;
+  const result = buildFactoryCreate({ ...draft, targetBranch: making && !newBranchName.value.trim() ? '' : target });
   errors.value = result.errors;
   if (Object.keys(result.errors).length) return;
+  if (making) {
+    try {
+      result.factory.targetBranch = await factoryClient.factoryCreateBranch(projectDir.value, newBranchName.value);
+    } catch (error) {
+      errors.value = { ...errors.value, targetBranch: error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(error) };
+      return;
+    }
+  }
   const outcome = await store.create(result.factory, { ...result.manager, dirPath: projectDir.value });
   if (outcome.ok) emit('close');
   else failure.value = outcome.error;
@@ -145,9 +161,14 @@ async function save(): Promise<void> {
     <label class="factory-settings__field">
       <span>Target branch</span>
       <select v-if="branches.length" v-model="draft.targetBranch" class="focusable factory-settings__mono" aria-label="Target branch" @change="touchBranch">
-        <option v-if="draft.targetBranch && !branches.includes(draft.targetBranch)" :value="draft.targetBranch">{{ draft.targetBranch }}</option>
+        <option v-if="draft.targetBranch && draft.targetBranch !== NEW_BRANCH && !branches.includes(draft.targetBranch)" :value="draft.targetBranch">{{ draft.targetBranch }}</option>
         <option v-for="name in branches" :key="name" :value="name">{{ name }}</option>
+        <option v-if="creating" :value="NEW_BRANCH">＋ New branch…</option>
       </select>
+      <span v-if="makingBranch" class="factory-settings__newbranch">
+        <span class="factory-settings__mono">{{ BRANCH_PREFIX }}</span>
+        <input v-model="newBranchName" class="focusable factory-settings__mono" aria-label="New branch name" placeholder="name" />
+      </span>
       <input v-else v-model="draft.targetBranch" class="focusable factory-settings__mono" aria-label="Target branch" @input="touchBranch" />
       <small v-if="errors.targetBranch" class="factory-settings__error">{{ errors.targetBranch }}</small>
     </label>
@@ -252,6 +273,8 @@ async function save(): Promise<void> {
 }
 .factory-settings__field textarea { resize: vertical; }
 .factory-settings__mono { font-family: var(--font-mono); }
+.factory-settings__newbranch { display: flex; align-items: center; gap: var(--spacing-xs); margin-top: var(--spacing-xs); }
+.factory-settings__newbranch input { flex: 1 1 auto; min-width: 0; }
 .factory-settings__field input:focus-visible,
 .factory-settings__field select:focus-visible,
 .factory-settings__field textarea:focus-visible,

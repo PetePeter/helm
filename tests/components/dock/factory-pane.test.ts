@@ -397,12 +397,42 @@ describe('FactoryPane', () => {
       await w.find('[data-focus-id="factory:new"]').trigger('click');
       await flushPromises();
       const select = w.find('select[aria-label="Target branch"]');
-      expect(select.findAll('option').map(o => o.text())).toEqual(['Dev', 'feat/x', 'main']);
+      expect(select.findAll('option').map(o => o.text())).toEqual(['Dev', 'feat/x', 'main', '＋ New branch…']);
       expect((select.element as HTMLSelectElement).value).toBe('feat/x');
       await w.find('select[aria-label="Project"]').setValue('p2');
       await flushPromises();
       expect(w.find('select[aria-label="Target branch"]').exists()).toBe(false);
       expect(w.find('input[aria-label="Target branch"]').exists()).toBe(true);
+    });
+
+    it('"New branch" creates feature/<name> locally and targets it; a refusal stays on the field', async () => {
+      backend('full');
+      const helm = (window as { helm: { factory: Record<string, unknown> } }).helm.factory;
+      helm.factoryBranches = async () => ['main'];
+      const made: Array<[string, string]> = [];
+      helm.factoryCreateBranch = async (dir: string, name: string) => {
+        if (name === 'taken') throw new Error("Error invoking remote method 'factory:create-branch': Error: Branch feature/taken already exists");
+        made.push([dir, name]);
+        return `feature/${name}`;
+      };
+      const created: Array<Record<string, unknown>> = [];
+      bridge.factoryCreate = async params => { created.push(params as Record<string, unknown>); return { id: 'f-new', ...params }; };
+      const w = await mountPane();
+      await w.find('[data-focus-id="factory:new"]').trigger('click');
+      await flushPromises();
+      const form = w.find('form[aria-label="New factory"]');
+      await form.find('input[aria-label="Factory name"]').setValue('voip');
+      await form.find('select[aria-label="Target branch"]').setValue('\u0000new-branch');
+      await form.find('input[aria-label="New branch name"]').setValue('taken');
+      await form.trigger('submit');
+      await flushPromises();
+      expect(form.text()).toContain('Branch feature/taken already exists');
+      expect(created).toEqual([]);
+      await form.find('input[aria-label="New branch name"]').setValue('voip');
+      await form.trigger('submit');
+      await flushPromises();
+      expect(made).toEqual([['X:/repo', 'voip']]);
+      expect(created[0]).toMatchObject({ targetBranch: 'feature/voip' });
     });
 
     it('preselects the first tool that fully enforces the factory manager, not simply the first tool', async () => {

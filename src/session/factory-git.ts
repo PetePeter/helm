@@ -133,6 +133,27 @@ export async function localBranches(repoDir: string): Promise<string[]> {
   return (await git(repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/'])).split(/\r?\n/).map(b => b.trim()).filter(Boolean);
 }
 
+/** The prefix the New factory form's "New branch" option fixes; the user types only the rest. */
+export const NEW_FACTORY_BRANCH_PREFIX = 'feature/';
+
+/**
+ * Create `feature/<name>` at the checkout's HEAD for a new factory to target: local only, never
+ * checked out and never pushed. Refuses an invalid name or one that already exists.
+ */
+export async function createFeatureBranch(repoDir: string, name: string): Promise<string> {
+  const rest = name.trim().replace(/^feature\//, '');
+  if (!rest) throw new Error('Enter a branch name');
+  const branch = `${NEW_FACTORY_BRANCH_PREFIX}${rest}`;
+  try {
+    await git(repoDir, ['check-ref-format', '--branch', branch]);
+  } catch {
+    throw new Error(`"${branch}" is not a valid branch name`);
+  }
+  if (await branchExists(repoDir, branch)) throw new Error(`Branch ${branch} already exists`);
+  await git(repoDir, ['branch', '--no-track', branch, 'HEAD']);
+  return branch;
+}
+
 export async function worktreeRegistered(repoDir: string, path: string): Promise<boolean> {
   return (await registeredWorktrees(repoDir)).includes(normalize(path));
 }

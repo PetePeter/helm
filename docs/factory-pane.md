@@ -132,7 +132,10 @@ The settings form doubles as the create form: without a `factory` prop,
 `FactorySettingsForm` asks for the project (default: the session the menu was
 opened on, else the active session's), name, target branch (default: the
 project checkout's current branch, `factory:current-branch`, until the user
-types one), max workers and push (default: on only when the checkout has a git
+picks one from the local branches, `factory:branches`; the last entry, **＋ New
+branch…**, shows a name box behind a fixed `feature/` prefix, and Create first makes
+`feature/<name>` at HEAD with `factory:create-branch` — local only, never checked
+out or pushed; an invalid or existing name is refused on the field), max workers and push (default: on only when the checkout has a git
 remote, `factory:has-remote`, until the user sets the box; both defaults are
 asked once per chosen project, not on every render), plus a **Factory manager**
 section: the tool (default: the first tool that fully enforces the factory
