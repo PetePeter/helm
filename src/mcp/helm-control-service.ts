@@ -2115,6 +2115,11 @@ export class HelmControlService extends EventEmitter {
   }
 
   updateFactory(callerSessionId: string | undefined, id: string, update: UpdateFactoryParams): Factory {
+    const caller = callerSessionId ? this.sessionManager.getSession(callerSessionId) : undefined;
+    if (caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID && caller.factoryId === id
+      && Object.keys(update).length === 1 && update.maxWorkers !== undefined) {
+      return this.requireFactories().update(id, { maxWorkers: update.maxWorkers });
+    }
     this.requireNoFactoryRole(callerSessionId, 'factory_update');
     return this.requireFactories().update(id, update);
   }

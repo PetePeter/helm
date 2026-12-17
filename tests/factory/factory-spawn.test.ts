@@ -165,12 +165,17 @@ describe('factory_spawn: refusals leave nothing behind', () => {
   });
 
   it('refuses beyond maxWorkers, counting workers only', async () => {
-    const { h, sm, plan, spawnWorker } = await setup({ maxWorkers: 1 });
+    const { h, fm, factory, sm, plan, spawnWorker } = await setup({ maxWorkers: 1 });
     const worker = await spawnWorker();
     await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code', reviewOf: worker.sessionId });
     const second = h.planManager.create(h.workDir, 'Second', 'x');
     await expect(spawnWorker(second.humanId!)).rejects.toThrow(/1 of 1 workers/);
     expect(await branchExists(h.workDir, `${second.humanId}-second`)).toBe(false);
+    h.service.updateFactory(fm.id, factory.id, { maxWorkers: 2 });
+    await spawnWorker(second.humanId!);
+    h.service.updateFactory(fm.id, factory.id, { maxWorkers: 1 });
+    const third = h.planManager.create(h.workDir, 'Third', 'x');
+    await expect(spawnWorker(third.humanId!)).rejects.toThrow(/2 of 1 workers/);
   });
 
   it('refuses a name another factory already owns, without touching the existing branch', async () => {

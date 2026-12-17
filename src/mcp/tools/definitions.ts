@@ -1857,7 +1857,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_update',
     title: 'Update Factory',
-    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote or keep-warm toggles. Running sessions keep the worktrees they already have. Local-only.',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote or keep-warm toggles. Factory managers may change only maxWorkers in their own factory. Running sessions keep the worktrees they already have. Local-only.',
     inputSchema: {
       type: 'object',
       properties: {

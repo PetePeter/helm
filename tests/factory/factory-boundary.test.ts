@@ -141,7 +141,18 @@ describe('attaching an ad hoc session', () => {
 });
 
 describe('a factory role cannot rewrite its own confinement', () => {
-  it('refuses role_set and factory_create/update/delete to every factory role, and still serves the user and plain sessions', async () => {
+  it('allows only the FM to change its own worker cap within the configured limits', async () => {
+    const { factory, call } = setup();
+    const patch = { factoryId: factory.id, maxWorkers: 5 };
+    for (const caller of ['sm', 'worker', 'attached']) {
+      await expect(call('factory_update', patch, caller)).rejects.toThrow(/not available/);
+    }
+    await expect(call('factory_update', { ...patch, factoryId: 'other' }, 'fm')).rejects.toThrow(/not available/);
+    await expect(call('factory_update', { ...patch, maxWorkers: 17 }, 'fm')).rejects.toThrow(/whole number/);
+    await expect(call('factory_update', patch, 'fm')).resolves.toMatchObject({ maxWorkers: 5 });
+  });
+
+  it('refuses role_set, factory_create, mixed updates and factory_delete to every factory role, and still serves the user and plain sessions', async () => {
     const { h, factory, call } = setup();
     for (const caller of ['fm', 'sm', 'worker']) {
       await expect(call('role_set', { id: 'worker', write: 'any' }, caller), caller).rejects.toThrow(/not available under the factory role/);

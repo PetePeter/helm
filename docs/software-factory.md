@@ -812,7 +812,9 @@ a phone or the shared bearer):
   worktree, outside `.git`: `artifact_create` is otherwise a way to read any file, Helm's config
   included;
 - `role_set` and `factory_update` are refused to any session that belongs to a factory,
-  an attached ad hoc one included.
+  an attached ad hoc one included. The sole exception lets the factory manager use
+  `factory_update` with just its own `factoryId` and `maxWorkers`. Lowering the cap leaves
+  existing workers running and blocks new workers until the count falls below the cap.
 
 A value that lands in a key sequence is text, never keys: `fillTemplate` doubles the braces of a
 value for the sequence fields (export path, compact instruction), action templates are delivered
