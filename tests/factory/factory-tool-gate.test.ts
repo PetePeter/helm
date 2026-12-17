@@ -134,10 +134,20 @@ describe('the seal covers every tool with a session reference by default', () =>
     expect(() => gate('session_info', { sessionId: 'worker' }, 'outsider')).not.toThrow();
   });
 
-  it('refuses raw keys to every role holder, but not to a session outside the factory', () => {
-    const { gate } = setup();
-    for (const caller of ['fm', 'sm', 'worker']) expect(() => gate('session_send_input', { sessionId: 'sm', sequence: '{Enter}' }, caller), caller).toThrow(/not available under the factory role/);
-    expect(() => gate('session_send_input', { sessionId: 'outsider2', sequence: '{Enter}' }, 'outsider')).not.toThrow();
+  it('applies the message boundary to raw input for every role', () => {
+    const { gate, add, factory } = setup();
+    add('reviewer', { factoryId: factory.id, factoryRoleId: 'reviewer' });
+    add('otherWorker', { factoryId: 'other', factoryRoleId: 'worker' });
+    for (const caller of ['fm', 'sm', 'worker', 'reviewer', 'attached', 'outsider']) {
+      for (const sessionId of ['fm', 'sm', 'worker', 'reviewer', 'attached', 'outsider', 'otherWorker']) {
+        if (caller === sessionId) continue;
+        const allowed = (tool: string) => {
+          try { gate(tool, { sessionId }, caller); return true; }
+          catch { return false; }
+        };
+        expect(allowed('session_send_input'), `${caller} to ${sessionId}`).toBe(allowed('session_send_text'));
+      }
+    }
   });
 });
 

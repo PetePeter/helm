@@ -2552,7 +2552,7 @@ export class HelmControlService extends EventEmitter {
     sequence: string,
     options?: { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean },
   ) {
-    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef);
+    const target = this.resolveDeliveryTarget(options?.senderSessionId, sessionRef, { message: true });
     return this.sessionDelivery.sendInputToSession(target?.id ?? sessionRef, sequence, options);
   }
 

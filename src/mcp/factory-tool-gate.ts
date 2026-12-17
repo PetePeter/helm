@@ -52,8 +52,6 @@ const ROLE_HOLDER_DENIED: Array<string | RegExp> = [
   'peer_call', 'peer_attach', 'peer_spawn', 'peer_list', 'peer_tools',
   'recycle_bin_restore',
   'scheduler_cancel', 'scheduler_delete', 'mqtt_rule_delete', 'session_group_close',
-  // Raw keys into another session: a role holder talks with session_send_text, which carries the seal and the HELM_MSG envelope.
-  'session_send_input',
 ];
 
 function deniedForRoleHolder(tool: string): boolean {
@@ -68,14 +66,14 @@ export function assertFactoryToolAllowed(service: FactoryGateService, tool: stri
   const info = service.factoryCallerOf(caller);
   const roleHolder = Boolean(info?.roleId && info.roleId !== 'adhoc');
   if (roleHolder && deniedForRoleHolder(tool)) {
-    throw new Error(`${tool} is not available under the factory role "${info!.roleId}": it reaches outside the factory (peers, phones, projects, skills, the recycle bin, other people's schedules) or sends raw keys. Ask the user, or use session_send_text.`);
+    throw new Error(`${tool} is not available under the factory role "${info!.roleId}": it reaches outside the factory (peers, phones, projects, skills, the recycle bin, other people's schedules). Ask the user, or use session_send_text.`);
   }
   assertSealed(service, caller, tool, args, roleHolder ? info!.roleId : undefined);
   if (roleHolder) assertFilesStayInWorktree(tool, args, info!);
 }
 
-/** Tools that only message a session: an outside session may use them on any factory manager (and it back). */
-const MESSAGE_TOOLS = new Set(['session_send_text', 'session_draft_get', 'session_draft_set', 'session_draft_append', 'mess_post']);
+/** Tools that use the messaging boundary: an outside session may use them on any factory manager (and it back). */
+const MESSAGE_TOOLS = new Set(['session_send_text', 'session_send_input', 'session_draft_get', 'session_draft_set', 'session_draft_append', 'mess_post']);
 
 /** The session this call names, run through the factory seal and the profile wall (the seal's message wins over any other refusal). */
 function assertSealed(service: FactoryGateService, caller: string, tool: string, args: Record<string, unknown>, roleHolderId: string | undefined): void {

@@ -345,7 +345,7 @@ export interface McpToolDispatcherDeps {
   resolveForCaller?: (authContext: AuthContext) => McpToolDispatcherDeps;
 }
 
-/** Where a `session_send_text` target lives when it is not on this machine; null when it is local. */
+/** Where a text or raw input target lives when it is not on this machine; null when it is local. */
 function resolvePeerSendTarget(service: HelmControlService, ref: unknown): { peerId: string; sessionId: string } | null {
   if (typeof ref !== 'string') return null;
   if (isFleetSessionId(ref)) {
@@ -857,16 +857,21 @@ export async function callMcpTool(
           args,
           authContext,
         );
-        return service.sendInputToSession(
-          asString(args.sessionId, 'sessionId is required'),
-          asString(args.sequence, 'sequence is required'),
-          {
-            senderSessionId,
-            senderSessionName,
-            ...(typeof args.impliedSubmit === 'boolean' ? { impliedSubmit: args.impliedSubmit } : {}),
-            ...(typeof args.verify === 'boolean' ? { verify: args.verify } : {}),
-          },
-        );
+        const ref = asString(args.sessionId, 'sessionId is required');
+        const sequence = asString(args.sequence, 'sequence is required');
+        const options = {
+          senderSessionId,
+          ...(typeof args.impliedSubmit === 'boolean' ? { impliedSubmit: args.impliedSubmit } : {}),
+          ...(typeof args.verify === 'boolean' ? { verify: args.verify } : {}),
+        };
+        const peerTarget = resolvePeerSendTarget(service, ref);
+        if (peerTarget) {
+          service.assertMayDeliver(senderSessionId, ref);
+          return service.peerCall(peerTarget.peerId, 'session_send_input', {
+            sessionId: peerTarget.sessionId, sequence, ...options,
+          });
+        }
+        return service.sendInputToSession(ref, sequence, { ...options, senderSessionName });
       }
       case 'session_clear': {
         // Worker-control: clears the TARGET session (sessionId required); sender is for audit only.

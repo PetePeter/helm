@@ -485,9 +485,9 @@ session's draft, and a Mess poke to a named session.
 | Sender | Target | Result |
 |---|---|---|
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
-| outside any factory | its factory manager (any factory) | allowed **by message only** (`session_send_text`, a draft, a Mess poke); keys, clear, compact, close, rename and the like stay refused |
-| factory manager | a session outside every factory | allowed by message only, and only to one that has messaged it (`factoryRepliesTo` on the manager's row, persisted): it can answer, never open a conversation |
-| factory manager | another factory's factory manager | allowed by message only: managers coordinate cross-factory dependencies directly |
+| outside any factory | its factory manager (any factory) | allowed by text, raw terminal input, draft or Mess poke; clear, compact, close, rename and the like stay refused |
+| factory manager | a session outside every factory | allowed by message or raw terminal input, and only to one that has messaged it (`factoryRepliesTo` on the manager's row, persisted): it can answer, never open a conversation |
+| factory manager | another factory's factory manager | allowed by message or raw terminal input. Managers coordinate cross-factory dependencies directly |
 | outside any factory (or another factory, or a Fleet peer) | any other factory member | refused: *only its factory manager is reachable from outside factory X* |
 | any other factory member | a session outside its factory | refused |
 | role session | role session, same factory | allowed |
@@ -805,7 +805,7 @@ a phone or the shared bearer):
   `session_plan_claim` are own-session only (Helm sets a member's mission and plan itself, when it
   spawns it);
 - a role holder is refused `mobile_*`, `helm_restart`, project and skill administration, `peer_*`,
-  `recycle_bin_restore`, `session_send_input` (raw keys: it talks with `session_send_text`), and
+  `recycle_bin_restore`, and
   removing other people's schedules, rules and groups;
 - a role holder's tools that read a file by `filePath` (artifacts, chat attachments, plan, memory
   and task attachments) or write one (`session_export`'s `path`) accept only paths inside its own

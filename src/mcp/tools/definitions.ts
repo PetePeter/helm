@@ -1019,6 +1019,7 @@ export const MCP_TOOLS: McpTool[] = [
     title: 'Send Terminal Input To Session',
     description:
       'Send sequence-style terminal input to a running session PTY without HELM_MSG preamble. ' +
+      'The same factory and profile permissions apply as for session_send_text. The target must accept terminal input. ' +
       'Use this for TUI/terminal automation: navigating menus, pressing keys, typing text. ' +
       'DESTINATION: Provide sessionId (the target session that will receive the input). ' +
       'SENDER: Helm identifies you automatically — you never pass your own session ID. ' +
@@ -1908,7 +1909,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_attach',
     title: 'Attach Session to Factory',
-    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Without attaching, a session outside every factory may still message (session_send_text, drafts, a Mess poke) the factory manager of any factory, and that manager may answer it; nothing else in the factory is reachable from outside.',
+    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Without attaching, a session outside every factory may still message (session_send_text, session_send_input, drafts, a Mess poke) the factory manager of any factory, and that manager may answer it; nothing else in the factory is reachable from outside.',
     inputSchema: {
       type: 'object',
       properties: { sessionId: { type: 'string', description: 'Ad hoc session (id or name).' }, factoryId: { type: 'string' } },

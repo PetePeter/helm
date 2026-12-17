@@ -32,10 +32,9 @@ describe('inbound boundary on every send path', () => {
     await expect(call('session_send_input', { sessionId: 'worker', sequence: 'x' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
   });
 
-  it('keeps the factory manager sealed against outside control: keys, clear, close, rename', async () => {
+  it('keeps the factory manager sealed against outside control: clear, close, rename', async () => {
     const { call, h } = setup();
     for (const [tool, args] of [
-      ['session_send_input', { sessionId: 'fm', sequence: 'x' }],
       ['session_clear', { sessionId: 'fm' }],
       ['session_compact', { sessionId: 'fm' }],
       ['session_close', { sessionId: 'fm' }],
@@ -44,6 +43,26 @@ describe('inbound boundary on every send path', () => {
       await expect(call(tool, args, 'outsider'), tool).rejects.toThrow(/only its factory manager is reachable/);
     }
     expect(() => h.service.assertMayDeliver('fm', 'outsider')).toThrow(/only message sessions inside it/);
+  });
+
+  it('delivers raw characters through the dispatcher on permitted message routes only', async () => {
+    const { call, h, add, factory } = setup();
+    add('reviewer', { factoryId: factory.id, factoryRoleId: 'reviewer' });
+    add('otherFm', { factoryId: 'other', factoryRoleId: 'factory-manager' });
+    add('profileOne', { userProfileId: '1' });
+    add('profileTwo', { userProfileId: '2' });
+    const send = (from: string, sessionId: string) => call('session_send_input', {
+      sessionId, sequence: 'x', impliedSubmit: false, verify: false,
+    }, from);
+    await expect(send('profileOne', 'profileTwo')).rejects.toThrow(/another user profile/);
+    await expect(send('fm', 'outsider')).rejects.toThrow(/only message sessions inside it/);
+    await expect(send('worker', 'attached')).rejects.toThrow(/only its factory manager/);
+    expect(h.delivered).toHaveLength(0);
+    for (const [from, to] of [['fm', 'worker'], ['sm', 'worker'], ['fm', 'sm'], ['sm', 'reviewer'],
+      ['reviewer', 'fm'], ['worker', 'sm'], ['outsider', 'fm'], ['fm', 'outsider'], ['fm', 'otherFm']]) {
+      await expect(send(from, to), `${from} to ${to}`).resolves.toMatchObject({ ok: true });
+      expect(h.delivered.at(-1)).toEqual({ sessionId: to, text: 'x' });
+    }
   });
 
   it('opens the message door both ways between an outsider and the factory manager', async () => {

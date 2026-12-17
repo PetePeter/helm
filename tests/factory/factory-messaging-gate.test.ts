@@ -107,6 +107,17 @@ describe('sends forwarded to a peer', () => {
     expect(peerCalls).toHaveLength(1);
   });
 
+  it('forwards raw input only after checking the same outbound boundary', async () => {
+    const { call, h } = setup();
+    const args = { sessionId: 'fleet:laptop:abc', sequence: '{Tab}', impliedSubmit: false, verify: true };
+    await expect(call('session_send_input', args, 'worker')).rejects.toThrow(/only message sessions inside it/);
+    expect(h.service.peerCall).not.toHaveBeenCalled();
+    await call('session_send_input', args, 'outsider');
+    expect(h.service.peerCall).toHaveBeenCalledWith('laptop', 'session_send_input', {
+      ...args, sessionId: 'abc', senderSessionId: 'outsider',
+    });
+  });
+
   it('also refuses a member writing to a Remote row, which is a pipe to a peer', async () => {
     const { call, add } = setup();
     add('remote-row', { remote: { peerId: 'laptop', sessionId: 'abc' } });
