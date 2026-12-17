@@ -48,6 +48,18 @@ describe('TerminalReadLimiter', () => {
     expect(l.isStartup(undefined)).toBe(false);
   });
 
+  it('never limits the user on a paired phone', () => {
+    const { l } = limiter();
+    l.take('mobile:dev1', 'w1');
+    expect(() => l.take('mobile:dev1', 'w1')).not.toThrow();
+  });
+
+  it('check alone records nothing: a read that then fails does not use up the window', () => {
+    const { l } = limiter();
+    l.check('fm', 'w1');
+    expect(() => l.check('fm', 'w1')).not.toThrow();
+  });
+
   it('never limits callers without a session (user UI, phone)', () => {
     const { l } = limiter();
     l.take(undefined, 'w1');

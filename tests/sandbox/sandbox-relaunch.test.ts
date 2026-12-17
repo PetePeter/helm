@@ -43,6 +43,10 @@ describe('exit watchdog', () => {
     const { command, args, env } = exitWatchdogCommand(process.execPath, victim.pid!, 100);
     expect(spawnSync(command, args, { env: { ...process.env, ...env } }).status).toBe(0);
     await exited;
+    const started = Date.now();
+    const quick = exitWatchdogCommand(process.execPath, victim.pid!, 30_000);
+    expect(spawnSync(quick.command, quick.args, { env: { ...process.env, ...quick.env } }).status).toBe(0);
+    expect(Date.now() - started).toBeLessThan(10_000); // the victim is gone: the watchdog exits instead of waiting 30 s
     const gone = exitWatchdogCommand(process.execPath, victim.pid!, 10);
     expect(spawnSync(gone.command, gone.args, { env: { ...process.env, ...gone.env } }).status).toBe(0);
   });

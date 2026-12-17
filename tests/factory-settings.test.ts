@@ -27,7 +27,7 @@ describe('buildFactoryPatch', () => {
 });
 
 describe('factory context limits in the form', () => {
-  const base = factory('f', [], { name: 'A', targetBranch: 'main', maxWorkers: 3, pushToRemote: true });
+  const base = factory('f', [], { name: 'A', targetBranch: 'main', maxWorkers: 3, pushToRemote: true, toolPools: { worker: [{ cliType: 'codex', max: 1 }] } });
 
   it('blank rows mean the tool\'s own limits and send nothing; an edit sends the whole map; emptying clears it', () => {
     const draft = { ...draftFromFactory(base), contextLimits: { worker: { codex: { amber: '', red: '' } } } };
@@ -37,6 +37,11 @@ describe('factory context limits in the form', () => {
     const withLimits = { ...base, contextLimits: { worker: { codex: { amber: 1000, red: 2000 } } } };
     expect(buildFactoryPatch(withLimits, draftFromFactory(withLimits)).patch).toEqual({});
     expect(buildFactoryPatch(withLimits, { ...draftFromFactory(withLimits), contextLimits: { worker: { codex: { amber: '', red: '' } } } }).patch).toEqual({ contextLimits: {} });
+  });
+
+  it('a limit on a tool no longer in the role\'s pool is dropped, so no hidden limit is saved', () => {
+    const draft = { ...draftFromFactory(base), toolPools: { 'sequence-manager': [], worker: [{ cliType: 'claude', max: 1 }], reviewer: [] }, contextLimits: { worker: { codex: { amber: '1000', red: '2000' }, claude: { amber: '10', red: '20' } } } };
+    expect(buildFactoryPatch(base, draft).patch.contextLimits).toEqual({ worker: { claude: { amber: 10, red: 20 } } });
   });
 
   it('refuses a half-filled or inverted pair', () => {

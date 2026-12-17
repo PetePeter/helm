@@ -646,7 +646,8 @@ export class HelmSessionService {
       throw new Error('lines must be a positive integer');
     }
     // A session in its first minutes may sit on a trust/permission prompt: its creator reads, answers, rereads.
-    if (!this.terminalReads.isStartup(session.createdAt)) this.terminalReads.take(callerSessionId, session.id);
+    const limited = !this.terminalReads.isStartup(session.createdAt);
+    if (limited) this.terminalReads.check(callerSessionId, session.id);
 
     const screen = mode === 'screen'
       ? await this.ptyManager.getTerminalScreenTail(session.id, requestedLines)
@@ -654,6 +655,7 @@ export class HelmSessionService {
     const tail: TerminalTail = mode === 'screen'
       ? {}
       : this.ptyManager.getTerminalTail(session.id, requestedLines, mode, stripBlankLines);
+    if (limited) this.terminalReads.record(callerSessionId, session.id);
     const rawLength = tail.raw?.length ?? 0;
     const strippedLength = tail.stripped?.length ?? 0;
 

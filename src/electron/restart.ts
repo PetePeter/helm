@@ -23,7 +23,10 @@ export const EXIT_WATCHDOG_MS = 20_000;
 
 /** The watchdog: a detached Node process (Electron's own binary as Node) that kills `pid` after `ms` if it is still alive. */
 export function exitWatchdogCommand(execPath: string, pid: number, ms: number): { command: string; args: string[]; env: Record<string, string> } {
-  const script = `setTimeout(()=>{try{process.kill(${pid})}catch{}},${ms})`;
+  // Polls instead of sleeping the whole delay: once Helm is gone the watchdog exits, so it can never
+  // kill a later process that Windows gave the same PID.
+  const script = `const end=Date.now()+${ms};const t=setInterval(()=>{try{process.kill(${pid},0)}catch{clearInterval(t);return}`
+    + `if(Date.now()>=end){clearInterval(t);try{process.kill(${pid})}catch{}}},250)`;
   return { command: execPath, args: ['-e', script], env: { ELECTRON_RUN_AS_NODE: '1' } };
 }
 

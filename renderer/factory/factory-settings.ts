@@ -36,11 +36,19 @@ function limitsDraft(limits?: FactoryContextLimits): FactorySettingsDraft['conte
 
 const blank = (v: number | string) => typeof v === 'string' ? v.trim() === '' : !Number.isFinite(v);
 
-/** The limits as sent: blank rows dropped, a half-filled or inverted row is an error. */
-export function limitsFromDraft(draft: FactorySettingsDraft['contextLimits'] | undefined): { limits?: FactoryContextLimits; error?: string } {
+/**
+ * The limits as sent: blank rows dropped, a half-filled or inverted row is an error. A pool role keeps
+ * only the tools still in its pool: a removed or swapped row must not leave a limit nobody can see.
+ */
+export function limitsFromDraft(
+  draft: FactorySettingsDraft['contextLimits'] | undefined,
+  pools?: FactorySettingsDraft['toolPools'],
+): { limits?: FactoryContextLimits; error?: string } {
   const out: FactoryContextLimits = {};
   for (const [role, tools] of Object.entries(draft ?? {})) {
+    const pool = pools && (FACTORY_POOL_ROLES as readonly string[]).includes(role) ? pools[role as FactoryPoolRole] : undefined;
     for (const [cli, row] of Object.entries(tools)) {
+      if (pool && !pool.some(r => r.cliType === cli)) continue;
       if (blank(row.amber) && blank(row.red)) continue;
       const limits = { amber: Number(row.amber), red: Number(row.red) };
       if (!isValidContextLimits(limits)) return { error: CONTEXT_LIMITS_ERROR };
@@ -112,7 +120,7 @@ export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDr
   // Sent whole when anything changed: an emptied role must reach the backend as cleared.
   const pools = poolsFromDraft(draft.toolPools);
   if (draft.toolPools && JSON.stringify(pools ?? {}) !== JSON.stringify(normalizeToolPools(factory.toolPools) ?? {})) patch.toolPools = pools ?? {};
-  const { limits, error } = limitsFromDraft(draft.contextLimits);
+  const { limits, error } = limitsFromDraft(draft.contextLimits, draft.toolPools);
   if (error) errors.contextLimits = error;
   else if (JSON.stringify(limits ?? {}) !== JSON.stringify(normalizeFactoryContextLimits(factory.contextLimits) ?? {})) patch.contextLimits = limits ?? {};
   return { patch, errors };
@@ -148,7 +156,7 @@ export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
   const allErrors: NewFactoryResult['errors'] = { ...errors };
   if (!draft.projectId) allErrors.projectId = 'Choose a project.';
   if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
-  const { limits, error } = limitsFromDraft(draft.contextLimits);
+  const { limits, error } = limitsFromDraft(draft.contextLimits, draft.toolPools);
   if (error) allErrors.contextLimits = error;
   const prompt = draft.firstInstruction.trim();
   return {
