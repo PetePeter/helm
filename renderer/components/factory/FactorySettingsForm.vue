@@ -350,7 +350,7 @@ async function save(): Promise<void> {
 .factory-settings__row { display: flex; align-items: center; gap: var(--spacing-sm); }
 .factory-settings__row select { flex: 1; min-width: 0; }
 .factory-settings__max { width: 4.5em; }
-.factory-settings__limit { width: 7em; }
+.factory-settings__limit { width: 9.5em; }
 .factory-settings__field input,
 .factory-settings__field select,
 .factory-settings__field textarea {
