@@ -78,6 +78,20 @@ export interface FactoryMergeResult {
   steps: FactoryMergeStep[];
 }
 
+export interface FactorySyncResult {
+  /** False only when the sync stopped on a conflict. */
+  ok: boolean;
+  outcome: factoryGit.SyncOutcome['outcome'];
+  branch: string;
+  /** The branch that was merged in: the one this member lands on. */
+  from: string;
+  /** The branch's tip afterwards; absent on a conflict. */
+  sha?: string;
+  conflicts?: string[];
+  /** What happened and the next step. */
+  detail: string;
+}
+
 export interface FactoryServiceDeps {
   sessionManager: SessionManager;
   sessionService: HelmSessionService;
@@ -233,19 +247,33 @@ export class HelmFactoryService {
   }
 
   /** Message the caller once, the next time the child goes idle. */
-  private noticeWhenIdle(caller: SessionInfo, child: SessionInfo): void {
-    const key = `${caller.id}:${child.id}`;
+  private noticeWhenIdle(caller: SessionInfo, child: SessionInfo, tool: IdleTool): void {
+    const key = `${caller.id}:${child.id}:${tool}`;
     if (this.idleNotices.has(key)) return;
     this.idleNotices.add(key);
     void this.whenIdle(child.id).then(async () => {
       this.idleNotices.delete(key);
       if (!this.deps.sessionManager.hasSession(caller.id) || !this.deps.sessionManager.hasSession(child.id)) return;
       try {
-        await this.deps.messageSession(caller.id, { id: child.id, name: child.name }, `[Helm] "${child.name}" is idle: call factory_merge again.`);
+        await this.deps.messageSession(caller.id, { id: child.id, name: child.name }, `[Helm] "${child.name}" is idle: call ${tool} again.`);
       } catch (error) {
         logger.warn(`[Factory] Could not send the idle notice for ${child.name} to ${caller.name}: ${error}`);
       }
     });
+  }
+
+  /** Wait a moment for an active child, outside the repo lock: a long wait must not hold up other work in the same repo. */
+  private async waitForIdle(caller: SessionInfo, child: SessionInfo, tool: IdleTool): Promise<void> {
+    if (await this.whenIdle(child.id, this.mergeIdleWaitMs)) return;
+    this.noticeWhenIdle(caller, child, tool);
+    throw new Error(`"${child.name}" is still working after ${Math.round(this.mergeIdleWaitMs / 1000)} s. Helm will message you when it goes idle: stop and wait for that message, then call ${tool} again. Do not message it again (that keeps it working).`);
+  }
+
+  /** The same rule inside the repo lock, where nothing waits. */
+  private requireIdle(caller: SessionInfo, child: SessionInfo, tool: IdleTool): void {
+    if (!this.isActive(child.id)) return;
+    this.noticeWhenIdle(caller, child, tool);
+    throw new Error(`"${child.name}" is still working. Helm will message you when it goes idle: stop and wait for that message, then call ${tool} again.`);
   }
 
   private inRepo<T>(projectDir: string, task: () => Promise<T>): Promise<T> {
@@ -595,11 +623,7 @@ export class HelmFactoryService {
     // No recorded branch, no worktree of its own: Helm never guesses from a checkout (a reviewer stands in its worker's).
     if (!childDir || !recorded) throw new Error(`Session "${child.name}" has no recorded branch of its own to merge, so Helm will not guess one from its checkout.`);
     const home = this.branchHome(caller, factory, projectDir);
-    // Outside the repo lock: a long wait must not hold up other merges in the same repo.
-    if (!await this.whenIdle(child.id, this.mergeIdleWaitMs)) {
-      this.noticeWhenIdle(caller, child);
-      throw new Error(`"${child.name}" is still working after ${Math.round(this.mergeIdleWaitMs / 1000)} s. Helm will message you when it goes idle: stop and wait for that message, then call factory_merge again. Do not message it again (that keeps it working).`);
-    }
+    await this.waitForIdle(caller, child, 'factory_merge');
     return this.inRepo(projectDir, () => this.mergeLocked({ caller, child, factory, projectId: project.id, projectDir, childDir, recorded, home }));
   }
 
@@ -613,10 +637,7 @@ export class HelmFactoryService {
     if (head !== recorded) {
       throw new Error(`"${child.name}" is on ${head ? `"${head}"` : 'a detached HEAD'}, not its recorded branch "${recorded}": check out "${recorded}" and commit there first. Helm merges only the branch it gave the session.`);
     }
-    if (child.activityLevel === 'active') {
-      this.noticeWhenIdle(caller, child);
-      throw new Error(`"${child.name}" is still working. Helm will message you when it goes idle: stop and wait for that message, then call factory_merge again.`);
-    }
+    this.requireIdle(caller, child, 'factory_merge');
     const live = this.deps.sessionManager.getAllSessions().filter(s => s.createdBySessionId === child.id).length;
     if (live > 0) throw new Error(`"${child.name}" still has ${live} live session(s) working from its branch: merge or close them first.`);
 
@@ -636,19 +657,21 @@ export class HelmFactoryService {
       // Untracked files (a test run's __pycache__) are not work: a note, never a block.
       const untracked = await factoryGit.untrackedPaths(childDir);
       if (untracked.length) steps.push({ step: 'untracked files', ok: true, detail: `not merged, left in the worktree: ${factoryGit.describePaths(untracked)}` });
-      if (await factoryGit.isAncestor(projectDir, recorded, home.branch)) {
+      if (await factoryGit.isLanded(projectDir, recorded, home.branch)) {
         // "Already part of the parent" is also what a branch with no commits looks like: it is only a merge that
         // landed if the branch has work of its own, or Helm recorded the merge it made. Otherwise nothing is
         // closed, removed or deleted: the worker has not done anything yet.
-        const tip = (await factoryGit.git(projectDir, ['rev-parse', `refs/heads/${recorded}`])).trim();
+        const tip = await factoryGit.branchTip(projectDir, recorded);
         if (child.factoryBaseSha && tip === child.factoryBaseSha && !child.factoryMergedSha) {
           throw new Error(`"${child.name}" has no commits on ${recorded}: its tip is still the commit it was cut from, so there is nothing to merge. It must commit its work in ${childDir} first. (To discard an empty member, the parent can use factory_cleanup.)`);
         }
         steps.push({ step: 'merge', ok: true, detail: `${recorded} is already part of ${home.branch} (an earlier merge landed): finishing the cleanup` });
       } else {
-        const outcome = await factoryGit.mergeBranch({
-          repoDir: home.dir, targetBranch: home.branch, branch: recorded, message: `Merge ${recorded} into ${home.branch} (factory ${factory.name})`,
-        }).catch((error: unknown) => {
+        // A branch of work lands on the trunk squashed; the S- branch of a manager from before the trunk model, and work landing on one, is merged.
+        const landing = home.isTarget && !this.isManager(child)
+          ? this.landOnTrunk(child, factory, projectDir, recorded)
+          : factoryGit.mergeBranch({ repoDir: home.dir, targetBranch: home.branch, branch: recorded, message: `Merge ${recorded} into ${home.branch} (factory ${factory.name})` });
+        const outcome = await landing.catch((error: unknown) => {
           if (!(error instanceof factoryGit.CheckoutNotReadyError) || !home.isTarget) throw error;
           // The target branch lives in the user's own checkout: Helm never switches or cleans it, so the user has to.
           throw new Error(
@@ -699,6 +722,76 @@ export class HelmFactoryService {
     return { ok: true, merged: true, steps };
   }
 
+  /** One commit on the target branch for the whole of a worker's branch, which must already contain the target: conflicts are met and resolved in the branch, never here. */
+  private async landOnTrunk(child: SessionInfo, factory: Factory, projectDir: string, branch: string): Promise<factoryGit.MergeOutcome> {
+    const trunk = factory.targetBranch;
+    if (!(await factoryGit.isAncestor(projectDir, trunk, branch))) {
+      throw new Error(`${branch} is behind ${trunk}, which has moved since: nothing was merged. Tell "${child.name}" to call factory_sync, re-run its tests and report back, then call factory_merge again.`);
+    }
+    const plan = child.currentPlanId ? this.deps.planManager.getItem(child.currentPlanId) : null;
+    const commit = await factoryGit.landSquashed({
+      repoDir: projectDir, targetBranch: trunk, branch,
+      title: plan ? `${plan.humanId ?? ''} ${plan.title}` : branch,
+      body: `Landed by factory ${factory.name} from ${branch}.`,
+    });
+    if (!commit) {
+      throw new Error(`${branch} has commits, but its files are the same as on ${trunk}: there is nothing to land, and nothing was changed. If work is missing, "${child.name}" must commit it. If the plan needs nothing more, ask the user with factory_ask to remove the branch and its worktree ${child.workingDir}; Helm does not delete commits that never landed.`);
+    }
+    return { merged: true, commit };
+  }
+
+  /**
+   * Bring the branch a member lands on into the member's own branch (factory_sync), so a conflict is
+   * met and resolved there and never on the trunk. By the member itself, or the session that spawned it.
+   * Helm runs git, as a sandboxed CLI cannot write its worktree's git metadata. Only a worker syncing
+   * itself is left with a conflict to resolve (factory_commit concludes it); for anyone else it is undone.
+   */
+  async sync(callerSessionId: string | undefined, sessionRef?: string): Promise<FactorySyncResult> {
+    const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
+    if (!caller) throw new Error('factory_sync must be called from a session: the member itself, or the session that spawned it');
+    const member = sessionRef ? this.findSession(sessionRef) : caller;
+    if (!member?.factoryId) throw new Error(`Session is not a factory member: ${sessionRef ?? caller.name}`);
+    const self = member.id === caller.id;
+    if (!self && member.createdBySessionId !== caller.id) throw new Error(`Only "${member.name}" itself, or the session that spawned it, may sync its branch.`);
+    const factory = this.factories().mustGet(member.factoryId);
+    const projectDir = this.repoDir(factory);
+    if (!projectDir) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+    const dir = ownWorktree(member, projectDir);
+    const branch = member.factoryBranch;
+    if (!dir || !branch) throw new Error(`"${member.name}" has no branch of its own to sync: only a member with its own worktree does.`);
+    const from = this.landsOn(member.createdBySessionId, factory, projectDir);
+    if (!self) await this.waitForIdle(caller, member, 'factory_sync');
+    return this.inRepo(projectDir, async () => {
+      if (!self) this.requireIdle(caller, member, 'factory_sync');
+      const head = await factoryGit.currentBranch(dir);
+      if (head !== branch) throw new Error(`"${member.name}" is on ${head ? `"${head}"` : 'a detached HEAD'}, not its recorded branch "${branch}": it must check out "${branch}" first.`);
+      const reviewer = this.deps.sessionManager.getAllSessions().find(s => s.id !== member.id && s.factoryRoleId === REVIEWER_ROLE_ID && s.workingDir && factoryGit.samePath(s.workingDir, dir));
+      if (reviewer) throw new Error(`Reviewer "${reviewer.name}" is testing in this worktree: sync after it has reported and been closed.`);
+      if (await factoryGit.mergeInProgress(dir)) throw new Error(`A sync of ${branch} is already waiting to be concluded: "${member.name}" resolves the conflicts in its files, then calls factory_commit.`);
+      if (await factoryGit.hasTrackedChanges(dir)) throw new Error(`"${member.name}" has uncommitted changes to tracked files: commit them with factory_commit first, then sync.`);
+      const resolves = self && !!member.factoryRoleId && this.roles().get(member.factoryRoleId)?.write === 'worktree';
+      const result = await factoryGit.syncBranch({ dir, branch, from, keepConflicts: resolves });
+      logger.info(`[Factory] ${factory.name}: sync of ${branch} with ${from}: ${result.outcome} (caller ${caller.name})`);
+      if (result.outcome === 'conflicts') {
+        const files = result.conflicts.join(', ');
+        return { ok: false, outcome: result.outcome, branch, from, conflicts: result.conflicts, detail: resolves
+          ? `Conflicts in ${files}. The merge is waiting in your worktree: edit those files to resolve it, then call factory_commit to conclude it, re-run the tests, and tell your parent the sync had conflicts.`
+          : `Conflicts in ${files}. The merge was undone and nothing changed. ${this.conflictFix(member, from)}` };
+      }
+      // The branch still has no work of its own: move its recorded start along, or factory_merge would take it for one that landed.
+      if (result.outcome === 'fast-forward') this.deps.sessionManager.updateSession(member.id, { factoryBaseSha: result.sha });
+      return { ok: true, outcome: result.outcome, branch, from, sha: result.sha, detail: result.outcome === 'up-to-date'
+        ? `${branch} already has everything on ${from}.`
+        : `${from} is now in ${branch}: re-run the tests before this branch lands.` };
+    });
+  }
+
+  /** The branch a member's work lands on: its parent's home, or the target branch once the parent is gone. */
+  private landsOn(parentId: string | undefined, factory: Factory, projectDir: string): string {
+    const parent = parentId ? this.deps.sessionManager.getSession(parentId) : null;
+    return parent ? this.branchHome(parent, factory, projectDir).branch : factory.targetBranch;
+  }
+
   /**
    * The idempotent tail of a merge and the whole of factory_cleanup: stop the session, remove its
    * worktree, forget its directory, delete its branch ONLY if it is merged. A live process holds its
@@ -719,7 +812,7 @@ export class HelmFactoryService {
       // Merged and no tracked changes: nothing of value is left, so untracked and ignored files go too
       // (git refuses a plain remove over them). Otherwise a plain remove, which git refuses over any work.
       const force = existsSync(dir) && await factoryGit.branchExists(projectDir, branch)
-        && await factoryGit.isAncestor(projectDir, branch, into) && !(await factoryGit.hasTrackedChanges(dir));
+        && await factoryGit.isLanded(projectDir, branch, into) && !(await factoryGit.hasTrackedChanges(dir));
       const dropped = force ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
       const outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
       this.deps.projectStore?.removeDirectory(projectId, dir);
@@ -767,12 +860,11 @@ export class HelmFactoryService {
     if (!factoryGit.samePath(dirname(handle.workingDir), factoryGit.worktreeRoot(projectDir))) {
       throw new Error(`"${handle.workingDir}" is not one of Helm's worktrees for this project: it is left alone.`);
     }
-    const parent = handle.parentId ? this.deps.sessionManager.getSession(handle.parentId) : null;
-    const into = parent ? this.branchHome(parent, factory, projectDir).branch : factory.targetBranch;
+    const into = this.landsOn(handle.parentId, factory, projectDir);
     const { branch, workingDir } = handle;
     return this.inRepo(projectDir, async () => {
       // Unmerged work is never discarded here: that is what factory_merge is for.
-      if (await factoryGit.branchExists(projectDir, branch) && !(await factoryGit.isAncestor(projectDir, branch, into))) {
+      if (await factoryGit.branchExists(projectDir, branch) && !(await factoryGit.isLanded(projectDir, branch, into))) {
         throw new Error(`Branch "${branch}" is not merged into "${into}": clean-up would lose its work. Land it with factory_merge first.`);
       }
       const steps = await this.finishCleanup({ projectId: project.id, projectDir, dir: workingDir, branch, into, session: live });
@@ -809,7 +901,7 @@ export class HelmFactoryService {
     if (child.factoryRoleId && this.roles().get(child.factoryRoleId)?.canSpawn) {
       return `Message "${child.name}": it spawns a worker to merge ${into} into its branch and resolve the conflicts, lands that worker with factory_merge, then tells you. Then call factory_merge again.`;
     }
-    return `Message "${child.name}": it merges ${into} into its branch, resolves the conflicts and commits. Then call factory_merge again.`;
+    return `Message "${child.name}": it calls factory_sync to bring ${into} into its branch, resolves the conflicts, concludes with factory_commit, re-runs its tests and reports back. Have the result reviewed again, then call factory_merge.`;
   }
 
   /**
@@ -1005,7 +1097,8 @@ export class HelmFactoryService {
    * Commit everything in the caller's own worktree (factory_commit). A sandboxed CLI cannot write the
    * worktree's git metadata (it lives in the main checkout's .git, which codex never lets a sandbox
    * write), so Helm makes the commit for it, outside the sandbox. Only a member with a Helm branch,
-   * standing in its own worktree on that branch, may commit; an empty change is refused.
+   * standing in its own worktree on that branch, may commit; an empty change is refused. It also
+   * concludes a factory_sync that stopped on conflicts, once no conflict marker is left.
    */
   async commit(callerSessionId: string | undefined, message: string): Promise<{ ok: true; sha: string; branch: string }> {
     const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
@@ -1021,9 +1114,13 @@ export class HelmFactoryService {
     return this.inRepo(repo, async () => {
       const branch = await factoryGit.currentBranch(dir);
       if (branch !== caller.factoryBranch) throw new Error(`Your worktree is on ${branch ?? 'a detached HEAD'}, not your branch ${caller.factoryBranch}: switch back before committing`);
+      const merging = await factoryGit.mergeInProgress(dir);
+      const unresolved = merging ? await factoryGit.filesWithConflictMarkers(dir) : [];
+      if (unresolved.length) throw new Error(`Conflict markers are still in ${unresolved.join(', ')}: resolve them, then call factory_commit again.`);
       await factoryGit.git(dir, ['add', '-A']);
       const staged = (await factoryGit.git(dir, ['diff', '--cached', '--name-only'])).trim();
-      if (!staged) throw new Error('Nothing to commit: the worktree has no changes');
+      // A merge resolved to exactly this branch's side changes no file, but must still be recorded.
+      if (!staged && !merging) throw new Error('Nothing to commit: the worktree has no changes');
       await factoryGit.git(dir, ['commit', '-m', text]);
       const sha = (await factoryGit.git(dir, ['rev-parse', 'HEAD'])).trim();
       logger.info(`[Factory] ${caller.name} committed ${sha.slice(0, 8)} on ${branch}`);
@@ -1210,7 +1307,7 @@ export class HelmFactoryService {
       facts.worktrees = (await factoryGit.listWorktrees(projectDir))
         .filter(w => w.branch && isFactoryBranch(w.branch) && factoryGit.isProjectWorktree(w.path, projectDir)).map(w => w.path);
       for (const branch of branches) {
-        if (!(await factoryGit.isAncestor(projectDir, branch, factory.targetBranch))) facts.unmergedBranches.push(branch);
+        if (!(await factoryGit.isLanded(projectDir, branch, factory.targetBranch))) facts.unmergedBranches.push(branch);
       }
       // The sequence manager's own worktree goes with it on removal: it passes while its branch holds no unmerged work.
       if (smBranch && !facts.unmergedBranches.includes(smBranch)) {
@@ -1305,6 +1402,9 @@ export class HelmFactoryService {
     return factories;
   }
 }
+
+/** The tools that wait for a child to go idle, and promise a message when it does. */
+type IdleTool = 'factory_merge' | 'factory_sync';
 
 /** Run one reported step: success carries its detail, failure its message, and neither stops the caller. */
 async function attempt(step: FactoryMergeStep['step'], run: () => Promise<string>): Promise<FactoryMergeStep> {

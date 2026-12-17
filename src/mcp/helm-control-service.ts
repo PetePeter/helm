@@ -41,9 +41,10 @@ import { canDeliver, type MessagingParty } from '../session/factory-messaging.js
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
 import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
+import { FACTORY_POOL_ROLES, type FactoryPoolRole, type FactoryToolPools } from '../types/factory.js';
 import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
-import { HelmFactoryService, type FactoryMergeResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
+import { HelmFactoryService, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -2116,12 +2117,29 @@ export class HelmControlService extends EventEmitter {
 
   updateFactory(callerSessionId: string | undefined, id: string, update: UpdateFactoryParams): Factory {
     const caller = callerSessionId ? this.sessionManager.getSession(callerSessionId) : undefined;
-    if (caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID && caller.factoryId === id
-      && Object.keys(update).length === 1 && update.maxWorkers !== undefined) {
-      return this.requireFactories().update(id, { maxWorkers: update.maxWorkers });
+    const fields = Object.keys(update);
+    const ownSettings = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID && caller.factoryId === id
+      && fields.length > 0 && fields.every(field => field === 'maxWorkers' || field === 'toolPools');
+    if (!ownSettings) this.requireNoFactoryRole(callerSessionId, 'factory_update');
+    return this.requireFactories().update(id, {
+      ...update, ...(update.toolPools ? { toolPools: this.patchedToolPools(id, update.toolPools) } : {}),
+    });
+  }
+
+  /** A tool-pool patch over the stored pools: a role given replaces its pool (empty clears it), the others stay. Tools are stored by id; a bad row is refused, not dropped. */
+  private patchedToolPools(id: string, patch: FactoryToolPools): FactoryToolPools {
+    const pools: FactoryToolPools = { ...this.requireFactories().mustGet(id).toolPools };
+    for (const [role, tools] of Object.entries(patch)) {
+      if (!(FACTORY_POOL_ROLES as readonly string[]).includes(role)) throw new Error(`toolPools: "${role}" has no pool; roles are ${FACTORY_POOL_ROLES.join(', ')}`);
+      if (!Array.isArray(tools)) throw new Error(`toolPools.${role} must be a list of { cliType, max }`);
+      pools[role as FactoryPoolRole] = tools.map(tool => {
+        const cliType = typeof tool?.cliType === 'string' ? this.configLoader.resolveCliType(tool.cliType)?.id : undefined;
+        if (!cliType) throw new Error(`toolPools.${role}: unknown CLI type ${JSON.stringify(tool?.cliType)} (see tool_list)`);
+        if (!Number.isInteger(tool.max) || tool.max < 0) throw new Error(`toolPools.${role}: max for "${tool.cliType}" must be a whole number, 0 or more`);
+        return { cliType, max: tool.max };
+      });
     }
-    this.requireNoFactoryRole(callerSessionId, 'factory_update');
-    return this.requireFactories().update(id, update);
+    return pools;
   }
 
   /** Close a factory when the shared close rule passes (docs/software-factory.md#closing-a-factory). */
@@ -2176,6 +2194,10 @@ export class HelmControlService extends EventEmitter {
   setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory {
     this.requireNoFactoryRole(callerSessionId, 'factory_set_paused');
     return this.requireFactories().setPaused(id, paused);
+  }
+
+  factorySync(callerSessionId: string | undefined, sessionRef?: string): Promise<FactorySyncResult> {
+    return this.factoryService.sync(callerSessionId, sessionRef);
   }
 
   factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {

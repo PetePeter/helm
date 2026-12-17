@@ -171,6 +171,22 @@ describe('a factory role cannot rewrite its own confinement', () => {
     await expect(call('factory_update', patch, 'fm')).resolves.toMatchObject({ maxWorkers: 5 });
   });
 
+  it('lets the user, a plain session and the factory\'s own FM set tool pools, role by role, and nobody else', async () => {
+    const { factory, call } = setup();
+    const set = (toolPools: unknown, caller?: string, factoryId = factory.id) => call('factory_update', { factoryId, toolPools }, caller);
+    const worker = [{ cliType: 'codex', max: 2 }];
+    for (const caller of ['sm', 'worker', 'attached']) await expect(set({ worker }, caller), caller).rejects.toThrow(/not available/);
+    await expect(set({ worker }, 'fm', 'other')).rejects.toThrow(/not available/);
+    await expect(set({ worker }, 'fm')).resolves.toMatchObject({ toolPools: { worker } });
+    const reviewer = [{ cliType: 'claude-code', max: 1 }];
+    await expect(set({ reviewer }, 'outsider')).resolves.toMatchObject({ toolPools: { worker, reviewer } });
+    expect((await set({ worker: [] }) as { toolPools: unknown }).toolPools).toEqual({ reviewer });
+
+    await expect(set({ 'factory-manager': worker })).rejects.toThrow(/has no pool/);
+    await expect(set({ worker: [{ cliType: 'codex', max: -1 }] })).rejects.toThrow(/whole number/);
+    await expect(set({ worker: [{ max: 1 }] })).rejects.toThrow(/unknown CLI type/);
+  });
+
   it('refuses role_set, factory_create, mixed updates and factory_delete to every factory role, and still serves the user and plain sessions', async () => {
     const { h, factory, call } = setup();
     for (const caller of ['fm', 'sm', 'worker']) {

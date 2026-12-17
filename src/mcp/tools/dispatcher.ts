@@ -9,7 +9,7 @@ import type { UserTaskAttachRequest } from '../services/helm-user-task-service.j
 import type { UserTaskChecklistItemInput } from '../../types/user-task.js';
 import type { ScheduledTaskFrozenPolicy } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
-import { ROLE_WRITE_SCOPES } from '../../types/factory.js';
+import { ROLE_WRITE_SCOPES, type FactoryToolPools } from '../../types/factory.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
 import { isProxySessionId } from '../peer/proxy-identity.js';
 import { assertFactoryToolAllowed } from '../factory-tool-gate.js';
@@ -1179,6 +1179,7 @@ export async function callMcpTool(
           ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
           ...(args.keepWarmManagers !== undefined ? { keepWarmManagers: asBoolean(args.keepWarmManagers, 'keepWarmManagers must be a boolean') } : {}),
           ...(args.keepWarmWorkers !== undefined ? { keepWarmWorkers: asBoolean(args.keepWarmWorkers, 'keepWarmWorkers must be a boolean') } : {}),
+          ...(args.toolPools !== undefined ? { toolPools: asRecord(args.toolPools) as FactoryToolPools } : {}),
         });
       case 'factory_delete':
         return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));
@@ -1214,6 +1215,8 @@ export async function callMcpTool(
         return service.factoryRemoveSequence(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), asString(args.sequenceId, 'sequenceId is required'));
       case 'factory_commit':
         return service.factoryCommit(authContext.sessionId, asString(args.message, 'message must be a string'));
+      case 'factory_sync':
+        return service.factorySync(requireCallerSession(authContext, 'factory_sync'), args.sessionId !== undefined ? asString(args.sessionId, 'sessionId must be a string') : undefined);
       case 'factory_settle':
         return service.factorySettle(authContext.sessionId, args.answer !== undefined ? asString(args.answer, 'answer must be a string') : undefined);
       case 'factory_set_paused':

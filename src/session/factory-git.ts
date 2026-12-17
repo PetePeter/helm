@@ -214,16 +214,34 @@ export async function isAncestor(repoDir: string, ancestor: string, descendant: 
   }
 }
 
+export async function branchTip(repoDir: string, branch: string): Promise<string> {
+  return (await git(repoDir, ['rev-parse', '--verify', `refs/heads/${branch}`])).trim();
+}
+
+/** On every squash landing: the branch that landed and the tip it had then, since a squash leaves no ancestry to prove it by. */
+const LANDED_TRAILER = 'Helm-Landed';
+
 /**
- * Delete a branch whose work has been merged into `into`, and ONLY then. `-D`, not `-d`: a worker
- * merged into its sequence manager's branch is not an ancestor of the main checkout's HEAD, so `-d`
- * would call it unmerged. The ancestor check is the proof; without it nothing is deleted, so an
- * unmerged branch can never be thrown away by a retry or a stale record. A branch that is already
+ * Is all of `branch` in `into`? Either its commits are, or `into` has the squash landing of exactly
+ * its current tip. A branch that gained a commit after it landed is not landed. This is the one proof
+ * on which anything is force-removed or deleted.
+ */
+export async function isLanded(repoDir: string, branch: string, into: string): Promise<boolean> {
+  if (await isAncestor(repoDir, branch, into)) return true;
+  const landing = `${branch} ${await branchTip(repoDir, branch)}`;
+  const trailers = await git(repoDir, ['log', '--fixed-strings', `--grep=${LANDED_TRAILER}: ${landing}`, `--format=%(trailers:key=${LANDED_TRAILER},valueonly)`, `refs/heads/${into}`, '--']);
+  return trailers.split('\n').some(line => line.trim() === landing);
+}
+
+/**
+ * Delete a branch whose work has landed on `into`, and ONLY then. `-D`, not `-d`: git itself calls a
+ * squashed branch, or one merged below the main checkout's HEAD, unmerged. isLanded is the proof;
+ * without it nothing is deleted, so an unmerged branch can never be thrown away by a retry or a stale record. A branch that is already
  * gone is a success (retries are idempotent).
  */
 export async function deleteMergedBranch(repoDir: string, branch: string, into: string): Promise<'deleted' | 'absent'> {
   if (!(await branchExists(repoDir, branch))) return 'absent';
-  if (!(await isAncestor(repoDir, branch, into))) {
+  if (!(await isLanded(repoDir, branch, into))) {
     throw new Error(`Branch "${branch}" is not merged into "${into}": it is kept, so no work is lost.`);
   }
   await git(repoDir, ['branch', '-D', branch]);
@@ -276,8 +294,8 @@ export async function mergeBranch(options: { repoDir: string; targetBranch: stri
   return mergeInto(options.repoDir, options.targetBranch, `refs/heads/${options.branch}`, options.message);
 }
 
-/** Merge `rev` (a full ref or a commit) into the target branch, with mergeBranch's checks and its abort on a conflict. */
-async function mergeInto(repoDir: string, targetBranch: string, rev: string, message: string): Promise<MergeOutcome> {
+/** The checkout Helm lands in must be on the target branch with no tracked changes: Helm never switches it or lands over work in it. */
+async function assertCheckoutReady(repoDir: string, targetBranch: string): Promise<void> {
   const onBranch = await currentBranch(repoDir);
   if (onBranch !== targetBranch) {
     throw new CheckoutNotReadyError(
@@ -291,10 +309,15 @@ async function mergeInto(repoDir: string, targetBranch: string, rev: string, mes
       `commit or stash the uncommitted changes in ${repoDir} (git stash), so "${targetBranch}" can be merged into`,
     );
   }
+}
+
+/** Merge `rev` (a full ref or a commit) into the target branch, with mergeBranch's checks and its abort on a conflict. */
+async function mergeInto(repoDir: string, targetBranch: string, rev: string, message: string): Promise<MergeOutcome> {
+  await assertCheckoutReady(repoDir, targetBranch);
   try {
     await git(repoDir, ['merge', '--no-ff', '-m', message, rev]);
   } catch (error) {
-    const conflicts = (await git(repoDir, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
+    const conflicts = await unmergedPaths(repoDir).catch((): string[] => []);
     if (conflicts.length === 0) {
       await git(repoDir, ['merge', '--abort']).catch(() => undefined);
       throw error;
@@ -303,6 +326,74 @@ async function mergeInto(repoDir: string, targetBranch: string, rev: string, mes
     return { merged: false, conflicts };
   }
   return { merged: true, commit: (await git(repoDir, ['rev-parse', 'HEAD'])).trim() };
+}
+
+/** Files git still holds as conflicted. */
+async function unmergedPaths(dir: string): Promise<string[]> {
+  return (await git(dir, ['diff', '-z', '--name-only', '--diff-filter=U'])).split('\0').filter(Boolean);
+}
+
+/**
+ * Land `branch` on `targetBranch` in the main checkout as ONE commit. The branch must already contain
+ * the target's tip (the caller checks it under the repository mutex), so the landed tree is the
+ * branch's own tree and no merge, hence no conflict, can happen here. The commit is made first and the
+ * checkout then fast-forwarded to it: a failure in between leaves the checkout as it was. Null when
+ * the branch changes nothing, in which case nothing is committed.
+ */
+export async function landSquashed(options: { repoDir: string; targetBranch: string; branch: string; title: string; body: string }): Promise<string | null> {
+  const { repoDir, targetBranch, branch } = options;
+  await assertCheckoutReady(repoDir, targetBranch);
+  const treeOf = async (name: string) => (await git(repoDir, ['rev-parse', '--verify', `refs/heads/${name}^{tree}`])).trim();
+  const tree = await treeOf(branch);
+  if (tree === await treeOf(targetBranch)) return null;
+  const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const message = `${oneLine(options.title)}\n\n${oneLine(options.body)}\n\n${LANDED_TRAILER}: ${branch} ${await branchTip(repoDir, branch)}`;
+  const commit = (await git(repoDir, ['commit-tree', tree, '-p', `refs/heads/${targetBranch}`, '-m', message])).trim();
+  await git(repoDir, ['merge', '--ff-only', commit]);
+  return commit;
+}
+
+export type SyncOutcome = { outcome: 'up-to-date' | 'fast-forward' | 'merged'; sha: string } | { outcome: 'conflicts'; conflicts: string[] };
+
+/**
+ * Bring `from` into `branch`, which `dir` has checked out with no tracked changes: a fast-forward
+ * when the branch has no commits of its own, else a merge commit, never a rebase. On a conflict the
+ * merge stays in progress with `keepConflicts`; otherwise it is aborted and nothing changed.
+ */
+export async function syncBranch(options: { dir: string; branch: string; from: string; keepConflicts: boolean }): Promise<SyncOutcome> {
+  const { dir, branch, from } = options;
+  if (await isAncestor(dir, from, branch)) return { outcome: 'up-to-date', sha: await branchTip(dir, branch) };
+  if (await isAncestor(dir, branch, from)) {
+    await git(dir, ['merge', '--ff-only', `refs/heads/${from}`]);
+    return { outcome: 'fast-forward', sha: await branchTip(dir, branch) };
+  }
+  try {
+    await git(dir, ['merge', '--no-ff', '-m', `Merge ${from} into ${branch}`, `refs/heads/${from}`]);
+  } catch (error) {
+    const conflicts = await unmergedPaths(dir).catch((): string[] => []);
+    if (conflicts.length && options.keepConflicts) return { outcome: 'conflicts', conflicts };
+    const aborted = await git(dir, ['merge', '--abort']).then(() => true, () => false);
+    if (!conflicts.length || !aborted) throw error;
+    return { outcome: 'conflicts', conflicts };
+  }
+  return { outcome: 'merged', sha: await branchTip(dir, branch) };
+}
+
+/** Is a merge waiting to be concluded in this worktree? */
+export async function mergeInProgress(dir: string): Promise<boolean> {
+  return git(dir, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']).then(() => true, () => false);
+}
+
+/**
+ * Files of the merge in progress that still hold conflict markers. Only files that conflicted are
+ * read (resolve-undo remembers the ones already staged): a lookalike line elsewhere is content.
+ */
+export async function filesWithConflictMarkers(dir: string): Promise<string[]> {
+  const staged = (await git(dir, ['ls-files', '-z', '--resolve-undo'])).split('\0').filter(Boolean).map(entry => entry.slice(entry.indexOf('\t') + 1));
+  return [...new Set([...await unmergedPaths(dir), ...staged])].filter(path => {
+    const file = join(dir, path);
+    return existsSync(file) && statSync(file).isFile() && /^(?:<{7}|>{7})(?: |\r?$)/m.test(readFileSync(file, 'utf8'));
+  });
 }
 
 export type PushOutcome = { pushed: true; remote: string; ref: string; url: string } | { pushed: false; reason: string };

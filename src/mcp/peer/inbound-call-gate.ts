@@ -75,6 +75,7 @@ export const HARD_DENY_TOOLS: ReadonlySet<string> = new Set<string>([
   'factory_ask',
   'factory_settle',
   'factory_commit',
+  'factory_sync',
   'factory_add_sequence',
   'factory_remove_sequence',
   // Mobile pairing + grant administration: LOCAL AI ONLY. A phone that could

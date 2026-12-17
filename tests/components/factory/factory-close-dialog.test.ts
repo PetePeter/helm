@@ -147,7 +147,7 @@ describe('FactoryCloseDialog', () => {
     expect(mocks.factoryCloseCheck).toHaveBeenCalledWith('f1', 's1');
     expect(document.querySelector('.modal-title')?.textContent).toBe('Remove sequence Calc from F?');
     const scope = document.querySelector('.factory-close__scope')?.textContent ?? '';
-    expect(scope).toContain('its SM, its worktree and S-branch, its link to the factory.');
+    expect(scope).toContain('its SM, any S-branch it still has, its link to the factory.');
     expect(scope).toContain('its plans, the sequence, the factory.');
     const field = document.querySelector<HTMLInputElement>('input[aria-label="Sequence title"]')!;
     field.value = 'F'; field.dispatchEvent(new Event('input'));

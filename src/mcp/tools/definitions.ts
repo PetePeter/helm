@@ -1858,7 +1858,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_update',
     title: 'Update Factory',
-    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote or keep-warm toggles. Factory managers may change only maxWorkers in their own factory. Running sessions keep the worktrees they already have. Local-only.',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote, keep-warm toggles or toolPools. A factory manager may change only maxWorkers and toolPools, in its own factory. Running sessions keep the worktrees they already have. Local-only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1869,6 +1869,19 @@ export const MCP_TOOLS: McpTool[] = [
         pushToRemote: { type: 'boolean' },
         keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm; a manager sleeps after 3 idle pings). Default on; a change applies to live members.' },
         keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
+        toolPools: {
+          type: 'object',
+          description: 'Which CLI types each role may run, with a cap per tool; factory_spawn then picks from the pool (the spawner\'s cliTypeId when it has room, else the first with room). Keys: sequence-manager, worker, reviewer. A role given replaces its pool, [] clears it (the spawner chooses again), a role left out keeps its pool. Live members keep their tool.',
+          properties: Object.fromEntries(['sequence-manager', 'worker', 'reviewer'].map(role => [role, {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { cliType: { type: 'string', description: 'CLI type id or name (tool_list).' }, max: { type: 'integer', minimum: 0, description: 'Live members of the role on this tool at most; 0 parks it.' } },
+              required: ['cliType', 'max'], additionalProperties: false,
+            },
+          }])),
+          additionalProperties: false,
+        },
       },
       required: ['factoryId'],
       additionalProperties: false,
@@ -1889,13 +1902,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_spawn',
     title: 'Spawn Factory Member',
-    description: 'Spawn a session working under a factory role; YOU become its superior (it reports to you). Every factory session except the factory manager gets its OWN git branch in a Helm-managed worktree, cut from YOUR branch (the factory manager\'s branch is the factory\'s targetBranch): a sequence manager gets S-<slug> (pass sequence), a worker gets P-<plan number>-<slug> (pass planId; it claims the plan). A reviewer has nothing to merge: pass reviewOf (one of YOUR workers); it starts in that worker\'s worktree, on its branch, to run the tests; closing it leaves the worktree alone. Start a fresh reviewer per review and close it after its verdict. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
+    description: 'Spawn a session working under a factory role; YOU become its superior (it reports to you). A worker gets its OWN git branch P-<plan number>-<slug> in a Helm-managed worktree, cut from the factory\'s targetBranch (pass planId; it claims the plan). A sequence manager (pass sequence) works from the targetBranch itself and has no branch or worktree; one per sequence. A reviewer has nothing to merge: pass reviewOf (one of YOUR workers); it starts in that worker\'s worktree, on its branch, to run the tests; closing it leaves the worktree alone. Start a fresh reviewer per review and close it after its verdict. Refused when your own role has canSpawn:false, when the factory already runs maxWorkers workers, when the CLI type\'s weekly quota is 85% used, or when that worktree/branch name already exists (another factory owns it). Land finished work with factory_merge. factoryId may be omitted when you are in a factory yourself.',
     inputSchema: {
       type: 'object',
       properties: {
         factoryId: { type: 'string', description: 'Factory to spawn into; defaults to your own factory.' },
         planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); required for a worker; must belong to the factory\'s project.' },
-        sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): pass the title of the sequence it runs; it becomes the branch S-<slug>, which is how factory_remove_sequence finds this manager.' },
+        sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): the id or exact title of the plan sequence it runs (sequence_list). It must exist in the factory\'s project.' },
         roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine). When the factory has a tool pool for the role (set by the user, each tool with its own cap), the pool decides and this is only a preference; required only without a pool.' },
         name: { type: 'string', description: 'Display name: the work, never the role (the row\'s badge shows the role; a leading role word is stripped). Defaults to the plan (P-number and title) or the sequence.' },
@@ -1962,7 +1975,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_remove_sequence',
     title: 'Remove Sequence from Factory',
-    description: 'Remove a sequence from a factory, using the factory close rule scoped to that sequence (see factory_close_check with sequenceId): refused with reasons while a worker or reviewer of it is live, a worktree or unmerged branch of it remains (its sequence manager\'s S-* worktree passes while that branch holds no unmerged work), a member of it has an open question, or a plan of it is in coding or review. No force. On pass: closes its sequence manager, removes the manager\'s worktree and merged S-* branch (anything left behind is reported in leftBehind), and unlinks the sequence; plans and the sequence are kept. Callable by the user, any session outside a factory, or that factory\'s own manager.',
+    description: 'Remove a sequence from a factory, using the factory close rule scoped to that sequence (see factory_close_check with sequenceId): refused with reasons while a worker or reviewer of it is live, a worktree or unlanded branch of it remains, a member of it has an open question, or a plan of it is in coding or review. No force. On pass: closes its sequence manager (with the merged S-* branch and worktree an older one may still have; anything left behind is reported in leftBehind) and unlinks the sequence; plans and the sequence are kept. Callable by the user, any session outside a factory, or that factory\'s own manager.',
     inputSchema: {
       type: 'object',
       properties: { factoryId: { type: 'string' }, sequenceId: { type: 'string', description: 'The sequence id (sequence_list).' } },
@@ -1973,8 +1986,18 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_commit',
     title: 'Commit Worktree',
-    description: 'Factory worker only. Commit everything changed in YOUR worktree on your branch (git add -A + commit, done by Helm outside your sandbox). Use this instead of git commit: a sandboxed CLI cannot write the worktree\'s git metadata. Refused when nothing changed. Returns the commit sha.',
+    description: 'Factory worker only. Commit everything changed in YOUR worktree on your branch (git add -A + commit, done by Helm outside your sandbox). Use this instead of git commit: a sandboxed CLI cannot write the worktree\'s git metadata. Refused when nothing changed. After a factory_sync that stopped on conflicts it concludes the merge, and is refused while conflict markers remain. Returns the commit sha.',
     inputSchema: { type: 'object', properties: { message: { type: 'string', description: 'The commit message.' } }, required: ['message'], additionalProperties: false },
+  },
+  {
+    name: 'factory_sync',
+    title: 'Sync Factory Branch',
+    description: 'Bring the branch a factory member lands on (the factory\'s target branch) into the member\'s own branch, so a conflict is met and resolved there and never on the target. A worker calls it for itself (no arguments) when its parent says so; the session that spawned a member may call it for it. factory_merge refuses a branch that is behind. A fast-forward when the branch has no commits of its own, else a merge commit, never a rebase; already up to date is a success. Refused with uncommitted changes, while a reviewer is in the worktree, or (called by the parent) while the member is working. On a conflict a worker that synced itself keeps the merge open: resolve the listed files, then factory_commit. Called by the parent, a conflict changes nothing. Re-run the tests after a sync.',
+    inputSchema: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'Only for a parent: the member to sync (id or name). Omit to sync your own branch.' } },
+      additionalProperties: false,
+    },
   },
   {
     name: 'factory_settle',
@@ -1991,7 +2014,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_merge',
     title: 'Merge Factory Member',
-    description: 'Land a session you spawned: merge its branch into YOUR branch (the factory manager\'s branch is the target branch, in the main checkout), then remove its worktree, delete its branch, close it and, for a worker, complete its plan. Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. On a merge conflict nothing is changed: the conflicting files are returned and the child, worktree and branch stay. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
+    description: 'Land a worker you spawned: its whole branch becomes ONE commit on the factory\'s target branch (in the main checkout), then Helm removes its worktree, deletes its branch, closes it and completes its plan. Refused while the branch is behind the target: have the worker call factory_sync and re-run its tests, then merge again. A sequence manager has nothing to merge. (A sequence from before the trunk model still merges through its S-* branch; a conflict there changes nothing and returns the files.) Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
     inputSchema: {
       type: 'object',
       properties: { sessionId: { type: 'string', description: 'The child session (id or name).' } },
@@ -2008,7 +2031,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_cleanup',
     title: 'Clean Up After a Factory Member',
-    description: 'Finish a merge or spawn that stopped halfway and left a session, worktree or branch behind (the session may already be closed: Helm finds it in the recycle bin). Callable by the user or by the session that spawned it. Idempotent, and it never discards work: the branch is deleted only once it is part of its parent\'s branch, and git refuses a worktree with uncommitted changes. Each step is reported.',
+    description: 'Finish a merge or spawn that stopped halfway and left a session, worktree or branch behind (the session may already be closed: Helm finds it in the recycle bin). Callable by the user or by the session that spawned it. Idempotent, and it never discards work: the branch is deleted only once its work has landed, and git refuses a worktree with uncommitted changes. Each step is reported.',
     inputSchema: {
       type: 'object',
       properties: { sessionId: { type: 'string', description: 'The factory member (id or name; the id of a closed one works).' } },

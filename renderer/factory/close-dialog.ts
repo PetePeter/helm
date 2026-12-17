@@ -35,7 +35,7 @@ export function closeDialogText(factoryName: string, sequenceTitle?: string): Cl
       nameLabel: 'Type the sequence title to confirm',
       action: 'Remove sequence',
       busy: 'Removing…',
-      removed: 'its SM, its worktree and S-branch, its link to the factory.',
+      removed: 'its SM, any S-branch it still has, its link to the factory.',
       kept: 'its plans, the sequence, the factory.',
     };
   }
