@@ -231,26 +231,35 @@ reads it.
 The parent link is the existing `createdBySessionId` / `reportsTo`; no second
 hierarchy is stored.
 
-## One branch model at every level
+## The trunk model
 
-Every factory session except the factory manager works on its **own branch in a
-Helm-managed worktree, cut from its parent's branch**. The factory manager's
-branch is the factory's `targetBranch`, in the main checkout. Finished work moves
-up one level at a time, so the same logic holds however deep the tree is.
+The **trunk** is the factory's `targetBranch`, in the main checkout. Managers work from it and have
+no branch of their own. Every worker gets its **own branch in a Helm-managed worktree, cut from the
+trunk**, and its work goes back as **one commit**, landed by the session that spawned it.
 
 ```mermaid
-graph TD
-    T["targetBranch (main checkout)<br/>factory manager"] --> S["S-checkout-flow<br/>sequence manager"]
-    S --> W1["P-0004-add-cart<br/>worker"]
-    S --> W2["P-0005-pay-button<br/>worker"]
-    W1 -.->|reviewer works in W1's worktree| R[reviewer]
-    W1 -->|factory_merge by the SM| S
-    S -->|factory_merge by the FM, then push| T
+graph LR
+    T["trunk: targetBranch<br/>(main checkout, FM and SMs)"] -->|factory_spawn| W["P-0004-add-cart<br/>worker's worktree"]
+    W -->|reviewer works here| W
+    T -->|factory_sync: trunk into the branch,<br/>conflicts resolved here| W
+    W -->|factory_merge by the SM:<br/>one commit, then push| T
 ```
 
-A sequence manager is `write: none` yet still has a worktree: it exists so Helm can
-merge its workers into it. A reviewer neither writes nor spawns, so it has nothing to
-merge and gets no branch. It works **in the worktree of the worker it reviews** instead.
+The order is: finish, review, sync, re-test, land. Why this shape (the user's choice, P-2637): with
+a branch per sequence, work reached the target only when a whole sequence landed and branches fell
+over a hundred commits behind. Now each plan lands as it is done, and because a branch must contain
+the trunk before it lands, **a conflict is always met in the worker's branch, never on the trunk**.
+
+- **Which sequence a manager runs** is recorded on its session (`factorySequenceId`), set by
+  `factory_spawn`, whose `sequence` is the id or exact title of a sequence of the factory's project
+  (an unknown or ambiguous one is refused, and so is one that already has a live manager).
+- **Sequences from before this model**: a sequence manager that has a recorded `S-<slug>` branch
+  keeps it, with its worktree, until its sequence lands. Its workers are cut from and merged into that
+  branch, and the factory manager merges it into the trunk, with merge commits as before. Nothing
+  is migrated and no new `S-` branch is made.
+
+A reviewer neither writes nor spawns, so it has nothing to land and gets no branch. It works **in
+the worktree of the worker it reviews** instead.
 
 ### Reviewers: one per review, in the worker's worktree
 
@@ -277,11 +286,12 @@ reports to it). It is refused when the caller's role has `canSpawn: false`, and 
 child joins the caller's factory (naming a different one is refused). The factory
 manager itself is the root: it is made with `session_create` (`roleId` + `factoryId`). From the app it is started by New factory, or by the pane's **Start factory manager** row when a factory has none running; over MCP, `session_create` may start it only for a factory with no manager running and only from a session outside every factory.
 
-**Tool pools.** The user sets, per factory and per spawned role (sequence manager, worker,
+**Tool pools.** The user, or the factory manager for its own factory, sets per spawned role (sequence manager, worker,
 reviewer), the tools that role may run, each with its own cap (`Factory.toolPools`, e.g.
 `worker: [{cliType: 'codex', max: 2}, {cliType: 'claude-code', max: 1}]`; a cap of 0 parks a
-tool). Set in the New factory form and editable any time under ⚙ Settings; it applies to the next
-spawn. With a pool, `factory_spawn` picks the tool (`pickPoolTool` in
+tool). Set in the New factory form, editable any time under ⚙ Settings or with `factory_update {toolPools}`
+(a role given replaces its pool, `[]` clears it, a role left out keeps its pool); it applies to the
+next spawn. With a pool, `factory_spawn` picks the tool (`pickPoolTool` in
 `src/session/factory-tool-pools.ts`): the requested `cliTypeId` while it has room, else the first
 tool with room, counting that role's live members per tool; it refuses when every tool is at its
 cap. Without a pool the spawner's `cliTypeId` is used and is required. `maxWorkers` still caps all
@@ -294,14 +304,13 @@ sequenceDiagram
     participant G as git
     P->>H: factory_spawn(worker, plan P-0004)
     H->>H: caps: maxWorkers, weekly quota under 85%
-    H->>G: worktree add -b P-0004-slug (from the parent's branch)
+    H->>G: worktree add -b P-0004-slug (from the trunk)
     H->>H: worktree becomes a project directory
     H->>H: spawn in the worktree, claim the plan
     H-->>P: sessionId, worktree path, branch
 ```
 
-- **Names**: `P-<plan number>-<slug>` for work on a plan, `S-<slug>` for a sequence
-  (just a branch slug for now; sequence binding comes later). Two factories on one
+- **Names**: `P-<plan number>-<slug>` for work on a plan. Two factories on one
   project cannot clash: if the branch, the path or a registered worktree already
   exists, the spawn is refused and nothing is touched.
 - **Where**: beside the repository (`<repo>.helm-worktrees/`), so the working tree is
@@ -322,10 +331,8 @@ sequenceDiagram
   fails, the session, project directory, worktree and branch are removed again, each step on its
   own (one failure strands nothing the others could remove) and with the same Windows lock retry
   as a merge.
-- **Home by role**: only the factory manager works in the main checkout on the target branch.
-  Any other role's children are cut from the branch Helm recorded for it, in its own Helm
-  worktree; a session without one (a sequence manager started by hand into the main checkout)
-  cannot spawn.
+- **Home by role** (`branchHome`): a manager's workers are cut from and landed on the target branch,
+  unless Helm recorded a branch of its own for it (an older `S-` one), whatever it has checked out.
 
 ### Folder trust for new worktrees
 
@@ -374,20 +381,34 @@ flowchart LR
 ## Merging and the close gate
 
 `factory_merge {sessionId}` is callable only by the session that spawned the target
-(its `createdBySessionId`). It merges the branch Helm **recorded** for the child
-(`factoryBranch`) into the **caller's** recorded branch (the target branch, in the main
-checkout, for the factory manager), then closes the child, removes its worktree and branch,
+(its `createdBySessionId`). It lands the branch Helm **recorded** for the child
+(`factoryBranch`) on the target branch, in the main checkout, then closes the child, removes its worktree and branch,
 and completes a worker's plan. Each step is reported. Preconditions fail loudly before
 anything changes: the child's worktree is on a different branch than the recorded one (or
 detached), it is not idle, it has uncommitted changes to tracked files, it still has live sessions branched
-from it, or the parent's checkout is on another branch or has tracked changes (Helm never
-switches the user's branch or merges over their work).
+from it, it is **behind the target branch**, or the main checkout is on another branch or has
+tracked changes (Helm never switches the user's branch or lands over their work). A sequence
+manager has no branch: the refusal names `factory_remove_sequence` or `session_close`.
+
+- **One commit of an up-to-date branch**: inside the repository mutex, the target must already be an
+  ancestor of the branch; if not, the refusal says to have the worker call `factory_sync`, re-run its
+  tests, and merge again. So the landed tree is exactly the branch's tree, the one that was tested,
+  and no conflict is possible. Helm writes that tree as a commit on the target (`git commit-tree`,
+  titled `P-1234 <plan title>`) and fast-forwards the checkout to it, so a failure in between leaves
+  the checkout untouched.
+- **Landed is proved, not assumed** (`isLanded`): a squash leaves no ancestry, so the commit carries
+  the trailer `Helm-Landed: <branch> <tip sha>`. A branch has landed when its commits are in the
+  target, or the target has that trailer for the branch's **current** tip. Retry, forced removal,
+  branch deletion, `factory_cleanup` and the close check all rest on this one proof, so a commit made
+  after the landing keeps the branch.
+- **Nothing to land**: a branch with commits whose files equal the target's is refused with a
+  reason; no empty commit is made and the branch is kept.
 
 - **The recorded branch**: what is merged and deleted is `factoryBranch`, never whatever the
   worktree happens to have checked out. A child that moved to another branch is refused.
 - **Frozen and idle**: the child must not be mid-turn (its dot is not green), and Helm freezes it
   (the existing `frozen` flag: it accepts no input) while it merges, so nothing is committed under
-  the merge. It is thawed again on a conflict or any refusal, so it can take the resolve message;
+  the merge. It is thawed again on a conflict or any refusal, so it can take the sync message;
   a child the user had frozen stays frozen.
 - **Waiting for idle (UAT U21)**: a child still mid-turn is waited for, up to 45 s (the caller's
   tool call blocks meanwhile, and CLI tool timeouts can be short), driven by `session:updated`, not
@@ -399,18 +420,16 @@ switches the user's branch or merges over their work).
   spawn, `factoryBaseSha`) has no work: `factory_merge` refuses it instead of reading "already part
   of the parent" as a merge that landed, and closes, removes and deletes nothing. A merge Helm made
   is recorded (`factoryMergedSha`), so a retry after a half-done cleanup still finishes.
-- **Merged before deleted**: the branch is deleted only after
-  `git merge-base --is-ancestor <branch> <parent branch>` says it is part of its parent's.
 - **Untracked is not work**: untracked files in the child's worktree (a test run's `__pycache__`)
   never block a merge; they are listed in an `untracked files` step as a note.
-- **Forced removal only when nothing is lost**: once the branch is part of its parent's and the
+- **Forced removal only when nothing is lost**: once the branch has landed and the
   worktree has no tracked changes, the worktree is removed with `git worktree remove --force`, so
   untracked and ignored leftovers go with it; the `remove worktree` step lists what was dropped
   (first 20 paths, then "and N more"). Otherwise the removal is plain, and git refuses it over work.
 - **Plan already done**: a worker that marked its own plan done is fine; the `complete plan` step
   reports it was already done.
 - **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
-  next `factory_merge` finds the branch already merged and finishes the cleanup.
+  next `factory_merge` finds the branch already landed and finishes the cleanup.
 - **Merge log**: what `factory_merge` did is recorded on the factory (`merges`, the
   last `MERGES_KEPT` = 20, persisted, shown on the floor), a union on `state`:
   `merged` `{from, into, sha, push, at, planId?, error?}` or `conflict` `{from, into, files, at, planId?}`.
@@ -429,12 +448,9 @@ switches the user's branch or merges over their work).
   never switches branches or stashes for the user. When it is not ready, `factory_merge`
   changes nothing and its error tells the manager to `factory_ask` the user, naming exactly
   what to do (switch back to the branch, or commit/stash); the manager retries afterwards.
-  Merges below the manager happen in a Helm-made worktree and have no such constraint.
-- **Conflict**: the merge is aborted, the conflicting files are returned and logged
-  (a `conflict` entry), and the child, its worktree and its branch stay exactly as they
-  were. The parent's checkout is left clean. The result names the next step: a worker
-  merges the parent's branch into its own and resolves; a sequence manager, which never
-  edits, spawns a worker to do that and lands it. Then the parent calls `factory_merge` again.
+- **Conflict** (only around an older `S-` branch): the merge is aborted, the files are returned and
+  logged (a `conflict` entry), and everything stays as it was. The result names the next step: a
+  worker syncs; a sequence manager, which never edits, spawns a worker to resolve it.
 - **Push**: only a merge that lands on the factory's `targetBranch` is ever pushed,
   and only when the factory has `pushToRemote` on. A push failure is reported and
   does not undo the merge or the cleanup. Factory roles cannot push themselves; the
@@ -443,7 +459,7 @@ switches the user's branch or merges over their work).
   progress on the target is saved on the remote rather than lost, and the retry after a failed
   push. No role may fetch or write the main checkout, so Helm does the "rebase" itself, as a
   merge: fetch the branch the target tracks from the recorded URL, merge it into the target
-  (`--no-ff`, with `factory_merge`'s clean-checkout checks; never a rebase, so landed merges are
+  (`--no-ff`, with `factory_merge`'s clean-checkout checks; never a rebase, so landed commits are
   not rewritten), then the same push step. Every `failed` entry takes the outcome. A conflict
   with the remote is aborted, the entries stay `failed`, and the result tells the manager to
   `factory_ask` the user, since the conflict is in the user's own checkout.
@@ -461,8 +477,8 @@ flowchart LR
   the row anyway; `factory_cleanup` is the answer to a cleanup that stops after the close.
 - **`factory_cleanup {sessionId}`**: for a merge or spawn that stopped halfway. Callable by the
   user or by the session that spawned it, idempotent, and it never discards work: it stops the
-  session if it is still open, removes the worktree (forced only for a merged branch with no tracked changes, as above; otherwise git refuses one with uncommitted work),
-  and deletes the branch only once it is part of its parent's. The session may already be
+  session if it is still open, removes the worktree (forced only for a landed branch with no tracked changes, as above; otherwise git refuses one with uncommitted work),
+  and deletes the branch only once it has landed. The session may already be
   closed: the recycle bin keeps `factoryBranch`, `createdBySessionId`, `reportsTo` and `surfaced`
   of a factory member, which is what it works from (and what a restore puts back). A bin record
   is data, so a directory that is not one of Helm's worktrees of the project is left alone.
@@ -474,7 +490,26 @@ flowchart LR
   (`session:close`, `session:remove`, a terminal `pty:kill`), the phone and MCP
   (`session_close`). Only a process that already exited (`force`) and Helm's own cleanup
   (`skipCloseGuard`: merge, rollback, switch CLI) pass. It is scoped to factory sessions with
-  a branch of their own; adhoc sessions, a factory manager and reviewers close as before.
+  a branch of their own; adhoc sessions, a factory manager and reviewers close as before. A
+  sequence manager has no worktree, but while a worker it spawned has one it cannot be closed
+  either: only the spawner can land that worker.
+
+### Syncing a branch with the trunk
+
+`factory_sync {sessionId?}` brings the branch a member lands on into the member's own branch. There
+is no branch argument: it is the trunk, or the `S-` branch for a worker under an older sequence
+manager. The member calls it for itself, or the session that spawned it names it. Helm runs git,
+since a sandboxed CLI cannot write its worktree's git metadata.
+
+- A branch with no commits of its own is fast-forwarded (and `factoryBaseSha` moves along, so it still
+  counts as empty); otherwise it gets a merge commit. Never a rebase or reset. Up to date is a success.
+- Refused with uncommitted tracked changes, off the recorded branch, while a reviewer is testing in
+  that worktree, and, when the parent calls, while the member is mid-turn (with the same idle notice
+  as `factory_merge`).
+- **Conflicts**: a worker that synced itself is left with the merge open; it edits the files and
+  `factory_commit` concludes it, refusing while one of the files that conflicted still has markers.
+  For a parent or a manager, which cannot edit there, the merge is undone and the files returned.
+- A sync that had conflicts, or touched files of the plan, is reviewed again before landing.
 
 ## The messaging boundary and ad hoc members
 
@@ -571,21 +606,21 @@ a listed sequence with nothing done counts as open (0/1).
 `factory:remove-sequence`, preload `factoryRemoveSequence`) uses the factory close rule
 (`src/session/factory-close.ts`) scoped to that sequence; `factory_close_check {factoryId, sequenceId}`
 shows the same checklist. The sequence's members are the members holding one of its plans plus its
-sequence manager (the session on `S-<slug of the sequence title>`, so factory_spawn passes the
-sequence title; or one that spawned a holder of its plans) and everyone that manager spawned. With no
+sequence manager (the session whose `factorySequenceId` is the sequence; one without it is matched by
+its `S-<slug>` branch or by having spawned a holder of its plans) and everyone that manager spawned. With no
 manager found, removal still unlinks and says so in `notes` and the log.
 MUST: no live worker or reviewer of it (its manager may be live: removal closes it, as closing a
-factory closes its manager); no worktree or unmerged branch of it (the manager's own S-* worktree
+factory closes its manager); no worktree or unlanded branch of it (an older manager's own S-* worktree
 passes while that branch holds no commit missing from the target branch); no open ask from its
 members; no plan of it in coding or review. No force. Callers: the user, a session outside any
 factory, or that factory's own manager; other members are refused. On pass Helm closes the
-manager, removes its worktree and merged S-* branch with the `factory_cleanup` steps, then unlinks
+manager, removes the worktree and merged S-* branch an older one has with the `factory_cleanup` steps, then unlinks
 the sequence from `Factory.sequenceIds`. A cleanup step that fails is logged as a warning and
 returned in `leftBehind`; the unlink still happens. Cleanup targets each matched manager's recorded
 branch, the title slug only when none is recorded. On the desktop, Settings lists each sequence
 with a **Remove sequence…** action (beside Close factory, away from the floor's everyday buttons); it
 opens the Close-factory dialog in sequence mode: the scoped checklist, type the sequence title to
-confirm, Removed: its SM, worktree, S-branch and factory link; Kept: its plans, the sequence, the factory. Plans and the sequence are kept. Peers and the
+confirm, Removed: its SM, any S-branch it still has, its factory link; Kept: its plans, the sequence, the factory. Plans and the sequence are kept. Peers and the
 phone are denied the tool. Every check, refusal (caller + reasons) and removal step is logged.
 
 Managers talk to the human **only through Helm's chat**, never the terminal.
@@ -719,7 +754,7 @@ managers and factory managers do not stop for plan approval.
 **Every worker is reviewed** (user's choice). The sequence manager starts a reviewer for each
 worker's finished branch (`reviewOf`). The reviewer runs the tests on its own checkout of that
 branch. The SM closes the reviewer after its verdict, sends the findings back to the worker to
-fix, and only then merges. A re-review gets a fresh reviewer.
+fix, has it sync and re-test, and only then lands it. A re-review gets a fresh reviewer.
 In the first UAT the brief said "when it needs one" and no reviewer ever ran.
 
 **Role-aware Helm prompts.** Helm's own reminders, such as the todos prompt, the stop
@@ -736,7 +771,7 @@ a CLI whose hooks are installed.
 
 ## Chain of command, hooks and sandboxes
 
-**Helm commits for workers.** A codex sandbox never lets a CLI write git metadata, and a linked worktree's metadata lives in the main checkout's `.git` anyway, so a sandboxed worker cannot `git commit`. It calls `factory_commit {message}` instead: Helm runs `git add -A` and `git commit` in the caller's own worktree, outside the sandbox (refused off its branch, outside its worktree, or with nothing to commit). Codex roles therefore get no `--add-dir`, which also keeps `codex resume <id>` working: it refuses `--add-dir` outright. Confined roles run unattended (`-a never`, Helm's MCP tools pre-approved), and any sandbox-bypass flag in the CLI type's command is stripped.
+**Helm commits for workers.** A codex sandbox never lets a CLI write git metadata, and a linked worktree's metadata lives in the main checkout's `.git` anyway, so a sandboxed worker cannot `git commit`. It calls `factory_commit {message}` instead: Helm runs `git add -A` and `git commit` in the caller's own worktree, outside the sandbox (refused off its branch, outside its worktree, or with nothing to commit). It also concludes a `factory_sync` that stopped on conflicts. Codex roles therefore get no `--add-dir`, which also keeps `codex resume <id>` working: it refuses `--add-dir` outright. Confined roles run unattended (`-a never`, Helm's MCP tools pre-approved), and any sandbox-bypass flag in the CLI type's command is stripped.
 
 - The org is **FM -> SM -> worker/reviewer**. The factory manager may start only sequence
   managers; only a sequence manager starts workers and reviewers (and not another SM).
