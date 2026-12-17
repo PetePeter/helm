@@ -1491,6 +1491,22 @@ describe('Sessions Screen', () => {
       expect(saved).not.toHaveProperty('sessionPreviewMode');
     });
 
+    it('remembers collapsed factory managers across restarts, dropping sessions that are gone', async () => {
+      vi.resetModules();
+      const fresh = await getSessions();
+      const { state: freshAppState } = await import('../renderer/state.js');
+      const { useFactories } = await import('../renderer/stores/factories.js');
+      fresh.setTerminalManagerGetter(() => createMockTerminalManager([]));
+      mockConfigGetSessionGroupPrefs.mockResolvedValueOnce({ order: [], collapsed: [], collapsedMembers: ['fm-live', 'fm-gone'] });
+
+      await loadAndFlush(fresh);
+      expect(useFactories().collapsedIds).toEqual(['fm-live', 'fm-gone']);
+
+      freshAppState.sessions = [{ id: 'fm-live', name: 'FM', cliType: 'claude-code', processId: 1 }, { id: 'sm', name: 'SM', cliType: 'claude-code', processId: 2 }];
+      await fresh.toggleMemberCollapse('sm');
+      expect(mockConfigSetSessionGroupPrefs.mock.calls.at(-1)?.[0].collapsedMembers).toEqual(['fm-live', 'sm']);
+    });
+
     it('UP/DOWN at col=2 is no-op', () => {
       sessionsState.cardColumn = 2;
       const indexBefore = sessionsState.sessionsFocusIndex;

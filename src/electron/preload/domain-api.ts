@@ -398,6 +398,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       order: string[];
       collapsed: string[];
       bookmarked?: string[];
+      collapsedMembers?: string[];
       sessionPreviewLines?: number;
       sessionPreviewMinWidth?: number;
       sessionPreviewMode?: 'on' | 'off' | 'selected-only';
@@ -407,6 +408,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     order: string[];
     collapsed: string[];
     bookmarked?: string[];
+    collapsedMembers?: string[];
     sessionPreviewLines?: number;
     sessionPreviewMinWidth?: number;
     sessionPreviewMode?: 'on' | 'off' | 'selected-only';

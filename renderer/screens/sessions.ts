@@ -10,6 +10,7 @@ import { state } from '../state.js';
 import { VALID_SESSION_STATES } from '../../src/types/session.js';
 import { buildPlannerDirectories, buildPlannerDirectorySource } from './planner-directories.js';
 import { sessionsState } from './sessions-state.js';
+import { useFactories } from '../stores/factories.js';
 import { primaryViewFor } from '../stores/sessions-screen.js';
 import { getFactoryNavigator } from '../factory/factory-navigator.js';
 import { logEvent, getCliDisplayName, toDirection } from '../utils.js';
@@ -135,6 +136,7 @@ async function initSessionGroupPrefs(): Promise<void> {
     const prefs = await configClient.configGetSessionGroupPrefs();
     if (prefs) {
       sessionsState.groupPrefs = normalizeGroupPrefs(prefs);
+      useFactories().setCollapsed(prefs.collapsedMembers ?? []);
     }
   } catch (e) {
     console.error('[Sessions] Failed to load group prefs:', e);
@@ -163,6 +165,8 @@ async function saveGroupPrefs(): Promise<void> {
         await configClient.configSetSessionGroupPrefs({
       order: [...sessionsState.groupPrefs.order],
       collapsed: [...sessionsState.groupPrefs.collapsed],
+      // Only sessions that still exist: a closed manager's id would otherwise linger forever.
+      collapsedMembers: useFactories().collapsedIds.filter(id => state.sessions.some(s => s.id === id)),
       sessionPreviewLines: resolveSessionPreviewLines(sessionsState.groupPrefs),
       sessionPreviewMinWidth: resolveSessionPreviewMinWidth(sessionsState.groupPrefs),
     });
@@ -226,6 +230,12 @@ export async function toggleGroupCollapse(dirPath: string): Promise<void> {
   };
   await saveGroupPrefs();
   await loadSessions();
+}
+
+/** Collapse or expand a factory manager's subtree in the list, and remember it across restarts. */
+export async function toggleMemberCollapse(sessionId: string): Promise<void> {
+  useFactories().toggleCollapsed(sessionId);
+  await saveGroupPrefs();
 }
 
 /** Persist how many PTY lines each wide Session List row previews (0 = Off). */

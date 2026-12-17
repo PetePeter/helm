@@ -67,6 +67,11 @@ export const useFactories = defineStore('factories', () => {
     selectedId.value = factoryId;
   }
 
+  /** Seed from the saved Session List prefs at startup. */
+  function setCollapsed(ids: readonly string[]): void {
+    collapsedIds.value = [...ids];
+  }
+
   function toggleCollapsed(sessionId: string): void {
     collapsedIds.value = collapsedIds.value.includes(sessionId)
       ? collapsedIds.value.filter(id => id !== sessionId)
@@ -100,5 +105,5 @@ export const useFactories = defineStore('factories', () => {
     return result;
   }
 
-  return { factories, selectedId, selected, collapsed, loaded, createFor, start, stop, refresh, select, toggleCollapsed, update, openCreate, closeCreate, create };
+  return { factories, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, select, toggleCollapsed, update, openCreate, closeCreate, create };
 });

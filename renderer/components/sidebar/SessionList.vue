@@ -25,7 +25,7 @@ import { useNavigationStore } from '../../stores/navigation.js';
 import { useSessionSelectionStore } from '../../stores/session-selection.js';
 import { state } from '../../state.js';
 import { isKeyboardModalOpen } from '../../keyboard/install.js';
-import { updateSessionsFocus } from '../../screens/sessions.js';
+import { toggleMemberCollapse, updateSessionsFocus } from '../../screens/sessions.js';
 import { createWheelStepAccumulator } from './wheel-step-accumulator.js';
 import { sessionPrimaryView, type FactoryGroupInfo } from '../../factory/factory-list.js';
 import { getFactoryNavigator, openFactoryPane } from '../../factory/factory-navigator.js';
@@ -532,7 +532,7 @@ function onNewGroupDrop(e: DragEvent): void {
               :interaction-disabled="source === 'peer' && peerOffline && !session.peerAttached"
               :stale="peerStale"
               @click="onSessionClick($event)"
-              @toggle-member="factories.toggleCollapsed"
+              @toggle-member="toggleMemberCollapse"
               @select="onSelectRow"
               @commit-rename="onCommitRename"
               @cancel-rename="emit('cancelRename')"

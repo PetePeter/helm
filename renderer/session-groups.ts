@@ -72,6 +72,8 @@ export interface SessionGroupPrefs {
   collapsed: string[];
   /** Bookmarked directory paths — persist as empty groups even with no sessions. */
   bookmarked?: string[];
+  /** Factory managers (session ids) collapsed in the list. */
+  collapsedMembers?: string[];
   /** Lines of PTY tail each row previews when the list is wide; 0 = Off. Absent = the default. */
   sessionPreviewLines?: SessionPreviewLines;
   /** List width (px) from which rows show the preview cell. */
