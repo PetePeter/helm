@@ -87,6 +87,8 @@ export interface FactoryPoolTool {
   cliType: string;
   /** Live members of the role on this tool at most; 0 parks the tool. */
   max: number;
+  /** When to use this tool for the role, written by the user; the spawner reads it before choosing (cliTypeId). */
+  prompt?: string;
 }
 export type FactoryToolPools = Partial<Record<FactoryPoolRole, FactoryPoolTool[]>>;
 

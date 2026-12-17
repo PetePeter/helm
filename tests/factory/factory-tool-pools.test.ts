@@ -42,4 +42,12 @@ describe('factory tool pools', { timeout: 30_000 }, () => {
     h.factories.update(factory.id, { toolPools: {} });
     expect(h.factories.get(factory.id)?.toolPools).toBeUndefined();
   });
+
+  it('keeps each tool\'s when-to-use prompt (trimmed, blank dropped) and persists it for the spawner to read', async () => {
+    const { h, factory } = await team();
+    h.factories.update(factory.id, { toolPools: { worker: [{ cliType: 'codex', max: 2, prompt: '  UI and CSS work  ' }, { cliType: 'claude-code', max: 1, prompt: '   ' }] } });
+    const expected = { worker: [{ cliType: 'codex', max: 2, prompt: 'UI and CSS work' }, { cliType: 'claude-code', max: 1 }] };
+    expect(h.factories.get(factory.id)?.toolPools).toEqual(expected);
+    expect(h.savedFactories.at(-1)?.find(f => f.id === factory.id)?.toolPools).toEqual(expected);
+  });
 });

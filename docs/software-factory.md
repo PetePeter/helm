@@ -295,6 +295,10 @@ next spawn. With a pool, `factory_spawn` picks the tool (`pickPoolTool` in
 tool with room, counting that role's live members per tool; it refuses when every tool is at its
 cap. Without a pool the spawner's `cliTypeId` is used and is required. `maxWorkers` still caps all
 workers together.
+Each pool tool may carry an optional **when-to-use prompt** (`prompt`, e.g. "UI and CSS work" or
+"long refactors"), written in the tool row in ⚙ Settings or passed in `factory_update {toolPools}`. The spawner
+reads the role's pool in `factory_status` before calling `factory_spawn` and passes as `cliTypeId` the tool whose
+prompt fits the task; the cap rules above still decide when that tool is full.
 
 **Context limits per role and tool.** In ⚙ Settings and the New factory form, each member tool row (and the
 factory manager's tool) takes its own amber/red token limits (`Factory.contextLimits`, role → tool →

@@ -261,6 +261,7 @@ async function save(): Promise<void> {
             <input v-model="limitSlot(role.id, row.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="red" :aria-label="`${role.label} tool ${index + 1} red above (tokens)`" />
           </template>
           <AppButton variant="ghost" size="sm" class="focusable" :aria-label="`Remove ${role.label} tool ${index + 1}`" @click="draft.toolPools[role.id].splice(index, 1)">✕</AppButton>
+          <input v-model="row.prompt" class="focusable factory-settings__prompt" type="text" placeholder="When to use this tool (optional)" :aria-label="`${role.label} tool ${index + 1} when to use`" />
         </div>
         <AppButton v-if="poolChoices(role.id).length" variant="secondary" size="sm" class="focusable" :aria-label="`Add ${role.label} tool`" @click="addPoolTool(role.id)">＋ Tool</AppButton>
       </div>
@@ -347,7 +348,8 @@ async function save(): Promise<void> {
 }
 .factory-settings__field--narrow { flex: 0 0 110px; }
 .factory-settings__field--wide { flex-basis: 100%; }
-.factory-settings__row { display: flex; align-items: center; gap: var(--spacing-sm); }
+.factory-settings__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); }
+.factory-settings__prompt { flex: 1 0 100%; }
 .factory-settings__row select { flex: 1; min-width: 0; }
 .factory-settings__max { width: 4.5em; }
 .factory-settings__limit { width: 9.5em; }

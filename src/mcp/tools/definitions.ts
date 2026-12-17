@@ -1876,7 +1876,7 @@ export const MCP_TOOLS: McpTool[] = [
             type: 'array',
             items: {
               type: 'object',
-              properties: { cliType: { type: 'string', description: 'CLI type id or name (tool_list).' }, max: { type: 'integer', minimum: 0, description: 'Live members of the role on this tool at most; 0 parks it.' } },
+              properties: { cliType: { type: 'string', description: 'CLI type id or name (tool_list).' }, max: { type: 'integer', minimum: 0, description: 'Live members of the role on this tool at most; 0 parks it.' }, prompt: { type: 'string', description: 'Optional: when to use this tool for the role. The spawner reads it before choosing.' } },
               required: ['cliType', 'max'], additionalProperties: false,
             },
           }])),
@@ -1910,7 +1910,7 @@ export const MCP_TOOLS: McpTool[] = [
         planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); required for a worker; must belong to the factory\'s project.' },
         sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): the id or exact title of the plan sequence it runs (sequence_list). It must exist in the factory\'s project.' },
         roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
-        cliTypeId: { type: 'string', description: 'CLI type id or name (the engine). When the factory has a tool pool for the role (set by the user, each tool with its own cap), the pool decides and this is only a preference; required only without a pool.' },
+        cliTypeId: { type: 'string', description: 'CLI type id or name (the engine). When the factory has a tool pool for the role (set by the user, each tool with its own cap), the pool decides and this is only a preference; required only without a pool. Before choosing, read the role\'s pool (factory_status toolPools): a tool\'s prompt says when to use it, so pick the one whose prompt fits this task.' },
         name: { type: 'string', description: 'Display name: the work, never the role (the row\'s badge shows the role; a leading role word is stripped). Defaults to the plan (P-number and title) or the sequence.' },
         prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the work.' },
         reviewOf: { type: 'string', description: 'Required for a reviewer: the worker (session id or name) whose branch it reviews.' },

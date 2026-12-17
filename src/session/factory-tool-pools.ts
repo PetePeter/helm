@@ -5,16 +5,17 @@
  */
 import { FACTORY_POOL_ROLES, type FactoryPoolTool, type FactoryToolPools } from '../types/factory.js';
 
-/** Entries with a tool and a whole cap >= 0, one per tool (last wins). */
+/** Entries with a tool and a whole cap >= 0, one per tool (last wins); a blank prompt is dropped. */
 function normalizePool(value: unknown): FactoryPoolTool[] {
   if (!Array.isArray(value)) return [];
-  const byTool = new Map<string, number>();
+  const byTool = new Map<string, FactoryPoolTool>();
   for (const entry of value) {
     const cliType = typeof entry?.cliType === 'string' ? entry.cliType.trim() : '';
     const max = entry?.max;
-    if (cliType && typeof max === 'number' && Number.isInteger(max) && max >= 0) byTool.set(cliType, max);
+    const prompt = typeof entry?.prompt === 'string' ? entry.prompt.trim() : '';
+    if (cliType && typeof max === 'number' && Number.isInteger(max) && max >= 0) byTool.set(cliType, { cliType, max, ...(prompt ? { prompt } : {}) });
   }
-  return [...byTool].map(([cliType, max]) => ({ cliType, max }));
+  return [...byTool.values()];
 }
 
 /** Known roles with a non-empty pool; undefined when no role has one. */

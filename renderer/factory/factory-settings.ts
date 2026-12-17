@@ -19,7 +19,7 @@ export interface FactorySettingsDraft {
   keepWarmManagers: boolean;
   keepWarmWorkers: boolean;
   /** Per role, the tools with their caps as edited (max arrives as input text). An empty list = the spawner picks. */
-  toolPools: Record<FactoryPoolRole, Array<{ cliType: string; max: number | string }>>;
+  toolPools: Record<FactoryPoolRole, Array<{ cliType: string; max: number | string; prompt?: string }>>;
   /** role id → tool → amber/red as typed; both blank = the tool's own limits. */
   contextLimits: Record<string, Record<string, LimitDraft>>;
 }
@@ -67,6 +67,7 @@ export function poolsFromDraft(draft: FactorySettingsDraft['toolPools'] | undefi
   const parsed = Object.fromEntries(FACTORY_POOL_ROLES.map(role => [role, (draft?.[role] ?? []).map(row => ({
     cliType: row.cliType,
     max: typeof row.max === 'string' ? (row.max.trim() === '' ? NaN : Number(row.max)) : row.max,
+    prompt: row.prompt,
   }))]));
   return normalizeToolPools(parsed);
 }
