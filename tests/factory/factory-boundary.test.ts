@@ -55,7 +55,6 @@ describe('inbound boundary on every send path', () => {
       sessionId, sequence: 'x', impliedSubmit: false, verify: false,
     }, from);
     await expect(send('profileOne', 'profileTwo')).rejects.toThrow(/another user profile/);
-    await expect(send('fm', 'outsider')).rejects.toThrow(/only message sessions inside it/);
     await expect(send('worker', 'attached')).rejects.toThrow(/only its factory manager/);
     expect(h.delivered).toHaveLength(0);
     for (const [from, to] of [['fm', 'worker'], ['sm', 'worker'], ['fm', 'sm'], ['sm', 'reviewer'],

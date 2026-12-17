@@ -61,13 +61,13 @@ describe('write:worktree (worker)', () => {
   });
 });
 
-describe('write:none (manager, reviewer)', () => {
+describe('write:none (sequence manager, reviewer)', () => {
   it('denies every write tool of every CLI, pointing at delegation', () => {
     for (const tool of ['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch', 'edit', 'create']) {
-      const d = decide(pre(tool, { file_path: join(WORKTREE, 'a.ts') }), 'factory-manager');
+      const d = decide(pre(tool, { file_path: join(WORKTREE, 'a.ts') }), 'sequence-manager');
       expect(d.decision, tool).toBe('deny');
     }
-    expect(decide(pre('Write', { file_path: 'a' }), 'factory-manager').reason).toContain('factory_spawn');
+    expect(decide(pre('Write', { file_path: 'a' }), 'sequence-manager').reason).toContain('factory_spawn');
     expect(decide(pre('Write', { file_path: 'a' }), 'reviewer').reason).toMatch(/report|session_send_text/);
   });
 });
@@ -295,9 +295,10 @@ describe('worker write confinement by real path', () => {
 });
 
 describe('tool calls the policy cannot classify', () => {
-  it('denies a PreToolUse with no tool name for a restricted role, not for an adhoc one', () => {
+  it('denies a PreToolUse with no tool name for a restricted role, not for an adhoc one or the factory manager (writes anywhere)', () => {
     const nameless = { ...pre('x'), toolName: undefined } as HookEvent;
-    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+    expect(decide(nameless, 'factory-manager').decision).toBe('allow');
+    for (const roleId of ['sequence-manager', 'worker', 'reviewer']) {
       expect(decide(nameless, roleId).decision, roleId).toBe('deny');
     }
     expect(decideHookPolicy(nameless, sess(), []).decision).toBe('allow');
@@ -305,14 +306,15 @@ describe('tool calls the policy cannot classify', () => {
 
   const mcpWriters = ['mcp__filesystem__write_file', 'mcp__fs__edit_file', 'mcp__files__create_directory', 'mcp__files__move_file', 'mcp__x__delete_path', 'mcp__git__apply_patch_tool'];
   it.each(mcpWriters)('denies the foreign MCP write tool %s for write:none roles', (tool) => {
-    for (const roleId of ['factory-manager', 'sequence-manager', 'reviewer']) {
+    for (const roleId of ['sequence-manager', 'reviewer']) {
       expect(decide(pre(tool, { path: join(WORKTREE, 'a.ts') }), roleId).decision, `${roleId} ${tool}`).toBe('deny');
     }
   });
 
-  it('denies every foreign MCP tool by default, by what it is and not by what its name suggests', () => {
+  it('denies every foreign MCP tool by default, by what it is and not by what its name suggests (the factory manager has full access)', () => {
     for (const tool of ['mcp__filesystem__read_file', 'mcp__github__list_issues', 'mcp__browser__navigate', 'mcp__db__query', 'mcp__shell__run', 'mcp__x__helpful_thing']) {
-      for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+      expect(decide(pre(tool, { q: 1 }), 'factory-manager').decision, tool).toBe('allow');
+      for (const roleId of ['sequence-manager', 'worker', 'reviewer']) {
         const d = decide(pre(tool, { q: 1 }), roleId);
         expect(d.decision, `${roleId} ${tool}`).toBe('deny');
         expect(d.reason).toContain('mcpAllow');

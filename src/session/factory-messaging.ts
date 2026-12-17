@@ -14,7 +14,10 @@
 import type { SessionInfo } from '../types/session.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 
-export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role' | 'userProfileId'>>;
+export type MessagingParty = Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'factoryId' | 'factoryRoleId' | 'role' | 'userProfileId'>> & {
+  /** A shell outside every factory (isShellCliType): any session may message, drive and close it. */
+  shell?: boolean;
+};
 export type DeliveryVerdict = { allowed: true } | { allowed: false; reason: string };
 
 const ALLOWED: DeliveryVerdict = { allowed: true };
@@ -43,6 +46,8 @@ export function canDeliver(
   }
   if (!sender || sender.id === target.id || sender.role === 'operator') return ALLOWED;
   if (!sender.factoryId && !target.factoryId) return ALLOWED;
+  // A shell outside every factory is a tool, not a party to the seal: any member may drive and close it (the user's call).
+  if (target.shell && !target.factoryId) return ALLOWED;
 
   if (sender.factoryId !== target.factoryId) {
     if (options.message && !sender.factoryId && target.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;

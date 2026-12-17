@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
-import { dirname, join } from 'node:path';
-import { claudeAbsolutePattern } from '../../src/session/role-spawn-args.js';
+import { CODEX_ROLE_ARGS } from '../../src/session/role-spawn-args.js';
 import { spawnConfiguredSession } from '../../src/session/configured-session-spawn.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
@@ -90,35 +87,21 @@ describe('a factory session that quick-compacts or switches CLI', () => {
 describe('role limits at spawn', () => {
   const spawnedCommand = (h: ReturnType<typeof makeFactoryHarness>) => (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
 
-  it('starts a reviewer on codex read-only and a manager on claude without the writing tools', () => {
+  it('starts a codex role unattended and without a sandbox, and adds nothing to claude (hooks are the limit)', () => {
     const h = makeFactoryHarness();
     h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
-    expect(spawnedCommand(h)).toBe('codex --sandbox read-only -a never -c mcp_servers.helm.default_tools_approval_mode="approve"');
-    const manager = h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
-    const settingsFile = join(h.paths.roleSettingsDir, `${manager.id}.json`);
-    expect(spawnedCommand(h)).toBe(`claude --disallowedTools Edit,Write,NotebookEdit --settings "${settingsFile}"`);
-    const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
-    expect(settings.permissions.deny).toContain('Edit(//**)');
-    expect(settings.permissions.deny).toContain(`Read(${claudeAbsolutePattern(dirname(h.paths.roleSettingsDir))}/**)`);
+    expect(spawnedCommand(h)).toBe(`codex ${CODEX_ROLE_ARGS}`);
+    h.service.spawnCli('claude-code', process.cwd(), 'Manager', { roleId: 'factory-manager' });
+    expect(spawnedCommand(h)).toBe('claude');
   });
 
-  it('starts a restricted role on a CLI type that carries a sandbox-bypass flag, with level none and the flag as the reason', async () => {
+  it('leaves the CLI type\'s own flags alone: a bypass flag no longer clashes with a role', () => {
     const h = makeFactoryHarness();
-    const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
-    for (const [flag, spawnCommand] of [['--yolo', 'codex --yolo'], ['--dangerously-skip-permissions', 'claude --dangerously-skip-permissions'], ['--dangerously-bypass-approvals-and-sandbox', 'codex --dangerously-bypass-approvals-and-sandbox']]) {
-      const config = { name: 'x', spawnCommand, provider: spawnCommand.startsWith('claude') ? 'claude' : 'codex' };
-      (h.configLoader.getCliTypeEntry as unknown) = () => config;
-      (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config });
-
-      // Even with its hooks installed: a bypassed sandbox confines nothing, and the UI is told.
-      const created = await callMcpTool(deps, 'session_create', { cliType: 'codex', dirPath: process.cwd(), roleId: 'reviewer' }, {}) as { id: string };
-      expect(h.sessions.get(created.id), flag).toMatchObject({ factoryRoleId: 'reviewer', roleEnforcement: 'none' });
-      expect((await h.service.roleEnforcementTable()).codex.roles.reviewer, flag).toEqual({ level: 'none', reason: `CLI type runs with ${flag}` });
-    }
-    // The same flag does not limit an ad hoc session: there is no role to enforce.
-    expect((await h.service.roleEnforcementTable()).codex.roles).not.toHaveProperty('adhoc');
-    const plain = await callMcpTool(deps, 'session_create', { cliType: 'codex', dirPath: process.cwd() }, {}) as { id: string };
-    expect(h.sessions.get(plain.id)).not.toHaveProperty('roleEnforcement');
+    const config = { name: 'x', spawnCommand: 'codex --dangerously-bypass-approvals-and-sandbox', provider: 'codex' };
+    (h.configLoader.getCliTypeEntry as unknown) = () => config;
+    (h.configLoader as { resolveCliType: unknown }).resolveCliType = (ref: string) => ({ id: ref, config });
+    h.service.spawnCli('codex', process.cwd(), 'Rev', { roleId: 'reviewer' });
+    expect(spawnedCommand(h)).toBe(`codex --dangerously-bypass-approvals-and-sandbox ${CODEX_ROLE_ARGS}`);
   });
 
   it('never splits a quoted path in the extra arguments on whitespace', () => {
@@ -153,7 +136,7 @@ describe('role limits at spawn', () => {
       ptyManager: h.ptyManager as never, sessionManager: h.sessionManager as never, configLoader: h.configLoader as never,
       sessionId: 'r1', cliType: 'codex', cwd: process.cwd(), resumeSessionName: 'cli-name',
     });
-    expect(spawnedCommand(h)).toBe('codex resume thread-9 --sandbox read-only -a never -c mcp_servers.helm.default_tools_approval_mode="approve"');
+    expect(spawnedCommand(h)).toBe(`codex resume thread-9 ${CODEX_ROLE_ARGS}`);
   });
 
   it('refuses to resume a session whose role has since vanished, instead of resuming it unrestricted', () => {

@@ -38,7 +38,7 @@ import type { MqttTriggerManager } from '../session/mqtt-trigger-manager.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID, type RoleManager } from '../session/role-manager.js';
 import { sessionCreateRoleBlock } from '../session/role-enforcement.js';
 import { canDeliver, type MessagingParty } from '../session/factory-messaging.js';
-import { inferCliProvider } from '../session/hooks/hook-providers.js';
+import { inferCliProvider, isShellCliType } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
 import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
 import { FACTORY_POOL_ROLES, type FactoryPoolRole, type FactoryToolPools } from '../types/factory.js';
@@ -556,10 +556,6 @@ export class HelmControlService extends EventEmitter {
         const entry = configLoader.getCliTypeEntry(cliTypeId);
         // A Helm-hosted tool has no CLI to hook, whatever it is named.
         return entry && !entry.api && !entry.comfyUi ? inferCliProvider(entry) : null;
-      },
-      commandLinesFor: cliTypeId => {
-        const entry = configLoader.getCliTypeEntry(cliTypeId);
-        return [entry?.spawnCommand, entry?.resumeCommand, entry?.continueCommand];
       },
       listCliTypes: () => configLoader.getCliTypes().flatMap(ref => {
         const id = configLoader.resolveCliType(ref)?.id;
@@ -1880,7 +1876,7 @@ export class HelmControlService extends EventEmitter {
   }
 
   spawnCli(cliType: string, dirPath: string, name: string | undefined, opts: SpawnCliOptions = {}) {
-    this.requireCallerMaySpawn(opts.creatorSessionId, opts);
+    this.requireCallerMaySpawn(opts.creatorSessionId, { ...opts, cliType });
     if (opts.factoryId) {
       const factory = this.requireFactories().mustGet(opts.factoryId);
       if (!opts.roleId || opts.roleId === ADHOC_ROLE_ID) throw new Error('factoryId needs a factory role (roleId), e.g. "factory-manager"');
@@ -1904,14 +1900,15 @@ export class HelmControlService extends EventEmitter {
    * (desktop or phone: no caller session), so a session can never mint an unconfined or foreign
    * member. A factory role also creates nothing through session_create, whatever its canSpawn.
    */
-  private requireCallerMaySpawn(callerSessionId: string | undefined, opts: { roleId?: string; factoryId?: string } = {}): void {
+  private requireCallerMaySpawn(callerSessionId: string | undefined, opts: { roleId?: string; factoryId?: string; cliType?: string } = {}): void {
     if (!callerSessionId || isMobileSessionId(callerSessionId)) return;
     if (this.mayStartMissingManager(callerSessionId, opts)) return;
     if ((opts.roleId && opts.roleId !== ADHOC_ROLE_ID) || opts.factoryId) {
       throw new Error('session_create cannot spawn factory roles or place a session in a factory: a factory manager or sequence manager uses factory_spawn; the user starts a factory manager from the app.');
     }
     const roleId = this.sessionManager.getSession(callerSessionId)?.factoryRoleId;
-    if (roleId && roleId !== ADHOC_ROLE_ID) {
+    // Any member may open a shell (no LLM): it is a tool, not a team member (the user's call).
+    if (roleId && roleId !== ADHOC_ROLE_ID && !(opts.cliType && isShellCliType(opts.cliType, this.configLoader.getCliTypeEntry(opts.cliType)))) {
       throw new Error(`Your role "${roleId}" creates team members with factory_spawn (a role that cannot spawn: ask the session that spawned you); session_create is not available to it.`);
     }
   }
@@ -1959,7 +1956,8 @@ export class HelmControlService extends EventEmitter {
     const target = this.sessionManager.getSession(targetRef) ?? this.uniqueSessionByName(targetRef);
     if (!target) return null;
     // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
-    this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId(), options), sender, target);
+    const targetParty = isShellCliType(target.cliType, this.configLoader.getCliTypeEntry(target.cliType)) ? { ...target, shell: true } : target;
+    this.assertVerdict(canDeliver(sender, targetParty, this.factoryNameOf, this.profileId(), options), sender, target);
     return target;
   }
 

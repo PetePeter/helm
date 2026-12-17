@@ -102,3 +102,13 @@ export function inferCliProvider(hint: CliProviderHint): HookProvider | null {
   }
   return null;
 }
+
+/**
+ * A shell: a CLI type that speaks to no LLM (no provider, not a Helm-hosted API or ComfyUI tool),
+ * the built-in shell included. Reading its terminal is how you see a command's output, and any
+ * factory member may open, drive and close one (docs/software-factory.md).
+ */
+export function isShellCliType(cliType: string, entry: (CliProviderHint & { api?: unknown; comfyUi?: unknown }) | null | undefined): boolean {
+  if (cliType === 'shell') return true;
+  return !!entry && !entry.api && !entry.comfyUi && inferCliProvider(entry) === null;
+}

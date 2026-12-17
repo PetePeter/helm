@@ -36,7 +36,7 @@ import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 import { TerminalReadLimiter } from '../terminal-read-limiter.js';
-import { cliTypeProvider } from '../../session/hooks/hook-providers.js';
+import { isShellCliType } from '../../session/hooks/hook-providers.js';
 
 /**
  * Judged against the clock when the row is built, so a reading held across a
@@ -648,8 +648,7 @@ export class HelmSessionService {
     }
     // Only an LLM's terminal is limited: polling one is what burns quota, while a shell (no provider) is read to see a command's output.
     // A session in its first minutes may sit on a trust/permission prompt: its creator reads, answers, rereads.
-    const cliEntry = this.configLoader.getCliTypeEntry(session.cliType);
-    const limited = Boolean(cliTypeProvider(cliEntry) || cliEntry?.api) && !this.terminalReads.isStartup(session.createdAt);
+    const limited = !isShellCliType(session.cliType, this.configLoader.getCliTypeEntry(session.cliType)) && !this.terminalReads.isStartup(session.createdAt);
     if (limited) this.terminalReads.check(callerSessionId, session.id);
 
     const screen = mode === 'screen'

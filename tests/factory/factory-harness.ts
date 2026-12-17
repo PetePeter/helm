@@ -88,8 +88,6 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     setSessionFrozen: (id: string, frozen: boolean) => { sessions.set(id, { ...sessions.get(id), frozen }); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),
-    getRoleSettingsDir: () => paths.roleSettingsDir,
-    getRoleProtectedDirs: () => [dirname(paths.roleSettingsDir)],
     getUserProfileId: () => '1',
   });
   const ptyManager = {

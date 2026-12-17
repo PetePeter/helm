@@ -28,7 +28,6 @@ import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
 import { deriveRoleEnforcement, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
-import { findSandboxBypass, spawnConfinement } from '../../session/role-spawn-args.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.js';
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
@@ -109,7 +108,6 @@ export interface FactoryServiceDeps {
   /** The profile's quota ledger: readings are per ACCOUNT (a CLI type's config home), not per CLI type. Null when none is wired. */
   quotaLedger?: () => Pick<QuotaLedger, 'get' | 'scopeForCliType' | 'scopeForSession' | 'accounts'> | null;
   /** The command lines a CLI type starts with (spawn, resume, continue), for the sandbox-bypass check. */
-  commandLinesFor: (cliTypeId: string) => Array<string | undefined>;
   /** Every CLI type: id and display name, for the enforcement table. */
   listCliTypes: () => Array<{ id: string; name: string }>;
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
@@ -431,12 +429,9 @@ export class HelmFactoryService {
    */
   async enforcementFor(cliTypeId: string, role: RoleDefinition): Promise<RoleEnforcement> {
     const provider = this.deps.providerFor(cliTypeId);
-    const bypass = findSandboxBypass(role, this.deps.commandLinesFor(cliTypeId));
     return deriveRoleEnforcement(role, {
       hooksSupported: provider !== null,
       hooksInstalled: provider !== null && await this.deps.hooksInstalled(cliTypeId).catch(() => false),
-      spawnConfinement: spawnConfinement(role, provider),
-      ...(bypass ? { bypassFlag: bypass } : {}),
     });
   }
 
