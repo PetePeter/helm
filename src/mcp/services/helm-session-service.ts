@@ -352,7 +352,10 @@ export class HelmSessionService {
     // session reports back to it until the user talks to it directly. It stays
     // out of the Session List, except a factory member: its factory tree is
     // where it lives, and a hidden manager would orphan its workers there.
-    if (creator) {
+    // A shell a factory member opens is a tool, not a team member: no parent (it would block the
+    // member's merge and idle close) and not hidden, so the user can see and close it.
+    const memberShell = !!creator?.factoryId && !opts.factoryId && isShellCliType(cliType, this.configLoader.getCliTypeEntry(cliType));
+    if (creator && !memberShell) {
       this.sessionManager.updateSession(sessionId, {
         ...(opts.factoryId ? {} : { hidden: true }),
         createdBySessionId: creator.id,

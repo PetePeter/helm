@@ -789,7 +789,8 @@ a CLI whose hooks are installed.
 - The org is **FM -> SM -> worker/reviewer**. The factory manager may start only sequence
   managers; only a sequence manager starts workers and reviewers (and not another SM).
 - **Idle sequence managers are closed.** An SM with no live worker or reviewer it spawned, idle
-  for an hour (last prompt, output or spawn; checked every 5 minutes), holds a CLI and its context
+  for an hour since it last had one (checked every 5 minutes; not its prompt or output clock, which
+  Helm's own worker check and keep-warm pings move), holds a CLI and its context
   for nothing: Helm closes it and tells its factory manager in one line, which respawns one with
   `factory_spawn` when the sequence has work again (`factory-idle-sm.ts`). A close the close gate
   refuses is left alone.
@@ -869,9 +870,11 @@ as authored sequences, and a clear context and every handover paste are delivere
 session (the message points at `factory_spawn`); only the user (desktop, phone, no caller session)
 starts a factory manager that way. A factory role calling plain `session_create` is refused too:
 members are created through `factory_spawn`, which brings the worktree, the parent link and the
-chain of command. The exception is a **shell**: a CLI type with no hook provider and no API or
-ComfyUI (`isShellCliType` in `hooks/hook-providers.ts`, the built-in `shell` included) is a tool,
-not a member, so any factory member may `session_create` one. `session_clone` and `session_switch_cli` copy a role and its place onto a new
+chain of command. The exception is a **shell**: the built-in `shell`, or a CLI type the user mapped
+explicitly to no provider ("Not mapped"), not an API or ComfyUI tool (`isShellCliType` in
+`hooks/hook-providers.ts`; never inferred from a missing provider, so an unmapped LLM CLI is not one)
+is a tool, not a member, so any factory member may `session_create` one. It gets no parent and is
+not hidden: it would otherwise block its creator's merge and idle close, out of the user's sight. `session_clone` and `session_switch_cli` copy a role and its place onto a new
 process, so on a factory member, or by one, they are for the user only.
 
 ## Known limits

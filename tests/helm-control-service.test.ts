@@ -1190,6 +1190,10 @@ describe('HelmControlService.readSessionTerminal', () => {
     configLoader.getCliTypeEntry.mockReturnValue({ name: 'local', api: { model: 'qwen' } } as any);
     await service.readSessionTerminal('s1', 10, 'both', false, 'sm');
     await expect(service.readSessionTerminal('s1', 10, 'both', false, 'sm')).rejects.toThrow(/Busy polling/);
+    // Never mapped (no provider field) is not a shell: an unmapped LLM CLI stays limited.
+    configLoader.getCliTypeEntry.mockReturnValue({ name: 'gemini', spawnCommand: 'gemini' } as any);
+    await service.readSessionTerminal('s1', 10, 'both', false, 'w');
+    await expect(service.readSessionTerminal('s1', 10, 'both', false, 'w')).rejects.toThrow(/Busy polling/);
   });
 
   it('does not limit reads of a session still starting up (trust prompts: read, answer, reread)', async () => {

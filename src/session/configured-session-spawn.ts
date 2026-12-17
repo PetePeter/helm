@@ -322,7 +322,6 @@ function spawnCliProcess(
     cliThreadId?: string;
     isResume: boolean;
     cwd?: string;
-    /** Set when a role confines this session: the CLI type's bypass flags are stripped. */
   },
 ): { pty: PtyProcess; rawCommand?: string; command?: string; args?: string[] } {
   let { rawCommand, command, args } = resolveSpawnCommand({

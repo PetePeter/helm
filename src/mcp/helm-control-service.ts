@@ -1852,7 +1852,6 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.lookupSession(sessionRef);
   }
 
-  /** Re-send a row in the change feed when a background transcript read changes its context. */
   /** Close idle sequence managers with no team (factory-idle-sm.ts); the profile runtime starts it, once. */
   startIdleSequenceManagerReaper(): void {
     this.stopIdleSmReaper();
@@ -1864,6 +1863,7 @@ export class HelmControlService extends EventEmitter {
     });
   }
 
+  /** Re-send a row in the change feed when a background transcript read changes its context. */
   watchSessionContext(): void {
     this.sessionService.watchContext((sessionId) => this.sessionChangeFeed.touch(sessionId));
   }

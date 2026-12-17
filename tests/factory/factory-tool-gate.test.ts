@@ -217,7 +217,9 @@ describe('shell sessions: any factory member may open, drive and close them (the
     const { call, h } = setup();
     for (const caller of ['fm', 'sm', 'worker']) {
       const created = await call('session_create', { cliType: 'plain', dirPath: h.workDir }, caller) as { id: string };
-      expect(h.sessions.get(created.id), caller).toBeDefined();
+      // A tool, not a team member: no parent to block its merge or idle close, and visible to the user.
+      expect(h.sessions.get(created.id), caller).not.toHaveProperty('createdBySessionId');
+      expect(h.sessions.get(created.id)?.hidden, caller).toBeFalsy();
       await expect(call('session_create', { cliType: 'claude-code', dirPath: h.workDir }, caller), caller).rejects.toThrow(/factory_spawn/);
       await expect(call('session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'reviewer' }, caller), caller).rejects.toThrow(/factory_spawn|factory roles/);
     }

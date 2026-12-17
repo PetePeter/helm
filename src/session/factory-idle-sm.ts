@@ -18,20 +18,22 @@ export interface IdleSmDeps {
   now(): number;
 }
 
-/** The last sign of life: a prompt, output, or the spawn itself. */
-function lastActiveAt(session: SessionInfo): number {
-  return Math.max(session.lastPromptAt ?? 0, session.lastOutputAt ?? 0, session.createdAt ?? 0);
-}
-
-/** One pass: close every idle SM with no team; returns the ids closed. */
-export async function closeIdleSequenceManagers(deps: IdleSmDeps): Promise<string[]> {
+/**
+ * Idle is measured from when the SM last had a team, not from its prompt or output clock: Helm's own
+ * worker check and keep-warm pings move those every half hour, so they would keep it alive forever.
+ * `teamlessSince` is per process: a restart starts the hour again, which only errs toward keeping it.
+ */
+export async function closeIdleSequenceManagers(deps: IdleSmDeps, teamlessSince: Map<string, number> = new Map()): Promise<string[]> {
   const sessions = deps.sessions();
   const now = deps.now();
   const closed: string[] = [];
+  for (const id of teamlessSince.keys()) if (!sessions.some(s => s.id === id)) teamlessSince.delete(id);
   for (const sm of sessions) {
-    if (sm.factoryRoleId !== SEQUENCE_MANAGER_ROLE_ID || !sm.factoryId || sm.activityLevel === 'active') continue;
-    if (now - lastActiveAt(sm) < IDLE_SM_CLOSE_AFTER_MS) continue;
-    if (sessions.some(other => other.createdBySessionId === sm.id)) continue;
+    if (sm.factoryRoleId !== SEQUENCE_MANAGER_ROLE_ID || !sm.factoryId) continue;
+    if (sessions.some(other => other.createdBySessionId === sm.id)) { teamlessSince.delete(sm.id); continue; }
+    const since = teamlessSince.get(sm.id) ?? Math.max(now, sm.createdAt ?? 0);
+    teamlessSince.set(sm.id, since);
+    if (sm.activityLevel === 'active' || now - since < IDLE_SM_CLOSE_AFTER_MS) continue;
     try {
       await deps.close(sm.id);
     } catch (error) {
@@ -39,7 +41,8 @@ export async function closeIdleSequenceManagers(deps: IdleSmDeps): Promise<strin
       continue;
     }
     closed.push(sm.id);
-    logger.info(`[FactoryIdleSm] Closed ${sm.name} (${sm.id}): no workers or reviewers, idle ${Math.round((now - lastActiveAt(sm)) / 60_000)} min`);
+    teamlessSince.delete(sm.id);
+    logger.info(`[FactoryIdleSm] Closed ${sm.name} (${sm.id}): no workers or reviewers for ${Math.round((now - since) / 60_000)} min`);
     const fm = sessions.find(s => s.factoryId === sm.factoryId && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
     if (fm) {
       await deps.notify(fm.id, `[Helm] Closed idle sequence manager "${sm.name}"${sm.factorySequenceId ? ` (sequence ${sm.factorySequenceId})` : ''}: no workers or reviewers and idle an hour. Respawn one with factory_spawn (roleId sequence-manager) when its sequence has work.`)
@@ -51,7 +54,8 @@ export async function closeIdleSequenceManagers(deps: IdleSmDeps): Promise<strin
 
 /** Run a pass every IDLE_SM_CHECK_MS; returns the stop function. */
 export function attachIdleSequenceManagerReaper(deps: IdleSmDeps): () => void {
-  const timer = setInterval(() => { void closeIdleSequenceManagers(deps).catch(error => logger.warn(`[FactoryIdleSm] Pass failed: ${error}`)); }, IDLE_SM_CHECK_MS);
+  const teamlessSince = new Map<string, number>();
+  const timer = setInterval(() => { void closeIdleSequenceManagers(deps, teamlessSince).catch(error => logger.warn(`[FactoryIdleSm] Pass failed: ${error}`)); }, IDLE_SM_CHECK_MS);
   timer.unref?.();
   return () => clearInterval(timer);
 }
