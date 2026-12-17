@@ -17,7 +17,8 @@ export interface FactoryStatusSource {
   /** Write scope of a role id, when the role exists. */
   roleWrite: (roleId: string) => RoleWriteScope | undefined;
   /** Where the project's repository lives; absent when the project is gone. */
-  projectDir: (projectId: string) => string | undefined;
+  /** The repository the factory works in (session/factory-repos.ts). */
+  repoDir: (factory: Factory) => string | undefined;
   /** Plans of the project that could be started now. */
   startablePlans: (projectId: string) => readonly PlanItem[];
   /** The quota cap of the account a session bills to; null when it has none (API key, plain shell) or there is no ledger. */
@@ -32,7 +33,7 @@ export function buildFactoryStatus(source: FactoryStatusSource, filter: { projec
 
 function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
   const members = source.sessions.filter(s => s.factoryId === factory.id);
-  const projectDir = source.projectDir(factory.projectId);
+  const projectDir = source.repoDir(factory);
   const memberNode = (session: SessionInfo): MemberNode => ({
     sessionId: session.id,
     name: session.name,

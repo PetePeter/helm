@@ -51,7 +51,27 @@ const errors = ref<NewFactoryResult['errors']>({});
 const failure = ref('');
 const saving = ref(false);
 
-const projectDir = computed(() => projects.value.find(p => p.id === draft.projectId)?.canonicalPath ?? '');
+const project = computed(() => projects.value.find(p => p.id === draft.projectId));
+const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+/** New factory: the project's git repos (its folders and their direct subfolders); the factory works in the one picked. */
+const repos = ref<string[]>([]);
+const repoPath = ref('');
+watch(project, async (picked) => {
+  if (!creating || !picked) return;
+  const folders = [picked.canonicalPath, ...(picked.alternatePaths ?? [])];
+  const list = await factoryClient.factoryRepos?.(folders).catch(() => []) ?? [];
+  if (picked !== project.value) return;
+  repos.value = list;
+  repoPath.value = list.find(dir => samePath(dir, picked.canonicalPath)) ?? list[0] ?? picked.canonicalPath;
+}, { immediate: true });
+/** Shown relative to the project's folder when inside it. */
+function repoLabel(dir: string): string {
+  const root = project.value?.canonicalPath ?? '';
+  if (samePath(dir, root)) return `${project.value?.name ?? dir} (project folder)`;
+  return dir.toLowerCase().startsWith(root.toLowerCase()) ? dir.slice(root.length).replace(/^[\\/]+/, '') : dir;
+}
+/** Where the factory's git work happens: the picked repo (New factory) or the project's folder. */
+const projectDir = computed(() => repoPath.value || project.value?.canonicalPath || '');
 
 // Per project, asked once when it is chosen: the target defaults to the checkout's current branch
 // until the user types one, and Push is on only when the checkout has a remote, until the user sets it.
@@ -80,6 +100,8 @@ const makingBranch = computed(() => creating && draft.targetBranch === NEW_BRANC
 function touchPush(): void { pushTouched = true; }
 watch(projectDir, async (dir) => {
   if (!creating || !dir) return;
+  // Another repo has other branches: its own current branch is the default again.
+  branchTouched = false;
   const [branch, remote, list] = await Promise.all([
     branchTouched ? null : factoryClient.factoryCurrentBranch(dir).catch(() => null),
     pushTouched ? null : factoryClient.factoryHasRemote(dir).catch(() => false),
@@ -124,6 +146,8 @@ async function create(): Promise<void> {
   const making = makingBranch.value;
   const target = making ? `${BRANCH_PREFIX}${newBranchName.value.trim()}` : draft.targetBranch;
   const result = buildFactoryCreate({ ...draft, targetBranch: making && !newBranchName.value.trim() ? '' : target });
+  const repo = projectDir.value;
+  if (repo && project.value && !samePath(repo, project.value.canonicalPath)) result.factory.repoPath = repo;
   errors.value = result.errors;
   if (Object.keys(result.errors).length) return;
   if (making) {
@@ -164,6 +188,12 @@ async function save(): Promise<void> {
         <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.name }}</option>
       </select>
       <small v-if="errors.projectId" class="factory-settings__error">{{ errors.projectId }}</small>
+    </label>
+    <label v-if="creating && repos.length > 1" class="factory-settings__field">
+      <span>Repo</span>
+      <select v-model="repoPath" class="focusable factory-settings__mono" aria-label="Repo">
+        <option v-for="dir in repos" :key="dir" :value="dir" :title="dir">{{ repoLabel(dir) }}</option>
+      </select>
     </label>
     <label class="factory-settings__field">
       <span>Name</span>

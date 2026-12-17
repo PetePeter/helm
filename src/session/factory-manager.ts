@@ -30,6 +30,8 @@ export interface FactoryManagerDeps {
   initial?: readonly Factory[];
   persist: (factories: Factory[]) => void;
   projectExists: (projectId: string) => boolean;
+  /** Check a picked repository belongs to the project and make it a project folder; returns the path to store. Throws when it does not belong. */
+  adoptRepo?: (projectId: string, repoPath: string) => string;
   /** Live sessions in the factory, manager included. */
   liveSessionCount: (factoryId: string) => number;
 }
@@ -40,7 +42,7 @@ function withToolPools(value: unknown): { toolPools?: Factory['toolPools'] } {
   return pools ? { toolPools: pools } : {};
 }
 
-export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
+export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'repoPath' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
 export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
 
 /** Which keep-warm toggle a role follows: managers (FM + SM) or workers (everything else, reviewers included). */
@@ -70,10 +72,12 @@ export class FactoryManager extends EventEmitter {
 
   create(params: CreateFactoryParams): Factory {
     if (!this.deps.projectExists(params.projectId)) throw new Error(`Project not found: ${params.projectId}`);
+    const repoPath = params.repoPath?.trim() ? (this.deps.adoptRepo?.(params.projectId, params.repoPath.trim()) ?? params.repoPath.trim()) : undefined;
     const factory = this.validated({
       id: randomUUID(),
       projectId: params.projectId,
       name: params.name,
+      ...(repoPath ? { repoPath } : {}),
       targetBranch: params.targetBranch,
       maxWorkers: params.maxWorkers ?? DEFAULT_MAX_WORKERS,
       pushToRemote: params.pushToRemote ?? true,

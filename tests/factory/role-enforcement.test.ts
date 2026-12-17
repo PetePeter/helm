@@ -108,7 +108,7 @@ describe('the flag on the session', () => {
         { id: 'w', name: 'W', cliType: 'c', processId: 1, factoryId: 'f1', factoryRoleId: 'worker', createdBySessionId: 'm', roleEnforcement: 'none' },
       ] as never,
       roleWrite: () => 'worktree',
-      projectDir: () => undefined,
+      repoDir: () => undefined,
       startablePlans: () => [],
     }, {});
     const manager = status.factories[0].members[0];

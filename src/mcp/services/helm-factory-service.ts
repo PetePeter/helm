@@ -23,6 +23,7 @@ import type { SessionManager } from '../../session/manager.js';
 import type { PlanManager } from '../../session/plan-manager.js';
 import type { QuotaLedger } from '../../session/quota-ledger.js';
 import * as factoryGit from '../../session/factory-git.js';
+import { factoryRepoDir } from '../../session/factory-repos.js';
 import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
@@ -150,9 +151,15 @@ export class HelmFactoryService {
       // A member's process can hold its worktree directory past the removal: sweep again once it is gone.
       if (!session?.factoryId || !session.factoryBranch) return;
       const factory = this.deps.factories()?.get(session.factoryId);
-      const dir = factory ? this.deps.projectStore?.getById(factory.projectId)?.canonicalPath : undefined;
+      const dir = factory ? this.repoDir(factory) : undefined;
       if (dir) this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(dir));
     });
+  }
+
+  /** The repository a factory's git work happens in; undefined when its project is gone. */
+  private repoDir(factory: Factory): string | undefined {
+    const project = this.deps.projectStore?.getById(factory.projectId);
+    return project ? factoryRepoDir(factory, project) : undefined;
   }
 
   /** Background cleanup (stray-dir sweeps) started by a member closing, chained so a caller can await them all. */
@@ -281,10 +288,10 @@ export class HelmFactoryService {
   /** Before any member can touch the repository: remember the URL the target branch pushes to. Best effort; push time compares. */
   private async recordPushUrl(factory: Factory): Promise<void> {
     if (!factory.pushToRemote || this.factories().get(factory.id)?.pushUrl) return;
-    const project = this.deps.projectStore?.getById(factory.projectId);
-    if (!project) return;
+    const dir = this.repoDir(factory);
+    if (!dir) return;
     try {
-      const target = await factoryGit.pushTargetUrl(project.canonicalPath, factory.targetBranch);
+      const target = await factoryGit.pushTargetUrl(dir, factory.targetBranch);
       if (target) this.factories().recordPushUrl(factory.id, target.url);
     } catch (error) {
       logger.warn(`[Factory] ${factory.name}: could not record the push URL: ${error}`);
@@ -327,12 +334,13 @@ export class HelmFactoryService {
     }
     if (!branch) {
       // Nothing to merge, so no branch: it reads from the project directory.
-      const created = this.deps.sessionService.spawnCli(cliTypeId, project.canonicalPath, label, spawnOptions);
+      const created = this.deps.sessionService.spawnCli(cliTypeId, factoryRepoDir(factory, project), label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
       return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
-    const home = this.branchHome(caller, factory, project.canonicalPath);
-    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: project.canonicalPath, projectId: project.id, label, spawnOptions });
+    const repo = factoryRepoDir(factory, project);
+    const home = this.branchHome(caller, factory, repo);
+    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: repo, projectId: project.id, label, spawnOptions });
     return weak ? { ...spawned, roleWarning: weak.warning } : spawned;
   }
 
@@ -563,7 +571,7 @@ export class HelmFactoryService {
     assertNotPaused(factory, 'merged');
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
-    const projectDir = project.canonicalPath;
+    const projectDir = factoryRepoDir(factory, project);
     const childDir = ownWorktree(child, projectDir);
     const recorded = child.factoryBranch;
     // No recorded branch, no worktree of its own: Helm never guesses from a checkout (a reviewer stands in its worker's).
@@ -736,7 +744,7 @@ export class HelmFactoryService {
     const factory = this.factories().mustGet(handle.factoryId);
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
-    const projectDir = project.canonicalPath;
+    const projectDir = factoryRepoDir(factory, project);
     // A recycle-bin record is data: never remove a directory that is not one of Helm's worktrees of this project.
     if (!factoryGit.samePath(dirname(handle.workingDir), factoryGit.worktreeRoot(projectDir))) {
       throw new Error(`"${handle.workingDir}" is not one of Helm's worktrees for this project: it is left alone.`);
@@ -802,7 +810,7 @@ export class HelmFactoryService {
     }
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
-    const home = this.branchHome(caller, factory, project.canonicalPath);
+    const home = this.branchHome(caller, factory, factoryRepoDir(factory, project));
     return this.inRepo(home.dir, async () => {
       const upstream = await factoryGit.mergeUpstream(home.dir, factory.targetBranch, this.factories().get(factory.id)?.pushUrl)
         .catch((error: unknown) => {
@@ -846,7 +854,7 @@ export class HelmFactoryService {
       }
       return null;
     }
-    const own = ownWorktree(session, project.canonicalPath);
+    const own = ownWorktree(session, factoryRepoDir(factory, project));
     if (!own) return null;
     // No git here: this runs inside a synchronous removal on the main process, and whether the tree is dirty changes nothing about the answer.
     return `Session "${session.name}" still has its worktree ${own}. ` +
@@ -886,7 +894,7 @@ export class HelmFactoryService {
       factories: factories?.list() ?? [],
       sessions: this.deps.sessionManager.getAllSessions(),
       roleWrite: roleId => roles?.get(roleId)?.write,
-      projectDir: projectId => this.deps.projectStore?.getById(projectId)?.canonicalPath,
+      repoDir: factory => this.repoDir(factory),
       startablePlans: projectId => {
         const dir = this.deps.projectStore?.getById(projectId)?.canonicalPath;
         return dir ? this.deps.planManager.getStartableForDirectory(dir) : [];
@@ -984,9 +992,10 @@ export class HelmFactoryService {
     const factory = this.factories().get(caller.factoryId);
     const project = factory ? this.deps.projectStore?.getById(factory.projectId) : undefined;
     if (!project) throw new Error('The factory\'s project no longer exists');
-    const dir = ownWorktree(caller, project.canonicalPath);
+    const repo = factoryRepoDir(factory!, project);
+    const dir = ownWorktree(caller, repo);
     if (!dir || !caller.factoryBranch) throw new Error(`"${caller.name}" has no worktree of its own: only a member factory_spawn gave a branch may commit`);
-    return this.inRepo(project.canonicalPath, async () => {
+    return this.inRepo(repo, async () => {
       const branch = await factoryGit.currentBranch(dir);
       if (branch !== caller.factoryBranch) throw new Error(`Your worktree is on ${branch ?? 'a detached HEAD'}, not your branch ${caller.factoryBranch}: switch back before committing`);
       await factoryGit.git(dir, ['add', '-A']);
@@ -1139,8 +1148,9 @@ export class HelmFactoryService {
 
   /** The facts the close rule judges. A git failure is reported, never swallowed: the work check fails closed. */
   private async closeFacts(factory: Factory, sequenceId?: string): Promise<CloseFacts> {
-    const projectDir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
-    const plans = projectDir ? this.deps.planManager.getForDirectory(projectDir) : [];
+    const planDir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
+    const projectDir = this.repoDir(factory);
+    const plans = planDir ? this.deps.planManager.getForDirectory(planDir) : [];
     const planById = new Map(plans.map(plan => [plan.id, plan]));
     const node = this.status({ factoryId: factory.id }).factories.find(f => f.id === factory.id);
     const sequences = sequenceId ? new Set([sequenceId]) : factorySequenceIds({ sequenceIds: factory.sequenceIds, members: node?.members ?? [] }, plans);
@@ -1250,7 +1260,7 @@ export class HelmFactoryService {
   private async removeSequenceBranch(factory: Factory, branch: string): Promise<FactoryMergeStep[]> {
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
-    const projectDir = project.canonicalPath;
+    const projectDir = factoryRepoDir(factory, project);
     return this.inRepo(projectDir, async () => {
       const worktree = (await factoryGit.listWorktrees(projectDir)).find(w => w.branch === branch && factoryGit.isProjectWorktree(w.path, projectDir));
       if (!worktree && !(await factoryGit.branchExists(projectDir, branch))) return [];

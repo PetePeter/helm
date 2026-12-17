@@ -1832,6 +1832,7 @@ export const MCP_TOOLS: McpTool[] = [
         projectId: { type: 'string', description: 'Helm project id (project_list).' },
         name: { type: 'string' },
         targetBranch: { type: 'string', description: 'Existing branch the factory lands work on, e.g. main.' },
+        repoPath: { type: 'string', description: 'The git repository to work in: one of the project\'s folders or a direct subfolder of one. Default: the project\'s folder. Fixed once created.' },
         maxWorkers: { type: 'integer', minimum: 1, maximum: 16, description: 'Workers running at once in this factory (default 3).' },
         pushToRemote: { type: 'boolean', description: 'Push targetBranch after a successful merge (default true).' },
         keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm; a manager sleeps after 3 idle pings). Default on; a change applies to live members.' },

@@ -99,7 +99,7 @@ function setup(session: Partial<SessionInfo>, tui: Tui | null, provider: HookPro
       getSession: () => member,
       providerOf: () => provider,
       getFactory: id => factories.get(id),
-      projectDir: id => (id === 'p1' ? projectDir : undefined),
+      repoDir: factory => (factory.projectId === 'p1' ? projectDir : undefined),
       write: (_id, data) => { if (tui) tui.write(data); else writes.push(data); },
       readScreen: () => (tui ? tui.readScreen() : Promise.resolve([])),
       recordEvent: (id, event) => { factories.recordEvent(id, event); },

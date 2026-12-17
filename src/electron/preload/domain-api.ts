@@ -1387,6 +1387,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   factoryCurrentBranch: (dirPath: string): Promise<string | null> => ipcRenderer.invoke('factory:current-branch', dirPath),
   /** The checkout's local branches (the New factory target dropdown); [] outside a repo. */
   factoryBranches: (dirPath: string): Promise<string[]> => ipcRenderer.invoke('factory:branches', dirPath),
+  factoryRepos: (folders: string[]): Promise<string[]> => ipcRenderer.invoke('factory:repos', folders),
   /** Whether the checkout has a git remote (the New factory push default); false outside a repo. */
   factoryHasRemote: (dirPath: string): Promise<boolean> => ipcRenderer.invoke('factory:has-remote', dirPath),
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),

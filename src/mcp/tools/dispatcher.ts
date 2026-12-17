@@ -1156,6 +1156,7 @@ export async function callMcpTool(
           projectId: asString(args.projectId, 'projectId is required'),
           name: asString(args.name, 'name is required'),
           targetBranch: asString(args.targetBranch, 'targetBranch is required'),
+          ...(args.repoPath !== undefined ? { repoPath: asString(args.repoPath, 'repoPath must be a string') } : {}),
           ...(args.maxWorkers !== undefined ? { maxWorkers: asFiniteNumber(args.maxWorkers, 'maxWorkers must be a number') } : {}),
           ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
           ...(args.keepWarmManagers !== undefined ? { keepWarmManagers: asBoolean(args.keepWarmManagers, 'keepWarmManagers must be a boolean') } : {}),

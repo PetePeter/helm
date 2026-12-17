@@ -49,6 +49,7 @@ import { loadMqttTriggers, saveMqttTriggers } from '../session/mqtt-trigger-pers
 import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../session/sequence-delivery.js';
 import { logger } from '../utils/logger.js';
 import { spawnConfiguredSession } from '../session/configured-session-spawn.js';
+import { adoptFactoryRepo } from '../session/factory-repos.js';
 import type { PtyManager } from '../session/pty-manager.js';
 
 export interface CreateProfileRuntimeOptions {
@@ -230,6 +231,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     initial: loadFactories(paths.factoriesFile),
     persist: factories => saveFactories(factories, paths.factoriesFile),
     projectExists: projectId => projectStore.getById(projectId) !== undefined,
+    adoptRepo: (projectId, repoPath) => adoptFactoryRepo(projectStore, projectId, repoPath),
     liveSessionCount: factoryId => sessionManager.getAllSessions().filter(session => session.factoryId === factoryId).length,
   });
   const startupPromptWatcher = new StartupPromptWatcher({

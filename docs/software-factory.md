@@ -53,6 +53,14 @@ has its own id rather than being a per-project setting: `id`, `projectId`, `name
 `factories.yaml` in the per-profile config dir holds them; `FactoryManager` follows
 the usual feature-manager shape (EventEmitter, injected `persist`).
 
+**Repository.** A project can hold several folders, each possibly a repo with more repos one
+level down. A factory works in one, `repoPath`, picked at creation (New factory form's Repo
+dropdown, shown when the project has more than one, or `factory_create` `repoPath`) and fixed
+after: its worktrees and branches live there. Absent = the project's folder. Candidates and
+the check are `session/factory-repos.ts`; a repo in a subfolder is added as a project folder so
+members spawned there resolve to the project. Every git op (spawn, merge, push, cleanup, close
+check, status branches, folder trust) goes through `factoryRepoDir`; plans stay on the project.
+
 **Keep-warm toggles.** `keepWarmManagers` (factory manager + sequence managers) and
 `keepWarmWorkers` (everyone else, reviewers included), both default off, set on the
 desktop factory settings or via `factory_create` / `factory_update`. They drive the

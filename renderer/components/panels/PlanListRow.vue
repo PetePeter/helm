@@ -72,12 +72,12 @@ const unblocks = computed(() => props.graph.before.get(props.item.id)?.length ??
 .pl-row--selected { background: var(--accent-tint); box-shadow: var(--focus-ring); }
 .pl-row--up { box-shadow: inset 3px 0 0 var(--status-ready); }
 .pl-row--down { box-shadow: inset 3px 0 0 var(--warning); }
-.pl-row--faded { opacity: .35; }
+/* Out-of-focus rows under the lens stay full white: the focus rows are marked, the rest is not dimmed (user request). */
 .pl-row--done .pl-title { text-decoration: line-through; color: var(--text-dim); }
 .pl-row__seqbar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .pl-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .pl-id { color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; width: 56px; flex: none; }
-.pl-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-title { flex: 1; color: var(--text-primary); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-why { color: var(--warning); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
 .pl-dep { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-secondary); flex: none; white-space: nowrap; }
 .pl-dep--open { color: var(--warning); }

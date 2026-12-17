@@ -11,6 +11,7 @@ import type { SessionManager } from '../../session/manager.js';
 import type { WindowManager } from '../window-manager.js';
 import type { Factory, FactoryStatus, QuotaAccountView, RoleDefinition, RoleEnforcementTable, RoleSessionParams, RoleUsage } from '../../types/factory.js';
 import { createFeatureBranch, currentBranch, hasRemote, localBranches } from '../../session/factory-git.js';
+import { projectRepos } from '../../session/factory-repos.js';
 import type { CloseReadiness } from '../../session/factory-close.js';
 import type { SessionAddedEvent, SessionInfo, SessionRemovedEvent, SessionUpdatedEvent } from '../../types/session.js';
 
@@ -87,6 +88,10 @@ export function setupFactoryHandlers(deps: {
   // The New factory form's target branch choices: the checkout's local branches, [] outside a repo.
   ipcMain.handle('factory:branches', (_event, dirPath: string): Promise<string[]> =>
     localBranches(dirPath).catch(() => []));
+  // The New factory form's repository choices: the project's folders and their direct subfolders that are git repos.
+  ipcMain.handle('factory:repos', (_event, folders: string[]): string[] =>
+    Array.isArray(folders) && folders.length && folders.every(f => typeof f === 'string')
+      ? projectRepos({ canonicalPath: folders[0], alternatePaths: folders.slice(1) }) : []);
   // The New factory form's "New branch": feature/<name> at HEAD, local only (no checkout, no push).
   ipcMain.handle('factory:create-branch', (_event, dirPath: string, name: string): Promise<string> => createFeatureBranch(dirPath, name));
   ipcMain.handle('factory:has-remote', (_event, dirPath: string): Promise<boolean> => hasRemote(dirPath));

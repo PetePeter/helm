@@ -44,6 +44,8 @@ export interface Factory {
   id: string;
   projectId: string;
   name: string;
+  /** The git repository the factory works in, fixed at creation (session/factory-repos.ts). Absent = the project's folder. */
+  repoPath?: string;
   /** Branch workers' worktrees are cut from and merged back onto. */
   targetBranch: string;
   /** Cap on workers running at once in this factory. */

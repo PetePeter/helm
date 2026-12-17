@@ -312,6 +312,7 @@ export const PRELOAD_API_DOMAINS = {
     'factoryCurrentBranch',
     'factoryHasRemote',
     'factoryBranches',
+    'factoryRepos',
     'factoryUpdate',
     'factoryDelete',
     'factoryCloseCheck',

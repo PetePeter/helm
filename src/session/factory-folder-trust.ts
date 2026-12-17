@@ -28,7 +28,8 @@ export interface FactoryFolderTrustDeps {
   /** The CLI type's stored provider: which CLI's dialog this is. */
   providerOf: (cliType: string) => HookProvider | null | undefined;
   getFactory: (factoryId: string) => Factory | null;
-  projectDir: (projectId: string) => string | undefined;
+  /** The repository the factory works in (session/factory-repos.ts). */
+  repoDir: (factory: Factory) => string | undefined;
   write: (sessionId: string, data: string) => void;
   /** The session's rendered screen rows (the startup-prompt watcher's view). */
   readScreen: (sessionId: string) => Promise<string[]>;
@@ -100,7 +101,7 @@ export async function answerFactoryFolderTrust(event: StartupPromptBlockedEvent,
   const session = deps.getSession(event.sessionId);
   const prompt = session ? folderTrustPromptFor(deps.providerOf(session.cliType), event.rule) : undefined;
   const factory = session?.factoryId ? deps.getFactory(session.factoryId) : null;
-  const projectDir = factory ? deps.projectDir(factory.projectId) : undefined;
+  const projectDir = factory ? deps.repoDir(factory) : undefined;
   const dir = session?.workingDir;
   if (!session || !prompt || !factory || !projectDir || !dir) return false;
   if (!samePath(dir, projectDir) && !isProjectWorktree(dir, projectDir)) return false;

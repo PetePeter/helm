@@ -1,3 +1,4 @@
+import { factoryRepoDir } from '../session/factory-repos.js';
 import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
 import type { ConfigLoader } from '../config/loader.js';
@@ -444,7 +445,10 @@ export class ProfileRuntimeComposition {
         getSession: sessionId => sessionManager.getSession(sessionId),
         providerOf: cliType => runtime.configLoader.getCliTypeEntry(cliType)?.provider,
         getFactory: factoryId => runtime.factoryManager.get(factoryId),
-        projectDir: projectId => runtime.projectStore.getById(projectId)?.canonicalPath,
+        repoDir: factory => {
+          const project = runtime.projectStore.getById(factory.projectId);
+          return project ? factoryRepoDir(factory, project) : undefined;
+        },
         write: (sessionId, data) => { this.ptyManager.write(sessionId, data, 'system'); },
         readScreen: sessionId => this.ptyManager.getTerminalViewport(sessionId),
         recordEvent: (factoryId, factoryEvent) => { runtime.factoryManager.recordEvent(factoryId, factoryEvent); },
