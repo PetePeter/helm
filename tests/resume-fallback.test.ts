@@ -139,12 +139,12 @@ describe('resume fallback to a fresh spawn', () => {
       ptyManager, sessionManager, configLoader: codexLoader as never, sessionId: 'sess-1', cliType: 'codex',
       resumeSessionName: NAME, resumeThreadId: 'thread-old',
     });
-    expect(ptys[0].commandLine).toContain('--sandbox read-only');
+    expect(ptys[0].commandLine).toContain('sandbox_mode="danger-full-access"');
 
     ptys[0].exit(1);
 
     expect(ptys).toHaveLength(2);
-    expect(ptys[1].commandLine).toContain('--sandbox read-only');
+    expect(ptys[1].commandLine).toContain('sandbox_mode="danger-full-access"');
   });
 
   it('does not retry a resume the user killed', () => {

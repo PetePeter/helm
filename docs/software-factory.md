@@ -17,7 +17,7 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | Role | write | canSpawn | Job |
 |---|---|---|---|
 | `adhoc` (default) | any | yes | Exactly today's behaviour. Fixed: it cannot be edited. |
-| `factory-manager` | any | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. Full access (the user's call): any command, files in any folder, and none of the role deny-list (phones, restart, projects, skills, peers...); still no `session_create`, and the seal still binds it. |
+| `factory-manager` | any | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. Full access (the user's call): any command, files in any folder, and none of the role deny-list (phones, restart, projects, skills, peers...); still no `session_create` except a shell, and the seal still binds it. |
 | `sequence-manager` | none | yes | Runs one stream of work for the factory manager; spawns workers and reviewers. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
 | `reviewer` | none | no | Runs the tests on a checkout of one worker's branch, reads and reports. |
@@ -70,7 +70,10 @@ toggle is on, and a toggle that actually flips updates that group's live members
 edit leaves `keepWarm` alone, so a per-session choice made afterwards survives. Attached
 ad hoc sessions follow neither toggle. A warm manager goes **asleep** after 3 idle
 pings (quick compact with a handover, no more pings, not frozen) and wakes on any real
-input or work — see [Factory managers sleep](session-freeze.md#factory-managers-sleep).
+input or work — see [Factory managers sleep](session-freeze.md#factory-managers-sleep). A
+manager's ping also carries `KEEP_WARM_MANAGER_TEXT` (`keep-warm-prompt.ts`): check the team with
+`factory_status`, land finished work, start the next startable plan, unblock members. A manager's
+idle time is its team's stall.
 
 Membership is stored on the session (`factoryId`, persisted), never duplicated on
 the factory: the manager asks the session table how many live sessions a factory has,
@@ -88,17 +91,13 @@ manager started without a name (the New factory form, `session_create` with
 A brief is a request; a model can ignore it, forget it after compaction, or be
 talked out of it. So each role limit is applied wherever Helm has a lever:
 
-- **Spawn arguments** per provider (`role-spawn-args.ts`): codex runs
-  `--sandbox read-only` for write:none and `--sandbox workspace-write` for a
-  worker. Claude gets a per-session `--settings` file (see "Claude roles" below), plus
-  `--disallowedTools Edit,Write,NotebookEdit` for write:none. A restricted role on a
-  tool Helm can neither flag nor hook (a plain shell, an API tool) gets no arguments and an
-  enforcement level of `none`; so does a role whose CLI type's own command line carries a
-  sandbox-bypass flag (`--yolo`, `--dangerously-bypass-approvals-and-sandbox`,
-  `--dangerously-skip-permissions`, `--permission-mode bypassPermissions`,
-  `--sandbox danger-full-access`, and `--full-auto` for a read-only role): the reason reads
-  "CLI type runs with <flag>" and the role still starts. Extra arguments are split quote-aware, so a
-  path with a space stays one argument.
+- **Spawn arguments** (`role-spawn-args.ts`) do not confine: hooks are a role's only limit
+  (the user's call: codex's sandbox blocked ssh and the network). A codex role runs unattended with
+  `-c sandbox_mode="danger-full-access" -c approval_policy="never"
+  -c mcp_servers.helm.default_tools_approval_mode="approve"` (`CODEX_ROLE_ARGS`): config overrides,
+  not flags, so they never clash with a flag already in the CLI type's command; Helm's own tools are
+  pre-approved because "never" refuses MCP calls that need approval. Other providers get nothing.
+  Extra arguments are split quote-aware, so a path with a space stays one argument.
 - **Hook policy** (`hooks/factory-role-policy.ts`), PreToolUse, fail closed:
   - *Writes.* A write tool is denied outside the worker's worktree (by REAL path, so a link inside
     it does not lead out; every path key of the call is checked, not the first) and for anything
@@ -196,14 +195,14 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   the remote now points elsewhere. Changing `targetBranch` or `pushToRemote` re-learns it.
 - **MCP gates**: who may spawn, merge or close, who may message whom, and how sessions are
   created (below).
-- **Reported, not gated**: where none of the above can hold on a CLI, the role still starts and
-  carries an enforcement level the UI warns on ("Chain of command, hooks and sandboxes").
+- **Reported, not gated**: on a CLI without installed hooks the role still starts and carries
+  an enforcement level the UI warns on ("Chain of command and hooks").
 
 ```mermaid
 flowchart LR
     S[Session starts] --> A{role?}
     A -->|adhoc / none| F1[today: nothing added, hooks fail open]
-    A -->|factory role| P[spawn args per provider]
+    A -->|factory role| P[spawn args: codex runs unattended]
     P --> H[hook policy on every tool call]
     H -->|unreadable, unknown role, error| D[deny: fail CLOSED]
     H -->|clear violation| D
@@ -512,7 +511,7 @@ flowchart LR
 `factory_sync {sessionId?}` brings the branch a member lands on into the member's own branch. There
 is no branch argument: it is the trunk, or the `S-` branch for a worker under an older sequence
 manager. The member calls it for itself, or the session that spawned it names it. Helm runs git,
-since a sandboxed CLI cannot write its worktree's git metadata.
+since the hook policy denies a CLI its worktree's git metadata.
 
 - A branch with no commits of its own is fast-forwarded (and `factoryBaseSha` moves along, so it still
   counts as empty); otherwise it gets a merge commit. Never a rebase or reset. Up to date is a success.
@@ -536,6 +535,7 @@ session's draft, and a Mess poke to a named session.
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
 | outside any factory | its factory manager (any factory) | allowed by text, raw terminal input, draft or Mess poke; clear, compact, close, rename and the like stay refused |
 | factory manager | a session outside every factory | allowed by message or raw terminal input, unprompted; control (close, clear, rename...) stays sealed |
+| any factory member | a shell outside every factory | allowed, control and close included: a shell is a tool, not a party to the seal |
 | factory manager | another factory's factory manager | allowed by message or raw terminal input. Managers coordinate cross-factory dependencies directly |
 | outside any factory (or another factory, or a Fleet peer) | any other factory member | refused: *only its factory manager is reachable from outside factory X* |
 | any other factory member | a session outside its factory | refused |
@@ -782,45 +782,38 @@ briefs are short and imperative and live in the shipped `roles.yaml`; the spawn 
 carries only the task. Because the role comes through hooks, a factory role is meant for
 a CLI whose hooks are installed.
 
-## Chain of command, hooks and sandboxes
+## Chain of command and hooks
 
-**Helm commits for workers.** A codex sandbox never lets a CLI write git metadata, and a linked worktree's metadata lives in the main checkout's `.git` anyway, so a sandboxed worker cannot `git commit`. It calls `factory_commit {message}` instead: Helm runs `git add -A` and `git commit` in the caller's own worktree, outside the sandbox (refused off its branch, outside its worktree, or with nothing to commit). It also concludes a `factory_sync` that stopped on conflicts. Codex roles therefore get no `--add-dir`, which also keeps `codex resume <id>` working: it refuses `--add-dir` outright. Confined roles run unattended (`-a never`, Helm's MCP tools pre-approved), and any sandbox-bypass flag in the CLI type's command is stripped.
+**Helm commits for workers.** A linked worktree's git metadata lives in the main checkout's `.git`, which the hook policy denies writing, so a worker cannot `git commit` itself. It calls `factory_commit {message}` instead: Helm runs `git add -A` and `git commit` in the caller's own worktree (refused off its branch, outside its worktree, or with nothing to commit). It also concludes a `factory_sync` that stopped on conflicts. Codex roles get no `--add-dir`, which keeps `codex resume <id>` working: it refuses `--add-dir` outright.
 
 - The org is **FM -> SM -> worker/reviewer**. The factory manager may start only sequence
   managers; only a sequence manager starts workers and reviewers (and not another SM).
-- **Enforcement is a level, not a gate.** What a CLI type can enforce of a restricted role
-  (worker, reviewer, factory manager, sequence manager) is derived from its capabilities, never
-  from its name (`role-enforcement.ts`): do its hooks exist (a provider resolves for the type),
-  are they installed in its config home, and does Helm have spawn arguments that confine writes
-  (`spawnConfinement`: a sandbox for codex, a permissions file for claude)?
+- **Idle sequence managers are closed.** An SM with no live worker or reviewer it spawned, idle
+  for an hour (last prompt, output or spawn; checked every 5 minutes), holds a CLI and its context
+  for nothing: Helm closes it and tells its factory manager in one line, which respawns one with
+  `factory_spawn` when the sequence has work again (`factory-idle-sm.ts`). A close the close gate
+  refuses is left alone.
+- **Enforcement is a level, not a gate.** Hooks are a restricted role's only limit, so the level
+  is derived from them alone, never from the CLI's name (`role-enforcement.ts`): do its hooks exist
+  (a provider resolves for the type) and are they installed in its config home? A role with
+  write `any` is always `full`.
 
   | level | when | meaning |
   |---|---|---|
   | `full` | hooks installed | the write, path and git rules run on every tool call |
-  | `partial` | no hooks, but spawn arguments | file writes are confined; raw git and the worktree path rule are not enforced |
-  | `none` | neither | the role is advice only |
+  | `none` | otherwise | the role is advice only |
 
-  A role on a `partial` or `none` CLI **still starts**: `factory_spawn` and `session_create`
-  record `roleEnforcement: 'partial' | 'none'` on the session (persisted; absent = fully enforced
-  or ad hoc), log a warning, and return it as `roleWarning` in the tool result only. It is
-  not posted to any chat, and the FM/SM briefs say not to relay it: it reached the user's phone
-  as noise they cannot act on. It is recomputed when a clone or CLI switch moves the session to
-  another CLI. The refusals that are not about CLI capability stay: the chain of command, the
-  messaging seal and an unknown role. A CLI type that runs with a sandbox-bypass flag is level `none`
-  ("CLI type runs with <flag>"), whatever its hooks. The UI reads the level from `factory:enforcement` (IPC, `factoryEnforcement()` in preload):
-  `{ [cliTypeId]: { name, roles: { [roleId]: { level: 'full' | 'partial' | 'none', reason } } } }`,
+  A role on a `none` CLI **still starts**: `factory_spawn` and `session_create` record
+  `roleEnforcement: 'none'` on the session (persisted; absent = fully enforced or ad hoc; an old
+  row may still read `'partial'`), log a warning, and return it as `roleWarning` in the tool
+  result only. It is not posted to any chat, and the FM/SM briefs say not to relay it: it reached
+  the user's phone as noise they cannot act on. It is recomputed when a clone or CLI switch moves
+  the session to another CLI. The refusals that are not about CLI capability stay: the chain of
+  command, the messaging seal and an unknown role. The UI reads the level from
+  `factory:enforcement` (IPC, `factoryEnforcement()` in preload):
+  `{ [cliTypeId]: { name, roles: { [roleId]: { level, reason } } } }`,
   one line of reason per cell, and from `MemberNode.roleEnforcement` in `factory:status` /
   `factory_status` for the member row and the factory pane.
-- **Codex workers** run `--sandbox workspace-write`, but a worktree's `.git` is a file pointing
-  at `<main>/.git/worktrees/<name>`, outside the sandbox. Checked with the real CLI: a commit
-  from a worktree under `codex sandbox` fails with `index.lock: Permission denied`. So the
-  worker is started with `--add-dir` for that admin dir plus the shared `objects`, `refs` and
-  `logs` (`worktreeWritableGitDirs`), and deliberately **not** `hooks` or `config`. With those
-  flags a real `codex exec` commit from a worktree succeeded. Trade-off: a worker can move refs
-  in the shared repo, which the git deny rules do not prevent for codex. One caveat from the
-  same run: on this Windows machine `codex exec --sandbox workspace-write` did not stop a write
-  outside the workspace at all, so that the `--add-dir` set is *sufficient* under an enforcing
-  sandbox is verified for `codex sandbox` denial only, not the allow case.
 
 ## Profiles
 
@@ -853,10 +846,10 @@ a phone or the shared bearer):
   later is sealed without anyone remembering to. For a role holder `session_mission_set` and
   `session_plan_claim` are own-session only (Helm sets a member's mission and plan itself, when it
   spawns it);
-- a role holder is refused `mobile_*`, `helm_restart`, project and skill administration, `peer_*`,
+- a role holder other than the factory manager (full access, the user's call) is refused `mobile_*`, `helm_restart`, project and skill administration, `peer_*`,
   `recycle_bin_restore`, and
   removing other people's schedules, rules and groups;
-- a role holder's (not the factory manager's) tools that read a file by `filePath` (artifacts, chat attachments, plan, memory
+- a role holder's (again not the factory manager's) tools that read a file by `filePath` (artifacts, chat attachments, plan, memory
   and task attachments) or write one (`session_export`'s `path`) accept only paths inside its own
   worktree, outside `.git`: `artifact_create` is otherwise a way to read any file, Helm's config
   included;
@@ -870,46 +863,21 @@ value for the sequence fields (export path, compact instruction), action templat
 as authored sequences, and a clear context and every handover paste are delivered literally, so
 `{Enter}` or `{Ctrl+C}` in them is typed, not pressed.
 
-A confined claude role also gets `Read(//<dir>/**)` deny rules for Helm's config dirs (the
-profile's and the global one), and the codex writable set is pinned to the worktree's own git dirs.
-
 ## Creating sessions
 
 `session_create` makes ordinary sessions. With `roleId` or `factoryId` it is refused to any
 session (the message points at `factory_spawn`); only the user (desktop, phone, no caller session)
 starts a factory manager that way. A factory role calling plain `session_create` is refused too:
 members are created through `factory_spawn`, which brings the worktree, the parent link and the
-chain of command. `session_clone` and `session_switch_cli` copy a role and its place onto a new
+chain of command. The exception is a **shell**: a CLI type with no hook provider and no API or
+ComfyUI (`isShellCliType` in `hooks/hook-providers.ts`, the built-in `shell` included) is a tool,
+not a member, so any factory member may `session_create` one. `session_clone` and `session_switch_cli` copy a role and its place onto a new
 process, so on a factory member, or by one, they are for the user only.
-
-## Claude roles
-
-Claude Code's path-scoped permissions exist only in settings, so a claude role gets a settings
-file per session (`<profile config>/role-settings/<sessionId>.json`, rewritten on every start)
-passed with `--settings`, which merges with the user's own settings (hooks included). Checked
-against claude 2.1.346 on Windows with real `claude -p` runs:
-
-- worker: `permissions.blockWritesOutsideWorkingDirectories: true` (the file tools refuse a write
-  outside the launch directory, in every permission mode) and `Edit` deny rules for `**/.git/**`,
-  `**/.git` and the main checkout (`Edit(//c/Users/me/repo/**)`; absolute paths are `//` plus the
-  POSIX path, a drive as `/c/`). An `Edit` rule also stops shell redirects and `cp` into those
-  paths. A deny cannot be carved out by an allow, so "deny everything but the worktree" is not
-  expressible; this is why the worktree limit is the working-directory block.
-- write:none: `Edit(//**)` (no write by any route Claude Code checks, shell redirects and `cp`
-  included) on top of the removed `Edit`/`Write`/`NotebookEdit` tools.
-- `--restricted` (confines file tools to the working directories) was not used: it ignores user
-  settings, which is where Helm's hooks are installed.
 
 ## Known limits
 
-- **Claude, soft**: shell writes Claude Code cannot parse (a script, `python -c`, a tool's own
-  output files) outside the worktree and the main checkout are not blocked for a worker; the
-  OS-level sandbox Claude Code offers does not run on native Windows. Hooks still deny raw git.
-- **Codex on this Windows machine**: `--sandbox workspace-write` did not stop a write outside
-  the workspace (see above); the hook policy is the only lever there.
-- A worker can rewrite its own `role-settings` file with a shell write (the docs do not say whether
-  Claude Code re-reads it mid-session; it is read at launch). It cannot reach the main checkout or
-  `.git` by the routes Claude Code checks.
+- **Hooks only**: no OS sandbox and no permissions file sit behind the hook policy, so whatever
+  the hooks cannot see is not stopped.
 - **Accepted residuals of the shell check** (the user chose no OS-level isolation, so these are
   documented, not closed). The check reads a command line against lists; whatever is not on a list,
   and whatever a program does after it starts, is out of reach:
@@ -923,23 +891,15 @@ against claude 2.1.346 on Windows with real `claude -p` runs:
   - renamed binaries and script files (`./g.exe push`, `node node_modules/.bin/claude`, a copied
     `git`), and what any script, Makefile or package script runs;
   - **filesystem moves**: `rm -r ../x`, a junction or symlink made by a shell command and similar
-    are not parsed. The write limit of a role rests on the sandbox (codex), the settings file (claude) and the
-    file-tool policy, not on reading shell commands.
+    are not parsed. The write limit of a role rests on the file-tool policy, not on reading shell
+    commands.
 - **Script residual**: a script FILE the role is allowed to run (`bash build.sh`, `node tool.js`,
   `python -m pytest`, `npm test`, a Makefile) can do anything its author wrote, git and agents
   included. The fail-closed reading covers the command line, not the program. Likewise a
   redirect (`> file`) is not parsed, and the shell treats the word `git` anywhere in a command as
   git (`echo git push` is refused).
 - **Helm's session-token key** (the HMAC key that signs the MCP session tokens) lives with Helm's
-  configuration, not only in memory. A confined claude role cannot `Read` the config dirs through
-  Claude Code's file tools, but a shell, codex (which has no read limit) or a script can read
-  them. Keeping the key in memory only is out of scope here; this is a known limit.
-- **Codex refs/logs**: a codex worker's sandbox is given the shared `refs` and `logs` directories so
-  it can commit from a worktree, which lets it move or delete refs of the shared repository by
-  writing files. The git allow-list does not apply to a program that writes them directly. This is
-  an accepted residual: hooks and config are deliberately not among the writable directories.
-- A shell redirect (`echo x > file`) is not parsed by the hook policy; codex roles are
-  sandboxed by their spawn args, claude roles by the settings above.
+  configuration, not only in memory. Any role can read it with a shell or a script. Keeping the key in memory only is out of scope here; this is a known limit.
 - The shell and git checks are best-effort: they read the command line, not what an interpreter,
   a script, a build tool or a package script does with it.
 

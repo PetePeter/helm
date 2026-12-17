@@ -82,7 +82,7 @@ place and is never sent.
   refused to factory members.
 
 **Runs on** lists every tool with its enforcement level for the role (`factory:enforcement`).
-The level is derived in main from what the tool offers, never set by hand. `enforcement-view.ts`
+The level is derived in main from whether the tool's hooks are installed (hooks are a role's only limit), never set by hand. `enforcement-view.ts`
 arranges it: the tool's weakest level for the status box, the "N of M tools enforce this role
 only partly" note, and the validation state when no tool enforces a role fully. Assigning a
 restricted role to a weaker tool is allowed. `factory_spawn` and `session_create` return the
@@ -108,8 +108,8 @@ graph LR
 ```
 
 - **Full** or Ad hoc: choosing a folder starts the session, as before.
-- **Partial** / **None**: a warning box shows the same text `session_create` returns as
-  `roleWarning` (None is worded more strongly). Choosing a folder then focuses **Start anyway**;
+- **None** (or **Partial**, never produced now): a warning box shows the same text `session_create` returns as
+  `roleWarning`. Choosing a folder then focuses **Start anyway**;
   **Choose another tool** reopens Quick Spawn on the current tool and keeps the role choice.
 - A role `session_create` cannot start is listed but disabled with its reason. Today that is a
   worktree role (Worker): only `factory_spawn` makes its worktree. The rule is

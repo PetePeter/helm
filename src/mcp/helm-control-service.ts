@@ -31,6 +31,7 @@ import { HelmContextService } from './services/helm-context-service.js';
 import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { attachFactoryWorkerChecks } from '../session/factory-worker-check.js';
+import { attachIdleSequenceManagerReaper } from '../session/factory-idle-sm.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import { isMobileSessionId } from '../mobile/mobile-identity.js';
 import { isFleetSessionId } from './peer/fleet-session-id.js';
@@ -380,6 +381,8 @@ function toMcpDraftWrite(result: DraftWriteResult): McpDraftWrite {
 export class HelmControlService extends EventEmitter {
   // Composed services
   private readonly sessionDelivery: HelmSessionDeliveryService;
+  /** Stops the idle sequence manager pass (factory-idle-sm.ts), once started. */
+  private stopIdleSmReaper: () => void = () => {};
   private readonly sessionService: HelmSessionService;
   /**
    * What changed in the session list, for `session_list` callers that pass a
@@ -602,6 +605,7 @@ export class HelmControlService extends EventEmitter {
     this.sessionChangeFeed.dispose();
     this.ringRetry?.dispose();
     this.factoryService.dispose();
+    this.stopIdleSmReaper();
   }
 
   // ---------------------------------------------------------------------------
@@ -1849,6 +1853,17 @@ export class HelmControlService extends EventEmitter {
   }
 
   /** Re-send a row in the change feed when a background transcript read changes its context. */
+  /** Close idle sequence managers with no team (factory-idle-sm.ts); the profile runtime starts it, once. */
+  startIdleSequenceManagerReaper(): void {
+    this.stopIdleSmReaper();
+    this.stopIdleSmReaper = attachIdleSequenceManagerReaper({
+      sessions: () => this.sessionManager.getAllSessions(),
+      close: sessionId => this.sessionService.closeSession(sessionId),
+      notify: (sessionId, text) => this.sessionDelivery.sendTextToSession(sessionId, text),
+      now: Date.now,
+    });
+  }
+
   watchSessionContext(): void {
     this.sessionService.watchContext((sessionId) => this.sessionChangeFeed.touch(sessionId));
   }

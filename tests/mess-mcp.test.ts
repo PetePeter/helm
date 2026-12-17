@@ -35,7 +35,7 @@ function setup() {
     now: () => POSTED_AT,
     persistenceFactory: projectId => new MessPersistence(projectId, { directory }),
   });
-  const service = new HelmControlService({} as any, sessions, {} as any, {} as any, unusedPlanAttachmentManager(), undefined, undefined, projects as any);
+  const service = new HelmControlService({} as any, sessions, {} as any, { getCliTypeEntry: () => null } as any, unusedPlanAttachmentManager(), undefined, undefined, projects as any);
   service.setMessManager(manager);
   const deps = { service, setPlanStateWithValidation: () => undefined, completePlanWithValidation: () => undefined };
   return { service, deps, sessions, mess: new HelmMessService(manager, sessions) };

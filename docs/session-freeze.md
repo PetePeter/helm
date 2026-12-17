@@ -129,7 +129,9 @@ wrapper is added when the ping is sent (`buildKeepWarmPrompt` in
 `{Esc}`: it would interrupt a working CLI, and a half-typed draft is allowed to
 get the ping appended — the markers still bound it. That is what lets
 Quick Compact drop any ping whole, whatever it says: the strip keys on the
-markers, never on the text. Markers typed into the text are removed.
+markers, never on the text. Markers typed into the text are removed. A factory or sequence manager's ping
+also carries `KEEP_WARM_MANAGER_TEXT` whatever the CLI's text: check the team with
+`factory_status`, land finished work, start the next startable plan, unblock members.
 MCP clients can toggle the same persisted state with `session_set_keep_warm`;
 the desktop row and Android session sheet read the same status.
 

@@ -77,6 +77,8 @@ internal data class PhoneScaffoldState(
     val pulls: Map<String, PullState>,
     val listedSessions: List<HelmSession>,
     val listedSessionIds: List<String>,
+    /** The sessions a left/right swipe cycles: unread ones plus the open one (SessionRows.swipeOrder). */
+    val swipeSessionIds: List<String>,
     val sessionFilter: com.potatomotato.helm.ui.sessions.SessionListFilterUi,
     val contextHistories: Map<String, ContextHistory>,
     val linkState: LinkState,
@@ -171,7 +173,7 @@ internal data class PhoneActionContext(
     val artifactRead: ArtifactRead,
     val edit: ArtifactEdit?,
     val uploadStates: Map<String, AttachmentUploadState>,
-    val listedSessionIds: List<String>,
+    val swipeSessionIds: List<String>,
     val pickHomeTab: (HomeTab) -> Unit,
     val taskLinks: TaskLinks,
     val spawnForPlan: (HelmPlanSummary) -> Unit,
@@ -377,7 +379,7 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             onSelectTab = home::chooseSessionTab,
             onOverflow = { home.destination = Destination.Sheet },
             onSwipeSession = { targetId, step ->
-                home.swipeSession(input.listedSessionIds, targetId, step, canSwipe = true)
+                home.swipeSession(input.swipeSessionIds, targetId, step, canSwipe = true)
             },
             onOpenArtifact = { home.selectArtifact(it.id) },
             onPreviewArtifact = { artifact ->
