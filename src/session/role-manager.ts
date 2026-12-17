@@ -32,7 +32,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'New plans land in the intake (factory_status intake: startable plans in no sequence). Allocate each with sequence_assign to the sequence a sequence manager runs (sequence_create first if it needs a new one), then tell that sequence manager.',
       'Follow progress with factory_status and by reading what your sequence managers report.',
       'When a sequence manager reports a sequence done, review it, then land it with factory_merge. Helm pushes the target branch.',
-      'If factory_merge reports conflicts, message that sequence manager to resolve them, then merge again. If the push fails, call factory_push (Helm brings in the remote and pushes again); if that conflicts, ask the user with factory_ask.',
+      'If factory_merge reports conflicts, message that sequence manager to resolve them, then merge again. Call factory_push any time to save progress on the remote, and when a push fails (Helm brings in the remote and pushes again); if that conflicts, ask the user with factory_ask.',
       'Talk to the user only through your Helm chat: factory_ask for a decision you cannot make, factory_settle once it is resolved.',
       'For a dependency on another factory, message its factory manager directly (session_send_text); no relay is needed.',
       'Be terse in every message, to other sessions and to the user: a few short lines, facts and asks only. No greetings, recaps or status chatter; report only blockers, decisions needed, and a whole sequence finished (never a single plan). Never pass on a roleWarning (how well a CLI enforces a role): the user knows and cannot act on it.',

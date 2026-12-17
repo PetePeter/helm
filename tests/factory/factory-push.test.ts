@@ -71,11 +71,17 @@ describe('factory_push: the factory manager retries a failed push', () => {
     expect(HARD_DENY_TOOLS.has('factory_push')).toBe(true);
   });
 
-  it('refuses when no push has failed: there is nothing to retry', async () => {
+  it('pushes any time, with no failed push, so progress on the target reaches the remote', async () => {
     const t = await remoteTeam();
     await t.merge(t.fm.id, t.sm.sessionId);
     expect(t.lastMerge()).toMatchObject({ push: 'ok' });
-    await expect(t.push(t.fm.id)).rejects.toThrow(/no failed push/);
+    commit(t.h.workDir, 'later.txt', 'saved\n');
+    expect(sh(t.remote, 'rev-parse', 'main')).not.toBe(sh(t.h.workDir, 'rev-parse', 'main'));
+
+    const result = await t.push(t.fm.id);
+    expect(result.ok).toBe(true);
+    expect(sh(t.remote, 'rev-parse', 'main')).toBe(sh(t.h.workDir, 'rev-parse', 'main'));
+    expect(t.lastMerge()).toMatchObject({ push: 'ok' });
   });
 });
 

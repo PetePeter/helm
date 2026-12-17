@@ -2001,8 +2001,8 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'factory_push',
-    title: 'Retry Factory Push',
-    description: 'Factory manager only: retry a push that failed after factory_merge landed on the target branch. Helm fetches the branch the target tracks, merges what the remote gained into the target branch in the main checkout (a merge, never a rebase: landed merges are not rewritten), then pushes. Every merge whose push failed takes the outcome. On a conflict with the remote the merge is aborted, nothing changes, the conflicting files are returned and the push stays failed: ask the user with factory_ask. Refused while the factory is paused, or when no push has failed.',
+    title: 'Push Factory Target Branch',
+    description: 'Factory manager only: push the target branch to its remote at any time, so progress is saved there rather than lost; also the retry after a push that failed when factory_merge landed. Helm fetches the branch the target tracks, merges what the remote gained into the target branch in the main checkout (a merge, never a rebase: landed merges are not rewritten), then pushes. Every merge whose push failed takes the outcome. On a conflict with the remote the merge is aborted, nothing changes, the conflicting files are returned and the push stays failed: ask the user with factory_ask. Refused while the factory is paused.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {

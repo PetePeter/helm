@@ -439,8 +439,9 @@ switches the user's branch or merges over their work).
   and only when the factory has `pushToRemote` on. A push failure is reported and
   does not undo the merge or the cleanup. Factory roles cannot push themselves; the
   hook policy denies raw `git push`, so Helm is the only pusher.
-- **Push retry** (`factory_push`, factory manager only, refused while paused or when no push
-  failed): no role may fetch or write the main checkout, so Helm does the "rebase" itself, as a
+- **Push** (`factory_push`, factory manager only, refused while paused): callable any time, so
+  progress on the target is saved on the remote rather than lost, and the retry after a failed
+  push. No role may fetch or write the main checkout, so Helm does the "rebase" itself, as a
   merge: fetch the branch the target tracks from the recorded URL, merge it into the target
   (`--no-ff`, with `factory_merge`'s clean-checkout checks; never a rebase, so landed merges are
   not rewritten), then the same push step. Every `failed` entry takes the outcome. A conflict

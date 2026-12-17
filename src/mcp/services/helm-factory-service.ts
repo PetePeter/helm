@@ -795,9 +795,10 @@ export class HelmFactoryService {
   }
 
   /**
-   * factory_push, the factory manager's retry of a failed push: fetch the target branch's remote, merge
-   * what it gained (no-ff, never a rebase, in the main checkout under the repository mutex), then push.
-   * Every merge whose push failed takes the outcome. A conflict with the remote is aborted and left
+   * factory_push, the factory manager's push of the target branch, callable any time so progress is
+   * saved on the remote rather than lost: fetch the target branch's remote, merge what it gained (no-ff,
+   * never a rebase, in the main checkout under the repository mutex), then push. Every merge whose push
+   * failed takes the outcome. A conflict with the remote is aborted and left
    * to the user: no role edits the main checkout.
    */
   async push(callerSessionId: string | undefined): Promise<FactoryMergeResult> {
@@ -805,9 +806,6 @@ export class HelmFactoryService {
     if (!caller?.factoryId || caller.factoryRoleId !== FACTORY_MANAGER_ROLE_ID) throw new Error('factory_push is for the factory manager of a factory');
     const factory = this.factories().mustGet(caller.factoryId);
     assertNotPaused(factory, 'pushed');
-    if (!factory.merges?.some(merge => merge.state === 'merged' && merge.push === 'failed')) {
-      throw new Error(`Factory "${factory.name}" has no failed push to retry: every landed merge is pushed or was never meant to be.`);
-    }
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
     const home = this.branchHome(caller, factory, factoryRepoDir(factory, project));
@@ -829,7 +827,7 @@ export class HelmFactoryService {
       const fetched: FactoryMergeStep = { step: 'fetch', ok: true, detail: upstream.commit ? `remote merged into ${factory.targetBranch} (${upstream.commit.slice(0, 8)})` : `${factory.targetBranch} already has everything the remote has` };
       const pushed = await this.pushStep(factory, home);
       this.factories().settleFailedPushes(factory.id, pushed.push);
-      logger.info(`[Factory] ${factory.name}: push retry ${pushed.step.ok ? 'pushed' : 'failed'} (caller ${caller.name})`);
+      logger.info(`[Factory] ${factory.name}: push ${pushed.step.ok ? 'pushed' : 'failed'} (caller ${caller.name})`);
       return { ok: pushed.step.ok, merged: !!upstream.commit, steps: [fetched, pushed.step] };
     });
   }
