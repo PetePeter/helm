@@ -308,7 +308,8 @@ function createWindow(): void {
       }
       lastReloadTime = now;
       logger.info('[Main] Attempting renderer reload after crash');
-      mainWindowReadyToShow = false;
+      // Only the renderer restarts: the window itself stays ready-to-show, and its 'ready-to-show'
+      // (a once-only event) will not fire again, so resetting that flag left the splash up forever.
       rendererStartupReady = false;
       createSplashWindow(windowIcon);
       mainWindow.webContents.reload();

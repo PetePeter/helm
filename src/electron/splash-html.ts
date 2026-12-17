@@ -42,13 +42,11 @@ export function buildSplashHtml(version: string, logoUrl?: string): string {
       color: var(--text);
     }
 
+    /* The frameless window is the card: Windows already draws its rounded edge, so a bordered
+       card inside it showed two borders. */
     .card {
       width: min(420px, calc(100vw - 40px));
       padding: 32px 28px;
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      background: var(--panel);
-      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
       text-align: center;
     }
 
