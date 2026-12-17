@@ -11,6 +11,7 @@ import { contextRing, resolveContextLimits } from '../../../src/session/context-
 import { describeQuotaUsage, quotaUsageLevel, type QuotaUsageReading } from '../../../src/session/quota-usage.js';
 import { getActivityColor } from '../../state-colors.js';
 import { resolveCliTypeRecord } from '../../utils.js';
+import { memberContextLimits } from '../../factory/member-context-limits.js';
 import { formatQuotaAsOf, formatQuotaBurn, formatQuotaResetIn, sessionContextUsageTitle } from '../../session-context-usage.js';
 import { useNow } from '../../composables/useNow.js';
 import { quotaBurn } from '../../../src/session/quota-burn.js';
@@ -31,6 +32,8 @@ const props = withDefaults(defineProps<{
   contextUsage?: SessionContextUsageSnapshot;
   quotaUsage?: SessionQuotaUsageSnapshot | null;
   contextHistory?: ContextUsageSample[];
+  /** A factory member's id: the user's per-factory limits for its role win over the CLI type's. */
+  sessionId?: string;
   /** Outer diameter in px. */
   size?: number;
 }>(), { size: 16 });
@@ -38,6 +41,7 @@ const props = withDefaults(defineProps<{
 const limits = computed(() => resolveContextLimits(
   props.cliType ? resolveCliTypeRecord(props.cliType) : null,
   props.contextUsage?.window,
+  memberContextLimits(props.sessionId, props.cliType),
 ));
 const ring = computed(() => (props.contextUsage ? contextRing(props.contextUsage.tokens, limits.value) : undefined));
 // Whole-pixel radii keep the stroke edges crisp; a fractional edge anti-aliases the gap away.

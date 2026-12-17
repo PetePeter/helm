@@ -19,10 +19,41 @@ export const isValidContextLimits = (l: ContextLimits | null | undefined): l is 
 export function resolveContextLimits(
   cli: ContextLimitsConfig | null | undefined,
   window: number | undefined,
+  /** A factory's own limits for the session's role and tool; wins over the CLI type's. */
+  override?: ContextLimits | null,
 ): ContextLimits | undefined {
+  if (isValidContextLimits(override)) return { amber: override.amber, red: override.red };
   if (isValidContextLimits(cli?.contextLimits)) return { amber: cli.contextLimits.amber, red: cli.contextLimits.red };
   if (!window || window <= 0) return undefined;
   return { amber: Math.round(window * AUTO_AMBER_FILL), red: Math.round(window * AUTO_RED_FILL) };
+}
+
+type FactoryLimitsMap = Partial<Record<string, Partial<Record<string, ContextLimits>>>>;
+interface FactoryMember { factoryRoleId?: string; cliType?: string }
+
+/** The factory's limits for this member's role and tool, if the user set any. */
+export function factoryContextLimitsFor(
+  factory: { contextLimits?: FactoryLimitsMap } | null | undefined,
+  member: FactoryMember,
+): ContextLimits | undefined {
+  if (!member.factoryRoleId || !member.cliType) return undefined;
+  const limits = factory?.contextLimits?.[member.factoryRoleId]?.[member.cliType];
+  return isValidContextLimits(limits) ? limits : undefined;
+}
+
+/** Stored form: only valid rows, empty roles dropped, undefined when nothing is left. */
+export function normalizeFactoryContextLimits(value: unknown): FactoryLimitsMap | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const out: FactoryLimitsMap = {};
+  for (const [role, tools] of Object.entries(value as Record<string, unknown>)) {
+    if (!tools || typeof tools !== 'object') continue;
+    const kept: Record<string, ContextLimits> = {};
+    for (const [cli, l] of Object.entries(tools as Record<string, ContextLimits>)) {
+      if (isValidContextLimits(l)) kept[cli] = { amber: l.amber, red: l.red };
+    }
+    if (Object.keys(kept).length) out[role] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Where red sits on the context ring, as a share of the circle (the auto rule's red/window). */

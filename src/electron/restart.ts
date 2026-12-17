@@ -14,6 +14,19 @@ export function relaunchArgsFor(argv: readonly string[], startupDelayMs: number)
     .concat([`--startup-delay=${startupDelayMs}`]);
 }
 
+/**
+ * How long a quitting Helm may take before it is killed. Electron's relauncher starts the new copy only
+ * once this process has exited; a main process that logs "App will quit" but never exits (seen on
+ * 2026-12-17: three such zombies, one relauncher waiting forever) means Helm never comes back.
+ */
+export const EXIT_WATCHDOG_MS = 20_000;
+
+/** The watchdog: a detached Node process (Electron's own binary as Node) that kills `pid` after `ms` if it is still alive. */
+export function exitWatchdogCommand(execPath: string, pid: number, ms: number): { command: string; args: string[]; env: Record<string, string> } {
+  const script = `setTimeout(()=>{try{process.kill(${pid})}catch{}},${ms})`;
+  return { command: execPath, args: ['-e', script], env: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
 export interface RestartableApp {
   releaseSingleInstanceLock(): void;
   relaunch(options: { args: string[] }): void;
@@ -22,9 +35,10 @@ export interface RestartableApp {
 
 export function restartApp(
   app: RestartableApp,
-  options: { argv: readonly string[]; startupDelayMs: number; holdsSingleInstanceLock: boolean },
+  options: { argv: readonly string[]; startupDelayMs: number; holdsSingleInstanceLock: boolean; armExitWatchdog?: () => void },
 ): void {
   if (options.holdsSingleInstanceLock) app.releaseSingleInstanceLock();
   app.relaunch({ args: relaunchArgsFor(options.argv, options.startupDelayMs) });
+  options.armExitWatchdog?.();
   app.quit();
 }

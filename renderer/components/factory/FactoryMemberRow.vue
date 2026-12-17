@@ -95,6 +95,7 @@ function openMenu(event: MouseEvent): void {
       <ContextRing
         :activity-level="view.activityLevel"
         :cli-type="view.session?.cliType"
+        :session-id="view.session?.id"
         :context-usage="view.session?.contextUsage"
         :context-history="view.session?.contextHistory"
       />

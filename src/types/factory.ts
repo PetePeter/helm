@@ -2,6 +2,7 @@
  * Software Factory types — roles layered on CLI types, and factory instances.
  * See docs/software-factory.md.
  */
+import type { ContextLimits } from '../session/context-limits.js';
 import type { FactoryCap, QuotaCapVerdict } from '../session/quota-cap.js';
 import type { QuotaUsageReading } from '../session/quota-usage.js';
 
@@ -72,7 +73,12 @@ export interface Factory {
   keepWarmWorkers?: boolean;
   /** Per spawned role, the tools it may run, each with its own cap; set by the user (session/factory-tool-pools.ts). */
   toolPools?: FactoryToolPools;
+  /** Per role, per tool: amber/red context limits that override the CLI type's own for this factory's members. Set only in the desktop UI. */
+  contextLimits?: FactoryContextLimits;
 }
+
+/** role id → CLI type id → limits. Separate from toolPools: the FM has no pool, and an FM's pool edit must not touch the user's limits. */
+export type FactoryContextLimits = Partial<Record<string, Partial<Record<string, ContextLimits>>>>;
 
 /** Roles whose tools the user sets per factory; the factory manager's is chosen when it is started. */
 export const FACTORY_POOL_ROLES = ['sequence-manager', 'worker', 'reviewer'] as const;
@@ -213,6 +219,7 @@ export interface FactoryNode {
   keepWarmManagers?: boolean;
   keepWarmWorkers?: boolean;
   toolPools?: FactoryToolPools;
+  contextLimits?: FactoryContextLimits;
   /** Live sessions whose role writes in a worktree. */
   workerCount: number;
   /** Plans of the project that could be started now. */

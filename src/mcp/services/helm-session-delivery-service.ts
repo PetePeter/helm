@@ -7,7 +7,8 @@ import type { ConfigLoader } from '../../config/loader.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { PtyManager } from '../../session/pty-manager.js';
 import type { SessionInfo, UserPromptSource } from '../../types/session.js';
-import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
+import { contextLevel, factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
+import type { Factory } from '../../types/factory.js';
 import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../../session/sequence-delivery.js';
 import { buildHelmMsgDirective, buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
 import type { ReminderDeliveryFn } from '../../session/reminder-delivery.js';
@@ -157,6 +158,12 @@ export class HelmSessionDeliveryService {
    * services are built. A setter keeps that ordering out of an already
    * ten-argument constructor chain.
    */
+  /** Late-bound: a member's factory, whose own amber/red limits win over the CLI type's. */
+  setFactoryLookup(lookup: (factoryId: string) => Factory | null): void {
+    this.factoryLookup = lookup;
+  }
+  private factoryLookup: ((factoryId: string) => Factory | null) | null = null;
+
   setHandoverDelivery(handover: HandoverArming): void {
     this.handover = handover;
   }
@@ -760,7 +767,8 @@ export class HelmSessionDeliveryService {
     const usage = session.contextUsage;
     const measuredAt = usage?.measuredAtIso ? Date.parse(usage.measuredAtIso) : Number.NaN;
     if (usage && measuredAt > at) {
-      const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), usage.window);
+      const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), usage.window,
+        factoryContextLimitsFor(session.factoryId ? this.factoryLookup?.(session.factoryId) : null, session));
       if (contextLevel(usage.tokens, limits) !== 'ok') return false;
     }
     logger.info(`[HelmSessionDelivery] ${tool} for "${session.name}" (${session.id}) answered as done: compacted ${Math.round((Date.now() - at) / 1000)}s ago, context green`);

@@ -297,6 +297,19 @@ tool with room, counting that role's live members per tool; it refuses when ever
 cap. Without a pool the spawner's `cliTypeId` is used and is required. `maxWorkers` still caps all
 workers together.
 
+**Context limits per role and tool.** In ⚙ Settings and the New factory form, each member tool row (and the
+factory manager's tool) takes its own amber/red token limits (`Factory.contextLimits`, role → tool →
+`{amber, red}`); blank = the CLI type's own. They win over the CLI type's limits everywhere a member's
+context level is judged: the row ring, the AMBER/RED alerts injected into the CLI, `session_get`/`session_list`,
+and the phone badge (`resolveContextLimits(cli, window, factoryContextLimitsFor(factory, session))` in
+`src/session/context-limits.ts`). They are kept apart from `toolPools` because the factory manager has no pool
+and a manager's `factory_update {toolPools}` must not touch them. **UI only**: `factory_create` and
+`factory_update` do not accept them, so no AI can raise its own ceiling.
+
+**No polling.** Managers wait by ending their turn; a member's message wakes them (`FACTORY_AUTONOMY` in
+`src/session/hooks/role-context.ts`). Terminal reads are limited to one per target per 5 minutes for every
+session (see [helm-mcp-protocol.md](helm-mcp-protocol.md#reading-session-output)).
+
 ```mermaid
 sequenceDiagram
     participant P as Parent session

@@ -3,7 +3,7 @@
  * while the old process still owns it exits silently. The lock must be released BEFORE relaunch/quit.
  */
 import { describe, expect, it } from 'vitest';
-import { relaunchArgsFor, restartApp } from '../../src/electron/restart.js';
+import { exitWatchdogCommand, relaunchArgsFor, restartApp } from '../../src/electron/restart.js';
 
 function fakeApp() {
   const calls: string[] = [];
@@ -26,6 +26,25 @@ describe('restartApp', () => {
     const app = fakeApp();
     restartApp(app, { argv: ['Helm.exe'], startupDelayMs: 3000, holdsSingleInstanceLock: false });
     expect(app.calls).toEqual(['relaunch:--startup-delay=3000', 'quit']);
+  });
+});
+
+describe('exit watchdog', () => {
+  it('arms after relaunch and before quit', () => {
+    const app = fakeApp();
+    restartApp(app, { argv: ['Helm.exe'], startupDelayMs: 3000, holdsSingleInstanceLock: false, armExitWatchdog: () => app.calls.push('watchdog') });
+    expect(app.calls).toEqual(['relaunch:--startup-delay=3000', 'watchdog', 'quit']);
+  });
+
+  it('kills a Helm that is still alive after the delay, and ignores one that already exited', async () => {
+    const { spawnSync, spawn } = await import('node:child_process');
+    const victim = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'ignore' });
+    const exited = new Promise<number | null>(resolve => victim.on('exit', code => resolve(code)));
+    const { command, args, env } = exitWatchdogCommand(process.execPath, victim.pid!, 100);
+    expect(spawnSync(command, args, { env: { ...process.env, ...env } }).status).toBe(0);
+    await exited;
+    const gone = exitWatchdogCommand(process.execPath, victim.pid!, 10);
+    expect(spawnSync(gone.command, gone.args, { env: { ...process.env, ...gone.env } }).status).toBe(0);
   });
 });
 

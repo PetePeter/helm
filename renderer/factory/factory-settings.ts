@@ -4,7 +4,8 @@
  * is caught at the field instead of as a rejected round trip.
  */
 
-import { DEFAULT_MAX_WORKERS, FACTORY_POOL_ROLES, MAX_FACTORY_WORKERS, type FactoryNode, type FactoryPoolRole, type FactoryToolPools, type RoleEnforcementTable } from '../../src/types/factory.js';
+import { isValidContextLimits, normalizeFactoryContextLimits } from '../../src/session/context-limits.js';
+import { DEFAULT_MAX_WORKERS, FACTORY_POOL_ROLES, MAX_FACTORY_WORKERS, type FactoryContextLimits, type FactoryNode, type FactoryPoolRole, type FactoryToolPools, type RoleEnforcementTable } from '../../src/types/factory.js';
 import { normalizeToolPools } from '../../src/session/factory-tool-pools.js';
 import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
 import { FACTORY_MANAGER_ROLE_ID, type FactoryPatch } from './factory-source.js';
@@ -19,6 +20,34 @@ export interface FactorySettingsDraft {
   keepWarmWorkers: boolean;
   /** Per role, the tools with their caps as edited (max arrives as input text). An empty list = the spawner picks. */
   toolPools: Record<FactoryPoolRole, Array<{ cliType: string; max: number | string }>>;
+  /** role id → tool → amber/red as typed; both blank = the tool's own limits. */
+  contextLimits: Record<string, Record<string, LimitDraft>>;
+}
+
+export interface LimitDraft { amber: number | string; red: number | string }
+
+export const CONTEXT_LIMITS_ERROR = 'Red must be above amber, both above 0.';
+
+function limitsDraft(limits?: FactoryContextLimits): FactorySettingsDraft['contextLimits'] {
+  return Object.fromEntries(Object.entries(limits ?? {}).map(([role, tools]) => [role, Object.fromEntries(
+    Object.entries(tools ?? {}).map(([cli, l]) => [cli, { amber: l?.amber ?? '', red: l?.red ?? '' }]),
+  )]));
+}
+
+const blank = (v: number | string) => typeof v === 'string' ? v.trim() === '' : !Number.isFinite(v);
+
+/** The limits as sent: blank rows dropped, a half-filled or inverted row is an error. */
+export function limitsFromDraft(draft: FactorySettingsDraft['contextLimits'] | undefined): { limits?: FactoryContextLimits; error?: string } {
+  const out: FactoryContextLimits = {};
+  for (const [role, tools] of Object.entries(draft ?? {})) {
+    for (const [cli, row] of Object.entries(tools)) {
+      if (blank(row.amber) && blank(row.red)) continue;
+      const limits = { amber: Number(row.amber), red: Number(row.red) };
+      if (!isValidContextLimits(limits)) return { error: CONTEXT_LIMITS_ERROR };
+      (out[role] ??= {})[cli] = limits;
+    }
+  }
+  return { limits: normalizeFactoryContextLimits(out) };
 }
 
 function poolsDraft(pools?: FactoryToolPools): FactorySettingsDraft['toolPools'] {
@@ -49,6 +78,7 @@ export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
     keepWarmManagers: factory.keepWarmManagers === true,
     keepWarmWorkers: factory.keepWarmWorkers === true,
     toolPools: poolsDraft(factory.toolPools),
+    contextLimits: limitsDraft(factory.contextLimits),
   };
 }
 
@@ -82,6 +112,9 @@ export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDr
   // Sent whole when anything changed: an emptied role must reach the backend as cleared.
   const pools = poolsFromDraft(draft.toolPools);
   if (draft.toolPools && JSON.stringify(pools ?? {}) !== JSON.stringify(normalizeToolPools(factory.toolPools) ?? {})) patch.toolPools = pools ?? {};
+  const { limits, error } = limitsFromDraft(draft.contextLimits);
+  if (error) errors.contextLimits = error;
+  else if (JSON.stringify(limits ?? {}) !== JSON.stringify(normalizeFactoryContextLimits(factory.contextLimits) ?? {})) patch.contextLimits = limits ?? {};
   return { patch, errors };
 }
 
@@ -102,7 +135,7 @@ export interface NewFactoryResult {
 
 /** Push starts off: the form turns it on once the project checkout is found to have a remote. */
 export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
-  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, toolPools: poolsDraft(), firstInstruction: '' };
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, toolPools: poolsDraft(), contextLimits: {}, firstInstruction: '' };
 }
 
 /** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */
@@ -115,9 +148,11 @@ export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
   const allErrors: NewFactoryResult['errors'] = { ...errors };
   if (!draft.projectId) allErrors.projectId = 'Choose a project.';
   if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
+  const { limits, error } = limitsFromDraft(draft.contextLimits);
+  if (error) allErrors.contextLimits = error;
   const prompt = draft.firstInstruction.trim();
   return {
-    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}), ...(poolsFromDraft(draft.toolPools) ? { toolPools: poolsFromDraft(draft.toolPools) } : {}) },
+    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}), ...(poolsFromDraft(draft.toolPools) ? { toolPools: poolsFromDraft(draft.toolPools) } : {}), ...(limits ? { contextLimits: limits } : {}) },
     manager: { cliType: draft.cliType, ...(prompt ? { initialPrompt: prompt } : {}) },
     errors: allErrors,
   };

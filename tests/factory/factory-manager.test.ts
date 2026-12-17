@@ -53,6 +53,18 @@ describe('FactoryManager', () => {
     expect(() => h.factories.update('nope', { name: 'x' })).toThrow(/Factory not found/);
   });
 
+  it('keeps per-role, per-tool context limits: drops invalid rows, survives unrelated edits and pool changes, clears on {}', () => {
+    const h = makeFactoryHarness();
+    const f = h.factories.create({
+      projectId: h.project.id, name: 'A', targetBranch: 'main',
+      contextLimits: { 'factory-manager': { claude: { amber: 80_000, red: 120_000 } }, worker: { codex: { amber: 200, red: 100 } } },
+    });
+    expect(f.contextLimits).toEqual({ 'factory-manager': { claude: { amber: 80_000, red: 120_000 } } });
+    const edited = h.factories.update(f.id, { maxWorkers: 4, toolPools: { worker: [{ cliType: 'claude', max: 2 }] } });
+    expect(edited.contextLimits).toEqual(f.contextLimits);
+    expect(h.factories.update(f.id, { contextLimits: {} }).contextLimits).toBeUndefined();
+  });
+
   it('refuses to delete while sessions are live in it, and allows it once they are gone', () => {
     const h = makeFactoryHarness();
     const f = h.factories.create({ projectId: h.project.id, name: 'A', targetBranch: 'main' });
@@ -129,6 +141,14 @@ describe('factory_* MCP tools', () => {
     expect(await call('factory_update', { factoryId: f.id, pushToRemote: false })).toMatchObject({ pushToRemote: false });
     await call('factory_delete', { factoryId: f.id });
     await expect(call('factory_get', { factoryId: f.id })).rejects.toThrow(/Factory not found/);
+  });
+
+  it('context limits are UI-only: factory_create and factory_update ignore them', async () => {
+    const { h, call } = setup();
+    const limits = { worker: { claude: { amber: 1000, red: 2000 } } };
+    const f = await call('factory_create', { projectId: h.project.id, name: 'A', targetBranch: 'main', contextLimits: limits }) as { id: string; contextLimits?: unknown };
+    expect(f.contextLimits).toBeUndefined();
+    expect(await call('factory_update', { factoryId: f.id, name: 'B', contextLimits: limits })).not.toHaveProperty('contextLimits');
   });
 
   it('factory_delete reports the live sessions that block it', async () => {

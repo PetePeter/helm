@@ -9,6 +9,8 @@ import EmptyState from '../common/EmptyState.vue';
 import FactoryLane from './FactoryLane.vue';
 import FactoryMemberRow from './FactoryMemberRow.vue';
 import { useSessionPreviews } from '../../composables/useSessionPreviews.js';
+import { sessionsState } from '../../screens/sessions-state.js';
+import { resolveSessionPreviewLines } from '../../session-preview-lines.js';
 import { BOARD_STAGE_LABELS, BOARD_STAGES, boardGridColumns, type BoardLane, type FactoryBoard } from '../../factory/factory-board.js';
 import type { MemberSessionView } from '../../factory/factory-tree.js';
 import type { FactorySessionView } from '../../factory/factory-navigator.js';
@@ -26,7 +28,8 @@ const emit = defineEmits<{
 const forward = (id: string, view: FactorySessionView) => emit('open', id, view);
 
 const { linesFor } = useSessionPreviews();
-const previewSource = (sessionId: string) => linesFor(sessionId);
+// Same depth as the session list's previews (Settings → Session list → Preview lines).
+const previewSource = (sessionId: string) => linesFor(sessionId, resolveSessionPreviewLines(sessionsState.groupPrefs));
 const gridColumns = boardGridColumns();
 
 const stageCounts = computed(() => Object.fromEntries(BOARD_STAGES.map(stage => [

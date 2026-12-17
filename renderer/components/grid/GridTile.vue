@@ -107,6 +107,7 @@ function onHeaderDoubleClick(event: MouseEvent): void {
       <ContextRing
         :activity-level="session?.activityLevel ?? 'idle'"
         :cli-type="session?.cliType"
+        :session-id="session?.id"
         :context-usage="session?.contextUsage"
         :quota-usage="session?.quotaUsage"
         :context-history="session?.contextHistory"

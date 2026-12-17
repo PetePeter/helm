@@ -92,6 +92,19 @@ function addPoolTool(role: PoolRoleId): void {
   const tool = poolChoices(role)[0];
   if (tool) draft.toolPools[role].push({ cliType: tool, max: 1 });
 }
+/** The factory manager's tool: the one being picked (New factory) or the live manager's. */
+const managerTool = computed(() => {
+  if (creating) return draft.cliType;
+  const root = props.factory?.members.find(member => member.roleId === FACTORY_MANAGER_ROLE_ID);
+  return root ? app.state.sessions.find(s => s.id === root.sessionId)?.cliType ?? '' : '';
+});
+/** Every shown tool row gets an amber/red slot, so the inputs can bind; blank slots are dropped on save. */
+watch([() => draft.toolPools, managerTool], () => {
+  const rows: Array<[string, string]> = POOL_ROWS.flatMap(role => draft.toolPools[role.id].map(row => [role.id, row.cliType] as [string, string]));
+  if (managerTool.value) rows.push([FACTORY_MANAGER_ROLE_ID, managerTool.value]);
+  for (const [role, cli] of rows) (draft.contextLimits[role] ??= {})[cli] ??= { amber: '', red: '' };
+}, { deep: true, immediate: true });
+const limitSlot = (role: string, cli: string) => draft.contextLimits[role]?.[cli];
 /** The dropdown's "+ New branch…" entry: a value no git branch can have. */
 const NEW_BRANCH = '\u0000new-branch';
 const BRANCH_PREFIX = 'feature/';
@@ -234,7 +247,7 @@ async function save(): Promise<void> {
 
     <!-- Editable any time; applies to the next spawn. An empty role is the spawner's choice. -->
     <fieldset class="factory-settings__section">
-      <legend>Member tools (each tool's max at once)</legend>
+      <legend>Member tools (each tool's max at once; amber / red context tokens, blank = the tool's own)</legend>
       <div v-for="role in POOL_ROWS" :key="role.id" class="factory-settings__field" :data-pool="role.id">
         <span>{{ role.label }}<template v-if="!draft.toolPools[role.id].length"> — chosen by its manager</template></span>
         <div v-for="(row, index) in draft.toolPools[role.id]" :key="row.cliType" class="factory-settings__row">
@@ -243,9 +256,22 @@ async function save(): Promise<void> {
             <option v-for="tool in poolChoices(role.id)" :key="tool" :value="tool">{{ getCliDisplayName(tool) }}</option>
           </select>
           <input v-model="row.max" class="focusable factory-settings__max" type="number" min="0" step="1" :aria-label="`${role.label} tool ${index + 1} max`" />
+          <template v-if="limitSlot(role.id, row.cliType)">
+            <input v-model="limitSlot(role.id, row.cliType)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="amber" :aria-label="`${role.label} tool ${index + 1} amber above (tokens)`" />
+            <input v-model="limitSlot(role.id, row.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="red" :aria-label="`${role.label} tool ${index + 1} red above (tokens)`" />
+          </template>
           <AppButton variant="ghost" size="sm" class="focusable" :aria-label="`Remove ${role.label} tool ${index + 1}`" @click="draft.toolPools[role.id].splice(index, 1)">✕</AppButton>
         </div>
         <AppButton v-if="poolChoices(role.id).length" variant="secondary" size="sm" class="focusable" :aria-label="`Add ${role.label} tool`" @click="addPoolTool(role.id)">＋ Tool</AppButton>
+      </div>
+      <small v-if="errors.contextLimits" class="factory-settings__error" role="alert">{{ errors.contextLimits }}</small>
+    </fieldset>
+
+    <fieldset v-if="!creating && managerTool && limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)" class="factory-settings__section">
+      <legend>Factory manager context ({{ getCliDisplayName(managerTool) }}; blank = the tool's own)</legend>
+      <div class="factory-settings__row">
+        <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="amber" aria-label="Factory manager amber above (tokens)" />
+        <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)!.red" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="red" aria-label="Factory manager red above (tokens)" />
       </div>
     </fieldset>
 
@@ -258,6 +284,10 @@ async function save(): Promise<void> {
             <option v-for="tool in tools" :key="tool" :value="tool">{{ toolLabel(tool) }}</option>
           </select>
           <Badge v-if="toolLevel" :tone="ENFORCEMENT_TONES[toolLevel]">{{ ENFORCEMENT_LABELS[toolLevel] }}</Badge>
+          <template v-if="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)">
+            <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="amber" aria-label="Factory manager amber above (tokens)" />
+            <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="red" aria-label="Factory manager red above (tokens)" />
+          </template>
         </span>
         <small v-if="errors.cliType" class="factory-settings__error">{{ errors.cliType }}</small>
       </label>
@@ -320,6 +350,7 @@ async function save(): Promise<void> {
 .factory-settings__row { display: flex; align-items: center; gap: var(--spacing-sm); }
 .factory-settings__row select { flex: 1; min-width: 0; }
 .factory-settings__max { width: 4.5em; }
+.factory-settings__limit { width: 7em; }
 .factory-settings__field input,
 .factory-settings__field select,
 .factory-settings__field textarea {

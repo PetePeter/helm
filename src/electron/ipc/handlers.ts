@@ -154,7 +154,7 @@ import { ensureOperatorHome } from '../../session/operator-home.js';
 import { ContextInjector, RING_ME_PREFIX } from '../../session/hooks/context-injector.js';
 import { withDisabledHookInjections } from '../../session/hooks/hook-injections.js';
 import { getRingMemoryRequests } from '../../session/memory-idea-policy.js';
-import { resolveContextLimits } from '../../session/context-limits.js';
+import { factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
 import { openTaskLines } from '../../session/operator-tasks.js';
 import { createHooksInstalledFn, createRulesViaHooksFn } from '../../session/hooks/hook-capability.js';
 import { trackHookedSessions } from '../../session/hooks/hooked-sessions.js';
@@ -848,7 +848,8 @@ export function registerIPCHandlers(
     getContextLimits: (session) => {
       const owner = registry.getRequiredRuntime(session.userProfileId ?? '1');
       const cli = owner.configLoader.getCliTypeEntry(session.cliType);
-      return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow);
+      const factory = session.factoryId ? owner.factoryManager.get(session.factoryId) : null;
+      return resolveContextLimits(cli, session.contextUsage?.window ?? cli?.contextWindow, factoryContextLimitsFor(factory, session));
     },
     getRoleContext: roleContextOf,
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),

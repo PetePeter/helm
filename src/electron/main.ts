@@ -33,7 +33,8 @@ import { migrateProfileConfig } from '../config/profile-config-migration.js';
 import { getActiveSandbox, isServiceAllowed } from '../utils/sandbox-state.js';
 import { removeSandboxRuntimeInfo, sandboxTitlePrefix } from '../utils/sandbox.js';
 import { finalizeSandboxStartup, runSandboxStartupStep, seedSandboxIfRequested } from './sandbox-startup.js';
-import { restartApp } from './restart.js';
+import { spawn } from 'node:child_process';
+import { EXIT_WATCHDOG_MS, exitWatchdogCommand, restartApp } from './restart.js';
 
 // Register the custom schemes as privileged BEFORE app is ready.
 // standard+secure makes them behave like https for CSP/CORS; supportFetchAPI
@@ -490,6 +491,14 @@ app.whenReady().then(async () => {
       startupDelayMs: RESTART_STARTUP_DELAY_MS,
       // Only a sandbox takes the lock (see above); the real instance never has one to release.
       holdsSingleInstanceLock: sandbox !== null,
+      armExitWatchdog: () => {
+        try {
+          const { command, args, env } = exitWatchdogCommand(process.execPath, process.pid, EXIT_WATCHDOG_MS);
+          spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...env } }).unref();
+        } catch (err) {
+          logger.warn(`[Main] Exit watchdog not armed: ${err}`);
+        }
+      },
     });
   });
 

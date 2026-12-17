@@ -3,6 +3,7 @@ import AppButton from '../common/AppButton.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { contextLevel, resolveContextLimits } from '../../../src/session/context-limits.js';
 import { useAppStore } from '../../stores/app.js';
+import { memberContextLimits } from '../../factory/member-context-limits.js';
 import { useChatStore, type ChatThreadMessage } from '../../stores/chat.js';
 import { getActivityColor } from '../../state-colors.js';
 import { getCliDisplayName, resolveCliTypeRecord } from '../../utils.js';
@@ -38,7 +39,7 @@ const attachment = computed(() => selectedSession.value ? chat.attachmentFor(sel
 const attachmentDetails = computed(() => selectedSession.value ? chat.attachmentDetailsFor(selectedSession.value.id) : null);
 const selectedUsage = computed(() => selectedSession.value?.contextUsage);
 const selectedContextLimits = computed(() => selectedSession.value
-  ? resolveContextLimits(resolveCliTypeRecord(selectedSession.value.cliType), selectedUsage.value?.window)
+  ? resolveContextLimits(resolveCliTypeRecord(selectedSession.value.cliType), selectedUsage.value?.window, memberContextLimits(selectedSession.value.id, selectedSession.value.cliType))
   : undefined);
 const selectedContextLevel = computed(() => selectedUsage.value
   ? contextLevel(selectedUsage.value.tokens, selectedContextLimits.value)

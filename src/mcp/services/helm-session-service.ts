@@ -26,7 +26,7 @@ import { keepWarmFor } from '../../session/keep-warmer.js';
 import { applyKeepWarmOnSpawn } from '../../session/factory-keep-warm.js';
 import type { Factory } from '../../types/factory.js';
 import { resolveSessionContextSize, type ApiSessionContextSize, type SessionContextSize } from '../../session/context-size.js';
-import { contextLevel, resolveContextLimits } from '../../session/context-limits.js';
+import { contextLevel, factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
 import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../session/quota-usage.js';
 import { sharedTranscriptUsageCache, type TranscriptUsageCache } from '../../session/transcript-usage-cache.js';
 import type { TranscriptUsageResult } from '../../session/transcript-usage.js';
@@ -199,6 +199,9 @@ export class HelmSessionService {
     this.factoryLookup = lookup;
   }
   private factoryLookup: ((factoryId: string) => Factory | null) | null = null;
+  private factoryLimitsFor(session: SessionInfo) {
+    return factoryContextLimitsFor(session.factoryId ? this.factoryLookup?.(session.factoryId) : null, session);
+  }
 
   /** Late-bound: carries a session's artifacts to the session that continues it. */
   setSessionArtifactCopier(copier: (fromSessionId: string, toSessionId: string) => (() => void) | void): void {
@@ -269,7 +272,7 @@ export class HelmSessionService {
   private contextWithLevel(session: SessionInfo, source: ContextSource = 'fresh'): SessionContextSize {
     const context = this.contextSizeFor(session, source);
     if (!context.known) return context;
-    const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), context.window);
+    const limits = resolveContextLimits(this.configLoader.getCliTypeEntry(session.cliType), context.window, this.factoryLimitsFor(session));
     return {
       ...context,
       ...(limits ? { limits } : {}),
@@ -642,7 +645,8 @@ export class HelmSessionService {
     if (!Number.isInteger(requestedLines) || requestedLines < 1) {
       throw new Error('lines must be a positive integer');
     }
-    this.terminalReads.take(callerSessionId, session.id);
+    // A session in its first minutes may sit on a trust/permission prompt: its creator reads, answers, rereads.
+    if (!this.terminalReads.isStartup(session.createdAt)) this.terminalReads.take(callerSessionId, session.id);
 
     const screen = mode === 'screen'
       ? await this.ptyManager.getTerminalScreenTail(session.id, requestedLines)

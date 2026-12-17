@@ -1219,7 +1219,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_read_terminal',
     title: 'Read Session Terminal',
-    description: 'Read the terminal tail or rendered terminal screen for any known session by sessionId or exact name. Raw mode preserves raw ANSI escape sequences; stripped mode removes them. Limited to one read per target session every 5 minutes per calling session — busy polling is refused; end your turn and wait for a message instead. Useful ~5s after session_create to clear trust/permission prompts. lines must be a positive integer (buffer holds up to 500). mode is raw, stripped (default), both, or screen; screen applies terminal cursor and erase controls and preserves blank rows.',
+    description: 'Read the terminal tail or rendered terminal screen for any known session by sessionId or exact name. Raw mode preserves raw ANSI escape sequences; stripped mode removes them. Limited to one read per target session every 5 minutes per calling session — busy polling is refused; end your turn and wait for a message instead. A session in its first 5 minutes is exempt, so you can read ~5s after session_create, answer a trust/permission prompt, and reread. lines must be a positive integer (buffer holds up to 500). mode is raw, stripped (default), both, or screen; screen applies terminal cursor and erase controls and preserves blank rows.',
     inputSchema: {
       type: 'object',
       properties: {

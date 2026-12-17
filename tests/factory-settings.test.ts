@@ -26,13 +26,38 @@ describe('buildFactoryPatch', () => {
   });
 });
 
+describe('factory context limits in the form', () => {
+  const base = factory('f', [], { name: 'A', targetBranch: 'main', maxWorkers: 3, pushToRemote: true });
+
+  it('blank rows mean the tool\'s own limits and send nothing; an edit sends the whole map; emptying clears it', () => {
+    const draft = { ...draftFromFactory(base), contextLimits: { worker: { codex: { amber: '', red: '' } } } };
+    expect(buildFactoryPatch(base, draft).patch).toEqual({});
+    draft.contextLimits.worker.codex = { amber: '1000', red: '2000' };
+    expect(buildFactoryPatch(base, draft).patch).toEqual({ contextLimits: { worker: { codex: { amber: 1000, red: 2000 } } } });
+    const withLimits = { ...base, contextLimits: { worker: { codex: { amber: 1000, red: 2000 } } } };
+    expect(buildFactoryPatch(withLimits, draftFromFactory(withLimits)).patch).toEqual({});
+    expect(buildFactoryPatch(withLimits, { ...draftFromFactory(withLimits), contextLimits: { worker: { codex: { amber: '', red: '' } } } }).patch).toEqual({ contextLimits: {} });
+  });
+
+  it('refuses a half-filled or inverted pair', () => {
+    for (const row of [{ amber: '1000', red: '' }, { amber: '2000', red: '1000' }, { amber: '0', red: '5' }]) {
+      expect(buildFactoryPatch(base, { ...draftFromFactory(base), contextLimits: { worker: { codex: row } } }).errors.contextLimits).toBeTruthy();
+    }
+  });
+
+  it('New factory sends the factory manager\'s limits with the factory', () => {
+    const d = { ...newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' }), name: 'A', contextLimits: { 'factory-manager': { 'claude-code': { amber: 80000, red: 120000 } } } };
+    expect(buildFactoryCreate(d).factory.contextLimits).toEqual({ 'factory-manager': { 'claude-code': { amber: 80000, red: 120000 } } });
+  });
+});
+
 describe('buildFactoryCreate (New factory)', () => {
   const draft = () => ({ ...newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' }), name: 'Alpha' });
 
   it('defaults to the given project, branch and tool, the default worker cap, and push off (on only once a remote is found)', () => {
     expect(newFactoryDraft({ projectId: 'p1', targetBranch: 'main', cliType: 'claude-code' })).toEqual({
       projectId: 'p1', name: '', targetBranch: 'main', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, cliType: 'claude-code', firstInstruction: '',
-      toolPools: { 'sequence-manager': [], worker: [], reviewer: [] },
+      toolPools: { 'sequence-manager': [], worker: [], reviewer: [] }, contextLimits: {},
     });
   });
 

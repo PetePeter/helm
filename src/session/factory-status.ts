@@ -59,6 +59,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     ...(factory.keepWarmManagers ? { keepWarmManagers: true } : {}),
     ...(factory.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
     ...(factory.toolPools ? { toolPools: structuredClone(factory.toolPools) } : {}),
+    ...(factory.contextLimits ? { contextLimits: structuredClone(factory.contextLimits) } : {}),
     workerCount: members.filter(s => s.factoryRoleId && source.roleWrite(s.factoryRoleId) === 'worktree').length,
     readyCount: startable.length,
     intake,

@@ -10,6 +10,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { appendEvent } from './factory-event-log.js';
 import { normalizeToolPools } from './factory-tool-pools.js';
+import { normalizeFactoryContextLimits } from './context-limits.js';
 import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
 
 /** The note on an ask the user answered without the asker calling factory_settle. */
@@ -42,8 +43,13 @@ function withToolPools(value: unknown): { toolPools?: Factory['toolPools'] } {
   return pools ? { toolPools: pools } : {};
 }
 
-export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'repoPath' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
-export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools'>>;
+function withContextLimits(value: unknown): { contextLimits?: Factory['contextLimits'] } {
+  const limits = normalizeFactoryContextLimits(value);
+  return limits ? { contextLimits: limits } : {};
+}
+
+export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'repoPath' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools' | 'contextLimits'>>;
+export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools' | 'contextLimits'>>;
 
 /** Which keep-warm toggle a role follows: managers (FM + SM) or workers (everything else, reviewers included). */
 export type KeepWarmGroup = 'managers' | 'workers';
@@ -85,6 +91,7 @@ export class FactoryManager extends EventEmitter {
       ...(params.keepWarmManagers !== false ? { keepWarmManagers: true } : {}),
       ...(params.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
       ...withToolPools(params.toolPools),
+      ...withContextLimits(params.contextLimits),
     });
     this.factories.set(factory.id, factory);
     this.changed();
@@ -94,7 +101,7 @@ export class FactoryManager extends EventEmitter {
   update(id: string, update: UpdateFactoryParams): Factory {
     const existing = this.mustGet(id);
     // The recorded push URL belongs to a branch and a decision to push: change either and it is re-learned.
-    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, toolPools: oldPools, ...withoutUrl } = existing;
+    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, toolPools: oldPools, contextLimits: oldLimits, ...withoutUrl } = existing;
     const managers = update.keepWarmManagers ?? wasManagers === true;
     const workers = update.keepWarmWorkers ?? wasWorkers === true;
     const keepUrl = recordedUrl !== undefined
@@ -110,6 +117,7 @@ export class FactoryManager extends EventEmitter {
       ...(managers ? { keepWarmManagers: true } : {}),
       ...(workers ? { keepWarmWorkers: true } : {}),
       ...withToolPools(update.toolPools !== undefined ? update.toolPools : oldPools),
+      ...withContextLimits(update.contextLimits !== undefined ? update.contextLimits : oldLimits),
     });
     this.factories.set(id, factory);
     this.changed();

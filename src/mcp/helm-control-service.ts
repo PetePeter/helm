@@ -724,6 +724,8 @@ export class HelmControlService extends EventEmitter {
     this.factoryManager = manager;
     manager.on('keep-warm', (change: FactoryKeepWarmChange) => applyKeepWarmChange(this.sessionManager, change));
     this.sessionService.setFactoryLookup(id => manager.get(id));
+    this.chatService.setFactoryLookup(id => manager.get(id));
+    this.sessionDelivery.setFactoryLookup(id => manager.get(id));
     this.sessionService.setFactoryNameLookup(id => manager.get(id)?.name);
     this.sessionService.setPendingMover((from, to) => { manager.movePending(from, to); });
     // A session that asked the user a question and then closes can never settle it; the factory's one slot would stay taken.

@@ -38,6 +38,16 @@ describe('TerminalReadLimiter', () => {
     expect(() => l.take('fm', 'w1')).not.toThrow();
   });
 
+  it('a session younger than the window counts as starting up', () => {
+    const { l, advance } = limiter();
+    const created = 1_000_000;
+    advance(60_000);
+    expect(l.isStartup(created)).toBe(true);
+    advance(240_000);
+    expect(l.isStartup(created)).toBe(false);
+    expect(l.isStartup(undefined)).toBe(false);
+  });
+
   it('never limits callers without a session (user UI, phone)', () => {
     const { l } = limiter();
     l.take(undefined, 'w1');

@@ -281,6 +281,27 @@ describe('FactoryPane', () => {
     expect(update).toHaveBeenCalledWith('f1', { toolPools: { worker: [{ cliType: 'claude-code', max: 1 }, { cliType: 'codex', max: 3 }] } });
   });
 
+  it('sets amber/red context limits per member tool; an inverted pair stays on the form', async () => {
+    useAppStore().state.cliTypes = ['claude-code'];
+    const w = await mountPane();
+    await w.findAll('button').find(b => b.text().includes('Settings'))!.trigger('click');
+    const form = w.find('form.factory-settings');
+    await form.find('[aria-label="Add Workers tool"]').trigger('click');
+    await form.find('input[aria-label="Workers tool 1 amber above (tokens)"]').setValue('90000');
+    await form.find('input[aria-label="Workers tool 1 red above (tokens)"]').setValue('50000');
+    await form.trigger('submit');
+    await flushPromises();
+    expect(update).not.toHaveBeenCalled();
+    expect(form.text()).toContain('Red must be above amber');
+    await form.find('input[aria-label="Workers tool 1 red above (tokens)"]').setValue('120000');
+    await form.trigger('submit');
+    await flushPromises();
+    expect(update).toHaveBeenCalledWith('f1', {
+      toolPools: { worker: [{ cliType: 'claude-code', max: 1 }] },
+      contextLimits: { worker: { 'claude-code': { amber: 90000, red: 120000 } } },
+    });
+  });
+
   it('keeps the form open with the backend\'s reason when an update is refused', async () => {
     update.mockRejectedValue(new Error("Error invoking remote method 'factory:update': Error: Branch wip/x does not exist"));
     const w = await mountPane();
@@ -510,7 +531,7 @@ describe('FactoryPane', () => {
       await w.find('[data-focus-id="factory:new"]').trigger('click');
       await flushPromises();
       const labels = w.find('form[aria-label="New factory"]').findAll('.focusable').map(el => el.attributes('aria-label') ?? el.text());
-      expect(labels).toEqual(['Project', 'Factory name', 'Target branch', 'Max workers', '', 'Keep managers warm', 'Keep workers warm', 'Add Sequence managers tool', 'Add Workers tool', 'Add Reviewers tool', 'Factory manager tool', 'First instruction', 'Create', 'Cancel']);
+      expect(labels).toEqual(['Project', 'Factory name', 'Target branch', 'Max workers', '', 'Keep managers warm', 'Keep workers warm', 'Add Sequence managers tool', 'Add Workers tool', 'Add Reviewers tool', 'Factory manager tool', 'Factory manager amber above (tokens)', 'Factory manager red above (tokens)', 'First instruction', 'Create', 'Cancel']);
     });
   });
 });

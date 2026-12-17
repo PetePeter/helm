@@ -192,6 +192,7 @@ function onDrop(e: DragEvent): void {
           :size="14"
           :activity-level="session.activityLevel"
           :cli-type="stateSession(session.id)?.cliType"
+          :session-id="session.id"
           :context-usage="stateSession(session.id)?.contextUsage"
           :quota-usage="stateSession(session.id)?.quotaUsage"
           :context-history="stateSession(session.id)?.contextHistory"

@@ -5,7 +5,8 @@ import type { SessionManager } from '../../session/manager.js';
 import type { ChatBroker } from '../../session/chat/chat-broker.js';
 import type { ChatOutboundMessage, ChatTurnUsage } from '../../session/chat/chat-bridge.js';
 import { resolveSessionContextSize } from '../../session/context-size.js';
-import { resolveContextLimits } from '../../session/context-limits.js';
+import { factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
+import type { Factory } from '../../types/factory.js';
 import type { SessionInfo } from '../../types/session.js';
 
 export type ChatAttachmentInspection =
@@ -37,6 +38,12 @@ export class HelmChatService {
     private readonly configLoader: ConfigLoader,
     private readonly sessionManager: SessionManager,
   ) {}
+
+  /** Late-bound: a member's factory, whose own amber/red limits win over the CLI type's. */
+  setFactoryLookup(lookup: (factoryId: string) => Factory | null): void {
+    this.factoryLookup = lookup;
+  }
+  private factoryLookup: ((factoryId: string) => Factory | null) | null = null;
 
   setChatBroker(broker: ChatBroker | null): void {
     this.chatBroker = broker;
@@ -91,7 +98,8 @@ export class HelmChatService {
   private usageBadge(session: SessionInfo, reported: ChatTurnUsage | undefined): ChatTurnUsage | undefined {
     const cliEntry = this.configLoader.getCliTypeEntry(session.cliType);
     const usage = this.contextUsage(session, reported, cliEntry);
-    const limits = usage && resolveContextLimits(cliEntry, usage.contextWindow);
+    const limits = usage && resolveContextLimits(cliEntry, usage.contextWindow,
+      factoryContextLimitsFor(session.factoryId ? this.factoryLookup?.(session.factoryId) : null, session));
     return limits ? { ...usage, contextAmber: limits.amber, contextRed: limits.red } : usage;
   }
 

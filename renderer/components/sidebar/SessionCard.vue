@@ -556,6 +556,7 @@ function onCardClick(e: MouseEvent): void {
         <ContextRing
           :activity-level="activityLevel"
           :cli-type="session.cliType"
+          :session-id="session.id"
           :context-usage="session.contextUsage"
           :quota-usage="session.quotaUsage"
           :context-history="session.contextHistory"

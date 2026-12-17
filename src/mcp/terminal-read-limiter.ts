@@ -32,6 +32,11 @@ export class TerminalReadLimiter {
     this.lastRead.set(key, now);
   }
 
+  /** True while a session is younger than the window: startup prompts need read → answer → reread. */
+  isStartup(createdAt: number | undefined): boolean {
+    return createdAt !== undefined && this.now() - createdAt < this.windowMs;
+  }
+
   private prune(now: number): void {
     for (const [key, at] of this.lastRead) {
       if (now - at >= this.windowMs) this.lastRead.delete(key);

@@ -1179,6 +1179,13 @@ describe('HelmControlService.readSessionTerminal', () => {
     await service.readSessionTerminal('s1', 10, 'both');
     await expect(service.readSessionTerminal('s1', 10, 'both')).resolves.toBeTruthy();
   });
+
+  it('does not limit reads of a session still starting up (trust prompts: read, answer, reread)', async () => {
+    const { service, sessionManager } = makeService();
+    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({ id: 's1', name: 'Claude', cliType: 'claude-code', workingDir: '/work', createdAt: Date.now() });
+    await service.readSessionTerminal('s1', 10, 'both', false, 'creator');
+    await expect(service.readSessionTerminal('s1', 10, 'both', false, 'creator')).resolves.toBeTruthy();
+  });
 });
 
 describe('HelmControlService plan attachments', () => {
