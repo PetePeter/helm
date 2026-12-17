@@ -919,6 +919,7 @@ export async function callMcpTool(
           typeof args.lines === 'number' ? args.lines : undefined,
           asTerminalReadMode(args.mode),
           typeof args.stripBlankLines === 'boolean' ? args.stripBlankLines : undefined,
+          authContext.sessionId,
         );
       case 'session_plan_claim':
         return service.claimSessionPlan(

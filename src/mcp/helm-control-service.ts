@@ -2544,8 +2544,8 @@ export class HelmControlService extends EventEmitter {
       : this.restartHelm(false);
   }
 
-  readSessionTerminal(sessionRef: string, requestedLines?: number, mode?: TerminalReadMode, stripBlankLines?: boolean) {
-    return this.sessionService.readSessionTerminal(sessionRef, requestedLines, mode, stripBlankLines);
+  readSessionTerminal(sessionRef: string, requestedLines?: number, mode?: TerminalReadMode, stripBlankLines?: boolean, callerSessionId?: string) {
+    return this.sessionService.readSessionTerminal(sessionRef, requestedLines, mode, stripBlankLines, callerSessionId);
   }
 
   claimSessionPlan(sessionRef: string, planId: string) {

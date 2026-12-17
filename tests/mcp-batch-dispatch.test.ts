@@ -62,6 +62,6 @@ describe('session_read_terminal default mode', () => {
     const readSessionTerminal = vi.fn(() => ({ lines: [] }));
     const deps = { service: { readSessionTerminal }, setPlanStateWithValidation: vi.fn(), completePlanWithValidation: vi.fn() } as any;
     await callMcpTool(deps, 'session_read_terminal', { sessionId: 's1', lines: 20 }, AUTH);
-    expect(readSessionTerminal).toHaveBeenCalledWith('s1', 20, 'stripped', undefined);
+    expect(readSessionTerminal).toHaveBeenCalledWith('s1', 20, 'stripped', undefined, AUTH.sessionId);
   });
 });

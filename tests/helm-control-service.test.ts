@@ -775,7 +775,7 @@ describe('HelmControlService.getSessionInfo', () => {
     const sendTextGuide = service.resolveSkill('session-send-text');
     expect(sendTextGuide).toBeDefined();
     expect(sendTextGuide!.body).toContain('submits it automatically');
-    expect(sendTextGuide!.body).toContain('session_read_terminal');
+    expect(sendTextGuide!.body).toContain('Never poll');
   });
 
   it('exposes notification guide content via system skills', () => {
@@ -1168,6 +1168,16 @@ describe('HelmControlService.readSessionTerminal', () => {
   it('rejects invalid line counts', async () => {
     const { service } = makeService();
     await expect(service.readSessionTerminal('s1', 0, 'raw')).rejects.toThrow('lines must be a positive integer');
+  });
+
+  it('refuses a session re-reading the same terminal within 5 minutes; the user is never limited', async () => {
+    const { service, sessionManager } = makeService();
+    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({ id: 's1', name: 'Claude', cliType: 'claude-code', workingDir: '/work' });
+
+    await service.readSessionTerminal('s1', 10, 'both', false, 'fm');
+    await expect(service.readSessionTerminal('s1', 10, 'both', false, 'fm')).rejects.toThrow(/Busy polling is discouraged.*Retry in \d+ seconds/);
+    await service.readSessionTerminal('s1', 10, 'both');
+    await expect(service.readSessionTerminal('s1', 10, 'both')).resolves.toBeTruthy();
   });
 });
 

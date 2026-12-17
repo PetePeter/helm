@@ -13,8 +13,9 @@ describe('buildSessionSendTextGuide', () => {
     expect(guide).toContain('session_send_text');
   });
 
-  it('enforces 10-minute poll interval', () => {
-    expect(guide).toContain('10 minutes');
+  it('forbids polling: the reply wakes the sender', () => {
+    expect(guide).toContain('Never poll');
+    expect(guide).not.toContain('Poll session_read_terminal');
   });
 
   it('documents expectsResponse', () => {

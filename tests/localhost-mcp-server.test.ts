@@ -309,9 +309,9 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     expect(planSetStateTool.description).toContain('ready');
     expect(planSetStateTool.description).not.toContain('session_set_working_plan');
     expect(sendTextTool.description).toContain('always submitted atomically');
-    expect(sendTextTool.description).toContain('session_read_terminal');
+    expect(sendTextTool.description).toContain('Do not poll');
     expect(readTerminalTool.description).toContain('terminal tail');
-    expect(readTerminalTool.description).toContain('verify the recipient received');
+    expect(readTerminalTool.description).toContain('one read per target session every 5 minutes');
     expect(readTerminalTool.description).toContain('raw ANSI');
     expect(readTerminalTool.inputSchema.properties.stripBlankLines).toEqual({
       type: 'boolean',
@@ -886,7 +886,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     });
     const json = await response.json();
 
-    expect((service.readSessionTerminal as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('Claude', 120, 'both', true);
+    expect((service.readSessionTerminal as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('Claude', 120, 'both', true, undefined);
     expect(toolPayload(json)).toMatchObject({
       sessionId: 'Claude',
       requestedLines: 120,
@@ -1809,8 +1809,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     });
 
     const json = await response.json();
-    expect(json.result.content[0].text).toContain('inspect this terminal tail for receipt evidence');
-    expect(json.result.content[0].text).toContain('report that uncertainty');
+    expect(json.result.content[0].text).toContain('busy polling is discouraged');
   });
 
   describe('plan_complete with documentation', () => {
@@ -2122,7 +2121,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       const textContent = json.result.content[0].text;
       expect(textContent).not.toContain('cannot reply via HELM_MSG');
       // It should include the standard reminder (getToolReminder for session_send_text)
-      expect(textContent).toContain('session_read_terminal');
+      expect(textContent).toContain('Do not poll');
     });
 
     it('session_send_text MCP response when preambleUsed=false with expectsResponse=true', async () => {
@@ -2301,7 +2300,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       const textContent = json.result.content[0].text;
 
       // The standard reminder for session_send_text mentions session_read_terminal
-      expect(textContent).toContain('session_read_terminal');
+      expect(textContent).toContain('Do not poll');
       // But should NOT mention the no-preamble polling scenario
       expect(textContent).not.toContain('cannot reply via HELM_MSG');
     });

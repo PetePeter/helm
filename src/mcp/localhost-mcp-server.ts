@@ -312,7 +312,7 @@ export class LocalhostMcpServer {
           if (name === 'session_send_text' && result && typeof result === 'object' && 'preambleUsed' in result) {
             const sendResult = result as { success: boolean; sessionId: string; name: string; preambleUsed: boolean };
             if (!sendResult.preambleUsed) {
-              suffix = `Message sent to [${sendResult.name}] without Helm preamble — recipient cannot reply via HELM_MSG. To check results, call: session_read_terminal with sessionId='${sendResult.sessionId}', lines=50, mode='stripped'`;
+              suffix = `Message sent to [${sendResult.name}] without Helm preamble — recipient cannot reply via HELM_MSG. To check results later (one read per 5 minutes), call: session_read_terminal with sessionId='${sendResult.sessionId}', lines=50, mode='stripped'`;
             }
           }
 
@@ -602,10 +602,10 @@ function parsePort(value: string | undefined): number | null {
 
 function getToolReminder(name: string): string {
   if (name === 'session_send_text') {
-    return 'Reminder: for inter-LLM handoffs, submit must stay true/default. Now call session_read_terminal on the recipient and verify the tail shows the first words of the sent text, a new prompt, or a response starting; warn the user if no receipt evidence is visible.';
+    return 'Reminder: for inter-LLM handoffs, submit must stay true/default. Delivery is in deliveryStatus; if confirmed, end your turn — the reply arrives as a message. Do not poll.';
   }
   if (name === 'session_read_terminal') {
-    return 'Reminder: after a handoff, inspect this terminal tail for receipt evidence. If the sent text or new recipient activity is not visible, report that uncertainty to the user.';
+    return 'Reminder: busy polling is discouraged — the next read of this terminal is allowed in 5 minutes. End your turn; a message will wake you.';
   }
   if (name === 'session_info') {
     return 'Reminder: if a Helm plan is assigned and you are implementing it, claim it by calling session_plan_claim with your sessionId and the planId.';

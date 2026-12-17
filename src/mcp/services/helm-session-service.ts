@@ -35,6 +35,7 @@ import { SessionRetirer } from '../../session/session-retirer.js';
 import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
+import { TerminalReadLimiter } from '../terminal-read-limiter.js';
 
 /**
  * Judged against the clock when the row is built, so a reading held across a
@@ -85,6 +86,8 @@ export class HelmSessionService {
       prompt: () => renderHookInjection('closeSaveMemories', {}, configLoader.getHookInjectionOverrides()),
     });
   }
+
+  private readonly terminalReads = new TerminalReadLimiter();
 
   dispose(): void {
     this.unwatchContext();
@@ -630,6 +633,7 @@ export class HelmSessionService {
     requestedLines = 50,
     mode: TerminalReadMode = 'both',
     stripBlankLines = false,
+    callerSessionId?: string,
   ): Promise<SessionTerminalTailResponse> {
     const session = this.findSession(sessionRef);
     if (!session) {
@@ -638,6 +642,7 @@ export class HelmSessionService {
     if (!Number.isInteger(requestedLines) || requestedLines < 1) {
       throw new Error('lines must be a positive integer');
     }
+    this.terminalReads.take(callerSessionId, session.id);
 
     const screen = mode === 'screen'
       ? await this.ptyManager.getTerminalScreenTail(session.id, requestedLines)

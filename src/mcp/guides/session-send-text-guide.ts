@@ -6,13 +6,12 @@
 export function buildSessionSendTextGuide(): string {
   return `\
 [session_send_text]
-description = "Send text to another session via session_send_text. Helm wraps in [HELM_MSG] envelope; sender polls every 10 minutes until reply arrives when expectsResponse=true."
+description = "Send text to another session via session_send_text. Helm wraps in [HELM_MSG] envelope and verifies delivery; with expectsResponse=true the reply arrives as a message. Never poll."
 
 [handoff_protocol]
 step_1 = "Call session_send_text(sessionId, text); Helm identifies you as the sender and submits it automatically."
-step_2 = "Poll session_read_terminal on the recipient every 10 minutes. DO NOT poll more frequently than 10 minutes."
-step_3 = "Evidence of processing: HELM_MSG envelope visible in terminal tail, or new output/activity has started."
-step_4 = "If expectsResponse=true, wait — the reply will auto-paste to your session; stop polling once reply arrives."
+step_2 = "Check deliveryStatus in the result. Read the recipient terminal only if delivery is not confirmed (reads are limited to one per target per 5 minutes)."
+step_3 = "End your turn. Do not sleep or poll — the reply auto-pastes into your session and wakes you."
 
 [required_args]
 sessionId = "Destination session ID (must not be your own session)"

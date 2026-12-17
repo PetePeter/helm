@@ -13,7 +13,7 @@ export const WORKER_CHECK_INTERVAL_MS = 15 * 60_000;
 /** Marks the task as Helm's: only these are created and removed here. */
 export const WORKER_CHECK_TITLE = 'Factory: check workers';
 export const WORKER_CHECK_PROMPT =
-  'Scheduled worker check (Helm). Look at each of your workers now: one waiting on a confirmation, idle with work left, or past its ETA is stalling the sequence. Unblock it (answer, nudge, or respawn) or escalate to your factory manager. If all are moving, do nothing and say nothing.';
+  'Scheduled worker check (Helm). Check each of your workers now with one factory_status (or session_get per worker), not repeated terminal reads: one waiting on a confirmation, idle with work left, or past its ETA is stalling the sequence. Unblock it (answer, nudge, or respawn) or escalate to your factory manager. If all are moving, do nothing and say nothing.';
 
 type Scheduler = {
   listTasks(): ScheduledTask[];

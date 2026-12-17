@@ -991,7 +991,7 @@ export const MCP_TOOLS: McpTool[] = [
       'SENDER: Helm identifies you automatically — you never pass your own session ID. ' +
       'IMPORTANT: Destination and sender MUST be different sessions — self-messages are rejected. ' +
       'Text is always submitted atomically (Enter is appended automatically). ' +
-      'After every inter-LLM send, call session_read_terminal on the recipient and verify the terminal tail shows the first words of the sent text, a new prompt, or a response starting; warn the user if no receipt evidence is visible. ' +
+      'Helm verifies delivery itself: check deliveryStatus in the result, and read the recipient terminal only when it is not confirmed. Do not poll — a reply arrives as a message. ' +
       'Optional expectsResponse marks HELM inter-LLM envelopes that expect a reply. ' +
       'RECEIVING RESPONSES: When the target session replies, Helm pastes a [HELM_MSG] envelope directly into the sender session\'s chatbox as a new user message — there is no polling or callback; the reply arrives as an inbound chat turn in your own session. ' +
       'COMFYUI: sent to a ComfyUI session (comfyUiTool in session_get), text is the generation prompt, or /cancel. Pick comfyProfileId from that session\'s comfyUiProfiles and comfyImageSizeId from its comfyUiImageSizes. A paired phone may pass comfyInputImagePath from its just-uploaded share inbox file, and comfyInputAttachmentIds for images already in that session\'s ComfyUI gallery. Prompt text may be empty only when an image is attached. When the job ends Helm messages you the absolute path of each generated file, or the failure — always, whatever expectsResponse says.',
@@ -1026,7 +1026,7 @@ export const MCP_TOOLS: McpTool[] = [
       'IMPORTANT: Destination and sender MUST be different sessions — self-send is rejected. ' +
       'Supports sequence syntax: {Esc}, {Tab}, {Enter}, {ArrowDown}, {Ctrl+C}, {Wait 200}, literal text. ' +
       'No implicit Enter is appended unless impliedSubmit=true or the sequence includes {Enter}/{Send}. ' +
-      'After sending input, call session_read_terminal on the recipient to verify the input was received.',
+      'Helm reports delivery in the result; do not poll the recipient terminal.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1219,7 +1219,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_read_terminal',
     title: 'Read Session Terminal',
-    description: 'Read the terminal tail or rendered terminal screen for any known session by sessionId or exact name. Raw mode preserves raw ANSI escape sequences; stripped mode removes them. Use after session_send_text handoffs to verify the recipient received the message by checking for its text, a new prompt, or a response. lines must be a positive integer (buffer holds up to 500). mode is raw, stripped (default), both, or screen; screen applies terminal cursor and erase controls and preserves blank rows.',
+    description: 'Read the terminal tail or rendered terminal screen for any known session by sessionId or exact name. Raw mode preserves raw ANSI escape sequences; stripped mode removes them. Limited to one read per target session every 5 minutes per calling session — busy polling is refused; end your turn and wait for a message instead. Useful ~5s after session_create to clear trust/permission prompts. lines must be a positive integer (buffer holds up to 500). mode is raw, stripped (default), both, or screen; screen applies terminal cursor and erase controls and preserves blank rows.',
     inputSchema: {
       type: 'object',
       properties: {
