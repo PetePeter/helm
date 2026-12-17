@@ -52,6 +52,15 @@ describe('renderRoleStart', () => {
     expect(text).toMatch(/Helm chat/);
   });
 
+  it('puts a trunk-model sequence manager on the target branch, in no worktree, and names its sequence', () => {
+    const at = input('sequence-manager', { parent: { name: 'FM', roleId: 'factory-manager' }, sequence: { title: 'Checkout flow' } }, { workingDir: '/repo' });
+    const text = renderRoleStart(at);
+    expect(text).toContain('Your branch: main');
+    expect(text).not.toContain('in your worktree /repo');
+    expect(text).toContain('Sequence: Checkout flow');
+    expect(renderRolePrompt(at)).toBe('[HELM_ROLE] sequence-manager · parent FM FM · branch main');
+  });
+
   it('tells the factory manager it works on the target branch and merges sequence managers', () => {
     const text = renderRoleStart(input('factory-manager', { parent: null }));
     expect(text).toContain('Your branch: main');

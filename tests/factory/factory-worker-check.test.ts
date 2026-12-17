@@ -1,6 +1,6 @@
 /** Every SM gets a Helm-owned 15-min worker check, removed when it closes; reconciled on attach. */
 import { describe, expect, it, vi } from 'vitest';
-import { makeFactoryHarness } from './factory-harness.js';
+import { makeFactoryHarness, spawnSm } from './factory-harness.js';
 import { attachFactoryWorkerChecks, WORKER_CHECK_INTERVAL_MS, WORKER_CHECK_TITLE } from '../../src/session/factory-worker-check.js';
 import type { CreateScheduledTaskParams, ScheduledTask } from '../../src/types/scheduled-task.js';
 
@@ -37,7 +37,7 @@ describe('factory worker check', () => {
     attachFactoryWorkerChecks(h.sessionManager, scheduler, () => 1_000);
     const factory = h.factories.create({ projectId: h.project.id, name: 'F', targetBranch: 'main', pushToRemote: false });
     const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
-    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'S', cliTypeId: 'claude-code' });
+    const sm = await spawnSm(h, fm.id, 'S');
 
     expect(scheduler.tasks).toHaveLength(1);
     expect(scheduler.tasks[0]).toMatchObject({

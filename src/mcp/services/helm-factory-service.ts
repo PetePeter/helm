@@ -9,7 +9,7 @@
  */
 import { memberName } from '../../session/member-name.js';
 import { logger } from '../../utils/logger.js';
-import type { PlanItem } from '../../types/plan.js';
+import type { PlanItem, PlanSequence } from '../../types/plan.js';
 import type { Factory, FactoryPoolRole, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
 import { pickPoolTool } from '../../session/factory-tool-pools.js';
 import { allMembers, factorySequenceIds, factorySequencePlanCounts, factorySequenceProgress } from '../../session/factory-sequences.js';
@@ -41,7 +41,7 @@ export interface FactorySpawnParams {
   factoryId?: string;
   /** Required for a role that writes in a worktree (a worker): its plan, e.g. P-1234. */
   planId?: string;
-  /** Required for a role that can spawn (a sequence manager): names its branch, S-<slug>. */
+  /** Required for a role that can spawn (a sequence manager): the sequence it runs, by id or title. */
   sequence?: string;
   roleId: string;
   /** The engine; when the factory has a tool pool for the role, the pool decides (this is only a preference). */
@@ -126,14 +126,13 @@ interface BranchHome {
 }
 
 /**
- * Every factory session except the factory manager works on its OWN branch in a
- * Helm-managed worktree, cut from its PARENT's branch; the factory manager's
- * branch is the factory's target branch, in the main checkout. Finished work
- * moves up one level at a time (factory_merge), so the same logic holds at
- * every depth. A role that neither writes nor spawns (a reviewer) has nothing
- * to merge and gets no branch; a reviewer gets a DETACHED checkout of the branch
- * it reviews instead (review-<branch>), so it can run the tests there. Helm
- * removes that checkout when the reviewer's session goes, however it goes.
+ * The trunk is the factory's target branch, in the main checkout. Managers work from it and have no
+ * branch of their own; every worker gets its OWN branch in a Helm-managed worktree, cut from the trunk
+ * and landed back on it by the session that spawned it (factory_merge). A reviewer has nothing to merge:
+ * it stands in the worktree of the worker it reviews.
+ *
+ * A sequence manager started before the trunk model has a recorded S-<sequence> branch: it and its
+ * workers keep working through that branch until the sequence lands (branchHome decides).
  */
 export class HelmFactoryService {
   /** Serialises per factory (the worker cap is check-then-act across awaits) and per repository (git's own locks). */
@@ -276,7 +275,7 @@ export class HelmFactoryService {
       sessionId: result.sessionId, ...(result.planId ? { planId: result.planId } : {}),
     });
     // A member working a sequence makes it the factory's: it stays counted after the member closes.
-    const sequenceId = result.planId ? this.deps.planManager.getItem(result.planId)?.sequenceId : undefined;
+    const sequenceId = result.planId ? this.deps.planManager.getItem(result.planId)?.sequenceId : this.deps.sessionManager.getSession(result.sessionId)?.factorySequenceId;
     if (sequenceId && this.factories().addSequence(factory.id, sequenceId)) {
       logger.info(`[Factory] ${factory.name}: sequence ${sequenceId} added by factory_spawn of ${spawned}`);
     }
@@ -316,16 +315,17 @@ export class HelmFactoryService {
     const needsPlan = role.write === 'worktree';
     const plan = params.planId ? this.planFor(params.planId, factory) : null;
     if (needsPlan && !plan) throw new Error(`Role "${role.id}" works on a plan: pass planId`);
-    const branch = this.branchNameFor(role, plan, params.sequence);
+    const branch = needsPlan ? `${plan!.humanId}-${slugify(plan!.title)}` : null;
+    const sequence = role.canSpawn ? this.sequenceToRun(role, factory, params.sequence) : null;
 
     this.checkWorkerCap(factory, role);
     this.checkQuota(cliTypeId, role);
 
     // A reviewer works in the worktree of the worker it reviews, on that worker's branch (P-2586).
     const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedWorker(caller, params.reviewOf) : null;
-    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, params.sequence, reviewed?.factoryBranch ?? null);
+    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, sequence?.title, reviewed?.factoryBranch ?? null);
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
-    const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}` : params.sequence ?? '');
+    const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}` : sequence?.title ?? '');
     if (reviewed) {
       const created = this.deps.sessionService.spawnCli(cliTypeId, reviewed.workingDir, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
@@ -333,9 +333,9 @@ export class HelmFactoryService {
       return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
     if (!branch) {
-      // Nothing to merge, so no branch: it reads from the project directory.
+      // Nothing of its own to merge, so no branch: a manager works from the target branch, in the main checkout.
       const created = this.deps.sessionService.spawnCli(cliTypeId, factoryRepoDir(factory, project), label, spawnOptions);
-      this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
+      this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id, ...(sequence ? { factorySequenceId: sequence.id } : {}) });
       return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
     const repo = factoryRepoDir(factory, project);
@@ -480,27 +480,42 @@ export class HelmFactoryService {
     return target as SessionInfo & { factoryBranch: string; workingDir: string };
   }
 
-  /** P-<plan>-<slug> for work on a plan, S-<slug> for a sequence, none for a role with nothing to merge. */
-  private branchNameFor(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined): string | null {
-    if (role.write === 'worktree') return `${plan!.humanId}-${slugify(plan!.title)}`;
-    if (!role.canSpawn) return null;
-    if (!sequence?.trim()) throw new Error(`Role "${role.id}" runs a sequence: pass sequence (a short name; it becomes the branch S-<slug>)`);
-    return `S-${slugify(sequence)}`;
+  /** The sequence a new manager runs: one of the factory's project, by id or title, that no live manager already runs. */
+  private sequenceToRun(role: RoleDefinition, factory: Factory, ref: string | undefined): PlanSequence {
+    const wanted = ref?.trim();
+    if (!wanted) throw new Error(`Role "${role.id}" runs a sequence: pass sequence (its id or title, see sequence_list)`);
+    const dir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
+    const all = dir ? this.deps.planManager.getSequencesForDirectory(dir) : [];
+    const byId = all.filter(s => s.id === wanted);
+    const matches = byId.length ? byId : all.filter(s => s.title.trim().toLowerCase() === wanted.toLowerCase());
+    if (matches.length === 0) throw new Error(`Sequence "${wanted}" does not exist in this factory's project: pass the id or exact title of one (sequence_list), or make it with sequence_create first.`);
+    if (matches.length > 1) throw new Error(`${matches.length} sequences are titled "${wanted}": pass the id of the one you mean (${matches.map(s => s.id).join(', ')}).`);
+    const sequence = matches[0];
+    const running = this.deps.sessionManager.getAllSessions().find(s => s.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID
+      && (s.factorySequenceId ? s.factorySequenceId === sequence.id : s.factoryBranch === sequenceBranchName(sequence) && this.factories().get(s.factoryId ?? '')?.projectId === factory.projectId));
+    if (running) throw new Error(`Sequence "${sequence.title}" already has a sequence manager: "${running.name}" (${running.id}).`);
+    return sequence;
   }
 
   /**
-   * Where a session's children are cut from and merged back into, decided by ROLE, not by where the
-   * session happens to be standing: only the factory manager works in the main checkout on the
-   * target branch. Every other role needs a Helm worktree of its own and the branch Helm RECORDED
-   * for it (`factoryBranch`); a session that checked out something else changes nothing here.
+   * Where a session's children are cut from and merged back into, decided by ROLE and by what Helm
+   * RECORDED, never by what the session has checked out: a manager works from the target branch in the
+   * main checkout, unless it has a recorded branch of its own (an S-<sequence> from before the trunk
+   * model), which then stays its home. Every other role needs its own Helm worktree.
    */
   private branchHome(session: SessionInfo, factory: Factory, projectDir: string): BranchHome {
-    if (session.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return { dir: projectDir, branch: factory.targetBranch, isTarget: true };
+    const manages = session.factoryRoleId === FACTORY_MANAGER_ROLE_ID || (!session.factoryBranch && this.isManager(session));
+    if (manages) return { dir: projectDir, branch: factory.targetBranch, isTarget: true };
     const own = ownWorktree(session, projectDir);
     if (!own || !session.factoryBranch) {
-      throw new Error(`"${session.name}" (role ${session.factoryRoleId ?? 'none'}) has no branch of its own to work from: only the factory manager works on the target branch, and every other role gets a worktree from factory_spawn.`);
+      throw new Error(`"${session.name}" (role ${session.factoryRoleId ?? 'none'}) has no branch of its own to work from: only a manager works from the target branch, and every other role gets a worktree from factory_spawn.`);
     }
     return { dir: own, branch: session.factoryBranch, isTarget: false };
+  }
+
+  /** A factory role that starts members of its own: the factory manager and the sequence managers. */
+  private isManager(session: SessionInfo): boolean {
+    return !!session.factoryRoleId && session.factoryRoleId !== ADHOC_ROLE_ID && this.roles().get(session.factoryRoleId)?.canSpawn === true;
   }
 
   /** Undo a half-made spawn. Each step is tried on its own, with the same Windows lock retry as a merge, so one failure strands nothing the others could have removed. */
@@ -574,6 +589,9 @@ export class HelmFactoryService {
     const projectDir = factoryRepoDir(factory, project);
     const childDir = ownWorktree(child, projectDir);
     const recorded = child.factoryBranch;
+    if (!recorded && this.isManager(child)) {
+      throw new Error(`"${child.name}" works from the target branch "${factory.targetBranch}" and has no branch of its own: its workers' landings are already there, so there is nothing to merge. If its sequence is finished, remove it with factory_remove_sequence (this closes the sequence manager); otherwise close the session with session_close.`);
+    }
     // No recorded branch, no worktree of its own: Helm never guesses from a checkout (a reviewer stands in its worker's).
     if (!childDir || !recorded) throw new Error(`Session "${child.name}" has no recorded branch of its own to merge, so Helm will not guess one from its checkout.`);
     const home = this.branchHome(caller, factory, projectDir);
@@ -853,7 +871,14 @@ export class HelmFactoryService {
       return null;
     }
     const own = ownWorktree(session, factoryRepoDir(factory, project));
-    if (!own) return null;
+    if (!own) {
+      // A manager has no worktree, but only it may land its workers: closing it first would strand them.
+      const unlanded = session.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID
+        ? this.deps.sessionManager.getAllSessions().filter(s => s.createdBySessionId === session.id && ownWorktree(s, factoryRepoDir(factory, project)))
+        : [];
+      if (!unlanded.length) return null;
+      return `Session "${session.name}" still runs ${unlanded.map(s => `"${s.name}"`).join(', ')}, whose work only it can land: it lands them with factory_merge first.`;
+    }
     // No git here: this runs inside a synchronous removal on the main process, and whether the tree is dirty changes nothing about the answer.
     return `Session "${session.name}" still has its worktree ${own}. ` +
       `${parent ? `Its parent "${parent}"` : 'Its parent'} lands it with factory_merge, which merges the branch, removes the worktree and closes the session.`;
@@ -913,9 +938,9 @@ export class HelmFactoryService {
       const fm = members.find(m => m.roleId === FACTORY_MANAGER_ROLE_ID);
       const planById = new Map(plans.map(plan => [plan.id, plan]));
       const sequenceCounts = factorySequencePlanCounts(factory, plans);
-      // A sequence manager runs the sequence its branch names (S-<slug>), else the one its members' plans sit in.
+      // The recorded sequence; before the trunk model, the one its branch names (S-<slug>), else the one its members' plans sit in.
       const smSequence = (sm: MemberNode): string | undefined =>
-        [...sequenceCounts.keys()].find(id => this.sequenceBranch(id) === sm.branch)
+        sm.sequenceId ?? [...sequenceCounts.keys()].find(id => this.sequenceBranch(id) === sm.branch)
         ?? allMembers(sm.children).map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
       return {
         factoryId: factory.id,
@@ -1156,7 +1181,7 @@ export class HelmFactoryService {
     const inScope = (m: MemberNode) => !sequenceId || (!!m.planId && planById.get(m.planId)?.sequenceId === sequenceId);
     // In sequence scope its manager and whoever it spawned count too, though they may hold no plan of it.
     const smBranch = sequenceId ? this.sequenceBranch(sequenceId) : undefined;
-    const managers = sequenceId ? sequenceManagers(tree, smBranch, inScope) : [];
+    const managers = sequenceId ? sequenceManagers(tree, sequenceId, smBranch, inScope) : [];
     const managerIds = new Set(managers.map(m => m.sessionId));
     const scoped = sequenceId
       ? [...new Map([...allMembers(tree).filter(inScope), ...managers.flatMap(m => allMembers([m]))].map(m => [m.sessionId, m])).values()]
@@ -1198,17 +1223,17 @@ export class HelmFactoryService {
     }
   }
 
-  /** The branch a sequence's manager works on: S-<slug of the sequence title> (branchNameFor). */
+  /** The branch a sequence's manager worked on before the trunk model. */
   private sequenceBranch(sequenceId: string): string | undefined {
     const sequence = this.deps.planManager.getSequence(sequenceId);
-    return sequence ? `S-${slugify(sequence.title)}` : undefined;
+    return sequence ? sequenceBranchName(sequence) : undefined;
   }
 
   /**
    * Remove a sequence from a factory (factory_remove_sequence): the user, a session outside any factory, or
    * the factory's own manager. Only when the close rule passes for that sequence, re-run now. Closes its
-   * sequence manager, removes the manager's worktree and merged S-* branch (best effort: what is left is
-   * reported), and unlinks it from the factory. Plans and the sequence itself are kept.
+   * sequence manager, removes the worktree and merged S-* branch a manager from before the trunk model
+   * has (best effort: what is left is reported), and unlinks it from the factory. Plans and the sequence itself are kept.
    */
   async removeSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string): Promise<{
     ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; steps: FactoryMergeStep[]; leftBehind: string[]; notes: string[];
@@ -1227,10 +1252,10 @@ export class HelmFactoryService {
     if (!factory.sequenceIds?.includes(sequence.id)) refuse(`Sequence "${sequence.title}" is not part of factory "${factory.name}"`);
     const readiness = await this.closeCheck(factory.id, sequence.id);
     if (!readiness.ok) refuse(`Sequence "${sequence.title}" cannot be removed from "${factory.name}" yet: ${closeRefusal(readiness)}`);
-    const branch = `S-${slugify(sequence.title)}`;
+    const branch = sequenceBranchName(sequence);
     const planIds = new Set(this.deps.planManager.getForProject(factory.projectId).filter(p => p.sequenceId === sequence.id).map(p => p.id));
     const tree = this.status({ factoryId: factory.id }).factories.find(node => node.id === factory.id)?.members ?? [];
-    const managers = sequenceManagers(tree, branch, m => !!m.planId && planIds.has(m.planId));
+    const managers = sequenceManagers(tree, sequence.id, branch, m => !!m.planId && planIds.has(m.planId));
     const notes: string[] = [];
     if (!managers.length) {
       notes.push('no sequence manager found for this sequence; close it by hand if one runs');
@@ -1296,10 +1321,15 @@ export function slugify(title: string): string {
   return slug || 'work';
 }
 
-/** A sequence's managers: those on its S-* branch, or that spawned a member holding one of its plans. */
-function sequenceManagers(tree: readonly MemberNode[], branch: string | undefined, holdsPlan: (m: MemberNode) => boolean): MemberNode[] {
+/** The branch of a sequence manager from before the trunk model: nothing is cut under this name any more. */
+function sequenceBranchName(sequence: Pick<PlanSequence, 'title'>): string {
+  return `S-${slugify(sequence.title)}`;
+}
+
+/** A sequence's managers: those recorded for it; without a record, those on its S-* branch or that spawned a member holding one of its plans. */
+function sequenceManagers(tree: readonly MemberNode[], sequenceId: string, branch: string | undefined, holdsPlan: (m: MemberNode) => boolean): MemberNode[] {
   return allMembers(tree).filter(m => m.roleId === SEQUENCE_MANAGER_ROLE_ID
-    && ((!!branch && m.branch === branch) || allMembers(m.children).some(holdsPlan)));
+    && (m.sequenceId ? m.sequenceId === sequenceId : (!!branch && m.branch === branch) || allMembers(m.children).some(holdsPlan)));
 }
 
 /** The Helm worktree of a session's OWN branch. A reviewer has no branch: the worktree it stands in is its worker's, never its own. */

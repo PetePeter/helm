@@ -1,6 +1,6 @@
 /** factory_summary: the phone's per-factory reduction, from a real factory with real plans and sequences. */
 import { describe, expect, it, vi } from 'vitest';
-import { makeFactoryHarness } from './factory-harness.js';
+import { makeFactoryHarness, spawnBranchedSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -13,7 +13,7 @@ describe('factory_summary', () => {
     const h = makeFactoryHarness({ git: true });
     const factory = h.factories.create({ projectId: h.project.id, name: 'Toycalc', targetBranch: 'main', pushToRemote: false, maxWorkers: 8 });
     const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
-    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'S', cliTypeId: 'claude-code' });
+    const sm = await spawnBranchedSm(h, fm.id, 'S');
 
     const open = h.planManager.create(h.workDir, 'Open', 'x');
     const queuedSibling = h.planManager.create(h.workDir, 'Queued sibling', 'x');

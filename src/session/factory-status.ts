@@ -6,7 +6,7 @@ import { basename, dirname } from 'node:path';
 import type { Factory, FactoryIntakeItem, FactoryNode, FactoryStatus, MemberNode, RoleWriteScope } from '../types/factory.js';
 import type { SessionInfo } from '../types/session.js';
 import type { PlanItem } from '../types/plan.js';
-import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID } from './role-manager.js';
+import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 import { samePath, worktreeRoot } from './factory-git.js';
 import { factoryEvents } from './factory-event-log.js';
 import { worstFactoryCap, type FactoryCap } from './quota-cap.js';
@@ -40,6 +40,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     roleId: session.factoryRoleId ?? ADHOC_ROLE_ID,
     ...(session.roleEnforcement ? { roleEnforcement: session.roleEnforcement } : {}),
     ...(session.currentPlanId ? { planId: session.currentPlanId } : {}),
+    ...(session.factorySequenceId ? { sequenceId: session.factorySequenceId } : {}),
     ...branchOf(session, factory, projectDir),
     children: members.filter(child => child.createdBySessionId === session.id).map(memberNode),
   });
@@ -74,12 +75,13 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
   };
 }
 
-/** The factory manager's branch is the target branch; a branch session's is its worktree's name (the two are the same by construction). */
+/** A manager without a branch of its own works from the target branch; a branch session's is its worktree's name (the two are the same by construction). */
 function branchOf(session: SessionInfo, factory: Factory, projectDir: string | undefined): { branch?: string } {
   if (session.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return { branch: factory.targetBranch };
   if (session.factoryBranch) return { branch: session.factoryBranch };
   const dir = session.workingDir;
   if (dir && projectDir && samePath(dirname(dir), worktreeRoot(projectDir))) return { branch: basename(dir) };
+  if (session.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID) return { branch: factory.targetBranch };
   return {};
 }
 

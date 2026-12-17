@@ -274,6 +274,8 @@ export interface MemberNode {
   /** Present only when the session's role is not fully enforced on its CLI: the UI shows a warning. */
   roleEnforcement?: 'partial' | 'none';
   planId?: string;
+  /** The sequence a sequence manager runs, when recorded. */
+  sequenceId?: string;
   branch?: string;
   children: MemberNode[];
 }

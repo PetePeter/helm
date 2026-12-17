@@ -16,6 +16,8 @@ export interface RoleContextInput {
   parent: { name: string; roleId?: string } | null;
   /** The plan a worker is on. */
   plan: { humanId?: string; title: string } | null;
+  /** The sequence a sequence manager runs, when recorded. */
+  sequence?: { title: string } | null;
 }
 
 /**
@@ -33,9 +35,10 @@ export const FACTORY_AUTONOMY = [
 const SHORT: Record<string, string> = { [FACTORY_MANAGER_ROLE_ID]: 'FM', [SEQUENCE_MANAGER_ROLE_ID]: 'SM' };
 const shortRole = (roleId: string | undefined): string => (roleId && SHORT[roleId]) || roleId || 'session';
 
-/** A factory manager works on the target branch; everyone else on the branch of their worktree. */
+/** A session with a recorded branch works on it, in its worktree; a manager without one works from the target branch. */
 function branchOf(input: RoleContextInput): string | undefined {
-  return input.role.id === FACTORY_MANAGER_ROLE_ID ? input.factory.targetBranch : input.session.factoryBranch;
+  if (input.session.factoryBranch) return input.session.factoryBranch;
+  return input.role.id === FACTORY_MANAGER_ROLE_ID || input.role.id === SEQUENCE_MANAGER_ROLE_ID ? input.factory.targetBranch : undefined;
 }
 
 const MESSAGING: Record<string, string> = {
@@ -64,9 +67,10 @@ export function renderRoleStart(input: RoleContextInput): string {
   if (role.brief.trim()) lines.push(role.brief.trim());
   lines.push('Where you sit:');
   if (parent) lines.push(`- parent: ${parent.name}${parent.roleId ? ` (${parent.roleId})` : ''}`);
-  if (branch) lines.push(`- Your branch: ${branch}${session.workingDir && role.id !== FACTORY_MANAGER_ROLE_ID ? `, in your worktree ${session.workingDir}` : ''}`);
+  if (branch) lines.push(`- Your branch: ${branch}${session.workingDir && session.factoryBranch ? `, in your worktree ${session.workingDir}` : ''}`);
   if (plan) lines.push(`- Plan: ${plan.humanId ?? 'P-?'} "${plan.title}"`);
-  if (role.id === SEQUENCE_MANAGER_ROLE_ID && branch) lines.push(`- Sequence: ${branch}`);
+  const sequence = input.sequence?.title ?? session.factoryBranch;
+  if (role.id === SEQUENCE_MANAGER_ROLE_ID && sequence) lines.push(`- Sequence: ${sequence}`);
   lines.push(`- Target branch of the factory: ${factory.targetBranch}`);
   lines.push(`You may message: ${MESSAGING[role.id] ?? 'sessions inside this factory. Nobody outside it.'}`);
   const finishing = FINISHING[role.id];
@@ -109,6 +113,7 @@ export interface RoleContextSources {
   getFactory: (factoryId: string) => Factory | null;
   getSession: (sessionId: string) => SessionInfo | null;
   getClaimedPlan: (sessionId: string) => { humanId?: string; title: string } | null;
+  getSequence?: (sequenceId: string) => { title: string } | null;
 }
 
 /** The role sources of one profile runtime: its managers, structurally. */
@@ -116,13 +121,17 @@ export function roleSourcesOf(runtime: {
   roleManager: { get(roleId: string): RoleDefinition | null };
   factoryManager: { get(factoryId: string): Factory | null };
   sessionManager: { getSession(sessionId: string): SessionInfo | null | undefined };
-  planManager: { claimedPlanFor(sessionId: string): { humanId?: string; title: string } | null | undefined };
+  planManager: {
+    claimedPlanFor(sessionId: string): { humanId?: string; title: string } | null | undefined;
+    getSequence(sequenceId: string): { title: string } | null;
+  };
 }): RoleContextSources {
   return {
     getRole: roleId => runtime.roleManager.get(roleId),
     getFactory: factoryId => runtime.factoryManager.get(factoryId),
     getSession: sessionId => runtime.sessionManager.getSession(sessionId) ?? null,
     getClaimedPlan: sessionId => runtime.planManager.claimedPlanFor(sessionId) ?? null,
+    getSequence: sequenceId => runtime.planManager.getSequence(sequenceId),
   };
 }
 
@@ -145,5 +154,6 @@ export function resolveRoleContext(session: SessionInfo, sources: RoleContextSou
     session, role, factory,
     parent: parent ? { name: parent.name, ...(parent.factoryRoleId ? { roleId: parent.factoryRoleId } : {}) } : null,
     plan: sources.getClaimedPlan(session.id),
+    sequence: session.factorySequenceId ? sources.getSequence?.(session.factorySequenceId) ?? null : null,
   };
 }

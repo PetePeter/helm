@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
-import { makeFactoryHarness, team } from './factory-harness.js';
+import { makeFactoryHarness, team, spawnSm } from './factory-harness.js';
 import type { FactoryStatus } from '../../src/types/factory.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
@@ -23,7 +23,7 @@ describe('factory pause', () => {
     const call = callAs(h);
     await call('factory_set_paused', { factoryId: factory.id, paused: true });
 
-    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Other', cliTypeId: 'claude-code' })).rejects.toThrow(/paused by the user/);
+    await expect(spawnSm(h, fm.id, 'Other')).rejects.toThrow(/paused by the user/);
     await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/paused by the user/);
     expect(h.sessions.has(worker.sessionId)).toBe(true);
     expect(h.ptyManager.kill).not.toHaveBeenCalled();

@@ -181,7 +181,7 @@ export function buildFactoryBoard(
   // handed to the factory that no SM runs yet gets a band too, after them.
   const smLanes = members.filter(m => factoryRole(m.roleId).tone === 'sm').map((sm): BoardLane => {
     const subtree = allMembers(sm.children);
-    const sequenceId = subtree.map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
+    const sequenceId = sm.sequenceId ?? subtree.map(m => m.planId && planById.get(m.planId)?.sequenceId).find((id): id is string => !!id);
     const { columns, queued, done, lanePlans } = fill(sequenceId);
     // Live work with no plan yet is shown, never hidden.
     for (const worker of subtree.filter(m => factoryRole(m.roleId).tone === 'worker' && !m.planId)) {

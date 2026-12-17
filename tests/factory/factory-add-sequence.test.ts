@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { loadFactories, saveFactories } from '../../src/session/factory-persistence.js';
-import { makeFactoryHarness } from './factory-harness.js';
+import { makeFactoryHarness, spawnSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -47,7 +47,7 @@ describe('factory_add_sequence', () => {
   it('a spawned worker\'s sequence stays counted after the worker closes (UAT4: 1/1, not 0/0)', async () => {
     const { h, factory, fm, sequence } = setup();
     const plan = h.planManager.getForProject(h.project.id).find(p => p.sequenceId === sequence.id)!;
-    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Calc', cliTypeId: 'claude-code' });
+    const sm = await spawnSm(h, fm.id, 'Calc');
     const worker = await h.service.factorySpawn(sm.sessionId, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' });
     expect(h.factories.get(factory.id)?.sequenceIds).toEqual([sequence.id]);
 

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
-import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
+import { commit, makeFactoryHarness, sh, team, spawnSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -88,15 +88,14 @@ describe('factory_merge merges the branch Helm recorded', () => {
 });
 
 describe('a home is decided by role, not by where a session stands', () => {
-  it('refuses to spawn from a sequence manager that has no worktree of its own', async () => {
+  it('gives a sequence manager with no recorded branch the target branch, even one the user started', async () => {
     const h = makeFactoryHarness({ git: true });
     const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false });
-    // Started by the user straight into the main checkout: it has no branch of its own to cut from.
     const sm = h.service.spawnCli('claude-code', h.workDir, 'SM', { roleId: 'sequence-manager', factoryId: factory.id });
     const plan = h.planManager.create(h.workDir, 'Thing', 'do it');
 
-    await expect(h.service.factorySpawn(sm.id, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' })).rejects.toThrow(/no branch of its own/);
-    expect(existsSync(join(h.workDir, '..', 'repo.helm-worktrees'))).toBe(false);
+    const worker = await h.service.factorySpawn(sm.id, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' });
+    expect(worker.worktree?.baseBranch).toBe('main');
   });
 
   it('cuts a worker from the branch Helm recorded for its sequence manager, whatever that worktree has checked out', async () => {
@@ -177,7 +176,7 @@ describe('a question does not outlive the session that asked it', () => {
 describe('recovering from a spawn that failed halfway', () => {
   it('removes the worktree and branch when registering the directory fails, and leaves no session', async () => {
     const { h, fm } = await team();
-    const sm2 = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Other', cliTypeId: 'claude-code' });
+    const sm2 = await spawnSm(h, fm.id, 'Other');
     const plan = h.planManager.create(h.workDir, 'Doomed', 'x');
     const sessionsBefore = h.sessions.size;
     vi.spyOn(h.projectStore, 'addDirectory').mockImplementationOnce(() => { throw new Error('disk full'); });
@@ -299,12 +298,14 @@ describe('the push goes where Helm recorded, not where the remote now points', (
     sh(h.workDir, 'push', '-q', '-u', 'origin', 'main');
     const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: true });
     const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
-    const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'S', cliTypeId: 'claude-code' });
+    const sm = await spawnSm(h, fm.id, 'S');
     expect(h.factories.get(factory.id)?.pushUrl).toBeTruthy();
 
-    commit(sm.worktree!.path, 'x.txt', 'x\n');
+    const plan = h.planManager.create(h.workDir, 'X', 'x');
+    const worker = await h.service.factorySpawn(sm.sessionId, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' });
+    commit(worker.worktree!.path, 'x.txt', 'x\n');
     sh(h.workDir, 'remote', 'set-url', 'origin', evil); // a worker that got a config write in
-    const result = await h.service.factoryMerge(fm.id, sm.sessionId);
+    const result = await h.service.factoryMerge(sm.sessionId, worker.sessionId);
     expect(result.steps.find(step => step.step === 'push')).toMatchObject({ ok: true, detail: expect.stringContaining('now points at') });
     expect(sh(evil, 'branch', '--list')).toBe('');
   });
@@ -349,10 +350,10 @@ describe('a branch with no commits is not a merged branch', () => {
   });
 
   it('survives persistence and the recycle bin', () => {
-    const base = { id: 's', name: 'S', cliType: 'c', processId: 1, factoryId: 'f', factoryRoleId: 'worker', factoryBranch: 'P-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) };
-    expect(serializeSession(base as never)).toMatchObject({ factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
+    const base = { id: 's', name: 'S', cliType: 'c', processId: 1, factoryId: 'f', factoryRoleId: 'worker', factoryBranch: 'P-1', factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) };
+    expect(serializeSession(base as never)).toMatchObject({ factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
     const appended: Array<Record<string, unknown>> = [];
     recordRemovedSession({ sessionId: 's', timestamp: 1, session: { ...base, cliSessionName: 'c', workingDir: '/w' } } as never, { append: entry => { appended.push(entry); return { id: 'e', ...entry } as never; } }, () => {});
-    expect(appended[0]).toMatchObject({ factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
+    expect(appended[0]).toMatchObject({ factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
   });
 });

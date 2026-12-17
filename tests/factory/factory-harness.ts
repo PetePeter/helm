@@ -17,6 +17,8 @@ import { ProjectStore } from '../../src/session/project-store.js';
 import { PlanManager } from '../../src/session/plan-manager.js';
 import { getProfilePersistencePaths } from '../../src/session/persistence-paths.js';
 import { unusedPlanAttachmentManager } from '../helpers/plan-attachment-manager.js';
+import { createWorktree, worktreePathFor } from '../../src/session/factory-git.js';
+import { slugify } from '../../src/mcp/services/helm-factory-service.js';
 import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 
 const tempRoots: string[] = [];
@@ -144,15 +146,47 @@ export function commit(dir: string, file: string, content: string) {
   sh(dir, 'commit', '-q', '-m', `edit ${file}`);
 }
 
-/** FM -> SM -> worker, each on its own branch; the worker has committed a file. */
-export async function team(factoryOptions: { pushToRemote?: boolean } = {}) {
+type Harness = ReturnType<typeof makeFactoryHarness>;
+
+/** Spawn a sequence manager for the sequence titled `title`, made first when the project has none (factory_spawn refuses an unknown one). */
+export async function spawnSm(h: Harness, callerId: string, title: string, extra: Record<string, unknown> = {}) {
+  if (!h.planManager.getSequencesForDirectory(h.workDir).some(s => s.title === title)) h.planManager.createSequence(h.workDir, title);
+  return h.service.factorySpawn(callerId, { roleId: 'sequence-manager', sequence: title, cliTypeId: 'claude-code', ...extra });
+}
+
+/**
+ * A sequence manager as a Helm from before the trunk model left it: an S-<slug> branch and worktree
+ * recorded on the session, and no recorded sequence. Those keep working until their sequence lands.
+ */
+export async function spawnBranchedSm(h: Harness, callerId: string, title: string) {
+  const factoryId = h.sessions.get(callerId)!.factoryId as string;
+  const listed = h.factories.get(factoryId)?.sequenceIds ?? [];
+  const sm = await spawnSm(h, callerId, title);
+  // Spawning one did not hand its sequence to the factory then.
+  for (const id of h.factories.get(factoryId)?.sequenceIds ?? []) if (!listed.includes(id)) h.factories.removeSequence(factoryId, id);
+  const branch = `S-${slugify(title)}`;
+  const path = worktreePathFor(h.workDir, branch);
+  await createWorktree({ repoDir: h.workDir, baseBranch: 'main', branch, path });
+  h.projectStore.addDirectory(h.project.id, path);
+  const { factorySequenceId: _none, ...row } = h.sessions.get(sm.sessionId)!;
+  h.sessions.set(sm.sessionId, { ...row, workingDir: path, factoryBranch: branch, factoryBaseSha: sh(path, 'rev-parse', 'HEAD') });
+  return { ...sm, worktree: { path, branch, baseBranch: 'main' } };
+}
+
+async function teamWith<Sm extends { sessionId: string }>(spawn: (h: Harness, fmId: string) => Promise<Sm>, factoryOptions: { pushToRemote?: boolean }) {
   const h = makeFactoryHarness({ git: true });
   const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false, ...factoryOptions });
   const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
   const plan = h.planManager.create(h.workDir, 'Add cart', 'do it');
-  const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'Checkout', cliTypeId: 'claude-code' });
+  const sm = await spawn(h, fm.id);
   const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
   commit(worker.worktree!.path, 'cart.txt', 'cart\n');
   const merge = (caller: string, sessionId: string) => h.service.factoryMerge(caller, sessionId);
   return { h, factory, fm, plan, sm, worker, merge };
 }
+
+/** FM -> SM -> worker, the worker cut from the target branch; the worker has committed a file. */
+export const trunkTeam = (options: { pushToRemote?: boolean } = {}) => teamWith((h, fmId) => spawnSm(h, fmId, 'Checkout'), options);
+
+/** The same team from before the trunk model: the SM has its own S-checkout branch, its worker is cut from that. */
+export const team = (options: { pushToRemote?: boolean } = {}) => teamWith((h, fmId) => spawnBranchedSm(h, fmId, 'Checkout'), options);

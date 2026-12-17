@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { closeReadiness, type CloseFacts } from '../../src/session/factory-close.js';
 import { branchExists } from '../../src/session/factory-git.js';
-import { makeFactoryHarness, sh, team } from './factory-harness.js';
+import { makeFactoryHarness, sh, team, spawnBranchedSm, spawnSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -112,11 +112,22 @@ describe('factory_delete / factory_close_check', () => {
 
 /** P-2597: factory_remove_sequence, the close rule scoped to one sequence. */
 describe('factory_remove_sequence', () => {
+  /** The sequence manager of a sequence from before the trunk model: on its own S-calc branch. */
   async function withSequenceManager() {
     const q = quiet();
-    const sm = await q.h.service.factorySpawn(q.fm.id, { roleId: 'sequence-manager', sequence: 'Calc', cliTypeId: 'claude-code' });
+    const sm = await spawnBranchedSm(q.h, q.fm.id, 'Calc');
     return { ...q, sm };
   }
+
+  it('finds a trunk-model sequence manager by its recorded sequence, though the title changed, and has no branch to remove', async () => {
+    const { h, f, fm, sequence } = quiet();
+    const sm = await spawnSm(h, fm.id, 'Calc');
+    h.planManager.updateSequence(sequence.id, { title: 'Renamed' });
+    expect(await h.service.factoryCloseCheck(f.id, sequence.id)).toMatchObject({ ok: true });
+    await expect(h.service.factoryRemoveSequence(fm.id, f.id, sequence.id))
+      .resolves.toMatchObject({ closedSessionIds: [sm.sessionId], steps: [], leftBehind: [], notes: [] });
+    expect(h.sessions.has(sm.sessionId)).toBe(false);
+  });
 
   it('the live sequence manager and its merged S-* worktree pass the scoped check; an unmerged S-* branch fails', async () => {
     const { h, f, sequence, sm } = await withSequenceManager();

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { QuotaLedger } from '../../src/session/quota-ledger.js';
 import type { SessionQuotaUsageSnapshot } from '../../src/session/quota-usage.js';
-import { makeFactoryHarness } from './factory-harness.js';
+import { makeFactoryHarness, spawnSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -29,7 +29,7 @@ async function setup() {
   h.service.setQuotaLedger(() => ledger);
   const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main', pushToRemote: false, maxWorkers: 8 });
   const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
-  const sm = await h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: 'S', cliTypeId: 'claude-code' });
+  const sm = await spawnSm(h, fm.id, 'S');
   const snapshot = (weekly: number, fiveHour: number, measuredAt = clock.now): SessionQuotaUsageSnapshot => ({
     fiveHour: { usedPercent: fiveHour, resetsAtEpochMs: clock.now + 3 * HOUR },
     weekly: { usedPercent: weekly, resetsAtEpochMs: clock.now + 48 * HOUR },
@@ -120,7 +120,7 @@ describe('an unknown reading does not lift the cap: one running worker per accou
     await t.worker();
     const other = t.h.factories.create({ projectId: t.h.project.id, name: 'Beta', targetBranch: 'main', pushToRemote: false });
     const fm2 = t.h.service.spawnCli('claude-code', t.h.workDir, 'FM2', { roleId: 'factory-manager', factoryId: other.id });
-    const sm2 = await t.h.service.factorySpawn(fm2.id, { roleId: 'sequence-manager', sequence: 'Other', cliTypeId: 'claude-code' });
+    const sm2 = await spawnSm(t.h, fm2.id, 'Other');
     const plan = t.h.planManager.create(t.h.workDir, 'Elsewhere', 'x');
     await expect(t.h.service.factorySpawn(sm2.sessionId, { roleId: 'worker', planId: plan.humanId!, cliTypeId: 'claude-code' })).rejects.toThrow(/at most 1 worker/);
   });

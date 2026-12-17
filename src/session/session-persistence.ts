@@ -67,6 +67,7 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     ...(isString(s.factoryId) ? { factoryId: s.factoryId } : {}),
     ...(s.surfaced === true ? { surfaced: true } : {}),
     ...(isString(s.factoryBranch) ? { factoryBranch: s.factoryBranch } : {}),
+    ...(isString(s.factorySequenceId) ? { factorySequenceId: s.factorySequenceId } : {}),
     ...(isString(s.factoryBaseSha) ? { factoryBaseSha: s.factoryBaseSha } : {}),
     ...(isString(s.factoryMergedSha) ? { factoryMergedSha: s.factoryMergedSha } : {}),
     // Always written, both states. The renderer folds this snapshot over its
