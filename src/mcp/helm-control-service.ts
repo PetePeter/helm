@@ -1960,7 +1960,6 @@ export class HelmControlService extends EventEmitter {
     if (!target) return null;
     // This service is one profile's: a row that says it belongs to another profile is never reachable, whoever asks.
     this.assertVerdict(canDeliver(sender, target, this.factoryNameOf, this.profileId(), options), sender, target);
-    if (options.message) this.grantFactoryReply(sender, target);
     return target;
   }
 
@@ -1968,13 +1967,6 @@ export class HelmControlService extends EventEmitter {
   factoryCallerOf(sessionId: string): { roleId?: string; factoryId?: string; workingDir?: string } | null {
     const session = this.sessionManager?.getSession?.(sessionId);
     return session ? { ...(session.factoryRoleId ? { roleId: session.factoryRoleId } : {}), ...(session.factoryId ? { factoryId: session.factoryId } : {}), ...(session.workingDir ? { workingDir: session.workingDir } : {}) } : null;
-  }
-
-  /** An outside session that messages a factory manager may be answered by it (factory-messaging.ts): record who. */
-  private grantFactoryReply(sender: MessagingParty | null, target: SessionInfo): void {
-    if (!sender || sender.factoryId || sender.role === 'operator' || !target.factoryId || target.factoryRoleId !== FACTORY_MANAGER_ROLE_ID) return;
-    if (target.factoryRepliesTo?.includes(sender.id)) return;
-    this.sessionManager.updateSession(target.id, { factoryRepliesTo: [...(target.factoryRepliesTo ?? []), sender.id] });
   }
 
   /** The messaging boundary for one send (docs/software-factory.md); see resolveDeliveryTarget. `message` opens the outside<->factory-manager door. */

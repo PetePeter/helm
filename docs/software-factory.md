@@ -17,7 +17,7 @@ changes. A role is `id`, `name`, `skills[]`, `write` (`none` | `worktree` | `any
 | Role | write | canSpawn | Job |
 |---|---|---|---|
 | `adhoc` (default) | any | yes | Exactly today's behaviour. Fixed: it cannot be edited. |
-| `factory-manager` | none | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. |
+| `factory-manager` | any | yes | One per factory. Plans, delegates to sequence managers, reviews, merges. Full access (the user's call): any command, files in any folder, and none of the role deny-list (phones, restart, projects, skills, peers...); still no `session_create`, and the seal still binds it. |
 | `sequence-manager` | none | yes | Runs one stream of work for the factory manager; spawns workers and reviewers. |
 | `worker` | worktree | no | One task, inside its own git worktree. |
 | `reviewer` | none | no | Runs the tests on a checkout of one worker's branch, reads and reports. |
@@ -307,8 +307,8 @@ and a manager's `factory_update {toolPools}` must not touch them. **UI only**: `
 `factory_update` do not accept them, so no AI can raise its own ceiling.
 
 **No polling.** Managers wait by ending their turn; a member's message wakes them (`FACTORY_AUTONOMY` in
-`src/session/hooks/role-context.ts`). Terminal reads are limited to one per target per 5 minutes for every
-session (see [helm-mcp-protocol.md](helm-mcp-protocol.md#reading-session-output)).
+`src/session/hooks/role-context.ts`). Terminal reads of an LLM session are limited to one per target per 5 minutes for every
+session; a shell has no limit (see [helm-mcp-protocol.md](helm-mcp-protocol.md#reading-session-output)).
 
 ```mermaid
 sequenceDiagram
@@ -535,7 +535,7 @@ session's draft, and a Mess poke to a named session.
 |---|---|---|
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
 | outside any factory | its factory manager (any factory) | allowed by text, raw terminal input, draft or Mess poke; clear, compact, close, rename and the like stay refused |
-| factory manager | a session outside every factory | allowed by message or raw terminal input, and only to one that has messaged it (`factoryRepliesTo` on the manager's row, persisted): it can answer, never open a conversation |
+| factory manager | a session outside every factory | allowed by message or raw terminal input, unprompted; control (close, clear, rename...) stays sealed |
 | factory manager | another factory's factory manager | allowed by message or raw terminal input. Managers coordinate cross-factory dependencies directly |
 | outside any factory (or another factory, or a Fleet peer) | any other factory member | refused: *only its factory manager is reachable from outside factory X* |
 | any other factory member | a session outside its factory | refused |
@@ -856,7 +856,7 @@ a phone or the shared bearer):
 - a role holder is refused `mobile_*`, `helm_restart`, project and skill administration, `peer_*`,
   `recycle_bin_restore`, and
   removing other people's schedules, rules and groups;
-- a role holder's tools that read a file by `filePath` (artifacts, chat attachments, plan, memory
+- a role holder's (not the factory manager's) tools that read a file by `filePath` (artifacts, chat attachments, plan, memory
   and task attachments) or write one (`session_export`'s `path`) accept only paths inside its own
   worktree, outside `.git`: `artifact_create` is otherwise a way to read any file, Helm's config
   included;

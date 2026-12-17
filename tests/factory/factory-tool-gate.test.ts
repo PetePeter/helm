@@ -91,11 +91,19 @@ describe('a role holder\'s MCP surface', () => {
     'skill_create', 'skill_update', 'skill_delete', 'peer_list', 'peer_tools', 'peer_call', 'peer_attach', 'peer_spawn',
     'recycle_bin_restore', 'scheduler_delete', 'scheduler_cancel', 'mqtt_rule_delete', 'session_group_close',
   ];
-  it.each(denied)('refuses %s to every factory role', (tool) => {
+  it.each(denied)('refuses %s to every factory role but the factory manager (full access)', (tool) => {
     const { gate } = setup();
-    for (const caller of ['fm', 'sm', 'worker']) {
+    for (const caller of ['sm', 'worker']) {
       expect(() => gate(tool, {}, caller), `${caller} ${tool}`).toThrow(/not available under the factory role/);
     }
+    expect(() => gate(tool, {}, 'fm'), `fm ${tool}`).not.toThrow();
+  });
+
+  it('lets the factory manager read files outside its worktree; the other roles stay inside theirs', () => {
+    const { gate, h } = setup();
+    const filePath = join(dirname(h.workDir), 'elsewhere.md');
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'fm')).not.toThrow();
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'sm')).toThrow(/outside/);
   });
 
   it('leaves those to the user, a phone, a session outside every factory and an attached ad hoc session (they are not role holders)', () => {

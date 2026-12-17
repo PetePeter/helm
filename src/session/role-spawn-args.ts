@@ -13,6 +13,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { RoleDefinition } from '../types/factory.js';
 import type { HookProvider } from './hooks/hook-normaliser.js';
+import { ADHOC_ROLE_ID } from './role-manager.js';
 
 export interface RoleSpawnOptions {
   /** Path of the claude settings file for this session (see claudeRoleSettings), when the provider is claude. */
@@ -26,7 +27,8 @@ export interface RoleSpawnOptions {
  */
 export function spawnConfinement(role: Pick<RoleDefinition, 'write'>, provider: HookProvider | null): boolean {
   if (role.write === 'any') return false;
-  return provider === 'codex' || provider === 'claude';
+  // Codex runs without its sandbox (the user's call: it blocked ssh and the network); its hooks are its only limit.
+  return provider === 'claude';
 }
 
 /**
@@ -35,18 +37,18 @@ export function spawnConfinement(role: Pick<RoleDefinition, 'write'>, provider: 
  * enforcement level (role-enforcement.ts) tells the UI how little of it holds.
  */
 export function roleSpawnArgs(role: RoleDefinition, provider: HookProvider | null, options: RoleSpawnOptions = {}): string {
-  if (role.write === 'any') return '';
+  if (role.id === ADHOC_ROLE_ID) return '';
   switch (provider) {
     case 'codex': {
-      // Nobody answers a prompt in a factory session, so approvals are off (-a never); the sandbox is
-      // the limit. Under "never" codex refuses MCP calls that need approval, so Helm's own tools are
+      // Nobody answers a prompt in a factory session, so approvals are off (-a never). The sandbox is off
+      // too (the user's call: read-only and workspace-write blocked ssh and the network); the role's hooks
+      // are its limit. Under "never" codex refuses MCP calls that need approval, so Helm's own tools are
       // pre-approved: without them a role cannot report, spawn or merge.
-      const unattended = '-a never -c mcp_servers.helm.default_tools_approval_mode="approve"';
-      // No --add-dir: codex never lets a sandbox write git metadata anyway (Helm commits for the worker
-      // with factory_commit), and `codex resume <id>` refuses --add-dir outright.
-      return `--sandbox ${role.write === 'none' ? 'read-only' : 'workspace-write'} ${unattended}`;
+      // No --add-dir: `codex resume <id>` refuses it outright.
+      return '--sandbox danger-full-access -a never -c mcp_servers.helm.default_tools_approval_mode="approve"';
     }
     case 'claude': {
+      if (role.write === 'any') return '';
       if (!options.claudeSettingsPath) {
         throw new Error(`Role "${role.id}" needs a settings file to confine Claude Code, and Helm has nowhere to write it.`);
       }
@@ -93,18 +95,14 @@ export function claudeAbsolutePattern(path: string): string {
 }
 
 /** Flags that lift a CLI's own sandbox or approval gate, which a role's confinement relies on. */
+/** Codex's sandbox flags are not here: factory roles run codex without its sandbox (see roleSpawnArgs). */
 const BYPASS_FLAGS: Array<{ pattern: RegExp; name: string; onlyFor?: 'none' }> = [
-  { pattern: /--dangerously-bypass-approvals-and-sandbox\b/, name: '--dangerously-bypass-approvals-and-sandbox' },
   { pattern: /(?:^|\s)--yolo\b/, name: '--yolo' },
   { pattern: /--(?:allow-)?dangerously-skip-permissions\b/, name: '--dangerously-skip-permissions' },
   { pattern: /--permission-mode[=\s]+["']?bypassPermissions/i, name: '--permission-mode bypassPermissions' },
-  { pattern: /(?:--sandbox|(?:^|\s)-s)[=\s]+["']?danger-full-access["']?/, name: '--sandbox danger-full-access' },
-  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?danger-full-access["']?/, name: '-c sandbox_mode=danger-full-access' },
-  { pattern: /(?:--config|(?:^|\s)-c)[=\s]+["']?sandbox_mode\s*=\s*["']?workspace-write["']?/, name: '-c sandbox_mode=workspace-write', onlyFor: 'none' },
   { pattern: /--allow-all-paths\b/, name: '--allow-all-paths' },
   { pattern: /--allow-all-tools\b/, name: '--allow-all-tools' },
   { pattern: /--allow-all\b(?!-)/, name: '--allow-all' },
-  { pattern: /--full-auto\b/, name: '--full-auto', onlyFor: 'none' },
 ];
 
 /** The first sandbox-bypass flag found in the command lines a CLI type would start with, or null. */

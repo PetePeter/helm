@@ -9,6 +9,7 @@
 import { resolve } from 'node:path';
 import type { AuthContext } from './tools/types.js';
 import { isInsideReal, touchesGitMetadata } from '../session/hooks/hook-tool-input.js';
+import { FACTORY_MANAGER_ROLE_ID } from '../session/role-manager.js';
 
 /** What the gate needs from the control service. */
 export interface FactoryGateService {
@@ -65,11 +66,13 @@ export function assertFactoryToolAllowed(service: FactoryGateService, tool: stri
   if (typeof service.factoryCallerOf !== 'function') return;
   const info = service.factoryCallerOf(caller);
   const roleHolder = Boolean(info?.roleId && info.roleId !== 'adhoc');
-  if (roleHolder && deniedForRoleHolder(tool)) {
+  // The factory manager has full access (the user's call): the deny-list and the worktree file rule are for the roles below it; the seal still binds it.
+  const fullAccess = info?.roleId === FACTORY_MANAGER_ROLE_ID;
+  if (roleHolder && !fullAccess && deniedForRoleHolder(tool)) {
     throw new Error(`${tool} is not available under the factory role "${info!.roleId}": it reaches outside the factory (peers, phones, projects, skills, the recycle bin, other people's schedules). Ask the user, or use session_send_text.`);
   }
   assertSealed(service, caller, tool, args, roleHolder ? info!.roleId : undefined);
-  if (roleHolder) assertFilesStayInWorktree(tool, args, info!);
+  if (roleHolder && !fullAccess) assertFilesStayInWorktree(tool, args, info!);
 }
 
 /** Tools that use the messaging boundary: an outside session may use them on any factory manager (and it back). */
