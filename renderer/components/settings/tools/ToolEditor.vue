@@ -1086,8 +1086,8 @@ onMounted(async () => {
           </div>
           <ToggleRow v-model="manualContextLimits" label="Manual context warnings" />
           <div v-if="manualContextLimits" class="te-grid-2col">
-            <div class="te-field"><label for="te-context-amber">Amber above (tokens)</label><input id="te-context-amber" v-model.number="contextAmber" type="number" min="1" step="1000" class="te-input focusable" /></div>
-            <div class="te-field"><label for="te-context-red">Red above (tokens)</label><input id="te-context-red" v-model.number="contextRed" type="number" min="1" step="1000" class="te-input focusable" /></div>
+            <div class="te-field"><label for="te-context-amber">Amber above (tokens)</label><input id="te-context-amber" v-model.number="contextAmber" type="number" min="1" step="any" class="te-input focusable" /></div>
+            <div class="te-field"><label for="te-context-red">Red above (tokens)</label><input id="te-context-red" v-model.number="contextRed" type="number" min="1" step="any" class="te-input focusable" /></div>
           </div>
           <p v-if="!contextLimitsValid" class="te-error" role="alert">Red must be above amber, both above 0.</p>
           <p class="te-section__hint">The session row's context graph turns amber, then red. Unticked: 75% and 90% of the context window.</p>

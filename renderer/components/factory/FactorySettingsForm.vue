@@ -257,8 +257,8 @@ async function save(): Promise<void> {
           </select>
           <input v-model="row.max" class="focusable factory-settings__max" type="number" min="0" step="1" :aria-label="`${role.label} tool ${index + 1} max`" />
           <template v-if="limitSlot(role.id, row.cliType)">
-            <input v-model="limitSlot(role.id, row.cliType)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="amber" :aria-label="`${role.label} tool ${index + 1} amber above (tokens)`" />
-            <input v-model="limitSlot(role.id, row.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="red" :aria-label="`${role.label} tool ${index + 1} red above (tokens)`" />
+            <input v-model="limitSlot(role.id, row.cliType)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="amber" :aria-label="`${role.label} tool ${index + 1} amber above (tokens)`" />
+            <input v-model="limitSlot(role.id, row.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="red" :aria-label="`${role.label} tool ${index + 1} red above (tokens)`" />
           </template>
           <AppButton variant="ghost" size="sm" class="focusable" :aria-label="`Remove ${role.label} tool ${index + 1}`" @click="draft.toolPools[role.id].splice(index, 1)">✕</AppButton>
         </div>
@@ -270,8 +270,8 @@ async function save(): Promise<void> {
     <fieldset v-if="!creating && managerTool && limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)" class="factory-settings__section">
       <legend>Factory manager context ({{ getCliDisplayName(managerTool) }}; blank = the tool's own)</legend>
       <div class="factory-settings__row">
-        <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="amber" aria-label="Factory manager amber above (tokens)" />
-        <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)!.red" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="red" aria-label="Factory manager red above (tokens)" />
+        <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="amber" aria-label="Factory manager amber above (tokens)" />
+        <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, managerTool)!.red" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="red" aria-label="Factory manager red above (tokens)" />
       </div>
     </fieldset>
 
@@ -285,8 +285,8 @@ async function save(): Promise<void> {
           </select>
           <Badge v-if="toolLevel" :tone="ENFORCEMENT_TONES[toolLevel]">{{ ENFORCEMENT_LABELS[toolLevel] }}</Badge>
           <template v-if="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)">
-            <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="amber" aria-label="Factory manager amber above (tokens)" />
-            <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="1000" placeholder="red" aria-label="Factory manager red above (tokens)" />
+            <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)!.amber" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="amber" aria-label="Factory manager amber above (tokens)" />
+            <input v-model="limitSlot(FACTORY_MANAGER_ROLE_ID, draft.cliType)!.red" class="focusable factory-settings__limit" type="number" min="1" step="any" placeholder="red" aria-label="Factory manager red above (tokens)" />
           </template>
         </span>
         <small v-if="errors.cliType" class="factory-settings__error">{{ errors.cliType }}</small>
