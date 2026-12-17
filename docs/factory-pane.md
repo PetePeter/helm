@@ -368,7 +368,7 @@ leave its workers sitting under the FM.
 preview column keeps its left edge and width on every row in the wide layout,
 and the narrow layout's compact rows are unchanged. Role badges come from
 `FactoryRoleTag.vue`, shared with the pane, so ADHOC looks like every other role.
-`roleEnforcement` from factory status shows as a ⚠ Partial / None chip.
+`roleEnforcement` from factory status shows as a ⚠ None chip (Partial only on an old persisted row).
 
 **Filter.** `All | 🏭 Factory | Normal` sits in the list action bar while a
 factory exists. Factory shows factory groups only. Normal shows everything else.

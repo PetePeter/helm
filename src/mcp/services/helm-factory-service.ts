@@ -28,7 +28,6 @@ import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
 import { deriveRoleEnforcement, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
-import { findSandboxBypass, spawnConfinement } from '../../session/role-spawn-args.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.js';
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
@@ -101,17 +100,15 @@ export interface FactoryServiceDeps {
   factories: () => FactoryManager | null;
   resolveCliTypeId: (ref: string) => string | null;
   claimPlan: (sessionId: string, planId: string) => void;
-  /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
   /** Are the CLI type's hooks installed? Without them a role's path rules do not exist. */
   hooksInstalled: (cliTypeId: string) => Promise<boolean>;
   /** The hook provider a CLI type maps to, or null for a tool with no hooks Helm drives (a plain shell, an API tool). */
   providerFor: (cliTypeId: string) => HookProvider | null;
   /** The profile's quota ledger: readings are per ACCOUNT (a CLI type's config home), not per CLI type. Null when none is wired. */
   quotaLedger?: () => Pick<QuotaLedger, 'get' | 'scopeForCliType' | 'scopeForSession' | 'accounts'> | null;
-  /** The command lines a CLI type starts with (spawn, resume, continue), for the sandbox-bypass check. */
-  commandLinesFor: (cliTypeId: string) => Array<string | undefined>;
   /** Every CLI type: id and display name, for the enforcement table. */
   listCliTypes: () => Array<{ id: string; name: string }>;
+  /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
   /** Deliver a message into a session's CLI (PTY) on behalf of another session, e.g. a child's "I am idle". */
   messageSession: (toSessionId: string, from: { id: string; name: string }, text: string) => Promise<unknown>;
@@ -431,12 +428,9 @@ export class HelmFactoryService {
    */
   async enforcementFor(cliTypeId: string, role: RoleDefinition): Promise<RoleEnforcement> {
     const provider = this.deps.providerFor(cliTypeId);
-    const bypass = findSandboxBypass(role, this.deps.commandLinesFor(cliTypeId));
     return deriveRoleEnforcement(role, {
       hooksSupported: provider !== null,
       hooksInstalled: provider !== null && await this.deps.hooksInstalled(cliTypeId).catch(() => false),
-      spawnConfinement: spawnConfinement(role, provider),
-      ...(bypass ? { bypassFlag: bypass } : {}),
     });
   }
 

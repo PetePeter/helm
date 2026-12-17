@@ -174,6 +174,10 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val listedSessionIds = remember(listedSessions, homeState.collapsedSessionGroups) {
         SessionRows.navigationOrder(listedSessions, homeState.collapsedSessionGroups)
     }
+    // Left/right swipes cycle only sessions with a message waiting (the user's call).
+    val swipeSessionIds = remember(listedSessionIds, unreadCounts, homeState.selectedSessionId) {
+        SessionRows.swipeOrder(listedSessionIds, homeState.selectedSessionId, unreadCounts)
+    }
     val sessionFilterUi = SessionListFilterUi(
         filter = filter,
         visible = SessionRows.showFilter(unfilteredSessions, filter),
@@ -392,6 +396,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             pulls = pulls,
             listedSessions = listedSessions,
             listedSessionIds = listedSessionIds,
+            swipeSessionIds = swipeSessionIds,
             sessionFilter = sessionFilterUi,
             contextHistories = contextHistories,
             linkState = linkState,
@@ -466,7 +471,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 artifactRead = artifactRead,
                 edit = edit,
                 uploadStates = uploadStates,
-                listedSessionIds = listedSessionIds,
+                swipeSessionIds = swipeSessionIds,
                 pickHomeTab = pickHomeTab,
                 taskLinks = taskLinks,
                 spawnForPlan = spawnForPlan,

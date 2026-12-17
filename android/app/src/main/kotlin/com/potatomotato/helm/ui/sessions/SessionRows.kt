@@ -70,6 +70,13 @@ object SessionRows {
         }
     }
 
+    /**
+     * The sessions a left/right swipe cycles through: only those with a message waiting for the user,
+     * plus the open one (so the step has a starting point). None unread: the swipe goes nowhere.
+     */
+    fun swipeOrder(sessionIds: List<String>, currentSessionId: String?, unreadCounts: Map<String, Int>): List<String> =
+        sessionIds.filter { it == currentSessionId || (unreadCounts[it] ?: 0) > 0 }
+
     /** Pending unread sessions on either side of the current session in list order. */
     fun unreadNeighbors(
         sessionIds: List<String>,

@@ -229,11 +229,11 @@ describe('factory_spawn: refusals leave nothing behind', () => {
 });
 
 describe('factory_spawn: a role on a CLI that cannot enforce it starts, and says so', () => {
-  it('spawns a worker on a CLI type without hooks, records partial, and creates the worktree', async () => {
+  it('spawns a worker on a CLI type without hooks, records none, and creates the worktree', async () => {
     const { h, sm, plan } = await setup();
     h.hooksInstalled.delete('claude-code');
     const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
-    expect(h.sessions.get(worker.sessionId)?.roleEnforcement).toBe('partial');
+    expect(h.sessions.get(worker.sessionId)?.roleEnforcement).toBe('none');
     expect(existsSync(worker.worktree!.path)).toBe(true);
     expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(true);
   });
@@ -258,7 +258,11 @@ describe('factory_spawn: a role on a CLI that cannot enforce it starts, and says
     const { h, factory } = await setup();
     const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
     const created = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'factory-manager', factoryId: factory.id }, {}) as { id: string };
-    expect(h.sessions.get(created.id)).toMatchObject({ factoryRoleId: 'factory-manager', roleEnforcement: 'none' });
+    // The factory manager writes anywhere: nothing to enforce, so nothing is recorded.
+    expect(h.sessions.get(created.id)).toMatchObject({ factoryRoleId: 'factory-manager' });
+    expect(h.sessions.get(created.id)).not.toHaveProperty('roleEnforcement');
+    const reviewer = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'reviewer' }, {}) as { id: string };
+    expect(h.sessions.get(reviewer.id)).toMatchObject({ factoryRoleId: 'reviewer', roleEnforcement: 'none' });
     const plain = await callMcpTool(deps, 'session_create', { cliType: 'plain', dirPath: h.workDir }, {}) as { id: string };
     expect(h.sessions.get(plain.id)).not.toHaveProperty('roleEnforcement');
   });
@@ -272,12 +276,12 @@ describe('factory_spawn: a role on a CLI that cannot enforce it starts, and says
 });
 
 describe('factory_spawn: a codex worker', () => {
-  it('starts sandboxed to its worktree alone (Helm commits for it), unattended', async () => {
+  it('starts unattended with no sandbox (hooks hold it to its worktree; Helm commits for it)', async () => {
     const { h, sm, plan } = await setup();
     const worker = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'codex' });
     const command = (h.ptyManager.spawn.mock.calls.at(-1) as unknown as [{ rawCommand: string }])[0].rawCommand;
-    expect(command).toContain('--sandbox workspace-write');
-    expect(command).toContain('-a never');
+    expect(command).toContain('sandbox_mode="danger-full-access"');
+    expect(command).toContain('approval_policy="never"');
     expect(command).not.toContain('--add-dir');
     expect(worker.worktree).toBeDefined();
   });

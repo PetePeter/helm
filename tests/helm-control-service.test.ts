@@ -1171,13 +1171,29 @@ describe('HelmControlService.readSessionTerminal', () => {
   });
 
   it('refuses a session re-reading the same terminal within 5 minutes; the user is never limited', async () => {
-    const { service, sessionManager } = makeService();
+    const { service, sessionManager, configLoader } = makeService();
+    configLoader.getCliTypeEntry.mockReturnValue({ name: 'claude', provider: 'claude' } as any);
     (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({ id: 's1', name: 'Claude', cliType: 'claude-code', workingDir: '/work' });
 
     await service.readSessionTerminal('s1', 10, 'both', false, 'fm');
     await expect(service.readSessionTerminal('s1', 10, 'both', false, 'fm')).rejects.toThrow(/Busy polling is discouraged.*Retry in \d+ seconds/);
     await service.readSessionTerminal('s1', 10, 'both');
     await expect(service.readSessionTerminal('s1', 10, 'both')).resolves.toBeTruthy();
+  });
+
+  it('limits reads of an API tool (an LLM) but never of a session with no provider (a shell)', async () => {
+    const { service, sessionManager, configLoader } = makeService();
+    (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({ id: 's1', name: 'x', cliType: 't', workingDir: '/work' });
+    configLoader.getCliTypeEntry.mockReturnValue({ name: 'cmd', provider: null } as any);
+    await service.readSessionTerminal('s1', 10, 'both', false, 'fm');
+    await expect(service.readSessionTerminal('s1', 10, 'both', false, 'fm')).resolves.toBeTruthy();
+    configLoader.getCliTypeEntry.mockReturnValue({ name: 'local', api: { model: 'qwen' } } as any);
+    await service.readSessionTerminal('s1', 10, 'both', false, 'sm');
+    await expect(service.readSessionTerminal('s1', 10, 'both', false, 'sm')).rejects.toThrow(/Busy polling/);
+    // Never mapped (no provider field) is not a shell: an unmapped LLM CLI stays limited.
+    configLoader.getCliTypeEntry.mockReturnValue({ name: 'gemini', spawnCommand: 'gemini' } as any);
+    await service.readSessionTerminal('s1', 10, 'both', false, 'w');
+    await expect(service.readSessionTerminal('s1', 10, 'both', false, 'w')).rejects.toThrow(/Busy polling/);
   });
 
   it('does not limit reads of a session still starting up (trust prompts: read, answer, reread)', async () => {

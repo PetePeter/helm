@@ -1,5 +1,5 @@
 /**
- * Every sequence manager gets a Helm-owned scheduled task that pings it every 15 minutes to check
+ * Every sequence manager gets a Helm-owned scheduled task that pings it every 30 minutes to check
  * on its workers: a worker left waiting on a confirmation stalls the whole sequence otherwise.
  * Made when an SM appears, removed when it goes; reconciled at attach so a restart neither
  * duplicates nor orphans one. Keep-warm is separate and unchanged.
@@ -9,7 +9,8 @@ import type { SessionInfo } from '../types/session.js';
 import { SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 import { logger } from '../utils/logger.js';
 
-export const WORKER_CHECK_INTERVAL_MS = 15 * 60_000;
+/** 30 min (was 15): each check re-sends the manager's whole context; the user chose half as many. */
+export const WORKER_CHECK_INTERVAL_MS = 30 * 60_000;
 /** Marks the task as Helm's: only these are created and removed here. */
 export const WORKER_CHECK_TITLE = 'Factory: check workers';
 export const WORKER_CHECK_PROMPT =
@@ -32,11 +33,14 @@ function isWorkerCheck(task: ScheduledTask): boolean {
 
 function ensureCheck(scheduler: Scheduler, session: SessionInfo, now: number): void {
   if (session.factoryRoleId !== SEQUENCE_MANAGER_ROLE_ID || !session.workingDir) return;
-  if (scheduler.listTasks().some(task => isWorkerCheck(task) && task.targetSessionId === session.id)) return;
+  const existing = scheduler.listTasks().filter(task => isWorkerCheck(task) && task.targetSessionId === session.id);
+  // A check made on an older interval is replaced, so a change of interval reaches SMs already running.
+  for (const task of existing) if (task.intervalMs !== WORKER_CHECK_INTERVAL_MS) scheduler.deleteTask(task.id);
+  if (existing.some(task => task.intervalMs === WORKER_CHECK_INTERVAL_MS)) return;
   try {
     scheduler.createTask({
       title: WORKER_CHECK_TITLE,
-      description: `Every 15 min for ${session.name}; removed when it closes.`,
+      description: `Every 30 min for ${session.name}; removed when it closes.`,
       planIds: [],
       initialPrompt: WORKER_CHECK_PROMPT,
       cliType: session.cliType,

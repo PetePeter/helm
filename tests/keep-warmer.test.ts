@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { KeepWarmer, keepWarmAfterMs } from '../src/session/keep-warmer.js';
-import { buildKeepWarmPrompt, KEEP_WARM_DEFAULT_TEXT } from '../src/session/keep-warm-prompt.js';
+import { buildKeepWarmPrompt, KEEP_WARM_DEFAULT_TEXT, KEEP_WARM_MANAGER_TEXT } from '../src/session/keep-warm-prompt.js';
 import { SessionManager } from '../src/session/manager.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -82,6 +82,18 @@ describe('KeepWarmer', () => {
     const warmer = new KeepWarmer(sessions, async (_id, text) => { sent.push(text); }, () => ({ keepWarmPrompt: 'still there?' }), { now: () => NOW });
     await warmer.tick();
     expect(sent).toEqual(['[HEARTBEAT_START] still there?[HEARTBEAT_END]']);
+  });
+
+  it('asks a factory or sequence manager to check on its team and keep it moving, on top of the configured text', async () => {
+    const sessions = new SessionManager();
+    sessions.addSession({ id: 'fm', name: 'FM', cliType: 'codex', processId: 1, hooked: true, keepWarm: true, lastPromptAt: NOW - HOUR, factoryRoleId: 'factory-manager' });
+    sessions.addSession({ id: 'w', name: 'W', cliType: 'codex', processId: 2, hooked: true, keepWarm: true, lastPromptAt: NOW - HOUR, factoryRoleId: 'worker' });
+    const sent = new Map<string, string>();
+    const warmer = new KeepWarmer(sessions, async (id, text) => { sent.set(id, text); }, () => ({ keepWarmPrompt: 'ping' }), { now: () => NOW });
+    await warmer.tick();
+    expect(sent.get('fm')).toBe(`[HEARTBEAT_START] ping ${KEEP_WARM_MANAGER_TEXT}[HEARTBEAT_END]`);
+    expect(KEEP_WARM_MANAGER_TEXT).toMatch(/factory_status/);
+    expect(sent.get('w')).toBe('[HEARTBEAT_START] ping[HEARTBEAT_END]');
   });
 
   it('falls back to the default text when the configured one is blank', () => {

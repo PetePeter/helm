@@ -36,6 +36,7 @@ import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.
 import { renderHookInjection } from '../../session/hooks/hook-injections.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 import { TerminalReadLimiter } from '../terminal-read-limiter.js';
+import { isShellCliType } from '../../session/hooks/hook-providers.js';
 
 /**
  * Judged against the clock when the row is built, so a reading held across a
@@ -351,7 +352,10 @@ export class HelmSessionService {
     // session reports back to it until the user talks to it directly. It stays
     // out of the Session List, except a factory member: its factory tree is
     // where it lives, and a hidden manager would orphan its workers there.
-    if (creator) {
+    // A shell a factory member opens is a tool, not a team member: no parent (it would block the
+    // member's merge and idle close) and not hidden, so the user can see and close it.
+    const memberShell = !!creator?.factoryId && !opts.factoryId && isShellCliType(cliType, this.configLoader.getCliTypeEntry(cliType));
+    if (creator && !memberShell) {
       this.sessionManager.updateSession(sessionId, {
         ...(opts.factoryId ? {} : { hidden: true }),
         createdBySessionId: creator.id,
@@ -645,8 +649,9 @@ export class HelmSessionService {
     if (!Number.isInteger(requestedLines) || requestedLines < 1) {
       throw new Error('lines must be a positive integer');
     }
+    // Only an LLM's terminal is limited: polling one is what burns quota, while a shell (no provider) is read to see a command's output.
     // A session in its first minutes may sit on a trust/permission prompt: its creator reads, answers, rereads.
-    const limited = !this.terminalReads.isStartup(session.createdAt);
+    const limited = !isShellCliType(session.cliType, this.configLoader.getCliTypeEntry(session.cliType)) && !this.terminalReads.isStartup(session.createdAt);
     if (limited) this.terminalReads.check(callerSessionId, session.id);
 
     const screen = mode === 'screen'

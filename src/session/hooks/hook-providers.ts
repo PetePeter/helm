@@ -102,3 +102,15 @@ export function inferCliProvider(hint: CliProviderHint): HookProvider | null {
   }
   return null;
 }
+
+/**
+ * A shell: the built-in shell, or a CLI type the user mapped to no provider ("Not mapped", an
+ * explicit `provider: null`) that is not a Helm-hosted API or ComfyUI tool. Explicit, never inferred
+ * from a missing provider: an unmapped LLM CLI (gemini, aider) must not pass for one. Reading its
+ * terminal is how you see a command's output, and any factory member may open, drive and close one
+ * (docs/software-factory.md).
+ */
+export function isShellCliType(cliType: string, entry: (CliProviderHint & { api?: unknown; comfyUi?: unknown }) | null | undefined): boolean {
+  if (cliType === 'shell') return true;
+  return !!entry && !entry.api && !entry.comfyUi && cliTypeProvider(entry) === null;
+}

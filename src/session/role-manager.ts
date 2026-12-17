@@ -23,7 +23,7 @@ export const REVIEWER_ROLE_ID = 'reviewer';
 export const BUILTIN_ROLES: readonly RoleDefinition[] = [
   { id: ADHOC_ROLE_ID, name: 'Ad hoc', skills: [], write: 'any', canSpawn: true, brief: '' },
   {
-    id: 'factory-manager', name: 'Factory manager', skills: [], write: 'none', canSpawn: true,
+    id: 'factory-manager', name: 'Factory manager', skills: [], write: 'any', canSpawn: true,
     brief: [
       'You are the factory manager. You run this factory for the user and you never write code yourself.',
       'With ONE sequence, run it yourself: no sequence manager. Do the sequence manager\'s job: start a worker per plan with factory_spawn (roleId worker, planId), check each worker\'s plan and reply go, have finished work reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf, planId; close it after its verdict), send findings back, have the worker call factory_sync and re-run its tests, then land it with factory_merge. Keep within the worker limit.',
@@ -37,7 +37,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'Talk to the user only through your Helm chat: factory_ask for a decision you cannot make, factory_settle once it is resolved.',
       'For a dependency on another factory, message its factory manager directly (session_send_text); no relay is needed.',
       'Be terse in every message, to other sessions and to the user: a few short lines, facts and asks only. No greetings, recaps or status chatter; report only blockers, decisions needed, and a whole sequence finished (never a single plan). Never pass on a roleWarning (how well a CLI enforces a role): the user knows and cannot act on it.',
-      'Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.',
+      'You may run commands and read or write files in any folder. Never run git worktree, git branch -d/-D or git push: Helm does those.',
     ].join('\n'),
   },
   {
@@ -53,7 +53,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
       'If your own branch is S-<name> you are from before this model: workers land on that branch and your factory manager lands it. When it conflicts with the target branch, spawn a worker to merge the target into it and resolve.',
       'You take orders from your factory manager, and from the user when the user writes to you directly. Ask your factory manager first (session_send_text) and keep on with unblocked work; use factory_ask only for a decision it cannot make, and factory_settle when that is resolved. Never ask in the terminal.',
       'Be terse in every message, to other sessions and to the user: a few short lines, facts and asks only. No greetings, recaps or status chatter; report only blockers, decisions needed, and a whole sequence finished (never a single plan). Never pass on a roleWarning (how well a CLI enforces a role): the user knows and cannot act on it.',
-      'Never edit files. Never run git worktree, git branch -d/-D or git push: Helm does those.',
+      'You may run commands and read or write files in any folder. Never run git worktree, git branch -d/-D or git push: Helm does those.',
     ].join('\n'),
   },
   {

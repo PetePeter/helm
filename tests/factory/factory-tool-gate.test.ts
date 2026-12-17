@@ -91,11 +91,19 @@ describe('a role holder\'s MCP surface', () => {
     'skill_create', 'skill_update', 'skill_delete', 'peer_list', 'peer_tools', 'peer_call', 'peer_attach', 'peer_spawn',
     'recycle_bin_restore', 'scheduler_delete', 'scheduler_cancel', 'mqtt_rule_delete', 'session_group_close',
   ];
-  it.each(denied)('refuses %s to every factory role', (tool) => {
+  it.each(denied)('refuses %s to every factory role but the factory manager (full access)', (tool) => {
     const { gate } = setup();
-    for (const caller of ['fm', 'sm', 'worker']) {
+    for (const caller of ['sm', 'worker']) {
       expect(() => gate(tool, {}, caller), `${caller} ${tool}`).toThrow(/not available under the factory role/);
     }
+    expect(() => gate(tool, {}, 'fm'), `fm ${tool}`).not.toThrow();
+  });
+
+  it('lets the factory manager read files outside its worktree; the other roles stay inside theirs', () => {
+    const { gate, h } = setup();
+    const filePath = join(dirname(h.workDir), 'elsewhere.md');
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'fm')).not.toThrow();
+    expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'sm')).toThrow(/outside/);
   });
 
   it('leaves those to the user, a phone, a session outside every factory and an attached ad hoc session (they are not role holders)', () => {
@@ -176,7 +184,7 @@ describe('a role holder reads and writes files only inside its own worktree', ()
 
   it('refuses the usual ways to name a file elsewhere: Helm\'s config, .git, ~, variables, a link out', () => {
     const { h, gate } = withWorktree();
-    for (const filePath of [join(dirname(h.paths.roleSettingsDir), 'settings.yaml'), join(h.paths.roleSettingsDir, 'x.json'), inside(h, '.git', 'config'), '~/.ssh/id_ed25519', '$HOME/.ssh/id', '%USERPROFILE%\\.ssh\\id', '../outside.txt', 'C:\\Windows\\win.ini']) {
+    for (const filePath of [join(dirname(h.paths.rolesFile), 'settings.yaml'), join(h.paths.rolesFile, 'x.json'), inside(h, '.git', 'config'), '~/.ssh/id_ed25519', '$HOME/.ssh/id', '%USERPROFILE%\\.ssh\\id', '../outside.txt', 'C:\\Windows\\win.ini']) {
       expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath }, 'wt-worker'), filePath).toThrow(/worktree/);
     }
   });
@@ -192,7 +200,7 @@ describe('a role holder reads and writes files only inside its own worktree', ()
     const { h, gate } = withWorktree();
     expect(() => gate('session_export', { sessionId: 'wt-worker', path: inside(h, 'export.md') }, 'wt-worker')).not.toThrow();
     expect(() => gate('session_export', { sessionId: 'wt-worker', path: join(h.workDir, '..', 'export.md') }, 'wt-worker')).toThrow(/outside/);
-    expect(() => gate('session_export', { sessionId: 'wt-worker', path: join(dirname(h.paths.roleSettingsDir), 'x.md') }, 'wt-worker')).toThrow(/outside/);
+    expect(() => gate('session_export', { sessionId: 'wt-worker', path: join(dirname(h.paths.rolesFile), 'x.md') }, 'wt-worker')).toThrow(/outside/);
   });
 
   it('refuses a role holder whose worktree is unknown, and does not restrict a session that holds no role', () => {
@@ -201,5 +209,33 @@ describe('a role holder reads and writes files only inside its own worktree', ()
     expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: join(h.workDir, 'a.txt') }, 'no-worktree')).toThrow(/worktree is unknown/);
     expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: 'C:\\anywhere\\a.txt' }, 'outsider')).not.toThrow();
     expect(() => gate('artifact_create', { title: 't', kind: 'markdown', filePath: 'C:\\anywhere\\a.txt' }, 'attached')).not.toThrow();
+  });
+});
+
+describe('shell sessions: any factory member may open, drive and close them (the user\'s call)', () => {
+  it('lets every role create a shell (a CLI type with no provider), never an LLM session', async () => {
+    const { call, h } = setup();
+    for (const caller of ['fm', 'sm', 'worker']) {
+      const created = await call('session_create', { cliType: 'plain', dirPath: h.workDir }, caller) as { id: string };
+      // A tool, not a team member: no parent to block its merge or idle close, and visible to the user.
+      expect(h.sessions.get(created.id), caller).not.toHaveProperty('createdBySessionId');
+      expect(h.sessions.get(created.id)?.hidden, caller).toBeFalsy();
+      await expect(call('session_create', { cliType: 'claude-code', dirPath: h.workDir }, caller), caller).rejects.toThrow(/factory_spawn/);
+      await expect(call('session_create', { cliType: 'plain', dirPath: h.workDir, roleId: 'reviewer' }, caller), caller).rejects.toThrow(/factory_spawn|factory roles/);
+    }
+  });
+
+  it('lets every role message, read and close any shell outside the factory, but not an LLM session outside it', async () => {
+    const { call, add } = setup();
+    for (const caller of ['fm', 'sm', 'worker']) {
+      add(`shell-${caller}`, { cliType: 'plain' });
+      await expect(call('session_send_text', { sessionId: `shell-${caller}`, text: 'ls' }, caller), caller).resolves.toBeDefined();
+      await expect(call('session_read_terminal', { sessionId: `shell-${caller}` }, caller), caller).resolves.toBeDefined();
+      await expect(call('session_close', { sessionId: `shell-${caller}` }, caller), caller).resolves.toBeDefined();
+    }
+    for (const caller of ['sm', 'worker']) {
+      await expect(call('session_send_text', { sessionId: 'outsider', text: 'hi' }, caller), caller).rejects.toThrow(/only message sessions inside it/);
+    }
+    await expect(call('session_close', { sessionId: 'outsider' }, 'fm')).rejects.toThrow(/only message sessions inside it/);
   });
 });

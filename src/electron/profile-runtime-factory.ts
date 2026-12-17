@@ -1,5 +1,3 @@
-import { dirname } from 'node:path';
-import { getConfigDir } from '../utils/app-paths.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { ConfigLoader } from '../config/loader.js';
@@ -225,8 +223,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     skillExists: skillId => skillManager.get(skillId) !== null,
   });
   sessionManager.setRoleResolver(roleId => roleManager.get(roleId));
-  // A confined claude role may not read Helm's configuration: this profile's config dir and the global one (MCP token, settings).
-  sessionManager.setRoleSettingsDir(paths.roleSettingsDir, [dirname(paths.roleSettingsDir), getConfigDir('')]);
   const factoryManager = new FactoryManager({
     initial: loadFactories(paths.factoriesFile),
     persist: factories => saveFactories(factories, paths.factoriesFile),

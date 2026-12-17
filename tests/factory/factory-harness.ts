@@ -88,8 +88,6 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     setSessionFrozen: (id: string, frozen: boolean) => { sessions.set(id, { ...sessions.get(id), frozen }); },
     getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
     getRoleResolver: () => (roleId: string) => roles.get(roleId),
-    getRoleSettingsDir: () => paths.roleSettingsDir,
-    getRoleProtectedDirs: () => [dirname(paths.roleSettingsDir)],
     getUserProfileId: () => '1',
   });
   const ptyManager = {
@@ -106,7 +104,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
     'claude-code': { name: 'Claude Code', spawnCommand: 'claude', provider: 'claude', helmActions: { export: '/export {path}{Enter}', compact: '/compact {instruction}{Enter}', clear: '/clear{Enter}' } },
     'codex': { name: 'Codex', spawnCommand: 'codex', resumeCommand: 'codex resume {cliThreadId}', provider: 'codex' },
     'copilot': { name: 'Copilot', spawnCommand: 'copilot', provider: 'copilot' },
-    'plain': { name: 'Plain tool', spawnCommand: 'plain.exe' },
+    'plain': { name: 'Plain tool', spawnCommand: 'plain.exe', provider: null },
   };
   const entryFor = (ref: string) => cliEntries[ref] ?? cliEntries['claude-code'];
   const configLoader = {

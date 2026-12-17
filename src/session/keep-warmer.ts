@@ -145,7 +145,7 @@ export class KeepWarmer {
       // Recorded before the send so a slow delivery cannot double-ping on the next tick.
       this.lastPingAt.set(session.id, now);
       try {
-        await this.send(session.id, buildKeepWarmPrompt(config?.keepWarmPrompt));
+        await this.send(session.id, buildKeepWarmPrompt(config?.keepWarmPrompt, { manager: keepWarmGroupOf(session.factoryRoleId) === 'managers' }));
       } catch (error) {
         logger.warn(`[KeepWarmer] Ping to ${session.id} failed: ${error}`);
       }

@@ -31,7 +31,7 @@ function fakeScheduler(initial: ScheduledTask[] = []) {
 }
 
 describe('factory worker check', () => {
-  it('schedules a 15-min direct check for each SM (not FM or workers), once, and removes it when the SM closes', async () => {
+  it('schedules a 30-min direct check for each SM (not FM or workers), once, and removes it when the SM closes', async () => {
     const h = makeFactoryHarness({ git: true });
     const scheduler = fakeScheduler();
     attachFactoryWorkerChecks(h.sessionManager, scheduler, () => 1_000);
@@ -51,6 +51,19 @@ describe('factory worker check', () => {
 
     h.sessionManager.removeSession(sm.sessionId, { force: true });
     expect(scheduler.tasks).toEqual([]);
+  });
+
+  it('on attach, replaces a live SM\'s check that runs on an old interval (15 min became 30)', async () => {
+    const h = makeFactoryHarness({ git: true });
+    const factory = h.factories.create({ projectId: h.project.id, name: 'F', targetBranch: 'main', pushToRemote: false });
+    const fm = h.service.spawnCli('claude-code', h.workDir, 'FM', { roleId: 'factory-manager', factoryId: factory.id });
+    const sm = await spawnSm(h, fm.id, 'S');
+    const stale = { id: 'old', title: WORKER_CHECK_TITLE, mode: 'direct', targetSessionId: sm.sessionId, intervalMs: 15 * 60_000 } as ScheduledTask;
+    const scheduler = fakeScheduler([stale]);
+    attachFactoryWorkerChecks(h.sessionManager, scheduler, () => 1_000);
+    expect(WORKER_CHECK_INTERVAL_MS).toBe(30 * 60_000);
+    expect(scheduler.tasks).toHaveLength(1);
+    expect(scheduler.tasks[0]).toMatchObject({ targetSessionId: sm.sessionId, intervalMs: WORKER_CHECK_INTERVAL_MS });
   });
 
   it('on attach, drops a check whose SM closed while Helm was down, and leaves user tasks alone', () => {

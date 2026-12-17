@@ -16,32 +16,26 @@ vi.mock('../../src/utils/logger.js', () => ({
 const role = (id: string) => BUILTIN_ROLES.find(r => r.id === id)!;
 
 describe('deriveRoleEnforcement', () => {
-  const table: Array<[string, { hooksSupported: boolean; hooksInstalled: boolean; spawnConfinement: boolean }, string]> = [
-    ['hooks installed and spawn arguments: full', { hooksSupported: true, hooksInstalled: true, spawnConfinement: true }, 'full'],
-    ['hooks installed, no spawn arguments (a hooked copilot): full, the gate runs as hooks', { hooksSupported: true, hooksInstalled: true, spawnConfinement: false }, 'full'],
-    ['hooks supported but not installed, spawn arguments (codex without hooks): partial', { hooksSupported: true, hooksInstalled: false, spawnConfinement: true }, 'partial'],
-    ['no hooks at all but spawn arguments: partial', { hooksSupported: false, hooksInstalled: false, spawnConfinement: true }, 'partial'],
-    ['hooks supported but not installed, no spawn arguments (copilot): none', { hooksSupported: true, hooksInstalled: false, spawnConfinement: false }, 'none'],
-    ['no hooks and no spawn arguments (a plain shell): none', { hooksSupported: false, hooksInstalled: false, spawnConfinement: false }, 'none'],
+  // Hooks are a role's only limit: Helm passes no sandbox or permissions file.
+  const table: Array<[string, { hooksSupported: boolean; hooksInstalled: boolean }, string]> = [
+    ['hooks installed: full', { hooksSupported: true, hooksInstalled: true }, 'full'],
+    ['hooks supported but not installed: none', { hooksSupported: true, hooksInstalled: false }, 'none'],
+    ['no hooks at all (a plain shell): none', { hooksSupported: false, hooksInstalled: false }, 'none'],
   ];
   it.each(table)('%s', (_label, caps, level) => {
-    for (const roleId of ['worker', 'reviewer', 'factory-manager', 'sequence-manager']) {
+    for (const roleId of ['worker', 'reviewer', 'sequence-manager']) {
       expect(deriveRoleEnforcement(role(roleId), caps).level, roleId).toBe(level);
     }
-  });
-
-  it('is none, naming the flag, when the CLI type runs with a sandbox-bypass flag, whatever its hooks', () => {
-    const caps = { hooksSupported: true, hooksInstalled: true, spawnConfinement: true, bypassFlag: '--yolo' };
-    expect(deriveRoleEnforcement(role('worker'), caps)).toEqual({ level: 'none', reason: 'CLI type runs with --yolo' });
-    expect(deriveRoleEnforcement(role('adhoc'), caps).level).toBe('full');
+    // The factory manager writes anywhere: nothing to enforce.
+    expect(deriveRoleEnforcement(role('factory-manager'), caps).level).toBe('full');
   });
 
   it('has nothing to enforce for a role that may write anywhere', () => {
-    expect(deriveRoleEnforcement(role('adhoc'), { hooksSupported: false, hooksInstalled: false, spawnConfinement: false }).level).toBe('full');
+    expect(deriveRoleEnforcement(role('adhoc'), { hooksSupported: false, hooksInstalled: false }).level).toBe('full');
   });
 
   it('gives a one-line reason that tells the user what to do', () => {
-    const none = deriveRoleEnforcement(role('worker'), { hooksSupported: true, hooksInstalled: false, spawnConfinement: false });
+    const none = deriveRoleEnforcement(role('worker'), { hooksSupported: true, hooksInstalled: false });
     expect(none.reason).toContain('Settings > Hooks');
     expect(none.reason).not.toContain('\n');
   });
@@ -56,9 +50,10 @@ describe('the level per CLI type, from the real service', () => {
     expect(await level('claude-code')).toBe('full');
     expect(await level('codex', 'reviewer')).toBe('full');
     h.hooksInstalled.delete('codex');
-    expect(await level('codex')).toBe('partial'); // sandbox args, no hooks: the git and path rules do not run
+    expect(await level('codex')).toBe('none'); // no hooks: nothing confines it
     h.hooksInstalled.delete('claude-code');
-    expect(await level('claude-code', 'factory-manager')).toBe('partial');
+    expect(await level('claude-code', 'reviewer')).toBe('none');
+    expect(await level('claude-code', 'factory-manager')).toBe('full'); // writes anywhere: nothing to enforce
     expect(await level('copilot')).toBe('none'); // hooks supported but not installed, nothing to pass at spawn
     h.hooksInstalled.add('copilot');
     expect(await level('copilot')).toBe('full');
@@ -72,9 +67,9 @@ describe('the level per CLI type, from the real service', () => {
     const table = await h.service.roleEnforcementTable();
 
     expect(Object.keys(table).sort()).toEqual(['claude-code', 'codex', 'copilot', 'plain']);
-    expect(Object.keys(table.codex.roles).sort()).toEqual(['factory-manager', 'reviewer', 'sequence-manager', 'worker']);
+    expect(Object.keys(table.codex.roles).sort()).toEqual(['reviewer', 'sequence-manager', 'worker']); // the factory manager writes anywhere: not restricted
     expect(table['claude-code'].roles.worker.level).toBe('full');
-    expect(table.codex.roles.worker.level).toBe('partial');
+    expect(table.codex.roles.worker.level).toBe('none');
     expect(table.copilot.roles.reviewer.level).toBe('none');
     expect(table.plain.name).toBe('Plain tool');
     expect(table.codex.roles.worker.reason.length).toBeGreaterThan(10);
@@ -129,6 +124,6 @@ describe('the flag on the session', () => {
     h.sessions.set('w', { ...h.sessions.get('w')!, cliType: 'codex' });
     h.hooksInstalled.delete('codex'); // and it moves to a CLI that cannot enforce
     await h.service.refreshRoleEnforcement('w');
-    expect(h.sessions.get('w')?.roleEnforcement).toBe('partial');
+    expect(h.sessions.get('w')?.roleEnforcement).toBe('none');
   });
 });

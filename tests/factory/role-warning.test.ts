@@ -35,12 +35,12 @@ describe('session_create with a restricted role on a weaker tool', () => {
     expect(posted).toEqual([]);
   });
 
-  it('says Partial when only one lever holds (hooks missing), and stays silent when fully enforced', async () => {
+  it('warns when the hooks are missing (they are the only limit), and stays silent when fully enforced', async () => {
     const h = makeFactoryHarness();
     const { posted, call } = harness(h);
     h.hooksInstalled.delete('codex');
-    const partial = await call('session_create', { cliType: 'codex', dirPath: process.cwd(), roleId: 'reviewer' }) as { roleWarning?: string };
-    expect(partial.roleWarning).toMatch(/^Codex enforces the Reviewer role only partly: /);
+    const unhooked = await call('session_create', { cliType: 'codex', dirPath: process.cwd(), roleId: 'reviewer' }) as { roleWarning?: string };
+    expect(unhooked.roleWarning).toMatch(/^Codex cannot enforce the Reviewer role at all: Hooks are not installed/);
 
     const full = await call('session_create', { cliType: 'claude-code', dirPath: process.cwd(), roleId: 'reviewer' }) as { roleWarning?: string };
     expect(full).not.toHaveProperty('roleWarning');

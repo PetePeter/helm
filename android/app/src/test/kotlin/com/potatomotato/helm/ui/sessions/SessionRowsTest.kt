@@ -271,4 +271,22 @@ class SessionRowsTest {
         cliTypeName = "claude",
         activity = SessionState.Idle,
     )
+
+    @Test
+    fun `a swipe cycles only sessions with an unread message, starting from the open one`() {
+        val ids = listOf("a", "b", "c", "d")
+        val unread = mapOf("a" to 2, "c" to 0, "d" to 1)
+        val order = SessionRows.swipeOrder(ids, "b", unread)
+        assertEquals(listOf("a", "b", "d"), order)
+        assertEquals("d", SessionRows.adjacentSessionId(order, "b", 1))
+        assertEquals("a", SessionRows.adjacentSessionId(order, "b", -1))
+    }
+
+    @Test
+    fun `with nothing unread a swipe goes nowhere`() {
+        val order = SessionRows.swipeOrder(listOf("a", "b", "c"), "b", emptyMap())
+        assertEquals(listOf("b"), order)
+        assertEquals(null, SessionRows.adjacentSessionId(order, "b", 1))
+        assertEquals(null, SessionRows.adjacentSessionId(order, "b", -1))
+    }
 }
