@@ -1,6 +1,6 @@
-/** A sequence manager with no team for an hour is closed and its factory manager told (the user's call). */
+/** A sequence manager with no team for an hour is asked to close itself, never killed (the user's call). */
 import { describe, expect, it, vi } from 'vitest';
-import { closeIdleSequenceManagers, IDLE_SM_CLOSE_AFTER_MS } from '../../src/session/factory-idle-sm.js';
+import { askIdleSequenceManagers, IDLE_SM_ASK_AFTER_MS, IDLE_SM_ASK_TEXT } from '../../src/session/factory-idle-sm.js';
 import type { SessionInfo } from '../../src/types/session.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
@@ -10,48 +10,50 @@ vi.mock('../../src/utils/logger.js', () => ({
 const T0 = 10_000_000_000;
 const s = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => ({ id, name: id, cliType: 'codex', processId: 1, factoryId: 'f1', ...extra } as SessionInfo);
 
-function reaper(sessions: SessionInfo[], close = vi.fn(async () => {})) {
+function checker(sessions: SessionInfo[]) {
   let now = T0;
   const notify = vi.fn(async () => {});
   const seen = new Map<string, number>();
-  const pass = () => closeIdleSequenceManagers({ sessions: () => sessions, close, notify, now: () => now }, seen);
-  return { pass, close, notify, advance: (ms: number) => { now += ms; } };
+  const pass = () => askIdleSequenceManagers({ sessions: () => sessions, notify, now: () => now }, seen);
+  return { pass, notify, advance: (ms: number) => { now += ms; } };
 }
 
-describe('closeIdleSequenceManagers', () => {
-  it('closes an SM an hour after it last had a team, whatever pings moved its clocks, and tells its FM once', async () => {
+describe('askIdleSequenceManagers', () => {
+  it('asks an SM an hour after it last had a team, whatever pings moved its clocks, then again an hour later', async () => {
     const sessions = [s('fm', { factoryRoleId: 'factory-manager' }), s('sm', { factoryRoleId: 'sequence-manager' })];
-    const r = reaper(sessions);
+    const r = checker(sessions);
     expect(await r.pass()).toEqual([]);
-    r.advance(IDLE_SM_CLOSE_AFTER_MS - 1);
-    sessions[1].lastPromptAt = T0 + IDLE_SM_CLOSE_AFTER_MS - 2; // Helm's worker check and keep-warm move these
+    r.advance(IDLE_SM_ASK_AFTER_MS - 1);
+    sessions[1].lastPromptAt = T0 + IDLE_SM_ASK_AFTER_MS - 2; // Helm's worker check and keep-warm move these
     expect(await r.pass()).toEqual([]);
     r.advance(1);
     expect(await r.pass()).toEqual(['sm']);
-    expect(r.close).toHaveBeenCalledWith('sm');
-    expect(r.notify).toHaveBeenCalledTimes(1);
-    expect(r.notify).toHaveBeenCalledWith('fm', expect.stringMatching(/idle.*factory_spawn/s));
+    expect(r.notify).toHaveBeenCalledWith('sm', IDLE_SM_ASK_TEXT);
+    r.advance(IDLE_SM_ASK_AFTER_MS - 1);
+    expect(await r.pass()).toEqual([]);
+    r.advance(1);
+    expect(await r.pass()).toEqual(['sm']);
+    expect(r.notify).toHaveBeenCalledTimes(2);
   });
 
-  it('restarts the hour when the SM has a team again, and never closes a busy one', async () => {
+  it('restarts the hour when the SM has a team again, and never asks a busy one', async () => {
     const sessions = [s('sm', { factoryRoleId: 'sequence-manager' }), s('busy', { factoryRoleId: 'sequence-manager', activityLevel: 'active' })];
-    const r = reaper(sessions);
+    const r = checker(sessions);
     await r.pass();
-    r.advance(IDLE_SM_CLOSE_AFTER_MS / 2);
+    r.advance(IDLE_SM_ASK_AFTER_MS / 2);
     sessions.push(s('w', { factoryRoleId: 'worker', createdBySessionId: 'sm' }));
     await r.pass();
     sessions.pop();
-    r.advance(IDLE_SM_CLOSE_AFTER_MS / 2);
+    r.advance(IDLE_SM_ASK_AFTER_MS / 2);
     expect(await r.pass()).toEqual([]);
-    r.advance(IDLE_SM_CLOSE_AFTER_MS);
+    r.advance(IDLE_SM_ASK_AFTER_MS);
     expect(await r.pass()).toEqual(['sm']);
   });
 
-  it('leaves other roles alone, and tells nobody when the close is refused', async () => {
-    const refused = vi.fn(async () => { throw new Error('worktree still there'); });
-    const r = reaper([s('fm', { factoryRoleId: 'factory-manager' }), s('w', { factoryRoleId: 'worker' }), s('sm', { factoryRoleId: 'sequence-manager' })], refused);
+  it('leaves other roles alone', async () => {
+    const r = checker([s('fm', { factoryRoleId: 'factory-manager' }), s('w', { factoryRoleId: 'worker' })]);
     await r.pass();
-    r.advance(IDLE_SM_CLOSE_AFTER_MS);
+    r.advance(IDLE_SM_ASK_AFTER_MS);
     expect(await r.pass()).toEqual([]);
     expect(r.notify).not.toHaveBeenCalled();
   });

@@ -1857,7 +1857,6 @@ export class HelmControlService extends EventEmitter {
     this.stopIdleSmReaper();
     this.stopIdleSmReaper = attachIdleSequenceManagerReaper({
       sessions: () => this.sessionManager.getAllSessions(),
-      close: sessionId => this.sessionService.closeSession(sessionId),
       notify: (sessionId, text) => this.sessionDelivery.sendTextToSession(sessionId, text),
       now: Date.now,
     });
