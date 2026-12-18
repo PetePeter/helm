@@ -165,6 +165,7 @@ private fun FactoryStatsView(stats: FactoryStats, factoryId: String?, onPick: (S
     val scrollState = rememberScrollState()
     val dash = "–"
     fun mins(m: Int?): String = if (m == null) dash else formatMinutes(m)
+    fun pct(p: Int?): String = if (p == null) dash else "$p%"
     val summary = listOf(
         stringResource(R.string.statistics_factory_done) to stats.done.toString(),
         stringResource(R.string.statistics_factory_avg_cycle) to mins(stats.avgCycleMin),
@@ -196,7 +197,14 @@ private fun FactoryStatsView(stats: FactoryStats, factoryId: String?, onPick: (S
             }
             item { StatisticsTableRow(stringResource(R.string.statistics_factory_by_cli), cols, scrollState, header = true) }
             itemsIndexed(stats.byCli) { index, row ->
-                StatisticsTableRow(row.label, listOf(row.done.toString(), mins(row.avgCycleMin), row.bounces.toString()), scrollState, stripeIndex = index)
+                StatisticsTableRow(row.label, listOf(
+                        row.done.toString(),
+                        mins(row.avgCycleMin),
+                        mins(row.medianCycleMin),
+                        row.bounces.toString(),
+                        pct(row.firstPassPct),
+                        pct(row.etaOnTimePct),
+                    ), scrollState, stripeIndex = index)
             }
         }
     }

@@ -103,10 +103,10 @@ onBeforeUnmount(() => {
           </figure>
         </div>
         <table class="factory-table">
-          <thead><tr><th>CLI</th><th>Done</th><th>Avg cycle</th><th>Review bounces</th></tr></thead>
+          <thead><tr><th>CLI</th><th>Done</th><th>Avg cycle</th><th>Median cycle</th><th>Review bounces</th><th>First pass</th><th>ETA on time</th></tr></thead>
           <tbody>
             <tr v-for="row in view.byCli" :key="row.cliType">
-              <td>{{ row.label }}</td><td>{{ row.done }}</td><td>{{ mins(row.avgCycleMin) }}</td><td>{{ row.bounces }}</td>
+              <td>{{ row.label }}</td><td>{{ row.done }}</td><td>{{ mins(row.avgCycleMin) }}</td><td>{{ mins(row.medianCycleMin) }}</td><td>{{ row.bounces }}</td><td>{{ row.firstPassPct }}%</td><td>{{ row.etaOnTimePct === null ? '—' : `${row.etaOnTimePct}%` }}</td>
             </tr>
           </tbody>
         </table>

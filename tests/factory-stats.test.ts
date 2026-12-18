@@ -111,8 +111,8 @@ describe('buildFactoryStatsView', () => {
     // queued (10+30)/2, coding (40+20)/2, review (20+5)/2
     expect(view.stages).toEqual({ labels: ['queued', 'coding', 'review', 'blocked'], minutes: [20, 30, 13, 0] });
     expect(view.byCli).toEqual([
-      { cliType: 'claude', label: 'CLAUDE', done: 1, avgCycleMin: 60, bounces: 1 },
-      { cliType: 'codex', label: 'CODEX', done: 1, avgCycleMin: 25, bounces: 0 },
+      { cliType: 'claude', label: 'CLAUDE', done: 1, avgCycleMin: 60, medianCycleMin: 60, bounces: 1, firstPassPct: 0, etaOnTimePct: null },
+      { cliType: 'codex', label: 'CODEX', done: 1, avgCycleMin: 25, medianCycleMin: 25, bounces: 0, firstPassPct: 100, etaOnTimePct: null },
     ]);
     expect(view.throughput.values.reduce((a, b) => a + b, 0)).toBe(2);
   });
@@ -141,6 +141,8 @@ describe('buildFactoryStatsView', () => {
     });
     const view = buildFactoryStatsView(history, [eta('fa', 8), eta('fa', 30), eta('fb', 5), eta(undefined, 5)], FACTORIES, 'day', TUE, 'fa', id => id, now);
     expect(view.summary).toMatchObject({ etaTotal: 2, etaOnTimePct: 50 });
+    // Per CLI: only claude set ETAs; codex has none to score.
+    expect(view.byCli.map(r => [r.cliType, r.etaOnTimePct])).toEqual([['claude', 50], ['codex', null]]);
   });
 
   it('an empty history is an empty view, not an error', () => {

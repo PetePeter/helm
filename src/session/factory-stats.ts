@@ -53,7 +53,13 @@ export interface FactoryStatsView {
   /** Plans done per period column. */
   throughput: { labels: string[]; values: number[] };
   /** Done plans by the CLI that last held them. */
-  byCli: Array<{ cliType: string; label: string; done: number; avgCycleMin: number | null; bounces: number }>;
+  byCli: Array<{
+    cliType: string; label: string; done: number; avgCycleMin: number | null; medianCycleMin: number | null; bounces: number;
+    /** Done plans that never bounced out of review. */
+    firstPassPct: number;
+    /** This CLI's factory ETAs started in the period; null when it set none. */
+    etaOnTimePct: number | null;
+  }>;
 }
 
 const minutes = (ms: number): number => Math.round(ms / 60_000);
@@ -183,12 +189,16 @@ export function buildFactoryStatsView(
     byCli: cliTypes.map(cliType => {
       const mine = runs.filter(r => (r.cliType ?? 'unknown') === cliType);
       const c = mine.flatMap(r => r.cycleMs === null ? [] : [r.cycleMs]);
+      const eta = summarizeEstimates(factoryEtas.filter(r => r.cliType === cliType));
       return {
         cliType,
         label: cliType === 'unknown' ? 'unknown' : labelOf(cliType),
         done: mine.length,
         avgCycleMin: c.length ? minutes(avg(c)!) : null,
+        medianCycleMin: c.length ? minutes(median(c)!) : null,
         bounces: mine.reduce((n, r) => n + r.bounces, 0),
+        firstPassPct: Math.round((mine.filter(r => r.bounces === 0).length / mine.length) * 100),
+        etaOnTimePct: eta.total ? eta.onTimePct : null,
       };
     }),
   };

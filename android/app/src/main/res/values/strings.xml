@@ -221,7 +221,7 @@
     <string name="statistics_factory_stalled">Stalled (work waiting)</string>
     <string name="statistics_factory_stages">Avg time per stage</string>
     <string name="statistics_factory_by_cli">By CLI</string>
-    <string name="statistics_factory_cols">Done,Cycle,Bounces</string>
+    <string name="statistics_factory_cols">Done,Cycle,Median,Bounces,1st pass,ETA ok</string>
     <string name="time_period_hour">Hour</string>
     <string name="time_period_day">Day</string>
     <string name="time_period_week">Week</string>

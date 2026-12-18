@@ -71,7 +71,16 @@ data class FactoryStats(
     val byCli: List<FactoryCliRow>,
 )
 
-data class FactoryCliRow(val label: String, val done: Int, val avgCycleMin: Int?, val bounces: Int)
+/** Null = an older desktop that does not send it, or (ETA) no estimates set. */
+data class FactoryCliRow(
+    val label: String,
+    val done: Int,
+    val avgCycleMin: Int?,
+    val medianCycleMin: Int?,
+    val bounces: Int,
+    val firstPassPct: Int?,
+    val etaOnTimePct: Int?,
+)
 
 data class TimeTokenRow(val cliType: String, val label: String, val tokens: List<Long>)
 
@@ -257,7 +266,15 @@ class TimeRepository {
                 stages = (0 until labels.length()).map { i -> (labels.opt(i) as? String ?: "") to minutes.getOrElse(i) { 0 } },
                 byCli = (0 until byCli.length()).mapNotNull { i ->
                     val o = byCli.optJSONObject(i) ?: return@mapNotNull null
-                    FactoryCliRow(o.opt("label") as? String ?: return@mapNotNull null, o.optInt("done"), o.intOrNull("avgCycleMin"), o.optInt("bounces"))
+                    FactoryCliRow(
+                        o.opt("label") as? String ?: return@mapNotNull null,
+                        o.optInt("done"),
+                        o.intOrNull("avgCycleMin"),
+                        o.intOrNull("medianCycleMin"),
+                        o.optInt("bounces"),
+                        o.intOrNull("firstPassPct"),
+                        o.intOrNull("etaOnTimePct"),
+                    )
                 },
             ),
         )
