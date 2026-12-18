@@ -49,7 +49,10 @@ menu. Its Text group copies a selected message/composer range or pastes into the
 composer at the saved caret; message-list paste appends to the draft. The
 composer inserts a newline on Enter and sends on Ctrl+Enter. It grows with the
 draft up to 30% of the window height, then scrolls internally, and shrinks when
-text is removed or sent. Pasting a clipboard file uploads it to the session's
+text is removed or sent. While the Chat pane is focused, PgUp/PgDn page the message
+list and Ctrl+Home/End jump to its ends, even from the composer — the composer is
+capped at 30% height, so it never needs paging itself. Plain Home/End jump only
+when focus is outside the composer, where they would otherwise move the caret. Pasting a clipboard file uploads it to the session's
 shared **Chat files** artifact and selects it as the message attachment; image,
 text-file, and binary MIME types all use the same path. Plain text pastes remain
 in the draft. The composer shows upload progress and the uploaded file's name

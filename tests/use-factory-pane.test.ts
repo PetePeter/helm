@@ -6,6 +6,7 @@ import { useFactoryPane } from '../renderer/composables/useFactoryPane.js';
 import { useDockWorkspace } from '../renderer/composables/useDockWorkspace.js';
 import { createDefaultLayout } from '../renderer/dock-layout.js';
 import { getPaneDescriptor } from '../renderer/dock-types.js';
+import { getDockShortcutPane } from '../renderer/dock-shortcuts.js';
 import { getPaneComponent } from '../renderer/dock-pane-registry.js';
 import { PANE_FACTORY } from '../renderer/factory/factory-pane.js';
 import { setFactorySource, useFactories } from '../renderer/stores/factories.js';
@@ -63,6 +64,14 @@ describe('useFactoryPane', () => {
     expect(getPaneDescriptor(PANE_FACTORY)).toMatchObject({ kind: 'view', title: 'ux-fix', home: 'center', dynamic: true });
     expect(getPaneComponent(PANE_FACTORY)).toBeDefined();
     expect(dock.paneOrder.value).toContain(PANE_FACTORY);
+  });
+
+  it('answers Ctrl+Shift+Y with no factory yet', async () => {
+    const dock = await makeDock();
+    begin(dock, new PushSource({ factories: [] }));
+    await flush();
+
+    expect(getDockShortcutPane({ key: 'Y', ctrlKey: true, shiftKey: true, metaKey: false, altKey: false })).toBe(PANE_FACTORY);
   });
 
   it('retitles the tab when the factory is renamed or another is selected', async () => {

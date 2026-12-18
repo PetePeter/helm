@@ -9,7 +9,9 @@ import { getActivityColor } from '../../state-colors.js';
 import { getCliDisplayName, resolveCliTypeRecord } from '../../utils.js';
 import { formatSessionContextUsage, sessionContextUsageTitle } from '../../session-context-usage.js';
 import ContextSparkline from '../sidebar/ContextSparkline.vue';
-import { chatOriginLabel, formatChatFileSize, splitChatLinks } from '../../chat-view.js';
+import { chatOriginLabel, chatScrollTarget, formatChatFileSize, splitChatLinks } from '../../chat-view.js';
+import { registerKeyHandler } from '../../keyboard/router.js';
+import { PANE_CHAT } from '../../dock-types.js';
 import { artifactsClient, dialogClient, systemClient } from '../../ipc/clients.js';
 import { showChatContextMenu } from '../../stores/modal-bridge.js';
 import { useChatPasteUpload } from '../../composables/useChatPasteUpload.js';
@@ -172,12 +174,29 @@ watch(sessionIds, ids => {
   void chat.loadSessions(ids);
 });
 
+// Scroll keys for the thread. Pane scope, so they apply only while Chat is focused.
+const unregisterScrollKeys = registerKeyHandler({
+  id: 'chat-thread-scroll',
+  scope: 'pane',
+  allowInEditable: true,
+  claims: (ctx) => ctx.isFocused(PANE_CHAT),
+  handle: (ctx) => {
+    const el = thread.value;
+    if (!el) return false;
+    const top = chatScrollTarget(ctx.event, ctx.event.target === composerInput.value, el);
+    if (top === null) return false;
+    el.scrollTo({ top });
+    return true;
+  },
+});
+
 onMounted(() => {
   void chat.start(sessionIds.value);
   window.addEventListener('resize', resizeComposer);
   void nextTick(resizeComposer);
 });
 onBeforeUnmount(() => {
+  unregisterScrollKeys();
   chat.setViewedSession(null);
   chat.stop();
   window.removeEventListener('resize', resizeComposer);

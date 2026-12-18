@@ -41,6 +41,7 @@ export function useFactoryPane(dock: Pick<DockWorkspace, 'ensurePane'>): Factory
         kind: 'view',
         title,
         icon: '🏭',
+        shortcut: 'y',
         closable: true,
         home: 'center',
         dynamic: true,

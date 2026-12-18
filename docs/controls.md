@@ -74,6 +74,9 @@ The same flag the `session_set_locked` MCP tool writes.
 | Ctrl+Shift+P | Open/focus the Plans pane for the active session folder |
 | Ctrl+Shift+S | Focus the Sessions pane |
 | Ctrl+Shift+A | Show/focus the Artifacts pane; never toggles it |
+| Ctrl+Shift+Y | Show/focus the Factory pane (the New factory form when none exists) |
+| PgUp / PgDn | Chat pane: page the thread, also while typing in the composer |
+| Ctrl+Home / Ctrl+End | Chat pane: jump to the oldest / newest message, also while typing; plain Home/End do the same when focus is outside the composer |
 | Ctrl+Shift+<pane letter> twice (within 500 ms) | Collapse that pane's tab group, like double-clicking its tab |
 | Ctrl+Shift+N | Open the machine-first Quick Spawn picker |
 | Ctrl+Shift+W | Close the active session; works while typing and with Terminal hidden |

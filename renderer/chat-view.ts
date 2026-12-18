@@ -43,3 +43,34 @@ export function formatChatFileSize(sizeBytes: number | undefined): string | unde
   if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
   return `${(sizeBytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+export interface ChatScrollGeometry {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+/** A page step keeps one line of overlap so the reader does not lose their place. */
+const CHAT_PAGE_OVERLAP = 0.9;
+
+/**
+ * Where a navigation key scrolls the chat thread, or null when the key is not
+ * one. PageUp/PageDown and Ctrl+Home/End work while typing; plain Home/End are
+ * left to the composer's caret when it holds focus.
+ */
+export function chatScrollTarget(
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>,
+  inComposer: boolean,
+  thread: ChatScrollGeometry,
+): number | null {
+  if (event.altKey || event.metaKey || event.shiftKey) return null;
+  const bottom = Math.max(0, thread.scrollHeight - thread.clientHeight);
+  const page = thread.clientHeight * CHAT_PAGE_OVERLAP;
+  switch (event.key) {
+    case 'PageUp': return event.ctrlKey ? null : Math.max(0, thread.scrollTop - page);
+    case 'PageDown': return event.ctrlKey ? null : Math.min(bottom, thread.scrollTop + page);
+    case 'Home': return event.ctrlKey || !inComposer ? 0 : null;
+    case 'End': return event.ctrlKey || !inComposer ? bottom : null;
+    default: return null;
+  }
+}

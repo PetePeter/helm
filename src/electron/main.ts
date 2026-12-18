@@ -48,6 +48,8 @@ protocol.registerSchemesAsPrivileged([
 // Enable Chromium gamepad extensions for Bluetooth controller support
 app.commandLine.appendSwitch('enable-gamepad-extensions');
 app.commandLine.appendSwitch('enable-features', 'WebGamepad');
+// Classic always-visible scrollbars: Windows 11 Fluent overlay bars only show on hover
+app.commandLine.appendSwitch('disable-features', 'FluentOverlayScrollbar,OverlayScrollbar');
 // Prevent GPU sandbox crashes on hibernate/resume
 app.commandLine.appendSwitch('disable-gpu-sandbox');
 // Don't kill app after repeated GPU process crashes
