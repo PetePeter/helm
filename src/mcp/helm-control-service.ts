@@ -2228,6 +2228,11 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.cleanup(callerSessionId, sessionRef);
   }
 
+  /** Reconcile a factory's worktree root and directory entries: the user, or the factory's manager. */
+  factoryReconcile(callerSessionId: string | undefined, factoryId: string) {
+    return this.factoryService.reconcile(callerSessionId, factoryId);
+  }
+
   private requireFactories(): FactoryManager {
     if (!this.factoryManager) throw new Error('Factories are not available');
     return this.factoryManager;

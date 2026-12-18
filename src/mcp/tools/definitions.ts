@@ -2045,6 +2045,17 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'factory_reconcile',
+    title: 'Reconcile Factory Worktrees',
+    description: 'User or the factory manager: make the factory\'s disk and registry match. Every directory under the project\'s worktree root that git does not list and no live session works in is an orphan: an empty one is deleted, one with content is MOVED to <repo>.helm-worktrees-quarantine (never deleted; review it, then delete it yourself). Project directory entries under the worktree root whose folder is gone are dropped. Runs automatically after every merge, factory_cleanup and member close; call it to check or after a crash. Returns what was removed, quarantined, still held and pruned, plus the registered worktrees and the session in each.',
+    inputSchema: {
+      type: 'object',
+      properties: { factoryId: { type: 'string', description: 'The factory id.' } },
+      required: ['factoryId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'mqtt_rule_create',
     title: 'Create MQTT Trigger Rule',
     description: 'Map an MQTT topic filter (+/# wildcards) to a prompt delivered to a session when a message arrives. Use mqtt_discover first to see available topics and payload paths. Placeholders: {topic}, {payload}, {payload.a.b}; payload values arrive as quoted untrusted data and never as key sequences. Target: an existing session (sessionId, or targetSession:"caller" for yourself) with onClose delete (pinned, dies with the session) or respawn (bound, falls back to a new session of the same CLI type and folder); or spawn a new session of cliType in a configured dirPath (reuse:true keeps sending to the session it spawned while it lives). minIntervalMs (default 5000) drops floods. Requires the MQTT broker to be configured and enabled in Settings.',

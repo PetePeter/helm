@@ -1,10 +1,10 @@
 /** factory_merge and the close gate, against real temp git repositories. */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
-import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
+import { branchExists, quarantineRoot, worktreePathFor } from '../../src/session/factory-git.js';
 import { SessionManager } from '../../src/session/manager.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 import { holdDir } from './hold-dir.js';
@@ -23,7 +23,7 @@ describe('factory_merge: a worker into its sequence manager', () => {
 
     expect(result.ok).toBe(true);
     expect(result.steps.map(s => [s.step, s.ok])).toEqual([
-      ['merge', true], ['push', true], ['close session', true], ['remove worktree', true], ['delete branch', true], ['complete plan', true],
+      ['merge', true], ['push', true], ['close session', true], ['remove worktree', true], ['delete branch', true], ['reconcile', true], ['complete plan', true],
     ]);
     expect(existsSync(join(sm.worktree!.path, 'cart.txt'))).toBe(true);
     expect(existsSync(join(h.workDir, 'cart.txt'))).toBe(false); // main is untouched until the SM is merged
@@ -108,17 +108,40 @@ describe('factory_merge: a worker into its sequence manager', () => {
 });
 
 describe('leftover empty worktree directories (UAT U20)', () => {
-  it('a merge sweeps empty directories git no longer lists, and keeps one with content', async () => {
+  it('a merge deletes empty orphans, quarantines ones with content, and drops missing worktree dir entries', async () => {
     const { h, sm, worker, merge } = await team();
     const stray = worktreePathFor(h.workDir, 'P-9-gone');
-    const kept = worktreePathFor(h.workDir, 'notes');
+    const orphan = worktreePathFor(h.workDir, 'P-8-crashed');
+    const missing = worktreePathFor(h.workDir, 'P-7-vanished');
     mkdirSync(stray);
-    mkdirSync(kept);
-    writeFileSync(join(kept, 'x.txt'), 'x');
-    expect((await merge(sm.sessionId, worker.sessionId)).ok).toBe(true);
+    mkdirSync(orphan);
+    writeFileSync(join(orphan, 'evidence.txt'), 'x');
+    const projectId = h.project.id;
+    h.projectStore.addDirectory(projectId, missing);
+    const listsMissing = () => (h.projectStore.getById(projectId)?.alternatePaths ?? []).some(p => /p-7-vanished$/i.test(p));
+    expect(listsMissing()).toBe(true);
+    const result = await merge(sm.sessionId, worker.sessionId);
+    expect(result.ok).toBe(true);
     expect(existsSync(stray)).toBe(false);
-    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(orphan)).toBe(false);
+    const quarantined = readdirSync(quarantineRoot(h.workDir));
+    expect(quarantined).toHaveLength(1);
+    expect(readdirSync(join(quarantineRoot(h.workDir), quarantined[0]))).toEqual(['evidence.txt']);
+    expect(result.steps.find(s => s.step === 'reconcile')?.detail).toMatch(/quarantined .*P-8-crashed/);
+    expect(listsMissing()).toBe(false);
     expect(existsSync(sm.worktree!.path)).toBe(true);
+  });
+
+  it('factory_reconcile: the FM or user runs it on demand and sees what remains; a worker is refused', async () => {
+    const { h, factory, fm, sm, worker } = await team();
+    const orphan = worktreePathFor(h.workDir, 'P-6-crashed');
+    mkdirSync(orphan);
+    writeFileSync(join(orphan, 'x.txt'), 'x');
+    await expect(h.service.factoryReconcile(worker.sessionId, factory.id)).rejects.toThrow(/user or this factory's manager/);
+    const report = await h.service.factoryReconcile(fm.sessionId, factory.id);
+    expect(report.quarantined.map(q => q.from.toLowerCase())).toEqual([orphan.toLowerCase()]);
+    expect(report.worktrees.map(w => w.session).sort()).toEqual([sm, worker].map(m => h.sessionManager.getSession(m.sessionId)!.name).sort());
+    expect((await h.service.factoryReconcile(undefined, factory.id)).quarantined).toEqual([]);
   });
 
   it('a member session closing sweeps them too', async () => {

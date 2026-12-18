@@ -205,7 +205,7 @@ describe('factory_cleanup', () => {
 
     const first = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
     expect(first.ok).toBe(true);
-    expect(first.steps.map(s => [s.step, s.ok])).toEqual([['close session', true], ['remove worktree', true], ['delete branch', true]]);
+    expect(first.steps.map(s => [s.step, s.ok])).toEqual([['close session', true], ['remove worktree', true], ['delete branch', true], ['reconcile', true]]);
     expect(existsSync(t.worker.worktree!.path)).toBe(false);
     expect(await branchExists(t.h.workDir, t.worker.worktree!.branch)).toBe(false);
 
@@ -214,7 +214,7 @@ describe('factory_cleanup', () => {
     const second = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
     expect(second.ok).toBe(true);
     expect(second.steps.map(s => s.detail)).toEqual([
-      'already closed', expect.stringContaining('already removed'), expect.stringContaining('already deleted'),
+      'already closed', expect.stringContaining('already removed'), expect.stringContaining('already deleted'), 'disk and registry clean',
     ]);
   });
 

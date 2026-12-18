@@ -151,6 +151,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'factory_attach', title: 'Attach Session to Factory', description: 'Attach an ad hoc session to a factory so it can talk to the factory manager; no role limits, no worktree.' },
     { name: 'factory_merge', title: 'Merge Factory Member', description: 'As the parent: land a worker\'s branch on the target branch as one commit (refused until it is synced), remove its worktree and branch, close it, complete its plan, and push when the factory pushes.' },
     { name: 'factory_push', title: 'Push Factory Target Branch', description: 'Factory manager only: push the target branch any time (also retries a failed push), merging what the remote gained first.' },
+    { name: 'factory_reconcile', title: 'Reconcile Factory Worktrees', description: 'User or FM: delete empty orphan worktree dirs, quarantine ones with content (never deleted), drop missing dir entries; reports what remains.' },
     { name: 'factory_cleanup', title: 'Clean Up After a Factory Member', description: 'User or parent: finish a merge or spawn that stopped halfway (remove the worktree, delete the branch once merged, close the session). Idempotent; never discards unmerged work.' },
     { name: 'mqtt_rule_create', title: 'Create MQTT Trigger Rule', description: 'Map an MQTT topic filter to a prompt delivered to a session (existing, caller, or spawned) when a message arrives.' },
     { name: 'mqtt_rule_update', title: 'Update MQTT Trigger Rule', description: 'Change an MQTT trigger rule; only the given fields change.' },

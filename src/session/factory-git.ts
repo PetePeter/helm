@@ -7,7 +7,7 @@
  * names reach git only after the caller validated them.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -107,7 +107,7 @@ export function worktreePathFor(repoDir: string, name: string): string {
   return join(worktreeRoot(repoDir), name);
 }
 
-async function registeredWorktrees(repoDir: string): Promise<string[]> {
+export async function registeredWorktrees(repoDir: string): Promise<string[]> {
   const listing = await git(repoDir, ['worktree', 'list', '--porcelain']);
   return listing.split('\n').filter(line => line.startsWith('worktree ')).map(line => normalize(line.slice('worktree '.length).trim()));
 }
@@ -248,30 +248,64 @@ export async function deleteMergedBranch(repoDir: string, branch: string, into: 
   return 'deleted';
 }
 
+/** Where orphaned worktree directories with content are moved: beside the worktree root, never deleted by Helm. */
+export function quarantineRoot(repoDir: string): string {
+  return `${worktreeRoot(repoDir)}-quarantine`;
+}
+
+export interface WorktreeReconcile {
+  /** Empty leftovers deleted. */
+  removed: string[];
+  /** Leftovers with content moved to the quarantine root (`files`: top-level entries kept). */
+  quarantined: { from: string; to: string; files: string[] }[];
+  /** Leftovers a process still holds; the caller may retry shortly. */
+  held: string[];
+}
+
 /**
- * Remove EMPTY directories under the project's worktree root that git does not list as worktrees:
- * the shell a removal leaves when a process still held the directory (UAT U20). Never touches a
- * registered worktree or a directory with anything in it. Returns what was removed, and the empty
- * ones a process still holds (`held`), which the caller may retry shortly.
+ * Reconcile the project's worktree root with git: every directory under it that `git worktree list`
+ * does not list, and that no live session works in (`inUse`), is an orphan (UAT U20, and the
+ * non-empty leftovers a merge or crash strands). An EMPTY orphan is deleted; one with content is
+ * MOVED to the quarantine root, never deleted, so retained evidence survives for the user to review.
+ * Registered worktrees and in-use directories are never touched. Must run inside the repo lock.
  */
-export async function removeStrayWorktreeDirs(repoDir: string): Promise<{ removed: string[]; held: string[] }> {
+export async function reconcileWorktreeDirs(repoDir: string, options: { inUse?: (dir: string) => boolean; now?: () => Date } = {}): Promise<WorktreeReconcile> {
   const root = worktreeRoot(repoDir);
-  const removed: string[] = [];
-  const held: string[] = [];
-  if (!existsSync(root)) return { removed, held };
+  const result: WorktreeReconcile = { removed: [], quarantined: [], held: [] };
+  if (!existsSync(root)) return result;
+  await pruneWorktrees(repoDir).catch(() => undefined); // registrations whose directory is gone
   const registered = new Set(await registeredWorktrees(repoDir));
+  const stamp = (options.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-');
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const dir = join(root, entry.name);
-    if (!entry.isDirectory() || registered.has(normalize(dir))) continue;
+    if (!entry.isDirectory() || registered.has(normalize(dir)) || options.inUse?.(dir)) continue;
     try {
-      if (readdirSync(dir).length > 0) continue;
-      rmdirSync(dir); // fails on a non-empty directory: nothing with content can go
-      removed.push(dir);
+      const files = readdirSync(dir);
+      if (files.length === 0) {
+        rmdirSync(dir); // fails on a non-empty directory: nothing with content is deleted
+        result.removed.push(dir);
+        continue;
+      }
+      if (linkedToLiveAdmin(dir)) continue; // git still knows it under another spelling of the path: never move it
+      const to = join(quarantineRoot(repoDir), `${entry.name}-${stamp}`);
+      mkdirSync(dirname(to), { recursive: true });
+      renameSync(dir, to);
+      result.quarantined.push({ from: dir, to, files });
     } catch {
-      if (existsSync(dir)) held.push(dir); // still held by a process that is exiting
+      if (existsSync(dir)) result.held.push(dir); // still held by a process that is exiting
     }
   }
-  return { removed, held };
+  return result;
+}
+
+/** A worktree's `.git` file points at its admin dir in the main repo; while that exists git still owns the worktree. */
+function linkedToLiveAdmin(dir: string): boolean {
+  try {
+    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(dir, '.git'), 'utf8'));
+    return !!match && existsSync(resolve(dir, match[1].trim()));
+  } catch {
+    return false; // no .git file (or a .git directory): not a linked worktree
+  }
 }
 
 /** Drop the admin records of worktrees whose directory is gone. */

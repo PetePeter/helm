@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   git, branchExists, createWorktree, currentBranch, deleteMergedBranch, hasRemote, hasTrackedChanges, isAncestor, untrackedPaths, describePaths, mergeBranch,
-  pushTargetBranch, pushTargetUrl, removeStrayWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
+  pushTargetBranch, pushTargetUrl, quarantineRoot, reconcileWorktreeDirs, removeWorktree, removeWorktreeWhenFree, worktreeMainCheckout, worktreePathFor, worktreeRegistered,
 } from '../../src/session/factory-git.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -320,33 +320,54 @@ describe("Helm's own git calls run nothing the repository configures", () => {
   });
 });
 
-describe('removeStrayWorktreeDirs (UAT U20)', () => {
-  it('removes only empty directories under the worktree root that git does not list as worktrees', async () => {
+describe('reconcileWorktreeDirs (UAT U20, orphan quarantine)', () => {
+  const clean = { removed: [], quarantined: [], held: [] };
+
+  it('deletes empty orphans, quarantines orphans with content, leaves registered and in-use dirs alone', async () => {
     const live = worktreePathFor(repo, 'P-1-live');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-1-live', path: live });
-    const stray = worktreePathFor(repo, 'S-done');
-    mkdirSync(stray);
-    const notEmpty = worktreePathFor(repo, 'someone-else');
-    mkdirSync(notEmpty);
-    writeFileSync(join(notEmpty, 'keep.txt'), 'x');
+    const empty = worktreePathFor(repo, 'S-done');
+    mkdirSync(empty);
+    const orphan = worktreePathFor(repo, 'P-2-crashed');
+    mkdirSync(orphan);
+    writeFileSync(join(orphan, 'evidence.txt'), 'keep me');
+    const inUse = worktreePathFor(repo, 'review-P-3');
+    mkdirSync(inUse);
+    writeFileSync(join(inUse, 'x.txt'), 'x');
 
-    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [stray], held: [] });
-    expect(existsSync(stray)).toBe(false);
-    expect(existsSync(notEmpty)).toBe(true);
+    const result = await reconcileWorktreeDirs(repo, { inUse: dir => dir === inUse, now: () => new Date('2026-01-02T03:04:05.000Z') });
+
+    const to = join(quarantineRoot(repo), 'P-2-crashed-2026-01-02T03-04-05-000Z');
+    expect(result).toEqual({ removed: [empty], quarantined: [{ from: orphan, to, files: ['evidence.txt'] }], held: [] });
+    expect(existsSync(empty)).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
+    expect(readFileSync(join(to, 'evidence.txt'), 'utf8')).toBe('keep me');
     expect(existsSync(live)).toBe(true);
+    expect(existsSync(join(inUse, 'x.txt'))).toBe(true);
+  });
+
+  it('never moves a directory whose .git still points at a live admin dir, whatever git lists', async () => {
+    const dir = worktreePathFor(repo, 'P-5-alias');
+    mkdirSync(dir, { recursive: true });
+    const admin = join(repo, '.git', 'worktrees', 'P-5-alias');
+    mkdirSync(admin, { recursive: true });
+    writeFileSync(join(dir, '.git'), `gitdir: ${admin}\n`);
+    writeFileSync(join(admin, 'gitdir'), `${join(dir, '.git')}\n`); // so git worktree prune keeps it
+    expect(await reconcileWorktreeDirs(repo)).toEqual(clean);
+    expect(existsSync(join(dir, '.git'))).toBe(true);
   });
 
   it('is a no-op when the project has no worktree root', async () => {
-    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [], held: [] });
+    expect(await reconcileWorktreeDirs(repo)).toEqual(clean);
   });
 
   it.skipIf(process.platform !== 'win32')('reports a directory a live process still holds, and removes it once the process is gone (UAT U25)', async () => {
     const stray = worktreePathFor(repo, 'review-P-1-x');
     mkdirSync(stray, { recursive: true });
     const holder = holdDir(stray);
-    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [], held: [stray] });
+    expect(await reconcileWorktreeDirs(repo)).toEqual({ ...clean, held: [stray] });
     await holder.release();
-    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [stray], held: [] });
+    expect(await reconcileWorktreeDirs(repo)).toEqual({ ...clean, removed: [stray] });
   });
 });
 
@@ -370,7 +391,7 @@ describe('removeWorktreeWhenFree on a leftover directory git no longer lists (UA
     const path = worktreePathFor(repo, 'review-P-Case');
     await createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-Case', path });
     expect(await worktreeRegistered(repo, path.toLowerCase())).toBe(true);
-    expect(await removeStrayWorktreeDirs(repo)).toEqual({ removed: [], held: [] });
+    expect(await reconcileWorktreeDirs(repo)).toEqual({ removed: [], quarantined: [], held: [] });
     await expect(removeWorktreeWhenFree(repo, path.toLowerCase(), { tries: 1 })).resolves.toBe('removed');
     expect(existsSync(path)).toBe(false);
   });
