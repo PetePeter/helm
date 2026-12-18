@@ -81,6 +81,9 @@ describe('useFactoryPane', () => {
     await flush();
     expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('one');
 
+    useFactories().showAll = true;
+    await flush();
+    expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('All factories');
     useFactories().select('b');
     await flush();
     expect(getPaneDescriptor(PANE_FACTORY)?.title).toBe('two');

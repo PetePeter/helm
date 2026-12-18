@@ -42,6 +42,16 @@ const BUSY = {
 const line1Chips = (w: ReturnType<typeof mountCard>) =>
   w.findAll('.session-name-line .session-chips > *, .session-name-line .session-chip-more');
 
+it('suppresses the inherited row title only on the graph trigger', async () => {
+  const w = mountCard(BUSY, { contextUsage: { tokens: 1000, window: 200000 } });
+  expect(w.get('.session-card__info').attributes('title')).toBeTruthy();
+  const ring = w.get('.context-ring');
+  expect(ring.attributes('title')).toBe('');
+  await ring.trigger('mouseenter');
+  expect(document.querySelector('.context-card')).toBeTruthy();
+  w.unmount();
+});
+
 describe('SessionCard chip budget', () => {
   it('shows at most two chips on line 1 however busy the row is', () => {
     const w = mountCard(BUSY);

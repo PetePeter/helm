@@ -21,6 +21,7 @@ export function setFactorySource(next: FactorySource): void {
 
 export const useFactories = defineStore('factories', () => {
   const factories = ref<FactoryNode[]>([]);
+  const showAll = ref(false);
   const selectedId = ref<string | null>(null);
   const collapsedIds = ref<string[]>([]);
   const loaded = ref(false);
@@ -64,6 +65,7 @@ export const useFactories = defineStore('factories', () => {
   }
 
   function select(factoryId: string): void {
+    showAll.value = false;
     selectedId.value = factoryId;
   }
 
@@ -105,5 +107,5 @@ export const useFactories = defineStore('factories', () => {
     return result;
   }
 
-  return { factories, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, select, toggleCollapsed, update, openCreate, closeCreate, create };
+  return { factories, showAll, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, select, toggleCollapsed, update, openCreate, closeCreate, create };
 });

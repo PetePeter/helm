@@ -30,6 +30,7 @@ export function useFactoryPane(dock: Pick<DockWorkspace, 'ensurePane'>): Factory
   /** The selected factory's title, the New factory form's, or the generic one for the empty state. */
   function paneTitle(): string {
     if (!store.selected && store.createFor) return NEW_FACTORY_TITLE;
+    if (store.showAll && store.factories.length > 1) return 'All factories';
     return factoryPaneTitle(store.selected);
   }
 

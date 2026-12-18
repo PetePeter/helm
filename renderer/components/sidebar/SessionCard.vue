@@ -554,6 +554,7 @@ function onCardClick(e: MouseEvent): void {
           @click.stop="emit('toggleMember', session.id)"
         >{{ factoryRow.collapsed ? '▸' : '▾' }}</button>
         <ContextRing
+          title=""
           :activity-level="activityLevel"
           :cli-type="session.cliType"
           :session-id="session.id"

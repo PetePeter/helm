@@ -97,6 +97,7 @@ function openMenu(event: MouseEvent): void {
         :cli-type="view.session?.cliType"
         :session-id="view.session?.id"
         :context-usage="view.session?.contextUsage"
+        :quota-usage="view.session?.quotaUsage"
         :context-history="view.session?.contextHistory"
       />
       <FactoryRoleTag :role="row.role" />

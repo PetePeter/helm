@@ -374,10 +374,30 @@ describe('FactoryPane', () => {
     expect(w.findAll('[role="treeitem"]')).toHaveLength(0);
   });
 
+  it('shows both quota windows on the worker card', async () => {
+    const now = Date.now();
+    useAppStore().state.sessions.find(s => s.id === 'w1')!.quotaUsage = {
+      measuredAtEpochMs: now,
+      fiveHour: { usedPercent: 30, resetsAtEpochMs: now + 60000 },
+      weekly: { usedPercent: 70, resetsAtEpochMs: now + 600000 },
+    };
+    const w = await mountPane();
+    expect(w.get('[data-focus-id="member:w1"]').findAll('.quota-ring__arc')).toHaveLength(2);
+  });
+
   it('switches factories from the header when there are several', async () => {
     bridge.factoryStatus = async () => ({ factories: [factory('f1', [member('sa', 'sequence-manager', [member('a', 'worker', [], { planId: 'pa' })])], { name: 'one' }), factory('f2', [member('sb', 'sequence-manager', [member('b', 'worker', [], { planId: 'pb' })])], { name: 'two' })] });
     const w = await mountPane();
     expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sa', 'member:a']);
+    const pause = vi.fn();
+    (window as { helm?: unknown }).helm = { factory: { factorySetPaused: pause } };
+    await w.find('select').setValue('');
+    await flushPromises();
+    const floors = w.findAll('.factory-floor');
+    expect(floors.map(f => f.get('h2').text())).toEqual(['🏭 one', '🏭 two']);
+    expect(floors.map(f => f.get('[role="treeitem"]').attributes('data-focus-id'))).toEqual(['member:sa', 'member:sb']);
+    await floors[1].get('button[title^="Pause"]').trigger('click');
+    expect(pause).toHaveBeenCalledWith('f2', true);
     await w.find('select').setValue('f2');
     await flushPromises();
     expect(w.findAll('[role="treeitem"]').map(r => r.attributes('data-focus-id'))).toEqual(['member:sb', 'member:b']);
