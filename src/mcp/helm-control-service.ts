@@ -378,6 +378,12 @@ function toMcpDraftWrite(result: DraftWriteResult): McpDraftWrite {
   return { ok: false, reason: result.reason, message: result.message, ...size, ...(result.reason === 'stale' ? { text } : {}) };
 }
 
+/** Helm's own notices to a session: delivery refuses a message with no sender. */
+const HELM_SENDER = { senderSessionId: 'helm', senderSessionName: 'Helm' };
+
+/** What a factory manager may change in its own factory with factory_update. */
+const FM_SETTINGS = new Set(['maxWorkers', 'toolPools', 'uatEvery', 'uatPrompt']);
+
 export class HelmControlService extends EventEmitter {
   // Composed services
   private readonly sessionDelivery: HelmSessionDeliveryService;
@@ -552,7 +558,8 @@ export class HelmControlService extends EventEmitter {
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
-      messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, { senderSessionId: from.id, senderSessionName: from.name }),
+      // A null sender is Helm itself: delivery refuses anonymous messages.
+      messageSession: (sessionId, from, text) => this.sessionDelivery.sendTextToSession(sessionId, text, from ? { senderSessionId: from.id, senderSessionName: from.name } : HELM_SENDER),
       removedSession: sessionId => this.removedSessionRecord(sessionId),
       quotaLedger: () => this.quotaLedger(),
       providerFor: cliTypeId => {
@@ -1857,7 +1864,7 @@ export class HelmControlService extends EventEmitter {
     this.stopIdleSmReaper();
     this.stopIdleSmReaper = attachIdleSequenceManagerReaper({
       sessions: () => this.sessionManager.getAllSessions(),
-      notify: (sessionId, text) => this.sessionDelivery.sendTextToSession(sessionId, text),
+      notify: (sessionId, text) => this.sessionDelivery.sendTextToSession(sessionId, text, HELM_SENDER),
       now: Date.now,
     });
   }
@@ -2125,7 +2132,7 @@ export class HelmControlService extends EventEmitter {
     const caller = callerSessionId ? this.sessionManager.getSession(callerSessionId) : undefined;
     const fields = Object.keys(update);
     const ownSettings = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID && caller.factoryId === id
-      && fields.length > 0 && fields.every(field => field === 'maxWorkers' || field === 'toolPools');
+      && fields.length > 0 && fields.every(field => FM_SETTINGS.has(field));
     if (!ownSettings) this.requireNoFactoryRole(callerSessionId, 'factory_update');
     return this.requireFactories().update(id, {
       ...update, ...(update.toolPools ? { toolPools: this.patchedToolPools(id, update.toolPools) } : {}),
@@ -2142,7 +2149,8 @@ export class HelmControlService extends EventEmitter {
         const cliType = typeof tool?.cliType === 'string' ? this.configLoader.resolveCliType(tool.cliType)?.id : undefined;
         if (!cliType) throw new Error(`toolPools.${role}: unknown CLI type ${JSON.stringify(tool?.cliType)} (see tool_list)`);
         if (!Number.isInteger(tool.max) || tool.max < 0) throw new Error(`toolPools.${role}: max for "${tool.cliType}" must be a whole number, 0 or more`);
-        return { cliType, max: tool.max };
+        const prompt = typeof tool.prompt === 'string' ? tool.prompt.trim() : '';
+        return { cliType, max: tool.max, ...(prompt ? { prompt } : {}) };
       });
     }
     return pools;

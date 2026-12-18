@@ -232,6 +232,21 @@ async function save(): Promise<void> {
       <input v-model="draft.maxWorkers" class="focusable" type="number" min="1" step="1" aria-label="Max workers" />
       <small v-if="errors.maxWorkers" class="factory-settings__error">{{ errors.maxWorkers }}</small>
     </label>
+    <label class="factory-settings__field factory-settings__field--narrow">
+      <span>UAT every (plans, 0 = off)</span>
+      <input v-model="draft.uatEvery" class="focusable" type="number" min="0" step="1" aria-label="UAT round every N plans" />
+      <small v-if="errors.uatEvery" class="factory-settings__error">{{ errors.uatEvery }}</small>
+    </label>
+    <label class="factory-settings__field factory-settings__field--wide">
+      <span>UAT prompt <i>(optional, added to Helm's UAT brief)</i></span>
+      <textarea
+        v-model="draft.uatPrompt"
+        class="focusable"
+        rows="3"
+        aria-label="UAT prompt"
+        placeholder="How to UAT this project: build, launch, what to check"
+      />
+    </label>
     <label class="factory-settings__check">
       <input v-model="draft.pushToRemote" class="focusable" type="checkbox" @change="touchPush" />
       <span>Push to remote</span>

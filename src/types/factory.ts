@@ -75,6 +75,17 @@ export interface Factory {
   toolPools?: FactoryToolPools;
   /** Per role, per tool: amber/red context limits that override the CLI type's own for this factory's members. Set only in the desktop UI. */
   contextLimits?: FactoryContextLimits;
+  /** Plans landed per sequence between UAT rounds (session/factory-uat.ts); absent = DEFAULT_UAT_EVERY, 0 = no rounds. */
+  uatEvery?: number;
+  /** The user's project-specific UAT instructions, added to Helm's own round brief. */
+  uatPrompt?: string;
+  /** Per sequence id: plans landed since its last UAT round, and the plan its sequence manager marked as the round. */
+  uatRounds?: Record<string, FactoryUatRound>;
+}
+
+export interface FactoryUatRound {
+  landed: number;
+  planId?: string;
 }
 
 /** role id → CLI type id → limits. Separate from toolPools: the FM has no pool, and an FM's pool edit must not touch the user's limits. */
@@ -222,6 +233,9 @@ export interface FactoryNode {
   keepWarmWorkers?: boolean;
   toolPools?: FactoryToolPools;
   contextLimits?: FactoryContextLimits;
+  uatEvery?: number;
+  uatPrompt?: string;
+  uatRounds?: Record<string, FactoryUatRound>;
   /** Live sessions whose role writes in a worktree. */
   workerCount: number;
   /** Plans of the project that could be started now. */
@@ -290,6 +304,8 @@ export interface MemberNode {
 }
 
 export const DEFAULT_MAX_WORKERS = 3;
+export const DEFAULT_UAT_EVERY = 5;
+export const MAX_UAT_EVERY = 100;
 export const MAX_FACTORY_WORKERS = 16;
 
 /** A session started with a role by the user (New session, or a new factory's manager): session_create's path. */

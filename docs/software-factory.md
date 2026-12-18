@@ -300,6 +300,20 @@ Each pool tool may carry an optional **when-to-use prompt** (`prompt`, e.g. "UI 
 reads the role's pool in `factory_status` before calling `factory_spawn` and passes as `cliTypeId` the tool whose
 prompt fits the task; the cap rules above still decide when that tool is full.
 
+**UAT rounds.** Every plan carries its own unit tests and a UAT of its own change; every `uatEvery`
+plans landed in a sequence (default 5, `0` turns rounds off) the sequence also gets one wider UAT round
+(`src/session/factory-uat.ts`). The sequence manager keeps one open "UAT round" plan in its sequence and,
+as plans land, adds to it what a user-level test should check. `factory_merge` counts each landed plan
+toward its sequence (`Factory.uatRounds`, per sequence: `landed` and the round's `planId`); the landing
+that reaches the cadence messages the sequence's manager (or the factory manager when the sequence has
+none). From then `factory_spawn` refuses any other worker in that sequence until the round lands: the SM
+starts it with `factory_spawn {roleId: 'worker', planId: <round plan>, uatRound: true}`, and that worker
+gets Helm's UAT brief plus the factory's **UAT prompt** (`uatPrompt`: the user's own instructions for
+this project, e.g. how to build, launch and what to check). Landing the round, or completing its plan
+without a merge, starts the count again. Both settings are in ⚙ Settings and the New factory form, and
+in `factory_update {uatEvery, uatPrompt}` (the factory manager may set them for its own factory). The
+count is stored on the factory record, so it survives restarts.
+
 **Context limits per role and tool.** In ⚙ Settings and the New factory form, each member tool row (and the
 factory manager's tool) takes its own amber/red token limits (`Factory.contextLimits`, role → tool →
 `{amber, red}`); blank = the CLI type's own. They win over the CLI type's limits everywhere a member's

@@ -5,7 +5,7 @@
  */
 
 import { isValidContextLimits, normalizeFactoryContextLimits } from '../../src/session/context-limits.js';
-import { DEFAULT_MAX_WORKERS, FACTORY_POOL_ROLES, MAX_FACTORY_WORKERS, type FactoryContextLimits, type FactoryNode, type FactoryPoolRole, type FactoryToolPools, type RoleEnforcementTable } from '../../src/types/factory.js';
+import { DEFAULT_MAX_WORKERS, DEFAULT_UAT_EVERY, FACTORY_POOL_ROLES, MAX_FACTORY_WORKERS, MAX_UAT_EVERY, type FactoryContextLimits, type FactoryNode, type FactoryPoolRole, type FactoryToolPools, type RoleEnforcementTable } from '../../src/types/factory.js';
 import { normalizeToolPools } from '../../src/session/factory-tool-pools.js';
 import type { CreateFactoryParams } from '../../src/session/factory-manager.js';
 import { FACTORY_MANAGER_ROLE_ID, type FactoryPatch } from './factory-source.js';
@@ -22,6 +22,9 @@ export interface FactorySettingsDraft {
   toolPools: Record<FactoryPoolRole, Array<{ cliType: string; max: number | string; prompt?: string }>>;
   /** role id → tool → amber/red as typed; both blank = the tool's own limits. */
   contextLimits: Record<string, Record<string, LimitDraft>>;
+  /** Plans landed per sequence between UAT rounds, as typed; 0 = off. */
+  uatEvery?: number | string;
+  uatPrompt?: string;
 }
 
 export interface LimitDraft { amber: number | string; red: number | string }
@@ -88,11 +91,13 @@ export function draftFromFactory(factory: FactoryNode): FactorySettingsDraft {
     keepWarmWorkers: factory.keepWarmWorkers === true,
     toolPools: poolsDraft(factory.toolPools),
     contextLimits: limitsDraft(factory.contextLimits),
+    uatEvery: factory.uatEvery ?? DEFAULT_UAT_EVERY,
+    uatPrompt: factory.uatPrompt ?? '',
   };
 }
 
 /** The fields both forms check: trimmed values, or the error the field shows. */
-function checkFields(draft: FactorySettingsDraft): { name: string; targetBranch: string; maxWorkers: number; errors: FactorySettingsResult['errors'] } {
+function checkFields(draft: FactorySettingsDraft): { name: string; targetBranch: string; maxWorkers: number; uatEvery: number | undefined; errors: FactorySettingsResult['errors'] } {
   const errors: FactorySettingsResult['errors'] = {};
   const name = draft.name.trim();
   if (!name) errors.name = 'Name is required.';
@@ -106,12 +111,20 @@ function checkFields(draft: FactorySettingsDraft): { name: string; targetBranch:
   if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > MAX_FACTORY_WORKERS) {
     errors.maxWorkers = `Workers must be a whole number from 1 to ${MAX_FACTORY_WORKERS}.`;
   }
-  return { name, targetBranch, maxWorkers, errors };
+  // Absent from a draft that never showed the field: left as it is.
+  const rawUat = typeof draft.uatEvery === 'string' ? draft.uatEvery.trim() : draft.uatEvery;
+  const uatEvery = rawUat === undefined ? undefined : typeof rawUat === 'string' ? (rawUat === '' ? NaN : Number(rawUat)) : rawUat;
+  if (uatEvery !== undefined && (!Number.isInteger(uatEvery) || uatEvery < 0 || uatEvery > MAX_UAT_EVERY)) {
+    errors.uatEvery = `UAT rounds must be a whole number from 0 (off) to ${MAX_UAT_EVERY}.`;
+  }
+  return { name, targetBranch, maxWorkers, uatEvery, errors };
 }
 
 export function buildFactoryPatch(factory: FactoryNode, draft: FactorySettingsDraft): FactorySettingsResult {
-  const { name, targetBranch, maxWorkers, errors } = checkFields(draft);
+  const { name, targetBranch, maxWorkers, uatEvery, errors } = checkFields(draft);
   const patch: FactoryPatch = {};
+  if (!errors.uatEvery && uatEvery !== undefined && uatEvery !== (factory.uatEvery ?? DEFAULT_UAT_EVERY)) patch.uatEvery = uatEvery;
+  if (draft.uatPrompt !== undefined && draft.uatPrompt.trim() !== (factory.uatPrompt ?? '')) patch.uatPrompt = draft.uatPrompt.trim();
   if (!errors.name && name !== factory.name) patch.name = name;
   if (!errors.targetBranch && targetBranch !== factory.targetBranch) patch.targetBranch = targetBranch;
   if (!errors.maxWorkers && maxWorkers !== factory.maxWorkers) patch.maxWorkers = maxWorkers;
@@ -144,7 +157,7 @@ export interface NewFactoryResult {
 
 /** Push starts off: the form turns it on once the project checkout is found to have a remote. */
 export function newFactoryDraft(defaults: { projectId: string; targetBranch: string; cliType: string }): NewFactoryDraft {
-  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, toolPools: poolsDraft(), contextLimits: {}, firstInstruction: '' };
+  return { ...defaults, name: '', maxWorkers: DEFAULT_MAX_WORKERS, pushToRemote: false, keepWarmManagers: true, keepWarmWorkers: false, toolPools: poolsDraft(), contextLimits: {}, uatEvery: DEFAULT_UAT_EVERY, uatPrompt: '', firstInstruction: '' };
 }
 
 /** The manager tool to preselect: the first tool that fully enforces the factory manager role, else the first tool. */
@@ -153,7 +166,7 @@ export function defaultManagerTool(tools: readonly string[], table: RoleEnforcem
 }
 
 export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
-  const { name, targetBranch, maxWorkers, errors } = checkFields(draft);
+  const { name, targetBranch, maxWorkers, uatEvery, errors } = checkFields(draft);
   const allErrors: NewFactoryResult['errors'] = { ...errors };
   if (!draft.projectId) allErrors.projectId = 'Choose a project.';
   if (!draft.cliType) allErrors.cliType = 'Choose a tool for the factory manager.';
@@ -161,7 +174,7 @@ export function buildFactoryCreate(draft: NewFactoryDraft): NewFactoryResult {
   if (error) allErrors.contextLimits = error;
   const prompt = draft.firstInstruction.trim();
   return {
-    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}), ...(poolsFromDraft(draft.toolPools) ? { toolPools: poolsFromDraft(draft.toolPools) } : {}), ...(limits ? { contextLimits: limits } : {}) },
+    factory: { projectId: draft.projectId, name, targetBranch, maxWorkers, pushToRemote: draft.pushToRemote, ...(draft.keepWarmManagers ? { keepWarmManagers: true } : {}), ...(draft.keepWarmWorkers ? { keepWarmWorkers: true } : {}), ...(poolsFromDraft(draft.toolPools) ? { toolPools: poolsFromDraft(draft.toolPools) } : {}), ...(limits ? { contextLimits: limits } : {}), ...(uatEvery !== undefined && uatEvery !== DEFAULT_UAT_EVERY ? { uatEvery } : {}), ...(draft.uatPrompt?.trim() ? { uatPrompt: draft.uatPrompt.trim() } : {}) },
     manager: { cliType: draft.cliType, ...(prompt ? { initialPrompt: prompt } : {}) },
     errors: allErrors,
   };

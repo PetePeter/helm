@@ -12,6 +12,7 @@ import { logger } from '../../utils/logger.js';
 import type { PlanItem, PlanSequence } from '../../types/plan.js';
 import type { Factory, FactoryPoolRole, FactoryMergeLanded, MemberNode, FactoryStatus, FactorySummary, RoleDefinition } from '../../types/factory.js';
 import { pickPoolTool } from '../../session/factory-tool-pools.js';
+import { uatAfterLanding, uatDueNotice, uatEveryOf, uatRoundOf, uatSpawnRefusal, uatWorkerBrief } from '../../session/factory-uat.js';
 import { allMembers, factorySequenceIds, factorySequencePlanCounts, factorySequenceProgress } from '../../session/factory-sequences.js';
 import { closeReadiness, closeRefusal, type CloseFacts, type CloseReadiness } from '../../session/factory-close.js';
 import { buildFactoryStatus } from '../../session/factory-status.js';
@@ -50,6 +51,8 @@ export interface FactorySpawnParams {
   prompt?: string;
   /** Required for a reviewer: the worker (session id or name, one you spawned) whose branch it reviews. */
   reviewOf?: string;
+  /** A worker only: this plan is its sequence's UAT round (session/factory-uat.ts). */
+  uatRound?: boolean;
 }
 
 export interface FactorySpawnResult {
@@ -111,7 +114,7 @@ export interface FactoryServiceDeps {
   /** Post into a session's Helm chat (the chat view and the phone): the existing chat_send path. */
   sendChat: (sessionId: string, text: string) => Promise<{ sent: boolean; reason?: string }>;
   /** Deliver a message into a session's CLI (PTY) on behalf of another session, e.g. a child's "I am idle". */
-  messageSession: (toSessionId: string, from: { id: string; name: string }, text: string) => Promise<unknown>;
+  messageSession: (toSessionId: string, from: { id: string; name: string } | null, text: string) => Promise<unknown>;
   /** What the recycle bin kept of a closed session: the handle a retry needs once the session row is gone. */
   removedSession?: (sessionId: string) => RemovedSessionRecord | null;
   now?: () => number;
@@ -340,15 +343,25 @@ export class HelmFactoryService {
     const needsPlan = role.write === 'worktree';
     const plan = params.planId ? this.planFor(params.planId, factory) : null;
     if (needsPlan && !plan) throw new Error(`Role "${role.id}" works on a plan: pass planId`);
+    const uatSequence = needsPlan ? plan!.sequenceId : undefined;
+    if (params.uatRound && !uatSequence) throw new Error('uatRound is for a worker on a plan in a sequence: the round belongs to that sequence');
+    if (uatSequence) {
+      const refusal = uatSpawnRefusal(this.settledUatRound(factory, uatSequence), uatSequence, plan!.id, params.uatRound === true);
+      if (refusal) throw new Error(refusal);
+    }
     const branch = needsPlan ? `${plan!.humanId}-${slugify(plan!.title)}` : null;
     const sequence = role.canSpawn ? this.sequenceToRun(role, factory, params.sequence) : null;
 
     this.checkWorkerCap(factory, role);
     this.checkQuota(cliTypeId, role);
+    if (params.uatRound && uatSequence) {
+      this.factories().setUatRound(factory.id, uatSequence, { ...uatRoundOf(this.factories().mustGet(factory.id), uatSequence), planId: plan!.id });
+    }
 
     // A reviewer works in the worktree of the worker it reviews, on that worker's branch (P-2586).
     const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedWorker(caller, params.reviewOf) : null;
-    const prompt = params.prompt?.trim() || defaultPrompt(role, plan, sequence?.title, reviewed?.factoryBranch ?? null);
+    const basePrompt = params.prompt?.trim() || defaultPrompt(role, plan, sequence?.title, reviewed?.factoryBranch ?? null);
+    const prompt = params.uatRound ? `${basePrompt}\n${uatWorkerBrief(factory)}` : basePrompt;
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
     const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}` : sequence?.title ?? '');
     if (reviewed) {
@@ -701,6 +714,7 @@ export class HelmFactoryService {
       state: 'merged', from: recorded, into: home.branch, sha: commit, at: Date.now(), ...pushed.push,
       ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
     });
+    this.countUatLanding(factory, child.currentPlanId, commit);
     steps.push(...await this.finishCleanup({ projectId, projectDir, dir: childDir, branch: recorded, into: home.branch, session: child }));
     if (child.currentPlanId) {
       const planId = child.currentPlanId;
@@ -1168,6 +1182,40 @@ export class HelmFactoryService {
     const isManager = caller?.factoryRoleId === FACTORY_MANAGER_ROLE_ID || caller?.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID;
     if (!caller || !isManager || !caller.factoryId) throw new Error(`${tool} is for a factory manager or sequence manager of a factory`);
     return caller;
+  }
+
+  /**
+   * The factory with this sequence's round cleared when its round plan was finished outside a merge
+   * (plan_complete): a round that is done must not hold the sequence shut.
+   */
+  private settledUatRound(factory: Factory, sequenceId: string): Factory {
+    const round = uatRoundOf(factory, sequenceId);
+    if (!round.planId || this.deps.planManager.getItem(round.planId)?.status !== 'done') return factory;
+    return this.factories().setUatRound(factory.id, sequenceId, { landed: 0 });
+  }
+
+  /** A landed plan counts toward its sequence's next UAT round; the landing that makes one due tells the sequence's manager. Never fails the merge. */
+  private countUatLanding(factory: Factory, planId: string | undefined, sha: string | undefined): void {
+    try {
+      const plan = planId ? this.deps.planManager.getItem(planId) : null;
+      // No new commit: a retried merge finishing the cleanup of a landing already counted.
+      if (!plan?.sequenceId || !sha) return;
+      const current = this.factories().mustGet(factory.id);
+      const { round, due } = uatAfterLanding(current, plan.sequenceId, plan.id);
+      this.factories().setUatRound(factory.id, plan.sequenceId, round);
+      if (!due) return;
+      const sessions = this.deps.sessionManager.getAllSessions().filter(s => s.factoryId === factory.id);
+      const manager = sessions.find(s => s.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID && s.factorySequenceId === plan.sequenceId)
+        ?? sessions.find(s => s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+      if (!manager) return;
+      const title = this.deps.planManager.getSequence(plan.sequenceId)?.title ?? plan.sequenceId;
+      logger.info(`[Factory] ${factory.name}: UAT round due for sequence ${title} (${round.landed} landed, every ${uatEveryOf(current)}); telling ${manager.name}`);
+      // Not awaited: delivery waits on the recipient, and this runs inside the merge lock.
+      void Promise.resolve(this.deps.messageSession(manager.id, null, uatDueNotice(current, title, round.landed)))
+        .catch(error => logger.warn(`[Factory] ${factory.name}: could not tell ${manager.name} a UAT round is due: ${error}`));
+    } catch (error) {
+      logger.warn(`[Factory] ${factory.name}: UAT count after landing ${planId} failed: ${error}`);
+    }
   }
 
   /** The pool's pick for a role, counting that role's live members per tool (by resolved CLI type id); undefined without a pool. */

@@ -1167,6 +1167,8 @@ export async function callMcpTool(
           ...(args.pushToRemote !== undefined ? { pushToRemote: asBoolean(args.pushToRemote, 'pushToRemote must be a boolean') } : {}),
           ...(args.keepWarmManagers !== undefined ? { keepWarmManagers: asBoolean(args.keepWarmManagers, 'keepWarmManagers must be a boolean') } : {}),
           ...(args.keepWarmWorkers !== undefined ? { keepWarmWorkers: asBoolean(args.keepWarmWorkers, 'keepWarmWorkers must be a boolean') } : {}),
+          ...(args.uatEvery !== undefined ? { uatEvery: asFiniteNumber(args.uatEvery, 'uatEvery must be a number') } : {}),
+          ...(args.uatPrompt !== undefined ? { uatPrompt: asString(args.uatPrompt, 'uatPrompt must be a string') } : {}),
         });
       case 'factory_list':
         return service.listFactories(typeof args.projectId === 'string' ? args.projectId : undefined);
@@ -1181,6 +1183,8 @@ export async function callMcpTool(
           ...(args.keepWarmManagers !== undefined ? { keepWarmManagers: asBoolean(args.keepWarmManagers, 'keepWarmManagers must be a boolean') } : {}),
           ...(args.keepWarmWorkers !== undefined ? { keepWarmWorkers: asBoolean(args.keepWarmWorkers, 'keepWarmWorkers must be a boolean') } : {}),
           ...(args.toolPools !== undefined ? { toolPools: asRecord(args.toolPools) as FactoryToolPools } : {}),
+          ...(args.uatEvery !== undefined ? { uatEvery: asFiniteNumber(args.uatEvery, 'uatEvery must be a number') } : {}),
+          ...(args.uatPrompt !== undefined ? { uatPrompt: asString(args.uatPrompt, 'uatPrompt must be a string') } : {}),
         });
       case 'factory_delete':
         return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));
@@ -1196,6 +1200,7 @@ export async function callMcpTool(
           ...(args.name !== undefined ? { name: asString(args.name, 'name must be a string') } : {}),
           ...(args.prompt !== undefined ? { prompt: asString(args.prompt, 'prompt must be a string') } : {}),
           ...(args.reviewOf !== undefined ? { reviewOf: asString(args.reviewOf, 'reviewOf must be a string') } : {}),
+          ...(args.uatRound !== undefined ? { uatRound: asBoolean(args.uatRound, 'uatRound must be a boolean') } : {}),
         });
       case 'factory_status':
         return service.factoryStatus({

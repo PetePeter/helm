@@ -1838,6 +1838,8 @@ export const MCP_TOOLS: McpTool[] = [
         pushToRemote: { type: 'boolean', description: 'Push targetBranch after a successful merge (default true).' },
         keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm; a manager sleeps after 3 idle pings). Default on; a change applies to live members.' },
         keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
+        uatEvery: { type: 'integer', minimum: 0, maximum: 100, description: 'Plans landed per sequence between UAT rounds (see factory_update). Default 5; 0 = off.' },
+        uatPrompt: { type: 'string', description: 'Project-specific UAT instructions added to Helm\'s round brief.' },
       },
       required: ['projectId', 'name', 'targetBranch'],
       additionalProperties: false,
@@ -1858,7 +1860,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_update',
     title: 'Update Factory',
-    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote, keep-warm toggles or toolPools. A factory manager may change only maxWorkers and toolPools, in its own factory. Running sessions keep the worktrees they already have. Local-only.',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote, keep-warm toggles or toolPools. A factory manager may change only maxWorkers, toolPools, uatEvery and uatPrompt, in its own factory. Running sessions keep the worktrees they already have. Local-only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1869,6 +1871,8 @@ export const MCP_TOOLS: McpTool[] = [
         pushToRemote: { type: 'boolean' },
         keepWarmManagers: { type: 'boolean', description: 'Keep the factory manager and sequence managers warm (session keep-warm; a manager sleeps after 3 idle pings). Default on; a change applies to live members.' },
         keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
+        uatEvery: { type: 'integer', minimum: 0, maximum: 100, description: 'UAT rounds: after this many plans land in a sequence, Helm refuses new workers in it until its UAT round plan lands. Default 5; 0 turns rounds off.' },
+        uatPrompt: { type: 'string', description: 'Project-specific UAT instructions (how to build, launch and check this project), added to Helm\'s own round brief. Empty clears it.' },
         toolPools: {
           type: 'object',
           description: 'Which CLI types each role may run, with a cap per tool; factory_spawn then picks from the pool (the spawner\'s cliTypeId when it has room, else the first with room). Keys: sequence-manager, worker, reviewer. A role given replaces its pool, [] clears it (the spawner chooses again), a role left out keeps its pool. Live members keep their tool.',
@@ -1910,6 +1914,7 @@ export const MCP_TOOLS: McpTool[] = [
         planId: { type: 'string', description: 'Plan the member works on (P-1234 or uuid); required for a worker; must belong to the factory\'s project.' },
         sequence: { type: 'string', description: 'For a role that can spawn (sequence-manager): the id or exact title of the plan sequence it runs (sequence_list). It must exist in the factory\'s project.' },
         roleId: { type: 'string', description: 'Role to spawn (role_list): sequence-manager, worker or reviewer.' },
+        uatRound: { type: 'boolean', description: 'Worker only: this plan is its sequence\'s UAT round. Every uatEvery plans landed (factory_status), Helm refuses other workers in the sequence until the round lands; the round worker gets Helm\'s UAT brief plus the factory\'s uatPrompt.' },
         cliTypeId: { type: 'string', description: 'CLI type id or name (the engine). When the factory has a tool pool for the role (set by the user, each tool with its own cap), the pool decides and this is only a preference; required only without a pool. Before choosing, read the role\'s pool (factory_status toolPools): a tool\'s prompt says when to use it, so pick the one whose prompt fits this task.' },
         name: { type: 'string', description: 'Display name: the work, never the role (the row\'s badge shows the role; a leading role word is stripped). Defaults to the plan (P-number and title) or the sequence.' },
         prompt: { type: 'string', description: 'Instruction after the role brief; defaults to a task naming the work.' },

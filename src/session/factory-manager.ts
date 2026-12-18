@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { appendEvent } from './factory-event-log.js';
 import { normalizeToolPools } from './factory-tool-pools.js';
 import { normalizeFactoryContextLimits } from './context-limits.js';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending } from '../types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, MAX_UAT_EVERY, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending, type FactoryUatRound } from '../types/factory.js';
 
 /** The note on an ask the user answered without the asker calling factory_settle. */
 export const ANSWERED_OUTSIDE = 'answered outside factory_ask';
@@ -48,8 +48,14 @@ function withContextLimits(value: unknown): { contextLimits?: Factory['contextLi
   return limits ? { contextLimits: limits } : {};
 }
 
-export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'repoPath' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools' | 'contextLimits'>>;
-export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools' | 'contextLimits'>>;
+/** The UAT fields as stored: a blank prompt is dropped; the cadence is checked in validated(). */
+function withUat(every: number | undefined, prompt: string | undefined): Pick<Factory, 'uatEvery' | 'uatPrompt'> {
+  const text = typeof prompt === 'string' ? prompt.trim() : '';
+  return { ...(every !== undefined ? { uatEvery: every } : {}), ...(text ? { uatPrompt: text } : {}) };
+}
+
+export type CreateFactoryParams = Pick<Factory, 'projectId' | 'name' | 'targetBranch'> & Partial<Pick<Factory, 'repoPath' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools' | 'contextLimits' | 'uatEvery' | 'uatPrompt'>>;
+export type UpdateFactoryParams = Partial<Pick<Factory, 'name' | 'targetBranch' | 'maxWorkers' | 'pushToRemote' | 'keepWarmManagers' | 'keepWarmWorkers' | 'toolPools' | 'contextLimits' | 'uatEvery' | 'uatPrompt'>>;
 
 /** Which keep-warm toggle a role follows: managers (FM + SM) or workers (everything else, reviewers included). */
 export type KeepWarmGroup = 'managers' | 'workers';
@@ -92,6 +98,7 @@ export class FactoryManager extends EventEmitter {
       ...(params.keepWarmWorkers ? { keepWarmWorkers: true } : {}),
       ...withToolPools(params.toolPools),
       ...withContextLimits(params.contextLimits),
+      ...withUat(params.uatEvery, params.uatPrompt),
     });
     this.factories.set(factory.id, factory);
     this.changed();
@@ -101,7 +108,7 @@ export class FactoryManager extends EventEmitter {
   update(id: string, update: UpdateFactoryParams): Factory {
     const existing = this.mustGet(id);
     // The recorded push URL belongs to a branch and a decision to push: change either and it is re-learned.
-    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, toolPools: oldPools, contextLimits: oldLimits, ...withoutUrl } = existing;
+    const { pushUrl: recordedUrl, keepWarmManagers: wasManagers, keepWarmWorkers: wasWorkers, toolPools: oldPools, contextLimits: oldLimits, uatEvery: oldEvery, uatPrompt: oldPrompt, ...withoutUrl } = existing;
     const managers = update.keepWarmManagers ?? wasManagers === true;
     const workers = update.keepWarmWorkers ?? wasWorkers === true;
     const keepUrl = recordedUrl !== undefined
@@ -118,6 +125,7 @@ export class FactoryManager extends EventEmitter {
       ...(workers ? { keepWarmWorkers: true } : {}),
       ...withToolPools(update.toolPools !== undefined ? update.toolPools : oldPools),
       ...withContextLimits(update.contextLimits !== undefined ? update.contextLimits : oldLimits),
+      ...withUat(update.uatEvery !== undefined ? update.uatEvery : oldEvery, update.uatPrompt !== undefined ? update.uatPrompt : oldPrompt),
     });
     this.factories.set(id, factory);
     this.changed();
@@ -125,6 +133,15 @@ export class FactoryManager extends EventEmitter {
     if (managers !== (wasManagers === true)) this.emit('keep-warm', { factory: { ...factory }, group: 'managers', on: managers } satisfies FactoryKeepWarmChange);
     if (workers !== (wasWorkers === true)) this.emit('keep-warm', { factory: { ...factory }, group: 'workers', on: workers } satisfies FactoryKeepWarmChange);
     return { ...factory };
+  }
+
+  /** Store one sequence's UAT round state (session/factory-uat.ts decides it). */
+  setUatRound(id: string, sequenceId: string, round: FactoryUatRound): Factory {
+    const factory = this.mustGet(id);
+    const factoryNext = { ...factory, uatRounds: { ...factory.uatRounds, [sequenceId]: { ...round } } };
+    this.factories.set(id, factoryNext);
+    this.changed();
+    return { ...factoryNext };
   }
 
   /** Remember where this factory pushes, so a later change of the remote's URL is noticed instead of followed. */
@@ -266,6 +283,9 @@ export class FactoryManager extends EventEmitter {
       throw new Error(`maxWorkers must be a whole number from 1 to ${MAX_FACTORY_WORKERS}`);
     }
     if (typeof factory.pushToRemote !== 'boolean') throw new Error('pushToRemote must be a boolean');
+    if (factory.uatEvery !== undefined && (!Number.isInteger(factory.uatEvery) || factory.uatEvery < 0 || factory.uatEvery > MAX_UAT_EVERY)) {
+      throw new Error(`uatEvery must be a whole number from 0 (no UAT rounds) to ${MAX_UAT_EVERY}`);
+    }
     return { ...factory, name };
   }
 

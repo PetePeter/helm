@@ -43,7 +43,10 @@ function isFactory(value: unknown): value is Factory {
     && (value.keepWarmManagers === undefined || typeof value.keepWarmManagers === 'boolean')
     && (value.keepWarmWorkers === undefined || typeof value.keepWarmWorkers === 'boolean')
     && (value.toolPools === undefined || isRecord(value.toolPools))
-    && (value.contextLimits === undefined || isRecord(value.contextLimits));
+    && (value.contextLimits === undefined || isRecord(value.contextLimits))
+    && (value.uatEvery === undefined || (typeof value.uatEvery === 'number' && Number.isInteger(value.uatEvery) && value.uatEvery >= 0))
+    && (value.uatPrompt === undefined || typeof value.uatPrompt === 'string')
+    && (value.uatRounds === undefined || isRecord(value.uatRounds));
 }
 
 /** The ask, merge and event lists are display state: a malformed entry is dropped with a warning, never the factory with it. */

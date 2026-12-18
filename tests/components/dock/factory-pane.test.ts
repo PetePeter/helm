@@ -531,7 +531,7 @@ describe('FactoryPane', () => {
       await w.find('[data-focus-id="factory:new"]').trigger('click');
       await flushPromises();
       const labels = w.find('form[aria-label="New factory"]').findAll('.focusable').map(el => el.attributes('aria-label') ?? el.text());
-      expect(labels).toEqual(['Project', 'Factory name', 'Target branch', 'Max workers', '', 'Keep managers warm', 'Keep workers warm', 'Add Sequence managers tool', 'Add Workers tool', 'Add Reviewers tool', 'Factory manager tool', 'Factory manager amber above (tokens)', 'Factory manager red above (tokens)', 'First instruction', 'Create', 'Cancel']);
+      expect(labels).toEqual(['Project', 'Factory name', 'Target branch', 'Max workers', 'UAT round every N plans', 'UAT prompt', '', 'Keep managers warm', 'Keep workers warm', 'Add Sequence managers tool', 'Add Workers tool', 'Add Reviewers tool', 'Factory manager tool', 'Factory manager amber above (tokens)', 'Factory manager red above (tokens)', 'First instruction', 'Create', 'Cancel']);
     });
   });
 });
