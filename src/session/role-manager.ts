@@ -8,6 +8,7 @@
  * MCP gates all read them from here.
  */
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { BUILTIN_ROLE_IDS, MAX_ROLE_BRIEF_CHARS, ROLE_ID_PATTERN, ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
 
 export const ADHOC_ROLE_ID = 'adhoc';
@@ -135,6 +136,7 @@ export class RoleManager extends EventEmitter {
       canSpawn: input.canSpawn ?? existing?.canSpawn ?? false,
       brief: input.brief ?? existing?.brief ?? '',
       ...((input.mcpAllow ?? existing?.mcpAllow) ? { mcpAllow: input.mcpAllow ?? existing?.mcpAllow } : {}),
+      ...((input.extraWriteRoots ?? existing?.extraWriteRoots) ? { extraWriteRoots: input.extraWriteRoots ?? existing?.extraWriteRoots } : {}),
     });
     const shipped = BUILTIN_ROLES.find(builtin => builtin.id === validated.id);
     const role = shipped && !sameRole(validated, shipped) ? { ...validated, customised: true as const } : validated;
@@ -173,19 +175,31 @@ export class RoleManager extends EventEmitter {
     if (role.mcpAllow !== undefined && (!Array.isArray(role.mcpAllow) || role.mcpAllow.some(entry => typeof entry !== 'string' || !/^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_*-]+$|^mcp__[A-Za-z0-9_-]+__\*$/.test(entry) || entry.startsWith('mcp__helm__')))) {
       throw new Error('mcpAllow must be a list of foreign MCP tool names (mcp__<server>__<tool>, or mcp__<server>__prefix*); Helm\'s own tools are always allowed and are not listed');
     }
-    const { customised: _customised, ...rest } = role;
-    return { ...rest, name, skills: [...new Set(role.skills)], ...(role.mcpAllow ? { mcpAllow: [...new Set(role.mcpAllow)] } : {}) };
+    if (role.extraWriteRoots !== undefined && (!Array.isArray(role.extraWriteRoots) || role.extraWriteRoots.some(entry => typeof entry !== 'string' || !path.isAbsolute(entry)))) {
+      throw new Error('extraWriteRoots must be a list of absolute folder paths');
+    }
+    const { customised: _customised, extraWriteRoots, ...rest } = role;
+    return {
+      ...rest, name, skills: [...new Set(role.skills)],
+      ...(role.mcpAllow ? { mcpAllow: [...new Set(role.mcpAllow)] } : {}),
+      ...(extraWriteRoots?.length ? { extraWriteRoots: [...new Set(extraWriteRoots)] } : {}),
+    };
   }
 }
 
 function copy(role: RoleDefinition): RoleDefinition {
-  return { ...role, skills: [...role.skills], ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}) };
+  return {
+    ...role, skills: [...role.skills],
+    ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}),
+    ...(role.extraWriteRoots ? { extraWriteRoots: [...role.extraWriteRoots] } : {}),
+  };
 }
 
 /** Same definition, ignoring the customised mark and skill order. */
 function sameRole(a: RoleDefinition, b: RoleDefinition): boolean {
   const skills = (role: RoleDefinition) => [...role.skills].sort().join('\n');
   const mcp = (role: RoleDefinition) => [...(role.mcpAllow ?? [])].sort().join('\n');
+  const roots = (role: RoleDefinition) => [...(role.extraWriteRoots ?? [])].sort().join('\n');
   return a.name === b.name && a.write === b.write && a.canSpawn === b.canSpawn && a.brief === b.brief
-    && skills(a) === skills(b) && mcp(a) === mcp(b);
+    && skills(a) === skills(b) && mcp(a) === mcp(b) && roots(a) === roots(b);
 }

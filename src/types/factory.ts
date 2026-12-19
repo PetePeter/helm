@@ -32,6 +32,8 @@ export interface RoleDefinition {
    * patterns over `mcp__<server>__<tool>`. Default: none. Helm's own tools are never listed here.
    */
   mcpAllow?: string[];
+  /** Absolute folders outside its worktree a `write: worktree` role may also write (a desktop staging dir, an evidence archive). Default none. */
+  extraWriteRoots?: string[];
   /** A built-in the user changed: stored and kept over the shipped one until reset. Never set on custom roles. */
   customised?: true;
 }

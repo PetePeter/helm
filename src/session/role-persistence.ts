@@ -33,5 +33,6 @@ function isRole(value: unknown): value is RoleDefinition {
     && typeof value.brief === 'string'
     && Array.isArray(value.skills) && value.skills.every(skill => typeof skill === 'string')
     && (value.customised === undefined || value.customised === true)
-    && (value.mcpAllow === undefined || (Array.isArray(value.mcpAllow) && value.mcpAllow.every(entry => typeof entry === 'string')));
+    && (value.mcpAllow === undefined || (Array.isArray(value.mcpAllow) && value.mcpAllow.every(entry => typeof entry === 'string')))
+    && (value.extraWriteRoots === undefined || (Array.isArray(value.extraWriteRoots) && value.extraWriteRoots.every(entry => typeof entry === 'string')));
 }

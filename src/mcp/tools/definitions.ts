@@ -1818,6 +1818,7 @@ export const MCP_TOOLS: McpTool[] = [
         canSpawn: { type: 'boolean' },
         brief: { type: 'string', description: 'Text injected at the start of every session with this role.' },
         mcpAllow: { type: 'array', items: { type: 'string' }, description: 'Foreign MCP tools (not Helm\'s own) a restricted role may call: mcp__<server>__<tool> or mcp__<server>__prefix*. Default none.' },
+        extraWriteRoots: { type: 'array', items: { type: 'string' }, description: 'Absolute folders outside its worktree a write:"worktree" role may also write (staging, evidence). Default none; [] clears.' },
       },
       required: ['id'],
       additionalProperties: false,

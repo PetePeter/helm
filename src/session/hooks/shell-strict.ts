@@ -37,15 +37,13 @@ const REFUSED_LAUNCHERS = new Map<string, string>([
   ['invoke-command', 'Invoke-Command'], ['icm', 'Invoke-Command'], ['start-job', 'Start-Job'], ['timeout', 'timeout'], ['wsl', 'wsl'],
   ['xargs', 'xargs'], ['runas', 'runas'], ['setsid', 'setsid'], ['schtasks', 'schtasks'], ['at', 'at'], ['crontab', 'crontab'], ['watch', 'watch'],
   ['parallel', 'parallel'], ['eval', 'eval'],
-  ['invoke-item', 'Invoke-Item'], ['ii', 'Invoke-Item'], ['conhost', 'conhost'], ['wt', 'wt'], ['forfiles', 'forfiles'], ['wmic', 'wmic'], ['ssh', 'ssh'],
+  ['invoke-item', 'Invoke-Item'], ['ii', 'Invoke-Item'], ['conhost', 'conhost'], ['wt', 'wt'], ['forfiles', 'forfiles'], ['wmic', 'wmic'],
   ['invoke-cimmethod', 'Invoke-CimMethod'], ['invoke-wmimethod', 'Invoke-WmiMethod'],
 ]);
 
-/** Remote actions an agent never takes: Helm lands work (factory_merge) and pushes it; nothing opens a pull request, publishes a package or copies files to another machine. */
+/** Remote actions an agent never takes: Helm lands work (factory_merge) and pushes it; nothing opens a pull request or publishes a package. ssh/scp/sftp are allowed (the user's call: factories test on VMs). */
 const REMOTE_ACTIONS = new Map<string, string>([
   ['gh', 'The GitHub CLI (gh) is refused for your role: agents never push, open pull requests or call GitHub. Helm lands your work with factory_merge.'],
-  ['scp', '`scp` copies files to another machine and is refused for your role.'],
-  ['sftp', '`sftp` copies files to another machine and is refused for your role.'],
 ]);
 
 /** Defining an alias or a function can rename git, push or worktree to anything the policy never sees. */
@@ -63,6 +61,8 @@ const ITEM_WRITERS = new Set(['set-item', 'si', 'new-item', 'ni', 'set-itemprope
 const CONTENT_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac']);
 /** Moving, renaming or copying onto a drive path creates the variable, alias or function there. */
 const FILE_MOVERS = new Set(['rename-item', 'rni', 'ren', 'move-item', 'mi', 'mv', 'copy-item', 'cpi', 'cp', 'copy']);
+/** The POSIX binaries among them: under bash a variable path for these is just a file path. */
+const POSIX_MOVERS = new Set(['mv', 'cp']);
 /** `Env:`, `Environment::` and `Microsoft.PowerShell.Core\Environment::` (also Alias, Function, Variable): the same place, spelled three ways. */
 const DRIVE_TARGET = /^(?:-\w+:)?["']?(?:[\w.]+\\)?(?:env(?:ironment)?|alias|function|variable):/i;
 /** The one provider a path command may name with `::`; every other provider (Registry::, Certificate::, WSMan::, ...) is refused without a list. */
@@ -281,17 +281,22 @@ export function changesDirectory(commands: readonly ShellCommand[]): boolean {
 const refuse = (reason: string): ShellRefusal => ({ reason });
 
 /** The first reason this call cannot be read completely, or null. */
-export function strictShellRefusal(commands: readonly ShellCommand[]): ShellRefusal | null {
+/**
+ * `posix`: the call runs in a POSIX shell (the Bash tool). There a variable path (`mv "$d" out/`) is just a
+ * file path: Env:, Alias:, Function: and Variable: drives exist only in PowerShell, which is what the
+ * variable-path refusal guards.
+ */
+export function strictShellRefusal(commands: readonly ShellCommand[], options: { posix?: boolean } = {}): ShellRefusal | null {
   for (const command of commands) {
     for (const segment of segmentsOf(command)) {
-      const refusal = commandRefusal(segment);
+      const refusal = commandRefusal(segment, options.posix === true);
       if (refusal) return refusal;
     }
   }
   return null;
 }
 
-function commandRefusal(command: ShellCommand): ShellRefusal | null {
+function commandRefusal(command: ShellCommand, posix: boolean): ShellRefusal | null {
   const start = firstProgramIndex(command.words);
   const programWord = command.words[start];
   if (programWord === undefined) return null; // only assignments: `FOO=bar`
@@ -337,7 +342,7 @@ function commandRefusal(command: ShellCommand): ShellRefusal | null {
     return refuse(`\`${name}\`: its path or name is computed, which Helm cannot read, so it is refused for your role. Write the path or name out literally: for example run \`git rev-parse --show-toplevel\` first, then \`cd\` to the path it printed, and give the cmdlet that path as plain text.`);
   }
   // A VARIABLE in the path or name position (`Set-Item $_ 1` in `'Env:X' | ForEach-Object { ... }`) holds something this reader cannot see.
-  if ((pathCommand || VARIABLE_SETTERS.has(name)) && pathArgIsVariable(args)) {
+  if (!(posix && POSIX_MOVERS.has(name)) && (pathCommand || VARIABLE_SETTERS.has(name)) && pathArgIsVariable(args)) {
     return refuse(`\`${name}\`: its path or name is a variable (\`$_\`, \`$x\`), which Helm cannot read, so it is refused for your role. Write the path or name out literally, as plain text.`);
   }
   if (pathCommand && usesOtherProvider(args)) {

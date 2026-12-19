@@ -79,7 +79,7 @@ const isHelmTool = (tool: string): boolean => tool.startsWith('mcp__helm__');
 function decideForeignMcp(
   event: HookEvent,
   session: SessionInfo,
-  role: Pick<RoleDefinition, 'id' | 'write'> & { mcpAllow?: string[] },
+  role: Pick<RoleDefinition, 'id' | 'write' | 'extraWriteRoots'> & { mcpAllow?: string[] },
   tool: string,
 ): HookPolicyDecision | null {
   if (role.write === 'any') return null;
@@ -99,7 +99,7 @@ function decideForeignMcp(
 function decideWrite(
   event: HookEvent,
   session: SessionInfo,
-  role: Pick<RoleDefinition, 'id' | 'write'>,
+  role: Pick<RoleDefinition, 'id' | 'write' | 'extraWriteRoots'>,
   tool: string,
   missingNote: string,
 ): HookPolicyDecision | null {
@@ -115,6 +115,8 @@ function decideWrite(
   const targets = tool === 'apply_patch' ? patchTargets(event) : collectToolPaths(event.toolInput);
   if (targets.length === 0) return deny('Helm could not read which file this write touches, so it is refused. Edit one file at a time with a plain path inside your worktree.');
   const root = path.resolve(base);
+  // Folders the user granted the role outside its worktree (role_set extraWriteRoots): staging, evidence.
+  const extraRoots = (role.extraWriteRoots ?? []).map(entry => path.resolve(entry));
   // EVERY path the call names must be inside (a second key can carry a second file), by real path
   // (a link inside the worktree must not lead out of it), and none may be git's own metadata.
   for (const target of targets) {
@@ -124,8 +126,10 @@ function decideWrite(
     }
     const absolute = path.resolve(resolveFrom, target);
     if (!isInsideReal(root, absolute)) {
+      if (extraRoots.some(extra => isInsideReal(extra, absolute))) continue;
+      const granted = extraRoots.length ? ` or its granted folders (${extraRoots.join(', ')})` : '';
       return deny(
-        `Your role "${role.id}" writes only inside its worktree (${base}); "${target}" is outside it. If another file must change, ask your superior with session_send_text. ${WORKTREE_HELP}`,
+        `Your role "${role.id}" writes only inside its worktree (${base})${granted}; "${target}" is outside it. If another file must change, ask your superior with session_send_text. ${WORKTREE_HELP}`,
       );
     }
     if (touchesGitMetadata(root, absolute)) {
@@ -146,7 +150,7 @@ function decideShell(event: HookEvent, session: SessionInfo, scope: 'none' | 'wo
   if (!command) return deny('Helm could not read this shell command, so it is refused. Send it as a plain command string.');
   const commands = shellCommands(command);
   // FAIL CLOSED: the call is allowed only if it resolves completely into plain commands (shell-strict.ts).
-  const unreadable = strictShellRefusal(commands);
+  const unreadable = strictShellRefusal(commands, { posix: event.toolName?.toLowerCase() === 'bash' });
   if (unreadable) return deny(unreadable.reason);
   // A directory change anywhere in the call moves every later git command somewhere this policy cannot see.
   const moves = changesDirectory(commands);

@@ -42,6 +42,16 @@ describe('write:worktree (worker)', () => {
     expect(decide(pre('Edit', { file_path: '../../main-checkout/a.ts' }, { cwd: WORKTREE }), 'worker').decision).toBe('deny');
   });
 
+  it('allows writes inside a granted extraWriteRoots folder, and still denies anywhere else', () => {
+    const extra = join(process.cwd(), 'stage-out');
+    const granted = { ...role('worker'), extraWriteRoots: [extra] };
+    const d = (file: string) => decideHookPolicy(pre('Write', { file_path: file }), sess('worker'), [], granted);
+    expect(d(join(extra, 'evidence', 'log.txt')).decision).toBe('allow');
+    const denied = d(join(process.cwd(), 'other', 'a.txt'));
+    expect(denied.decision).toBe('deny');
+    expect(denied.reason).toContain(extra);
+  });
+
   it('reads every file a codex apply_patch touches, and one stray file denies the lot', () => {
     const patch = (...files: string[]) => ({ input: files.map(f => `*** Update File: ${f}\n@@\n-a\n+b`).join('\n') });
     expect(decide(pre('apply_patch', patch(join(WORKTREE, 'a.ts'), join(WORKTREE, 'b.ts')), { cli: 'codex' }), 'worker').decision).toBe('allow');
@@ -750,7 +760,7 @@ describe('more launchers, and the remote actions an agent never takes', () => {
 
   it('refuses the known launchers that start a program from somewhere Helm cannot read', () => {
     denied([
-      'Invoke-Item x.exe', 'ii x.exe', 'conhost git push', 'wt git push', 'wt -d . git push', 'forfiles /c "git push"', 'wmic process call create "git push"', 'ssh host git push', 'ssh -T git@github.com',
+      'Invoke-Item x.exe', 'ii x.exe', 'conhost git push', 'wt git push', 'wt -d . git push', 'forfiles /c "git push"', 'wmic process call create "git push"',
       'Invoke-CimMethod -ClassName Win32_Process -MethodName Create', 'Invoke-WmiMethod -Class Win32_Process -Name Create', 'Start-Process git', 'Invoke-Command -ScriptBlock { git push }',
     ]);
   });
@@ -760,13 +770,22 @@ describe('more launchers, and the remote actions an agent never takes', () => {
     allowed(['yarn build', 'yarn test', 'yarn install', 'pnpm install', 'pnpm test', 'pnpm exec tsc --noEmit', 'pnpm run build', 'npm run build', 'npm test', 'yarn workspace app test']);
   });
 
+  it('allows ssh, scp and sftp for every factory role: factories prove installers on test VMs', () => {
+    allowed(['ssh -p 2222 user@10.98.1.7 hostname', 'scp -P 2222 a.msi user@10.98.1.7:C:/P2676/', 'sftp host'], everyRole);
+  });
+
+  it('a bash mv/cp may take a variable path (no Env: drive in POSIX); PowerShell still may not', () => {
+    allowed(['for d in a b; do mv "$d" out/; done', 'cp "$f" dist/']);
+    expect(decide(pre('PowerShell', { command: 'Move-Item $x Env:GIT_DIR' }), 'worker').decision).toBe('deny');
+    expect(decide(pre('PowerShell', { command: 'mv $d out' }), 'worker').decision).toBe('deny');
+  });
+
   it('refuses the whole of gh: an agent never pushes or opens pull requests', () => {
     denied(['gh copilot suggest "x"', 'gh pr create', 'gh pr view 1', 'gh api repos/x/y', 'gh', 'gh repo clone x/y', 'gh auth status', 'gh issue list']);
   });
 
-  it('refuses publishing, and copying files to another machine', () => {
-    denied(['npm publish', 'npm publish --dry-run', 'npm --silent publish', 'yarn publish', 'pnpm publish', 'pnpm -r publish', 'yarn npm publish', 'scp a.txt host:/tmp/', 'scp -r src host:/x']);
-    denied(['sftp host']);
+  it('refuses publishing', () => {
+    denied(['npm publish', 'npm publish --dry-run', 'npm --silent publish', 'yarn publish', 'pnpm publish', 'pnpm -r publish', 'yarn npm publish']);
     allowed(['npm pack', 'npm run publish-docs', 'npm version patch --no-git-tag-version', 'yarn pack', 'cp a.txt b.txt'], ['worker']);
   });
 });

@@ -117,6 +117,8 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
   - *Foreign MCP tools.* Another MCP server's tool is denied by default; the role lists what it may
     call in `mcpAllow` (`roles.yaml` / `role_set`: exact names or `prefix*`, never Helm's own
     tools). A listed tool of a worker that carries a path is still held to the worktree.
+  - *Granted folders.* `extraWriteRoots` (`role_set`, absolute paths) lets a write:worktree role
+    also write inside those folders (desktop staging, an evidence archive); `[]` clears it.
     Helm's own `mcp__helm__*` tools are never touched by this policy (they have their own gates).
   - *Nested agents.* A shell command that starts another AI CLI (claude, codex, copilot, gemini,
     opencode, aider, ... also through env, sudo, npx, `pnpm dlx`, `gh copilot`) is refused: a
@@ -158,12 +160,13 @@ talked out of it. So each role limit is applied wherever Helm has a lever:
     harmless from the hostile: `cd "$(git rev-parse --show-toplevel)"` (run `git rev-parse
     --show-toplevel`, then `cd` to the printed path), `Set-Content x (Get-Date)`, `Copy-Item a
     (Join-Path ...)`, `cp $(ls) out`, `Set-Variable x (Get-Date)`, a `cd`, `cp` or `mv` whose path is a
-    variable; the **known** launchers `Invoke-Command`,
+    variable (except `mv`/`cp` under the Bash tool: POSIX has no Env: drive); the **known** launchers `Invoke-Command`,
     `Start-Process`, `start`, `Invoke-Item`/`ii`, `New-PSDrive` (an Environment drive), `Invoke-CimMethod`, `wmic`, `conhost`, `wt`,
-    `forfiles`, `ssh`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
+    `forfiles`, `env -S`, `env -C`/`--chdir`, `timeout`, `wsl`, `xargs`, `find -exec`,
     `runas`, scheduled-task makers (a list, not "any launcher": a program that launches
     programs and is not on it is a residual); remote actions an agent never takes (`gh` entirely,
-    `npm`/`yarn`/`pnpm publish`, `scp`, `sftp`); any other AI CLI, looking through every launcher
+    `npm`/`yarn`/`pnpm publish`). `ssh`, `scp` and `sftp` are allowed: factories prove installers on
+    test VMs (the user's call); any other AI CLI, looking through every launcher
     prefix and through `yarn <bin>` / `pnpm <bin>` (a nested agent runs unconfined);
     and ANY tool whose input carries a command string (Claude's Monitor, codex `shell_command`, a
     tool nobody has written yet) is treated as a shell. A substitution inside an ARGUMENT of an
