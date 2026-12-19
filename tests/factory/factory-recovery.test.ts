@@ -4,9 +4,10 @@
  * factory_cleanup can still finish. Everything here is real git in a temp dir; sessions are rows.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { branchExists, worktreePathFor } from '../../src/session/factory-git.js';
+import { branchExists, pruneWorktrees, worktreePathFor, worktreeRegistered } from '../../src/session/factory-git.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
 import { commit, makeFactoryHarness, sh, team, spawnSm } from './factory-harness.js';
@@ -216,6 +217,49 @@ describe('factory_cleanup', () => {
     expect(second.steps.map(s => s.detail)).toEqual([
       'already closed', expect.stringContaining('already removed'), expect.stringContaining('already deleted'), 'disk and registry clean',
     ]);
+  });
+
+  it('finishes a directory an earlier removal stranded: git had deregistered it, a lock stopped the delete', async () => {
+    const t = await team();
+    sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
+    const dir = t.worker.worktree!.path;
+    const branch = t.worker.worktree!.branch;
+    // What a half-done `git worktree remove` leaves: no admin record, tracked sources still on disk.
+    rmSync(join(t.h.workDir, '.git', 'worktrees', dir.split(/[\\/]/).pop()!), { recursive: true, force: true });
+    await pruneWorktrees(t.h.workDir);
+    expect(await worktreeRegistered(t.h.workDir, dir)).toBe(false);
+    expect(existsSync(join(dir, 'cart.txt'))).toBe(true);
+
+    const result = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
+    expect(result.steps.map(s => [s.step, s.ok])).toEqual([['close session', true], ['remove worktree', true], ['delete branch', true], ['reconcile', true]]);
+    expect(existsSync(dir)).toBe(false);
+    expect(await branchExists(t.h.workDir, branch)).toBe(false);
+  });
+
+  it.skipIf(process.platform !== 'win32')('keeps the branch while a process holds the worktree, names it, and finishes on retry', async () => {
+    const t = await team();
+    const entries = withBin(t.h);
+    const row = { ...t.h.sessions.get(t.worker.sessionId)! };
+    entries.push({ id: 'bin-1', sessionId: t.worker.sessionId, closedAt: 5, name: row.name, workingDir: row.workingDir, factoryId: row.factoryId, factoryBranch: row.factoryBranch, createdBySessionId: row.createdBySessionId });
+    sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
+    const dir = t.worker.worktree!.path;
+    const branch = t.worker.worktree!.branch;
+    // A dev server started in the worktree: it is its cwd and names it on its command line.
+    const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', dir], { cwd: dir, stdio: 'ignore' });
+    try {
+      const held = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
+      const remove = held.steps.find(s => s.step === 'remove worktree')!;
+      expect(remove.ok).toBe(false);
+      expect(remove.detail).toMatch(new RegExp(`held by .*\\(pid ${server.pid}\\)`));
+      expect(held.steps.find(s => s.step === 'delete branch')).toMatchObject({ ok: false, detail: expect.stringContaining('kept') });
+      expect(await branchExists(t.h.workDir, branch)).toBe(true);
+    } finally {
+      await new Promise(done => { server.once('exit', done); server.kill(); });
+    }
+    const retry = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
+    expect(retry.ok).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    expect(await branchExists(t.h.workDir, branch)).toBe(false);
   });
 
   it('never discards unmerged work: the branch, worktree and session stay', async () => {

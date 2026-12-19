@@ -7,8 +7,9 @@
  * names reach git only after the caller validated them.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { lockingProcesses } from './file-locks.js';
 
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -178,9 +179,14 @@ export async function removeWorktree(repoDir: string, path: string, options: { f
 
 /**
  * Remove a worktree and report what was there. Idempotent: a worktree that is not registered and
- * whose directory is gone is already removed. Windows keeps a directory locked for a moment after
- * its process dies, so a failure is retried before it is believed. `force` also drops untracked and
- * ignored files: the caller must have proved the branch merged and the worktree free of tracked changes.
+ * whose directory is gone is already removed. Windows keeps files locked for a moment after their
+ * process dies, so a failure is retried with a growing delay (~9s with the defaults) before it is believed.
+ *
+ * `force` also drops untracked and ignored files, and finishes a removal git stopped halfway: git
+ * deregisters the worktree before deleting it, so a lock part-way through strands a directory git no
+ * longer knows, which only a direct delete can finish. The caller must have proved the branch landed
+ * and the worktree free of tracked changes. The final error names the path that would not go and,
+ * on Windows, the processes found holding it.
  */
 export async function removeWorktreeWhenFree(repoDir: string, path: string, options: { tries?: number; delayMs?: number; force?: boolean } = {}): Promise<'removed' | 'absent'> {
   const tries = options.tries ?? 8;
@@ -189,18 +195,37 @@ export async function removeWorktreeWhenFree(repoDir: string, path: string, opti
     const registered = await worktreeRegistered(repoDir, path);
     if (!registered && !existsSync(path)) return 'absent';
     try {
-      if (registered) await removeWorktree(repoDir, path, { force: options.force });
-      else await pruneWorktrees(repoDir);
+      try {
+        if (registered) await removeWorktree(repoDir, path, { force: options.force });
+        else await pruneWorktrees(repoDir);
+      } catch (error) {
+        // Deregistered but not deleted: what is left is the forced removal's to finish.
+        if (!options.force || await worktreeRegistered(repoDir, path)) throw error;
+      }
+      if (options.force && existsSync(path)) rmSync(path, { recursive: true, force: true });
       // git leaves the directory behind when a process held it, and prune never deletes one: an
       // EMPTY leftover goes here (rmdir refuses anything with content), so its name is reusable (UAT U25).
       if (existsSync(path) && readdirSync(path).length === 0) rmdirSync(path);
       if (!existsSync(path)) return 'removed';
       throw new Error(`"${path}" is still on disk after git removed it`);
     } catch (error) {
-      if (attempt >= tries) throw error;
-      await new Promise(resolvePromise => setTimeout(resolvePromise, delayMs));
+      if (attempt >= tries) throw await explainHeld(path, error);
+      await new Promise(resolvePromise => setTimeout(resolvePromise, delayMs * attempt));
     }
   }
+}
+
+/** The removal error with the path that would not go and who holds it, when that can be found. */
+async function explainHeld(dir: string, error: unknown): Promise<Error> {
+  const base = error instanceof Error ? error : new Error(String(error));
+  const code = (base as NodeJS.ErrnoException).code;
+  const failed = (base as NodeJS.ErrnoException).path;
+  if (!existsSync(dir)) return base;
+  const file = failed && failed !== dir && existsSync(failed) && !statSync(failed).isDirectory() ? failed : undefined;
+  const holders = await lockingProcesses({ file, dir });
+  const where = failed && failed !== dir ? `; blocked at ${failed}${code ? ` (${code})` : ''}` : '';
+  const who = holders.length ? `; held by ${holders.join(', ')}` : '; no holding process found (an editor, indexer or antivirus may have it open)';
+  return new Error(`Could not remove ${dir}: ${base.message}${where}${who}`);
 }
 
 /** Is every commit of `ancestor` already in `descendant`? (`git merge-base --is-ancestor`: exit 1 is a plain no, anything else is an error.) */

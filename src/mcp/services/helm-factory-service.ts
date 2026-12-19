@@ -883,9 +883,12 @@ export class HelmFactoryService {
     steps.push(await attempt('remove worktree', async () => {
       // Merged and no tracked changes: nothing of value is left, so untracked and ignored files go too
       // (git refuses a plain remove over them). Otherwise a plain remove, which git refuses over any work.
+      // A directory git no longer lists is what an earlier removal stranded (git deregisters first, then
+      // a lock stopped the delete): its branch landing is the whole proof, and the delete is finished.
+      const registered = await factoryGit.worktreeRegistered(projectDir, dir);
       const force = existsSync(dir) && await factoryGit.branchExists(projectDir, branch)
-        && await factoryGit.isLanded(projectDir, branch, into) && !(await factoryGit.hasTrackedChanges(dir));
-      const dropped = force ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
+        && await factoryGit.isLanded(projectDir, branch, into) && (!registered || !(await factoryGit.hasTrackedChanges(dir)));
+      const dropped = force && registered ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
       const outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
       this.deps.projectStore?.removeDirectory(projectId, dir);
       this.deps.projectStore?.save();
@@ -893,6 +896,8 @@ export class HelmFactoryService {
       return dropped.length ? `${dir} (dropped untracked/ignored: ${factoryGit.describePaths(dropped)})` : dir;
     }));
     steps.push(await attempt('delete branch', async () => {
+      // The landed branch is the only proof that lets a retry finish a stranded directory: keep it until the directory is gone.
+      if (existsSync(dir)) throw new Error(`${branch} kept: ${dir} is still on disk; run factory_cleanup again once it is free`);
       const outcome = await factoryGit.deleteMergedBranch(projectDir, branch, into);
       return outcome === 'absent' ? `${branch} was already deleted` : branch;
     }));
