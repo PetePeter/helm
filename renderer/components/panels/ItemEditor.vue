@@ -9,6 +9,7 @@ import type { PlanStatus } from '../../../src/types/plan.js';
 import type { PlanAttachment } from '../../../src/types/plan-attachment.js';
 import { formatDateTime } from '../../utils/date-format.js';
 import { getDisplayTitle } from '../../types.js';
+import { PLAN_SIZES, PLAN_SIZE_EFFORT, type PlanSize } from '../../../src/types/plan.js';
 import PromptTextarea from '../common/PromptTextarea.vue';
 import Badge from '../common/Badge.vue';
 import PlanChip from '../chips/PlanChip.vue';
@@ -25,7 +26,7 @@ type ContextBoundPlan = {
 };
 
 export interface PlanCallbacks {
-  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean; completionRecap?: boolean }) => void;
+  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }) => void;
   onDelete: () => void;
   onDone?: () => void;
   onApply?: () => void;
@@ -55,6 +56,7 @@ export interface ItemEditorProps {
   planCreatedAt?: number | null;
   planStateUpdatedAt?: number | null;
   planType?: 'bug' | 'feature' | 'research';
+  planSize?: PlanSize;
   planAutoImplement?: boolean;
   planCompletionRecap?: boolean;
   planCallbacks?: PlanCallbacks | null;
@@ -80,6 +82,7 @@ const props = withDefaults(defineProps<ItemEditorProps>(), {
   planCreatedAt: null,
   planStateUpdatedAt: null,
   planType: undefined,
+  planSize: undefined,
   planAutoImplement: false,
   planCompletionRecap: false,
   planCallbacks: null,
@@ -97,7 +100,7 @@ const props = withDefaults(defineProps<ItemEditorProps>(), {
 const emit = defineEmits<{
   'update:visible': [visible: boolean];
   close: [];
-  'plan-save': [updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean; completionRecap?: boolean }];
+  'plan-save': [updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }];
   'plan-apply': [];
   'plan-done': [];
   'plan-delete': [];
@@ -110,6 +113,7 @@ const text = ref(props.initialText);
 const status = ref<PlanStatus>(props.planStatus);
 const stateInfo = ref(props.planStateInfo);
 const type = ref<'bug' | 'feature' | 'research' | undefined>(props.planType);
+const size = ref<PlanSize | undefined>(props.planSize);
 const autoImplement = ref(Boolean(props.planAutoImplement));
 const completionRecap = ref(false);
 const saveStatus = ref<'clean' | 'unsaved' | 'saving' | 'saved'>('clean');
@@ -122,6 +126,7 @@ const origText = ref(props.initialText);
 const origStatus = ref<PlanStatus>(props.planStatus);
 const origStateInfo = ref(props.planStateInfo);
 const origType = ref<'bug' | 'feature' | 'research' | undefined>(props.planType);
+const origSize = ref<PlanSize | undefined>(props.planSize);
 const origAutoImplement = ref(Boolean(props.planAutoImplement));
 const origCompletionRecap = ref(false);
 const ctxType = ref(props.contextType);
@@ -136,6 +141,7 @@ const stateSelectRef = ref<HTMLSelectElement | null>(null);
 const stateInfoRef = ref<HTMLInputElement | null>(null);
 const typeSelectRef = ref<HTMLSelectElement | null>(null);
 const autoImplementRef = ref<HTMLInputElement | null>(null);
+const sizeSelectRef = ref<HTMLSelectElement | null>(null);
 const completionRecapRef = ref<HTMLInputElement | null>(null);
 const fieldsRef = ref<HTMLElement | null>(null);
 const bodyPromptRef = ref<InstanceType<typeof PromptTextarea> | null>(null);
@@ -191,7 +197,7 @@ const STATUS_ICONS: Record<PlanStatus, string> = {
 
 const hasUnsavedChanges = computed(() => {
   if (isContext.value) return label.value !== origLabel.value || text.value !== origText.value || ctxType.value !== origCtxType.value || ctxPermission.value !== origCtxPermission.value || props.contextPendingUnbindCount > 0;
-  return label.value !== origLabel.value || text.value !== origText.value || status.value !== origStatus.value || stateInfo.value !== origStateInfo.value || type.value !== origType.value || autoImplement.value !== origAutoImplement.value || completionRecap.value !== origCompletionRecap.value;
+  return label.value !== origLabel.value || text.value !== origText.value || status.value !== origStatus.value || stateInfo.value !== origStateInfo.value || type.value !== origType.value || size.value !== origSize.value || autoImplement.value !== origAutoImplement.value || completionRecap.value !== origCompletionRecap.value;
 });
 
 const SAVE_STATUS_TEXT: Record<typeof saveStatus.value, string> = { clean: '', unsaved: '● Unsaved', saving: '◑ Saving…', saved: '✓ Saved' };
@@ -212,6 +218,7 @@ const focusableElements = computed<FocusableTarget[]>(() => {
   const elements: (HTMLElement | null)[] = [labelInputRef.value];
   if (showPlanStateSelect.value) {
     elements.push(typeSelectRef.value);
+    elements.push(sizeSelectRef.value);
     elements.push(stateSelectRef.value);
     if (showPlanStateInfo.value) elements.push(stateInfoRef.value);
     elements.push(autoImplementRef.value);
@@ -235,6 +242,7 @@ watch(() => props.visible, (visible) => {
     status.value = props.planStatus;
     stateInfo.value = props.planStateInfo;
     type.value = props.planType;
+    size.value = props.planSize;
     autoImplement.value = Boolean(props.planAutoImplement);
     completionRecap.value = props.planCompletionRecap ?? false;
     origLabel.value = props.initialLabel;
@@ -242,6 +250,7 @@ watch(() => props.visible, (visible) => {
     origStatus.value = props.planStatus;
     origStateInfo.value = props.planStateInfo;
     origType.value = props.planType;
+    origSize.value = props.planSize;
     origAutoImplement.value = Boolean(props.planAutoImplement);
     origCompletionRecap.value = props.planCompletionRecap ?? false;
     if (isContext.value) {
@@ -275,6 +284,7 @@ watch(() => props.planId, () => {
   status.value = props.planStatus;
   stateInfo.value = props.planStateInfo;
   type.value = props.planType;
+  size.value = props.planSize;
   autoImplement.value = Boolean(props.planAutoImplement);
   completionRecap.value = (props as any).planCompletionRecap ?? false;
   origLabel.value = props.initialLabel;
@@ -282,6 +292,7 @@ watch(() => props.planId, () => {
   origStatus.value = props.planStatus;
   origStateInfo.value = props.planStateInfo;
   origType.value = props.planType;
+  origSize.value = props.planSize;
   origAutoImplement.value = Boolean(props.planAutoImplement);
   origCompletionRecap.value = (props as any).planCompletionRecap ?? false;
   saveStatus.value = 'clean';
@@ -303,7 +314,7 @@ watch(() => props.contextId, () => {
   nextTick(() => { hydratingFromProps.value = false; });
 });
 
-watch([label, text, status, stateInfo, type, autoImplement, completionRecap, ctxType, ctxPermission, () => props.contextPendingUnbindCount], () => {
+watch([label, text, status, stateInfo, type, size, autoImplement, completionRecap, ctxType, ctxPermission, () => props.contextPendingUnbindCount], () => {
   if (!props.visible || hydratingFromProps.value) return;
   if (saveStatus.value === 'clean' || saveStatus.value === 'saved') saveStatus.value = 'unsaved';
   scheduleAutoSave();
@@ -330,7 +341,7 @@ function onSave(): void {
     emit('close');
   } else {
     if (!canSavePlan.value) { stateInfoRef.value?.focus(); return; }
-    emit('plan-save', { title: label.value, description: text.value, status: status.value, stateInfo: stateInfo.value.trim(), type: type.value, autoImplement: autoImplement.value, completionRecap: completionRecap.value });
+    emit('plan-save', { title: label.value, description: text.value, status: status.value, stateInfo: stateInfo.value.trim(), type: type.value, size: size.value, autoImplement: autoImplement.value, completionRecap: completionRecap.value });
     emit('close');
   }
 }
@@ -342,7 +353,7 @@ function onApply(): void {
 function onDone(): void {
   status.value = 'done';
   if (!canSavePlan.value) { stateInfoRef.value?.focus(); return; }
-  emit('plan-save', { title: label.value, description: text.value, status: 'done', stateInfo: stateInfo.value.trim(), type: type.value, autoImplement: autoImplement.value, completionRecap: completionRecap.value });
+  emit('plan-save', { title: label.value, description: text.value, status: 'done', stateInfo: stateInfo.value.trim(), type: type.value, size: size.value, autoImplement: autoImplement.value, completionRecap: completionRecap.value });
   emit('close');
 }
 
@@ -409,8 +420,8 @@ function doAutoSave(): void {
   } else {
     if (!props.planCallbacks?.onSave || !canSavePlan.value) return;
     saveStatus.value = 'saving';
-    props.planCallbacks.onSave({ title: label.value, description: text.value, status: status.value, stateInfo: stateInfo.value.trim(), type: type.value, autoImplement: autoImplement.value, completionRecap: completionRecap.value });
-    origLabel.value = label.value; origText.value = text.value; origStatus.value = status.value; origStateInfo.value = stateInfo.value.trim(); origType.value = type.value; origAutoImplement.value = autoImplement.value; origCompletionRecap.value = completionRecap.value; saveStatus.value = 'saved';
+    props.planCallbacks.onSave({ title: label.value, description: text.value, status: status.value, stateInfo: stateInfo.value.trim(), type: type.value, size: size.value, autoImplement: autoImplement.value, completionRecap: completionRecap.value });
+    origLabel.value = label.value; origText.value = text.value; origStatus.value = status.value; origStateInfo.value = stateInfo.value.trim(); origType.value = type.value; origSize.value = size.value; origAutoImplement.value = autoImplement.value; origCompletionRecap.value = completionRecap.value; saveStatus.value = 'saved';
   }
   setTimeout(() => { if (saveStatus.value === 'saved') saveStatus.value = 'clean'; }, 2000);
 }
@@ -516,6 +527,13 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
               <span class="item-editor-field__label">Type</span>
               <select ref="typeSelectRef" v-model="type" class="item-editor-plan-select item-editor-type-select">
                 <option :value="undefined">None</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="research">Research</option>
+              </select>
+            </label>
+            <label class="item-editor-field">
+              <span class="item-editor-field__label">Size</span>
+              <select ref="sizeSelectRef" v-model="size" class="item-editor-plan-select item-editor-type-select">
+                <option :value="undefined">None</option>
+                <option v-for="option in PLAN_SIZES" :key="option" :value="option">{{ option }} · {{ PLAN_SIZE_EFFORT[option] }}</option>
               </select>
             </label>
             <label class="item-editor-field">

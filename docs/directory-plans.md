@@ -97,12 +97,26 @@ interface PlanItem {
   sessionId?: string;   // Set when status is 'coding' or 'review'
   stateInfo?: string;   // Required context for blocked/question states
   completionNotes?: string;
+  size?: PlanSize;      // T-shirt effort: 'S' | 'M' | 'L' | 'XL'
   autoImplement?: boolean;
   sequenceId?: string;
   createdAt: number;    // Creation timestamp
   updatedAt: number;    // Last update timestamp
 }
 ```
+
+### T-shirt size
+
+`size` is an optional effort estimate, shown as a chip on list rows, in canvas node meta, and on the phone (read-only there).
+
+| Size | Effort |
+|------|--------|
+| S | < 30 min |
+| M | 30 min – 2 h |
+| L | 2 – 5 h |
+| XL | 5 h+ |
+
+Set it in the desktop plan editor, or via `plan_create` / `plan_update` (`size`; `null` clears). The ranges live once in `PLAN_SIZE_EFFORT` (`src/types/plan.ts`) and feed both the editor labels and the MCP tool descriptions, so AIs sizing a plan see the same scale. It is a label only — nothing schedules or gates on it.
 
 ### PlanDependency
 

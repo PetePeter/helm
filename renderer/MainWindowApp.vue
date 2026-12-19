@@ -132,7 +132,8 @@ const appStore = useAppStore();
 const state = appStore.state;
 import { useChipBarStore } from './stores/chip-bar.js';
 import { useNavigationStore } from './stores/navigation.js';
-import { useSessionsScreenStore } from './stores/sessions-screen.js';
+import { primaryViewFor, useSessionsScreenStore } from './stores/sessions-screen.js';
+import { useSessionViewMemory } from './composables/useSessionViewMemory.js';
 import { useFactories } from './stores/factories.js';
 import { claimedFactorySessionIds } from './factory/factory-list.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
@@ -361,6 +362,7 @@ const {
   itemEditorPlanStatus,
   itemEditorPlanStateInfo,
   itemEditorPlanType,
+  itemEditorPlanSize,
   itemEditorPlanAutoImplement,
   itemEditorPlanCompletionRecap,
   itemEditorPlanHumanId,
@@ -568,6 +570,19 @@ const contextMenuSessionFlags = computed(() => {
 const contextMenuIsInGrid = computed(() =>
   !!contextMenu.sourceSessionId && state.gridSessions.has(contextMenu.sourceSessionId),
 );
+
+useSessionViewMemory({
+  activeSessionId: () => state.activeSessionId,
+  currentView: () => (dockWorkspace.isVisible(PANE_CHAT) ? 'chat' : dockWorkspace.isVisible(PANE_TERMINAL) ? 'terminal' : null),
+  preferredView: (id) => state.sessions.find((session) => session.id === id)?.preferredView
+    ?? (primaryViewFor(id) === 'chat' ? 'chat' : undefined),
+  show: (view) => dockWorkspace.activate(view === 'chat' ? PANE_CHAT : PANE_TERMINAL),
+  save: (id, view) => {
+    const session = state.sessions.find((entry) => entry.id === id);
+    if (session) session.preferredView = view;
+    void sessionsClient.sessionSetPreferredView?.(id, view);
+  },
+});
 
 watch(() => state.activeSessionId, (next, prev) => {
   if (prev !== next) dockWorkspace.switchSessionTabs(prev ?? null, next ?? null);
@@ -1177,6 +1192,7 @@ onUnmounted(() => {
           :plan-status="itemEditorPlanStatus"
           :plan-state-info="itemEditorPlanStateInfo"
           :plan-type="itemEditorPlanType"
+          :plan-size="itemEditorPlanSize"
           :plan-auto-implement="itemEditorPlanAutoImplement"
           :plan-completion-recap="itemEditorPlanCompletionRecap"
           :plan-human-id="itemEditorPlanHumanId"

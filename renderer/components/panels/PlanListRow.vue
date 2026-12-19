@@ -8,6 +8,7 @@
 import { computed } from 'vue';
 import type { PlanItem } from '../../../src/types/plan.js';
 import { getDisplayTitle } from '../../types.js';
+import { PLAN_SIZE_EFFORT } from '../../../src/types/plan.js';
 import { getPlanStatusColor } from '../../state-colors.js';
 import { sequenceOf, type PlanGraph } from '../../plans/plan-list-model.js';
 
@@ -55,6 +56,7 @@ const unblocks = computed(() => props.graph.before.get(props.item.id)?.length ??
     <slot name="lead" />
     <span class="pl-dot" :style="{ background: getPlanStatusColor(item.status) }"></span>
     <span class="pl-id">{{ item.humanId }}</span>
+    <span v-if="item.size" class="pl-size" :title="`Size ${item.size}: ${PLAN_SIZE_EFFORT[item.size]}`">{{ item.size }}</span>
     <span class="pl-title">{{ getDisplayTitle(item.title, item.type) }}</span>
     <span v-if="item.status === 'blocked' && item.stateInfo" class="pl-why">— {{ item.stateInfo }}</span>
     <span v-if="sequencePill && sequence" class="pl-pill" :style="{ color: sequence.color, borderColor: sequence.color }">{{ sequence.title }}</span>
@@ -67,6 +69,7 @@ const unblocks = computed(() => props.graph.before.get(props.item.id)?.length ??
 </template>
 
 <style scoped>
+.pl-size { flex-shrink: 0; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--radius-sm, 3px); color: var(--text-secondary); font-size: var(--font-size-xs, 11px); font-weight: 600; }
 .pl-row { position: relative; display: flex; align-items: center; gap: var(--spacing-sm); padding: 5px var(--spacing-sm); border-bottom: 1px solid var(--border); cursor: pointer; font-size: var(--font-size-sm); }
 .pl-row:hover { background: var(--bg-hover); }
 .pl-row--selected { background: var(--accent-tint); box-shadow: var(--focus-ring); }

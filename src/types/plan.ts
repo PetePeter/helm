@@ -29,6 +29,22 @@ export function isPlanStatus(value: unknown): value is PlanStatus {
 /** Type classification for a plan item. */
 export type PlanType = 'bug' | 'feature' | 'research';
 
+/** T-shirt effort estimate for a plan item. */
+export const PLAN_SIZES = ['S', 'M', 'L', 'XL'] as const;
+export type PlanSize = (typeof PLAN_SIZES)[number];
+
+/** Effort each size stands for — shown beside the size and given to AIs choosing one. */
+export const PLAN_SIZE_EFFORT: Record<PlanSize, string> = {
+  S: '<30m',
+  M: '30m-2h',
+  L: '2-5h',
+  XL: '5h+',
+};
+
+export function isPlanSize(value: unknown): value is PlanSize {
+  return typeof value === 'string' && (PLAN_SIZES as readonly string[]).includes(value);
+}
+
 /** What an operator task is following: the builder, the plan it works, what it waits on. */
 export interface PlanTask {
   builderSessionId?: string;
@@ -62,6 +78,8 @@ export interface PlanItem {
   completionNotes?: string;
   /** Type classification: bug, feature, or research */
   type?: PlanType;
+  /** T-shirt effort estimate (see PLAN_SIZE_EFFORT). */
+  size?: PlanSize;
   /** When true, unlocked follow-up work can be continued automatically after completion. */
   autoImplement?: boolean;
   /** When true, plan_complete runs a three-tier read gate before allowing completion. */

@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import type ItemEditor from '../components/panels/ItemEditor.vue';
-import type { PlanStatus, PlanType } from '../../src/types/plan.js';
+import type { PlanSize, PlanStatus, PlanType } from '../../src/types/plan.js';
 import type { ContextCallbacks, PlanCallbacks } from '../components/panels/ItemEditor.vue';
 import { planScreenState } from '../plans/plan-screen.js';
 import { contextsClient } from '../ipc/clients.js';
@@ -25,6 +25,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
   const itemEditorPlanStatus = ref<PlanStatus>('planning');
   const itemEditorPlanStateInfo = ref('');
   const itemEditorPlanType = ref<PlanType | undefined>(undefined);
+  const itemEditorPlanSize = ref<PlanSize | undefined>(undefined);
   const itemEditorPlanAutoImplement = ref(false);
   const itemEditorPlanCompletionRecap = ref(false);
   const itemEditorPlanHumanId = ref('');
@@ -36,14 +37,14 @@ export function useItemEditor(deps: ItemEditorDeps) {
   const itemEditorContextType = ref('Knowledge');
   const itemEditorContextPermission = ref<'readonly' | 'writable'>('readonly');
   const itemEditorContextCallbacks = ref<ContextCallbacks | null>(null);
-  const itemEditorContextBoundPlans = ref<Array<{ id: string; title: string; humanId?: string; type?: PlanType; status?: PlanStatus }>>([]);
+  const itemEditorContextBoundPlans = ref<Array<{ id: string; title: string; humanId?: string; type?: PlanType; size?: PlanSize; status?: PlanStatus }>>([]);
   const itemEditorContextBoundSequences = ref<Array<{ id: string; title: string }>>([]);
   const itemEditorPendingContextUnbinds = ref<ContextUnbind[]>([]);
   const itemEditorRef = ref<InstanceType<typeof ItemEditor> | null>(null);
 
   function openPlanEditor(
     sessionId: string,
-    plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; autoImplement?: boolean; completionRecap?: boolean; humanId?: string; createdAt?: number; stateUpdatedAt?: number; completionNotes?: string },
+    plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean; humanId?: string; createdAt?: number; stateUpdatedAt?: number; completionNotes?: string },
     callbacks: PlanCallbacks,
   ): void {
     itemEditorMode.value = 'plan';
@@ -52,6 +53,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
     itemEditorPlanStatus.value = plan.status;
     itemEditorPlanStateInfo.value = plan.stateInfo ?? '';
     itemEditorPlanType.value = plan.type;
+    itemEditorPlanSize.value = plan.size;
     itemEditorPlanAutoImplement.value = Boolean(plan.autoImplement);
     itemEditorPlanCompletionRecap.value = Boolean(plan.completionRecap);
     itemEditorPlanHumanId.value = plan.humanId ?? '';
@@ -165,7 +167,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
     closeItemEditor();
   }
 
-  async function onPlanSave(updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; autoImplement?: boolean; completionRecap?: boolean }): Promise<void> {
+  async function onPlanSave(updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }): Promise<void> {
     await itemEditorPlanCallbacks.value?.onSave?.(updates);
   }
 
@@ -207,6 +209,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
     itemEditorPlanStatus,
     itemEditorPlanStateInfo,
     itemEditorPlanType,
+    itemEditorPlanSize,
     itemEditorPlanAutoImplement,
     itemEditorPlanCompletionRecap,
     itemEditorPlanHumanId,

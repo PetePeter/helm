@@ -31,6 +31,7 @@ object PlanFields {
         field(DetailLabel.StateNote, plan.stateInfo),
         field(DetailLabel.CompletionNotes, plan.completionNotes),
         field(DetailLabel.Type, plan.type),
+        field(DetailLabel.Size, plan.size),
         flag(DetailLabel.AutoImplement, plan.autoImplement),
         flag(DetailLabel.CompletionRecap, plan.completionRecap),
         // Last, because on the in-session surface it is the directory the user

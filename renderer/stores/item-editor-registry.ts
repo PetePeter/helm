@@ -7,12 +7,12 @@
  * interact with the mounted ItemEditor.vue instance.
  */
 
-import type { PlanStatus, PlanType } from '../../src/types/plan.js';
+import type { PlanSize, PlanStatus, PlanType } from '../../src/types/plan.js';
 import type { PlanCallbacks } from '../components/panels/ItemEditor.vue';
 
 export type { PlanCallbacks };
 
-type PlanEditorOpener = (sessionId: string, plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; completionNotes?: string }, callbacks: PlanCallbacks) => void;
+type PlanEditorOpener = (sessionId: string, plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; completionNotes?: string }, callbacks: PlanCallbacks) => void;
 
 let _planOpener: PlanEditorOpener | null = null;
 let _closer: (() => void) | null = null;
@@ -28,7 +28,7 @@ export function setPlanChangesChecker(fn: () => boolean): void { _planChangesChe
 
 export function showPlanInEditor(
   sessionId: string,
-  plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; humanId?: string; createdAt?: number; stateUpdatedAt?: number; completionNotes?: string },
+  plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; humanId?: string; createdAt?: number; stateUpdatedAt?: number; completionNotes?: string },
   callbacks: PlanCallbacks,
 ): void {
   _planOpener?.(sessionId, plan, callbacks);

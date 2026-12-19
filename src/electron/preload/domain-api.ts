@@ -136,6 +136,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('session:switchCli', id, cliType),
 
   /** Freeze (refuse all input) or thaw a session. Returns the resulting state. */
+  /** Remember the pane (chat or terminal) this session was last viewed in. */
+  sessionSetPreferredView: (id: string, view: 'chat' | 'terminal'): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('session:setPreferredView', id, view),
+
   /** Keep the session's prompt cache warm (KeepWarmer pings), or switch it off. */
   sessionSetKeepWarm: (id: string, on: boolean): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('session:setKeepWarm', id, on),
@@ -997,7 +1001,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('plan:create', dirPath, title, description, type, autoImplement),
 
   /** Update a plan item's title, description, and/or type */
-  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean; completionRecap?: boolean }) =>
+  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: 'S' | 'M' | 'L' | 'XL'; autoImplement?: boolean; completionRecap?: boolean }) =>
     ipcRenderer.invoke('plan:update', id, updates),
 
   /** Delete a plan item */

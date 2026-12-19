@@ -397,6 +397,14 @@ private fun PlanRow(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    // T-shirt size, read-only: sizing is set on the desktop or by an AI.
+                    plan.size?.takeIf { it.isNotBlank() }?.let { size ->
+                        Text(
+                            text = size,
+                            color = HelmColors.Dim,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     // The plan's own state, always. "Ready to start" (no unmet
                     // prerequisites) read as a state and hid the real one.
                     Pill(text = stringResource(plan.status.labelRes), color = plan.status.pillColor)

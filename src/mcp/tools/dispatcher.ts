@@ -39,6 +39,7 @@ import {
   asPlanFilter,
   asPlanStatus,
   asPlanTypeOrNull,
+  asPlanSizeOrNull,
   asRecord,
   asString,
   asStringArray,
@@ -494,6 +495,7 @@ export async function callMcpTool(
           args.status === 'suggested' ? 'suggested' : undefined,
           sourceIdeaId,
           typeof args.completionRecap === 'boolean' ? args.completionRecap : undefined,
+          args.size === undefined ? undefined : asPlanSizeOrNull(args.size) ?? undefined,
         );
       case 'plan_update':
         return requireResult(
@@ -501,6 +503,7 @@ export async function callMcpTool(
             ...(typeof args.title === 'string' ? { title: args.title } : {}),
             ...(typeof args.description === 'string' ? { description: args.description } : {}),
             ...(Object.prototype.hasOwnProperty.call(args, 'type') ? { type: asPlanTypeOrNull(args.type) } : {}),
+            ...(Object.prototype.hasOwnProperty.call(args, 'size') ? { size: asPlanSizeOrNull(args.size) } : {}),
             ...(typeof args.autoImplement === 'boolean' ? { autoImplement: args.autoImplement } : {}),
             ...(typeof args.completionRecap === 'boolean' ? { completionRecap: args.completionRecap } : {}),
             ...(Object.prototype.hasOwnProperty.call(args, 'task') ? { task: parsePlanTask(args.task) } : {}),

@@ -71,6 +71,7 @@ export interface Session {
   subagentOf?: string;
   /** Subagents this session is waiting on (the 🔥 badge). */
   pendingSubagents?: number;
+  preferredView?: 'chat' | 'terminal';
 }
 
 export interface ProjectSummary {

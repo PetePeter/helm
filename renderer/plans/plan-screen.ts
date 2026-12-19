@@ -1,5 +1,5 @@
 import { reactive, watch } from 'vue';
-import { isSettablePlanStatus, type PlanDependency, type PlanItem, type PlanSequence, type PlanStatus, type PlanType } from '../../src/types/plan.js';
+import { isSettablePlanStatus, type PlanDependency, type PlanItem, type PlanSequence, type PlanStatus, type PlanType, type PlanSize } from '../../src/types/plan.js';
 import type { ContextBindingTargetType, ContextNode } from '../../src/types/context.js';
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
@@ -68,7 +68,7 @@ const persistedPlanFilters = registerFilterPreference(
 );
 
 export interface PlanEditorCallbacks {
-  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; autoImplement?: boolean; completionRecap?: boolean }) => void | Promise<void>;
+  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }) => void | Promise<void>;
   onDelete: () => void | Promise<void>;
   onDone?: () => void | Promise<void>;
   onApply?: () => void | Promise<void>;
@@ -792,7 +792,7 @@ export function handlePlanScreenAction(button: string): boolean {
   return false;
 }
 
-async function handleSave(planId: string, updates: { title: string; description: string; status: PlanItem['status']; stateInfo?: string; type?: PlanType; autoImplement?: boolean; completionRecap?: boolean }): Promise<void> {
+async function handleSave(planId: string, updates: { title: string; description: string; status: PlanItem['status']; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }): Promise<void> {
   const current = getPlanItemById(planId);
   if (!current) return;
   try {

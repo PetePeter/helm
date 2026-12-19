@@ -3,6 +3,7 @@ import * as YAML from 'yaml';
 import { logger } from '../utils/logger.js';
 import {
   BUILTIN_SHELL_CLI_TYPE,
+  isSessionView,
   type SessionContextUsageSnapshot,
   type SessionInfo,
   type UserPromptSource,
@@ -51,6 +52,7 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
       ? { lastUserPromptAt: s.lastUserPromptAt, lastUserPromptSource: s.lastUserPromptSource }
       : {}),
     ...(s.keepWarm ? { keepWarm: true } : {}),
+    ...(isSessionView(s.preferredView) ? { preferredView: s.preferredView } : {}),
     // Durable hook-derived stall (G3). Absent = not stalled; omitted key means
     // the same as no stall, so a cleared stall simply drops off disk.
     ...(isHookStall(s.hookStall) ? { hookStall: s.hookStall } : {}),
@@ -198,6 +200,7 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
           delete legacy.keepWarmUntil;
         }
         if (session.keepWarm !== true) delete session.keepWarm;
+        if (session.preferredView !== undefined && !isSessionView(session.preferredView)) delete session.preferredView;
         // Rehydrate chat bindings, dropping retired-provider fields.
         return hydrateChatBindings(session);
       })

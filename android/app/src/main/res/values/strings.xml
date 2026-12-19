@@ -240,6 +240,7 @@
     <string name="detail_label_state_note">State note</string>
     <string name="detail_label_completion_notes">Completion notes</string>
     <string name="detail_label_type">Type</string>
+    <string name="detail_label_size">Size</string>
     <string name="detail_label_auto_implement">Auto-implement</string>
     <string name="detail_label_completion_recap">Completion recap</string>
     <string name="detail_label_directory">Directory</string>

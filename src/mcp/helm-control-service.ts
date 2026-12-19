@@ -14,7 +14,7 @@ import type { SessionQuotaUsageSnapshot, SessionQuotaWindowSnapshot } from '../s
 import { SessionChangeFeed, type SessionFeedCursor } from '../session/session-change-feed.js';
 import type { PtyManager } from '../session/pty-manager.js';
 import type { TerminalReadMode } from '../session/terminal-output-buffer.js';
-import type { PlanFilter, PlanItem, PlanSequence, PlanStatus, SettablePlanStatus, PlanTask, PlanType } from '../types/plan.js';
+import type { PlanFilter, PlanItem, PlanSequence, PlanStatus, SettablePlanStatus, PlanTask, PlanType, PlanSize } from '../types/plan.js';
 import { SuggestedPlanService } from '../session/suggested-plan-service.js';
 import { nextCheckAt } from '../session/operator-tasks.js';
 import type { PlanAttachment, PlanAttachmentTempFile } from '../types/plan-attachment.js';
@@ -1539,8 +1539,9 @@ export class HelmControlService extends EventEmitter {
     status?: 'suggested',
     sourceIdeaId?: string,
     completionRecap?: boolean,
+    size?: PlanSize,
   ): { id: string; humanId: string } {
-    return this.planService.createPlan(dirPath, title, description, type, autoImplement, status, sourceIdeaId, completionRecap);
+    return this.planService.createPlan(dirPath, title, description, type, autoImplement, status, sourceIdeaId, completionRecap, size);
   }
 
   acceptSuggestedPlan(id: string): { ok: true } {
@@ -1551,7 +1552,7 @@ export class HelmControlService extends EventEmitter {
     return this.planService.rejectSuggestedPlan(id);
   }
 
-  updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null }): { ok: true; updatedAt: number } {
+  updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null }): { ok: true; updatedAt: number } {
     return this.planService.updatePlan(id, updates);
   }
 

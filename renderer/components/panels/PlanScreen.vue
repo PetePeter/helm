@@ -964,7 +964,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
           </foreignObject>
           <foreignObject x="8" y="26" width="184" height="14">
             <div xmlns="http://www.w3.org/1999/xhtml" class="plan-node__meta">
-              {{ item.humanId || 'Plan' }} · {{ item.status }} · C {{ formatDate(item.createdAt) }} · S {{ formatDate(item.stateUpdatedAt || item.updatedAt) }}
+              {{ item.humanId || 'Plan' }} · <template v-if="item.size">{{ item.size }} · </template>{{ item.status }} · C {{ formatDate(item.createdAt) }} · S {{ formatDate(item.stateUpdatedAt || item.updatedAt) }}
             </div>
           </foreignObject>
           <foreignObject x="8" y="42" width="184" :height="item.stateInfo || item.autoImplement || contextCountByPlanId.get(item.id) ? 24 : 34">

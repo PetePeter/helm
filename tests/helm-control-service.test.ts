@@ -424,7 +424,7 @@ describe('HelmControlService directory validation', () => {
     const { service, planManager } = makeService();
     (planManager as any).createWithType = vi.fn(() => ({ id: 'p1', dirPath: '/work', title: 'Title', status: 'ready' }));
     expect(() => service.createPlan('/work', 'Title', 'Desc')).not.toThrow();
-    expect((planManager as any).createWithType).toHaveBeenCalledWith('/work', 'Title', 'Desc', undefined, undefined, undefined);
+    expect((planManager as any).createWithType).toHaveBeenCalledWith('/work', 'Title', 'Desc', undefined, undefined, undefined, undefined);
   });
 
   it('createPlanSequence rejects unconfigured dirPath', () => {

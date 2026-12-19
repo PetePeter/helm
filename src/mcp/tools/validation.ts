@@ -1,5 +1,5 @@
 import type { ContextBindingTargetType } from '../../types/context.js';
-import { SETTABLE_PLAN_STATUSES, type SettablePlanStatus } from '../../types/plan.js';
+import { PLAN_SIZES, SETTABLE_PLAN_STATUSES, isPlanSize, type PlanSize, type SettablePlanStatus } from '../../types/plan.js';
 import type { ArtifactIntent, ArtifactKind } from '../../types/artifact.js';
 import { validateGraphDepth } from '../../session/memory-graph.js';
 import {
@@ -92,6 +92,12 @@ export function asPlanTypeOrNull(value: unknown): 'bug' | 'feature' | 'research'
     return value;
   }
   throw new Error('type must be one of bug, feature, research, or null');
+}
+
+
+export function asPlanSizeOrNull(value: unknown): PlanSize | null {
+  if (value === null || isPlanSize(value)) return value;
+  throw new Error(`size must be one of ${PLAN_SIZES.join(', ')}, or null`);
 }
 
 

@@ -37,6 +37,7 @@ enum class DetailLabel {
     StateNote,
     CompletionNotes,
     Type,
+    Size,
     AutoImplement,
     CompletionRecap,
     Directory,
@@ -138,6 +139,7 @@ private val DetailLabel.isProse: Boolean
 
         DetailLabel.PlanId,
         DetailLabel.Type,
+        DetailLabel.Size,
         DetailLabel.AutoImplement,
         DetailLabel.CompletionRecap,
         DetailLabel.Directory,
@@ -154,6 +156,7 @@ private val DetailLabel.labelRes: Int
         DetailLabel.StateNote -> R.string.detail_label_state_note
         DetailLabel.CompletionNotes -> R.string.detail_label_completion_notes
         DetailLabel.Type -> R.string.detail_label_type
+        DetailLabel.Size -> R.string.detail_label_size
         DetailLabel.AutoImplement -> R.string.detail_label_auto_implement
         DetailLabel.CompletionRecap -> R.string.detail_label_completion_recap
         DetailLabel.Directory -> R.string.detail_label_directory

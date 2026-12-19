@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { state } from '../state.js';
 import { resolveChipbarTemplates } from '../chipbar-templates.js';
 import { executeSequenceForSession } from '../bindings.js';
-import { isSettablePlanStatus, type PlanStatus, type PlanType } from '../../src/types/plan.js';
+import { isSettablePlanStatus, type PlanStatus, type PlanType, type PlanSize } from '../../src/types/plan.js';
 import { configClient, plansClient } from '../ipc/clients.js';
 
 let planEditorOpener: ((sessionId: string, plan: any, callbacks: any) => void) | null = null;
@@ -62,7 +62,7 @@ export const useChipBarStore = defineStore('chip-bar', () => {
       const item = await plansClient.planGetItem(planId);
       if (!item) return;
 
-      const onSave = async (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; }) => {
+      const onSave = async (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; }) => {
         await plansClient.planUpdate(planId, updates);
         if (updates.status === 'done' && item.status !== 'done') {
           await plansClient.planComplete(planId, updates.stateInfo);

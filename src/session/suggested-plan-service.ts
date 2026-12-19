@@ -1,6 +1,6 @@
 import type { MemoryManager } from './memory-manager.js';
 import type { PlanManager } from './plan-manager.js';
-import type { PlanItem, PlanType } from '../types/plan.js';
+import type { PlanItem, PlanSize, PlanType } from '../types/plan.js';
 import type { MemoryRecord } from '../types/memory.js';
 
 export interface CreateSuggestedPlanInput {
@@ -9,6 +9,7 @@ export interface CreateSuggestedPlanInput {
   description: string;
   sourceIdeaId?: string;
   type?: PlanType;
+  size?: PlanSize;
   autoImplement?: boolean;
   completionRecap?: boolean;
 }
@@ -37,6 +38,7 @@ export class SuggestedPlanService {
       input.type,
       input.autoImplement,
       input.completionRecap,
+      input.size,
     );
     if (idea) this.markSuggested(idea);
     return plan;

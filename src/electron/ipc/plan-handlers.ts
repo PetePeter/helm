@@ -9,7 +9,7 @@ import type { PlanAttachmentManager } from '../../session/plan-attachment-manage
 import { getPlanCleanupCounts, clearCompletedPlans, clearEmptySequences, clearUnreferencedContexts } from '../../session/plan-cleanup.js';
 import { logger } from '../../utils/logger.js';
 import { buildArchiveList } from '../../session/archive-list.js';
-import type { PlanItem, PlanDependency } from '../../types/plan.js';
+import { isPlanSize, type PlanItem, type PlanDependency, type PlanSize } from '../../types/plan.js';
 import type { SuggestedPlanService } from '../../session/suggested-plan-service.js';
 import type { WindowManager } from '../window-manager.js';
 import { getRendererHtmlPath, getTempDir } from '../../utils/app-paths.js';
@@ -115,7 +115,9 @@ export function setupPlanHandlers(
     return planManager.createWithType(dirPath, title, description, type, autoImplement, completionRecap);
   });
 
-  ipcMain.handle('plan:update', (_event, id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; autoImplement?: boolean; completionRecap?: boolean }) => {
+  ipcMain.handle('plan:update', (_event, id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }) => {
+    // The renderer may only send a valid size or clear it (undefined).
+    if (updates.size !== undefined && !isPlanSize(updates.size)) delete updates.size;
     return planManager.updateWithType(id, updates);
   });
 
