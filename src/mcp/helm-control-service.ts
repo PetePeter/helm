@@ -2161,6 +2161,11 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.close(callerSessionId, id);
   }
 
+  /** Force close, no checks: desktop IPC only, deliberately not an MCP tool. */
+  forceCloseFactory(id: string, discardWork: boolean): Promise<{ ok: true; closedSessionIds: string[]; resetPlans: string[]; leftBehind: string[] }> {
+    return this.factoryService.forceClose(id, { discardWork });
+  }
+
   /** The close checklist, read-only: what factory_delete would decide now. */
   factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness> {
     return this.factoryService.closeCheck(id, sequenceId);

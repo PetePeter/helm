@@ -1395,6 +1395,9 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   factoryUpdate: (id: string, update: UpdateFactoryParams): Promise<Factory> => ipcRenderer.invoke('factory:update', id, update),
   /** Close a factory: refused with the failing checks unless factoryCloseCheck passes; closes its manager, deletes the record. */
   factoryDelete: (id: string): Promise<{ ok: true; closedSessionIds: string[] }> => ipcRenderer.invoke('factory:delete', id),
+  /** Force close, no checks: closes every member, in-progress plans back to coding; discardWork drops worktrees and branches, else they are reused. */
+  factoryForceClose: (id: string, discardWork: boolean): Promise<{ ok: true; closedSessionIds: string[]; resetPlans: string[]; leftBehind: string[] }> =>
+    ipcRenderer.invoke('factory:force-close', id, discardWork),
   /** The close checklist (read-only); pass sequenceId to judge one sequence. */
   factoryCloseCheck: (id: string, sequenceId?: string): Promise<CloseReadiness> => ipcRenderer.invoke('factory:close-check', id, sequenceId),
   /** Remove a sequence from a factory: refused with the failing checks unless factoryCloseCheck(id, sequenceId) passes; closes its sequence manager, keeps its plans. */

@@ -11,9 +11,9 @@ import FactoryCloseDialog from '../../../renderer/components/factory/FactoryClos
 import { canClose, createRechecker, nameMatches, refusalText } from '../../../renderer/factory/close-dialog.js';
 import type { CloseReadiness } from '../../../src/session/factory-close.js';
 
-const mocks = vi.hoisted(() => ({ factoryCloseCheck: vi.fn(), factoryDelete: vi.fn(), factoryRemoveSequence: vi.fn() }));
+const mocks = vi.hoisted(() => ({ factoryCloseCheck: vi.fn(), factoryDelete: vi.fn(), factoryRemoveSequence: vi.fn(), factoryForceClose: vi.fn() }));
 vi.mock('../../../renderer/ipc/clients.js', () => ({
-  factoryClient: { factoryCloseCheck: mocks.factoryCloseCheck, factoryDelete: mocks.factoryDelete, factoryRemoveSequence: mocks.factoryRemoveSequence },
+  factoryClient: { factoryCloseCheck: mocks.factoryCloseCheck, factoryDelete: mocks.factoryDelete, factoryRemoveSequence: mocks.factoryRemoveSequence, factoryForceClose: mocks.factoryForceClose },
 }));
 
 const ids = ['liveMembers', 'unmergedWork', 'openAsks', 'activePlans', 'failedPushes'] as const;
@@ -135,9 +135,23 @@ describe('FactoryCloseDialog', () => {
     const vm = wrapper!.vm as unknown as { handleButton: (b: string) => boolean; stop: string };
     expect(vm.stop).toBe('cancel');
     vm.handleButton('DPadRight');
-    expect(vm.stop).toBe('name');
+    expect(vm.stop).toBe('discard');
     vm.handleButton('B');
     expect(wrapper!.emitted('update:visible')).toEqual([[false]]);
+  });
+
+  it('force close ignores failing checks and the name, passing the discard choice', async () => {
+    mocks.factoryForceClose.mockResolvedValue({ ok: true, closedSessionIds: ['s1'], resetPlans: ['P-1'], leftBehind: [] });
+    await open(readiness({ liveMembers: 'W', activePlans: 'P-1 (review)' }));
+    const vm = wrapper!.vm as unknown as { handleButton: (b: string) => boolean; stop: string };
+    vm.handleButton('DPadRight');
+    vm.handleButton('A'); // tick discard
+    vm.handleButton('DPadRight');
+    expect(vm.stop).toBe('force');
+    vm.handleButton('A');
+    await flushPromises();
+    expect(mocks.factoryForceClose).toHaveBeenCalledWith('f1', true);
+    expect(wrapper!.emitted('closed')).toEqual([['f1']]);
   });
 
   it('sequence mode: scoped check, sequence wording, confirms by the sequence title and removes it', async () => {

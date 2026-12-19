@@ -66,6 +66,17 @@ describe('worktrees', () => {
     expect(await branchExists(repo, 'P-0002-new')).toBe(false);
   });
 
+  it('reuses a kept branch: as is when checked out at the path, re-checked-out when its worktree is gone', async () => {
+    const path = worktreePathFor(repo, 'P-0001-thing');
+    await expect(createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path })).resolves.toEqual({ reused: false });
+    commitFile(path, 'work.txt', 'kept\n');
+    await expect(createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path })).resolves.toEqual({ reused: true });
+    await removeWorktreeWhenFree(repo, path, { tries: 1 });
+    await expect(createWorktree({ repoDir: repo, baseBranch: 'main', branch: 'P-0001-thing', path })).resolves.toEqual({ reused: true });
+    expect(readFileSync(join(path, 'work.txt'), 'utf8')).toBe('kept\n');
+    expect(await currentBranch(path)).toBe('P-0001-thing');
+  });
+
   it('refuses a target branch that does not exist', async () => {
     await expect(createWorktree({ repoDir: repo, baseBranch: 'nope', branch: 'P-1-x', path: worktreePathFor(repo, 'P-1-x') })).rejects.toThrow(/Base branch "nope"/);
   });

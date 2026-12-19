@@ -544,7 +544,8 @@ export class HelmFactoryService {
   }): Promise<FactorySpawnResult> {
     const { factory, plan, branch, home, projectDir, projectId } = input;
     const path = factoryGit.worktreePathFor(projectDir, branch);
-    await this.inRepo(projectDir, () => factoryGit.createWorktree({ repoDir: projectDir, baseBranch: home.branch, branch, path }));
+    const { reused } = await this.inRepo(projectDir, () => factoryGit.createWorktree({ repoDir: projectDir, baseBranch: home.branch, branch, path }));
+    if (reused) logger.info(`[Factory] ${factory.name}: reusing kept branch ${branch} at ${path}`);
     let sessionId: string | undefined;
     try {
       // A worktree is one more directory of its project while it lives, so the usual
@@ -555,11 +556,12 @@ export class HelmFactoryService {
       const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.label, input.spawnOptions);
       sessionId = created.id;
       // The commit the branch starts at: a tip that is still this is a branch with no work of its own.
-      const baseSha = (await factoryGit.git(path, ['rev-parse', 'HEAD'])).trim();
+      // A reused branch already has work, so its start is where it left the base.
+      const baseSha = (await factoryGit.git(path, reused ? ['merge-base', `refs/heads/${home.branch}`, 'HEAD'] : ['rev-parse', 'HEAD'])).trim();
       this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch, factoryBaseSha: baseSha });
       if (plan && input.role.write === 'worktree') this.deps.claimPlan(sessionId, plan.id);
     } catch (error) {
-      await this.rollbackBranch(projectDir, projectId, path, branch, sessionId);
+      await this.rollbackBranch(projectDir, projectId, path, branch, sessionId, reused);
       throw error;
     }
     logger.info(`[Factory] ${factory.name}: ${input.role.id} ${sessionId} on ${branch} from ${home.branch} (${path})`);
@@ -618,7 +620,7 @@ export class HelmFactoryService {
   }
 
   /** Undo a half-made spawn. Each step is tried on its own, with the same Windows lock retry as a merge, so one failure strands nothing the others could have removed. */
-  private async rollbackBranch(projectDir: string, projectId: string, path: string, branch: string, sessionId?: string): Promise<void> {
+  private async rollbackBranch(projectDir: string, projectId: string, path: string, branch: string, sessionId?: string, keepWork = false): Promise<void> {
     const attemptRollback = async (what: string, run: () => void | Promise<unknown>) => {
       try { await run(); } catch (error) { logger.error(`[Factory] Rollback could not ${what} (${path}): ${error}`); }
     };
@@ -629,6 +631,8 @@ export class HelmFactoryService {
       this.deps.projectStore?.removeDirectory(projectId, path);
       this.deps.projectStore?.save();
     });
+    // A reused branch holds kept work: leave it and its worktree for the next spawn.
+    if (keepWork) return;
     await this.inRepo(projectDir, async () => {
       await attemptRollback('remove the worktree', () => factoryGit.removeWorktreeWhenFree(projectDir, path));
       // A branch Helm just cut and nobody committed to: nothing to lose.
@@ -1379,6 +1383,50 @@ export class HelmFactoryService {
     this.factories().delete(factoryId);
     logger.info(`[Factory] Closed ${factory.name} (${factoryId}) for ${who}: manager(s) closed ${managers.map(m => m.name).join(', ') || 'none'}; record deleted; plans, sequences and branches kept`);
     return { ok: true, closedSessionIds: managers.map(m => m.id) };
+  }
+
+  /**
+   * Force close (desktop only, never an MCP tool): no checks. Hard-closes every member — workers,
+   * sequence managers, factory manager — with no memory pass, puts every in-progress plan (coding or
+   * review) back to coding, and deletes the record. With `discardWork` the factory's worktrees and
+   * branches are force-removed (best effort, what stays is reported); without it they are kept and the
+   * next spawn for the same plan reuses them (createWorktree).
+   */
+  async forceClose(factoryId: string, options: { discardWork: boolean }): Promise<{ ok: true; closedSessionIds: string[]; resetPlans: string[]; leftBehind: string[] }> {
+    const factory = this.factories().mustGet(factoryId);
+    const facts = await this.closeFacts(factory);
+    const members = this.deps.sessionManager.getAllSessions().filter(s => s.factoryId === factoryId);
+    for (const member of members) {
+      try {
+        if (member.locked) this.deps.sessionManager.updateSession(member.id, { locked: false });
+        this.deps.sessionService.hardCloseSession(member.id);
+      } catch (error) { logger.error(`[Factory] Force close ${factory.name}: could not close ${member.name}: ${error}`); }
+    }
+    const planDir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
+    const plans = planDir ? this.deps.planManager.getForDirectory(planDir) : [];
+    const sequences = new Set(factory.sequenceIds ?? []);
+    const resetPlans: string[] = [];
+    for (const plan of plans) {
+      if (!plan.sequenceId || !sequences.has(plan.sequenceId) || (plan.status !== 'coding' && plan.status !== 'review')) continue;
+      if (plan.status === 'review') this.deps.planManager.setState(plan.id, 'coding');
+      resetPlans.push(plan.humanId ?? plan.id);
+    }
+    const leftBehind: string[] = [];
+    const projectDir = this.repoDir(factory);
+    if (options.discardWork && projectDir) {
+      await this.inRepo(projectDir, async () => {
+        for (const path of facts.worktrees) {
+          try { await factoryGit.removeWorktreeWhenFree(projectDir, path, { force: true }); } catch (error) { leftBehind.push(`${path}: ${error instanceof Error ? error.message : error}`); }
+        }
+        const branches = new Set([...facts.unmergedBranches, ...members.map(m => m.factoryBranch).filter((b): b is string => !!b && b !== factory.targetBranch)]);
+        for (const branch of branches) {
+          try { if (await factoryGit.branchExists(projectDir, branch)) await factoryGit.git(projectDir, ['branch', '-D', branch]); } catch (error) { leftBehind.push(`${branch}: ${error instanceof Error ? error.message : error}`); }
+        }
+      });
+    }
+    this.factories().delete(factoryId);
+    logger.warn(`[Factory] FORCE closed ${factory.name} (${factoryId}): ${members.length} session(s) closed, plans back to coding ${resetPlans.join(', ') || 'none'}, work ${options.discardWork ? `discarded${leftBehind.length ? `, left behind ${leftBehind.join('; ')}` : ''}` : 'kept for reuse'}`);
+    return { ok: true, closedSessionIds: members.map(m => m.id), resetPlans, leftBehind };
   }
 
   /** The facts the close rule judges. A git failure is reported, never swallowed: the work check fails closed. */

@@ -160,17 +160,31 @@ export async function worktreeRegistered(repoDir: string, path: string): Promise
 }
 
 /**
- * Cut `branch` from `baseBranch` (the parent's branch) into a new worktree at `path`. Refuses to
- * reuse anything: an existing branch, path or registered worktree means another
- * factory (or an earlier run) owns that name.
+ * Cut `branch` from `baseBranch` (the parent's branch) into a new worktree at `path`, or pick up
+ * the work a force-closed factory kept: the branch already checked out at `path` is reused as is,
+ * and a branch with no worktree is checked out at `path` again. `reused` says which happened.
+ * Refuses a branch checked out anywhere else, or a path that holds another branch or stray files:
+ * those mean a live owner.
  */
-export async function createWorktree(options: { repoDir: string; baseBranch: string; branch: string; path: string }): Promise<void> {
+export async function createWorktree(options: { repoDir: string; baseBranch: string; branch: string; path: string }): Promise<{ reused: boolean }> {
   const { repoDir, baseBranch, branch, path } = options;
   if (!(await branchExists(repoDir, baseBranch))) throw new Error(`Base branch "${baseBranch}" does not exist in ${repoDir}`);
-  if (await branchExists(repoDir, branch)) throw new Error(`Branch "${branch}" already exists: another factory or an earlier worker owns it`);
+  if (await branchExists(repoDir, branch)) {
+    await pruneWorktrees(repoDir);
+    const holder = (await listWorktrees(repoDir)).find(w => w.branch === branch);
+    if (holder) {
+      if (normalize(holder.path) === normalize(path)) return { reused: true };
+      throw new Error(`Branch "${branch}" already exists: it is checked out at ${holder.path}`);
+    }
+    if (existsSync(path) || await worktreeRegistered(repoDir, path)) throw new Error(`Worktree "${path}" already exists: another factory or an earlier worker owns it`);
+    mkdirSync(dirname(path), { recursive: true });
+    await git(repoDir, ['worktree', 'add', path, branch]);
+    return { reused: true };
+  }
   if (existsSync(path) || await worktreeRegistered(repoDir, path)) throw new Error(`Worktree "${path}" already exists: another factory or an earlier worker owns it`);
   mkdirSync(dirname(path), { recursive: true });
   await git(repoDir, ['worktree', 'add', '-b', branch, path, `refs/heads/${baseBranch}`]);
+  return { reused: false };
 }
 
 export async function removeWorktree(repoDir: string, path: string, options: { force?: boolean } = {}): Promise<void> {

@@ -754,6 +754,17 @@ field, Cancel and Close (skipped while disabled), A activates, B closes. The ren
 open, each check result, the close attempt and its outcome under `[FactoryClose]`. An optional
 `sequenceId` prop narrows the check to one sequence for the remove-sequence action.
 
+**Force close (desktop only).** The same dialog, for a whole factory, has a "Force close" button
+that ignores every check and the typed name (`factory:force-close`, preload `factoryForceClose`;
+deliberately not an MCP tool, so no agent can reach it). It hard-closes every member — workers,
+sequence managers, the factory manager, locked ones too — with no memory pass, puts every factory
+plan in coding or review back to coding, drops the record, and logs it as a warning. With
+"Discard worktrees & branches" ticked it force-removes the factory's worktrees and deletes their
+branches (best effort; what stays is reported). Unticked, they are kept and `createWorktree`
+reuses them: the next spawn for the same plan picks up the branch already checked out at its
+path, or checks out a kept branch with no worktree there again (`factoryBaseSha` is then its
+merge-base with the parent's branch). A branch checked out anywhere else is still refused.
+
 ## A session knows its role
 
 The role reaches the session through the existing hook injection path

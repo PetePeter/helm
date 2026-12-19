@@ -8,6 +8,10 @@
  * `sequence` switches it to removing that one sequence (P-2597): the check is scoped to it, the
  * confirm is its title, and factory:remove-sequence applies the scoped rule again.
  *
+ * Force close (whole factory only): skips every check and the typed name. Closes every member with no
+ * memory pass, in-progress plans go back to coding; "Discard worktrees & branches" drops the work,
+ * otherwise the next spawn for the same plan reuses it (factory:force-close, desktop only).
+ *
  * Gamepad: D-pad moves between the name field, Cancel and Close (focus starts on Cancel);
  * A activates; B closes. Not a ConfirmDialog: its digit/space interception would eat typing.
  */
@@ -23,8 +27,7 @@ import type { CloseReadiness } from '../../../src/session/factory-close.js';
 
 const MODAL_ID = 'factory-close';
 const INTERCEPT = new Set<InterceptKey>(['escape', 'tab']);
-const STOPS = ['name', 'cancel', 'close'] as const;
-type Stop = typeof STOPS[number];
+type Stop = 'name' | 'cancel' | 'close' | 'discard' | 'force';
 
 const props = defineProps<{
   visible: boolean;
@@ -45,6 +48,8 @@ const refusal = ref<string | null>(null);
 const typed = ref('');
 const stop = ref<Stop>('cancel');
 const nameInput = ref<HTMLInputElement | null>(null);
+const discardWork = ref(false);
+const stops = computed<Stop[]>(() => props.sequence ? ['name', 'cancel', 'close'] : ['name', 'cancel', 'close', 'discard', 'force']);
 
 const tag = () => `${props.factory.name} (${props.factory.id})${props.sequence ? ` sequence ${props.sequence.title} (${props.sequence.id})` : ''}`;
 const text = computed(() => closeDialogText(props.factory.name, props.sequence?.title));
@@ -72,11 +77,12 @@ const rechecker = createRechecker(
 );
 
 function move(delta: number): void {
-  let index = STOPS.indexOf(stop.value);
+  const list = stops.value;
+  let index = list.indexOf(stop.value);
   // Close is skipped while disabled, so the pad never rests on a dead button.
-  do index = (index + delta + STOPS.length) % STOPS.length;
-  while (STOPS[index] === 'close' && !enabled.value);
-  stop.value = STOPS[index];
+  do index = (index + delta + list.length) % list.length;
+  while (list[index] === 'close' && !enabled.value);
+  stop.value = list[index];
   if (stop.value === 'name') nameInput.value?.focus();
   else nameInput.value?.blur();
 }
@@ -112,9 +118,31 @@ async function confirm(): Promise<void> {
   }
 }
 
+async function forceClose(): Promise<void> {
+  if (closing.value || props.sequence) return;
+  closing.value = true;
+  refusal.value = null;
+  console.warn(`[FactoryClose] FORCE close ${tag()} (discard work: ${discardWork.value})`);
+  try {
+    const result = await factoryClient.factoryForceClose(props.factory.id, discardWork.value);
+    console.info(`[FactoryClose] force closed ${tag()}; sessions closed: ${result.closedSessionIds.join(', ') || 'none'}; plans back to coding: ${result.resetPlans.join(', ') || 'none'}`
+      + `${result.leftBehind.length ? `; left behind: ${result.leftBehind.join(' | ')}` : ''}`);
+    emit('closed', props.factory.id);
+    dismiss();
+    await store.refresh();
+  } catch (error) {
+    refusal.value = refusalText(error);
+    console.warn(`[FactoryClose] force close failed ${tag()}:`, refusal.value);
+  } finally {
+    closing.value = false;
+  }
+}
+
 function activate(target: Stop): void {
   if (target === 'name') nameInput.value?.focus();
   else if (target === 'cancel') dismiss();
+  else if (target === 'discard') discardWork.value = !discardWork.value;
+  else if (target === 'force') void forceClose();
   else void confirm();
 }
 
@@ -133,6 +161,7 @@ watch(() => props.visible, visible => {
     checkError.value = null;
     refusal.value = null;
     typed.value = '';
+    discardWork.value = false;
     stop.value = 'cancel';
     modalStack.push({ id: MODAL_ID, handler: handleButton, interceptKeys: INTERCEPT });
     console.info(`[FactoryClose] open ${tag()}`);
@@ -215,6 +244,20 @@ defineExpose({ handleButton, stop });
 
           <p v-if="refusal" class="factory-close__error" role="alert">Refused: {{ refusal }}</p>
           <p v-else-if="failing" class="factory-close__hint">{{ failing }} check{{ failing === 1 ? '' : 's' }} to clear first.</p>
+        </div>
+        <div v-if="!sequence" class="factory-close__force">
+          <label class="factory-close__discard" :class="{ 'factory-close__discard--focused': stop === 'discard' }">
+            <input v-model="discardWork" type="checkbox" tabindex="-1" data-action="discard-work" @focus="stop = 'discard'">
+            <span>Discard worktrees &amp; branches (otherwise kept and reused next spawn)</span>
+          </label>
+          <AppButton
+            variant="danger"
+            tabindex="-1"
+            data-action="force-close-factory"
+            :disabled="closing"
+            :class="{ 'app-button--focused': stop === 'force' }"
+            @click="forceClose"
+          >Force close</AppButton>
         </div>
         <div class="modal-footer factory-close__footer">
           <AppButton
@@ -301,6 +344,18 @@ defineExpose({ handleButton, stop });
   color: var(--danger);
   font-size: var(--font-size-sm);
 }
+.factory-close__force {
+  display: flex;
+  gap: var(--spacing-md);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-top: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.factory-close__discard { display: flex; gap: var(--spacing-xs); align-items: center; padding: 2px var(--spacing-xs); border: 1px solid transparent; border-radius: var(--radius-md); }
+.factory-close__discard--focused { border-color: var(--accent); }
 .factory-close__footer { gap: var(--spacing-md); justify-content: flex-end; }
 .factory-close__danger { background: var(--danger); color: var(--bg-primary); }
 </style>

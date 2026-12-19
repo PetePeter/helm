@@ -26,6 +26,7 @@ export interface FactoryHandlerService {
   factoryAttach(callerSessionId: string | undefined, sessionRef: string, factoryId: string): { ok: true; sessionId: string; factoryId: string };
   setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory;
   deleteFactory(callerSessionId: undefined, id: string): Promise<{ ok: true; closedSessionIds: string[] }>;
+  forceCloseFactory(id: string, discardWork: boolean): Promise<{ ok: true; closedSessionIds: string[]; resetPlans: string[]; leftBehind: string[] }>;
   factoryCloseCheck(id: string, sequenceId?: string): Promise<CloseReadiness>;
   factoryAddSequence(callerSessionId: string | undefined, id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; added: boolean }>;
   factoryRemoveSequence(callerSessionId: string | undefined, id: string, sequenceId: string): Promise<{ ok: true; factoryId: string; sequenceId: string; closedSessionIds: string[]; leftBehind: string[]; notes: string[] }>;
@@ -99,6 +100,8 @@ export function setupFactoryHandlers(deps: {
   ipcMain.handle('factory:update', (_event, id: string, update: UpdateFactoryParams): Factory => deps.factoryManager.update(id, update));
   // The user closes: the same close rule as factory_delete (session/factory-close.ts), no caller session.
   ipcMain.handle('factory:delete', (_event, id: string) => deps.getService().deleteFactory(undefined, id));
+  // The user force closes from the desktop: no checks. Never exposed over MCP.
+  ipcMain.handle('factory:force-close', (_event, id: string, discardWork: boolean) => deps.getService().forceCloseFactory(id, discardWork === true));
   ipcMain.handle('factory:close-check', (_event, id: string, sequenceId?: string) =>
     deps.getService().factoryCloseCheck(id, typeof sequenceId === 'string' ? sequenceId : undefined));
   // The user removes a sequence: the close rule scoped to it (factory_remove_sequence), no caller session.

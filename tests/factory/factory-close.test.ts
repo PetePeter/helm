@@ -2,7 +2,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { closeReadiness, type CloseFacts } from '../../src/session/factory-close.js';
 import { branchExists } from '../../src/session/factory-git.js';
-import { makeFactoryHarness, sh, team, spawnBranchedSm, spawnSm } from './factory-harness.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { makeFactoryHarness, sh, team, trunkTeam, spawnBranchedSm, spawnSm } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -176,5 +178,41 @@ describe('factory_remove_sequence manager match', () => {
     const { h: h2, f: f2, fm: fm2, sequence: s2 } = quiet();
     await expect(h2.service.factoryRemoveSequence(fm2.id, f2.id, s2.id)).resolves.toMatchObject({ closedSessionIds: [], notes: [expect.stringMatching(/no sequence manager found/)] });
     expect(h2.factories.get(f2.id)?.sequenceIds ?? []).not.toContain(s2.id);
+  });
+});
+
+describe('force close (desktop only)', () => {
+  async function busy() {
+    const t = await trunkTeam();
+    const sequenceId = t.h.factories.get(t.factory.id)!.sequenceIds![0];
+    t.h.planManager.assignSequence(t.plan.id, sequenceId);
+    t.h.planManager.setState(t.plan.id, 'review');
+    return { ...t, sequenceId };
+  }
+
+  it('skips every check: closes all members, review goes back to coding, keeps the work; the next spawn reuses it', async () => {
+    const { h, factory: f, fm, sm, worker, plan, sequenceId } = await busy();
+    const result = await h.service.forceCloseFactory(f.id, false);
+    expect(new Set(result.closedSessionIds)).toEqual(new Set([fm.id, sm.sessionId, worker.sessionId]));
+    expect(result.resetPlans).toEqual([plan.humanId]);
+    expect(h.planManager.getItem(plan.id)?.status).toBe('coding');
+    expect(h.factories.get(f.id)).toBeNull();
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(true);
+
+    const again = h.factories.create({ projectId: h.project.id, name: 'Beta', targetBranch: 'main', pushToRemote: false });
+    h.factories.addSequence(again.id, sequenceId);
+    const fm2 = h.service.spawnCli('claude-code', h.workDir, 'FM2', { roleId: 'factory-manager', factoryId: again.id });
+    const respawned = await h.service.factorySpawn(fm2.id, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' });
+    expect(respawned.worktree).toMatchObject({ path: worker.worktree!.path, branch: worker.worktree!.branch });
+    expect(readFileSync(join(respawned.worktree!.path, 'cart.txt'), 'utf8')).toBe('cart\n');
+    expect(h.sessions.get(respawned.sessionId)?.factoryBaseSha).toBe(sh(h.workDir, 'rev-parse', 'main'));
+  });
+
+  it('with discard: removes the worktrees and deletes the branches', async () => {
+    const { h, factory: f, worker } = await busy();
+    const result = await h.service.forceCloseFactory(f.id, true);
+    expect(result.leftBehind).toEqual([]);
+    expect(existsSync(worker.worktree!.path)).toBe(false);
+    expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(false);
   });
 });
