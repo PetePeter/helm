@@ -296,6 +296,24 @@ export function strictShellRefusal(commands: readonly ShellCommand[], options: {
   return null;
 }
 
+/**
+ * The few refusals a write-anywhere role still gets, best-effort (what cannot be read is allowed):
+ * starting another AI CLI (use factory_spawn) and publishing a package. Git is checked by the caller.
+ */
+export function fullRightsShellRefusal(commands: readonly ShellCommand[]): ShellRefusal | null {
+  for (const command of commands) {
+    for (const segment of segmentsOf(command)) {
+      const ai = nestedAiCli(segment);
+      if (ai) return refuse(`Starting another AI CLI (${ai}) from a shell is refused: it would run outside Helm. Spawn a session with factory_spawn instead.`);
+      const program = effectiveProgram(segment);
+      if (program && PACKAGE_RUNNERS.has(program.name) && program.args.filter(arg => !arg.startsWith('-')).slice(0, 2).some(arg => arg.toLowerCase() === 'publish')) {
+        return refuse('Publishing a package is refused: agents never publish. Report to your superior.');
+      }
+    }
+  }
+  return null;
+}
+
 function commandRefusal(command: ShellCommand, posix: boolean): ShellRefusal | null {
   const start = firstProgramIndex(command.words);
   const programWord = command.words[start];

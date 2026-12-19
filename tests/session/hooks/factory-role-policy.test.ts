@@ -3,7 +3,8 @@
  * decision out. The load-bearing properties:
  * 1. A role's write limit holds for every write tool of every hooked CLI.
  * 2. Raw git worktree / branch delete / push is denied for ALL factory roles.
- * 3. FAIL CLOSED: anything the policy cannot read for a factory role denies,
+ * 3. FAIL CLOSED: anything the policy cannot read for a restricted role denies
+ *    (a write:any role keeps only the Helm-owned git, AI-CLI and publish guards),
  *    while an adhoc session keeps today's fail-open behaviour.
  * 4. Every deny names the Helm alternative.
  */
@@ -17,6 +18,8 @@ import type { HookEvent } from '../../../src/session/hooks/hook-normaliser';
 import type { RoleDefinition } from '../../../src/types/factory';
 import type { SessionInfo } from '../../../src/types/session';
 
+// Roles with a write limit; factory-manager (write:any) has its own full-rights block.
+const RESTRICTED = ['sequence-manager', 'worker', 'reviewer'];
 const role = (id: string): RoleDefinition => BUILTIN_ROLES.find(r => r.id === id)!;
 const WORKTREE = join(process.cwd(), 'wt', 'P-1-thing');
 
@@ -96,7 +99,7 @@ describe('git guard (every factory role)', () => {
     ['echo hi; git push', 'push'],
   ];
   it.each(shellCases)('denies `%s`', (command) => {
-    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+    for (const roleId of RESTRICTED) {
       expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
     }
   });
@@ -119,7 +122,7 @@ describe('git guard (every factory role)', () => {
     ['echo ok && (cd .. && git push)', 'push in a nested subshell'],
   ];
   it.each(bypasses)('denies `%s` (%s)', (command) => {
-    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+    for (const roleId of RESTRICTED) {
       expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
     }
   });
@@ -143,7 +146,7 @@ describe('git guard (every factory role)', () => {
 
   it('fails closed when a shell call has no readable command', () => {
     expect(decide(pre('Bash', {}), 'worker').decision).toBe('deny');
-    expect(decide(pre('Bash'), 'factory-manager').decision).toBe('deny');
+    expect(decide(pre('Bash', {}), 'reviewer').decision).toBe('deny');
   });
 });
 
@@ -156,7 +159,7 @@ describe('factory sessions keep every Helm feature', () => {
     'mcp__helm__session_send_text', 'mcp__helm__factory_ask', 'mcp__helm__factory_merge', 'mcp__helm__scheduler_create',
     'helm_session_compact', 'Skill', 'TodoWrite', 'Task', 'Read', 'Grep', 'Glob', 'WebFetch',
   ];
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
 
   it.each(helmTools)('allows %s for every factory role', (tool) => {
     for (const roleId of everyRole) {
@@ -364,7 +367,7 @@ describe('a nested AI CLI is refused', () => {
     'cd sub && claude -p x', 'git status; codex exec x', 'FOO=1 BAR=2 claude', 'time codex', 'command claude', 'env X=1 sudo claude', 'time nice codex', 'FOO=1 command claude',
   ];
   it.each(nested)('denies `%s`', (command) => {
-    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+    for (const roleId of RESTRICTED) {
       const d = decide(pre('Bash', { command }), roleId);
       expect(d.decision, `${roleId}: ${command}`).toBe('deny');
       expect(d.reason).toMatch(/another AI CLI/);
@@ -442,7 +445,7 @@ describe('git is an allow-list', () => {
     'git tag -d v1',
   ];
   it.each(deniedEverywhere)('denies `%s` for every factory role', (command) => {
-    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+    for (const roleId of RESTRICTED) {
       expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
     }
   });
@@ -455,7 +458,7 @@ describe('git is an allow-list', () => {
     'git cat-file -p HEAD', 'git for-each-ref refs/heads', 'git reflog', 'git tag', 'git tag --list',
   ];
   it.each(readOnly)('allows `%s` for every factory role', (command) => {
-    for (const roleId of ['factory-manager', 'sequence-manager', 'worker', 'reviewer']) {
+    for (const roleId of RESTRICTED) {
       expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('allow');
     }
   });
@@ -468,7 +471,7 @@ describe('git is an allow-list', () => {
   ];
   it.each(writes)('allows `%s` for a worker only', (command) => {
     expect(decide(pre('Bash', { command }), 'worker').decision, command).toBe('allow');
-    for (const roleId of ['factory-manager', 'sequence-manager', 'reviewer']) {
+    for (const roleId of ['sequence-manager', 'reviewer']) {
       expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
     }
   });
@@ -535,7 +538,7 @@ describe('git metadata is recognised under every spelling Windows accepts', () =
 });
 
 describe('the shell is read FAIL-CLOSED: a call is allowed only if it resolves completely into plain commands', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const refused = (command: string, roles: string[] = everyRole, event: Partial<HookEvent> = {}) => {
     for (const roleId of roles) expect(decide(pre('Bash', { command }, event), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -634,7 +637,7 @@ describe('git: abbreviations, attached flags, tags, stashes and rebases', () => 
 });
 
 describe('git option clusters, abbreviations, checkout and branch cannot sneak past the allow-list', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = ['worker']) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -672,7 +675,7 @@ describe('git option clusters, abbreviations, checkout and branch cannot sneak p
 });
 
 describe('shell holes that need no interpreter: env writes, a dynamic call operator, aliases, eval', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -710,7 +713,7 @@ describe('shell holes that need no interpreter: env writes, a dynamic call opera
 });
 
 describe('an interpreter\'s inline-code flag is found wherever it sits among the options, and however it is glued', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -750,7 +753,7 @@ describe('an interpreter\'s inline-code flag is found wherever it sits among the
 });
 
 describe('more launchers, and the remote actions an agent never takes', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -791,7 +794,7 @@ describe('more launchers, and the remote actions an agent never takes', () => {
 });
 
 describe('round 3: clusters with an exempt first letter, wrappers around a computed program, script blocks, glued cmd flags, long options with values', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = ['worker']) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -852,7 +855,7 @@ describe('round 3: clusters with an exempt first letter, wrappers around a compu
 });
 
 describe('round 3b: drive changes, bare GIT_* names, wrapper option values, and the letter tables', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = ['worker']) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -898,7 +901,7 @@ describe('round 3b: drive changes, bare GIT_* names, wrapper option values, and 
 });
 
 describe('round 3b follow-ups from the probe files', () => {
-  const deniedFor = (commands: string[], roles = ['worker', 'reviewer', 'factory-manager']) => {
+  const deniedFor = (commands: string[], roles = ['worker', 'reviewer']) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
   it('does not let a listing filter swallow the flag after it: --merged / --contains take an OPTIONAL commit', () => {
@@ -913,7 +916,7 @@ describe('round 3b follow-ups from the probe files', () => {
 });
 
 describe('round 3c: provider-qualified paths are the same class as Env: (Environment::, Alias::, Function::, Registry::...)', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -954,7 +957,7 @@ describe('round 3c: provider-qualified paths are the same class as Env: (Environ
 });
 
 describe('round 3d: a COMPUTED path or name argument is unreadable, so a path or name command refuses it (fail-closed)', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -987,7 +990,7 @@ describe('round 3d: a COMPUTED path or name argument is unreadable, so a path or
 });
 
 describe('round 4: a script block does not hide the commands inside it', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -1032,7 +1035,7 @@ describe('round 4: a script block does not hide the commands inside it', () => {
 });
 
 describe('round 5: a brace glued to a word does not hide the word from any rule', () => {
-  const everyRole = ['factory-manager', 'sequence-manager', 'worker', 'reviewer'];
+  const everyRole = RESTRICTED;
   const denied = (commands: string[], roles: string[] = everyRole) => {
     for (const command of commands) for (const roleId of roles) expect(decide(pre('Bash', { command }), roleId).decision, `${roleId}: ${command}`).toBe('deny');
   };
@@ -1045,7 +1048,7 @@ describe('round 5: a brace glued to a word does not hide the word from any rule'
       '1 | ForEach-Object {git push}', 'Measure-Command {git push}', 'try {git push} catch {}', '{git push}', '1 | foreach {git push origin HEAD}', '{git branch -D x}', '{git worktree add ../x}',
       '{git -c core.hooksPath=x status}', '{git checkout -b x}', '{git config x y}', '{git rebase -x calc HEAD~1}', '{git clean -fdx}', '{git.exe push}', '1 | ForEach-Object {git branch -D x}',
       'try {git push;} catch {git push}', '1 | % {git config alias.p push}', 'Measure-Command {git update-ref -d refs/heads/x}',
-    ], ['worker', 'reviewer', 'factory-manager']);
+    ], ['worker', 'reviewer']);
     denied(['Measure-Command {gh pr create}', '1 | ForEach-Object {Start-Process claude}', '{claude -p x}', 'try {npm publish} catch {}', '{iex "x"}']);
   });
 
@@ -1055,5 +1058,44 @@ describe('round 5: a brace glued to a word does not hide the word from any rule'
 
   it('leaves what is not a script block alone: ${var}, @{...}, brace expansion, --opt={x}', () => {
     allowed(['echo ${HOME}', 'cp x.{js,ts} dir/', 'git log --format={x}', 'ls {a,b}', 'echo {1..3}', 'echo @{a=1}', 'echo $HOME/{src,docs}', 'git log --format="{%h}"', 'echo x{y}z', 'npm test -- --reporter={json}'], ['worker']);
+  });
+});
+
+describe('write:any roles (factory manager, or a worker the user granted full rights)', () => {
+  const fullWorker = { ...role('worker'), write: 'any' as const };
+  const d = (command: string, r: RoleDefinition = role('factory-manager')) =>
+    decideHookPolicy(pre('Bash', { command }), sess(r.id), [], r).decision;
+
+  // Regression: write-anywhere roles were still held to the strict shell reader, so ssh lines,
+  // pipes, $vars and scripts were refused and work sat blocked for hours.
+  it.each([
+    'ssh red "qm status 100" | grep -q running && echo ok',
+    'for f in $(ls X:/deleteme); do mv "$f" out/; done',
+    'powershell -NoProfile -Command "Get-Process | Select -First 1"',
+    'bash -c "echo $HOME"',
+    'git add -A && git commit -m x',
+    'git fetch origin && git pull',
+    'cd ../other && git reset --hard',
+  ])('allows `%s`', (command) => {
+    expect(d(command)).toBe('allow');
+    expect(d(command, fullWorker)).toBe('allow');
+  });
+
+  it('allows a shell call with no readable command', () => {
+    expect(decideHookPolicy(pre('Bash', {}), sess('factory-manager'), [], role('factory-manager')).decision).toBe('allow');
+  });
+
+  it.each([
+    'git push origin main',
+    'git -C ../repo push',
+    'git worktree add ../w',
+    'git branch -D feature',
+    'git update-ref -d refs/heads/x',
+    'git reflog expire --all',
+    'claude -p "do it"',
+    'npm publish',
+  ])('still leaves `%s` to Helm', (command) => {
+    expect(d(command)).toBe('deny');
+    expect(d(command, fullWorker)).toBe('deny');
   });
 });

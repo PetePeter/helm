@@ -10,6 +10,9 @@
  * Every reason names the Helm tool that does the job properly, because the CLI
  * feeds it back to the model.
  *
+ * A write:any role is trusted: its shell calls skip the strict reader and keep
+ * only the Helm-owned guards (git push/worktree/branch/ref, AI CLIs, publish).
+ *
  * Known limit: a shell redirect (`echo x > file`) is not parsed. Codex roles are
  * sandboxed by their spawn args; for the others the write tools are the lever.
  */
@@ -20,7 +23,7 @@ import type { HookEvent } from './hook-normaliser.js';
 import type { HookPolicyDecision } from './hook-policy.js';
 import { COMMAND_KEYS, collectToolPaths, isInsideReal, toolText, touchesGitMetadata } from './hook-tool-input.js';
 import { OPAQUE, shellCommands, wordVariants, type ShellCommand } from './shell-words.js';
-import { changesDirectory, strictShellRefusal } from './shell-strict.js';
+import { changesDirectory, fullRightsShellRefusal, strictShellRefusal } from './shell-strict.js';
 
 const WRITE_TOOLS = new Set([
   'edit', 'multiedit', 'write', 'notebookedit', 'apply_patch', 'create', 'str_replace_editor', 'write_file', 'edit_file', 'create_file',
@@ -59,6 +62,7 @@ export function decideFactoryRole(
     }
     // Any tool whose input carries a command string is a shell, whatever its name (Monitor, shell_command, a future one).
     if (SHELL_TOOLS.has(tool) || (!isHelmTool(tool) && toolText(event, COMMAND_KEYS) !== undefined)) {
+      if (effective.write === 'any') return decideFullRightsShell(event);
       return decideShell(event, session, effective.write === 'worktree' ? 'worktree' : 'none');
     }
     return null;
@@ -143,6 +147,46 @@ function patchTargets(event: HookEvent): string[] {
   const text = toolText(event, PATCH_KEYS);
   if (!text) return [];
   return [...text.matchAll(PATCH_FILE), ...text.matchAll(PATCH_MOVE)].map(match => match[1].replace(/^["']|["']$/g, ''));
+}
+
+/**
+ * A write-anywhere role (factory/sequence manager, worker) runs any command: ssh, pipes, $vars, scripts.
+ * Strict parsing cost hours of blocked work, so it is not applied here. The only guard left is the
+ * git Helm owns (push, worktree, branch delete), checked best-effort: what cannot be parsed is allowed.
+ */
+function decideFullRightsShell(event: HookEvent): HookPolicyDecision | null {
+  const command = toolText(event, COMMAND_KEYS);
+  if (!command) return null;
+  let commands: ShellCommand[];
+  try { commands = shellCommands(command); } catch { return null; }
+  const refusal = fullRightsShellRefusal(commands);
+  if (refusal) return deny(refusal.reason);
+  for (const { words } of commands) {
+    const verdict = helmOwnedGitVerdict(words);
+    if (verdict) return verdict;
+  }
+  return null;
+}
+
+/** Git a write-anywhere role still leaves to Helm: push, worktrees, branch and ref surgery, history deletion. */
+function helmOwnedGitVerdict(words: string[]): HookPolicyDecision | null {
+  const tokens = words.map(word => wordVariants(word));
+  const text = (index: number): string => tokens[index]?.[tokens[index].length - 1] ?? '';
+  for (let at = 0; at < tokens.length; at++) {
+    if (!tokens[at].some(variant => GIT_WORD.test(variant))) continue;
+    let next = at + 1;
+    // Skip global options; -C/-c take a value.
+    while (next < tokens.length && text(next).startsWith('-')) next += /^-[Cc]$/.test(text(next)) ? 2 : 1;
+    const subcommand = text(next).toLowerCase();
+    const args = tokens.slice(next + 1).map((_, index) => text(next + 1 + index));
+    if (subcommand === 'push' || subcommand === 'worktree' || subcommand === 'update-ref') return refusedByName(subcommand);
+    if (subcommand === 'branch') {
+      const verdict = branchVerdict(args);
+      if (verdict) return verdict;
+    }
+    if (subcommand === 'reflog' && args.some(arg => /^(?:expire|delete)$/.test(arg))) return deny('`git reflog expire/delete` is refused: it destroys history Helm relies on.');
+  }
+  return null;
 }
 
 function decideShell(event: HookEvent, session: SessionInfo, scope: 'none' | 'worktree'): HookPolicyDecision | null {
