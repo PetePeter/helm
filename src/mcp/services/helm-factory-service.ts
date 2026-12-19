@@ -28,7 +28,7 @@ import { factoryRepoDir } from '../../session/factory-repos.js';
 import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
-import { deriveRoleEnforcement, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
+import { deriveRoleEnforcement, ownsWorktree, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import type { RoleEnforcement, RoleEnforcementTable } from '../../types/factory.js';
 import { isMobileSessionId } from '../../mobile/mobile-identity.js';
@@ -404,7 +404,7 @@ export class HelmFactoryService {
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
 
-    const needsPlan = role.write === 'worktree';
+    const needsPlan = ownsWorktree(role);
     const plan = params.planId ? this.planFor(params.planId, factory) : null;
     if (needsPlan && !plan) throw new Error(`Role "${role.id}" works on a plan: pass planId`);
     const uatSequence = needsPlan ? plan!.sequenceId : undefined;
@@ -559,7 +559,7 @@ export class HelmFactoryService {
       // A reused branch already has work, so its start is where it left the base.
       const baseSha = (await factoryGit.git(path, reused ? ['merge-base', `refs/heads/${home.branch}`, 'HEAD'] : ['rev-parse', 'HEAD'])).trim();
       this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch, factoryBaseSha: baseSha });
-      if (plan && input.role.write === 'worktree') this.deps.claimPlan(sessionId, plan.id);
+      if (plan && ownsWorktree(input.role)) this.deps.claimPlan(sessionId, plan.id);
     } catch (error) {
       await this.rollbackBranch(projectDir, projectId, path, branch, sessionId, reused);
       throw error;
@@ -845,7 +845,8 @@ export class HelmFactoryService {
       if (reviewer) throw new Error(`Reviewer "${reviewer.name}" is testing in this worktree: sync after it has reported and been closed.`);
       if (await factoryGit.mergeInProgress(dir)) throw new Error(`A sync of ${branch} is already waiting to be concluded: "${member.name}" resolves the conflicts in its files, then calls factory_commit.`);
       if (await factoryGit.hasTrackedChanges(dir)) throw new Error(`"${member.name}" has uncommitted changes to tracked files: commit them with factory_commit first, then sync.`);
-      const resolves = self && !!member.factoryRoleId && this.roles().get(member.factoryRoleId)?.write === 'worktree';
+      const memberRole = member.factoryRoleId ? this.roles().get(member.factoryRoleId) : undefined;
+      const resolves = self && !!memberRole && ownsWorktree(memberRole);
       const result = await factoryGit.syncBranch({ dir, branch, from, keepConflicts: resolves });
       logger.info(`[Factory] ${factory.name}: sync of ${branch} with ${from}: ${result.outcome} (caller ${caller.name})`);
       if (result.outcome === 'conflicts') {
@@ -1309,11 +1310,16 @@ export class HelmFactoryService {
     return pickPoolTool(roleId, pool.map(tool => ({ cliType: resolve(tool.cliType), max: tool.max })), running, requested ? resolve(requested) : undefined);
   }
 
-  /** Workers running in this factory: live sessions whose role writes in a worktree. */
+  private isWorker(session: SessionInfo): boolean {
+    const role = session.factoryRoleId ? this.roles().get(session.factoryRoleId) : undefined;
+    return !!role && ownsWorktree(role);
+  }
+
+  /** Workers running in this factory: live sessions whose role owns a worktree. */
   private checkWorkerCap(factory: Factory, role: RoleDefinition): void {
-    if (role.write !== 'worktree') return;
+    if (!ownsWorktree(role)) return;
     const running = this.deps.sessionManager.getAllSessions().filter(s =>
-      s.factoryId === factory.id && s.factoryRoleId && this.roles().get(s.factoryRoleId)?.write === 'worktree').length;
+      s.factoryId === factory.id && this.isWorker(s)).length;
     if (running >= factory.maxWorkers) {
       throw new Error(`Factory "${factory.name}" already runs ${running} of ${factory.maxWorkers} workers: merge or close one first, or raise maxWorkers with factory_update`);
     }
@@ -1338,9 +1344,9 @@ export class HelmFactoryService {
         : `The five-hour quota of this CLI type's account is ${used}% used (cap ${verdict.capPercent}%): not starting more work on it. Wait for the window to reset, or use another account.`);
     }
     if (verdict.state === 'allowed') return;
-    if (role.write !== 'worktree') return;
+    if (!ownsWorktree(role)) return;
     const running = this.deps.sessionManager.getAllSessions().filter(session =>
-      session.factoryRoleId && this.roles().get(session.factoryRoleId)?.write === 'worktree' && ledger.scopeForSession(session) === scope).length;
+      this.isWorker(session) && ledger.scopeForSession(session) === scope).length;
     if (running >= QUOTA_UNKNOWN_MAX_WORKERS) {
       throw new Error(`There is no current quota reading for this CLI type's account (${reading ? 'it is stale or a window has reset' : 'none was ever reported'}), so the cap cannot be checked: at most ${QUOTA_UNKNOWN_MAX_WORKERS} worker runs on it at a time until a reading arrives. Merge or close the running worker, or use another account.`);
     }
@@ -1605,7 +1611,7 @@ function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: st
   if (reviewed) {
     return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the project's tests here, then report the test result and your findings to the session that spawned you.`;
   }
-  if (role.write === 'worktree') {
+  if (ownsWorktree(role)) {
     return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;
   }
   if (role.canSpawn) {

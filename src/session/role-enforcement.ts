@@ -27,6 +27,15 @@ export function deriveRoleEnforcement(role: Pick<RoleDefinition, 'id' | 'write'>
   };
 }
 
+/**
+ * A role that writes but spawns nobody (a worker) works a plan on its own branch in its own Helm
+ * worktree. Its write scope only limits WHERE else it may write: a worker widened to `any` still
+ * gets a worktree, counts against the worker caps, and claims its plan.
+ */
+export function ownsWorktree(role: Pick<RoleDefinition, 'write' | 'canSpawn'>): boolean {
+  return role.write !== 'none' && !role.canSpawn;
+}
+
 /** The level a session records: only a limited one is worth a flag. */
 export function recordedEnforcement(enforcement: RoleEnforcement): Exclude<EnforcementLevel, 'full'> | undefined {
   return enforcement.level === 'full' ? undefined : enforcement.level;
@@ -44,9 +53,9 @@ export function roleEnforcementWarning(toolName: string, roleName: string, enfor
  * Why session_create (and so the New session dialog) cannot start a role, or null when it can.
  * One rule for both: the service throws `error`, the dialog disables the role and shows `hint`.
  */
-export function sessionCreateRoleBlock(role: Pick<RoleDefinition, 'id' | 'write'>): { error: string; hint: string } | null {
-  // A worktree role writes only inside its own git worktree, and only factory_spawn makes one.
-  if (role.write === 'worktree') {
+export function sessionCreateRoleBlock(role: Pick<RoleDefinition, 'id' | 'write' | 'canSpawn'>): { error: string; hint: string } | null {
+  // A worktree role works in its own git worktree, and only factory_spawn makes one.
+  if (ownsWorktree(role)) {
     return {
       error: `Role "${role.id}" works inside its own git worktree: spawn it with factory_spawn, not session_create.`,
       hint: 'Started by a sequence manager (factory_spawn).',

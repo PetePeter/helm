@@ -50,6 +50,17 @@ describe('factory_spawn: a worker', () => {
     expect(h.projectStore.getById(h.project.id)?.alternatePaths?.map(norm)).toContain(norm(path));
   });
 
+  it('still gets its own worktree and claims its plan when its role is widened to write:any (regression)', async () => {
+    const { h, plan, spawnWorker } = await setup();
+    h.roles.set({ ...h.roles.get('worker')!, write: 'any' });
+    const result = await spawnWorker();
+
+    const branch = `${plan.humanId}-add-the-feature`;
+    expect(result.worktree).toMatchObject({ branch, baseBranch: 'main' });
+    expect(sh(result.worktree!.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
+    expect(h.sessions.get(result.sessionId)).toMatchObject({ factoryBranch: branch, currentPlanId: plan.id });
+  });
+
   it('is never hidden: a factory member lives in its factory tree, which a hidden row would break', async () => {
     const { h, sm, spawnWorker } = await setup();
     const worker = await spawnWorker();
