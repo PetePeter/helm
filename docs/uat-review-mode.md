@@ -24,6 +24,7 @@ The same mode covers any walkthrough where the agent presents and the user inter
 
 - **Live app:** the agent drives the running build.
 - **Saved screenshots:** the agent presents evidence from a previous run.
+- **On-disk plans and mock-ups:** the agent presents design material (plan docs, Markdown/HTML mock-ups, images) as step content, for walkthroughs of a design before it is built.
 
 ## Look
 
