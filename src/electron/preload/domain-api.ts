@@ -1,3 +1,4 @@
+import type { Walkthrough, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
@@ -37,6 +38,20 @@ import {
 } from './domain-builders.js';
 
 export const PRELOAD_METHOD_IMPLEMENTATIONS = {
+  walkthroughGet: (sessionId: string, id: string): Promise<Walkthrough> =>
+    ipcRenderer.invoke('walkthrough:get', sessionId, id),
+  walkthroughList: (sessionId: string): Promise<Walkthrough[]> =>
+    ipcRenderer.invoke('walkthrough:list', sessionId),
+  walkthroughSetLayout: (sessionId: string, id: string, layout: WalkthroughLayout): Promise<Walkthrough> =>
+    ipcRenderer.invoke('walkthrough:setLayout', sessionId, id, layout),
+  walkthroughSetStatus: (sessionId: string, id: string, status: WalkthroughStatus): Promise<Walkthrough> =>
+    ipcRenderer.invoke('walkthrough:setStatus', sessionId, id, status),
+  onWalkthroughChanged: (callback: (record: Walkthrough) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, record: Walkthrough) => callback(record);
+    ipcRenderer.on('walkthrough:changed', listener);
+    return () => { ipcRenderer.removeListener('walkthrough:changed', listener); };
+  },
+
   // ========================================================================
   // Session Management
   // ========================================================================

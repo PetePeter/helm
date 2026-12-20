@@ -1,3 +1,4 @@
+import { validStep } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type {
@@ -53,6 +54,11 @@ export class WalkthroughManager extends EventEmitter {
     const record = this.editable(id);
     const step = record.steps.find(item => item.id === stepId);
     if (!step) throw new Error('Unknown walkthrough step');
+    const allowed = ['label', 'path', 'intent', 'note', 'outcome', 'content', 'frameAttachmentId'];
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+      || Object.keys(patch).some(key => !allowed.includes(key)) || !validStep({ ...step, ...patch })) {
+      throw new Error('Invalid walkthrough step patch');
+    }
     Object.assign(step, structuredClone(patch));
     this.publish(record);
     return structuredClone(step);

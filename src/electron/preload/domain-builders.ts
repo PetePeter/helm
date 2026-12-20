@@ -22,6 +22,7 @@ function pickDomainApi<TMethodMap extends PreloadMethodMap, TDomain extends Prel
 }
 
 export const preloadDomainBuilders = {
+  walkthrough: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'walkthrough'),
   app: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'app'),
   sessions: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'sessions'),
   grid: <TMethodMap extends PreloadMethodMap>(methodMap: TMethodMap) => pickDomainApi(methodMap, 'grid'),

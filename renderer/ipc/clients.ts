@@ -18,6 +18,7 @@ function domainClient<TDomain extends DomainName>(domain: TDomain): HelmAPI[TDom
   });
 }
 
+export const walkthroughClient = domainClient('walkthrough');
 export const appClient = domainClient('app');
 export const sessionsClient = domainClient('sessions');
 export const gridClient = domainClient('grid');

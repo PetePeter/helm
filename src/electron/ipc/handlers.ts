@@ -163,6 +163,8 @@ import { readHookIntegrationStatus, type HookInstallerDeps } from '../../session
 import { cliTypeLoginDir } from '../../session/hooks/login-folders.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import { hostname } from 'node:os';
+import { registerWalkthroughHandlers } from './walkthrough-handlers.js';
+import type { Walkthrough } from '../../types/walkthrough.js';
 import { ProfileRuntimeComposition } from '../profile-runtime-composition.js';
 import { UserProfileStore } from '../../config/user-profile-store.js';
 import { ActiveProfileRuntimeView, createActiveServiceProxy } from '../active-profile-runtime.js';
@@ -1001,6 +1003,15 @@ export function registerIPCHandlers(
       if (!win.isDestroyed()) win.webContents.send(channel, payload);
     }
   };
+  const { walkthroughManager } = profileComposition;
+  registerWalkthroughHandlers({
+    ipc: ipcMain,
+    manager: walkthroughManager,
+    hasSession: id => Boolean(registry.findSessionOwner(id)),
+  });
+  const forwardWalkthrough = (record: Walkthrough) => broadcastToRenderers('walkthrough:changed', record);
+  walkthroughManager.on('walkthrough:changed', forwardWalkthrough);
+
   fleetController = new FleetController({
     getConfig: () => configLoader.getFleetConfig(),
     onCall: (peerId, method, params) => method === FLEET_SESSIONS_METHOD
@@ -1375,6 +1386,7 @@ export function registerIPCHandlers(
 
   return {
     cleanup: async () => {
+      walkthroughManager.off('walkthrough:changed', forwardWalkthrough);
       // Latch shutdown before PTY cleanup so exits are not treated as closed sessions.
       ptyManager.beginShutdown();
       // Artifact data first, before any disposal below can throw and skip it.

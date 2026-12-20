@@ -83,3 +83,13 @@ it.each(['md', 'html'] as const)('stores detached %s content on add and update',
   expect(manager.get(id)?.steps[0].content).toEqual({ format, body: 'second' });
   expect(reload().get(id)).toEqual(manager.get(id));
 });
+
+it.each([{ outcome: 'invalid' }, { content: { format: 'js', body: '' } }, { content: { format: 'md', body: 42 } }, { id: 'swap' }])('rejects malformed step patch %j without publishing', patch => {
+  const { id } = start();
+  const original = manager.addStep(id, step);
+  const changed = vi.fn();
+  manager.on('walkthrough:changed', changed);
+  expect(() => manager.updateStep(id, original.id, patch as never)).toThrow(/patch/i);
+  expect(changed).not.toHaveBeenCalled();
+  expect(reload().get(id)?.steps).toEqual([original]);
+});

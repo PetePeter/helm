@@ -138,6 +138,7 @@ import { useFactories } from './stores/factories.js';
 import { claimedFactorySessionIds } from './factory/factory-list.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
 import { createSelectionKeyHandlers } from './keyboard/handlers/selection-keys.js';
+import { useWalkthroughStore } from './stores/walkthrough.js';
 import { useSessionSelectionStore } from './stores/session-selection.js';
 import { useOpenGrid } from './composables/useOpenGrid.js';
 import { useLlmNotificationsStore } from './stores/llmNotifications.js';
@@ -583,6 +584,11 @@ useSessionViewMemory({
     void sessionsClient.sessionSetPreferredView?.(id, view);
   },
 });
+
+const walkthrough = useWalkthroughStore();
+watch(() => state.activeSessionId, id => {
+  if (id) void walkthrough.load(id).catch(error => console.warn('Cannot load walkthrough', error));
+}, { immediate: true });
 
 watch(() => state.activeSessionId, (next, prev) => {
   if (prev !== next) dockWorkspace.switchSessionTabs(prev ?? null, next ?? null);

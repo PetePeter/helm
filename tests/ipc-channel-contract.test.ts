@@ -17,6 +17,8 @@ const DOCUMENTED_DYNAMIC_RENDERER_EVENT_SENDERS = new Set([
   // Profile IPC forwards active-profile and registry changes through a typed channel union.
   'profile:changed',
   'profile:registryChanged',
+  // handlers.ts forwards manager snapshots via broadcastToRenderers(channel, payload).
+  'walkthrough:changed',
 ]);
 
 function readSources(relativeRoots: string[]): string {

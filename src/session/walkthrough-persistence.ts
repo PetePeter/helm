@@ -5,7 +5,7 @@ import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
 import { atomicWriteFileSync, isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
 
-function validStep(value: unknown): value is WalkthroughStep {
+export function validStep(value: unknown): value is WalkthroughStep {
   return isRecord(value) && isString(value.id) && isNumber(value.index)
     && isAnyString(value.label) && isAnyString(value.path) && isAnyString(value.intent) && isAnyString(value.note)
     && (value.content === undefined || (isRecord(value.content) && isAnyString(value.content.body)
