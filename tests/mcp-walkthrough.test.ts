@@ -311,6 +311,22 @@ it('suggests a mode and marks a case ready separately from its outcome', async (
   expect(manager.getActive()?.status).toBe('running');
 });
 
+it('requires an owner re-demo of fixed steps before end', async () => {
+  const { manager, call } = setup();
+  await call('alice', 'start', start);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  const issue = await call('alice', 'issue_file', { stepId, title: 'Missing', detail: 'Rows' }) as { planId: string };
+  manager.updateIssue(issue.planId, () => 'fixed');
+  await expect(call('bob', 'recap')).rejects.toThrow(/owner/);
+  expect(await call('alice', 'recap')).toMatchObject([{ id: stepId }]);
+  await expect(call('alice', 'end')).rejects.toThrow(/recap/);
+  await call('alice', 'step', { ...step, recapOf: stepId, framePath: 'build/icon.png' });
+  expect(manager.getActive()?.steps.at(-1)?.recapOf).toBe(stepId);
+  expect(await call('alice', 'recap')).toEqual([]);
+  await expect(call('alice', 'step', { ...step, recapOf: stepId })).rejects.toThrow(/recap/);
+  await call('alice', 'end');
+});
+
 it('files agent bugs and exports an owned, ended review with durable images', async () => {
   const { manager, call, dir, artifacts, attachments, planManager, planAttachmentManager } = setup();
   await call('alice', 'start', start);

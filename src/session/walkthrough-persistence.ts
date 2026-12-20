@@ -21,6 +21,8 @@ export function validStep(value: unknown): value is WalkthroughStep {
     && (value.seeding === undefined || typeof value.seeding === 'boolean')
     && (value.caseMode === undefined || value.caseMode === 'wait' || value.caseMode === 'queue')
     && (value.suggestedMode === undefined || value.suggestedMode === 'wait' || value.suggestedMode === 'queue')
+    && (value.recapOf === undefined || isString(value.recapOf))
+    && (value.recapSkipped === undefined || typeof value.recapSkipped === 'boolean')
     && (value.parentStepId === undefined || isString(value.parentStepId))
     && (value.frameAttachmentId === undefined || isString(value.frameAttachmentId))
     && ['pending', 'pass', 'fail', 'evidence'].some(outcome => value.outcome === outcome);

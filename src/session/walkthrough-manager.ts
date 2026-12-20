@@ -3,7 +3,7 @@ import type { Annotation, WalkthroughIssue } from '../types/walkthrough.js';
 import type { PlanManager } from './plan-manager.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import { logger } from '../utils/logger.js';
-import { MAX_STEP_FRAMES, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode } from '../types/walkthrough.js';
+import { MAX_STEP_FRAMES, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode } from '../types/walkthrough.js';
 import { strokeRect } from './walkthrough-flatten.js';
 import { validStep, validStroke } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
@@ -101,8 +101,26 @@ export class WalkthroughManager extends EventEmitter {
     this.emit('walkthrough:deleted', id);
   }
 
+  recapSteps(id: string): WalkthroughStep[] {
+    return recapRows(this.requireRecord(id)).filter(({ original, demo }) => !demo && !original.recapSkipped)
+      .map(({ original }) => original);
+  }
+
+  private requireRecap(record: Walkthrough, stepId: string): WalkthroughStep {
+    const row = recapRows(record).find(({ original }) => original.id === stepId);
+    if (!row || row.demo || row.original.recapSkipped) throw new Error('No outstanding recap for this step');
+    return row.original;
+  }
+
+  skipRecap(id: string, stepId: string): Walkthrough {
+    const record = this.editable(id);
+    this.requireRecap(record, stepId).recapSkipped = true;
+    return this.publish(record);
+  }
+
   addStep(id: string, input: AddStep): WalkthroughStep {
     const record = this.editable(id);
+    if (input.recapOf !== undefined) this.requireRecap(record, input.recapOf);
     this.checkFrame(id, input.frameAttachmentId);
     if (input.parentStepId !== undefined && !record.steps.some(step => step.id === input.parentStepId)) {
       throw new Error('Unknown parent step');
@@ -575,12 +593,13 @@ export class WalkthroughManager extends EventEmitter {
   }
 
   end(id: string): Walkthrough {
+    if (this.recapSteps(id).length) throw new Error('Outstanding recap steps. Call walkthrough_recap and re-demo each step or ask the user to skip.');
     return this.setStatus(id, 'ended');
   }
 
   sessionClosed(sessionId: string): void {
     const active = this.getActive();
-    if (active?.sessionId === sessionId) this.end(active.id);
+    if (active?.sessionId === sessionId) this.setStatus(active.id, 'ended');
   }
 
   private requireRecord(id: string): Walkthrough {

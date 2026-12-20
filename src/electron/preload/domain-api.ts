@@ -62,6 +62,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('walkthrough:interject', sessionId, id, stepId, kind, text, mode),
   walkthroughSetViewedStep: (sessionId: string, id: string, stepId: string | null): Promise<void> =>
     ipcRenderer.invoke('walkthrough:setViewedStep', sessionId, id, stepId),
+  walkthroughSkipRecap: (sessionId: string, id: string, stepId: string): Promise<Walkthrough> =>
+    ipcRenderer.invoke('walkthrough:skipRecap', sessionId, id, stepId),
   walkthroughSetLayout: (sessionId: string, id: string, layout: WalkthroughLayout): Promise<Walkthrough> =>
     ipcRenderer.invoke('walkthrough:setLayout', sessionId, id, layout),
   walkthroughSetStatus: (sessionId: string, id: string, status: WalkthroughStatus): Promise<Walkthrough> =>

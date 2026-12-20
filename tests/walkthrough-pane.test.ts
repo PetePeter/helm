@@ -28,12 +28,35 @@ vi.mock('../renderer/ipc/clients.js', () => ({
     walkthroughInk: vi.fn(async () => {}),
     walkthroughFileIssue: vi.fn(),
     walkthroughInterject: vi.fn(),
+    walkthroughSkipRecap: vi.fn(),
     walkthroughSetLayout: vi.fn(),
     walkthroughList: async (id: string) => records.has(id) ? [records.get(id)!] : [],
     onWalkthroughChanged: () => () => {},
     walkthroughFrame: async () => 'data:image/png;base64,AAAA',
   },
 }));
+
+it('offers skip and compares the linked frames in recap', async () => {
+  const pinia = createPinia();
+  const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
+  await flushPromises();
+  const store = useWalkthroughStore(pinia);
+  const original = { id: 'one', label: 'Rows', index: 1, intent: '', path: '', note: '', outcome: 'fail' as const, frameAttachmentId: 'old' };
+  const record: Walkthrough = {
+    sessionId: 's', id: 'w', title: 'Checkout', status: 'running', layout: 'frame',
+    source: 'live', createdAt: 1, targetDir: '', steps: [original],
+    issues: [{ stepId: 'one', planId: 'plan', status: 'fixed' }],
+  };
+  store.bySession.set('s', record);
+  await flushPromises();
+  await pane.get('[aria-label="Skip recap for Rows"]').trigger('click');
+  expect(walkthroughClient.walkthroughSkipRecap).toHaveBeenCalledWith('s', 'w', 'one');
+  store.bySession.set('s', { ...record, steps: [original, { ...original, id: 'two', index: 2, recapOf: 'one', frameAttachmentId: 'new' }] });
+  await flushPromises();
+  expect(pane.get('.comparison').text()).toContain('BeforeAfter');
+  expect(pane.findAll('.comparison img')).toHaveLength(2);
+  pane.unmount();
+});
 
 it('follows published frames, captions and outcome changes without replacing the input', async () => {
   const pinia = createPinia();

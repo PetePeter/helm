@@ -17,6 +17,8 @@ export interface WalkthroughStep {
   frames?: StepFrame[];
   frameAttachmentId?: string;
   parentStepId?: string;
+  recapOf?: string;
+  recapSkipped?: boolean;
   captions?: string[];
   suggestedMode?: CaseMode;
   caseMode?: CaseMode;
@@ -101,8 +103,16 @@ export interface Walkthrough {
 }
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };
-export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId' | 'caseMode' | 'captions' | 'frames'>>;
-export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
+export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'recapOf' | 'recapSkipped' | 'parentStepId' | 'caseMode' | 'captions' | 'frames'>>;
+export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId' | 'recapOf'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
+
+export function recapRows(record: Walkthrough) {
+  const fixed = new Set(record.issues?.filter(issue => issue.status === 'fixed').map(issue => issue.stepId));
+  const demos = new Map(record.steps.filter(step => step.recapOf).map(step => [step.recapOf, step]));
+  return record.steps.filter(step => fixed.has(step.id) && !step.recapOf
+    && !(step.caseMode === 'wait' && step.outcome !== 'pending'))
+    .map(original => ({ original, demo: demos.get(original.id) }));
+}
 
 export function waitingForCase(record: Walkthrough): boolean {
   return record.steps.some(step => step.caseMode === 'wait' && step.outcome === 'pending');

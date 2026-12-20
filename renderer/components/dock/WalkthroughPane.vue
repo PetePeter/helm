@@ -5,7 +5,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import { issueLabel, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { recapRows, issueLabel, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import { stepRows } from './walkthrough/step-rows.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
@@ -177,8 +177,20 @@ async function changeLayout(event: Event) {
 }
 
 const loadMessage = ref('');
-const frameMessage = ref('');
-const image = ref('');
+const recaps = computed(() => record.value ? recapRows(record.value) : []);
+const before = computed(() => recaps.value.find(row => row.demo?.id === step.value?.id)?.original);
+
+async function skipRecap(stepId: string) {
+  const active = record.value;
+  if (!active) return;
+  feedbackError.value = '';
+  try {
+    await walkthroughClient.walkthroughSkipRecap(active.sessionId, active.id, stepId);
+  } catch (error) {
+    console.error('Walkthrough recap skip failed', error);
+    if (record.value?.id === active.id) feedbackError.value = 'Could not skip this recap item.';
+  }
+}
 
 watch(session, async (id, _, onCleanup) => {
   let current = true;
@@ -195,21 +207,28 @@ watch(session, async (id, _, onCleanup) => {
   }
 }, { immediate: true });
 
-watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id, frameId], _, onCleanup) => {
-  let current = true;
-  onCleanup(() => { current = false; });
-  image.value = '';
-  frameMessage.value = 'No frame for this step';
-  if (!session.value || !id || !frameId) return;
-  frameMessage.value = 'Loading frame…';
-  try {
-    const data = await walkthroughClient.walkthroughFrame(session.value, id, frameId);
-    if (current) image.value = data;
-  } catch (error) {
-    console.error('Walkthrough frame failed', error);
-    if (current) frameMessage.value = 'Could not load this frame.';
-  }
-}, { immediate: true });
+function useFrame(frame: () => string | undefined) {
+  const image = ref('');
+  const frameMessage = ref('');
+  watch([() => record.value?.id, frame], async ([id, frameId], _, onCleanup) => {
+    let current = true;
+    onCleanup(() => { current = false; });
+    image.value = '';
+    frameMessage.value = 'No frame for this step';
+    if (!session.value || !id || !frameId) return;
+    frameMessage.value = 'Loading frame…';
+    try {
+      const data = await walkthroughClient.walkthroughFrame(session.value, id, frameId);
+      if (current) image.value = data;
+    } catch (error) {
+      console.error('Walkthrough frame failed', error);
+      if (current) frameMessage.value = 'Could not load this frame.';
+    }
+  }, { immediate: true });
+  return { image, frameMessage };
+}
+const { image, frameMessage } = useFrame(() => step.value?.frameAttachmentId);
+const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => before.value?.frameAttachmentId);
 </script>
 
 <template>
@@ -259,6 +278,17 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
         </select>
         <span v-if="layoutError" role="alert">{{ layoutError }}</span>
       </template>
+      <section v-if="recaps.length" class="recap" aria-label="Recap">
+        <strong>Recap</strong>
+        <template v-for="{ original, demo } in recaps" :key="original.id">
+          <button v-if="demo" @click="seek(demo.id)">{{ original.label }} · Re-demo</button>
+          <span v-else-if="original.recapSkipped">{{ original.label }} · Skipped</span>
+          <template v-else>
+            <span>{{ original.label }}</span>
+            <button v-if="!ended" :aria-label="'Skip recap for ' + original.label" @click="skipRecap(original.id)">Skip</button>
+          </template>
+        </template>
+      </section>
       <div v-if="step && live" class="navigation">
         <div class="progress" aria-label="Published steps">
           <button v-for="item in record.steps" :key="item.id" :class="{ live: item.id === live.id }"
@@ -280,7 +310,13 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
     </div>
     <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
                v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps, ...(record.layout === 'sidebar' ? { issues: record.issues } : {}) }" @jump="seek">
-      <div class="stage">
+      <div class="stage" :class="{ comparison: before }">
+        <template v-if="before">
+          <strong>Before</strong>
+          <strong>After</strong>
+          <img v-if="beforeImage" :src="beforeImage" :alt="before.label + ' before'">
+          <span v-else>{{ beforeMessage }}</span>
+        </template>
         <StepContent :key="step.id + ended" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step">
           <InkOverlay v-if="image" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />
           <span v-else>{{ frameMessage }}</span>
@@ -368,7 +404,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 strong { flex: 1 1 12em; }
 header select { max-width: min(100%, 18em); }
 header span { white-space: nowrap; }
-header > button, .question button, input, select {
+.recap button, header > button, .question button, input, select {
   min-width: 0;
   background: var(--bg-tertiary);
   color: inherit;
@@ -394,6 +430,9 @@ input { flex: 1 1 14em; }
   color: var(--text-secondary);
   font-size: 18px;
 }
+.recap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.comparison { grid-template: auto minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: 8px; }
+.comparison img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
 .source {
   font-weight: bold;
   text-transform: uppercase;

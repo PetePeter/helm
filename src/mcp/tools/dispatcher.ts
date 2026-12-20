@@ -1051,9 +1051,12 @@ export async function callMcpTool(
           source: asEnum(args.source, ['live', 'saved', 'design'], 'source'),
           targetDir: asString(args.targetDir, 'targetDir is required'),
         });
+      case 'walkthrough_recap':
+        return service.walkthrough.recap(requireCallerSession(authContext, name));
       case 'walkthrough_step':
         return service.walkthrough.step(requireCallerSession(authContext, name), {
           ...walkthroughContent(args.content),
+          ...(args.recapOf === undefined ? {} : { recapOf: asString(args.recapOf, 'Invalid recapOf') }),
           label: asString(args.label, 'label is required'),
           path: asString(args.path, 'path is required'),
           intent: asString(args.intent, 'intent is required'),

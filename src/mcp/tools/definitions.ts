@@ -1395,6 +1395,7 @@ export const MCP_TOOLS: McpTool[] = [
       properties: {
         content: walkthroughContent,
         contentPath: walkthroughContentPath,
+        recapOf: { type: 'string', description: 'Original step id from walkthrough_recap.' },
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         label: { type: 'string' },
         path: { type: 'string' },
@@ -1524,9 +1525,15 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'walkthrough_recap',
+    title: 'List Walkthrough Recap',
+    description: 'List outstanding fixed steps before ending. Re-demo each with walkthrough_step, recapOf set to its id and a fresh framePath.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'walkthrough_end',
     title: 'End Walkthrough',
-    description: 'End your walkthrough so another presenter can start.',
+    description: 'End after all walkthrough_recap items have been re-demonstrated or skipped by the user.',
     inputSchema: {
       type: 'object',
       properties: {},

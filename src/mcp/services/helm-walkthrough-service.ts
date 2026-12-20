@@ -116,6 +116,10 @@ export class HelmWalkthroughService {
     return this.manager.followUser(this.owned(sessionId).id, follow);
   }
 
+  recap(sessionId: string) {
+    return this.manager.recapSteps(this.owned(sessionId).id);
+  }
+
   end(sessionId: string) {
     return this.manager.end(this.owned(sessionId).id);
   }

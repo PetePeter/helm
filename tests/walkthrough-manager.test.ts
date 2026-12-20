@@ -71,6 +71,26 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+it('recaps unique fixed steps and queued cases, excluding resolved Wait and unfixed steps', () => {
+  const { id } = start();
+  const steps = Array.from({ length: 4 }, () => manager.addStep(id, step));
+  steps[1].caseMode = 'wait';
+  steps[1].outcome = 'pass';
+  steps[2].caseMode = 'queue';
+  const issues = [...steps, steps[0]].map(({ id: stepId }, i) => ({
+    stepId, planId: String(i), status: i === 3 ? 'building' as const : 'fixed' as const,
+  }));
+  createWalkthroughStore(dir).save([{ ...manager.get(id)!, steps, issues }]);
+  manager = reload();
+  expect(manager.recapSteps(id)).toEqual([steps[0], steps[2]]);
+  expect(() => manager.addStep(id, { ...step, recapOf: steps[1].id })).toThrow(/recap/);
+  manager.skipRecap(id, steps[0].id);
+  expect(reload().recapSteps(id)).toEqual([steps[2]]);
+  expect(() => manager.end(id)).toThrow(/recap/);
+  manager.skipRecap(id, steps[2].id);
+  expect(manager.end(id).status).toBe('ended');
+});
+
 it('persists issue status after the walkthrough ends without reopening it', () => {
   const record = start();
   const { id: stepId } = manager.addStep(record.id, step);

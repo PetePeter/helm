@@ -101,6 +101,10 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send, ow
     if (stepId !== null && typeof stepId !== 'string') throw new Error('Invalid walkthrough step ID');
     manager.setViewedStep(id, stepId);
   });
+  ipc.handle('walkthrough:skipRecap', (_, sessionId: string, id: string, stepId: string) => {
+    owned(sessionId, id);
+    return manager.skipRecap(id, stepId);
+  });
   ipc.handle('walkthrough:setLayout', (_, sessionId: string, id: string, layout: WalkthroughLayout) => {
     owned(sessionId, id);
     if (!['frame', 'slides', 'sidebar'].includes(layout)) throw new Error('Invalid walkthrough layout');
