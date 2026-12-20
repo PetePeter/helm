@@ -1,4 +1,4 @@
-import type { Walkthrough, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
+import type { InterjectionKind, Walkthrough, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
@@ -44,6 +44,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('walkthrough:frame', sessionId, id, frameId),
   walkthroughList: (sessionId: string): Promise<Walkthrough[]> =>
     ipcRenderer.invoke('walkthrough:list', sessionId),
+  walkthroughInterject: (sessionId: string, id: string, stepId: string | null, kind: InterjectionKind, text: string): Promise<void> =>
+    ipcRenderer.invoke('walkthrough:interject', sessionId, id, stepId, kind, text),
   walkthroughSetViewedStep: (sessionId: string, id: string, stepId: string | null): Promise<void> =>
     ipcRenderer.invoke('walkthrough:setViewedStep', sessionId, id, stepId),
   walkthroughSetLayout: (sessionId: string, id: string, layout: WalkthroughLayout): Promise<Walkthrough> =>

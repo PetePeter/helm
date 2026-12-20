@@ -1,10 +1,11 @@
 import { logger } from '../utils/logger.js';
+import { WALKTHROUGH_COMMENT_LIMIT } from '../types/walkthrough.js';
 import { validStep } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import type {
-  AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
+  InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
 } from '../types/walkthrough.js';
 
 export interface WalkthroughStore {
@@ -108,6 +109,55 @@ export class WalkthroughManager extends EventEmitter {
       }
     }
     return structuredClone(step);
+  }
+
+  private readonly pendingControls = new Set<string>();
+
+  async interject(id: string, stepId: string | null, kind: InterjectionKind, input: string,
+    deliver: (text: string) => Promise<void>) {
+    const record = this.editable(id);
+    if (stepId !== (record.userViewedStepId ?? record.liveStepId ?? null)) throw new Error('Step is no longer viewed');
+    const control = kind !== 'comment';
+    if (control && this.pendingControls.has(id)) throw new Error('Walkthrough control already pending');
+    const { status, followingUser } = record;
+    let text: string;
+    if (kind === 'comment') {
+      if (typeof input !== 'string' || !input.trim()) throw new Error('Empty walkthrough comment');
+      if (input.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error(`Comment exceeds ${WALKTHROUGH_COMMENT_LIMIT} characters`);
+      text = input;
+    } else if (kind === 'pause' && record.status === 'running') {
+      record.status = 'paused';
+      text = 'Pause the walkthrough and wait for Resume.';
+    } else if (kind === 'resume' && record.status === 'paused') {
+      record.status = 'running';
+      delete record.followingUser;
+      text = 'Resume the walkthrough.';
+    } else {
+      throw new Error('Invalid walkthrough interjection');
+    }
+    const event = { kind, stepId, text, at: Date.now() };
+    const index = (record.interjections ??= []).push(event) - 1;
+    if (control) this.pendingControls.add(id);
+    try {
+      this.publish(record);
+      await deliver(text);
+    } catch (error) {
+      // Re-read after delivery so new steps, seeks and concurrent comments survive.
+      const latest = this.get(id);
+      const failed = latest?.interjections?.[index];
+      if (latest && latest.status !== 'ended' && failed) {
+        failed.failed = true;
+        if (control && latest.status === record.status) {
+          latest.status = status;
+          if (followingUser === undefined) delete latest.followingUser;
+          else latest.followingUser = followingUser;
+        }
+        this.publish(latest);
+      }
+      throw error;
+    } finally {
+      if (control) this.pendingControls.delete(id);
+    }
   }
 
   setStatus(id: string, status: WalkthroughStatus): Walkthrough {

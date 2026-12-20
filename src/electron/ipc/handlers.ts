@@ -1008,6 +1008,7 @@ export function registerIPCHandlers(
   registerWalkthroughHandlers({
     ipc: ipcMain,
     manager: walkthroughManager,
+    send: (id, text, options) => profileComposition.sendTextToSession(id, text, options),
     hasSession: id => Boolean(registry.findSessionOwner(id)),
   });
   const forwardWalkthrough = (record: Walkthrough) => broadcastToRenderers('walkthrough:changed', record);

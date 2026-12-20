@@ -6,14 +6,65 @@ function setup() {
   const manager = new WalkthroughManager({ load: () => [], save: () => {} });
   const record = manager.start({ sessionId: 'owner', title: 'Checkout', targetDir: process.cwd(), source: 'live' });
   const handle = vi.fn();
-  registerWalkthroughHandlers({ ipc: { handle }, manager, hasSession: id => id === 'owner' || id === 'other' });
+  const send = vi.fn(async () => ({ deliveryStatus: 'confirmed' }));
+  registerWalkthroughHandlers({ send, ipc: { handle }, manager, hasSession: id => id === 'owner' || id === 'other' });
   const invoke = async (channel: string, ...args: unknown[]) => {
     const entry = handle.mock.calls.find(([name]) => name === channel);
     if (!entry) throw new Error('Missing handler ' + channel);
     return entry[1]({}, ...args);
   };
-  return { manager, record, invoke };
+  return { send, manager, record, invoke };
 }
+
+it('records and delivers once to the owner, including a previously viewed step', async () => {
+  const { send, manager, record, invoke } = setup();
+  const step = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
+  manager.addStep(record.id, { label: 'B', path: '', intent: '' });
+  const submit = (kind: string, text = '', owner = 'owner') =>
+    invoke('walkthrough:interject', owner, record.id, step.id, kind, text);
+  await expect(submit('pause', '', 'other')).rejects.toThrow(/session/);
+  await expect(submit('comment', ' ')).rejects.toThrow();
+  await expect(submit('bad')).rejects.toThrow();
+  await expect(submit('comment', 'stale')).rejects.toThrow(/viewed/);
+  await expect(invoke('walkthrough:interject', 'owner', record.id, null, 'pause', '')).rejects.toThrow(/viewed/);
+  manager.setViewedStep(record.id, step.id);
+  await expect(submit('comment', 'x'.repeat(4001))).rejects.toThrow(/4000/);
+  await submit('comment', '100 patients');
+  expect(send).toHaveBeenCalledExactlyOnceWith('owner', '100 patients', {
+    source: 'desktop', walkthrough: { walkthroughId: record.id, stepId: step.id, kind: 'comment' },
+  });
+  expect(manager.get(record.id)?.interjections).toEqual([
+    { kind: 'comment', stepId: step.id, text: '100 patients', at: expect.any(Number) },
+  ]);
+  await submit('pause');
+  expect(manager.get(record.id)?.status).toBe('paused');
+  await expect(submit('pause')).rejects.toThrow();
+  await submit('resume');
+  expect(manager.get(record.id)?.status).toBe('running');
+  manager.end(record.id);
+  await expect(submit('comment', 'late')).rejects.toThrow(/ended/);
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it('restores status after failed delivery and prevents overlapping control requests', async () => {
+  const { send, manager, record, invoke } = setup();
+  const control = (kind: string) => invoke('walkthrough:interject', 'owner', record.id, null, kind, '');
+  let fail!: (error: Error) => void;
+  send.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const pending = control('pause');
+  const blocked = control('resume').catch(error => error);
+  fail(new Error('offline'));
+  await expect(pending).rejects.toThrow('offline');
+  expect(await blocked).toBeInstanceOf(Error);
+  expect(manager.get(record.id)?.status).toBe('running');
+  expect(manager.get(record.id)?.interjections?.[0]).toMatchObject({ failed: true });
+  await expect(control('resume')).rejects.toThrow();
+  await control('pause');
+  manager.followUser(record.id, true);
+  send.mockResolvedValueOnce({ deliveryStatus: 'retry_failed' });
+  await expect(control('resume')).rejects.toThrow();
+  expect(manager.get(record.id)).toMatchObject({ status: 'paused', followingUser: true });
+});
 
 it('rejects unknown sessions and prevents a change to another session’s walkthrough', async () => {
   const { manager, record, invoke } = setup();

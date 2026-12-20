@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { onScopeDispose, shallowReactive } from 'vue';
-import type { Walkthrough } from '../../src/types/walkthrough.js';
+import type { InterjectionKind, Walkthrough } from '../../src/types/walkthrough.js';
 import { walkthroughClient } from '../ipc/clients.js';
 
 export const useWalkthroughStore = defineStore('walkthrough', () => {
@@ -66,5 +66,14 @@ export const useWalkthroughStore = defineStore('walkthrough', () => {
     }
   }
 
-  return { bySession, drafts, load, active, steps, currentStep, viewedStep, seek };
+  async function interject(sessionId: string, kind: InterjectionKind, text: string) {
+    const record = active(sessionId);
+    if (!record) throw new Error('Walkthrough unavailable');
+    await walkthroughClient.walkthroughInterject(sessionId, record.id, viewedStep(sessionId)?.id ?? null, kind, text);
+    if (kind === 'comment' && active(sessionId)?.id === record.id && drafts.get(sessionId) === text) {
+      drafts.delete(sessionId);
+    }
+  }
+
+  return { interject, drafts, bySession, load, active, steps, currentStep, viewedStep, seek };
 });

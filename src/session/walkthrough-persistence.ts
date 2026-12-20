@@ -22,6 +22,11 @@ function validRecord(value: unknown): value is Walkthrough {
     && (value.source === 'live' || value.source === 'saved' || value.source === 'design')
     && ['running', 'paused', 'ended'].some(status => value.status === status)
     && ['frame', 'slides', 'sidebar'].some(layout => value.layout === layout)
+    && (value.interjections === undefined || (Array.isArray(value.interjections)
+      && value.interjections.every(item => isRecord(item) && isNumber(item.at) && isString(item.text)
+        && (item.failed === undefined || typeof item.failed === 'boolean')
+        && (item.stepId === null || isString(item.stepId))
+        && (item.kind === 'comment' || item.kind === 'pause' || item.kind === 'resume'))))
     && Array.isArray(value.steps) && value.steps.every(validStep);
 }
 

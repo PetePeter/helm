@@ -1,15 +1,16 @@
 import { readFile } from 'node:fs/promises';
 import type { IpcMain } from 'electron';
 import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
-import type { WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
+import type { InterjectionKind, WalkthroughContext, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 
 interface Dependencies {
   ipc: Pick<IpcMain, 'handle'>;
   manager: WalkthroughManager;
+  send: (sessionId: string, text: string, options: { source: 'desktop'; walkthrough: WalkthroughContext }) => Promise<{ deliveryStatus: string }>;
   hasSession: (sessionId: string) => boolean;
 }
 
-export function registerWalkthroughHandlers({ ipc, manager, hasSession }: Dependencies): void {
+export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: Dependencies): void {
   function requireSession(sessionId: string) {
     if (typeof sessionId !== 'string' || !sessionId || !hasSession(sessionId)) throw new Error('Unknown session');
   }
@@ -32,6 +33,14 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession }: Depend
   ipc.handle('walkthrough:list', (_, sessionId: string) => {
     requireSession(sessionId);
     return manager.list().filter(record => record.sessionId === sessionId);
+  });
+  ipc.handle('walkthrough:interject', async (_, sessionId: string, id: string, stepId: string | null,
+    kind: InterjectionKind, input: string) => {
+    owned(sessionId, id);
+    await manager.interject(id, stepId, kind, input, async text => {
+      const result = await send(sessionId, text, { source: 'desktop', walkthrough: { walkthroughId: id, stepId, kind } });
+      if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');
+    });
   });
   ipc.handle('walkthrough:setViewedStep', (_, sessionId: string, id: string, stepId: string | null) => {
     owned(sessionId, id);

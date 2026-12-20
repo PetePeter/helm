@@ -21,6 +21,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
       const record = store.active(session)!;
       store.bySession.set(session, { ...record, userViewedStepId: target ?? record.steps.at(-1)?.id });
     }),
+    walkthroughInterject: vi.fn(),
     walkthroughSetLayout: vi.fn(),
     walkthroughList: async (id: string) => records.has(id) ? [records.get(id)!] : [],
     onWalkthroughChanged: () => () => {},
@@ -56,6 +57,26 @@ it('follows published frames, captions and outcome changes without replacing the
   expect(pane.get('.fail').text()).toBe('fail');
   expect(pane.find('img').exists()).toBe(false);
   expect(pane.get('input').element.value).toBe('draft');
+  await pane.get('input').trigger('keydown', { key: 'Enter' });
+  await flushPromises();
+  expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('s', 'w', 'two', 'comment', 'draft');
+  expect(pane.get('input').element.value).toBe('');
+  expect(pane.get('input').element.maxLength).toBe(4000);
+  let finish!: () => void;
+  vi.mocked(walkthroughClient.walkthroughInterject).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await pane.get('input').setValue('still verifying');
+  await pane.get('input').trigger('keydown', { key: 'Enter' });
+  expect(pane.get('[aria-label="Pause"]').attributes('disabled')).toBeUndefined();
+  await pane.get('[aria-label="Pause"]').trigger('click');
+  finish();
+  expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('s', 'w', 'two', 'pause', '');
+  await flushPromises();
+  vi.mocked(walkthroughClient.walkthroughInterject).mockRejectedValueOnce(new Error('offline'));
+  await pane.get('input').setValue('keep this');
+  await pane.get('input').trigger('keydown', { key: 'Enter' });
+  await flushPromises();
+  expect(pane.get('[role="alert"]').text()).toContain('Delivery failed');
+  expect(pane.get('input').element.value).toBe('keep this');
   pane.unmount();
 });
 

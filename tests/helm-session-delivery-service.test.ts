@@ -167,6 +167,16 @@ describe('HelmSessionDeliveryService', () => {
       });
     });
 
+    it('includes walkthrough context in the desktop envelope', async () => {
+      const { service, ptyManager, receiver } = makeDeps();
+      const walkthrough = { walkthroughId: 'walk', stepId: 'step', kind: 'comment' } as const;
+      await service.sendTextToSession(receiver.id, 'show more', { source: 'desktop', walkthrough });
+      const sent = getSentText(ptyManager);
+      expect(sent).toContain('[HELM_MSG]');
+      expect(JSON.parse(sent.slice(sent.indexOf('{'), sent.indexOf('}') + 1))).toMatchObject(walkthrough);
+      expect(sent).toContain('show more');
+    });
+
     it('delivers desktop chat CLI turns with a desktop envelope and chat reply routing', async () => {
       const { service, ptyManager, receiver, sessionManager } = makeDeps();
       const origins: string[] = [];

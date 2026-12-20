@@ -14,6 +14,14 @@ export interface WalkthroughStep {
   parentStepId?: string;
 }
 
+export const WALKTHROUGH_COMMENT_LIMIT = 4_000;
+export type InterjectionKind = 'comment' | 'pause' | 'resume';
+export interface WalkthroughContext {
+  walkthroughId: string;
+  stepId: string | null;
+  kind: InterjectionKind;
+}
+
 export interface Walkthrough {
   id: string;
   sessionId: string;
@@ -24,6 +32,7 @@ export interface Walkthrough {
   layout: WalkthroughLayout;
   createdAt: number;
   steps: WalkthroughStep[];
+  interjections?: { kind: InterjectionKind; stepId: string | null; text: string; at: number; failed?: boolean }[];
   liveStepId?: string;
   userViewedStepId?: string;
   followingUser?: boolean;

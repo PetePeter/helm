@@ -104,7 +104,7 @@ export const QUICK_COMPACT_IN_FLIGHT_MAX_MS = 5 * 60_000;
 
 type SendInputOptions = { senderSessionId?: string; senderSessionName?: string; impliedSubmit?: boolean; verify?: boolean };
 type SendInputResult = { ok: true; verified: boolean; deliveryStatus: string; retryCount: number; codexBusySubmitRecoverySent: boolean };
-type SendTextOptions = { senderSessionId?: string; senderSessionName?: string; expectsResponse?: boolean; userPromptSource?: UserPromptSource; comfyProfileId?: string; comfyImageSizeId?: string; comfyInputImagePath?: string; comfyInputAttachmentIds?: string[]; source?: 'desktop' };
+type SendTextOptions = { senderSessionId?: string; senderSessionName?: string; expectsResponse?: boolean; userPromptSource?: UserPromptSource; comfyProfileId?: string; comfyImageSizeId?: string; comfyInputImagePath?: string; comfyInputAttachmentIds?: string[]; source?: 'desktop'; walkthrough?: import('../../types/walkthrough.js').WalkthroughContext };
 type SendTextResult = { ok: true; preambleUsed: boolean; verified: boolean; deliveryStatus: string; retryCount: number; codexBusySubmitRecoverySent: boolean } & TargetBusyReport;
 
 /** A compaction this soon after the last one, with the context still green, has nothing left to save. */
@@ -403,6 +403,10 @@ export class HelmSessionDeliveryService {
       logger.info(`[HelmSessionDelivery] Wrote large session_send_text payload to temp file for ${session.id}: ${tempFilePath}`);
     }
 
+    if (isApiTool && options.walkthrough) {
+      deliveryText = buildHelmMsgEnvelope(sender, false, 'desktop', options.walkthrough) + deliveryText;
+    }
+
     let deliveryVerification: DeliveryVerificationResult | undefined;
 
     // Fly the envelope before any bytes reach the composer — the paste is
@@ -411,7 +415,7 @@ export class HelmSessionDeliveryService {
 
     if (usePreamble) {
       // Send with [HELM_MSG] envelope
-      const envelope = buildHelmMsgEnvelope(sender, options.expectsResponse ?? false, desktopOrigin ? 'desktop' : undefined);
+      const envelope = buildHelmMsgEnvelope(sender, options.expectsResponse ?? false, desktopOrigin ? 'desktop' : undefined, options.walkthrough);
       // Envelope JSON braces will be smart-escaped by escapeUnrecognizedBraces
       // (unrecognized brace groups get {{/}}), while user text tokens like {Send}
       // are preserved since they are recognized tokens.

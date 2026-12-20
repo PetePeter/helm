@@ -133,9 +133,11 @@ export function buildHelmMsgEnvelope(
   sender: { id: string; name: string },
   expectsResponse: boolean,
   senderSource?: 'desktop',
+  walkthrough?: import('../types/walkthrough.js').WalkthroughContext,
 ): string {
   const envelope = JSON.stringify({
     type: 'inter_llm_message',
+    ...walkthrough,
     fromSessionId: sender.id,
     fromSessionName: sender.name,
     expectsResponse,

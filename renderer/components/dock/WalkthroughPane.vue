@@ -5,7 +5,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import type { WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { WALKTHROUGH_COMMENT_LIMIT, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
 import StepContent from './walkthrough/StepContent.vue';
@@ -23,6 +23,32 @@ const draft = computed({
 });
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
+
+const sendingComment = ref(false);
+const sendingControl = ref(false);
+const feedbackError = ref('');
+const paused = computed(() => record.value?.status === 'paused');
+watch(() => record.value?.id, () => {
+  feedbackError.value = '';
+  sendingComment.value = false;
+  sendingControl.value = false;
+});
+
+async function submit(kind: InterjectionKind) {
+  const id = record.value?.id;
+  const sending = kind === 'comment' ? sendingComment : sendingControl;
+  const text = kind === 'comment' ? draft.value : '';
+  if (!id || !session.value || sending.value || (kind === 'comment' && !text.trim())) return;
+  sending.value = true;
+  feedbackError.value = '';
+  try {
+    await store.interject(session.value, kind, text);
+  } catch {
+    if (record.value?.id === id) feedbackError.value = 'Delivery failed. Check the presenting session.';
+  } finally {
+    if (record.value?.id === id) sending.value = false;
+  }
+}
 
 function seek(id: string | null) {
   if (session.value) void store.seek(session.value, id);
@@ -114,7 +140,13 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <strong>{{ record.title }}</strong>
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
-      <input :key="record.id" v-model="draft" aria-label="Walkthrough input" placeholder="Type or dictate…">
+      <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
+             @keydown.enter.stop="!$event.isComposing && submit('comment')">
+      <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
+      <button :disabled="sendingControl" :aria-label="paused ? 'Resume' : 'Pause'"
+              title="Pausing asks the agent to wait. The app under test keeps running."
+              @click="submit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume' : 'Pause' }}</button>
+      <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
       <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
         <option value="frame">Frame</option>
         <option value="slides">Slides</option>
@@ -206,7 +238,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 .seek-banner button { margin-left: auto; background: transparent; color: var(--accent); cursor: pointer; }
 strong { flex: 1 1 12em; }
 header span { white-space: nowrap; }
-input, select {
+header > button, input, select {
   min-width: 0;
   background: var(--bg-tertiary);
   color: inherit;
