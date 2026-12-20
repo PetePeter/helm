@@ -2,6 +2,8 @@
 
 Ask the **Walkthrough presenter** to “UAT this epic”, “walk me through this design” or “explain this bug”. Select the presenting session and press **Ctrl+Shift+G** to open or focus **Walkthrough**, even while typing in a terminal. Helm supports one active run at a time. The owner publishes the evidence and the reviewer controls what they see.
 
+Agents can load the built-in [Walkthrough presenter guide](../src/mcp/guides/walkthrough-presenter-guide.ts) with `skill_get(type: "walkthrough-presenter")`.
+
 ## Review a step
 
 Each step answers three questions. **Path** tells you how to reach the state. **Intent** says what to check. **Outcome** records the observation. For example, “Basket → Review order” might check that the total includes delivery. A useful failure note says “$8 shown after adding $2 delivery, expected $10”.

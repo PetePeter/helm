@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HelmControlService, parseSubmitSuffix } from '../src/mcp/helm-control-service.js';
+import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
+import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import { parseSessionAuthToken } from '../src/mcp/session-auth.js';
 import { ChatBroker } from '../src/session/chat/chat-broker.js';
 import type { ChatOutboundMessage } from '../src/session/chat/chat-bridge.js';
@@ -749,6 +751,28 @@ describe('HelmControlService.getSessionInfo', () => {
     expect(info).not.toHaveProperty('mcp_token');
     expect(info).not.toHaveProperty('available_projects');
     expect(info).not.toHaveProperty('skills');
+  });
+
+  it('serves the built-in Walkthrough presenter by type through skill_get', async () => {
+    const { service } = makeService();
+    const deps = { service, setPlanStateWithValidation: vi.fn(), completePlanWithValidation: vi.fn() };
+    const presenter = await callMcpTool(deps, 'skill_get', { type: 'walkthrough-presenter' }, {});
+    expect(presenter).toMatchObject({
+      id: 'sys-walkthrough-presenter',
+      name: 'Walkthrough presenter',
+      source: 'system',
+      aiAmendable: false,
+      allProjects: true,
+    });
+    const { body } = service.resolveSkill('walkthrough-presenter')!;
+    expect(body).toContain('short title in label');
+    expect(body).toContain('description (Markdown, max 2,000 characters)');
+    expect(body).toContain('pass, fail or reset');
+    expect(body).toContain('Drawing requests Pause');
+    expect(body).toContain('Fix now (wait)');
+    expect(body).toContain('Just try this');
+    const exposed = MCP_TOOLS.map(tool => tool.name).filter(name => name.startsWith('walkthrough_'));
+    expect(new Set(body.match(/walkthrough_\w+/g))).toEqual(new Set(exposed));
   });
 
   it('sys-startup skill is reachable and contains workflow rules', () => {

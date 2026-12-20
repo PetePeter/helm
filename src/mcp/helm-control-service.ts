@@ -68,6 +68,7 @@ import { ContextManager } from '../session/context-manager.js';
 import { SkillManager } from '../session/skill-manager.js';
 import { SkillAnalyticsManager } from '../session/skill-analytics-manager.js';
 import { getSessionInfo } from './guides/session-info-guide.js';
+import { buildWalkthroughPresenterGuide } from './guides/walkthrough-presenter-guide.js';
 import { buildSessionSendTextGuide } from './guides/session-send-text-guide.js';
 import { buildAgentPlanGuide } from './guides/agent-plan-guide.js';
 import { buildNotificationGuide } from './guides/notification-guide.js';
@@ -470,6 +471,17 @@ export class HelmControlService extends EventEmitter {
     this.skillAnalyticsManager = skillAnalyticsManager ?? new SkillAnalyticsManager(getSkillAnalyticsPath ? getSkillAnalyticsPath.call(configLoader) : 'src/config/skill-analytics.json');
 
     // Register built-in system skills (detailed guidance fetched just-in-time via skill_get)
+    this.skillManager.registerSystemSkill({
+      id: 'sys-walkthrough-presenter',
+      name: 'Walkthrough presenter',
+      description: 'When asked to UAT an epic, present live or saved checks, walk through a design or explain a bug in Helm.',
+      body: buildWalkthroughPresenterGuide(),
+      aiAmendable: false,
+      allProjects: true,
+      projectIds: [],
+      type: 'walkthrough-presenter',
+      source: 'system',
+    });
     this.skillManager.registerSystemSkill({
       id: 'sys-session-send-text',
       name: 'Session Send Text Guide',
