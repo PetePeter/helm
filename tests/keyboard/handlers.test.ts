@@ -18,6 +18,7 @@ import {
   PANE_ARTIFACTS,
   PANE_CHAT,
   PANE_DRAFT,
+  PANE_WALKTHROUGH,
   PANE_MEMORIES,
   PANE_TERMINAL,
   dockPaneRegistry,
@@ -109,14 +110,17 @@ describe('dock pane shortcuts', () => {
   // The reported regression: MainWindowApp guarded on closest('textarea'), and
   // xterm's helper textarea matched, so every Ctrl+Shift+<pane> died the moment
   // you were actually using a terminal.
-  it('Ctrl+Shift+M activates Memories while typing in a terminal', () => {
+  it.each([
+    ['M', PANE_MEMORIES],
+    ['G', PANE_WALKTHROUGH],
+  ] as const)('Ctrl+Shift+%s activates %s while typing in a terminal', (key, pane) => {
     const workspace = fakeWorkspace();
     createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
     install();
 
-    pressInTerminal({ key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+    pressInTerminal({ key, code: `Key${key}`, ctrlKey: true, shiftKey: true });
 
-    expect(workspace.calls.activated).toEqual([PANE_MEMORIES]);
+    expect(workspace.calls.activated).toEqual([pane]);
   });
 
   it('Ctrl+Shift+M activates Memories from a terminal', () => {
@@ -244,12 +248,12 @@ describe('dock pane shortcuts', () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
-  it('a dock shortcut is gated while a modal owns keyboard input', () => {
+  it.each(['J', 'G'])('Ctrl+Shift+%s is gated while a modal owns keyboard input', (key) => {
     const workspace = fakeWorkspace();
     createWorkspaceKeyHandlers(workspace.deps).forEach(registerKeyHandler);
     install({ isModalOpen: () => true });
 
-    const event = press({ key: 'J', code: 'KeyJ', ctrlKey: true, shiftKey: true });
+    const event = press({ key, code: `Key${key}`, ctrlKey: true, shiftKey: true });
 
     expect(workspace.calls.activated).toEqual([]);
     expect(event.defaultPrevented).toBe(false);

@@ -69,6 +69,7 @@ The same flag the `session_set_locked` MCP tool writes.
 | Ctrl+Tab | Next terminal tab |
 | Ctrl+Shift+Tab | Previous terminal tab |
 | Ctrl+Shift+T | Focus the Terminal pane |
+| Ctrl+Shift+G | Open or focus the Walkthrough pane |
 | Ctrl+Shift+J | Focus the Chat pane and its composer; while Chat stays active, session changes return focus to the composer |
 | Ctrl+Shift+M | Focus the Memories pane |
 | Ctrl+Shift+P | Open/focus the Plans pane for the active session folder |

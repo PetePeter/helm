@@ -1,6 +1,6 @@
 # Walkthroughs in Helm
 
-Ask the **Walkthrough presenter** to “UAT this epic”, “walk me through this design” or “explain this bug”. Select the presenting session and open **Walkthrough**. Helm supports one active run at a time. The owner publishes the evidence and the reviewer controls what they see.
+Ask the **Walkthrough presenter** to “UAT this epic”, “walk me through this design” or “explain this bug”. Select the presenting session and press **Ctrl+Shift+G** to open or focus **Walkthrough**, even while typing in a terminal. Helm supports one active run at a time. The owner publishes the evidence and the reviewer controls what they see.
 
 ## Review a step
 

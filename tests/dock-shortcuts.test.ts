@@ -3,6 +3,7 @@ import { getDockShortcutPane, paneShortcutHint } from '../renderer/dock-shortcut
 import {
   listDockPanes,
   DOCK_PANES,
+  PANE_WALKTHROUGH,
   PANE_DRAFT,
   PANE_TODOS,
   PANE_MEMORIES,
@@ -21,6 +22,11 @@ describe('workspace shortcuts', () => {
       expect(paneShortcutHint(pane.id)).toBe(`Ctrl+Shift+${pane.shortcut!.toUpperCase()}`);
       expect(RESERVED).not.toContain(pane.shortcut);
     }
+  });
+
+  it('opens Walkthrough on Ctrl+Shift+G', () => {
+    expect(getDockShortcutPane(chord('G'))).toBe(PANE_WALKTHROUGH);
+    expect(paneShortcutHint(PANE_WALKTHROUGH)).toBe('Ctrl+Shift+G');
   });
 
   it('opens the draft pane on Ctrl+Shift+D', () => {
