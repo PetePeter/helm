@@ -5,7 +5,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import { WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { issueLabel, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import { stepRows } from './walkthrough/step-rows.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
@@ -25,6 +25,7 @@ const draft = computed({
   },
 });
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
+const stepIssues = computed(() => record.value?.issues?.filter(issue => issue.stepId === step.value?.id) ?? []);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
 
 const canFile = computed(() => record.value?.frozen && record.value.annotations?.some(a =>
@@ -287,6 +288,11 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       </div>
       <StepCard v-if="record.layout === 'frame'" :step="step" />
     </component>
+    <div v-if="record?.layout !== 'sidebar' && stepIssues.length" class="captions">
+      <div v-for="issue in stepIssues" :key="issue.planId">
+        {{ issueLabel(issue) }}
+      </div>
+    </div>
     <div v-if="step?.captions?.length" :key="step.id" ref="captions" class="captions" role="log" aria-label="Step captions">
       <div v-for="(line, index) in step.captions" :key="index">{{ line }}</div>
     </div>

@@ -441,8 +441,8 @@ export class WalkthroughManager extends EventEmitter {
 
   private readonly filing = new Set<string>();
 
-  async fileIssue(id: string, stepId: string, frameId: string, title: string, comment: string,
-                  { owner, flatten }: IssueDependencies): Promise<{ issue: WalkthroughIssue; push: boolean; text: string }> {
+  async fileIssue(id: string, stepId: string, frameId: string | undefined, title: string, comment: string,
+                  { owner, flatten }: IssueDependencies, author: 'user' | 'agent' = 'user'): Promise<{ issue: WalkthroughIssue; push: boolean; text: string }> {
     if (typeof title !== 'string' || !title.trim() || title.length > 200 || /[\r\n]/.test(title)) throw new Error('Invalid issue title');
     if (typeof comment !== 'string' || comment.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error('Invalid issue comment');
     if (this.filing.has(id)) throw new Error('Already filing an issue');
@@ -451,17 +451,24 @@ export class WalkthroughManager extends EventEmitter {
       const record = this.editable(id);
       const step = record.steps.find(s => s.id === stepId);
       const ink = record.annotations?.find(a => a.stepId === stepId && a.frameAttachmentId === frameId);
-      if (!record.frozen || record.userViewedStepId !== stepId || !step || step.frameAttachmentId !== frameId || !ink?.strokes.length) {
+      if (author === 'agent') {
+        if (!step) throw new Error('Unknown step');
+        if (frameId !== undefined && !step.frames?.some(f => f.frameId === frameId)) {
+          throw new Error('Frame does not belong to this step');
+        }
+      } else if (!record.frozen || record.userViewedStepId !== stepId || !step || step.frameAttachmentId !== frameId || !ink?.strokes.length) {
         throw new Error('The annotated frame changed');
       }
       return { record, step, ink };
     };
     const before = snapshot();
-    const frame = this.getFrame(id, frameId);
-    if (!frame) throw new Error('Unknown frame');
+    const frame = frameId === undefined ? undefined : this.getFrame(id, frameId);
+    if (frameId !== undefined && !frame) throw new Error('Unknown frame');
     this.filing.add(id);
     try {
-      const content = await flatten(frame, before.ink);
+      const content = frame && frameId ? await flatten(frame, before.ink ?? {
+        stepId, frameAttachmentId: frameId, strokes: [], color: '#000000',
+      }) : undefined;
       const { record, step, ink } = snapshot();
       if (!isDeepStrictEqual(before.ink, ink) || !isDeepStrictEqual(before.step, step)) throw new Error('Step or ink changed');
       const runtime = owner(record.sessionId);
@@ -470,22 +477,27 @@ export class WalkthroughManager extends EventEmitter {
       const description = [
         '## Problem Statement', comment.trim() || title.trim(),
         '## User POV', record.title, 'Step ' + step.index + ' · ' + step.label, 'Path: ' + step.path,
-        'Frame: ' + (step.frames?.find(f => f.frameId === frameId)?.label || frameId),
+        'Reported by: ' + author,
+        'Frame: ' + (step.frames?.find(f => f.frameId === frameId)?.label || frameId || 'no frame'),
         'Intent: ' + step.intent, 'Outcome: fail (previously ' + step.outcome + ')', step.note,
         '## Done Statement', 'The step works as intended and the reported issue is resolved.',
         '## Files / Classes Affected', 'To be determined during investigation.',
-        '## TDD Suggestions', 'Reproduce the failure shown in walkthrough.png and add a regression test.',
+        '## TDD Suggestions', content ? 'Reproduce the failure shown in walkthrough.png and add a regression test.' : 'Reproduce the recorded path and add a regression test.',
         '## Acceptance Criteria', 'Repeat the recorded path and verify the intended result.',
       ].join('\n');
       const plan = planManager.createWithType(record.targetDir, title.trim(), description, 'bug');
       let attachmentId: string | undefined;
       try {
-        attachmentId = planAttachmentManager.add(plan.id, { filename: 'walkthrough.png', content, contentType: 'image/png' }).id;
-        const issue: WalkthroughIssue = { planId: plan.id, humanId: plan.humanId, stepId, status: 'investigating' };
+        if (content) attachmentId = planAttachmentManager.add(plan.id, { filename: 'walkthrough.png', content, contentType: 'image/png' }).id;
+        const issue: WalkthroughIssue = { author, title: title.trim(), detail: comment.trim(), planId: plan.id, humanId: plan.humanId, stepId, status: 'investigating' };
         (record.issues ??= []).push(issue);
         step.outcome = 'fail';
         if (step.caseMode) step.seeding = false;
         this.releaseCasePause(record);
+        if (author === 'agent') {
+          this.publish(record);
+          return { issue, push: false, text: '' };
+        }
         delete record.frozen;
         record.userViewedStepId = record.liveStepId;
         const text = 'Investigate walkthrough bug ' + (issue.humanId ?? issue.planId)

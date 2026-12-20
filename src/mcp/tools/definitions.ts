@@ -1468,6 +1468,28 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'walkthrough_issue_file',
+    title: 'File Walkthrough Issue',
+    description: 'File an agent bug plan for a step, optionally with a frame from that step. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { stepId: { type: 'string' }, title: { type: 'string', maxLength: 200 }, detail: { type: 'string', maxLength: 4000 }, frameId: { type: 'string' } },
+      required: ['stepId', 'title', 'detail'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_export',
+    title: 'Export Walkthrough',
+    description: 'Export your latest walkthrough including frames as a Markdown artifact. Returns artifactId. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { format: { type: 'string', enum: ['markdown'] } },
+      required: ['format'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'walkthrough_annotations_get',
     title: 'Get Walkthrough Annotations',
     description: 'Read a step’s comments and ordered frames with strokes, pixel rects and flattened pngPath per frame. Owner only.',

@@ -1073,6 +1073,13 @@ export async function callMcpTool(
       case 'walkthrough_frame_add':
         return service.walkthrough.frameAdd(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'),
           asString(args.framePath, 'framePath is required'), args.label === undefined ? undefined : asString(args.label, 'Invalid label'));
+      case 'walkthrough_issue_file':
+        return service.walkthrough.issueFile(requireCallerSession(authContext, name),
+          asString(args.stepId, 'stepId is required'), asString(args.title, 'title is required'),
+          asString(args.detail, 'detail is required'), args.frameId === undefined ? undefined : asString(args.frameId, 'Invalid frameId'));
+      case 'walkthrough_export':
+        if (args.format !== 'markdown') throw new Error('Expected markdown format');
+        return service.walkthrough.exportReport(requireCallerSession(authContext, name));
       case 'walkthrough_annotations_get':
         return service.walkthrough.annotationsGet(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'));
       case 'walkthrough_wait_input':

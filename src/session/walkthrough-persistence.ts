@@ -41,6 +41,8 @@ function validRecord(value: unknown): value is Walkthrough {
     && (value.frozen === undefined || typeof value.frozen === 'boolean')
     && (value.issues === undefined || (Array.isArray(value.issues)
       && value.issues.every(issue => isRecord(issue) && isString(issue.planId) && isString(issue.stepId)
+        && (issue.author === undefined || issue.author === 'agent' || issue.author === 'user')
+        && (issue.title === undefined || isString(issue.title)) && (issue.detail === undefined || isString(issue.detail))
         && (issue.humanId === undefined || isString(issue.humanId)) && issue.status === 'investigating')))
     && (value.annotations === undefined || (Array.isArray(value.annotations)
       && value.annotations.every(a => isRecord(a) && isString(a.stepId) && isString(a.frameAttachmentId)

@@ -1,3 +1,5 @@
+import { renderFramePng } from '../../session/walkthrough-frame-store.js';
+import { exportWalkthrough, type WalkthroughRuntime } from '../../session/walkthrough-report.js';
 import { realpath } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { readWalkthroughFile } from '../../session/walkthrough-file.js';
@@ -25,7 +27,24 @@ async function snapshotContent(targetDir: string, path: string, inline: StepUpda
 }
 
 export class HelmWalkthroughService {
-  constructor(private readonly manager: WalkthroughManager) {}
+  constructor(private readonly manager: WalkthroughManager, private readonly runtime?: () => WalkthroughRuntime) {}
+
+  async issueFile(sessionId: string, stepId: string, title: string, detail: string, frameId?: string) {
+    const active = this.owned(sessionId);
+    const step = active.steps.find(item => item.id === stepId);
+    const { issue } = await this.manager.fileIssue(active.id, stepId, frameId ?? step?.frameAttachmentId, title, detail, {
+      owner: id => id === sessionId ? this.runtime?.() : undefined,
+      flatten: (frame, ink) => renderFramePng(frame, ink.strokes, ink.color),
+    }, 'agent');
+    return issue;
+  }
+
+  exportReport(sessionId: string) {
+    const record = this.manager.list().find(item => item.sessionId === sessionId);
+    if (!record) throw new Error('No walkthrough for this owner');
+    if (!this.runtime) throw new Error('Walkthrough export unavailable');
+    return exportWalkthrough(record, this.manager, this.runtime());
+  }
 
   start(input: StartWalkthrough) {
     const active = this.manager.getActive();

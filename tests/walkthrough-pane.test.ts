@@ -378,9 +378,16 @@ it('files a titled issue with the draft and shows the sidebar link even if notif
   await flushPromises();
   expect(walkthroughClient.walkthroughFileIssue).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'Empty list', 'Blank rows');
   expect(pane.text()).toContain('Issue filed, but presenter notification failed.');
-  store.bySession.set('s', { ...record, frozen: false, issues: [{ planId: 'id', humanId: 'P-42', stepId: 'one', status: 'investigating' }] });
+  store.bySession.set('s', { ...record, frozen: false, issues: [
+    { planId: 'id', humanId: 'P-42', stepId: 'one', status: 'investigating' },
+    { planId: 'agent', humanId: 'P-43', stepId: 'one', status: 'investigating', author: 'agent' },
+  ] });
   await flushPromises();
-  expect(pane.get('nav').text()).toContain('P-42 · investigating');
+  expect(pane.get('nav').text()).toContain('P-42 · investigating · User');
+  expect(pane.get('nav').text()).toContain('P-43 · investigating · Agent');
+  store.bySession.set('s', { ...store.bySession.get('s')!, layout: 'frame' });
+  await flushPromises();
+  expect(pane.text()).toContain('P-43 · investigating · Agent');
   expect(pane.text()).not.toContain('File issue');
   pane.unmount();
 });

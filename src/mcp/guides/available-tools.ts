@@ -91,6 +91,8 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'walkthrough_narrate', title: 'Narrate Walkthrough', description: 'Append a plain text caption to the live step or a specified step. Owner only.' },
     { name: 'walkthrough_ask', title: 'Ask Walkthrough Question', description: 'Show one question with distinct answer options. Read the answer with walkthrough_wait_input. Owner only.' },
     { name: 'walkthrough_frame_add', title: 'Add Walkthrough Frame', description: 'Append a PNG or JPEG (16 MiB max, 16 frames per step) without switching the viewed frame. Returns frameId. Owner only.' },
+    { name: 'walkthrough_issue_file', title: 'File Walkthrough Issue', description: 'File an agent bug plan for a step, optionally with a frame from that step. Owner only.' },
+    { name: 'walkthrough_export', title: 'Export Walkthrough', description: 'Export your latest walkthrough including frames as a Markdown artifact. Returns artifactId. Owner only.' },
     { name: 'walkthrough_annotations_get', title: 'Get Walkthrough Annotations', description: 'Read a step’s comments and ordered frames with strokes, pixel rects and flattened pngPath per frame. Owner only.' },
     { name: 'walkthrough_follow_user', title: 'Follow Walkthrough User', description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.' },
     { name: 'walkthrough_get', title: 'Get Walkthrough', description: 'Read the active walkthrough or supply walkthroughId for a specific record.' },

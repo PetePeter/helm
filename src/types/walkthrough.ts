@@ -57,10 +57,17 @@ export interface WalkthroughContext {
 }
 
 export interface WalkthroughIssue {
+  author?: 'agent' | 'user';
+  title?: string;
+  detail?: string;
   planId: string;
   humanId?: string;
   stepId: string;
   status: 'investigating';
+}
+
+export function issueLabel(issue: WalkthroughIssue): string {
+  return [issue.humanId ?? issue.planId, issue.status, issue.author === 'agent' ? 'Agent' : 'User'].join(' · ');
 }
 
 export type WalkthroughInput = Omit<WalkthroughContext, 'walkthroughId'> & {

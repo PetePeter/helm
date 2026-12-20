@@ -761,7 +761,12 @@ export class HelmControlService extends EventEmitter {
   private walkthroughService?: HelmWalkthroughService;
 
   setWalkthroughManager(manager: WalkthroughManager): void {
-    this.walkthroughService = new HelmWalkthroughService(manager);
+    this.walkthroughService = new HelmWalkthroughService(manager, () => ({
+      planManager: this.planManager,
+      planAttachmentManager: this.attachmentManager,
+      artifacts: this.requireArtifactManager(),
+      attachments: this.requireArtifactAttachmentManager(),
+    }));
   }
 
   get walkthrough(): HelmWalkthroughService {

@@ -1,7 +1,14 @@
+// @vitest-environment jsdom
+import { renderArtifact } from '../renderer/artifacts/render-artifact.js';
 import { onTestFinished, expect, it, vi } from 'vitest';
 import { symlinkSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ArtifactManager } from '../src/session/artifact-manager.js';
+import { ArtifactAttachmentManager } from '../src/session/artifact-attachment-manager.js';
+import { PlanManager } from '../src/session/plan-manager.js';
+import { PlanAttachmentManager } from '../src/session/plan-attachment-manager.js';
+import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
 import { createWalkthroughStore } from '../src/session/walkthrough-persistence.js';
 import { HelmWalkthroughService } from '../src/mcp/services/helm-walkthrough-service.js';
@@ -64,10 +71,16 @@ function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'walkthrough-mcp-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const manager = new WalkthroughManager(createWalkthroughStore(dir));
-  const deps = { service: { walkthrough: new HelmWalkthroughService(manager) } } as McpToolDispatcherDeps;
+  const planManager = new PlanManager(undefined, getProfilePersistencePaths(dir));
+  const runtime = {
+    planManager, planAttachmentManager: new PlanAttachmentManager(planManager, dir, dir),
+    artifacts: new ArtifactManager(), attachments: new ArtifactAttachmentManager(dir),
+  };
+  onTestFinished(() => runtime.attachments.flushNow());
+  const deps = { service: { walkthrough: new HelmWalkthroughService(manager, () => runtime) } } as McpToolDispatcherDeps;
   const call = (sessionId: string | undefined, tool: string, args: Record<string, unknown> = {}) =>
     callMcpTool(deps, 'walkthrough_' + tool, args, { sessionId });
-  return { manager, call, dir };
+  return { manager, call, dir, ...runtime };
 }
 
 
@@ -296,4 +309,50 @@ it('suggests a mode and marks a case ready separately from its outcome', async (
   expect(manager.getActive()?.status).toBe('paused');
   await call('alice', 'step_update', { stepId: child, outcome: 'pass' });
   expect(manager.getActive()?.status).toBe('running');
+});
+
+it('files agent bugs and exports an owned, ended review with durable images', async () => {
+  const { manager, call, dir, artifacts, attachments, planManager, planAttachmentManager } = setup();
+  await call('alice', 'start', start);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  const input = { stepId, title: 'Empty list', detail: 'Rows missing', sessionId: 'alice' };
+  await expect(call('bob', 'issue_file', input)).rejects.toThrow(/owner/);
+  const issue = await call('alice', 'issue_file', input) as { planId: string };
+  expect(issue).toMatchObject({ author: 'agent', stepId });
+  expect(planManager.getItem(issue.planId)).toMatchObject({ type: 'bug', description: expect.stringContaining('no frame') });
+  expect(planAttachmentManager.list(issue.planId)).toEqual([]);
+  const next = await call('alice', 'step', { ...step, label: 'Next', framePath: 'build/icon.png' }) as { stepId: string };
+  const { frameId } = await call('alice', 'frame_add', { ...next, label: 'After', framePath: 'build/icon.png' }) as { frameId: string };
+  await expect(call('alice', 'issue_file', { ...input, frameId })).rejects.toThrow(/belong/);
+  await call('alice', 'narrate', { text: '<script>alert(1)</script>' });
+  const id = manager.getActive()!.id;
+  manager.freeze(id, next.stepId, manager.getActive()!.steps[1].frameAttachmentId!);
+  const framed = await call('alice', 'issue_file', { ...input, stepId: next.stepId, frameId }) as { planId: string };
+  expect(planAttachmentManager.list(framed.planId)).toHaveLength(1);
+  expect(manager.getActive()?.frozen).toBe(true);
+  await call('alice', 'step_update', { stepId, outcome: 'pass', note: 'Rows restored' });
+  await call('alice', 'end');
+  expect(new WalkthroughManager(createWalkthroughStore(dir)).get(id)?.issues?.[1].author).toBe('agent');
+  await expect(call('bob', 'export', { format: 'markdown', sessionId: 'alice' })).rejects.toThrow(/owner/);
+  await expect(call('alice', 'export', { format: 'html' })).rejects.toThrow(/markdown/);
+  const { artifactId } = await call('alice', 'export', { format: 'markdown' }) as { artifactId: string };
+  manager.delete(id);
+  const report = artifacts.get(artifactId)!;
+  expect(report).toMatchObject({ sessionId: 'alice', kind: 'markdown' });
+  const body = report.versions[0].content;
+  for (const part of ['Open', 'Next', 'Home', 'See the dashboard', 'fail', 'After', 'Rows missing', 'Recap',
+    'agent', 'alert(1)', planManager.getItem(framed.planId)!.humanId!, planManager.getItem(issue.planId)!.status]) {
+    expect(body).toContain(part);
+  }
+  expect(body).toContain(' · ');
+  expect(body).toContain('Open — Rows restored');
+  expect(body).toContain(' · agent · ');
+  const rendered = renderArtifact('markdown', body);
+  expect(rendered).not.toContain('<script>');
+  expect(rendered.match(/<img src="helm-img:/g)).toHaveLength(2);
+  expect(attachments.list(artifactId)).toHaveLength(2);
+  for (const image of attachments.list(artifactId)) {
+    expect(body).toContain(image.id);
+    expect(attachments.readBytes(artifactId, image.id).length).toBeGreaterThan(0);
+  }
 });
