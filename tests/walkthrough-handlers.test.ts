@@ -1,4 +1,7 @@
 import { expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { bindWalkthroughIssues } from '../src/session/walkthrough-issues.js';
+import type { ProfileRuntime } from '../src/session/profile-runtime.js';
 import { registerWalkthroughHandlers } from '../src/electron/ipc/walkthrough-handlers.js';
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
 
@@ -176,6 +179,105 @@ function issueSetup() {
     env.invoke('walkthrough:fileIssue', session, record.id, step.id, frame, title, 'Missing button');
   return { ...env, file, step };
 }
+
+function trackedIssue(active = true) {
+  const env = issueSetup();
+  const events = new EventEmitter();
+  const plan = { id: 'uuid', humanId: 'P-42', projectId: 'project', dirPath: env.record.targetDir, status: 'planning' };
+  const transition = (status: string) => {
+    events.emit('plan:state', { planId: plan.id, to: status });
+    plan.status = status;
+  };
+  env.planManager.createWithType.mockImplementation(() => {
+    transition('planning');
+    transition('ready');
+    return plan;
+  });
+  const notify = vi.fn(async () => ({}));
+  const factory = { id: 'factory', paused: false };
+  const factories = new EventEmitter();
+  const sessions = new EventEmitter();
+  const intake = vi.fn(() => [plan]);
+  const runtime = {
+    planManager: Object.assign(events, { getItem: (id: string) => id === plan.id ? plan : null,
+      getStartableForDirectory: intake }),
+    projectStore: { getById: () => ({ canonicalPath: env.record.targetDir }) },
+    factoryManager: Object.assign(factories, { list: (id: string) => id === 'project' ? [{ id: 'paused', paused: true }, factory] : [] }),
+    sessionManager: Object.assign(sessions, { getAllSessions: () => active ? ['other', 'paused', 'factory'].map(factoryId =>
+      ({ id: factoryId + '-manager', factoryId, factoryRoleId: 'factory-manager' })) : [] }),
+  } as unknown as ProfileRuntime;
+  const cleanup = bindWalkthroughIssues(env.manager, runtime, notify);
+  const startManager = () => {
+    active = true;
+    sessions.emit('session:added', { factoryRoleId: 'factory-manager' });
+  };
+  return { ...env, transition, notify, cleanup, events, plan, factory, factories, intake, startManager, status: () => env.manager.getActive()?.issues?.[0].status };
+}
+
+it('alerts only the active project manager after filing and follows the plan through completion', async () => {
+  const { file, status, transition, events, notify, cleanup } = trackedIssue();
+  await file();
+  expect(status()).toBe('planned');
+  expect(notify).toHaveBeenCalledExactlyOnceWith('factory-manager', expect.stringContaining('P-42'));
+  events.emit('plan:state', { planId: 'other', to: 'done' });
+  transition('ready');
+  await Promise.resolve();
+  expect(notify).toHaveBeenCalledTimes(1);
+  for (const [state, expected] of [['coding', 'building'], ['review', 'building'], ['done', 'fixed']]) {
+    transition(state);
+    await Promise.resolve();
+    expect(status()).toBe(expected);
+  }
+  cleanup();
+  expect(events.listenerCount('plan:state')).toBe(0);
+});
+
+it('keeps a ready issue visible without an active manager', async () => {
+  const { file, status, notify } = trackedIssue(false);
+  await file();
+  expect(status()).toBe('no factory');
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it('alerts a newly started manager and refreshes on factory unpause without a plan transition', async () => {
+  const { file, status, notify, factory, factories, startManager, cleanup } = trackedIssue(false);
+  await file();
+  factories.emit('changed');
+  await Promise.resolve();
+  expect(status()).toBe('no factory');
+  startManager();
+  await Promise.resolve();
+  expect(status()).toBe('planned');
+  expect(notify).toHaveBeenCalledTimes(1);
+  factory.paused = true;
+  factories.emit('changed');
+  await Promise.resolve();
+  expect(status()).toBe('no factory');
+  factory.paused = false;
+  factories.emit('changed');
+  await Promise.resolve();
+  expect(status()).toBe('planned');
+  expect(notify).toHaveBeenCalledTimes(2);
+  cleanup();
+  expect(factories.listenerCount('changed')).toBe(0);
+});
+
+it('does not claim a worktree issue is planned when missing from the canonical project intake', async () => {
+  const { file, status, notify, intake, plan, record } = trackedIssue();
+  plan.dirPath = record.targetDir + '/worktree';
+  intake.mockReturnValue([]);
+  await file();
+  expect(intake).toHaveBeenCalledWith(record.targetDir);
+  expect(status()).toBe('no factory');
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it('never dispatches a rolled back filing', async () => {
+  const { file, save, notify } = trackedIssue();
+  save.mockImplementationOnce(() => { throw new Error('disk full'); });
+  await expect(file()).rejects.toThrow('disk full');
+  expect(notify).not.toHaveBeenCalled();
+});
 
 it('files stored annotated evidence in the target project and notifies the presenter', async () => {
   const { file, step, manager, record, flatten, planManager, planAttachmentManager, send } = issueSetup();

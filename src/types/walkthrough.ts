@@ -56,6 +56,8 @@ export interface WalkthroughContext {
   questionId?: string;
 }
 
+export const ISSUE_STATUSES = ['investigating', 'planned', 'no factory', 'building', 'blocked', 'fixed'] as const;
+
 export interface WalkthroughIssue {
   author?: 'agent' | 'user';
   title?: string;
@@ -63,7 +65,7 @@ export interface WalkthroughIssue {
   planId: string;
   humanId?: string;
   stepId: string;
-  status: 'investigating';
+  status: (typeof ISSUE_STATUSES)[number];
 }
 
 export function issueLabel(issue: WalkthroughIssue): string {

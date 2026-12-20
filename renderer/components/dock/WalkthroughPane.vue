@@ -288,7 +288,7 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       </div>
       <StepCard v-if="record.layout === 'frame'" :step="step" />
     </component>
-    <div v-if="record?.layout !== 'sidebar' && stepIssues.length" class="captions">
+    <div v-if="record?.layout !== 'sidebar' && stepIssues.length" class="captions" aria-live="polite">
       <div v-for="issue in stepIssues" :key="issue.planId">
         {{ issueLabel(issue) }}
       </div>

@@ -25,6 +25,7 @@ import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import { resolveSessionContextSize, type ApiSessionContextSize } from '../session/context-size.js';
 import { sharedTranscriptUsageCache } from '../session/transcript-usage-cache.js';
 import { WalkthroughManager } from '../session/walkthrough-manager.js';
+import { bindWalkthroughIssues } from '../session/walkthrough-issues.js';
 import { createWalkthroughStore } from '../session/walkthrough-persistence.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
@@ -176,6 +177,8 @@ export class ProfileRuntimeComposition {
 
     const delivery = new HelmSessionDeliveryService(runtime.sessionManager, this.ptyManager, configLoader);
     this.deliveryServices.set(profile.id, delivery);
+    this.trackSessionCleanup(profile.id, bindWalkthroughIssues(this.walkthroughManager, runtime,
+      (id, text) => delivery.sendTextToSession(id, text, { senderSessionId: 'helm', senderSessionName: 'Helm' })));
     this.quickCompactHandlers.set(profile.id, async (id, prompt) => {
       await delivery.quickCompactSession(id, { handover: prompt });
     });

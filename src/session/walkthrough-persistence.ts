@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_STEP_FRAMES, validStroke, MAX_INK_STROKES } from '../types/walkthrough.js';
+import { ISSUE_STATUSES, MAX_STEP_FRAMES, validStroke, MAX_INK_STROKES } from '../types/walkthrough.js';
 import type { Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
 import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
@@ -43,7 +43,7 @@ function validRecord(value: unknown): value is Walkthrough {
       && value.issues.every(issue => isRecord(issue) && isString(issue.planId) && isString(issue.stepId)
         && (issue.author === undefined || issue.author === 'agent' || issue.author === 'user')
         && (issue.title === undefined || isString(issue.title)) && (issue.detail === undefined || isString(issue.detail))
-        && (issue.humanId === undefined || isString(issue.humanId)) && issue.status === 'investigating')))
+        && (issue.humanId === undefined || isString(issue.humanId)) && ISSUE_STATUSES.some(status => issue.status === status))))
     && (value.annotations === undefined || (Array.isArray(value.annotations)
       && value.annotations.every(a => isRecord(a) && isString(a.stepId) && isString(a.frameAttachmentId)
         && isString(a.color) && Array.isArray(a.strokes) && a.strokes.length <= MAX_INK_STROKES

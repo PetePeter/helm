@@ -43,6 +43,20 @@ export class WalkthroughManager extends EventEmitter {
     }
   }
 
+  issuePlanIds(): string[] {
+    return this.records.flatMap(record => record.issues?.map(issue => issue.planId) ?? []);
+  }
+
+  updateIssue(planId: string, resolve: () => WalkthroughIssue['status']): boolean {
+    const record = this.records.find(item => item.issues?.some(issue => issue.planId === planId));
+    if (!record?.issues) return false;
+    const status = resolve();
+    if (record.issues.some(issue => issue.planId === planId && issue.status === status)) return false;
+    const issues = record.issues.map(issue => issue.planId === planId ? { ...issue, status } : issue);
+    this.publish({ ...record, issues });
+    return true;
+  }
+
   list(): Walkthrough[] {
     return structuredClone(this.records);
   }

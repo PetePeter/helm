@@ -71,6 +71,19 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+it('persists issue status after the walkthrough ends without reopening it', () => {
+  const record = start();
+  const { id: stepId } = manager.addStep(record.id, step);
+  manager.setStatus(record.id, 'ended');
+  const ended = manager.get(record.id)!;
+  ended.issues = [{ planId: 'p', stepId, status: 'investigating' }];
+  createWalkthroughStore(dir).save([ended]);
+  for (const status of ['no factory', 'planned', 'building', 'blocked', 'fixed'] as const) {
+    expect(reload().updateIssue('p', () => status)).toBe(true);
+    expect(reload().get(record.id)).toMatchObject({ status: 'ended', issues: [{ status }] });
+  }
+});
+
 it.each(['running', 'paused'] as const)('excludes another presenter while %s across reload', status => {
   const { id } = start();
   manager.setStatus(id, status);

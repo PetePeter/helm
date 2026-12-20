@@ -388,6 +388,11 @@ it('files a titled issue with the draft and shows the sidebar link even if notif
   store.bySession.set('s', { ...store.bySession.get('s')!, layout: 'frame' });
   await flushPromises();
   expect(pane.text()).toContain('P-43 · investigating · Agent');
+  for (const layout of ['sidebar', 'frame', 'slides'] as const) {
+    store.bySession.set('s', { ...record, layout, frozen: false, issues: [{ planId: 'id', humanId: 'P-42', stepId: 'one', status: 'fixed' }] });
+    await flushPromises();
+    expect(pane.text()).toContain('P-42 · fixed · User');
+  }
   expect(pane.text()).not.toContain('File issue');
   pane.unmount();
 });
