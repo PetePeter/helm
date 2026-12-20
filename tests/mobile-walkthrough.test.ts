@@ -133,12 +133,12 @@ it('joins phone batches across desktop edits and limits undo to the authenticate
   expect(strokes().map(s => s.author)).toEqual(['mobile:a']);
 });
 
-it('files the frozen frame via the manager and sends the presenter the proxy identity', async () => {
+it.each([undefined, 'wait'] as const)('files the frozen frame with mode %s and sends the presenter the proxy identity', async mode => {
   const { manager } = deps;
   const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');
   manager.updateStep(id, stepId, { frameAttachmentId: frameId });
   const command = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, frameId,
-    action: 'issue', title: 'Cart overlaps', text: 'See ink' } as const;
+    action: 'issue', mode, title: 'Cart overlaps', text: 'See ink' } as const;
   expect(decodeRecord(Buffer.from(JSON.stringify(command)))).toEqual(command);
   const createWithType = vi.fn().mockReturnValue({ id: 'bug' });
   const add = vi.fn().mockReturnValue({ id: 'png' });
@@ -147,15 +147,20 @@ it('files the frozen frame via the manager and sends the presenter the proxy ide
   }) };
   deps.send = vi.fn().mockResolvedValue({ deliveryStatus: 'confirmed' });
   const file = () => control(manager.get(id)!, command, 'mobile:a', deps);
-  await expect(file()).rejects.toThrow();
+  if (!mode) await expect(file()).rejects.toThrow();
+  if (mode) manager.setStatus(id, 'paused');
   manager.freeze(id, stepId, frameId);
   manager.ink(id, stepId, frameId, { tool: 'pen', points: [{ x: 1, y: 1 }] }, '#abc123');
   await file();
   expect(createWithType).toHaveBeenCalledWith(dir, command.title, expect.stringContaining(command.text), 'bug');
   expect(add).toHaveBeenCalledWith('bug', expect.objectContaining({ filename: 'walkthrough.png' }));
   expect(deps.send).toHaveBeenCalledWith('owner', expect.stringContaining('bug'), expect.objectContaining({ senderSessionId: 'mobile:a' }));
-  await expect(file()).rejects.toThrow();
+  if (!mode) await expect(file()).rejects.toThrow();
   expect(createWithType).toHaveBeenCalledTimes(1);
+  if (mode === 'wait') {
+    expect(deps.send).toHaveBeenCalledWith('owner', expect.stringMatching(/re-demo this case now.*without waiting for Resume/i),
+      expect.objectContaining({ walkthrough: expect.objectContaining({ kind: 'case', mode, caseStepId: expect.any(String) }) }));
+  }
 });
 
 it('routes proxy verdicts only for the viewed step and mirrors both outcomes', async () => {

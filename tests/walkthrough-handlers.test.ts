@@ -407,6 +407,24 @@ it.each(['wait', 'queue'])('files a %s case with immutable ink and clears only l
   expect(planAttachmentManager.add).toHaveBeenCalledTimes(1);
 });
 
+it('authorizes immediate Fix now replay during doodle pause without advancing the walkthrough', async () => {
+  const { manager, record, step, invoke } = issueSetup();
+  await invoke('walkthrough:interject', 'owner', record.id, step.id, 'pause', '');
+  manager.ink(record.id, step.id, 'f', { tool: 'pen', points: [{ x: 5, y: 6 }] }, '#112233');
+  const input = manager.waitInput(record.id);
+  await invoke('walkthrough:fileIssue', 'owner', record.id, step.id, 'f', 'Problem', 'Details', 'wait');
+  const caseId = manager.getActive()!.issues![0].caseStepId!;
+  await expect(input).resolves.toMatchObject({
+    kind: 'case', mode: 'wait', caseStepId: caseId, text: expect.stringMatching(/re-demo this case now.*without waiting for Resume/i),
+  });
+  expect(() => manager.setStatus(record.id, 'running')).toThrow(/case/);
+  manager.updateStep(record.id, caseId, { seeding: false });
+  manager.updateStep(record.id, caseId, { outcome: 'pass' });
+  expect(manager.getActive()?.status).toBe('paused');
+  manager.setStatus(record.id, 'running');
+  expect(manager.getActive()?.status).toBe('running');
+});
+
 it('keeps Fix now paused when an earlier auto-pause notification fails late', async () => {
   const { manager, record, step, invoke, send } = issueSetup();
   let fail!: (err: Error) => void;

@@ -551,7 +551,10 @@ export class WalkthroughManager extends EventEmitter {
         const issue: WalkthroughIssue = { author, title: title.trim(), detail: comment.trim(), planId: plan.id, humanId: plan.humanId, stepId, status: 'investigating' };
         (record.issues ??= []).push(issue);
         if (mode) {
-          const text = (mode === 'wait' ? 'Fix and re-demo before continuing' : 'Queued for later') +
+          const text = (mode === 'wait'
+            ? 'Fix and re-demo this case now, even while paused, without waiting for Resume. '
+              + 'Record the case outcome with walkthrough_step_update. If still paused afterward, wait for Resume before advancing.'
+            : 'Queued for later') +
             ' · ' + (issue.humanId ?? issue.planId) + ' · ' + comment.trim();
           const caseStepId = this.addCase(record, step, title, mode);
           issue.caseStepId = caseStepId;

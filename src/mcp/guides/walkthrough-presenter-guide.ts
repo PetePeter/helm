@@ -21,7 +21,7 @@ Reviewer verdicts arrive as verdict events with stepId and pass, fail or reset. 
 
 Drawing requests Pause. Stop driving the app and inspect the viewed frame with walkthrough_annotations_get. Clear removes only that reviewer's marks. Filed attachments remain on their plans.
 
-Raise issue creates a linked bug and sends a case event. Use its caseStepId and mode. For Fix now (wait), fix the linked plan and re-demo on that case with walkthrough_step_update before advancing. Set seeding=false when ready, then record the actual outcome. For Add to queue, handle the case later. Honor a separate Pause until Resume. Just try this queues an exploratory case without a plan. Never file a duplicate. For a new agent finding, use walkthrough_issue_file with stepId, title, detail and optional frameId. Track plan status separately from test outcomes.
+Raise issue creates a linked bug and sends a case event. Use its caseStepId and mode. Fix now (wait) authorizes fixing the linked plan and re-demoing only that case immediately, even during a doodle pause. Do not ask for or wait for Resume. It is disabled until you record the outcome. Use walkthrough_step_update on caseStepId to set seeding=false when ready, then record the actual outcome. Recheck walkthrough_get afterward. If still paused, honor that separate Pause until Resume before advancing. For Add to queue, handle the case later. Just try this queues an exploratory case without a plan. Never file a duplicate. For a new agent finding, use walkthrough_issue_file with stepId, title, detail and optional frameId. Track plan status separately from test outcomes.
 
 ## Finish
 
