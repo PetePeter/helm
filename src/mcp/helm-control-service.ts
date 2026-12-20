@@ -31,6 +31,7 @@ import { HelmContextService } from './services/helm-context-service.js';
 import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { attachFactoryWorkerChecks } from '../session/factory-worker-check.js';
+import { keepWarmAfterMs } from '../session/keep-warmer.js';
 import { attachIdleSequenceManagerReaper } from '../session/factory-idle-sm.js';
 import { resolveWorkingDirectory } from './services/working-dir-gate.js';
 import { isMobileSessionId } from '../mobile/mobile-identity.js';
@@ -1863,11 +1864,31 @@ export class HelmControlService extends EventEmitter {
   /** Close idle sequence managers with no team (factory-idle-sm.ts); the profile runtime starts it, once. */
   startIdleSequenceManagerReaper(): void {
     this.stopIdleSmReaper();
-    this.stopIdleSmReaper = attachIdleSequenceManagerReaper({
+    const stopManagers = attachIdleSequenceManagerReaper({
       sessions: () => this.sessionManager.getAllSessions(),
       notify: (sessionId, text) => this.sessionDelivery.sendTextToSession(sessionId, text, HELM_SENDER),
       now: Date.now,
     });
+    // Check more often than the ten-second cache margin. Never ping helpers to extend it.
+    const helpers = setInterval(() => this.closeIdleHelpers(), 5_000);
+    helpers.unref?.();
+    this.stopIdleSmReaper = () => { stopManagers(); clearInterval(helpers); };
+  }
+
+  private closeIdleHelpers(): void {
+    const now = Date.now();
+    for (const session of this.sessionManager.getAllSessions()) {
+      if (!session.helperForFactoryId || session.frozen) continue;
+      // The grey idle threshold can be longer than a CLI's entire cache window.
+      if (session.activityLevel !== 'idle' && session.activityLevel !== 'inactive') continue;
+      const anchor = session.lastPromptAt ?? session.createdAt;
+      if (!anchor || now - anchor < keepWarmAfterMs(this.configLoader.getCliTypeEntry(session.cliType))) continue;
+      try {
+        this.sessionService.hardCloseSession(session.id);
+      } catch (error) {
+        logger.warn(`[Factory] Could not close idle helper ${session.id}: ${error}`);
+      }
+    }
   }
 
   /** Re-send a row in the change feed when a background transcript read changes its context. */

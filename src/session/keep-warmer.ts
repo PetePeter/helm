@@ -109,7 +109,7 @@ export class KeepWarmer {
     const live = new Set(sessions.map(s => s.id));
     for (const id of [...this.sleep.keys()]) if (!live.has(id)) this.sleep.delete(id);
     for (const session of sessions) {
-      if (session.comfyUiTool) continue;
+      if (session.comfyUiTool || session.helperForFactoryId) continue;
       if (!session.keepWarm) { this.lastPingAt.delete(session.id); this.sleep.delete(session.id); continue; }
       // Green = a hook fired within the last few minutes: a tool or thinking is still running, so a
       // ping would only queue behind it. Green cannot stick (blue 10 min after the last hook).

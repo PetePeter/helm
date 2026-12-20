@@ -30,6 +30,52 @@ async function setup(factoryOptions: { maxWorkers?: number } = {}) {
   return { h, factory, fm, sm, plan, call, spawnWorker };
 }
 
+describe('factory_spawn: helper', () => {
+  const task = { roleId: 'helper', cliTypeId: 'claude-code', stallReason: 'Build is blocked', prompt: 'Recover the build' };
+
+  it('requires the owning FM, blocker and task, and shares worker capacity without worker restrictions', async () => {
+    const { h, factory, fm, sm, call, spawnWorker } = await setup({ maxWorkers: 1 });
+    await expect(h.service.factorySpawn(sm.sessionId, task)).rejects.toThrow(/factory manager/);
+    await expect(h.service.factorySpawn(fm.id, { ...task, stallReason: ' ' })).rejects.toThrow(/stallReason/);
+    await expect(h.service.factorySpawn(fm.id, { ...task, prompt: '' })).rejects.toThrow(/prompt/);
+    const result = await call(fm.id, task) as { sessionId: string };
+    const helper = h.sessions.get(result.sessionId)!;
+    expect(helper).toMatchObject({ helperForFactoryId: factory.id, reportsTo: fm.id, hidden: false });
+    expect(helper.factoryRoleId).toBeUndefined();
+    expect(helper.factoryId).toBeUndefined();
+    expect(helper.factoryBranch).toBeUndefined();
+    await expect(spawnWorker()).rejects.toThrow(/maxWorkers/);
+  });
+
+  it('closes only settled helpers before expiry and respects a new prompt', async () => {
+    const { h, fm, sm } = await setup();
+    const { sessionId } = await h.service.factorySpawn(fm.id, task);
+    const helper = h.sessions.get(sessionId)!;
+    vi.useFakeTimers();
+    try {
+      h.service.startIdleSequenceManagerReaper();
+      Object.assign(helper, { lastPromptAt: Date.now() - 3_580_000, activityLevel: 'idle' });
+      Object.assign(h.sessions.get(sm.sessionId)!, { lastPromptAt: helper.lastPromptAt, activityLevel: 'idle' });
+      vi.advanceTimersByTime(5_000);
+      expect(h.sessions.has(sessionId)).toBe(true);
+      helper.activityLevel = 'active';
+      vi.advanceTimersByTime(5_000);
+      expect(h.sessions.has(sessionId)).toBe(true);
+      helper.activityLevel = 'inactive';
+      helper.lastPromptAt = Date.now();
+      vi.advanceTimersByTime(5_000);
+      expect(h.sessions.has(sessionId)).toBe(true);
+      helper.lastPromptAt -= 3_580_000;
+      vi.advanceTimersByTime(5_000);
+      expect(h.sessions.has(sessionId)).toBe(false);
+      expect(h.sessions.has(sm.sessionId)).toBe(true);
+    } finally {
+      h.service.dispose();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('factory_spawn: a worker', () => {
   it('gets a worktree P-<plan>-<slug> cut from the target branch, and works in it', async () => {
     const { h, factory, sm, plan, spawnWorker } = await setup();

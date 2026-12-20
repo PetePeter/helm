@@ -37,6 +37,7 @@ import type { HelmSessionService } from './helm-session-service.js';
 import { factoryCapOf, QUOTA_UNKNOWN_MAX_WORKERS, quotaCapVerdict } from '../../session/quota-cap.js';
 
 export interface FactorySpawnParams {
+  stallReason?: string;
   /** Optional when the caller is itself in a factory; the new session joins that one. */
   factoryId?: string;
   /** Required for a role that writes in a worktree (a worker): its plan, e.g. P-1234. */
@@ -363,7 +364,7 @@ export class HelmFactoryService {
     });
     const spawned = this.deps.sessionManager.getSession(result.sessionId)?.name ?? result.sessionId;
     this.factories().recordEvent(factory.id, {
-      at: Date.now(), kind: 'spawn', text: `${caller.name} started ${spawned} (${result.roleId})`,
+      at: Date.now(), kind: 'spawn', text: `${caller.name} started ${spawned} (${result.roleId})${params.stallReason ? ': ' + params.stallReason.trim() : ''}`,
       sessionId: result.sessionId, ...(result.planId ? { planId: result.planId } : {}),
     });
     // A member working a sequence makes it the factory's: it stays counted after the member closes.
@@ -390,19 +391,41 @@ export class HelmFactoryService {
   }
 
   private async spawnLocked(caller: SessionInfo, factory: Factory, params: FactorySpawnParams): Promise<FactorySpawnResult> {
-    const role = this.roles().resolve(params.roleId);
+    // Existing custom roles named helper retain their usual restrictions without an explicit stall request.
+    const helper = params.roleId === 'helper' && (params.stallReason !== undefined || !this.roles().get('helper'));
+    if (helper) {
+      if (caller.factoryRoleId !== FACTORY_MANAGER_ROLE_ID || caller.factoryId !== factory.id) {
+        throw new Error('Only the factory manager of this factory can start a helper');
+      }
+      if (!params.stallReason?.trim() || !params.prompt?.trim()) throw new Error('A helper requires stallReason and prompt');
+      if (params.planId || params.sequence || params.reviewOf || params.uatRound) throw new Error('A helper cannot take a plan, sequence, review or UAT round');
+    } else if (params.stallReason !== undefined) throw new Error('stallReason is only for a helper');
+    const role = this.roles().resolve(helper ? 'worker' : params.roleId);
     if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
     if (role.id === FACTORY_MANAGER_ROLE_ID) throw new Error('A factory manager is the root of its factory: create it with session_create (roleId + factoryId), not factory_spawn');
-    this.requireChainOfCommand(caller, factory, role);
+    if (!helper) this.requireChainOfCommand(caller, factory, role);
     // The user's per-factory pool for this role decides the engine; the spawner's pick is only a preference.
     const chosen = this.poolTool(factory, role.id, params.cliTypeId) ?? params.cliTypeId;
     if (!chosen) throw new Error(`cliTypeId is required: factory "${factory.name}" has no tool pool for the ${role.id} role`);
     const cliTypeId = this.deps.resolveCliTypeId(chosen);
     if (!cliTypeId) throw new Error(`Unknown CLI type: ${chosen}`);
-    const weak = await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
+    const weak = helper ? undefined : await this.enforcementToRecord(cliTypeId, role, `${factory.name} (spawn by ${caller.name})`);
     const roleEnforcement = weak?.level;
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
+
+    if (helper) {
+      this.checkWorkerCap(factory, role);
+      this.checkQuota(cliTypeId, role);
+      const created = this.deps.sessionService.spawnCli(cliTypeId, factoryRepoDir(factory, project), params.name?.trim() || 'Factory helper', {
+        creatorSessionId: caller.id, expectsResponse: true,
+        initialPrompt: `You are a factory helper with ad-hoc permissions. Resolve this blocker and report to ${caller.id} via session_send_text before going idle. Helm closes idle helpers before cache expiry.\nBlocker: ${params.stallReason}\n${params.prompt}`,
+      });
+      this.deps.sessionManager.updateSession(created.id, {
+        helperForFactoryId: factory.id, createdBySessionId: caller.id, reportsTo: caller.id, hidden: false,
+      });
+      return { sessionId: created.id, factoryId: factory.id, roleId: 'helper' };
+    }
 
     const needsPlan = ownsWorktree(role);
     const plan = params.planId ? this.planFor(params.planId, factory) : null;
@@ -1303,7 +1326,9 @@ export class HelmFactoryService {
     const resolve = (id: string) => this.deps.resolveCliTypeId(id) ?? id;
     const running = new Map<string, number>();
     for (const s of this.deps.sessionManager.getAllSessions()) {
-      if (s.factoryId !== factory.id || s.factoryRoleId !== roleId) continue;
+      if (s.helperForFactoryId
+        ? s.helperForFactoryId !== factory.id || roleId !== 'worker'
+        : s.factoryId !== factory.id || s.factoryRoleId !== roleId) continue;
       const id = resolve(s.cliType);
       running.set(id, (running.get(id) ?? 0) + 1);
     }
@@ -1311,6 +1336,7 @@ export class HelmFactoryService {
   }
 
   private isWorker(session: SessionInfo): boolean {
+    if (session.helperForFactoryId) return true;
     const role = session.factoryRoleId ? this.roles().get(session.factoryRoleId) : undefined;
     return !!role && ownsWorktree(role);
   }
@@ -1319,7 +1345,7 @@ export class HelmFactoryService {
   private checkWorkerCap(factory: Factory, role: RoleDefinition): void {
     if (!ownsWorktree(role)) return;
     const running = this.deps.sessionManager.getAllSessions().filter(s =>
-      s.factoryId === factory.id && this.isWorker(s)).length;
+      (s.helperForFactoryId ?? s.factoryId) === factory.id && this.isWorker(s)).length;
     if (running >= factory.maxWorkers) {
       throw new Error(`Factory "${factory.name}" already runs ${running} of ${factory.maxWorkers} workers: merge or close one first, or raise maxWorkers with factory_update`);
     }

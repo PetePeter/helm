@@ -165,5 +165,6 @@ describe('factoryRoleId persistence', () => {
     const base = { id: 's', name: 'S', cliType: 'c', processId: 1 };
     expect(serializeSession({ ...base, factoryRoleId: 'worker' })).toMatchObject({ factoryRoleId: 'worker' });
     expect(serializeSession(base)).not.toHaveProperty('factoryRoleId');
+    expect(serializeSession({ ...base, helperForFactoryId: 'f' })).toMatchObject({ helperForFactoryId: 'f' });
   });
 });

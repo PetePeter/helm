@@ -1196,6 +1196,7 @@ export async function callMcpTool(
         return service.factoryCloseCheck(asString(args.factoryId, 'factoryId is required'), typeof args.sequenceId === 'string' ? args.sequenceId : undefined);
       case 'factory_spawn':
         return service.factorySpawn(requireCallerSession(authContext, 'factory_spawn'), {
+          ...(args.stallReason !== undefined ? { stallReason: asString(args.stallReason, 'stallReason must be a string') } : {}),
           ...(args.factoryId !== undefined ? { factoryId: asString(args.factoryId, 'factoryId must be a string') } : {}),
           ...(args.planId !== undefined ? { planId: asString(args.planId, 'planId must be a string') } : {}),
           ...(args.sequence !== undefined ? { sequence: asString(args.sequence, 'sequence must be a string') } : {}),

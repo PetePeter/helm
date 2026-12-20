@@ -33,6 +33,12 @@ function setup(patch: Record<string, unknown> = {}) {
 }
 
 describe('KeepWarmer', () => {
+  it('never renews the cache of a temporary factory helper', async () => {
+    const { warmer, sent } = setup({ helperForFactoryId: 'factory' });
+    await warmer.tick();
+    expect(sent).toEqual([]);
+  });
+
   it("pings 10 s before each CLI type's cache timer lapses, never when Off", () => {
     expect(keepWarmAfterMs({ cacheExpireMinutes: 5 })).toBe(290_000);
     expect(keepWarmAfterMs(undefined)).toBe(3_590_000);

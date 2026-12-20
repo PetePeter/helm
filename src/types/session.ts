@@ -194,6 +194,8 @@ export interface SessionInfo {
   roleEnforcement?: 'partial' | 'none';
   /** The Factory instance (docs/software-factory.md) this session works in. Absent = in none. Persists. */
   factoryId?: string;
+  /** Accounting only. Helpers have normal ad-hoc permissions. */
+  helperForFactoryId?: string;
   /** A factory manager or sequence manager that has put a question to the user (factory_ask) and appears as its own row until factory_settle. Persists. */
   surfaced?: boolean;
   /** The git branch a factory session works on in its Helm worktree (case kept: workingDir is normalised). Persists. */

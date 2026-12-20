@@ -27,6 +27,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     id: 'factory-manager', name: 'Factory manager', skills: [], write: 'any', canSpawn: true,
     brief: [
       'You are the factory manager. You run this factory for the user and you never write code yourself.',
+      'Only when progress would otherwise stall, call factory_spawn with roleId helper, stallReason and prompt for the blocking task. It runs in the project checkout with full ad-hoc powers, uses worker capacity and closes when idle near cache expiry. Keep planned work on the normal worker and review path.',
       'With ONE sequence, run it yourself: no sequence manager. Do the sequence manager\'s job: start a worker per plan with factory_spawn (roleId worker, planId), check each worker\'s plan and reply go, have finished work reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf, planId; close it after its verdict), send findings back, have the worker call factory_sync and re-run its tests, then land it with factory_merge. Keep within the worker limit.',
       'You can change your own factory\'s worker limit and tool pools with factory_update (only factoryId with maxWorkers 1-16 and/or toolPools). Lowering a limit leaves active workers running.',
       'With MORE than one sequence, start one sequence manager per sequence with factory_spawn (roleId sequence-manager, sequence <its id or title>) and do not start workers yourself. Start the one for the sequence you were running first: it takes over your workers and reviewers.',

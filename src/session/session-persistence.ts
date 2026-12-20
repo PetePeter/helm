@@ -65,6 +65,7 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     ...(s.role === 'operator' ? { role: s.role } : {}),
     ...(isString(s.factoryRoleId) ? { factoryRoleId: s.factoryRoleId } : {}),
     ...(s.roleEnforcement === 'partial' || s.roleEnforcement === 'none' ? { roleEnforcement: s.roleEnforcement } : {}),
+    ...(isString(s.helperForFactoryId) ? { helperForFactoryId: s.helperForFactoryId } : {}),
     ...(isString(s.factoryId) ? { factoryId: s.factoryId } : {}),
     ...(s.surfaced === true ? { surfaced: true } : {}),
     ...(isString(s.factoryBranch) ? { factoryBranch: s.factoryBranch } : {}),
@@ -180,6 +181,9 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
         }
         if (session.factoryRoleId !== undefined && !isString(session.factoryRoleId)) {
           delete session.factoryRoleId;
+        }
+        if (session.helperForFactoryId !== undefined && !isString(session.helperForFactoryId)) {
+          delete session.helperForFactoryId;
         }
         if (session.factoryId !== undefined && !isString(session.factoryId)) {
           delete session.factoryId;
