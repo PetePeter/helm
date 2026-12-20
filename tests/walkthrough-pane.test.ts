@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { installKeyRouter } from '../renderer/keyboard/router.js';
 import { mount, flushPromises } from '@vue/test-utils';
+import { reactive } from 'vue';
 import { createPinia } from 'pinia';
 import { expect, it, vi } from 'vitest';
 import StepContent from '../renderer/components/dock/walkthrough/StepContent.vue';
@@ -9,7 +10,9 @@ import { artifactsClient, walkthroughClient } from '../renderer/ipc/clients.js';
 import { useWalkthroughStore } from '../renderer/stores/walkthrough.js';
 import type { Walkthrough } from '../src/types/walkthrough.js';
 
-vi.mock('../renderer/stores/app.js', () => ({ useAppStore: () => ({ state: { activeSessionId: 's' } }) }));
+const state = reactive({ activeSessionId: 's' });
+const records = new Map<string, Walkthrough>();
+vi.mock('../renderer/stores/app.js', () => ({ useAppStore: () => ({ state }) }));
 vi.mock('../renderer/ipc/clients.js', () => ({
   artifactsClient: { artifactPrepareRender: vi.fn(async () => 'token') },
   walkthroughClient: {
@@ -19,7 +22,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
       store.bySession.set(session, { ...record, userViewedStepId: target ?? record.steps.at(-1)?.id });
     }),
     walkthroughSetLayout: vi.fn(),
-    walkthroughList: async () => [],
+    walkthroughList: async (id: string) => records.has(id) ? [records.get(id)!] : [],
     onWalkthroughChanged: () => () => {},
     walkthroughFrame: async () => 'data:image/png;base64,AAAA',
   },
@@ -163,7 +166,7 @@ it('routes only focused Alt navigation and preserves the input and native word e
     await flushPromises();
     const input = pane.get('input').element;
     input.focus();
-    input.value = 'two words';
+    await pane.get('input').setValue('two words');
     const key = (key: string, mods: KeyboardEventInit = { altKey: true }) =>
       input.dispatchEvent(new KeyboardEvent('keydown', { key, ...mods, bubbles: true, cancelable: true }));
     expect(key('ArrowLeft')).toBe(true);
@@ -187,5 +190,38 @@ it('routes only focused Alt navigation and preserves the input and native word e
   } finally {
     stop();
     pane.unmount();
+  }
+});
+
+it('restores independent drafts after switching and starts a replacement empty', async () => {
+  const alpha: Walkthrough = {
+    sessionId: 'a', id: 'one', title: 'Alpha', status: 'running', layout: 'frame',
+    source: 'live', createdAt: 1, targetDir: '', steps: [],
+  };
+  records.set('a', alpha);
+  records.set('b', { ...alpha, sessionId: 'b', id: 'two', title: 'Bravo' });
+  state.activeSessionId = 'a';
+  const pane = mount(WalkthroughPane, { global: { plugins: [createPinia()] } });
+  try {
+    await flushPromises();
+    await pane.get('input').setValue('keep me');
+    state.activeSessionId = 'b';
+    await flushPromises();
+    expect(pane.get('input').element.value).toBe('');
+    await pane.get('input').setValue('bravo draft');
+    state.activeSessionId = 'a';
+    await flushPromises();
+    expect(pane.get('input').element.value).toBe('keep me');
+    records.set('a', { ...alpha, id: 'new' });
+    state.activeSessionId = 'b';
+    await flushPromises();
+    expect(pane.get('input').element.value).toBe('bravo draft');
+    state.activeSessionId = 'a';
+    await flushPromises();
+    expect(pane.get('input').element.value).toBe('');
+  } finally {
+    pane.unmount();
+    state.activeSessionId = 's';
+    records.clear();
   }
 });

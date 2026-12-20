@@ -72,3 +72,18 @@ it('keeps rapid seeks ahead of stale events and follows again after jumping live
   expect(store.viewedStep('owner')).toEqual(store.currentStep('owner'));
   store.$dispose();
 });
+
+it('clears drafts on live end and when a reload finds no active walkthrough', async () => {
+  const { store, record, publish } = setup();
+  publish(record);
+  store.drafts.set('owner', 'keep me');
+  publish({ ...record, title: 'Updated' });
+  expect(store.drafts.get('owner')).toBe('keep me');
+  publish({ ...record, status: 'ended' });
+  expect(store.drafts.has('owner')).toBe(false);
+  publish({ ...record, id: 'next' });
+  store.drafts.set('owner', 'another');
+  await store.load('owner');
+  expect(store.drafts.has('owner')).toBe(false);
+  store.$dispose();
+});

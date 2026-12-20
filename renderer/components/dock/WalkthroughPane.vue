@@ -15,6 +15,12 @@ const app = useAppStore();
 const store = useWalkthroughStore();
 const session = computed(() => app.state.activeSessionId);
 const record = computed(() => session.value ? store.active(session.value) : null);
+const draft = computed({
+  get: () => record.value ? store.drafts.get(record.value.sessionId) ?? '' : '',
+  set: (value: string) => {
+    if (record.value) store.drafts.set(record.value.sessionId, value);
+  },
+});
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
 
@@ -108,7 +114,7 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <strong>{{ record.title }}</strong>
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
-      <input :key="record.id" aria-label="Walkthrough input" placeholder="Type or dictate…">
+      <input :key="record.id" v-model="draft" aria-label="Walkthrough input" placeholder="Type or dictate…">
       <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
         <option value="frame">Frame</option>
         <option value="slides">Slides</option>

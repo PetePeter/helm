@@ -6,12 +6,18 @@ import { walkthroughClient } from '../ipc/clients.js';
 export const useWalkthroughStore = defineStore('walkthrough', () => {
   const bySession = shallowReactive(new Map<string, Walkthrough>());
   const pending = new Map<string, symbol>();
+  const drafts = shallowReactive(new Map<string, string>());
+
+  function setActive(sessionId: string, current?: Walkthrough) {
+    if (!current || current.id !== bySession.get(sessionId)?.id) drafts.delete(sessionId);
+    if (current) bySession.set(sessionId, current);
+    else bySession.delete(sessionId);
+  }
 
   function changed(record: Walkthrough) {
     if (record.status === 'ended' && bySession.get(record.sessionId)?.id !== record.id) return;
     pending.delete(record.sessionId);
-    if (record.status === 'ended') bySession.delete(record.sessionId);
-    else bySession.set(record.sessionId, record);
+    setActive(record.sessionId, record.status === 'ended' ? undefined : record);
   }
   onScopeDispose(walkthroughClient.onWalkthroughChanged(changed));
 
@@ -23,8 +29,7 @@ export const useWalkthroughStore = defineStore('walkthrough', () => {
       const records = await walkthroughClient.walkthroughList(sessionId);
       if (pending.get(sessionId) !== request) return;
       const current = records.find(record => record.status !== 'ended');
-      if (current) bySession.set(sessionId, current);
-      else bySession.delete(sessionId);
+      setActive(sessionId, current);
     } finally {
       if (pending.get(sessionId) === request) pending.delete(sessionId);
     }
@@ -61,5 +66,5 @@ export const useWalkthroughStore = defineStore('walkthrough', () => {
     }
   }
 
-  return { bySession, load, active, steps, currentStep, viewedStep, seek };
+  return { bySession, drafts, load, active, steps, currentStep, viewedStep, seek };
 });
