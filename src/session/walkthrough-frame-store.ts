@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { open, writeFile } from 'node:fs/promises';
+import { readWalkthroughFile } from './walkthrough-file.js';
+import { writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { logger } from '../utils/logger.js';
 import { atomicWriteFileSync, isRecord } from './persistence-utils.js';
@@ -24,23 +25,7 @@ async function snapshot(source: string | Uint8Array): Promise<Buffer> {
     checkSize(source.byteLength);
     return Buffer.from(source);
   }
-  const file = await open(source, 'r');
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error('Expected a regular frame file');
-    checkSize(stat.size);
-    // Bound the read even if the source grows after stat.
-    const bytes = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
-      if (!bytesRead) throw new Error('Frame truncated during read');
-      offset += bytesRead;
-    }
-    return bytes;
-  } finally {
-    await file.close();
-  }
+  return readWalkthroughFile(source, MAX_FRAME_BYTES, 'frame');
 }
 
 function checkOwner(id: string): void {

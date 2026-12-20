@@ -19,7 +19,7 @@ export function validStep(value: unknown): value is WalkthroughStep {
 function validRecord(value: unknown): value is Walkthrough {
   return isRecord(value) && isString(value.id) && isString(value.sessionId) && isNumber(value.createdAt)
     && isAnyString(value.title) && isAnyString(value.targetDir)
-    && (value.source === 'live' || value.source === 'saved')
+    && (value.source === 'live' || value.source === 'saved' || value.source === 'design')
     && ['running', 'paused', 'ended'].some(status => value.status === status)
     && ['frame', 'slides', 'sidebar'].some(layout => value.layout === layout)
     && Array.isArray(value.steps) && value.steps.every(validStep);

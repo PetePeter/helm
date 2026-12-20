@@ -13,6 +13,11 @@ export const REQUIRED_PLAN_DESCRIPTION_SECTIONS = [
   'Acceptance Criteria',
 ];
 
+const walkthroughContentPath = {
+  type: 'string',
+  description: 'Snapshot a UTF-8 .md or .html file under targetDir (1 MiB max) instead of content. Use framePath for PNG/JPEG.',
+} as const;
+
 const walkthroughContent = {
   type: 'object',
   properties: {
@@ -1374,7 +1379,7 @@ export const MCP_TOOLS: McpTool[] = [
       type: 'object',
       properties: {
         title: { type: 'string' },
-        source: { type: 'string', enum: ['live', 'saved'] },
+        source: { type: 'string', enum: ['live', 'saved', 'design'] },
         targetDir: { type: 'string' },
       },
       required: ['title', 'source', 'targetDir'],
@@ -1389,6 +1394,7 @@ export const MCP_TOOLS: McpTool[] = [
       type: 'object',
       properties: {
         content: walkthroughContent,
+        contentPath: walkthroughContentPath,
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         label: { type: 'string' },
         path: { type: 'string' },
@@ -1406,6 +1412,7 @@ export const MCP_TOOLS: McpTool[] = [
       type: 'object',
       properties: {
         content: walkthroughContent,
+        contentPath: walkthroughContentPath,
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         stepId: { type: 'string' },
         outcome: { type: 'string', enum: ['pending', 'pass', 'fail', 'evidence'] },

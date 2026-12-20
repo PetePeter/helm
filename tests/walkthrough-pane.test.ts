@@ -3,13 +3,15 @@ import { installKeyRouter } from '../renderer/keyboard/router.js';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { expect, it, vi } from 'vitest';
+import StepContent from '../renderer/components/dock/walkthrough/StepContent.vue';
 import WalkthroughPane from '../renderer/components/dock/WalkthroughPane.vue';
-import { walkthroughClient } from '../renderer/ipc/clients.js';
+import { artifactsClient, walkthroughClient } from '../renderer/ipc/clients.js';
 import { useWalkthroughStore } from '../renderer/stores/walkthrough.js';
 import type { Walkthrough } from '../src/types/walkthrough.js';
 
 vi.mock('../renderer/stores/app.js', () => ({ useAppStore: () => ({ state: { activeSessionId: 's' } }) }));
 vi.mock('../renderer/ipc/clients.js', () => ({
+  artifactsClient: { artifactPrepareRender: vi.fn(async () => 'token') },
   walkthroughClient: {
     walkthroughSetViewedStep: vi.fn(async (session: string, id: string, target: string | null) => {
       const store = useWalkthroughStore();
@@ -90,6 +92,54 @@ it('saves the layout for the active walkthrough and keeps a sidebar jump local',
   log.mockRestore();
   expect(pane.text()).toContain('Step 2 / 2');
   pane.unmount();
+});
+
+it.each(['frame', 'slides', 'sidebar'] as const)('contains design steps in %s', async layout => {
+  const pinia = createPinia();
+  const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
+  await flushPromises();
+  const store = useWalkthroughStore(pinia);
+  const record: Walkthrough = {
+    sessionId: 's', id: 'w', title: 'Design', status: 'running', layout, source: 'design',
+    createdAt: 1, targetDir: '', steps: [{
+      id: 'one', index: 1, label: 'Plan', path: '', intent: '', note: '', outcome: 'pending',
+      content: { format: 'md', body: '```mermaid\ngraph LR\nA-->B\n```' },
+    }],
+  };
+  store.bySession.set('s', record);
+  await flushPromises();
+  expect(pane.get('iframe').attributes()).toMatchObject({ sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', src: 'helm-artifact://doc/?k=token' });
+  expect(artifactsClient.artifactPrepareRender).toHaveBeenLastCalledWith(expect.stringContaining('class="mermaid"'));
+  store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], frameAttachmentId: 'pic',
+    content: { format: 'html', body: '<b id="untrusted">Mock</b>' } }] });
+  await flushPromises();
+  expect(artifactsClient.artifactPrepareRender).toHaveBeenLastCalledWith(expect.stringContaining('untrusted'));
+  expect(pane.find('#untrusted').exists()).toBe(false);
+  await pane.get('button[aria-label="Show frame"]').trigger('click');
+  expect(pane.get('img').attributes('src')).toContain('data:image');
+  await pane.get('button[aria-label="Show content"]').trigger('click');
+  expect(pane.get('iframe').isVisible()).toBe(true);
+  pane.unmount();
+});
+
+it('discards late documents and reports preparation errors without displaying stale content', async () => {
+  const prepare = vi.mocked(artifactsClient.artifactPrepareRender);
+  let finish!: (nonce: string) => void;
+  prepare.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = mount(StepContent, { props: { content: { format: 'md', body: 'one' }, hasFrame: false } });
+  await view.setProps({ content: { format: 'md', body: 'two' } });
+  finish('late');
+  await flushPromises();
+  expect(view.get('iframe').attributes('src')).toContain('token');
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  prepare.mockRejectedValueOnce(new Error('offline'));
+  await view.setProps({ content: { format: 'md', body: 'three' } });
+  await flushPromises();
+  expect(view.find('iframe').exists()).toBe(false);
+  expect(view.get('[role="alert"]').text()).toContain('Could not load');
+  expect(log).toHaveBeenCalled();
+  log.mockRestore();
+  view.unmount();
 });
 
 it('routes only focused Alt navigation and preserves the input and native word editing', async () => {

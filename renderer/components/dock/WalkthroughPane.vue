@@ -8,6 +8,7 @@ import { walkthroughClient } from '../../ipc/clients.js';
 import type { WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
+import StepContent from './walkthrough/StepContent.vue';
 import StepCard from './walkthrough/StepCard.vue';
 
 const app = useAppStore();
@@ -136,8 +137,10 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
     <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
                v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps }" @jump="seek">
       <div class="stage">
-        <img v-if="image" :src="image" :alt="step.label" @error="image = ''; frameMessage = 'Could not display this frame.'">
-        <span v-else>{{ frameMessage }}</span>
+        <StepContent :key="step.id" :content="step.content" :has-frame="!!step.frameAttachmentId">
+          <img v-if="image" :src="image" :alt="step.label" @error="image = ''; frameMessage = 'Could not display this frame.'">
+          <span v-else>{{ frameMessage }}</span>
+        </StepContent>
       </div>
       <StepCard v-if="record.layout === 'frame'" :step="step" />
     </component>

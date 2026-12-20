@@ -357,6 +357,13 @@ function resolvePeerSendTarget(service: HelmControlService, ref: unknown): { pee
   return service.lookupSession(ref)?.remote ?? null;
 }
 
+function walkthroughPaths(args: Record<string, unknown>) {
+  return [
+    args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'),
+    args.contentPath === undefined ? undefined : asString(args.contentPath, 'Invalid contentPath'),
+  ] as const;
+}
+
 function walkthroughContent(value: unknown) {
   if (value === undefined) return {};
   const content = asRecord(value);
@@ -1041,7 +1048,7 @@ export async function callMcpTool(
         return service.walkthrough.start({
           sessionId: requireCallerSession(authContext, name),
           title: asString(args.title, 'title is required'),
-          source: asEnum(args.source, ['live', 'saved'], 'source'),
+          source: asEnum(args.source, ['live', 'saved', 'design'], 'source'),
           targetDir: asString(args.targetDir, 'targetDir is required'),
         });
       case 'walkthrough_step':
@@ -1050,13 +1057,13 @@ export async function callMcpTool(
           label: asString(args.label, 'label is required'),
           path: asString(args.path, 'path is required'),
           intent: asString(args.intent, 'intent is required'),
-        }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));
+        }, ...walkthroughPaths(args));
       case 'walkthrough_step_update':
         return service.walkthrough.update(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'), {
           ...walkthroughContent(args.content),
           outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome'),
           ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
-        }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));
+        }, ...walkthroughPaths(args));
       case 'walkthrough_follow_user':
         if (typeof args.follow !== 'boolean') throw new Error('follow must be a boolean');
         return service.walkthrough.followUser(requireCallerSession(authContext, name), args.follow);

@@ -1,5 +1,5 @@
 import { onTestFinished, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { symlinkSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
@@ -105,7 +105,7 @@ it('reports the view and restricts follow_user to a paused owner', async () => {
 it('advertises structured content for both step tools', () => {
   for (const name of ['walkthrough_step', 'walkthrough_step_update']) {
     expect(MCP_TOOLS.find(tool => tool.name === name)?.inputSchema).toMatchObject({
-      properties: { content: {
+      properties: { contentPath: { type: 'string' }, content: {
         type: 'object', required: ['format', 'body'],
         properties: { format: { enum: ['md', 'html'] }, body: { type: 'string' } },
       } },
@@ -126,4 +126,44 @@ it('validates content before adding or updating and replaces it on update', asyn
     await call('alice', 'step_update', { ...update, content });
     await expect(call('alice', 'get')).resolves.toMatchObject({ steps: [{ id: stepId, content }] });
   }
+});
+
+it('rejects an empty contentPath alongside inline content on add and update', async () => {
+  const { call, manager } = setup();
+  await call('alice', 'start', start);
+  const content = { format: 'md' as const, body: 'inline' };
+  const both = { contentPath: '', content };
+  await expect(call('alice', 'step', { ...step, ...both })).rejects.toThrow(/contentPath/);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  await expect(call('alice', 'step_update', { stepId, outcome: 'pass', ...both })).rejects.toThrow(/contentPath/);
+  const service = new HelmWalkthroughService(manager);
+  await expect(service.step('alice', { ...step, content }, undefined, '')).rejects.toThrow(/contentPath/);
+  await expect(service.update('alice', stepId, { content }, undefined, '')).rejects.toThrow(/contentPath/);
+  expect(manager.getActive()!.steps[0].content).toBeUndefined();
+});
+
+it('snapshots design source files on add and update within the target directory', async () => {
+  const { call, dir, manager } = setup();
+  await call('alice', 'start', { ...start, targetDir: dir, source: 'design' });
+  const contentPath = join(dir, 'plan.md');
+  writeFileSync(contentPath, '# Plan');
+  const { stepId } = await call('alice', 'step', { ...step, contentPath }) as { stepId: string };
+  writeFileSync(contentPath, Buffer.alloc(1024 * 1024 + 1));
+  const update = { stepId, outcome: 'pass', contentPath };
+  await expect(call('alice', 'step_update', update)).rejects.toThrow(/size|MiB/);
+  await expect(call('alice', 'step', { ...step, contentPath, content: { format: 'md', body: 'x' } })).rejects.toThrow(/both|either/i);
+  const other = setup().dir;
+  const outside = join(other, 'outside.md');
+  symlinkSync(other, join(dir, 'link'), 'junction');
+  await expect(call('alice', 'step', { ...step, contentPath: 'mock.png' })).rejects.toThrow(/contentPath/);
+  writeFileSync(outside, 'private');
+  await expect(call('alice', 'step_update', { ...update, contentPath: 'link/outside.md' })).rejects.toThrow(/targetDir/);
+  await expect(call('alice', 'step', { ...step, contentPath: outside })).rejects.toThrow(/targetDir/);
+  expect(manager.getActive()!.steps[0].content).toEqual({ format: 'md', body: '# Plan' });
+  const html = join(dir, 'mock.html');
+  writeFileSync(html, '<b>Mock</b>');
+  await call('alice', 'step_update', { ...update, contentPath: html });
+  rmSync(html);
+  const restored = new WalkthroughManager(createWalkthroughStore(dir));
+  expect(restored.get(manager.getActive()!.id)?.steps[0].content).toEqual({ format: 'html', body: '<b>Mock</b>' });
 });

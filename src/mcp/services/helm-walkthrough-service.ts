@@ -1,6 +1,28 @@
-import { extname } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { readWalkthroughFile } from '../../session/walkthrough-file.js';
 import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
 import type { AddStep, StartWalkthrough, StepUpdate } from '../../types/walkthrough.js';
+
+function requireInside(root: string, file: string) {
+  const local = relative(root, file);
+  if (!local || local === '..' || local.startsWith('..' + sep) || isAbsolute(local)) {
+    throw new Error('contentPath must be inside targetDir');
+  }
+}
+
+async function snapshotContent(targetDir: string, path: string, inline: StepUpdate['content']): Promise<NonNullable<StepUpdate['content']>> {
+  if (inline) throw new Error('Specify either content or contentPath, not both');
+  const extension = extname(path).toLowerCase();
+  if (extension !== '.md' && extension !== '.html') throw new Error('Expected a .md or .html contentPath');
+  const candidate = resolve(targetDir, path);
+  requireInside(targetDir, candidate);
+  const file = await realpath(candidate);
+  requireInside(await realpath(targetDir), file);
+  const bytes = await readWalkthroughFile(file, 1024 * 1024, 'content');
+  const body = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  return { format: extension === '.md' ? 'md' : 'html', body };
+}
 
 export class HelmWalkthroughService {
   constructor(private readonly manager: WalkthroughManager) {}
@@ -30,16 +52,18 @@ export class HelmWalkthroughService {
     return this.manager.addFrame(id, path, extension === '.png' ? 'image/png' : 'image/jpeg');
   }
 
-  async step(sessionId: string, input: AddStep, framePath?: string) {
-    const { id } = this.owned(sessionId);
+  async step(sessionId: string, input: AddStep, framePath?: string, contentPath?: string) {
+    const { id, targetDir } = this.owned(sessionId);
+    if (contentPath !== undefined) input = { ...input, content: await snapshotContent(targetDir, contentPath, input.content) };
     if (framePath) input = { ...input, frameAttachmentId: await this.storeFrame(id, framePath) };
     return { stepId: this.manager.addStep(id, input).id };
   }
 
-  async update(sessionId: string, stepId: string, patch: StepUpdate, framePath?: string) {
+  async update(sessionId: string, stepId: string, patch: StepUpdate, framePath?: string, contentPath?: string) {
     const active = this.owned(sessionId);
+    if (!active.steps.some(step => step.id === stepId)) throw new Error('Unknown walkthrough step');
+    if (contentPath !== undefined) patch = { ...patch, content: await snapshotContent(active.targetDir, contentPath, patch.content) };
     if (framePath) {
-      if (!active.steps.some(step => step.id === stepId)) throw new Error('Unknown walkthrough step');
       patch = { ...patch, frameAttachmentId: await this.storeFrame(active.id, framePath) };
     }
     return this.manager.updateStep(active.id, stepId, patch);

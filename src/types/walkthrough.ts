@@ -19,7 +19,7 @@ export interface Walkthrough {
   sessionId: string;
   title: string;
   targetDir: string;
-  source: 'live' | 'saved';
+  source: 'live' | 'saved' | 'design';
   status: WalkthroughStatus;
   layout: WalkthroughLayout;
   createdAt: number;
