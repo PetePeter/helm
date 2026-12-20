@@ -357,6 +357,17 @@ function resolvePeerSendTarget(service: HelmControlService, ref: unknown): { pee
   return service.lookupSession(ref)?.remote ?? null;
 }
 
+function walkthroughContent(value: unknown) {
+  if (value === undefined) return {};
+  const content = asRecord(value);
+  return {
+    content: {
+      format: asEnum(content.format, ['md', 'html'] as const, 'content.format'),
+      body: asStringValue(content.body, 'content.body must be a string'),
+    },
+  };
+}
+
 export async function callMcpTool(
   deps: McpToolDispatcherDeps,
   name: string,
@@ -1035,12 +1046,14 @@ export async function callMcpTool(
         });
       case 'walkthrough_step':
         return service.walkthrough.step(requireCallerSession(authContext, name), {
+          ...walkthroughContent(args.content),
           label: asString(args.label, 'label is required'),
           path: asString(args.path, 'path is required'),
           intent: asString(args.intent, 'intent is required'),
         }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));
       case 'walkthrough_step_update':
         return service.walkthrough.update(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'), {
+          ...walkthroughContent(args.content),
           outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome'),
           ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
         }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));

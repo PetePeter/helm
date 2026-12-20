@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
 import { createWalkthroughStore } from '../src/session/walkthrough-persistence.js';
 import { HelmWalkthroughService } from '../src/mcp/services/helm-walkthrough-service.js';
+import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { callMcpTool, type McpToolDispatcherDeps } from '../src/mcp/tools/dispatcher.js';
 
 const start = { title: 'Review', source: 'live', targetDir: 'project' };
@@ -57,9 +58,11 @@ it('stores frame snapshots on add and update and preserves the last frame on not
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
   writeFileSync(framePath, png);
   await call('alice', 'start', start);
-  const { stepId } = await call('alice', 'step', { ...step, framePath }) as { stepId: string };
+  const content = { format: 'md', body: '  **Stage 1**  \n- check' };
+  const { stepId } = await call('alice', 'step', { ...step, framePath, content }) as { stepId: string };
   const first = manager.getActive()!.steps[0].frameAttachmentId;
   expect(first).toBeTruthy();
+  await expect(call('alice', 'get')).resolves.toMatchObject({ steps: [{ content, frameAttachmentId: first }] });
   const id = manager.getActive()!.id;
   const originalPath = manager.getFrame(id, first!)!.path;
   const shared = manager.addStep(id, { ...step, frameAttachmentId: first });
@@ -73,9 +76,37 @@ it('stores frame snapshots on add and update and preserves the last frame on not
   await call('alice', 'step_update', { stepId, outcome: 'pass', note: 'done' });
   const record = manager.getActive()!;
   const second = record.steps[0].frameAttachmentId!;
+  const restored = new WalkthroughManager(createWalkthroughStore(dir));
+  expect(restored.get(id)?.steps[0]).toMatchObject({ content, frameAttachmentId: second });
   expect(second).not.toEqual(first);
   expect(readFileSync(manager.getFrame(record.id, second)!.path)).toEqual(png);
   await expect(call('bob', 'step', { ...step, framePath })).rejects.toThrow(/owner/);
   await expect(call('alice', 'step', { ...step, framePath })).rejects.toThrow();
   expect(manager.getActive()!.steps).toHaveLength(2);
+});
+
+it('advertises structured content for both step tools', () => {
+  for (const name of ['walkthrough_step', 'walkthrough_step_update']) {
+    expect(MCP_TOOLS.find(tool => tool.name === name)?.inputSchema).toMatchObject({
+      properties: { content: {
+        type: 'object', required: ['format', 'body'],
+        properties: { format: { enum: ['md', 'html'] }, body: { type: 'string' } },
+      } },
+    });
+  }
+});
+
+it('validates content before adding or updating and replaces it on update', async () => {
+  const { call } = setup();
+  await call('alice', 'start', start);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  const update = { stepId, outcome: 'pass' };
+  for (const content of [null, [], 'text', { format: 'txt', body: '' }, { format: 'md', body: 1 }]) {
+    await expect(call('alice', 'step', { ...step, content })).rejects.toThrow(/content/);
+    await expect(call('alice', 'step_update', { ...update, content })).rejects.toThrow(/content/);
+  }
+  for (const content of [{ format: 'html', body: '<b>Hello</b>' }, { format: 'md', body: '**Hello**' }]) {
+    await call('alice', 'step_update', { ...update, content });
+    await expect(call('alice', 'get')).resolves.toMatchObject({ steps: [{ id: stepId, content }] });
+  }
 });

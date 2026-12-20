@@ -13,6 +13,16 @@ export const REQUIRED_PLAN_DESCRIPTION_SECTIONS = [
   'Acceptance Criteria',
 ];
 
+const walkthroughContent = {
+  type: 'object',
+  properties: {
+    format: { type: 'string', enum: ['md', 'html'] },
+    body: { type: 'string' },
+  },
+  required: ['format', 'body'],
+  additionalProperties: false,
+};
+
 export const MCP_TOOLS: McpTool[] = [
   {
     name: 'tool_list',
@@ -1378,6 +1388,7 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        content: walkthroughContent,
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         label: { type: 'string' },
         path: { type: 'string' },
@@ -1394,6 +1405,7 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        content: walkthroughContent,
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         stepId: { type: 'string' },
         outcome: { type: 'string', enum: ['pending', 'pass', 'fail', 'evidence'] },
