@@ -167,7 +167,7 @@ export class WalkthroughManager extends EventEmitter {
   }
 
   setViewedStep(id: string, stepId: string | null): Walkthrough {
-    const record = this.editable(id);
+    const record = this.requireRecord(id);
     // Resolve jump-to-live here in case another step arrived during IPC.
     const target = stepId === null ? record.liveStepId : stepId;
     if (!record.steps.some(step => step.id === target)) throw new Error('Unknown walkthrough step');
@@ -198,16 +198,24 @@ export class WalkthroughManager extends EventEmitter {
     if (active?.sessionId === sessionId) this.end(active.id);
   }
 
-  private editable(id: string): Walkthrough {
+  private requireRecord(id: string): Walkthrough {
     const record = this.get(id);
     if (!record) throw new Error('Unknown walkthrough');
+    return record;
+  }
+
+  private editable(id: string): Walkthrough {
+    const record = this.requireRecord(id);
     if (record.status === 'ended') throw new Error('Walkthrough has ended');
     return record;
   }
 
   private publish(record: Walkthrough): Walkthrough {
-    // Only the active record can change. Keep newest first, including across reload.
-    const next = [record, ...this.records.filter(item => item.id !== record.id)];
+    // Seeking through history must not promote an older review above a newer one.
+    const next = this.records.slice();
+    const index = next.findIndex(item => item.id === record.id);
+    if (index < 0) next.unshift(record);
+    else next[index] = record;
     this.store.save(next);
     this.records = next;
     this.emit('walkthrough:changed', structuredClone(record));

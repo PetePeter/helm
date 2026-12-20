@@ -18,7 +18,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
   walkthroughClient: {
     walkthroughSetViewedStep: vi.fn(async (session: string, id: string, target: string | null) => {
       const store = useWalkthroughStore();
-      const record = store.active(session)!;
+      const record = store.displayed(session)!;
       store.bySession.set(session, { ...record, userViewedStepId: target ?? record.steps.at(-1)?.id });
     }),
     walkthroughInterject: vi.fn(),
@@ -208,7 +208,22 @@ it('routes only focused Alt navigation and preserves the input and native word e
     expect(pane.text()).toContain('Step 2 / 2');
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe('two words');
+
+    records.set('s', { ...record, status: 'ended', liveStepId: 'B', userViewedStepId: 'B' });
+    await store.load('s');
+    await flushPromises();
+    expect(pane.find('input').exists()).toBe(false);
+    expect(pane.find('select').exists()).toBe(false);
+    expect(pane.find('[aria-label="Pause"]').exists()).toBe(false);
+    await expect(store.interject('s', 'comment', 'blocked')).rejects.toThrow(/unavailable/);
+    for (const [key, index] of [['ArrowLeft', 1], ['ArrowRight', 2], ['ArrowLeft', 1], ['End', 2]] as const) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true, bubbles: true }));
+      await flushPromises();
+      expect(pane.text()).toContain('Step ' + index + ' / 2');
+      expect(store.active('s')).toBeNull();
+    }
   } finally {
+    records.delete('s');
     stop();
     pane.unmount();
   }

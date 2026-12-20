@@ -43,6 +43,22 @@ it('persists ordered steps, subcases, verdicts and layout and emits detached sna
   expect(manager.get(id)).toMatchObject({ layout: 'slides', steps: [first, { ...child, index: 2, parentStepId: first.id, ...patch }] });
 });
 
+it('persists only the viewed cursor when reviewing history alongside a fresh walkthrough', () => {
+  const { id } = start();
+  const first = manager.addStep(id, step);
+  const last = manager.addStep(id, step);
+  const ended = manager.end(id);
+  const fresh = start();
+  manager.setViewedStep(id, first.id);
+  manager = reload();
+  expect(manager.list()).toEqual([fresh, { ...ended, userViewedStepId: first.id }]);
+  expect(manager.getActive()).toEqual(fresh);
+  expect(() => manager.setViewedStep(id, 'missing')).toThrow(/Unknown walkthrough step/);
+  expect(() => manager.setStatus(id, 'paused')).toThrow(/ended/);
+  expect(() => manager.updateStep(id, first.id, { note: 'edit' })).toThrow(/ended/);
+  expect(manager.setViewedStep(id, null).userViewedStepId).toBe(last.id);
+});
+
 it('ends only on owner close and permits a new start', () => {
   const { id } = start();
   manager.setStatus(id, 'paused');

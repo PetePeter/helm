@@ -116,4 +116,9 @@ it('requires a string step ID or null for jump to live', async () => {
   expect(manager.getActive()?.userViewedStepId).toBe(first.id);
   await seek(null);
   expect(manager.getActive()?.userViewedStepId).toBe(last.id);
+  manager.end(record.id);
+  await expect(invoke('walkthrough:setViewedStep', 'other', record.id, first.id)).rejects.toThrow(/session/i);
+  await seek(first.id);
+  expect(manager.get(record.id)).toMatchObject({ status: 'ended', userViewedStepId: first.id });
+  await expect(invoke('walkthrough:setStatus', 'owner', record.id, 'paused')).rejects.toThrow(/ended/);
 });

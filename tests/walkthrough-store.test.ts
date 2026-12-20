@@ -47,6 +47,7 @@ it('tracks live steps by session, replaces updated snapshots and releases the li
   expect(store.steps('owner')).toEqual([{ ...step, outcome: 'pass' }]);
   publish({ ...record, status: 'ended' });
   expect(store.active('owner')).toBeNull();
+  expect(store.displayed('owner')?.status).toBe('ended');
   store.$dispose();
   expect(unsubscribe).toHaveBeenCalledOnce();
 });

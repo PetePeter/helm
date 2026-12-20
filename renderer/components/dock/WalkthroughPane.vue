@@ -14,7 +14,8 @@ import StepCard from './walkthrough/StepCard.vue';
 const app = useAppStore();
 const store = useWalkthroughStore();
 const session = computed(() => app.state.activeSessionId);
-const record = computed(() => session.value ? store.active(session.value) : null);
+const record = computed(() => session.value ? store.displayed(session.value) : null);
+const ended = computed(() => record.value?.status === 'ended');
 const draft = computed({
   get: () => record.value ? store.drafts.get(record.value.sessionId) ?? '' : '',
   set: (value: string) => {
@@ -140,29 +141,32 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <strong>{{ record.title }}</strong>
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
-      <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
-             @keydown.enter.stop="!$event.isComposing && submit('comment')">
-      <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
-      <button :disabled="sendingControl" :aria-label="paused ? 'Resume' : 'Pause'"
-              title="Pausing asks the agent to wait. The app under test keeps running."
-              @click="submit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume' : 'Pause' }}</button>
-      <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
-      <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
-        <option value="frame">Frame</option>
-        <option value="slides">Slides</option>
-        <option value="sidebar">Sidebar</option>
-      </select>
-      <span v-if="layoutError" role="alert">{{ layoutError }}</span>
+      <span v-if="ended">Ended · Read only</span>
+      <template v-else>
+        <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
+               @keydown.enter.stop="!$event.isComposing && submit('comment')">
+        <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
+        <button :disabled="sendingControl" :aria-label="paused ? 'Resume' : 'Pause'"
+                title="Pausing asks the agent to wait. The app under test keeps running."
+                @click="submit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume' : 'Pause' }}</button>
+        <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
+        <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
+          <option value="frame">Frame</option>
+          <option value="slides">Slides</option>
+          <option value="sidebar">Sidebar</option>
+        </select>
+        <span v-if="layoutError" role="alert">{{ layoutError }}</span>
+      </template>
       <div v-if="step && live" class="navigation">
         <div class="progress" aria-label="Published steps">
           <button v-for="item in record.steps" :key="item.id" :class="{ live: item.id === live.id }"
                   :aria-current="item.id === step.id ? 'step' : undefined"
-                  :title="item.index + ' · ' + item.label + (item.id === live.id ? ' (live)' : '')"
+                  :title="item.index + ' · ' + item.label + (!ended && item.id === live.id ? ' (live)' : '')"
                   @click="seek(item.id)" />
         </div>
-        <small>Alt+← / Alt+→ step · Alt+End live</small>
+        <small>Alt+← / Alt+→ step · Alt+End {{ ended ? 'final position' : 'live' }}</small>
       </div>
-      <div v-if="step && live && step.id !== live.id" class="seek-banner" role="status">
+      <div v-if="!ended && step && live && step.id !== live.id" class="seek-banner" role="status">
         Viewing {{ step.index < live.index ? 'an earlier' : 'a later' }} step · Agent on step {{ live.index }}
         <button @click="seek(null)">Jump to live (Alt+End)</button>
       </div>
