@@ -167,3 +167,16 @@ it('snapshots design source files on add and update within the target directory'
   const restored = new WalkthroughManager(createWalkthroughStore(dir));
   expect(restored.get(manager.getActive()!.id)?.steps[0].content).toEqual({ format: 'html', body: '<b>Mock</b>' });
 });
+
+it('suggests a mode and marks a case ready separately from its outcome', async () => {
+  const { manager, call } = setup();
+  const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  await call('alice', 'step_update', { stepId, suggestedMode: 'queue' });
+  await manager.interject(walkthroughId, stepId, 'case', 'More', async () => {}, 'wait');
+  const child = manager.getActive()!.steps[1].id;
+  await call('alice', 'step_update', { stepId: child, seeding: false });
+  expect(manager.getActive()?.status).toBe('paused');
+  await call('alice', 'step_update', { stepId: child, outcome: 'pass' });
+  expect(manager.getActive()?.status).toBe('running');
+});

@@ -316,3 +316,26 @@ it('restores independent drafts after switching and starts a replacement empty',
     records.clear();
   }
 });
+
+it('lets the user override the suggested extra case mode and clears the draft', async () => {
+  const pinia = createPinia();
+  state.activeSessionId = 'case-session';
+  const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
+  await flushPromises();
+  const store = useWalkthroughStore(pinia);
+  store.bySession.set('case-session', {
+    sessionId: 'case-session', id: 'w', title: 'Patients', status: 'running', layout: 'frame',
+    source: 'live', createdAt: 1, targetDir: '', steps: [{
+      id: 'one', index: 1, label: 'Rows', path: '', intent: '', outcome: 'pass', note: '', suggestedMode: 'wait',
+    }],
+  });
+  await flushPromises();
+  await pane.get('input').setValue('100 patients');
+  expect(pane.text()).toContain('Wait (suggested)');
+  await pane.findAll('button').find(button => button.text() === 'Queue')!.trigger('click');
+  await flushPromises();
+  expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('case-session', 'w', 'one', 'case', '100 patients', 'queue');
+  expect(pane.get('input').element.value).toBe('');
+  pane.unmount();
+  state.activeSessionId = 's';
+});

@@ -86,7 +86,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'session_draft_append', title: 'Append To Session Draft', description: 'Add text on a new line at the end of a draft (yours by default, any session’s by sessionId; never sends it). No revision needed.' },
     { name: 'walkthrough_start', title: 'Start Walkthrough', description: 'Start the only active walkthrough in Helm. Returns walkthroughId.' },
     { name: 'walkthrough_step', title: 'Add Walkthrough Step', description: 'Publish a step in your active walkthrough. Returns stepId.' },
-    { name: 'walkthrough_step_update', title: 'Update Walkthrough Step', description: 'Record an outcome for a step in your active walkthrough.' },
+    { name: 'walkthrough_step_update', title: 'Update Walkthrough Step', description: 'Update a step or suggest wait/queue for an extra case. For case interjections use caseStepId. Seed or delegate seeding, continuing other steps only in queue mode. Set seeding=false to present the case, then record its outcome to release Wait.' },
     { name: 'walkthrough_follow_user', title: 'Follow Walkthrough User', description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.' },
     { name: 'walkthrough_get', title: 'Get Walkthrough', description: 'Read the active walkthrough or supply walkthroughId for a specific record.' },
     { name: 'walkthrough_end', title: 'End Walkthrough', description: 'End your walkthrough so another presenter can start.' },

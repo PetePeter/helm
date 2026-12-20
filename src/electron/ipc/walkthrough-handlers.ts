@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { IpcMain } from 'electron';
 import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
-import type { InkStroke, InterjectionKind, WalkthroughContext, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
+import type { CaseMode, InkStroke, InterjectionKind, WalkthroughContext, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 
 interface Dependencies {
   ipc: Pick<IpcMain, 'handle'>;
@@ -63,12 +63,12 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: 
     manager.ink(id, stepId, frameId, action, color);
   });
   ipc.handle('walkthrough:interject', async (_, sessionId: string, id: string, stepId: string | null,
-    kind: InterjectionKind, input: string) => {
+    kind: InterjectionKind, input: string, mode?: CaseMode) => {
     owned(sessionId, id);
-    await manager.interject(id, stepId, kind, input, async text => {
-      const result = await send(sessionId, text, { source: 'desktop', walkthrough: { walkthroughId: id, stepId, kind } });
+    await manager.interject(id, stepId, kind, input, async (text, walkthrough) => {
+      const result = await send(sessionId, text, { source: 'desktop', walkthrough });
       if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');
-    });
+    }, mode);
   });
   ipc.handle('walkthrough:setViewedStep', (_, sessionId: string, id: string, stepId: string | null) => {
     owned(sessionId, id);

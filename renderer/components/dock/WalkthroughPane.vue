@@ -5,7 +5,8 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import { WALKTHROUGH_COMMENT_LIMIT, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { stepRows } from './walkthrough/step-rows.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
 import InkOverlay from './walkthrough/InkOverlay.vue';
@@ -26,6 +27,8 @@ const draft = computed({
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
 
+const modes = ['wait', 'queue'] as const;
+const cases = computed(() => stepRows(record.value?.steps ?? []).filter(({ item }) => item.caseMode && item.outcome === 'pending'));
 const sendingComment = ref(false);
 const sendingControl = ref(false);
 const feedbackError = ref('');
@@ -36,16 +39,18 @@ watch(() => record.value?.id, () => {
   sendingControl.value = false;
 });
 
-async function submit(kind: InterjectionKind) {
+async function submit(kind: InterjectionKind, mode?: CaseMode) {
   const id = record.value?.id;
-  const sending = kind === 'comment' ? sendingComment : sendingControl;
-  const text = kind === 'comment' ? draft.value : '';
-  if (!id || !session.value || sending.value || (kind === 'comment' && !text.trim())) return;
+  const hasText = kind === 'comment' || kind === 'case';
+  const sending = hasText ? sendingComment : sendingControl;
+  const text = hasText ? draft.value : '';
+  if (!id || !session.value || sending.value || (hasText && !text.trim())) return;
   sending.value = true;
   feedbackError.value = '';
   try {
-    await store.interject(session.value, kind, text);
-  } catch {
+    await store.interject(session.value, kind, text, mode);
+  } catch (error) {
+    console.error('Walkthrough delivery failed', error);
     if (record.value?.id === id) feedbackError.value = 'Delivery failed. Check the presenting session.';
   } finally {
     if (record.value?.id === id) sending.value = false;
@@ -147,9 +152,17 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
         <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
                @keydown.enter.stop="!$event.isComposing && submit('comment')">
         <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
-        <button :disabled="sendingControl" :aria-label="paused ? 'Resume' : 'Pause'"
+        <template v-if="step && draft.trim()">
+          <span>Extra case</span>
+          <button v-for="mode in modes" :key="mode" :disabled="sendingControl || sendingComment"
+                  @click="submit('case', mode)">{{ mode === 'wait' ? 'Wait' : 'Queue' }}{{ step.suggestedMode === mode ? ' (suggested)' : '' }}</button>
+        </template>
+        <button :disabled="sendingControl || waitingForCase(record)" :aria-label="paused ? 'Resume' : 'Pause'"
                 title="Pausing asks the agent to wait. The app under test keeps running."
                 @click="submit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume' : 'Pause' }}</button>
+        <button v-for="{ item, number } in cases" :key="item.id" :title="item.label" @click="seek(item.id)">
+          {{ number }} · {{ item.caseMode }} · {{ item.seeding ? 'seeding' : 'ready' }}
+        </button>
         <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
         <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
           <option value="frame">Frame</option>

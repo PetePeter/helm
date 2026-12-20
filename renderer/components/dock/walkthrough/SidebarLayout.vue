@@ -1,34 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { WalkthroughStep } from '../../../../src/types/walkthrough.js';
+import { stepRows } from './step-rows.js';
 import StepCard from './StepCard.vue';
 
 const props = defineProps<{ steps: WalkthroughStep[]; step: WalkthroughStep }>();
 defineEmits<{ jump: [id: string] }>();
 
-function suffix(index: number): string {
-  return (index >= 26 ? suffix(Math.floor(index / 26) - 1) : '') + String.fromCharCode(97 + index % 26);
-}
-
-// Subcases may arrive after later main steps have already been published.
-const rows = computed(() => {
-  const groups = new Map<string | undefined, WalkthroughStep[]>();
-  for (const step of props.steps) {
-    const siblings = groups.get(step.parentStepId) ?? [];
-    siblings.push(step);
-    groups.set(step.parentStepId, siblings);
-  }
-  const result: { item: WalkthroughStep; number: string }[] = [];
-  function visit(parent?: string, prefix = '') {
-    groups.get(parent)?.forEach((item, index) => {
-      const number = prefix ? prefix + suffix(index) : String(index + 1);
-      result.push({ item, number });
-      visit(item.id, number);
-    });
-  }
-  visit();
-  return result;
-});
+const rows = computed(() => stepRows(props.steps));
 </script>
 
 <template>
@@ -43,7 +22,7 @@ const rows = computed(() => {
               :class="{ subcase: item.parentStepId }"
               :aria-current="item.id === step.id ? 'step' : undefined" @click="$emit('jump', item.id)">
         <span>{{ number }} · {{ item.label }}</span>
-        <b class="badge" :class="item.outcome">{{ item.outcome }}</b>
+        <b class="badge" :class="item.outcome">{{ item.seeding ? 'seeding' : item.outcome }}</b>
       </button>
     </nav>
   </section>

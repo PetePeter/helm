@@ -169,6 +169,53 @@ it('pins a seek across advances and limits following to a pause', () => {
   expect(manager.get(id)?.liveStepId).toBe(a);
 });
 
+it.each(['wait', 'queue'] as const)('persists %s cases without advancing until shown', async mode => {
+  const { id } = start();
+  const parent = manager.addStep(id, step);
+  await manager.interject(id, parent.id, 'case', '100 patients', async () => {}, mode);
+  manager = reload();
+  const child = manager.getActive()!.steps[1];
+  expect(child).toMatchObject({ label: '100 patients', intent: parent.intent, parentStepId: parent.id, outcome: 'pending', seeding: true, caseMode: mode });
+  const status = mode === 'wait' ? 'paused' : 'running';
+  expect(manager.getActive()).toMatchObject({ status, liveStepId: parent.id });
+  manager.updateStep(id, child.id, { seeding: false });
+  expect(manager.getActive()).toMatchObject({ status, liveStepId: child.id });
+  manager.updateStep(id, child.id, { outcome: 'pass' });
+  expect(manager.getActive()?.status).toBe('running');
+});
+
+it('rolls back failed wait without losing concurrent progress', async () => {
+  const { id } = start();
+  const parent = manager.addStep(id, step);
+  await expect(manager.interject(id, parent.id, 'case', 'More', async () => {
+    manager.addStep(id, step);
+    throw new Error('offline');
+  }, 'wait')).rejects.toThrow('offline');
+  expect(manager.getActive()).toMatchObject({ status: 'running', steps: [parent, { index: 2 }], interjections: [{ failed: true }] });
+});
+
+it('keeps manual pause when the extra case finishes', async () => {
+  const { id } = start();
+  const parent = manager.addStep(id, step);
+  manager.setStatus(id, 'paused');
+  await manager.interject(id, parent.id, 'case', 'More', async () => {}, 'wait');
+  expect(() => manager.setStatus(id, 'running')).toThrow(/case/);
+  manager.updateStep(id, manager.getActive()!.steps[1].id, { outcome: 'fail' });
+  expect(manager.getActive()?.status).toBe('paused');
+});
+
+it.each(['wait', 'queue'] as const)('rejects reopening a resolved %s case without affecting pause controls', async mode => {
+  const { id } = start();
+  const parent = manager.addStep(id, step);
+  await manager.interject(id, parent.id, 'case', 'More', async () => {}, mode);
+  const child = manager.getActive()!.steps[1];
+  manager.updateStep(id, child.id, { outcome: 'pass' });
+  expect(() => manager.updateStep(id, child.id, { outcome: 'pending' })).toThrow(/reopen/);
+  expect(manager.getActive()).toMatchObject({ status: 'running', steps: [parent, { outcome: 'pass' }] });
+  await manager.interject(id, child.id, 'pause', '', async () => {});
+  expect(manager.getActive()?.status).toBe('paused');
+});
+
 it('pins the viewed frame through advance, reload and undo until explicit navigation', async () => {
   const { id } = start();
   const frameAttachmentId = await manager.addFrame(id, 'build/icon.png', 'image/png');
@@ -246,4 +293,15 @@ it('bounds ink points, coordinates and strokes, allowing undo at capacity', asyn
   const capture = vi.fn(async () => Buffer.alloc(0));
   await expect(manager.captureContent(id, a.id, capture)).rejects.toThrow(/ended/);
   expect(capture).not.toHaveBeenCalled();
+});
+
+it('keeps the annotated frame pinned when a queued case becomes ready', async () => {
+  const { id } = start();
+  const frameAttachmentId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  const parent = manager.addStep(id, { ...step, frameAttachmentId });
+  await manager.interject(id, parent.id, 'case', 'More', async () => {}, 'queue');
+  manager.freeze(id, parent.id, frameAttachmentId);
+  const child = manager.getActive()!.steps[1];
+  manager.updateStep(id, child.id, { seeding: false });
+  expect(manager.getActive()).toMatchObject({ frozen: true, userViewedStepId: parent.id, liveStepId: child.id });
 });

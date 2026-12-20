@@ -1,4 +1,4 @@
-import type { InkStroke, InterjectionKind, Walkthrough, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
+import type { CaseMode, InkStroke, InterjectionKind, Walkthrough, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 import { ipcRenderer } from 'electron';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
@@ -52,8 +52,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   walkthroughInk: (sessionId: string, id: string, stepId: string, frameId: string,
                    action: InkStroke | 'undo', color?: string): Promise<void> =>
     ipcRenderer.invoke('walkthrough:ink', sessionId, id, stepId, frameId, action, color),
-  walkthroughInterject: (sessionId: string, id: string, stepId: string | null, kind: InterjectionKind, text: string): Promise<void> =>
-    ipcRenderer.invoke('walkthrough:interject', sessionId, id, stepId, kind, text),
+  walkthroughInterject: (sessionId: string, id: string, stepId: string | null, kind: InterjectionKind, text: string, mode?: CaseMode): Promise<void> =>
+    ipcRenderer.invoke('walkthrough:interject', sessionId, id, stepId, kind, text, mode),
   walkthroughSetViewedStep: (sessionId: string, id: string, stepId: string | null): Promise<void> =>
     ipcRenderer.invoke('walkthrough:setViewedStep', sessionId, id, stepId),
   walkthroughSetLayout: (sessionId: string, id: string, layout: WalkthroughLayout): Promise<Walkthrough> =>

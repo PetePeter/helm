@@ -1407,7 +1407,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'walkthrough_step_update',
     title: 'Update Walkthrough Step',
-    description: 'Record an outcome for a step in your active walkthrough.',
+    description: 'Update a step or suggest wait/queue for an extra case. For case interjections use caseStepId. Seed or delegate seeding, continuing other steps only in queue mode. Set seeding=false to present the case, then record its outcome to release Wait.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1415,10 +1415,12 @@ export const MCP_TOOLS: McpTool[] = [
         contentPath: walkthroughContentPath,
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         stepId: { type: 'string' },
+        suggestedMode: { type: 'string', enum: ['wait', 'queue'] },
+        seeding: { type: 'boolean', enum: [false] },
         outcome: { type: 'string', enum: ['pending', 'pass', 'fail', 'evidence'] },
         note: { type: 'string' },
       },
-      required: ['stepId', 'outcome'],
+      required: ['stepId'],
       additionalProperties: false,
     },
   },

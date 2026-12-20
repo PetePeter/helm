@@ -1,11 +1,11 @@
 import { logger } from '../utils/logger.js';
-import { MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT } from '../types/walkthrough.js';
+import { MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode } from '../types/walkthrough.js';
 import { validStep, validStroke } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import type {
-  InkStroke, InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
+  InkStroke, InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughContext, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
 } from '../types/walkthrough.js';
 
 export interface WalkthroughStore {
@@ -90,18 +90,33 @@ export class WalkthroughManager extends EventEmitter {
     const record = this.editable(id);
     const step = record.steps.find(item => item.id === stepId);
     if (!step) throw new Error('Unknown walkthrough step');
-    const allowed = ['label', 'path', 'intent', 'note', 'outcome', 'content', 'frameAttachmentId'];
+    const allowed = ['label', 'path', 'intent', 'note', 'outcome', 'content', 'frameAttachmentId', 'seeding', 'suggestedMode'];
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || Object.keys(patch).some(key => !allowed.includes(key)) || !validStep({ ...step, ...patch })) {
       throw new Error('Invalid walkthrough step patch');
     }
+    if (step.caseMode && step.outcome !== 'pending' && patch.outcome === 'pending') {
+      throw new Error('Cannot reopen a resolved extra case');
+    }
+    if (patch.seeding !== undefined && (!step.caseMode || patch.seeding !== false)) {
+      throw new Error('Only extra cases can be marked ready');
+    }
     this.checkFrame(id, patch.frameAttachmentId);
     const previous = step.frameAttachmentId;
+    const wasSeeding = step.seeding;
     if (previous && 'frameAttachmentId' in patch && previous !== patch.frameAttachmentId) {
       if (record.frozen && record.userViewedStepId === stepId) throw new Error('Frame is frozen');
       if (record.annotations) record.annotations = record.annotations.filter(a => a.stepId !== stepId);
     }
     Object.assign(step, structuredClone(patch));
+    if (step.caseMode && step.outcome !== 'pending') step.seeding = false;
+    if (wasSeeding && !step.seeding) {
+      if (!record.frozen && (record.userViewedStepId === record.liveStepId || record.userViewedStepId === step.parentStepId)) {
+        record.userViewedStepId = step.id;
+      }
+      record.liveStepId = step.id;
+    }
+    this.releaseCasePause(record);
     this.publish(record);
     // Publish saves first and can trigger synchronous edits. Check the latest links.
     if (previous && previous !== step.frameAttachmentId &&
@@ -115,43 +130,73 @@ export class WalkthroughManager extends EventEmitter {
     return structuredClone(step);
   }
 
+  private releaseCasePause(record: Walkthrough) {
+    if (record.resumeAfterCases && !waitingForCase(record)) {
+      record.status = 'running';
+      delete record.resumeAfterCases;
+      delete record.followingUser;
+    }
+  }
+
   private readonly pendingControls = new Set<string>();
 
   async interject(id: string, stepId: string | null, kind: InterjectionKind, input: string,
-    deliver: (text: string) => Promise<void>) {
+    deliver: (text: string, context: WalkthroughContext) => Promise<void>, mode?: CaseMode) {
     const record = this.editable(id);
     if (stepId !== (record.userViewedStepId ?? record.liveStepId ?? null)) throw new Error('Step is no longer viewed');
     const control = kind !== 'comment';
     if (control && this.pendingControls.has(id)) throw new Error('Walkthrough control already pending');
     const { status, followingUser } = record;
     let text: string;
-    if (kind === 'comment') {
+    let caseStepId: string | undefined;
+    if (kind === 'comment' || kind === 'case') {
       if (typeof input !== 'string' || !input.trim()) throw new Error('Empty walkthrough comment');
       if (input.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error(`Comment exceeds ${WALKTHROUGH_COMMENT_LIMIT} characters`);
       text = input;
+      if (kind === 'case') {
+        const parent = record.steps.find(step => step.id === stepId);
+        if (!parent || (mode !== 'wait' && mode !== 'queue')) throw new Error('Invalid extra case');
+        caseStepId = randomUUID();
+        record.steps.push({
+          id: caseStepId, parentStepId: parent.id, index: record.steps.length + 1,
+          label: text.trim(), path: parent.path, intent: parent.intent, note: '', outcome: 'pending', seeding: true, caseMode: mode,
+        });
+        if (mode === 'wait' && record.status === 'running') {
+          record.resumeAfterCases = true;
+          record.status = 'paused';
+        }
+      }
     } else if (kind === 'pause' && record.status === 'running') {
       record.status = 'paused';
       text = 'Pause the walkthrough and wait for Resume.';
     } else if (kind === 'resume' && record.status === 'paused') {
+      if (waitingForCase(record)) throw new Error('Waiting for an extra case outcome');
       record.status = 'running';
       delete record.followingUser;
       text = 'Resume the walkthrough.';
     } else {
       throw new Error('Invalid walkthrough interjection');
     }
-    const event = { kind, stepId, text, at: Date.now() };
+    const context = { kind, stepId, ...(caseStepId ? { caseStepId, mode } : {}) };
+    const event = { ...context, text, at: Date.now() };
     const index = (record.interjections ??= []).push(event) - 1;
     if (control) this.pendingControls.add(id);
     try {
       this.publish(record);
-      await deliver(text);
+      await deliver(text, { walkthroughId: id, ...context });
     } catch (error) {
       // Re-read after delivery so new steps, seeks and concurrent comments survive.
       const latest = this.get(id);
       const failed = latest?.interjections?.[index];
       if (latest && latest.status !== 'ended' && failed) {
         failed.failed = true;
-        if (control && latest.status === record.status) {
+        if (caseStepId) {
+          latest.steps = latest.steps.filter(step => step.id !== caseStepId);
+          latest.steps.forEach((step, i) => { step.index = i + 1; });
+          if (latest.userViewedStepId === caseStepId) latest.userViewedStepId = stepId ?? undefined;
+          if (latest.liveStepId === caseStepId) latest.liveStepId = record.liveStepId;
+          this.releaseCasePause(latest);
+        } else if (control && latest.status === record.status) {
           latest.status = status;
           if (followingUser === undefined) delete latest.followingUser;
           else latest.followingUser = followingUser;
@@ -166,6 +211,8 @@ export class WalkthroughManager extends EventEmitter {
 
   setStatus(id: string, status: WalkthroughStatus): Walkthrough {
     const record = this.editable(id);
+    if (status === 'running' && waitingForCase(record)) throw new Error('Waiting for an extra case outcome');
+    if (status === 'paused') delete record.resumeAfterCases;
     if (status !== 'paused') delete record.followingUser;
     return this.publish({ ...record, status });
   }

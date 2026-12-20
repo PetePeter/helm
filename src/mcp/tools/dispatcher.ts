@@ -1059,9 +1059,15 @@ export async function callMcpTool(
           intent: asString(args.intent, 'intent is required'),
         }, ...walkthroughPaths(args));
       case 'walkthrough_step_update':
+        if (args.seeding !== undefined && args.seeding !== false) throw new Error('seeding must be false');
+        if (args.outcome === undefined && args.seeding === undefined && args.suggestedMode === undefined) {
+          throw new Error('Provide outcome, seeding or suggestedMode');
+        }
         return service.walkthrough.update(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'), {
           ...walkthroughContent(args.content),
-          outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome'),
+          ...(args.seeding === false ? { seeding: false } : {}),
+          ...(args.suggestedMode !== undefined ? { suggestedMode: asEnum(args.suggestedMode, ['wait', 'queue'] as const, 'suggestedMode') } : {}),
+          ...(args.outcome !== undefined ? { outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome') } : {}),
           ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
         }, ...walkthroughPaths(args));
       case 'walkthrough_follow_user':

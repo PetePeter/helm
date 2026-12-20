@@ -1,6 +1,8 @@
 export type WalkthroughLayout = 'frame' | 'slides' | 'sidebar';
 export type WalkthroughStatus = 'running' | 'paused' | 'ended';
 
+export type CaseMode = 'wait' | 'queue';
+
 export interface WalkthroughStep {
   id: string;
   index: number;
@@ -12,6 +14,9 @@ export interface WalkthroughStep {
   content?: { format: 'md' | 'html'; body: string };
   frameAttachmentId?: string;
   parentStepId?: string;
+  suggestedMode?: CaseMode;
+  caseMode?: CaseMode;
+  seeding?: boolean;
 }
 
 export const MAX_INK_POINTS = 5000;
@@ -28,11 +33,13 @@ export interface Annotation {
 }
 
 export const WALKTHROUGH_COMMENT_LIMIT = 4_000;
-export type InterjectionKind = 'comment' | 'pause' | 'resume';
+export type InterjectionKind = 'case' | 'comment' | 'pause' | 'resume';
 export interface WalkthroughContext {
   walkthroughId: string;
   stepId: string | null;
   kind: InterjectionKind;
+  mode?: CaseMode;
+  caseStepId?: string;
 }
 
 export interface Walkthrough {
@@ -47,12 +54,17 @@ export interface Walkthrough {
   layout: WalkthroughLayout;
   createdAt: number;
   steps: WalkthroughStep[];
-  interjections?: { kind: InterjectionKind; stepId: string | null; text: string; at: number; failed?: boolean }[];
+  resumeAfterCases?: boolean;
+  interjections?: (Omit<WalkthroughContext, 'walkthroughId'> & { text: string; at: number; failed?: boolean })[];
   liveStepId?: string;
   userViewedStepId?: string;
   followingUser?: boolean;
 }
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };
-export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId'>>;
-export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId'> & StepUpdate;
+export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId' | 'caseMode'>>;
+export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
+
+export function waitingForCase(record: Walkthrough): boolean {
+  return record.steps.some(step => step.caseMode === 'wait' && step.outcome === 'pending');
+}

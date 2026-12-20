@@ -14,7 +14,7 @@ defineProps<{ step: WalkthroughStep; slide?: boolean }>();
     </div>
     <div>
       <small>{{ slide ? 'Verdict' : 'Outcome' }}</small>
-      <b class="badge" :class="step.outcome">{{ step.outcome }}</b> {{ step.note }}
+      <b class="badge" :class="step.outcome">{{ step.seeding ? 'seeding' : step.outcome }}</b> {{ step.note }}
     </div>
   </footer>
 </template>

@@ -123,6 +123,15 @@ it('requires a string step ID or null for jump to live', async () => {
   await expect(invoke('walkthrough:setStatus', 'owner', record.id, 'paused')).rejects.toThrow(/ended/);
 });
 
+it('delivers the selected mode and generated child ID to the owner', async () => {
+  const { manager, record, invoke, send } = setup();
+  const parent = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
+  await invoke('walkthrough:interject', 'owner', record.id, parent.id, 'case', '100 patients', 'queue');
+  expect(send).toHaveBeenCalledWith('owner', '100 patients', { source: 'desktop', walkthrough: {
+    walkthroughId: record.id, stepId: parent.id, kind: 'case', mode: 'queue', caseStepId: manager.getActive()!.steps[1].id,
+  } });
+});
+
 it('restricts freeze and ink to the owner and rejects invalid strokes', async () => {
   const { manager, record, invoke } = setup();
   vi.spyOn(manager, 'getFrame').mockReturnValue({ path: 'frame.png', mime: 'image/png' });
