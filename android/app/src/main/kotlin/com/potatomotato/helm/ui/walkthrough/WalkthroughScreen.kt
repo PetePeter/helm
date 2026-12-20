@@ -27,6 +27,7 @@ import com.potatomotato.helm.ui.chat.ComposerSwap
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.HelmChip
 import com.potatomotato.helm.ui.components.HelmIcons
+import com.potatomotato.helm.ui.components.MarkdownText
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSpacing
 import com.potatomotato.helm.voice.AndroidTtsEngine
@@ -55,9 +56,10 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
     if (read) {
         val voice = remember(context) { AndroidTtsEngine(context) }
         DisposableEffect(voice) { onDispose { voice.release() } }
-        LaunchedEffect(view.stepId, view.caption) {
+        val narration = view.caption.ifBlank { view.description }
+        LaunchedEffect(view.stepId, narration) {
             voice.stop()
-            if (view.caption.isNotBlank()) voice.speak(view.caption) {}
+            if (narration.isNotBlank()) voice.speak(narration) {}
         }
     }
     fun act(action: String, value: String = "") {
@@ -70,6 +72,7 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
                 color = HelmColors.Accent, style = MaterialTheme.typography.labelLarge)
             Text(view.label.ifBlank { view.title }, color = HelmColors.Txt, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            if (view.description.isNotBlank()) MarkdownText(view.description)
             key(view.walkthroughId, view.stepId, view.frame?.id, view.image) {
                 Preview(view, client) { failed = it }
             }

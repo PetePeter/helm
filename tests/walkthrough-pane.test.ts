@@ -73,9 +73,11 @@ it('follows published frames, captions and outcome changes without replacing the
   };
   store.bySession.set('s', record);
   await flushPromises();
-  for (const field of ['Patient list', 'Step 1 / 1', 'Paging', 'Login → Patients', 'Check rows', 'Five rows']) {
+  for (const field of ['Patient list', 'Step 1 / 1', 'Paging', 'Login → Patients', 'Check rows']) {
     expect(pane.text()).toContain(field);
   }
+  expect(pane.get('footer').text()).not.toMatch(/How I got here|What I'm showing|Outcome/);
+  expect(pane.get('footer .badge + small').text()).toBe('Five rows');
   store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], captions: ['<b>Plain</b>', 'Next'] }],
     pendingQuestion: { id: 'q', question: 'Continue?', options: ['Yes', 'No'], stepId: 'one' } });
   await flushPromises();

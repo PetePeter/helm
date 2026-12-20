@@ -1,62 +1,48 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import ReviewStatus from './ReviewStatus.vue';
-import type { WalkthroughStep } from '../../../../src/types/walkthrough.js';
+import { renderStepMarkdown } from '../../../artifacts/render-artifact.js';
+import { stepDescription, type WalkthroughStep } from '../../../../src/types/walkthrough.js';
 
-defineProps<{ step: WalkthroughStep; slide?: boolean }>();
+const props = defineProps<{ step: WalkthroughStep; slide?: boolean }>();
+const description = computed(() => renderStepMarkdown(stepDescription(props.step)));
 </script>
 
 <template>
   <footer :class="{ slide }" aria-live="polite">
-    <strong v-if="slide">{{ step.label }}</strong>
-    <div><small>{{ slide ? 'Path' : 'How I got here' }}</small>{{ step.path }}</div>
-    <div>
-      <small>{{ slide ? 'Check' : "What I'm showing" }}</small>
-      <b v-if="!slide">{{ step.label }}</b> {{ step.intent }}
-    </div>
-    <div>
-      <small>{{ slide ? 'Verdict' : 'Outcome' }}</small>
-      <ReviewStatus :step="step" /> {{ step.note }}
+    <h3>{{ step.label }}</h3>
+    <div v-if="description" :key="step.id" class="description" v-html="description" />
+    <div class="observation">
+      <ReviewStatus :step="step" />
+      <small v-if="step.note.trim()">{{ step.note }}</small>
     </div>
   </footer>
 </template>
 
-<style scoped src="./outcomes.css"></style>
 <style scoped>
 footer {
+  min-width: 0;
   display: grid;
-  grid-template-columns: 1fr 1.3fr 1fr;
-  align-items: start;
-  gap: 2cqw;
-  padding: 1em 3%;
+  gap: .35em;
+  padding: .8em 3%;
   line-height: 1.4;
   background: var(--bg-secondary);
-  font-size: clamp(18px, 2cqw, 32px);
+  font-size: clamp(16px, 1.6cqw, 24px);
   border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }
-small {
-  display: block;
-  margin-bottom: .4em;
-  font-size: .75em;
-  font-weight: bold;
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  color: var(--accent);
-}
+h3 { margin: 0; font-size: 1.2em; line-height: 1.25; max-height: 3.75em; overflow: auto; }
+.description { max-height: min(28vh, 9em); overflow: auto; }
+.description :deep(p) { margin: 0; }
+.description :deep(p + p) { margin-top: .4em; }
+.description :deep(pre) { white-space: pre-wrap; }
+.observation { display: flex; align-items: center; flex-wrap: wrap; gap: .5em; }
+.observation small { min-width: 0; max-height: 4.2em; overflow: auto; white-space: pre-wrap; }
 .slide {
-  grid-template-columns: 1fr;
-  align-content: center;
+  align-self: center;
   padding: 0;
   border: none;
   background: transparent;
 }
-.slide strong { font-size: 1.5em; line-height: 1.15; }
-.slide div {
-  background: var(--bg-secondary);
-  padding: .7em;
-  border: 1px solid var(--border);
-  border-radius: .6em;
-}
-@container (max-width: 600px) {
-  footer { grid-template-columns: 1fr; }
-}
+.slide .description { max-height: 50vh; }
 </style>

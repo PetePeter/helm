@@ -67,6 +67,17 @@ it('appends, selects and exports owner-only pixel evidence, including ended hist
 const start = { title: 'Review', source: 'live', targetDir: 'project' };
 const step = { label: 'Open', path: 'Home', intent: 'See the dashboard' };
 
+it('publishes a title and bounded description without legacy fields', async () => {
+  const { call, manager, dir } = setup();
+  await call('alice', 'start', start);
+  const description = 'a'.repeat(2000);
+  await call('alice', 'step', { label: 'Cart', description });
+  await expect(call('alice', 'step', { label: 'Cart', description: description + 'x' })).rejects.toThrow(/description/);
+  expect(new WalkthroughManager(createWalkthroughStore(dir)).getActive()?.steps)
+    .toMatchObject([{ label: 'Cart', description }]);
+  expect(manager.getActive()?.steps).toHaveLength(1);
+});
+
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'walkthrough-mcp-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -337,13 +348,14 @@ it('files agent bugs and exports an owned, ended review with durable images', as
   expect(issue).toMatchObject({ author: 'agent', stepId });
   expect(planManager.getItem(issue.planId)).toMatchObject({ type: 'bug', description: expect.stringContaining('no frame') });
   expect(planAttachmentManager.list(issue.planId)).toEqual([]);
-  const next = await call('alice', 'step', { ...step, label: 'Next', framePath: 'build/icon.png' }) as { stepId: string };
+  const next = await call('alice', 'step', { ...step, label: 'Next', description: 'Check total', framePath: 'build/icon.png' }) as { stepId: string };
   const { frameId } = await call('alice', 'frame_add', { ...next, label: 'After', framePath: 'build/icon.png' }) as { frameId: string };
   await expect(call('alice', 'issue_file', { ...input, frameId })).rejects.toThrow(/belong/);
   await call('alice', 'narrate', { text: '<script>alert(1)</script>' });
   const id = manager.getActive()!.id;
   manager.freeze(id, next.stepId, manager.getActive()!.steps[1].frameAttachmentId!);
   const framed = await call('alice', 'issue_file', { ...input, stepId: next.stepId, frameId }) as { planId: string };
+  expect(planManager.getItem(framed.planId)?.description).toContain('Check total');
   expect(planAttachmentManager.list(framed.planId)).toHaveLength(1);
   expect(manager.getActive()?.frozen).toBe(true);
   await manager.interject(id, next.stepId, 'verdict', 'pass', async () => {});
@@ -362,6 +374,8 @@ it('files agent bugs and exports an owned, ended review with durable images', as
     expect(body).toContain(part);
   }
   expect(body).toContain(' · ');
+  expect(body).toContain('Check total');
+  expect(body).not.toMatch(/Path: |Intent: /);
   expect(body).toContain('Open — Rows restored');
   expect(body).toContain('Outcome: pass (reviewer override, agent: fail)');
   expect(body).toContain('Next —');

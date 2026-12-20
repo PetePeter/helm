@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sep } from 'node:path';
-import type { Walkthrough } from '../types/walkthrough.js';
+import { stepDescription, type Walkthrough } from '../types/walkthrough.js';
 import type { ArtifactManager } from './artifact-manager.js';
 import type { ArtifactAttachmentManager } from './artifact-attachment-manager.js';
 import type { PlanManager } from './plan-manager.js';
@@ -28,8 +28,8 @@ export async function exportWalkthrough(record: Walkthrough, manager: Walkthroug
   const recap: string[] = [];
   try {
     for (const step of record.steps) {
-      lines.push('## ' + step.index + '. ' + literal(step.label), 'Path: ' + literal(step.path),
-        'Intent: ' + literal(step.intent), 'Outcome: ' + (step.verdict ?? step.outcome) + (step.verdict ? ' (reviewer override, agent: ' + step.outcome + ')' : ''), literal(step.note));
+      lines.push('## ' + step.index + '. ' + literal(step.label), literal(stepDescription(step)),
+        'Outcome: ' + (step.verdict ?? step.outcome) + (step.verdict ? ' (reviewer override, agent: ' + step.outcome + ')' : ''), literal(step.note));
       for (const caption of step.captions ?? []) lines.push('Caption: ' + literal(caption));
       for (const [index, frame] of (step.frames ?? []).entries()) {
         const source = manager.getFrame(record.id, frame.frameId);

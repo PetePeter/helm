@@ -3,7 +3,7 @@ import type { Annotation, WalkthroughIssue } from '../types/walkthrough.js';
 import type { PlanManager } from './plan-manager.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import { logger } from '../utils/logger.js';
-import { MAX_ISSUE_TITLE_LENGTH, MAX_STEP_FRAMES, MAX_INK_POINTS, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode } from '../types/walkthrough.js';
+import { stepDescription, validStepDescription, MAX_ISSUE_TITLE_LENGTH, MAX_STEP_FRAMES, MAX_INK_POINTS, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode } from '../types/walkthrough.js';
 import { strokeRect } from './walkthrough-flatten.js';
 import { validStep, validStroke } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
@@ -128,6 +128,7 @@ export class WalkthroughManager extends EventEmitter {
   addStep(id: string, input: AddStep): WalkthroughStep {
     const record = this.editable(id);
     this.requireIssueCasesResolved(record);
+    if (!validStepDescription(input.description)) throw new Error('Invalid walkthrough step description');
     if ('verdict' in input) throw new Error('Reviewer only');
     if (input.recapOf !== undefined) this.requireRecap(record, input.recapOf);
     this.checkFrame(id, input.frameAttachmentId);
@@ -135,7 +136,7 @@ export class WalkthroughManager extends EventEmitter {
       throw new Error('Unknown parent step');
     }
     const step: WalkthroughStep = {
-      outcome: 'pending', note: '', ...structuredClone(input), id: randomUUID(), index: record.steps.length + 1,
+      outcome: 'pending', note: '', path: '', intent: '', ...structuredClone(input), id: randomUUID(), index: record.steps.length + 1,
     };
     if (step.frameAttachmentId) step.frames = [{ frameId: step.frameAttachmentId }];
     if (!record.frozen && record.userViewedStepId === record.liveStepId) record.userViewedStepId = step.id;
@@ -204,7 +205,7 @@ export class WalkthroughManager extends EventEmitter {
     const record = this.editable(id);
     const step = record.steps.find(item => item.id === stepId);
     if (!step) throw new Error('Unknown walkthrough step');
-    const allowed = ['label', 'path', 'intent', 'note', 'outcome', 'content', 'frameAttachmentId', 'seeding', 'suggestedMode'];
+    const allowed = ['label', 'path', 'intent', 'description', 'note', 'outcome', 'content', 'frameAttachmentId', 'seeding', 'suggestedMode'];
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || Object.keys(patch).some(key => !allowed.includes(key)) || !validStep({ ...step, ...patch, frames: undefined })) {
       throw new Error('Invalid walkthrough step patch');
@@ -349,7 +350,8 @@ export class WalkthroughManager extends EventEmitter {
     const caseStepId = randomUUID();
     record.steps.push({
       id: caseStepId, parentStepId: parent.id, index: record.steps.length + 1,
-      label: text.trim(), path: parent.path, intent: parent.intent, note: '', outcome: 'pending', seeding: true, caseMode: mode,
+      label: text.trim(), path: parent.path, intent: parent.intent, description: parent.description,
+      note: '', outcome: 'pending', seeding: true, caseMode: mode,
     });
     if (mode === 'wait' && record.status === 'running') {
       record.resumeAfterCases = true;
@@ -533,10 +535,9 @@ export class WalkthroughManager extends EventEmitter {
       const { planManager, planAttachmentManager } = runtime;
       const description = [
         '## Problem Statement', comment.trim() || title.trim(),
-        '## User POV', record.title, 'Step ' + step.index + ' · ' + step.label, 'Path: ' + step.path,
+        '## User POV', record.title, 'Step ' + step.index + ' · ' + step.label, stepDescription(step),
         'Reported by: ' + author,
         'Frame: ' + (step.frames?.find(f => f.frameId === frameId)?.label || frameId || 'no frame'),
-        'Intent: ' + step.intent,
         mode ? 'Agent outcome: ' + step.outcome : 'Outcome: fail (previously ' + step.outcome + ')', step.note,
         '## Done Statement', 'The step works as intended and the reported issue is resolved.',
         '## Files / Classes Affected', 'To be determined during investigation.',

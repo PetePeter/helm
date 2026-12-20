@@ -1366,9 +1366,10 @@ describe('protocol 6 walkthrough remote', () => {
 
   it('drops stale content captures and sends PNGs only to protocol 6 peers', async () => {
     version = 5;
-    manager.updateStep(id, stepId, { content: { format: 'md', body: '# Pay' } });
+    manager.updateStep(id, stepId, { description: 'Check total', content: { format: 'md', body: '# Pay' } });
     await vi.advanceTimersByTimeAsync(200);
     expect(snapshot).not.toHaveBeenCalled();
+    expect(links.records()).toEqual([]);
     version = 6;
     const image = {
       isEmpty: () => false, getSize: () => ({ width: 320, height: 240 }),
@@ -1385,7 +1386,7 @@ describe('protocol 6 walkthrough remote', () => {
     await remote('back', { stepId: latest.id });
     await vi.advanceTimersByTimeAsync(200);
     expect(links.records().at(-1)).toMatchObject({
-      stepId, index: 1, liveIndex: 2, following: false, attachment: { mime: 'image/png', base64: 'cGl4ZWxz' },
+      stepId, description: 'Check total', index: 1, liveIndex: 2, following: false, attachment: { mime: 'image/png', base64: 'cGl4ZWxz' },
     });
     await remote('jump');
     expect(manager.get(id)?.userViewedStepId).toBe(latest.id);

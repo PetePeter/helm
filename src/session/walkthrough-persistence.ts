@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ISSUE_STATUSES, MAX_STEP_FRAMES, validStroke, MAX_INK_STROKES } from '../types/walkthrough.js';
+import { validStepDescription, ISSUE_STATUSES, MAX_STEP_FRAMES, validStroke, MAX_INK_STROKES } from '../types/walkthrough.js';
 import type { Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
 import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
@@ -11,6 +11,7 @@ export { validStroke };
 
 export function validStep(value: unknown): value is WalkthroughStep {
   return isRecord(value) && isString(value.id) && isNumber(value.index)
+    && validStepDescription(value.description)
     && isAnyString(value.label) && isAnyString(value.path) && isAnyString(value.intent) && isAnyString(value.note)
     && (value.content === undefined || (isRecord(value.content) && isAnyString(value.content.body)
       && (value.content.format === 'md' || value.content.format === 'html')))

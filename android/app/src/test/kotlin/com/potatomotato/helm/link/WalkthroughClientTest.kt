@@ -13,7 +13,7 @@ class WalkthroughClientTest {
     private val client = WalkthroughClient { sent.add(JSONObject(it.toString(Charsets.UTF_8))) }
     private val view = MobileEnvelope.decode("""{
         "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
-        "title":"Trial","label":"Cart","caption":"Review","index":1,"count":4,
+        "title":"Trial","label":"Cart","caption":"Review","description":"Check prices","index":1,"count":4,
         "liveIndex":3,"following":false,"status":"paused","layout":"frame","waiting":false,
         "queued":true,"frozen":true,
         "ink":{"color":"#112233","strokes":[{"tool":"box","points":[{"x":10,"y":20},{"x":25,"y":30}]}]},
@@ -21,6 +21,8 @@ class WalkthroughClientTest {
     }""".toByteArray()) as Walkthrough
 
     @Test fun reviewerControlsRequireV6AndRouteBothModes() {
+        assertEquals("Check prices", view.description)
+        assertEquals("Review", view.caption)
         for (version in 3..6) {
             client.negotiatedProtocol = { version }
             client.receive(view)

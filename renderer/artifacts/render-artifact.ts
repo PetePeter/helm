@@ -189,3 +189,11 @@ export function renderArtifact(kind: ArtifactKind, content: string, preserveLine
   }
   return DOMPurify.sanitize(raw, SANITIZE_OPTIONS);
 }
+
+// Step text lives in the main pane. Keep formatting but no links, images or attributes.
+export function renderStepMarkdown(content: string): string {
+  return DOMPurify.sanitize(md.parse(content, { breaks: true, async: false }), {
+    ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote'],
+    ALLOWED_ATTR: [], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+  });
+}

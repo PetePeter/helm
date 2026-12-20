@@ -25,13 +25,23 @@ describe('walkthrough layouts', () => {
     await rows[4].get('button').trigger('click');
     expect(view.emitted('jump')).toEqual([['2']]);
     expect(view.text()).toContain('Screenshot');
+    expect(view.get('footer .badge + small').text()).toBe('Observed');
   });
 
   it('shows the selected check and updates progress with each published outcome', async () => {
     const view = mount(Slide, options);
-    for (const value of ['Screenshot', 'Large list', 'Open app', 'Check rows', 'Observed', 'evidence']) {
+    for (const value of ['Screenshot', 'Large list', 'Open app', 'Check rows']) {
       expect(view.text()).toContain(value);
     }
+    expect(view.get('footer').text()).not.toMatch(/Verdict|Path/);
+    expect(view.get('footer .badge + small').text()).toBe('Observed');
+    await view.setProps({ step: { ...steps[3], note: '', description: '**Review**\nNext<script>alert(1)</script><img src=x onerror=alert(1)>' } });
+    const panel = view.get('footer');
+    expect(panel.find('small').exists()).toBe(false);
+    expect(panel.get('strong').text()).toBe('Review');
+    expect(panel.find('br').exists()).toBe(true);
+    expect(panel.find('script,img').exists()).toBe(false);
+    expect(panel.text()).not.toContain('Open app');
     expect(view.findAll('li').map(item => item.attributes('data-outcome'))).toEqual(steps.map(s => s.outcome));
     expect(view.get('li[aria-current="step"]').attributes('data-outcome')).toBe('evidence');
     await view.setProps({ step: steps[0] });

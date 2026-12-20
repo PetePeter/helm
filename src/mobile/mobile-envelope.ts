@@ -40,7 +40,7 @@
  * be dropped and logged, not propagated into the session layer.
  */
 
-import type { CaseMode, InkStroke, WalkthroughLayout, WalkthroughStatus } from '../types/walkthrough.js';
+import { validStepDescription, type CaseMode, type InkStroke, type WalkthroughLayout, type WalkthroughStatus } from '../types/walkthrough.js';
 import { MAX_INK_BATCH_POINTS, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, validStroke } from '../types/walkthrough.js';
 import { gzipSync } from 'node:zlib';
 import type { SessionAlertKind } from '../session/session-alert.js';
@@ -270,6 +270,7 @@ export interface MobileWalkthroughState extends WalkthroughTarget {
   count: number;
   label: string;
   caption: string;
+  description?: string;
   waiting: boolean;
   liveIndex?: number;
   following?: boolean;
@@ -619,6 +620,7 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
         const state = record as unknown as MobileWalkthroughState;
         const { attachment, ink } = state;
         return layout && ['running', 'paused', 'ended'].includes(state.status)
+          && validStepDescription(state.description)
           && [state.sessionId, state.title, state.label, state.caption].every(isString)
           && Number.isInteger(state.index) && Number.isInteger(state.count) && typeof state.waiting === 'boolean'
           && (state.liveIndex === undefined || Number.isInteger(state.liveIndex))

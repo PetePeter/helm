@@ -1,6 +1,16 @@
 export type WalkthroughLayout = 'frame' | 'slides' | 'sidebar';
 export type WalkthroughStatus = 'running' | 'paused' | 'ended';
 
+export const MAX_STEP_DESCRIPTION = 2000;
+
+export function validStepDescription(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === 'string' && value.length <= MAX_STEP_DESCRIPTION);
+}
+
+export function stepDescription(step: WalkthroughStep): string {
+  return step.description?.trim() || [step.path, step.intent].filter(Boolean).join('\n\n');
+}
+
 export const MAX_STEP_FRAMES = 16;
 export interface StepFrame { frameId: string; label?: string }
 export type CaseMode = 'wait' | 'queue';
@@ -11,6 +21,7 @@ export interface WalkthroughStep {
   label: string;
   path: string;
   intent: string;
+  description?: string;
   verdict?: 'pass' | 'fail';
   outcome: 'pending' | 'pass' | 'fail' | 'evidence';
   note: string;
@@ -114,7 +125,7 @@ export interface Walkthrough {
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };
 export type StepUpdate = Partial<Omit<WalkthroughStep, 'verdict' | 'id' | 'index' | 'recapOf' | 'recapSkipped' | 'parentStepId' | 'caseMode' | 'captions' | 'frames'>>;
-export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId' | 'recapOf'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
+export type AddStep = Pick<WalkthroughStep, 'label' | 'parentStepId' | 'recapOf'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
 
 export function recapRows(record: Walkthrough) {
   const fixed = new Set(record.issues?.filter(issue => issue.status === 'fixed').map(issue => issue.stepId));

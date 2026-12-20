@@ -23,6 +23,14 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+it('keeps the bounded description independent of narration', () => {
+  const record = deps.manager.get(id)!;
+  expect(decodeRecord(mirror(record, deps))).toMatchObject({ description: 'Cart\n\nReview' });
+  record.steps[0].description = 'x'.repeat(2100);
+  record.steps[0].captions = ['Speaking'];
+  expect(decodeRecord(mirror(record, deps))).toMatchObject({ label: 'Preview', description: 'x'.repeat(2000), caption: 'Speaking' });
+});
+
 it('shrinks a portrait preview and drops oversized ink without losing the frame', async () => {
   const { manager } = deps;
   const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');

@@ -4,6 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { readWalkthroughFile } from '../../session/walkthrough-file.js';
 import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
+import { validStepDescription } from '../../types/walkthrough.js';
 import type { AddStep, StartWalkthrough, StepUpdate } from '../../types/walkthrough.js';
 
 function requireInside(root: string, file: string) {
@@ -85,6 +86,7 @@ export class HelmWalkthroughService {
 
   async step(sessionId: string, input: AddStep, framePath?: string, contentPath?: string) {
     const { id, targetDir } = this.owned(sessionId);
+    if (!validStepDescription(input.description)) throw new Error('Invalid walkthrough step description');
     if (contentPath !== undefined) input = { ...input, content: await snapshotContent(targetDir, contentPath, input.content) };
     if (framePath) input = { ...input, frameAttachmentId: await this.storeFrame(id, framePath) };
     return { stepId: this.manager.addStep(id, input).id };

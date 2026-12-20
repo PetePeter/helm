@@ -1,3 +1,4 @@
+import { MAX_STEP_DESCRIPTION } from '../../types/walkthrough.js';
 import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
 import { IDEA_STAGES, MEMORY_DREAM_MAX_CANDIDATES, MEMORY_DREAM_MIN_CANDIDATES, MEMORY_KINDS } from '../../types/memory.js';
@@ -1389,7 +1390,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'walkthrough_step',
     title: 'Add Walkthrough Step',
-    description: 'Publish a step in your active walkthrough. Returns stepId.',
+    description: 'Use label for the title and description for 1-3 sentences covering how you got here, what is visible and what to check. Defaults to path + intent. Returns stepId.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1398,10 +1399,11 @@ export const MCP_TOOLS: McpTool[] = [
         recapOf: { type: 'string', description: 'Original step id from walkthrough_recap.' },
         framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
         label: { type: 'string' },
+        description: { type: 'string', maxLength: MAX_STEP_DESCRIPTION, description: 'Step description in Markdown.' },
         path: { type: 'string' },
         intent: { type: 'string' },
       },
-      required: ['label', 'path', 'intent'],
+      required: ['label'],
       additionalProperties: false,
     },
   },

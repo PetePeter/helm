@@ -1058,8 +1058,9 @@ export async function callMcpTool(
           ...walkthroughContent(args.content),
           ...(args.recapOf === undefined ? {} : { recapOf: asString(args.recapOf, 'Invalid recapOf') }),
           label: asString(args.label, 'label is required'),
-          path: asString(args.path, 'path is required'),
-          intent: asString(args.intent, 'intent is required'),
+          ...(args.description === undefined ? {} : { description: asStringValue(args.description, 'Invalid description') }),
+          ...(args.path === undefined ? {} : { path: asStringValue(args.path, 'Invalid path') }),
+          ...(args.intent === undefined ? {} : { intent: asStringValue(args.intent, 'Invalid intent') }),
         }, ...walkthroughPaths(args));
       case 'walkthrough_step_update':
         if (args.seeding !== undefined && args.seeding !== false) throw new Error('seeding must be false');

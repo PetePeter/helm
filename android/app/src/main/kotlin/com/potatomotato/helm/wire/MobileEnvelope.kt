@@ -239,6 +239,7 @@ object MobileEnvelope {
             if (image != null) InkFrame.decode(json, width, height) else null,
             json.opt("notice") == "undo_unfrozen",
             json.opt("outcome") as? String ?: "pending", json.opt("verdict") as? String,
+            (json.opt("description") as? String).orEmpty().take(2000),
         )
     }
 

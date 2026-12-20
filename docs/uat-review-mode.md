@@ -6,7 +6,7 @@ Agents can load the built-in [Walkthrough presenter guide](../src/mcp/guides/wal
 
 ## Review a step
 
-Each step answers three questions. **Path** tells you how to reach the state. **Intent** says what to check. **Outcome** records the observation. For example, “Basket → Review order” might check that the total includes delivery. A useful failure note says “$8 shown after adding $2 delivery, expected $10”.
+Give each step a short title in `label`. Write 1–3 sentences in `description` (Markdown, up to 2,000 characters) explaining how you got here, what is visible and what to check. Older steps use `path` and `intent` together. The step list and status dropdown show the outcome. A useful failure note says “$8 shown after adding $2 delivery, expected $10”.
 
 Choose **Frame** for a large image with the record underneath, **Slides** for evidence beside the explanation, or **Sidebar** to keep the steps and issues visible. The [original layouts](mockups/uat-review-mode/) remain visual references.
 
@@ -29,8 +29,7 @@ For an explanation, prefer Markdown with a fenced Mermaid diagram showing where 
 ```json
 {
   "label": "Delivery total",
-  "path": "Basket → Review order",
-  "intent": "Show when delivery enters the total",
+  "description": "From Basket, open Review order. The summary shows delivery separately. Check that the total includes **delivery**.",
   "contentPath": "design/checkout.md"
 }
 ```
