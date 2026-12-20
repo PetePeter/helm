@@ -1,0 +1,85 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
+import { createWalkthroughStore } from '../src/session/walkthrough-persistence.js';
+
+let dir: string;
+let manager: WalkthroughManager;
+const reload = () => new WalkthroughManager(createWalkthroughStore(dir));
+const start = () => manager.start({ sessionId: 'owner', title: 'Checkout', source: 'live', targetDir: join(dir, 'repo') });
+const step = { label: 'Pay', path: 'Cart > Pay', intent: 'Confirm payment' };
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'walkthrough-'));
+  manager = reload();
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+it.each(['running', 'paused'] as const)('excludes another presenter while %s across reload', status => {
+  const { id } = start();
+  manager.setStatus(id, status);
+  for (const instance of [manager, reload()]) {
+    expect(instance.getActive()).toMatchObject({ id, status });
+    expect(() => instance.start({ sessionId: 'other', title: 'Second', source: 'saved', targetDir: dir })).toThrow(/active/);
+  }
+});
+
+it('persists ordered steps, subcases, verdicts and layout and emits detached snapshots', () => {
+  const changed = vi.fn();
+  manager.on('walkthrough:changed', changed);
+  const { id } = start();
+  const first = manager.addStep(id, step);
+  expect(first).toMatchObject({ index: 1, outcome: 'pending' });
+  expect(() => manager.addStep(id, { ...step, parentStepId: 'missing' })).toThrow();
+  const child = manager.addStep(id, { ...step, label: '1a', parentStepId: first.id });
+  const patch = { note: 'ok', outcome: 'pass' as const, frameAttachmentId: 'shot' };
+  manager.updateStep(id, child.id, patch);
+  manager.setLayout(id, 'slides');
+  expect(changed).toHaveBeenCalledTimes(5);
+  changed.mock.lastCall![0].steps.length = 0;
+  expect(manager.get(id)).toEqual(reload().get(id));
+  expect(manager.get(id)).toMatchObject({ layout: 'slides', steps: [first, { ...child, index: 2, parentStepId: first.id, ...patch }] });
+});
+
+it('ends only on owner close and permits a new start', () => {
+  const { id } = start();
+  manager.setStatus(id, 'paused');
+  manager.sessionClosed('other');
+  expect(manager.getActive()?.id).toBe(id);
+  manager.sessionClosed('owner');
+  manager = reload();
+  expect(manager.getActive()).toBeNull();
+  expect(manager.get(id)?.status).toBe('ended');
+  start();
+  expect(manager.list()).toHaveLength(2);
+});
+
+it('ended is terminal even via step updates', () => {
+  const { id } = start();
+  const item = manager.addStep(id, step);
+  manager.end(id);
+  expect(() => manager.setStatus(id, 'running')).toThrow();
+  expect(() => manager.setLayout(id, 'sidebar')).toThrow();
+  expect(() => manager.addStep(id, step)).toThrow();
+  expect(() => manager.updateStep(id, item.id, { note: 'late' })).toThrow();
+});
+
+it('does not publish a failed write', () => {
+  manager = new WalkthroughManager({ load: () => [], save() { throw new Error('disk'); } });
+  expect(start).toThrow('disk');
+  expect(manager.getActive()).toBeNull();
+});
+
+it.each(['md', 'html'] as const)('stores detached %s content on add and update', format => {
+  const { id } = start();
+  const content = { format, body: 'first' };
+  const added = manager.addStep(id, { ...step, content });
+  content.body = 'external';
+  expect(manager.get(id)?.steps[0].content?.body).toBe('first');
+  const updated = manager.updateStep(id, added.id, { content: { format, body: 'second' } });
+  updated.content!.body = 'external';
+  expect(manager.get(id)?.steps[0].content).toEqual({ format, body: 'second' });
+  expect(reload().get(id)).toEqual(manager.get(id));
+});

@@ -24,6 +24,8 @@ import {
 import { inferCliProvider } from '../session/hooks/hook-providers.js';
 import { resolveSessionContextSize, type ApiSessionContextSize } from '../session/context-size.js';
 import { sharedTranscriptUsageCache } from '../session/transcript-usage-cache.js';
+import { WalkthroughManager } from '../session/walkthrough-manager.js';
+import { createWalkthroughStore } from '../session/walkthrough-persistence.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js';
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
@@ -73,6 +75,7 @@ type QuickCompactHandler = (sessionId: string, prompt: string) => Promise<void>;
 
 /** Owns the profile runtimes, their hook services, and their paired shutdown. */
 export class ProfileRuntimeComposition {
+  readonly walkthroughManager: WalkthroughManager;
   readonly registry: ProfileRuntimeRegistry;
   readonly suggestionUsageByProfile = new Map<string, SuggestionUsageStore>();
   readonly suggestionServices = new Map<string, SuggestionService>();
@@ -111,6 +114,7 @@ export class ProfileRuntimeComposition {
     this.registry = new ProfileRuntimeRegistry([], () => userProfileStore.getActiveProfileId());
     this.ptyManager = ptyManager;
     this.rootConfigLoader = configLoader;
+    this.walkthroughManager = new WalkthroughManager(createWalkthroughStore(configLoader.getGlobalConfigDir()));
     this.userProfileStore = userProfileStore;
     userProfileStore.ensureDefaultProfile();
     initializeMainProcessAdminGuard(userProfileStore);
@@ -159,6 +163,16 @@ export class ProfileRuntimeComposition {
       scheduledTaskOptions: { quickCompact: (id, prompt) => this.quickCompactSession(id, prompt) },
     });
     this.registry.register(runtime);
+    const closeWalkthrough = ({ sessionId, reason }: SessionRemovedEvent) => {
+      if (reason) return;
+      try {
+        this.walkthroughManager.sessionClosed(sessionId);
+      } catch (error) {
+        logger.error(`[Walkthrough] Cannot end walkthrough on session close: ${error}`);
+      }
+    };
+    runtime.sessionManager.on('session:removed', closeWalkthrough);
+    this.trackSessionCleanup(profile.id, () => runtime.sessionManager.off('session:removed', closeWalkthrough));
 
     const delivery = new HelmSessionDeliveryService(runtime.sessionManager, this.ptyManager, configLoader);
     this.deliveryServices.set(profile.id, delivery);

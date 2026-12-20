@@ -1,0 +1,93 @@
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import type {
+  AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
+} from '../types/walkthrough.js';
+
+export interface WalkthroughStore {
+  load(): Walkthrough[];
+  save(records: Walkthrough[]): void;
+}
+
+export class WalkthroughManager extends EventEmitter {
+  private records: Walkthrough[];
+
+  constructor(private readonly store: WalkthroughStore) {
+    super();
+    this.records = store.load();
+  }
+
+  list(): Walkthrough[] {
+    return structuredClone(this.records);
+  }
+
+  get(id: string): Walkthrough | null {
+    return structuredClone(this.records.find(record => record.id === id) ?? null);
+  }
+
+  getActive(): Walkthrough | null {
+    return structuredClone(this.records.find(record => record.status !== 'ended') ?? null);
+  }
+
+  start(input: StartWalkthrough): Walkthrough {
+    if (this.getActive()) throw new Error('A walkthrough is already active');
+    return this.publish({
+      ...input, id: randomUUID(), createdAt: Date.now(), layout: input.layout ?? 'frame', status: 'running', steps: [],
+    });
+  }
+
+  addStep(id: string, input: AddStep): WalkthroughStep {
+    const record = this.editable(id);
+    if (input.parentStepId !== undefined && !record.steps.some(step => step.id === input.parentStepId)) {
+      throw new Error('Unknown parent step');
+    }
+    const step: WalkthroughStep = {
+      outcome: 'pending', note: '', ...structuredClone(input), id: randomUUID(), index: record.steps.length + 1,
+    };
+    record.steps.push(step);
+    this.publish(record);
+    return structuredClone(step);
+  }
+
+  updateStep(id: string, stepId: string, patch: StepUpdate): WalkthroughStep {
+    const record = this.editable(id);
+    const step = record.steps.find(item => item.id === stepId);
+    if (!step) throw new Error('Unknown walkthrough step');
+    Object.assign(step, structuredClone(patch));
+    this.publish(record);
+    return structuredClone(step);
+  }
+
+  setStatus(id: string, status: WalkthroughStatus): Walkthrough {
+    return this.publish({ ...this.editable(id), status });
+  }
+
+  setLayout(id: string, layout: WalkthroughLayout): Walkthrough {
+    return this.publish({ ...this.editable(id), layout });
+  }
+
+  end(id: string): Walkthrough {
+    return this.setStatus(id, 'ended');
+  }
+
+  sessionClosed(sessionId: string): void {
+    const active = this.getActive();
+    if (active?.sessionId === sessionId) this.end(active.id);
+  }
+
+  private editable(id: string): Walkthrough {
+    const record = this.get(id);
+    if (!record) throw new Error('Unknown walkthrough');
+    if (record.status === 'ended') throw new Error('Walkthrough has ended');
+    return record;
+  }
+
+  private publish(record: Walkthrough): Walkthrough {
+    // Only the active record can change. Keep newest first, including across reload.
+    const next = [record, ...this.records.filter(item => item.id !== record.id)];
+    this.store.save(next);
+    this.records = next;
+    this.emit('walkthrough:changed', structuredClone(record));
+    return structuredClone(record);
+  }
+}
