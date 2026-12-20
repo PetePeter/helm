@@ -1,3 +1,5 @@
+import { HelmWalkthroughService } from './services/helm-walkthrough-service.js';
+import type { WalkthroughManager } from '../session/walkthrough-manager.js';
 import type { SessionEtaInput } from '../session/session-eta.js';
 import { memberName } from '../session/member-name.js';
 import { artifactKindLabel, type ArtifactKindLabel } from '../session/artifact-kind-label.js';
@@ -756,6 +758,17 @@ export class HelmControlService extends EventEmitter {
   }
 
   /** Wire the TodoManager behind the caller-scoped session_todo_* MCP tools. */
+  private walkthroughService?: HelmWalkthroughService;
+
+  setWalkthroughManager(manager: WalkthroughManager): void {
+    this.walkthroughService = new HelmWalkthroughService(manager);
+  }
+
+  get walkthrough(): HelmWalkthroughService {
+    if (!this.walkthroughService) throw new Error('Walkthroughs are unavailable');
+    return this.walkthroughService;
+  }
+
   setTodoManager(manager: TodoManager): void {
     if (this.todoManager && this.todoManager !== manager) this.sessionChangeFeed.detachTodos(this.todoManager);
     this.todoManager = manager;

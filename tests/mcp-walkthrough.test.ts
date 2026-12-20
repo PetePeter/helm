@@ -1,0 +1,81 @@
+import { onTestFinished, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
+import { createWalkthroughStore } from '../src/session/walkthrough-persistence.js';
+import { HelmWalkthroughService } from '../src/mcp/services/helm-walkthrough-service.js';
+import { callMcpTool, type McpToolDispatcherDeps } from '../src/mcp/tools/dispatcher.js';
+
+const start = { title: 'Review', source: 'live', targetDir: 'project' };
+const step = { label: 'Open', path: 'Home', intent: 'See the dashboard' };
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'walkthrough-mcp-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const manager = new WalkthroughManager(createWalkthroughStore(dir));
+  const deps = { service: { walkthrough: new HelmWalkthroughService(manager) } } as McpToolDispatcherDeps;
+  const call = (sessionId: string | undefined, tool: string, args: Record<string, unknown> = {}) =>
+    callMcpTool(deps, 'walkthrough_' + tool, args, { sessionId });
+  return { manager, call, dir };
+}
+
+
+it('names the owner and walkthrough on every overlapping start, including paused', async () => {
+  const { manager, call } = setup();
+  const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
+  for (const status of ['running', 'paused'] as const) {
+    manager.setStatus(walkthroughId, status);
+    for (const caller of ['alice', 'bob']) {
+      await expect(call(caller, 'start', start)).rejects.toThrow(new RegExp('alice.*' + walkthroughId));
+    }
+  }
+});
+
+it('restricts mutations to the caller and supports reading ended history', async () => {
+  const { call } = setup();
+  await expect(call(undefined, 'start', start)).rejects.toThrow(/session/);
+  const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  const update = { stepId, outcome: 'pass', note: 'Visible' };
+  for (const [tool, args] of [['step', step], ['step_update', update], ['end', {}]] as const) {
+    await expect(call('bob', tool, { ...args, sessionId: 'alice' })).rejects.toThrow(/owner/);
+    await expect(call(undefined, tool, args)).rejects.toThrow(/session/);
+  }
+  await expect(call('alice', 'step_update', { stepId, outcome: 'oops' })).rejects.toThrow(/outcome/);
+  await call('alice', 'step_update', update);
+  await expect(call('alice', 'get')).resolves.toMatchObject({ steps: [{ id: stepId, outcome: 'pass', note: 'Visible' }] });
+  await call('alice', 'end');
+  await expect(call('alice', 'step', step)).rejects.toThrow(/active/);
+  await call('bob', 'start', start);
+  await expect(call('alice', 'get', { walkthroughId })).resolves.toMatchObject({ status: 'ended' });
+});
+
+it('stores frame snapshots on add and update and preserves the last frame on note changes', async () => {
+  const { manager, call, dir } = setup();
+  const framePath = join(dir, 'shot.png');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  writeFileSync(framePath, png);
+  await call('alice', 'start', start);
+  const { stepId } = await call('alice', 'step', { ...step, framePath }) as { stepId: string };
+  const first = manager.getActive()!.steps[0].frameAttachmentId;
+  expect(first).toBeTruthy();
+  const id = manager.getActive()!.id;
+  const originalPath = manager.getFrame(id, first!)!.path;
+  const shared = manager.addStep(id, { ...step, frameAttachmentId: first });
+  await call('alice', 'step_update', { stepId: shared.id, outcome: 'pass', framePath });
+  expect(manager.getFrame(id, first!)?.path).toBe(originalPath);
+  expect(existsSync(originalPath)).toBe(true);
+  await call('alice', 'step_update', { stepId, outcome: 'pass', framePath });
+  expect(manager.getFrame(id, first!)).toBeUndefined();
+  expect(existsSync(originalPath)).toBe(false);
+  rmSync(framePath);
+  await call('alice', 'step_update', { stepId, outcome: 'pass', note: 'done' });
+  const record = manager.getActive()!;
+  const second = record.steps[0].frameAttachmentId!;
+  expect(second).not.toEqual(first);
+  expect(readFileSync(manager.getFrame(record.id, second)!.path)).toEqual(png);
+  await expect(call('bob', 'step', { ...step, framePath })).rejects.toThrow(/owner/);
+  await expect(call('alice', 'step', { ...step, framePath })).rejects.toThrow();
+  expect(manager.getActive()!.steps).toHaveLength(2);
+});

@@ -267,6 +267,7 @@ export function registerIPCHandlers(
   helmControlService.sessionChangeFeed.attach(adminRuntime.sessionManager);
   helmControlService.setArtifactManager(adminRuntime.artifactManager, adminRuntime.artifactAttachmentManager);
   helmControlService.setDraftManager(adminRuntime.draftManager);
+  helmControlService.setWalkthroughManager(profileComposition.walkthroughManager);
   helmControlService.setTodoManager(adminRuntime.todoManager);
   helmControlService.setUserTaskManager(adminRuntime.userTaskManager);
   helmControlService.setMqttTriggerManager(adminRuntime.mqttTriggerManager);

@@ -86,6 +86,7 @@ export function createProfileRuntimeMcpServiceSet(
   service.setEtaTracker(runtime.etaTracker);
   service.setArtifactManager(runtime.artifactManager, runtime.artifactAttachmentManager);
   service.setDraftManager(runtime.draftManager);
+  service.setWalkthroughManager(options.composition.walkthroughManager);
   service.setTodoManager(runtime.todoManager);
   service.setUserTaskManager(runtime.userTaskManager);
   service.setMqttTriggerManager(runtime.mqttTriggerManager);

@@ -1357,6 +1357,75 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'walkthrough_start',
+    title: 'Start Walkthrough',
+    description: 'Start the only active walkthrough in Helm. Returns walkthroughId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        source: { type: 'string', enum: ['live', 'saved'] },
+        targetDir: { type: 'string' },
+      },
+      required: ['title', 'source', 'targetDir'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_step',
+    title: 'Add Walkthrough Step',
+    description: 'Publish a step in your active walkthrough. Returns stepId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
+        label: { type: 'string' },
+        path: { type: 'string' },
+        intent: { type: 'string' },
+      },
+      required: ['label', 'path', 'intent'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_step_update',
+    title: 'Update Walkthrough Step',
+    description: 'Record an outcome for a step in your active walkthrough.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        framePath: { type: 'string', description: 'Local PNG or JPEG screenshot path.' },
+        stepId: { type: 'string' },
+        outcome: { type: 'string', enum: ['pending', 'pass', 'fail', 'evidence'] },
+        note: { type: 'string' },
+      },
+      required: ['stepId', 'outcome'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_get',
+    title: 'Get Walkthrough',
+    description: 'Read the active walkthrough or supply walkthroughId for a specific record.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        walkthroughId: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_end',
+    title: 'End Walkthrough',
+    description: 'End your walkthrough so another presenter can start.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'session_todo_add',
     title: 'Add Session Todo',
     description: 'CALL FIRST — one call with items: [every step] — on any request needing more than one action — before doing the work. Add an open todo to YOUR OWN session checklist. The desktop Todos pane is a read-only view; use this MCP tool to maintain the list. Returns the new todo including its id.',

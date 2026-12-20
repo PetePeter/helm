@@ -1026,6 +1026,28 @@ export async function callMcpTool(
           asString(args.text, 'text is required'),
         );
       }
+      case 'walkthrough_start':
+        return service.walkthrough.start({
+          sessionId: requireCallerSession(authContext, name),
+          title: asString(args.title, 'title is required'),
+          source: asEnum(args.source, ['live', 'saved'], 'source'),
+          targetDir: asString(args.targetDir, 'targetDir is required'),
+        });
+      case 'walkthrough_step':
+        return service.walkthrough.step(requireCallerSession(authContext, name), {
+          label: asString(args.label, 'label is required'),
+          path: asString(args.path, 'path is required'),
+          intent: asString(args.intent, 'intent is required'),
+        }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));
+      case 'walkthrough_step_update':
+        return service.walkthrough.update(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'), {
+          outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome'),
+          ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
+        }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));
+      case 'walkthrough_get':
+        return service.walkthrough.get(args.walkthroughId === undefined ? undefined : asString(args.walkthroughId, 'Invalid walkthroughId'));
+      case 'walkthrough_end':
+        return service.walkthrough.end(requireCallerSession(authContext, name));
       case 'session_todo_add':
         return service.addSessionTodo(requireOwnTodo(authContext, args, 'session_todo_add'), asStringValue(args.text, 'text is required'));
       case 'session_todo_done':

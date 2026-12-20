@@ -1,3 +1,4 @@
+import { logger } from '../utils/logger.js';
 import { validStep } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -87,8 +88,18 @@ export class WalkthroughManager extends EventEmitter {
       throw new Error('Invalid walkthrough step patch');
     }
     this.checkFrame(id, patch.frameAttachmentId);
+    const previous = step.frameAttachmentId;
     Object.assign(step, structuredClone(patch));
     this.publish(record);
+    // Publish saves first and can trigger synchronous edits. Check the latest links.
+    if (previous && previous !== step.frameAttachmentId &&
+        !this.records.find(item => item.id === id)?.steps.some(item => item.frameAttachmentId === previous)) {
+      try {
+        this.store.frames.deleteFrame(id, previous);
+      } catch (error) {
+        logger.error(`[Walkthrough] Could not remove replaced frame ${previous}: ${error}`);
+      }
+    }
     return structuredClone(step);
   }
 

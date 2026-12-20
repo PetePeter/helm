@@ -142,6 +142,11 @@ export class WalkthroughFrameStore {
     return frame && { ...frame, path: this.pathFor(frame) };
   }
 
+  deleteFrame(walkthroughId: string, id: string): void {
+    checkOwner(walkthroughId);
+    this.removeWhere(frame => frame.walkthroughId === walkthroughId && frame.id === id);
+  }
+
   deleteWalkthrough(walkthroughId: string): void {
     checkOwner(walkthroughId);
     for (const capture of this.pending) {

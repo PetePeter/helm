@@ -221,6 +221,7 @@ vi.mock('../src/mcp/helm-control-service.js', () => ({
     this.sessionChangeFeed = { attach: vi.fn(), on: vi.fn(), off: vi.fn(), seq: 0 };
     this.setArtifactManager = vi.fn();
     this.setDraftManager = vi.fn();
+    this.setWalkthroughManager = vi.fn();
     this.setTodoManager = vi.fn();
     this.setUserTaskManager = vi.fn();
     this.setMqttTriggerManager = vi.fn();
