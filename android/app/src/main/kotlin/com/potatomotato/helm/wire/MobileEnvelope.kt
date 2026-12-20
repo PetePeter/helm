@@ -232,6 +232,9 @@ object MobileEnvelope {
         val height = attachment?.optInt("height") ?: 0
         val aspect = if (width > 0 && height > 0) width.toFloat() / height else null
         val issues = json.optJSONArray("issues")
+        // Older protocol-6 peers lack these commands. Keep their existing controls.
+        val review = json.takeIf { it.opt("reviewActions") == true }
+        val recap = review?.optJSONObject("recap")
         return MobileRecord.Walkthrough(
             id, session, step, json.opt("title") as? String ?: return null,
             json.opt("label") as? String ?: return null, json.opt("caption") as? String ?: return null,
@@ -242,6 +245,38 @@ object MobileEnvelope {
             json.opt("outcome") as? String ?: "pending", json.opt("verdict") as? String,
             (json.opt("description") as? String).orEmpty().take(2000),
             note = (json.opt("note") as? String).orEmpty().take(4000),
+            reviewActions = review != null,
+            question = review?.optJSONObject("question")?.let { q ->
+                val options = q.optJSONArray("options") ?: return@let null
+                val choices = (0 until minOf(options.length(), 8)).mapNotNull {
+                    (options.opt(it) as? String)?.take(160)?.takeIf(String::isNotBlank)
+                }
+                if (choices.isEmpty() || choices.distinct().size != choices.size) return@let null
+                val questionId = (q.opt("id") as? String)?.takeIf(String::isNotBlank) ?: return@let null
+                val prompt = q.opt("question") as? String ?: return@let null
+                MobileRecord.WalkthroughQuestion(questionId.take(160), prompt.take(512), choices)
+            },
+            frames = review?.optJSONArray("frames")?.let { frames ->
+                (0 until minOf(frames.length(), 16)).mapNotNull { i ->
+                    val frame = frames.optJSONObject(i) ?: return@mapNotNull null
+                    val target = frame.opt("frameId") as? String ?: return@mapNotNull null
+                    if (target.isBlank()) return@mapNotNull null
+                    MobileRecord.WalkthroughFrame(target, (frame.opt("label") as? String).orEmpty().take(160))
+                }
+            }.orEmpty(),
+            before = (recap?.opt("before") as? String)?.take(160),
+            after = (recap?.opt("after") as? String)?.take(160),
+            canSkip = recap?.opt("canSkip") == true,
+            skipped = recap?.opt("skipped") == true,
+            steps = review?.optJSONArray("steps")?.let { rows ->
+                (0 until minOf(rows.length(), count)).mapNotNull { i ->
+                    val row = rows.optJSONObject(i) ?: return@mapNotNull null
+                    val target = row.opt("id") as? String ?: return@mapNotNull null
+                    if (target.isBlank()) return@mapNotNull null
+                    MobileRecord.WalkthroughStep(i + 1, target, (row.opt("label") as? String).orEmpty().take(160),
+                        row.opt("verdict") as? String ?: row.optString("outcome", "pending"))
+                }
+            }.orEmpty(),
             issues = issues?.let { array ->
                 (0 until array.length()).mapNotNull { i ->
                     val issue = array.optJSONObject(i) ?: return@mapNotNull null

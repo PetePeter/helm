@@ -20,6 +20,84 @@ class WalkthroughClientTest {
         "attachment":{"frameId":"f","mime":"image/png","width":1080,"height":1440,"base64":"YWJj"}
     }""".toByteArray()) as Walkthrough
 
+    private fun review(extra: String): Walkthrough = MobileEnvelope.decode("""{
+        "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
+        "title":"Trial","label":"Cart","caption":"","index":1,"count":2,
+        "status":"paused","layout":"slides","waiting":false,$extra
+    }""".toByteArray()) as Walkthrough
+
+    @Test fun legacyV6HasNoUnsupportedControls() {
+        val old = review(""""question":{"id":"q","question":"Continue?","options":["Yes"]},
+            "frames":[{"frameId":"f"}],"recap":{"canSkip":true},"steps":[{"id":"a"}]""")
+        assertFalse(old.reviewActions)
+        assertNull(old.question)
+        assertTrue(old.frames.isEmpty() && old.steps.isEmpty() && !old.canSkip)
+        client.negotiatedProtocol = { 6 }
+        client.receive(old)
+        for (action in listOf("select", "frame", "answer", "skip")) assertFalse(client.command(old, action))
+        assertTrue(client.command(old, "next"))
+    }
+
+    @Test fun malformedExtrasKeepSlideAndOriginalStepNumbers() {
+        val deck = review(""""reviewActions":true,"question":{"options":42},
+            "frames":[null,{"frameId":"f"}],"steps":[{"id":4},{"id":"b"}]""")
+        assertNull(deck.question)
+        assertEquals("Cart", deck.label)
+        assertEquals("f", deck.frames.single().id)
+        assertEquals(2, deck.steps.single().number)
+    }
+
+    @Test fun reviewBoundsMatchDesktop() {
+        val long = "a".repeat(700)
+        val options = (1..10).joinToString { "\"$it$long\"" }
+        val deck = review(""""reviewActions":true,"question":{"id":"q","question":"$long","options":[$options]},
+            "recap":{"before":"$long","after":"$long"}""")
+        assertEquals(512, deck.question!!.prompt.length)
+        assertEquals(8, deck.question.options.size)
+        assertTrue(deck.question.options.all { it.length == 160 })
+        assertEquals(160, deck.before!!.length)
+        assertEquals(160, deck.after!!.length)
+    }
+
+    @Test fun selectsOnlyMirroredStepsWithoutPredictingTheCursor() {
+        val deck = MobileEnvelope.decode("""{
+            "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
+            "title":"Trial","label":"Cart","caption":"","index":1,"count":2,
+            "status":"paused","layout":"slides","waiting":false,
+            "reviewActions":true,"question":{"id":"q","question":"Continue?","options":["Yes","No"]},
+            "frames":[{"frameId":"f"}],"recap":{"canSkip":true},
+            "steps":[{"id":"a","label":"Cart","outcome":"pending"},{"id":"b","label":"Pay","verdict":"pass"}]
+        }""".toByteArray()) as Walkthrough
+        assertTrue(view.steps.isEmpty())
+        assertEquals("pass", deck.steps.last().status)
+        client.negotiatedProtocol = { 6 }
+        client.receive(deck)
+        assertFalse(client.command(deck, "select", "unknown"))
+        assertTrue(client.command(deck, "select", "b"))
+        assertEquals("a", sent.single().getString("stepId"))
+        assertEquals("b", sent.single().getString("targetId"))
+        assertEquals(deck, client.active.value)
+        for (action in listOf("back", "next", "pause", "resume", "jump")) {
+            assertTrue(client.command(deck, action))
+            assertEquals(action, sent.last().getString("action"))
+        }
+        assertTrue(client.command(deck, "layout", "sidebar"))
+        assertEquals("sidebar", sent.last().getString("layout"))
+        assertTrue(client.command(deck, "skip"))
+        assertTrue(client.command(deck, "frame", "f"))
+        assertEquals("f", sent.last().getString("frameId"))
+        assertFalse(client.command(deck, "answer", "Maybe"))
+        assertTrue(client.command(deck, "answer", "No"))
+        assertEquals("q", sent.last().getString("questionId"))
+        client.receive(view)
+        assertFalse(client.command(deck, "select", "b"))
+    }
+
+    @Test fun widthBoundaryUsesAvailablePane() {
+        assertFalse(com.potatomotato.helm.ui.walkthrough.twoPane(599f))
+        assertTrue(com.potatomotato.helm.ui.walkthrough.twoPane(600f))
+    }
+
     @Test fun reviewLinksUsePlanIdsAndOlderViewsDefaultToEmpty() {
         assertTrue(view.issues.isEmpty())
         assertEquals("", view.note)

@@ -1,5 +1,5 @@
 import type { IssueDependencies, WalkthroughManager } from '../session/walkthrough-manager.js';
-import { issueLabel, stepDescription, MAX_STEP_DESCRIPTION, waitingForCase, type Walkthrough, type WalkthroughContext, type WalkthroughStep } from '../types/walkthrough.js';
+import { recapRows, issueLabel, stepDescription, MAX_STEP_DESCRIPTION, waitingForCase, type Walkthrough, type WalkthroughContext, type WalkthroughStep } from '../types/walkthrough.js';
 import { encodeWalkthrough, MAX_ENVELOPE_BYTES, MOBILE_ENVELOPE_VERSION,
   type MobileWalkthroughCommand, type MobileWalkthroughState } from './mobile-envelope.js';
 
@@ -16,9 +16,21 @@ export interface MobileWalkthrough {
 export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: Electron.NativeImage,
                        notice?: MobileWalkthroughState['notice']): Buffer {
   const step = record.steps.find(item => item.id === record.userViewedStepId);
+  const pending = record.pendingQuestion;
+  const recap = step && recapRows(record).find(row => row.original === step || row.demo === step);
   const state: MobileWalkthroughState = {
     v: MOBILE_ENVELOPE_VERSION, t: 'walkthrough_state', walkthroughId: record.id,
     sessionId: record.sessionId, title: record.title.slice(0, 512), status: record.status,
+    reviewActions: true,
+    question: pending && {
+      id: pending.id.slice(0, 160), question: pending.question.slice(0, 512),
+      options: pending.options.slice(0, 8).map(option => option.slice(0, 160)),
+    },
+    frames: step?.frames?.map(({ frameId, label }) => ({ frameId, label: label?.slice(0, 160) })),
+    recap: recap && (recap.demo === step ? { before: recap.original.id.slice(0, 160) } : {
+      after: recap.demo?.id.slice(0, 160), skipped: recap.original.recapSkipped, canSkip: !recap.demo && !recap.original.recapSkipped,
+    }),
+    steps: record.steps.map(({ id, label, outcome, verdict }) => ({ id, label: label.slice(0, 160), outcome, verdict })),
     outcome: step?.outcome, verdict: step?.verdict,
     note: step?.note?.slice(0, 4000),
     issues: record.issues?.filter(issue => issue.stepId === step?.id)
@@ -33,6 +45,8 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
     queued: record.steps.some(item => item.caseMode === 'queue' && item.outcome === 'pending'),
     waiting: waitingForCase(record),
   };
+  // Preserve the current slide and sequential controls even for very long decks.
+  if (encodeWalkthrough(state).length > MAX_ENVELOPE_BYTES / 4) delete state.steps;
   const frameId = step?.frameAttachmentId ?? (snapshot && step?.id);
   const frame = !snapshot && frameId && deps.manager.getFrame(record.id, frameId);
   if (!step || !frameId) return encodeWalkthrough(state);
@@ -66,6 +80,21 @@ export async function control(record: Walkthrough, command: Exclude<MobileWalkth
   const { stepId, action } = command;
   if (!targetsCurrentView(record, command)) return;
   switch (action) {
+    case 'answer': {
+      // Recover the original option only when its displayed prefix is unambiguous.
+      const options = record.pendingQuestion?.options.slice(0, 8).filter(option => option.slice(0, 160) === command.text);
+      if (options?.length === 1) manager.answer(id, command.questionId, options[0]);
+      return;
+    }
+    case 'frame':
+      if (stepId) manager.selectFrame(id, stepId, command.frameId);
+      return;
+    case 'skip':
+      if (stepId) manager.skipRecap(id, stepId);
+      return;
+    case 'select':
+      if (steps.some(step => step.id === command.targetId)) manager.setViewedStep(id, command.targetId, 'mobile');
+      return;
     case 'jump': manager.setViewedStep(id, null, 'mobile'); return;
     case 'layout': manager.setLayout(id, command.layout); return;
     case 'back': case 'next': {

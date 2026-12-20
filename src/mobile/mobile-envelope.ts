@@ -249,6 +249,10 @@ interface WalkthroughTarget {
 
 export type MobileWalkthroughCommand = WalkthroughTarget & { t: 'walkthrough_command' } & (
   | { action: 'pause' | 'resume' | 'back' | 'next' | 'jump' }
+  | { action: 'answer'; questionId: string; text: string }
+  | { action: 'frame'; frameId: string }
+  | { action: 'skip' }
+  | { action: 'select'; targetId: string }
   | { action: 'layout'; layout: WalkthroughLayout }
   | { action: 'comment'; text: string }
   | { action: 'case'; text: string; mode: CaseMode }
@@ -263,6 +267,11 @@ export interface MobileWalkthroughState extends WalkthroughTarget {
   outcome?: string;
   verdict?: 'pass' | 'fail';
   note?: string;
+  reviewActions?: boolean;
+  question?: { id: string; question: string; options: string[] };
+  frames?: { frameId: string; label?: string }[];
+  recap?: { before?: string; after?: string; canSkip?: boolean; skipped?: boolean };
+  steps?: { id: string; label: string; outcome: string; verdict?: 'pass' | 'fail' }[];
   issues?: { planId: string; label: string }[];
   sessionId: string;
   title: string;
@@ -640,6 +649,10 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
       const command = record as unknown as MobileWalkthroughCommand;
       switch (command.action) {
         case 'pause': case 'resume': case 'next': case 'back': case 'jump': return command;
+        case 'answer': return isString(command.questionId) && command.questionId && isString(command.text) && command.text ? command : null;
+        case 'frame': return isString(command.frameId) && command.frameId ? command : null;
+        case 'skip': return isString(command.stepId) && command.stepId.trim() ? command : null;
+        case 'select': return isString(command.targetId) && command.targetId.trim() ? command : null;
         case 'layout': return layout ? command : null;
         case 'comment': case 'case':
           return isString(command.text) && command.text.trim() && command.text.length <= WALKTHROUGH_COMMENT_LIMIT

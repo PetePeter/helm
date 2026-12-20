@@ -6,12 +6,8 @@ import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import com.potatomotato.helm.link.WalkthroughClient
 import com.potatomotato.helm.ui.walkthrough.WalkthroughEntry
-import com.potatomotato.helm.ui.walkthrough.WalkthroughScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.potatomotato.helm.data.ChatAttachment
@@ -151,11 +147,6 @@ internal fun PhoneChatContent(
     val client = actions.chat.walkthrough
     val active by client.active.collectAsState()
     val view = active?.takeIf { it.sessionId == sessionId }
-    var open by rememberSaveable(sessionId, view?.walkthroughId) { mutableStateOf(false) }
-    if (view != null && open) {
-        WalkthroughScreen(view, client, state.homeState::openPlan) { open = false }
-        return
-    }
     val artifactsForChat = when (val listed = state.chat.artifactList) {
         is ArtifactList.Ready -> if (listed.sessionId == sessionId) listed.artifacts else state.chat.cachedArtifactsForSession(sessionId)
         is ArtifactList.Refreshing -> if (listed.sessionId == sessionId) listed.cached else state.chat.cachedArtifactsForSession(sessionId)
@@ -185,7 +176,7 @@ internal fun PhoneChatContent(
     val home = state.homeState
 
     ChatScreen(
-        header = { if (view != null) WalkthroughEntry(view) { open = true } },
+        header = { if (view != null) WalkthroughEntry(view) { state.homeState.openWalkthroughId = view.walkthroughId } },
         sessionId = sessionId,
         onSwipeSession = onSwipeSession,
         onSwipePreview = { step, verticalDeltaPx ->

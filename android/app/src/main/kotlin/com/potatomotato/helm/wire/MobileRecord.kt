@@ -12,6 +12,9 @@ package com.potatomotato.helm.wire
  */
 sealed interface MobileRecord {
 
+    data class WalkthroughQuestion(val id: String, val prompt: String, val options: List<String>)
+    data class WalkthroughFrame(val id: String, val label: String)
+    data class WalkthroughStep(val number: Int, val id: String, val label: String, val status: String)
     data class WalkthroughIssue(val planId: String, val label: String)
 
     data class Walkthrough(
@@ -24,6 +27,14 @@ sealed interface MobileRecord {
         val outcome: String = "pending", val verdict: String? = null,
         val description: String = "",
         val note: String = "",
+        val reviewActions: Boolean = false,
+        val question: WalkthroughQuestion? = null,
+        val frames: List<WalkthroughFrame> = emptyList(),
+        val before: String? = null,
+        val after: String? = null,
+        val canSkip: Boolean = false,
+        val skipped: Boolean = false,
+        val steps: List<WalkthroughStep> = emptyList(),
         val issues: List<WalkthroughIssue> = emptyList(),
     ) : MobileRecord
 

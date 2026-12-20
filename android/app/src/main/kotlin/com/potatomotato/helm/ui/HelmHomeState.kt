@@ -82,6 +82,7 @@ internal class HelmHomeState {
     var tabTrail by mutableStateOf(emptyList<HomeTab>())
     /** Keep the selected root project across rotation instead of silently choosing another. */
     var chosenProjectId by mutableStateOf<String?>(null)
+    var openWalkthroughId by mutableStateOf<String?>(null)
     var openPlanId by mutableStateOf<String?>(null)
 
     /** A plan-targeted spawn is forgotten when its form is left. */
@@ -342,7 +343,7 @@ internal class HelmHomeState {
                     it.openSequenceId.orEmpty(), it.openContextId.orEmpty(),
                     it.collapsedSessionGroups.sorted().joinToString("\u0000"), it.sessionListFilter.name,
                     it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
-                    it.factoryReturn?.homeTab?.name.orEmpty(),
+                    it.factoryReturn?.homeTab?.name.orEmpty(), it.openWalkthroughId.orEmpty(),
                 )
             },
             restore = { saved ->
@@ -363,6 +364,7 @@ internal class HelmHomeState {
                     openContextId = saved[17].ifEmpty { null }
                     collapsedSessionGroups = saved[18].split('\u0000').filter(String::isNotEmpty).toSet()
                     sessionListFilter = SessionListFilter.entries.firstOrNull { it.name == saved[19] } ?: SessionListFilter.All
+                    openWalkthroughId = saved.getOrNull(23)?.ifEmpty { null }
                     factoryReturn = saved[20].ifEmpty { null }?.let { id ->
                         FactoryReturn(id, SessionTab.valueOf(saved[21]), HomeTab.valueOf(saved[22]))
                     }

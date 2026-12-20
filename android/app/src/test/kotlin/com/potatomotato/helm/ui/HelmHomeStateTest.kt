@@ -343,6 +343,7 @@ class HelmHomeStateTest {
             selectedSessionId = "session"
             destination = Destination.ArtifactEditor
             sessionTab = SessionTab.Artifacts
+            openWalkthroughId = "tour"
             openArtifactId = "artifact"
             editingArtifactId = "revision"
             editingShown = null
@@ -367,6 +368,7 @@ class HelmHomeStateTest {
         assertEquals(Destination.ArtifactEditor, restored.destination)
         assertEquals(SessionTab.Artifacts, restored.sessionTab)
         assertEquals("artifact", restored.openArtifactId)
+        assertEquals("tour", restored.openWalkthroughId)
         assertEquals("revision", restored.editingArtifactId)
         assertNull(restored.editingShown)
         assertEquals(HomeTab.Contexts, restored.homeTab)

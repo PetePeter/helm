@@ -50,8 +50,23 @@ class WalkthroughClient(private val send: (ByteArray) -> Boolean) {
 
     fun command(view: Walkthrough, action: String, text: String = "", mode: String? = null): Boolean {
         if (negotiatedProtocol() < 6 || state.value != view) return false
+        if (!view.reviewActions && action in listOf("answer", "frame", "skip", "select")) return false
         val command = target(view, action)
         when (action) {
+            "answer" -> {
+                val question = view.question ?: return false
+                if (text !in question.options) return false
+                command.put("questionId", question.id).put("text", text)
+            }
+            "frame" -> {
+                if (view.frames.none { it.id == text }) return false
+                command.put("frameId", text)
+            }
+            "skip" -> if (!view.canSkip) return false
+            "select" -> {
+                if (view.steps.none { it.id == text }) return false
+                command.put("targetId", text)
+            }
             "verdict" -> {
                 if (view.stepId == null || text !in listOf("pass", "fail", "reset")) return false
                 command.put("text", text)

@@ -1,6 +1,9 @@
 package com.potatomotato.helm.ui.walkthrough
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.potatomotato.helm.ui.theme.HelmColors
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -112,31 +115,31 @@ internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClien
 }
 
 @Composable
-internal fun InkActions(view: Walkthrough, client: WalkthroughClient, failure: (Boolean) -> Unit) {
+internal fun InkActions(view: Walkthrough, client: WalkthroughClient, failure: (Boolean) -> Unit, raise: () -> Unit) {
     val frame = view.frame ?: return
-    var detail by remember(frame.id) { mutableStateOf<String?>(null) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
         GhostButton(stringResource(R.string.walk_undo), { failure(!client.command(view, "undo")) },
             Modifier.weight(1f), frame.frozen && frame.strokes.isNotEmpty(), compact = true)
         GhostButton(stringResource(R.string.walk_clear), { failure(!client.command(view, "clear")) },
             Modifier.weight(1f), compact = true)
-        GhostButton(stringResource(R.string.walk_issue), { detail = "" }, Modifier.weight(1f), compact = true)
+        GhostButton(stringResource(R.string.walk_issue), raise, Modifier.weight(1f), compact = true)
     }
-    if (detail != null) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { detail = null },
-        title = { Text(stringResource(R.string.walk_issue)) },
-        text = {
-            OutlinedTextField(detail.orEmpty(), { if (it.length <= 4000) detail = it }, Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.walk_issue_title)) })
-        },
-        confirmButton = {
-            listOf("wait" to R.string.walk_fix, "queue" to R.string.walk_add_queue).forEach { (mode, label) ->
-                androidx.compose.material3.TextButton(enabled = !detail.isNullOrBlank(), onClick = {
-                    val sent = client.command(view, "issue", detail.orEmpty().trim(), mode)
-                    failure(!sent)
-                    if (sent) detail = null
-                }) { Text(stringResource(label)) }
-            }
-        },
-    )
+}
+
+@Composable
+internal fun IssueEditor(view: Walkthrough, detail: String, change: (String) -> Unit,
+                         submit: (String) -> Unit, cancel: () -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HelmSpacing.Md),
+        verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+        Text(stringResource(if (view.frame == null) R.string.walk_try else R.string.walk_issue), color = HelmColors.Accent)
+        Text(view.label, color = HelmColors.Txt, maxLines = 2)
+        OutlinedTextField(detail, { if (it.length <= 4000) change(it) }, Modifier.fillMaxWidth(),
+            minLines = 2, maxLines = 5, label = { Text(stringResource(R.string.walk_issue_title)) })
+        if (view.frame != null) listOf("wait" to R.string.walk_fix, "queue" to R.string.walk_add_queue).forEach { (mode, label) ->
+            GhostButton(stringResource(label), { submit(mode) }, enabled = detail.isNotBlank(),
+                contentColor = HelmColors.Accent)
+        }
+        GhostButton(stringResource(R.string.walk_try), { submit("try") }, enabled = detail.isNotBlank())
+        GhostButton(stringResource(R.string.walk_cancel), cancel)
+    }
 }

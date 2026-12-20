@@ -686,6 +686,13 @@
     <string name="task_next_check">⏰ %1$s</string>
     <string name="task_no_timer">no timer</string>
     <string name="task_due_now">due now</string>
+    <string name="walk_try">Just try this (no issue)</string>
+    <string name="walk_before">Before</string>
+    <string name="walk_after">After · Re-demo</string>
+    <string name="walk_skip">Skip recap for this step</string>
+    <string name="walk_skipped">Recap skipped</string>
+    <string name="walk_steps">Steps (%1$d)</string>
+    <string name="walk_cancel">Cancel</string>
     <string name="walk_open">Walkthrough · %1$s</string>
     <string name="walk_position">Viewing %1$d / %2$d · live %3$s</string>
     <string name="walk_jump">Jump to live</string>

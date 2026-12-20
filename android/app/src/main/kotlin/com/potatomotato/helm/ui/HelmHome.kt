@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import com.potatomotato.helm.ui.walkthrough.WalkthroughScreen
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -496,6 +497,16 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             ),
         )
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Host above both scaffolds so switching width never replaces the slide or its drafts.
+            val walkthrough by client.walkthrough.active.collectAsState()
+            val review = walkthrough?.takeIf { it.walkthroughId == homeState.openWalkthroughId }
+            if (review != null) {
+                WalkthroughScreen(review, client.walkthrough, { planId ->
+                    homeState.openWalkthroughId = null
+                    homeState.openPlan(planId)
+                }) { homeState.openWalkthroughId = null }
+                return@BoxWithConstraints
+            }
             val layout = LayoutChooser.forWidth(maxWidth.value.toInt())
             val tabletSessions = layout != TabletLayout.Phone &&
                 homeState.homeTab == HomeTab.Sessions && homeState.destination == Destination.Thread
