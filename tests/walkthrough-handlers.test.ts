@@ -180,7 +180,7 @@ function issueSetup() {
   return { ...env, file, step };
 }
 
-function trackedIssue(active = true) {
+function trackedIssue(active = true, readyIds: string[] = []) {
   const env = issueSetup();
   const events = new EventEmitter();
   const plan = { id: 'uuid', humanId: 'P-42', projectId: 'project', dirPath: env.record.targetDir, status: 'planning' };
@@ -197,21 +197,33 @@ function trackedIssue(active = true) {
   const factory = { id: 'factory', paused: false };
   const factories = new EventEmitter();
   const sessions = new EventEmitter();
-  const intake = vi.fn(() => [plan]);
+  const plans = readyIds.length
+    ? readyIds.map(id => ({ ...plan, id, humanId: id, status: 'ready' }))
+    : [plan];
+  const intake = vi.fn(() => plans);
   const runtime = {
-    planManager: Object.assign(events, { getItem: (id: string) => id === plan.id ? plan : null,
+    planManager: Object.assign(events, { getItem: (id: string) => plans.find(item => item.id === id) ?? null,
       getStartableForDirectory: intake }),
     projectStore: { getById: () => ({ canonicalPath: env.record.targetDir }) },
     factoryManager: Object.assign(factories, { list: (id: string) => id === 'project' ? [{ id: 'paused', paused: true }, factory] : [] }),
     sessionManager: Object.assign(sessions, { getAllSessions: () => active ? ['other', 'paused', 'factory'].map(factoryId =>
       ({ id: factoryId + '-manager', factoryId, factoryRoleId: 'factory-manager' })) : [] }),
   } as unknown as ProfileRuntime;
-  const cleanup = bindWalkthroughIssues(env.manager, runtime, notify);
+  const manager = readyIds.length ? new WalkthroughManager({
+    load: () => readyIds.map((planId, index) => ({
+      ...env.manager.getActive()!,
+      id: 'walkthrough-' + planId,
+      status: index === 0 ? 'running' as const : 'ended' as const,
+      issues: [{ planId, stepId: env.step.id, status: 'no factory' as const }],
+    })),
+    save: env.save,
+  }) : env.manager;
+  const cleanup = bindWalkthroughIssues(manager, runtime, notify);
   const startManager = () => {
     active = true;
     sessions.emit('session:added', { factoryRoleId: 'factory-manager' });
   };
-  return { ...env, transition, notify, cleanup, events, plan, factory, factories, intake, startManager, status: () => env.manager.getActive()?.issues?.[0].status };
+  return { ...env, manager, transition, notify, cleanup, events, plan, factory, factories, intake, startManager, status: () => manager.getActive()?.issues?.[0].status };
 }
 
 it('alerts only the active project manager after filing and follows the plan through completion', async () => {
@@ -237,6 +249,29 @@ it('keeps a ready issue visible without an active manager', async () => {
   await file();
   expect(status()).toBe('no factory');
   expect(notify).not.toHaveBeenCalled();
+});
+
+it.each([
+  { ids: ['P-0006', 'P-0004', 'P-0005', 'P-0002', 'P-0003'] },
+  { ids: ['P-0006'] },
+])('notifies the starting manager once per ready walkthrough issue in $ids', async ({ ids }) => {
+  const { manager, notify, factories, startManager, cleanup } = trackedIssue(false, ids);
+  await Promise.resolve();
+  expect(notify).not.toHaveBeenCalled();
+
+  startManager();
+  await Promise.resolve();
+  expect(notify.mock.calls).toEqual(ids.map(id => [
+    'factory-manager', expect.stringContaining('Walkthrough issue ' + id + ' '),
+  ]));
+  expect(manager.list().map(record => record.issues?.[0].status)).toEqual(ids.map(() => 'planned'));
+
+  for (let i = 0; i < 2; i++) {
+    factories.emit('changed');
+    await Promise.resolve();
+  }
+  expect(notify).toHaveBeenCalledTimes(ids.length);
+  cleanup();
 });
 
 it('alerts a newly started manager and refreshes on factory unpause without a plan transition', async () => {
