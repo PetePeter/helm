@@ -17,7 +17,8 @@ sealed interface MobileRecord {
         val title: String, val label: String, val caption: String,
         val index: Int, val count: Int, val liveIndex: Int?, val following: Boolean?,
         val status: String, val layout: String, val waiting: Boolean, val queued: Boolean,
-        val image: String?, val imageAspect: Float?,
+        val image: String?, val imageAspect: Float?, val frame: InkFrame? = null,
+        val undoRefused: Boolean = false,
     ) : MobileRecord
 
     /** Phone -> Helm. A gated tool invocation. */

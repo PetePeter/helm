@@ -3,7 +3,7 @@ import type { Annotation, WalkthroughIssue } from '../types/walkthrough.js';
 import type { PlanManager } from './plan-manager.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import { logger } from '../utils/logger.js';
-import { MAX_STEP_FRAMES, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode } from '../types/walkthrough.js';
+import { MAX_ISSUE_TITLE_LENGTH, MAX_STEP_FRAMES, MAX_INK_POINTS, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode } from '../types/walkthrough.js';
 import { strokeRect } from './walkthrough-flatten.js';
 import { validStep, validStroke } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
@@ -475,7 +475,7 @@ export class WalkthroughManager extends EventEmitter {
 
   async fileIssue(id: string, stepId: string, frameId: string | undefined, title: string, comment: string,
                   { owner, flatten }: IssueDependencies, author: 'user' | 'agent' = 'user'): Promise<{ issue: WalkthroughIssue; push: boolean; text: string }> {
-    if (typeof title !== 'string' || !title.trim() || title.length > 200 || /[\r\n]/.test(title)) throw new Error('Invalid issue title');
+    if (typeof title !== 'string' || !title.trim() || title.length > MAX_ISSUE_TITLE_LENGTH || /[\r\n]/.test(title)) throw new Error('Invalid issue title');
     if (typeof comment !== 'string' || comment.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error('Invalid issue comment');
     if (this.filing.has(id)) throw new Error('Already filing an issue');
     const snapshot = () => {
@@ -555,26 +555,48 @@ export class WalkthroughManager extends EventEmitter {
     if (!record.frozen) this.publish({ ...record, frozen: true });
   }
 
-  ink(id: string, stepId: string, frameId: string, action: InkStroke | 'undo', color?: string): void {
+  ink(id: string, stepId: string, frameId: string, action: InkStroke | 'undo', color?: string,
+      remote?: { author: string; strokeId?: string; offset?: number }): void {
     const record = this.editable(id);
-    if (!record.frozen || record.userViewedStepId !== stepId ||
+    if ((!record.frozen && (!remote || action === 'undo')) || record.userViewedStepId !== stepId ||
         !frameId || record.steps.find(step => step.id === stepId)?.frameAttachmentId !== frameId) {
       throw new Error('The frozen frame changed');
     }
     const annotations = record.annotations ??= [];
     let annotation = annotations.find(a => a.stepId === stepId && a.frameAttachmentId === frameId);
     if (action === 'undo') {
-      annotation?.strokes.pop();
+      if (!annotation) return;
+      const index = annotation.strokes.map(s => s.author).lastIndexOf(remote?.author);
+      if (index < 0) return;
+      annotation.strokes.splice(index, 1);
     } else {
-      if (annotation && annotation.strokes.length >= MAX_INK_STROKES) throw new Error('Ink stroke limit reached');
       if (!validStroke(action) || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) {
         throw new Error('Invalid ink');
       }
+      // A gesture may span many packets, interleaved with another author's edits.
+      const prior = remote?.strokeId && annotation?.strokes.find(s =>
+        s.author === remote.author && s.strokeId === remote.strokeId);
+      if (prior) {
+        if (!record.frozen || prior.points.length !== remote?.offset || prior.points.length + action.points.length > MAX_INK_POINTS) {
+          throw new Error('Invalid stroke continuation');
+        }
+        prior.points.push(...structuredClone(action.points));
+        this.publish(record);
+        return;
+      }
+      if (remote?.offset) throw new Error('Unknown stroke');
+      if (annotation && annotation.strokes.length >= MAX_INK_STROKES) throw new Error('Ink stroke limit reached');
       if (!annotation) {
         annotation = { stepId, frameAttachmentId: frameId, color, strokes: [] };
         annotations.push(annotation);
       }
-      annotation.strokes.push(structuredClone(action));
+      const stroke: InkStroke = { tool: action.tool, points: structuredClone(action.points) };
+      if (remote) {
+        record.frozen = true;
+        stroke.author = remote.author;
+        if (remote.strokeId) stroke.strokeId = remote.strokeId;
+      }
+      annotation.strokes.push(stroke);
     }
     this.publish(record);
   }

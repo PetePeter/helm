@@ -25,12 +25,20 @@ export interface WalkthroughStep {
   seeding?: boolean;
 }
 
+export const MAX_INK_BATCH_POINTS = 128;
+export const MAX_ISSUE_TITLE_LENGTH = 200;
 export const MAX_INK_POINTS = 5000;
 export const MAX_INK_STROKES = 500;
 export const MAX_INK_COORDINATE = 32768;
 
 export interface InkPoint { x: number; y: number }
-export interface InkStroke { tool: 'pen' | 'box'; points: InkPoint[] }
+export interface InkStroke {
+  tool: 'pen' | 'box';
+  points: InkPoint[];
+  /** Absent on desktop strokes, including annotations saved before mobile drawing. */
+  author?: string;
+  strokeId?: string;
+}
 export function validStroke(value: unknown): value is InkStroke {
   if (!value || typeof value !== 'object') return false;
   const { tool, points } = value as Partial<InkStroke>;

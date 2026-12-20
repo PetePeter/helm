@@ -5,7 +5,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import { recapRows, issueLabel, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { issueLabel, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import { stepRows } from './walkthrough/step-rows.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
@@ -252,7 +252,7 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
         <template v-if="canFile">
           <button v-if="issueTitle === null" :disabled="sendingComment" @click="issueTitle = ''">File issue</button>
           <template v-else>
-            <input v-model="issueTitle" maxlength="200" aria-label="Issue title" placeholder="Issue title"
+            <input v-model="issueTitle" :maxlength="MAX_ISSUE_TITLE_LENGTH" aria-label="Issue title" placeholder="Issue title"
                    :disabled="sendingComment" @keydown.enter.stop="!$event.isComposing && fileIssue()">
             <button :disabled="sendingComment || !issueTitle.trim()" @click="fileIssue">File with annotation</button>
             <button :disabled="sendingComment" @click="issueTitle = null">Cancel</button>

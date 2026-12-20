@@ -1,10 +1,11 @@
-import type { WalkthroughManager } from '../session/walkthrough-manager.js';
+import type { IssueDependencies, WalkthroughManager } from '../session/walkthrough-manager.js';
 import { waitingForCase, type Walkthrough, type WalkthroughContext, type WalkthroughStep } from '../types/walkthrough.js';
 import { encodeWalkthrough, MAX_ENVELOPE_BYTES, MOBILE_ENVELOPE_VERSION,
   type MobileWalkthroughCommand, type MobileWalkthroughState } from './mobile-envelope.js';
 
 export interface MobileWalkthrough {
   manager: WalkthroughManager;
+  issues?: IssueDependencies;
   snapshot?: (content: NonNullable<WalkthroughStep['content']>) => Promise<Electron.NativeImage>;
   image: (path: string) => Electron.NativeImage;
   send: (sessionId: string, text: string, options: {
@@ -12,7 +13,8 @@ export interface MobileWalkthrough {
   }) => Promise<{ deliveryStatus: string }>;
 }
 
-export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: Electron.NativeImage): Buffer {
+export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: Electron.NativeImage,
+                       notice?: MobileWalkthroughState['notice']): Buffer {
   const step = record.steps.find(item => item.id === record.userViewedStepId);
   const state: MobileWalkthroughState = {
     v: MOBILE_ENVELOPE_VERSION, t: 'walkthrough_state', walkthroughId: record.id,
@@ -20,6 +22,7 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
     layout: record.layout, stepId: step?.id ?? null, index: step?.index ?? 0, count: record.steps.length,
     label: step?.label.slice(0, 512) ?? '', caption: (step?.captions?.at(-1) || [step?.intent, step?.outcome, step?.note].filter(Boolean).join(' · ')).slice(0, 4000),
     liveIndex: record.steps.find(item => item.id === record.liveStepId)?.index ?? 0,
+    frozen: !!record.frozen, notice,
     following: !record.frozen && record.userViewedStepId === record.liveStepId,
     queued: record.steps.some(item => item.caseMode === 'queue' && item.outcome === 'pending'),
     waiting: waitingForCase(record),
@@ -34,7 +37,7 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
   const { width, height } = image.getSize();
   const ink = record.annotations?.find(a => a.stepId === step.id && a.frameAttachmentId === frameId);
   if (ink) {
-    state.ink = { color: ink.color, strokes: ink.strokes };
+    state.ink = { color: ink.color, strokes: ink.strokes.map(({ tool, points }) => ({ tool, points })) };
     if (encodeWalkthrough(state).length > MAX_ENVELOPE_BYTES / 2) delete state.ink;
   }
   for (let edge = 1600; edge >= 100; edge /= 2) {
@@ -47,7 +50,8 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
 }
 
 export async function control(record: Walkthrough, command: MobileWalkthroughCommand,
-  proxy: string, { manager, send }: MobileWalkthrough): Promise<void> {
+  proxy: string, { manager, send, issues }: MobileWalkthrough,
+  reply?: (notice: NonNullable<MobileWalkthroughState['notice']>) => void): Promise<void> {
   const { id, sessionId, steps } = record;
   const { stepId, action } = command;
   if (command.walkthroughId !== id || record.status === 'ended' || (record.userViewedStepId ?? null) !== stepId) return;
@@ -62,9 +66,21 @@ export async function control(record: Walkthrough, command: MobileWalkthroughCom
     }
     case 'stroke': {
       if (!stepId) return;
-      manager.freeze(id, stepId, command.frameId);
       const { tool, points } = command.stroke;
-      manager.ink(id, stepId, command.frameId, { tool, points: points.map(({ x, y }) => ({ x, y })) }, command.color);
+      manager.ink(id, stepId, command.frameId, { tool, points: points.map(({ x, y }) => ({ x, y })) }, command.color,
+        { author: proxy, strokeId: command.strokeId, offset: command.offset });
+      return;
+    }
+    case 'undo':
+      if (!record.frozen) return reply?.('undo_unfrozen');
+      if (stepId) manager.ink(id, stepId, command.frameId, 'undo', undefined, { author: proxy });
+      return;
+    case 'issue': {
+      if (!stepId || !issues) return;
+      const { push, text } = await manager.fileIssue(id, stepId, command.frameId, command.title, command.text, issues);
+      if (push) await send(sessionId, text, {
+        senderSessionId: proxy, senderSessionName: proxy, walkthrough: { walkthroughId: id, stepId, kind: 'comment' },
+      });
       return;
     }
     default:

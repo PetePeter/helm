@@ -152,9 +152,9 @@ async function undo() {
     <div v-if="record.status !== 'ended'" class="tools">
       <button aria-label="Pen" :aria-pressed="tool === 'pen'" @click="tool = 'pen'">Pen</button>
       <button aria-label="Box" :aria-pressed="tool === 'box'" @click="tool = 'box'">Box</button>
-      <button v-if="image" :disabled="!annotation?.strokes.length" @click="undo">Undo</button>
+      <button v-if="image" :disabled="!annotation?.strokes.some(stroke => !stroke.author)" @click="undo">Undo</button>
       <button v-else :disabled="capturing" @click="emit('cancel')">Cancel</button>
-      <strong v-if="record.frozen && image">FROZEN · you're drawing</strong>
+      <strong v-if="record.frozen && image">FROZEN · annotating</strong>
       <span v-if="error" role="alert">{{ error }}</span>
     </div>
     <div class="viewport">

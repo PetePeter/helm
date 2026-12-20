@@ -1409,6 +1409,24 @@ describe('protocol 6 walkthrough remote', () => {
     expect(manager.get(id)?.steps.at(-1)?.caseMode).toBe('wait');
   });
 
+  it('returns a private undo refusal when the desktop has resumed the frame', async () => {
+    const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+    manager.updateStep(id, stepId, { frameAttachmentId: frameId });
+    manager.freeze(id, stepId, frameId);
+    manager.ink(id, stepId, frameId, { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#112233');
+    manager.setViewedStep(id, null, 'desktop');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await remote('undo', { frameId });
+      expect(links.sent.map(entry => entry.machineId)).toEqual([phone.machineId]);
+      expect(links.records()[0]).toMatchObject({ t: 'walkthrough_state', frozen: false, notice: 'undo_unfrozen' });
+      expect(manager.get(id)?.annotations?.[0].strokes).toHaveLength(1);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('contains a stale frame rejection and continues handling commands', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     try {

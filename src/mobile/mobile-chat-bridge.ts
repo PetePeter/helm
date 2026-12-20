@@ -550,12 +550,15 @@ export class MobileChatBridge implements ChatBridge {
       }
       const bound = this.deps.deviceStore.getByMachineId(machineId);
       const target = walkthrough.manager.get(record.walkthroughId);
-      if (!this.listening || !bound || bound.id !== device.id || bound.enabled === false ||
+      if (!this.listening || !this.supportsWalkthrough(machineId) || !bound || bound.id !== device.id || bound.enabled === false ||
           !bound.userProfileId || bound.userProfileId !== profile || !target ||
           !this.deps.sessions.getSession(target.sessionId) ||
           this.profileForSession(target.sessionId) !== bound.userProfileId) return;
       try {
-        await control(target, record, mobileAuthContext(bound.id).sessionId!, walkthrough);
+        await control(target, record, mobileAuthContext(bound.id).sessionId!, walkthrough, notice => {
+          const payload = mirror(target, walkthrough, undefined, notice);
+          if (payload.length < MAX_ENVELOPE_BYTES) this.send(machineId, payload);
+        });
       } catch (error) {
         logger.warn(`[MobileChat] Walkthrough ${record.action} rejected: ${describe(error)}`);
       }

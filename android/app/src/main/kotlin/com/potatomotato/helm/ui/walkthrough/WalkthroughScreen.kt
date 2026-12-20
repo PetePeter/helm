@@ -47,8 +47,12 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
     var read by rememberSaveable { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    LaunchedEffect(view.undoRefused) {
+        if (view.undoRefused) android.widget.Toast.makeText(context, R.string.walk_undo_refused,
+            android.widget.Toast.LENGTH_SHORT).show()
+    }
     if (read) {
-        val context = LocalContext.current
         val voice = remember(context) { AndroidTtsEngine(context) }
         DisposableEffect(voice) { onDispose { voice.release() } }
         LaunchedEffect(view.stepId, view.caption) {
@@ -66,7 +70,9 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
                 color = HelmColors.Accent, style = MaterialTheme.typography.labelLarge)
             Text(view.label.ifBlank { view.title }, color = HelmColors.Txt, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            key(view.image) { Preview(view) }
+            key(view.walkthroughId, view.stepId, view.frame?.id, view.image) {
+                Preview(view, client) { failed = it }
+            }
             if (view.caption.isNotBlank()) Text(view.caption, color = HelmColors.Txt,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = HelmSpacing.Xl * 4).verticalScroll(rememberScrollState()))
             Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
@@ -112,7 +118,7 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
 }
 
 @Composable
-private fun Preview(view: Walkthrough) {
+private fun Preview(view: Walkthrough, client: WalkthroughClient, failure: (Boolean) -> Unit) {
     val bitmap by produceState<ImageBitmap?>(null, view.image) {
         val encoded = view.image ?: return@produceState
         value = withContext(Dispatchers.Default) {
@@ -126,7 +132,11 @@ private fun Preview(view: Walkthrough) {
     val aspect = view.imageAspect ?: bitmap?.let { it.width.toFloat() / it.height }
     val size = if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.padding(HelmSpacing.Xl)
     Box(Modifier.fillMaxWidth().background(HelmColors.Surface).then(size), contentAlignment = Alignment.Center) {
-        bitmap?.let { Image(it, view.label, Modifier.fillMaxSize()) }
+        bitmap?.let {
+            Image(it, view.label, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+            view.frame?.let { frame -> InkPad(view, frame, client, failure) }
+        }
             ?: Text(stringResource(R.string.walk_no_image), color = HelmColors.Dim)
     }
+    if (bitmap != null && view.frame != null) InkActions(view, client, failure)
 }

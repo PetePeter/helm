@@ -703,5 +703,10 @@
     <string name="walk_case">Describe an extra case…</string>
     <string name="walk_failed">Could not send. Check the current step and connection.</string>
     <string name="walk_limit">Use at most 4,000 characters.</string>
+    <string name="walk_undo_refused">Cannot undo because the frame is no longer frozen.</string>
+    <string name="walk_undo">Undo mine</string>
+    <string name="walk_issue">File issue</string>
+    <string name="walk_issue_title">Issue title</string>
+    <string name="walk_ink">Draw on frame</string>
     <string name="walk_no_image">No preview available</string>
 </resources>

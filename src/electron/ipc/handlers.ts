@@ -1007,11 +1007,14 @@ export function registerIPCHandlers(
     }
   };
   const { walkthroughManager } = profileComposition;
+  const walkthroughIssues: import('../../session/walkthrough-manager.js').IssueDependencies = {
+    owner: id => registry.findSessionOwner(id),
+    flatten: (frame, ink) => renderFramePng(frame, ink.strokes, ink.color),
+  };
   registerWalkthroughHandlers({
     ipc: ipcMain,
     manager: walkthroughManager,
-    owner: id => registry.findSessionOwner(id),
-    flatten: (frame, ink) => renderFramePng(frame, ink.strokes, ink.color),
+    ...walkthroughIssues,
     send: (id, text, options) => profileComposition.sendTextToSession(id, text, options),
     hasSession: id => Boolean(registry.findSessionOwner(id)),
   });
@@ -1218,6 +1221,7 @@ export function registerIPCHandlers(
   const mobileChatBridge = new MobileChatBridge({
     walkthrough: {
       manager: walkthroughManager,
+      issues: walkthroughIssues,
       snapshot: snapshotWalkthrough,
       image: path => nativeImage.createFromPath(path),
       send: (id, text, options) => profileComposition.sendTextToSession(id, text, options),

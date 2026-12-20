@@ -236,6 +236,8 @@ object MobileEnvelope {
             json.opt("label") as? String ?: return null, json.opt("caption") as? String ?: return null,
             index, count, live, json.opt("following") as? Boolean, status, layout,
             json.opt("waiting") as? Boolean ?: return null, json.optBoolean("queued"), image, aspect,
+            if (image != null) InkFrame.decode(json, width, height) else null,
+            json.opt("notice") == "undo_unfrozen",
         )
     }
 

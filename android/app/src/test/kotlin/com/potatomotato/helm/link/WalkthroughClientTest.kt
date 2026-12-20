@@ -1,5 +1,7 @@
 package com.potatomotato.helm.link
 
+import com.potatomotato.helm.wire.InkPoint
+import com.potatomotato.helm.wire.InkBatch
 import com.potatomotato.helm.wire.MobileEnvelope
 import com.potatomotato.helm.wire.MobileRecord.Walkthrough
 import org.json.JSONObject
@@ -13,8 +15,62 @@ class WalkthroughClientTest {
         "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
         "title":"Trial","label":"Cart","caption":"Review","index":1,"count":4,
         "liveIndex":3,"following":false,"status":"paused","layout":"frame","waiting":false,
-        "queued":true,"attachment":{"mime":"image/png","width":1080,"height":1440,"base64":"YWJj"}
+        "queued":true,"frozen":true,
+        "ink":{"color":"#112233","strokes":[{"tool":"box","points":[{"x":10,"y":20},{"x":25,"y":30}]}]},
+        "attachment":{"frameId":"f","mime":"image/png","width":1080,"height":1440,"base64":"YWJj"}
     }""".toByteArray()) as Walkthrough
+
+    @Test fun decodesUndoRefusalForTheCurrentFrame() {
+        val refusal = MobileEnvelope.decode("""{
+            "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
+            "title":"Trial","label":"Cart","caption":"Review","index":1,"count":1,
+            "status":"running","layout":"frame","waiting":false,"notice":"undo_unfrozen"
+        }""".toByteArray()) as Walkthrough
+        assertTrue(refusal.undoRefused)
+        assertFalse(view.undoRefused)
+    }
+
+    @Test fun routesBatchesAcrossSameFrameUpdatesOnly() {
+        val frame = requireNotNull(view.frame)
+        assertEquals(InkPoint(540f, 720f), frame.point(100f, 200f, 200, 400))
+        assertEquals(InkPoint(0f, 1440f), frame.point(-3f, 401f, 200, 400))
+        assertTrue(frame.strokes.single().box)
+        assertEquals(InkPoint(25f, 30f), frame.strokes.single().points.last())
+        val batch = InkBatch("pen", 0, listOf(InkPoint(1f, 2f)))
+        client.negotiatedProtocol = { 6 }
+        client.receive(view.copy(caption = "updated"))
+        assertTrue(client.stroke(view, batch))
+        assertEquals("f", sent.single().getString("frameId"))
+        assertEquals(1, sent.single().getJSONObject("stroke").getJSONArray("points").length())
+        assertFalse(sent.single().has("author"))
+        assertTrue(client.command(client.active.value!!, "undo"))
+        assertTrue(client.command(client.active.value!!, "issue", "Incorrect total"))
+        assertEquals("Incorrect total", sent.last().getString("title"))
+        assertFalse(client.command(client.active.value!!, "issue", "a".repeat(201)))
+        client.receive(view.copy(frame = frame.copy(id = "other")))
+        assertFalse(client.stroke(view, batch))
+        client.negotiatedProtocol = { 5 }
+        assertFalse(client.stroke(client.active.value!!, batch))
+        assertEquals(3, sent.size)
+    }
+
+    @Test fun gestureFlushesOnTimeAndReleaseWithoutDuplicatingPoints() {
+        val pen = InkGesture()
+        val point = InkPoint(2f, 3f)
+        pen.add(point)
+        val first = requireNotNull(pen.flush())
+        assertEquals(0, first.offset)
+        assertNull(pen.flush())
+        repeat(150) { pen.add(point) }
+        val second = requireNotNull(pen.flush())
+        assertEquals(first.id, second.id)
+        assertEquals(1, second.offset)
+        assertEquals(128, second.points.size)
+        val last = requireNotNull(pen.flush())
+        assertEquals(129, last.offset)
+        assertEquals(22, last.points.size)
+        assertNull(pen.flush())
+    }
 
     @Test fun gatedSeekWaitsForDesktopAndRejectsStaleCommands() {
         client.negotiatedProtocol = { 5 }

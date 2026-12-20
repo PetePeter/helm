@@ -41,7 +41,7 @@
  */
 
 import type { CaseMode, InkStroke, WalkthroughLayout, WalkthroughStatus } from '../types/walkthrough.js';
-import { WALKTHROUGH_COMMENT_LIMIT, validStroke } from '../types/walkthrough.js';
+import { MAX_INK_BATCH_POINTS, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, validStroke } from '../types/walkthrough.js';
 import { gzipSync } from 'node:zlib';
 import type { SessionAlertKind } from '../session/session-alert.js';
 
@@ -252,7 +252,9 @@ export type MobileWalkthroughCommand = WalkthroughTarget & { t: 'walkthrough_com
   | { action: 'layout'; layout: WalkthroughLayout }
   | { action: 'comment'; text: string }
   | { action: 'case'; text: string; mode: CaseMode }
-  | { action: 'stroke'; frameId: string; stroke: InkStroke; color: string }
+  | { action: 'stroke'; frameId: string; stroke: InkStroke; color: string; strokeId?: string; offset?: number }
+  | { action: 'undo'; frameId: string }
+  | { action: 'issue'; frameId: string; title: string; text: string }
 );
 
 export interface MobileWalkthroughState extends WalkthroughTarget {
@@ -270,6 +272,8 @@ export interface MobileWalkthroughState extends WalkthroughTarget {
   following?: boolean;
   queued?: boolean;
   attachment?: { frameId: string; mime: 'image/jpeg' | 'image/png'; base64: string; width: number; height: number };
+  frozen?: boolean;
+  notice?: 'undo_unfrozen';
   ink?: { color: string; strokes: InkStroke[] };
 }
 
@@ -616,6 +620,7 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
           && Number.isInteger(state.index) && Number.isInteger(state.count) && typeof state.waiting === 'boolean'
           && (state.liveIndex === undefined || Number.isInteger(state.liveIndex))
           && (state.following === undefined || typeof state.following === 'boolean')
+          && (state.notice === undefined || state.notice === 'undo_unfrozen')
           && (state.queued === undefined || typeof state.queued === 'boolean')
           && (attachment === undefined || ((attachment?.mime === 'image/jpeg' || attachment?.mime === 'image/png') && isString(attachment.frameId)
             && isString(attachment.base64) && Number.isInteger(attachment.width) && Number.isInteger(attachment.height)))
@@ -629,8 +634,18 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
         case 'comment': case 'case':
           return isString(command.text) && command.text.trim() && command.text.length <= WALKTHROUGH_COMMENT_LIMIT
             && (command.action === 'comment' || command.mode === 'wait' || command.mode === 'queue') ? command : null;
+        case 'undo': return isString(command.frameId) ? command : null;
+        case 'issue':
+          return isString(command.frameId) && isString(command.title) && command.title.trim()
+            && command.title.length <= MAX_ISSUE_TITLE_LENGTH && !/[\r\n]/.test(command.title)
+            && isString(command.text) && command.text.length <= WALKTHROUGH_COMMENT_LIMIT ? command : null;
         case 'stroke':
           return isString(command.frameId) && validStroke(command.stroke)
+            && command.stroke.points.length <= MAX_INK_BATCH_POINTS
+            && ((command.strokeId === undefined && command.offset === undefined)
+              || (isString(command.strokeId) && /^[a-zA-Z0-9-]{1,64}$/.test(command.strokeId)
+                && command.stroke.tool === 'pen' && typeof command.offset === 'number'
+                && Number.isSafeInteger(command.offset) && command.offset >= 0))
             && isString(command.color) && /^#[0-9a-f]{6}$/i.test(command.color) ? command : null;
         default: return null;
       }

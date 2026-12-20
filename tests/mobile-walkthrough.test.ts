@@ -92,3 +92,60 @@ it('sends only bounded PNG pixels for content and omits oversized snapshots', ()
   expect(decodeRecord(render())).not.toHaveProperty('attachment');
   expect(render().length).toBeLessThan(MAX_ENVELOPE_BYTES);
 });
+
+it('joins phone batches across desktop edits and limits undo to the authenticated author', async () => {
+  const { manager } = deps;
+  const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  manager.updateStep(id, stepId, { frameAttachmentId: frameId });
+  const target = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, frameId } as const;
+  const stroke = { tool: 'pen' as const, points: [{ x: 1, y: 2 }], author: 'desktop' };
+  const batch = { ...target, action: 'stroke', color: '#123456', stroke, strokeId: 'one', offset: 0 } as const;
+  const route = async (command: object, author = 'mobile:a') => {
+    const decoded = decodeRecord(Buffer.from(JSON.stringify(command)));
+    if (decoded?.t !== 'walkthrough_command') throw Error('invalid command');
+    await control(manager.get(id)!, decoded, author, deps);
+  };
+  await route(batch);
+  expect(manager.get(id)?.frozen).toBe(true);
+  manager.ink(id, stepId, frameId, { tool: 'pen', points: stroke.points }, batch.color);
+  await route({ ...batch, offset: 1 });
+  const strokes = () => manager.get(id)!.annotations![0].strokes;
+  expect(strokes()).toHaveLength(2);
+  expect(strokes()[0]).toMatchObject({ author: 'mobile:a', points: [...stroke.points, ...stroke.points] });
+  await expect(route({ ...batch, offset: 1 })).rejects.toThrow();
+  await expect(route({ ...batch, stroke: { ...stroke, points: Array(129).fill(stroke.points[0]) } })).rejects.toThrow();
+  const undo = { ...target, action: 'undo' };
+  await route(undo, 'mobile:b');
+  expect(strokes()).toHaveLength(2);
+  await route(undo);
+  await route(undo);
+  expect(strokes()).toEqual([{ tool: 'pen', points: stroke.points }]);
+  await route(batch);
+  manager.ink(id, stepId, frameId, 'undo');
+  expect(strokes().map(s => s.author)).toEqual(['mobile:a']);
+});
+
+it('files the frozen frame via the manager and sends the presenter the proxy identity', async () => {
+  const { manager } = deps;
+  const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  manager.updateStep(id, stepId, { frameAttachmentId: frameId });
+  const command = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, frameId,
+    action: 'issue', title: 'Cart overlaps', text: 'See ink' } as const;
+  expect(decodeRecord(Buffer.from(JSON.stringify(command)))).toEqual(command);
+  const createWithType = vi.fn().mockReturnValue({ id: 'bug' });
+  const add = vi.fn().mockReturnValue({ id: 'png' });
+  deps.issues = { flatten: async () => Buffer.from('image'), owner: () => ({
+    planManager: { createWithType, delete: vi.fn() }, planAttachmentManager: { add, delete: vi.fn() },
+  }) };
+  deps.send = vi.fn().mockResolvedValue({ deliveryStatus: 'confirmed' });
+  const file = () => control(manager.get(id)!, command, 'mobile:a', deps);
+  await expect(file()).rejects.toThrow();
+  manager.freeze(id, stepId, frameId);
+  manager.ink(id, stepId, frameId, { tool: 'pen', points: [{ x: 1, y: 1 }] }, '#abc123');
+  await file();
+  expect(createWithType).toHaveBeenCalledWith(dir, command.title, expect.stringContaining(command.text), 'bug');
+  expect(add).toHaveBeenCalledWith('bug', expect.objectContaining({ filename: 'walkthrough.png' }));
+  expect(deps.send).toHaveBeenCalledWith('owner', expect.stringContaining('bug'), expect.objectContaining({ senderSessionId: 'mobile:a' }));
+  await expect(file()).rejects.toThrow();
+  expect(createWithType).toHaveBeenCalledTimes(1);
+});

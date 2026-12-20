@@ -89,14 +89,15 @@ it('follows published frames, captions and outcome changes without replacing the
   expect(walkthroughClient.walkthroughSelectFrame).toHaveBeenCalledWith('s', 'w', 'one', 'two');
   const img = pane.get('img');
   Object.defineProperties(img.element, { naturalWidth: { value: 800 }, naturalHeight: { value: 600 } });
-  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const ctx = { beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), clearRect: vi.fn(), strokeRect: vi.fn() };
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
   await img.trigger('load');
   context.mockRestore();
   const canvas = pane.get('canvas');
   Object.assign(canvas.element, {
     getBoundingClientRect: () => ({ left: 10, top: 20, width: 400, height: 300 }),
     setPointerCapture: vi.fn(),
-    getContext: () => null,
+    getContext: () => ctx,
   });
   await pane.get('[aria-label="Box"]').trigger('click');
   canvas.element.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, clientX: 20, clientY: 40 }));
@@ -106,6 +107,17 @@ it('follows published frames, captions and outcome changes without replacing the
   expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'frame',
     { tool: 'box', points: [{ x: 20, y: 40 }, { x: 80, y: 120 }] }, expect.any(String));
   expect(pane.get('.pass').text()).toBe('pass');
+  const pen = { tool: 'pen' as const, points: [{ x: 11, y: 33 }] };
+  const remote = { ...pen, author: 'mobile:a' };
+  const ink = { stepId: 'one', frameAttachmentId: 'frame', color: '#112233', strokes: [remote] };
+  store.bySession.set('s', { ...record, frozen: true, annotations: [ink] });
+  await flushPromises();
+  expect(ctx.lineTo).toHaveBeenCalledWith(11, 33);
+  const undo = pane.findAll('button').find(button => button.text() === 'Undo')!;
+  expect(undo.element.disabled).toBe(true);
+  store.bySession.set('s', { ...record, frozen: true, annotations: [{ ...ink, strokes: [pen, remote] }] });
+  await flushPromises();
+  expect(undo.element.disabled).toBe(false);
   store.bySession.set('s', { ...record, status: 'ended' });
   await flushPromises();
   expect(pane.find('img').exists()).toBe(true);
