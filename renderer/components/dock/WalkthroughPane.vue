@@ -79,6 +79,23 @@ async function submit(kind: InterjectionKind, mode?: CaseMode) {
   }
 }
 
+const pickerError = ref('');
+watch(() => step.value?.id, () => { pickerError.value = ''; });
+async function selectFrame(event: Event) {
+  if (!session.value || !record.value || !step.value) return;
+  const picker = event.target as HTMLSelectElement;
+  const stepId = step.value.id;
+  const frame = picker.value;
+  picker.value = step.value.frameAttachmentId ?? '';
+  pickerError.value = '';
+  try {
+    await walkthroughClient.walkthroughSelectFrame(session.value, record.value.id, step.value.id, frame);
+  } catch (error) {
+    console.error('Walkthrough frame selection failed', error);
+    if (step.value?.id === stepId) pickerError.value = 'Could not switch frames.';
+  }
+}
+
 function seek(id: string | null) {
   if (session.value) void store.seek(session.value, id);
 }
@@ -169,6 +186,13 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <strong>{{ record.title }}</strong>
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
+      <select v-if="!ended && step?.frames && step.frames.length > 1" aria-label="Frame"
+              :value="step.frameAttachmentId" @change="selectFrame">
+        <option v-for="(frame, index) in step.frames" :key="frame.frameId" :value="frame.frameId">
+          {{ index + 1 }} / {{ step.frames.length }} {{ frame.label }}
+        </option>
+      </select>
+      <span v-if="pickerError" role="alert">{{ pickerError }}</span>
       <span v-if="ended">Ended · Read only</span>
       <template v-else>
         <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
@@ -295,6 +319,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 }
 .seek-banner button { margin-left: auto; background: transparent; color: var(--accent); cursor: pointer; }
 strong { flex: 1 1 12em; }
+header select { max-width: min(100%, 18em); }
 header span { white-space: nowrap; }
 header > button, .question button, input, select {
   min-width: 0;

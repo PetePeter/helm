@@ -1,4 +1,4 @@
-import { onTestFinished, expect, it } from 'vitest';
+import { onTestFinished, expect, it, vi } from 'vitest';
 import { symlinkSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,55 @@ import { createWalkthroughStore } from '../src/session/walkthrough-persistence.j
 import { HelmWalkthroughService } from '../src/mcp/services/helm-walkthrough-service.js';
 import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { callMcpTool, type McpToolDispatcherDeps } from '../src/mcp/tools/dispatcher.js';
+
+// Only the Chromium codec needs Electron. Exercise real painting and filesystem persistence.
+vi.mock('electron', () => ({
+  nativeImage: {
+    createFromBuffer: () => ({ getSize: () => ({ width: 100, height: 80 }), toBitmap: () => Buffer.alloc(100 * 80 * 4) }),
+    createFromBitmap: (bitmap: Buffer) => ({ toPNG: () => bitmap }),
+  },
+}));
+
+it('appends, selects and exports owner-only pixel evidence, including ended history', async () => {
+  const { manager, call, dir } = setup();
+  const framePath = 'build/icon.png';
+  await call('alice', 'start', start);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  const id = manager.getActive()!.id;
+  for (const tool of ['frame_add', 'annotations_get']) {
+    await expect(call('bob', tool, { stepId, framePath, sessionId: 'alice' })).rejects.toThrow(/owner/);
+  }
+  const add = async (label: string) =>
+    (await call('alice', 'frame_add', { stepId, framePath, label }) as { frameId: string }).frameId;
+  const first = await add('Before');
+  const second = await add('After');
+  expect(manager.getActive()!.steps[0].frameAttachmentId).toBe(first);
+  manager.selectFrame(id, stepId, second);
+  manager.freeze(id, stepId, second);
+  const stroke = { tool: 'box' as const, points: [{ x: 70, y: 20 }, { x: 10, y: 60 }] };
+  manager.ink(id, stepId, second, stroke, '#ff0000');
+  await manager.interject(id, stepId, 'comment', 'Here', async () => {});
+  manager.selectFrame(id, stepId, first);
+  expect(() => manager.ink(id, stepId, second, stroke, '#ff0000')).toThrow();
+  await call('alice', 'end');
+  expect(() => manager.selectFrame(id, stepId, second)).toThrow(/ended/);
+  expect(manager.get(id)?.steps[0].frameAttachmentId).toBe(first);
+  await expect(add('Late')).rejects.toThrow(/active|ended/);
+  const restored = new WalkthroughManager(createWalkthroughStore(dir));
+  expect(restored.get(id)?.steps[0].frames).toEqual([{ frameId: first, label: 'Before' }, { frameId: second, label: 'After' }]);
+  const result = await call('alice', 'annotations_get', { stepId }) as { frames: { pngPath: string }[] };
+  expect(result).toMatchObject({ comment: 'Here', frames: [
+    { frameId: first, strokes: [] },
+    { frameId: second, strokes: [stroke], rects: [{ x: 10, y: 20, width: 60, height: 40 }] },
+  ] });
+  const path = result.frames[1].pngPath;
+  expect(path).toBe(join(dir, 'walkthrough-frames', second + '.ink.png'));
+  const offset = (40 * 100 + 10) * 4;
+  expect(readFileSync(path).readUInt32LE(offset)).toBe(0xffff0000);
+  expect(readFileSync(result.frames[0].pngPath).readUInt32LE(offset)).toBe(0);
+  manager.delete(id);
+  expect(existsSync(path)).toBe(false);
+});
 
 const start = { title: 'Review', source: 'live', targetDir: 'project' };
 const step = { label: 'Open', path: 'Home', intent: 'See the dashboard' };

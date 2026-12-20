@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_INK_COORDINATE, MAX_INK_POINTS, MAX_INK_STROKES } from '../types/walkthrough.js';
+import { MAX_STEP_FRAMES, MAX_INK_COORDINATE, MAX_INK_POINTS, MAX_INK_STROKES } from '../types/walkthrough.js';
 import type { InkStroke, Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
 import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
@@ -12,6 +12,9 @@ export function validStep(value: unknown): value is WalkthroughStep {
     && isAnyString(value.label) && isAnyString(value.path) && isAnyString(value.intent) && isAnyString(value.note)
     && (value.content === undefined || (isRecord(value.content) && isAnyString(value.content.body)
       && (value.content.format === 'md' || value.content.format === 'html')))
+    && (value.frames === undefined || (Array.isArray(value.frames) && value.frames.length <= MAX_STEP_FRAMES
+      && value.frames.every(f => isRecord(f) && isString(f.frameId) && (f.label === undefined || isAnyString(f.label)))
+      && (value.frames.length ? value.frames.some(f => f.frameId === value.frameAttachmentId) : !value.frameAttachmentId)))
     && (value.captions === undefined || (Array.isArray(value.captions) && value.captions.every(isString)))
     && (value.seeding === undefined || typeof value.seeding === 'boolean')
     && (value.caseMode === undefined || value.caseMode === 'wait' || value.caseMode === 'queue')

@@ -46,10 +46,22 @@ export class HelmWalkthroughService {
     return active;
   }
 
-  private async storeFrame(id: string, path: string) {
+  private frameMime(path: string) {
     const extension = extname(path).toLowerCase();
     if (!['.jpg', '.jpeg', '.png'].includes(extension)) throw new Error('Expected a PNG or JPEG frame path');
-    return this.manager.addFrame(id, path, extension === '.png' ? 'image/png' : 'image/jpeg');
+    return extension === '.png' ? 'image/png' : 'image/jpeg';
+  }
+
+  private storeFrame(id: string, path: string) {
+    return this.manager.addFrame(id, path, this.frameMime(path));
+  }
+
+  frameAdd(sessionId: string, stepId: string, path: string, label?: string) {
+    return this.manager.appendFrame(this.owned(sessionId).id, stepId, path, this.frameMime(path), label);
+  }
+
+  annotationsGet(sessionId: string, stepId: string) {
+    return this.manager.annotationsFor(sessionId, stepId);
   }
 
   async step(sessionId: string, input: AddStep, framePath?: string, contentPath?: string) {

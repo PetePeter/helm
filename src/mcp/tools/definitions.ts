@@ -1457,6 +1457,28 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'walkthrough_frame_add',
+    title: 'Add Walkthrough Frame',
+    description: 'Append a PNG or JPEG (16 MiB max, 16 frames per step) without switching the viewed frame. Returns frameId. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { stepId: { type: 'string' }, framePath: { type: 'string' }, label: { type: 'string' } },
+      required: ['stepId', 'framePath'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_annotations_get',
+    title: 'Get Walkthrough Annotations',
+    description: 'Read a step’s comments and ordered frames with strokes, pixel rects and flattened pngPath per frame. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { stepId: { type: 'string' } },
+      required: ['stepId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'walkthrough_follow_user',
     title: 'Follow Walkthrough User',
     description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.',

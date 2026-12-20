@@ -49,6 +49,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   walkthroughCapture: (sessionId: string, id: string, stepId: string, rect: Electron.Rectangle):
     Promise<{ frameId: string; width: number; height: number }> =>
     ipcRenderer.invoke('walkthrough:capture', sessionId, id, stepId, rect),
+  walkthroughSelectFrame: (sessionId: string, id: string, stepId: string, frameId: string): Promise<void> =>
+    ipcRenderer.invoke('walkthrough:selectFrame', sessionId, id, stepId, frameId),
   walkthroughFreeze: (sessionId: string, id: string, stepId: string, frameId: string): Promise<void> =>
     ipcRenderer.invoke('walkthrough:freeze', sessionId, id, stepId, frameId),
   walkthroughInk: (sessionId: string, id: string, stepId: string, frameId: string,

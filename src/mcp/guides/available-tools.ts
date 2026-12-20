@@ -90,6 +90,8 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'walkthrough_wait_input', title: 'Wait for Walkthrough Input', description: 'Wait for one input or {timeout:true}. Defaults to 120000 ms. A pending wait replaces push delivery. Answers queue until read. Owner only.' },
     { name: 'walkthrough_narrate', title: 'Narrate Walkthrough', description: 'Append a plain text caption to the live step or a specified step. Owner only.' },
     { name: 'walkthrough_ask', title: 'Ask Walkthrough Question', description: 'Show one question with distinct answer options. Read the answer with walkthrough_wait_input. Owner only.' },
+    { name: 'walkthrough_frame_add', title: 'Add Walkthrough Frame', description: 'Append a PNG or JPEG (16 MiB max, 16 frames per step) without switching the viewed frame. Returns frameId. Owner only.' },
+    { name: 'walkthrough_annotations_get', title: 'Get Walkthrough Annotations', description: 'Read a step’s comments and ordered frames with strokes, pixel rects and flattened pngPath per frame. Owner only.' },
     { name: 'walkthrough_follow_user', title: 'Follow Walkthrough User', description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.' },
     { name: 'walkthrough_get', title: 'Get Walkthrough', description: 'Read the active walkthrough or supply walkthroughId for a specific record.' },
     { name: 'walkthrough_end', title: 'End Walkthrough', description: 'End your walkthrough so another presenter can start.' },

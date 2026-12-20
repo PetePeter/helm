@@ -23,6 +23,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
     }),
     walkthroughAnswer: vi.fn(),
     walkthroughCapture: vi.fn(async () => ({ frameId: 'snap', width: 800, height: 600 })),
+    walkthroughSelectFrame: vi.fn(),
     walkthroughFreeze: vi.fn(async () => {}),
     walkthroughInk: vi.fn(async () => {}),
     walkthroughInterject: vi.fn(),
@@ -42,7 +43,7 @@ it('follows published frames, captions and outcome changes without replacing the
     sessionId: 's', id: 'w', title: 'Patient list', status: 'running', layout: 'frame',
     source: 'live', createdAt: 1, targetDir: '', steps: [{
       id: 'one', index: 1, label: 'Paging', path: 'Login → Patients', intent: 'Check rows',
-      outcome: 'pass', note: 'Five rows', frameAttachmentId: 'frame',
+      outcome: 'pass', note: 'Five rows', frameAttachmentId: 'frame', frames: [{ frameId: 'frame' }, { frameId: 'two', label: 'After' }],
     }],
   };
   store.bySession.set('s', record);
@@ -58,6 +59,10 @@ it('follows published frames, captions and outcome changes without replacing the
   await pane.get('.question button').trigger('click');
   expect(walkthroughClient.walkthroughAnswer).toHaveBeenCalledWith('s', 'w', 'q', 'Yes');
   expect(pane.get('img').attributes('src')).toBe('data:image/png;base64,AAAA');
+  const picker = pane.get('select[aria-label="Frame"]');
+  expect(picker.text()).toContain('After');
+  await picker.setValue('two');
+  expect(walkthroughClient.walkthroughSelectFrame).toHaveBeenCalledWith('s', 'w', 'one', 'two');
   const img = pane.get('img');
   Object.defineProperties(img.element, { naturalWidth: { value: 800 }, naturalHeight: { value: 600 } });
   const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
@@ -81,6 +86,7 @@ it('follows published frames, captions and outcome changes without replacing the
   await flushPromises();
   expect(pane.find('img').exists()).toBe(true);
   expect(pane.find('[aria-label="Pen"]').exists()).toBe(false);
+  expect(pane.find('select[aria-label="Frame"]').exists()).toBe(false);
   store.bySession.set('s', record);
   await flushPromises();
   await pane.get('input[placeholder="Type or dictate…"]').setValue('draft');

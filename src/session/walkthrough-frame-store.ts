@@ -4,7 +4,9 @@ import { readWalkthroughFile } from './walkthrough-file.js';
 import { writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { logger } from '../utils/logger.js';
-import { atomicWriteFileSync, isRecord } from './persistence-utils.js';
+import type { InkStroke } from '../types/walkthrough.js';
+import { flattenWalkthroughFrame } from './walkthrough-flatten.js';
+import { atomicWriteFile, atomicWriteFileSync, isRecord } from './persistence-utils.js';
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -127,6 +129,27 @@ export class WalkthroughFrameStore {
     return frame && { ...frame, path: this.pathFor(frame) };
   }
 
+  private inkPath(frame: Frame) {
+    const path = resolve(this.root, frame.id + '.ink.png');
+    this.assertInside(path);
+    return path;
+  }
+
+  async flatten(walkthroughId: string, id: string, strokes: InkStroke[], color: string) {
+    const frame = this.getFrame(walkthroughId, id);
+    if (!frame) throw new Error('Unknown walkthrough frame');
+    const bytes = await readWalkthroughFile(frame.path, MAX_FRAME_BYTES, 'frame');
+    const png = await flattenWalkthroughFrame(bytes, strokes, color);
+    checkSize(png.length);
+    const path = this.inkPath(frame);
+    await atomicWriteFile(path, png);
+    if (!this.getFrame(walkthroughId, id)) {
+      rmSync(path, { force: true });
+      throw new Error('Frame removed during export');
+    }
+    return path;
+  }
+
   deleteFrame(walkthroughId: string, id: string): void {
     checkOwner(walkthroughId);
     this.removeWhere(frame => frame.walkthroughId === walkthroughId && frame.id === id);
@@ -148,7 +171,10 @@ export class WalkthroughFrameStore {
     const frames = this.frames();
     const stale = frames.filter(remove);
     if (!stale.length) return;
-    for (const frame of stale) rmSync(this.pathFor(frame), { force: true });
+    for (const frame of stale) {
+      rmSync(this.pathFor(frame), { force: true });
+      rmSync(this.inkPath(frame), { force: true });
+    }
     this.save(frames.filter(frame => !remove(frame)));
   }
 }

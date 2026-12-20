@@ -53,6 +53,10 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: 
     });
     return { frameId, ...pixels };
   });
+  ipc.handle('walkthrough:selectFrame', (_, sessionId: string, id: string, stepId: string, frameId: string) => {
+    owned(sessionId, id);
+    manager.selectFrame(id, stepId, frameId);
+  });
   ipc.handle('walkthrough:freeze', (_, sessionId: string, id: string, stepId: string, frameId: string) => {
     owned(sessionId, id);
     manager.freeze(id, stepId, frameId);

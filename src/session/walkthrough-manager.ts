@@ -1,5 +1,6 @@
 import { logger } from '../utils/logger.js';
-import { MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode } from '../types/walkthrough.js';
+import { MAX_STEP_FRAMES, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode } from '../types/walkthrough.js';
+import { strokeRect } from './walkthrough-flatten.js';
 import { validStep, validStroke } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -21,6 +22,9 @@ export class WalkthroughManager extends EventEmitter {
     super();
     this.records = store.load();
     for (const record of this.records) {
+      for (const step of record.steps) {
+        if (step.frameAttachmentId) step.frames ??= [{ frameId: step.frameAttachmentId }];
+      }
       // Older walkthroughs always presented the last published step.
       record.liveStepId ??= record.steps.at(-1)?.id;
       record.userViewedStepId ??= record.liveStepId;
@@ -80,11 +84,67 @@ export class WalkthroughManager extends EventEmitter {
     const step: WalkthroughStep = {
       outcome: 'pending', note: '', ...structuredClone(input), id: randomUUID(), index: record.steps.length + 1,
     };
+    if (step.frameAttachmentId) step.frames = [{ frameId: step.frameAttachmentId }];
     if (!record.frozen && record.userViewedStepId === record.liveStepId) record.userViewedStepId = step.id;
     record.liveStepId = step.id;
     record.steps.push(step);
     this.publish(record);
     return structuredClone(step);
+  }
+
+  async appendFrame(id: string, stepId: string, path: string, mime: string, label?: string) {
+    const target = (record: Walkthrough) => {
+      const step = record.steps.find(item => item.id === stepId);
+      if (!step) throw new Error('Unknown walkthrough step');
+      if ((step.frames?.length ?? 0) >= MAX_STEP_FRAMES) throw new Error('Step frame limit reached');
+      if (record.frozen && record.userViewedStepId === stepId && !step.frameAttachmentId) throw new Error('Capture pending');
+      return step;
+    };
+    target(this.editable(id));
+    const frameId = await this.addFrame(id, path, mime);
+    try {
+      const record = this.editable(id);
+      const step = target(record);
+      (step.frames ??= []).push({ frameId, label });
+      step.frameAttachmentId ??= frameId;
+      this.publish(record);
+      return { frameId };
+    } catch (error) {
+      if (!this.linked(id, frameId)) this.store.frames.deleteFrame(id, frameId);
+      throw error;
+    }
+  }
+
+  async annotationsFor(sessionId: string, stepId: string) {
+    const record = this.records.find(r => r.steps.some(s => s.id === stepId));
+    if (!record) throw new Error('Unknown walkthrough step');
+    if (record.sessionId !== sessionId) throw new Error('Only the owner can export annotations');
+    const step = record.steps.find(s => s.id === stepId)!;
+    const frames = [];
+    for (const frame of step.frames ?? []) {
+      const annotation = record.annotations?.find(a => a.stepId === stepId && a.frameAttachmentId === frame.frameId);
+      const strokes = annotation?.strokes ?? [];
+      const color = annotation?.color;
+      const pngPath = await this.store.frames.flatten(record.id, frame.frameId, strokes, color ?? '#000000');
+      frames.push({ ...frame, color, strokes, rects: strokes.map(strokeRect), pngPath });
+    }
+    const comments = record.interjections?.filter(i => i.stepId === stepId && i.kind === 'comment').map(i => i.text) ?? [];
+    return structuredClone({ stepId, frameId: step.frameAttachmentId, comment: comments.at(-1) ?? '', comments, frames });
+  }
+
+  private linked(id: string, frameId: string) {
+    return this.records.find(item => item.id === id)?.steps.some(step => step.frames?.some(f => f.frameId === frameId));
+  }
+
+  selectFrame(id: string, stepId: string, frameId: string) {
+    const record = this.editable(id);
+    const step = record.steps.find(item => item.id === stepId);
+    if (record.userViewedStepId !== stepId || !step?.frames?.some(f => f.frameId === frameId)) {
+      throw new Error('Unknown frame for viewed step');
+    }
+    step.frameAttachmentId = frameId;
+    delete record.frozen;
+    this.publish(record);
   }
 
   updateStep(id: string, stepId: string, patch: StepUpdate): WalkthroughStep {
@@ -93,7 +153,7 @@ export class WalkthroughManager extends EventEmitter {
     if (!step) throw new Error('Unknown walkthrough step');
     const allowed = ['label', 'path', 'intent', 'note', 'outcome', 'content', 'frameAttachmentId', 'seeding', 'suggestedMode'];
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-      || Object.keys(patch).some(key => !allowed.includes(key)) || !validStep({ ...step, ...patch })) {
+      || Object.keys(patch).some(key => !allowed.includes(key)) || !validStep({ ...step, ...patch, frames: undefined })) {
       throw new Error('Invalid walkthrough step patch');
     }
     if (step.caseMode && step.outcome !== 'pending' && patch.outcome === 'pending') {
@@ -107,7 +167,20 @@ export class WalkthroughManager extends EventEmitter {
     const wasSeeding = step.seeding;
     if (previous && 'frameAttachmentId' in patch && previous !== patch.frameAttachmentId) {
       if (record.frozen && record.userViewedStepId === stepId) throw new Error('Frame is frozen');
-      if (record.annotations) record.annotations = record.annotations.filter(a => a.stepId !== stepId);
+      if (record.annotations) record.annotations = record.annotations.filter(a =>
+        a.stepId !== stepId || a.frameAttachmentId !== previous);
+    }
+    if ('frameAttachmentId' in patch && previous !== patch.frameAttachmentId) {
+      const next = patch.frameAttachmentId;
+      const frames = step.frames ??= [];
+      if (!next) {
+        step.frames = frames.filter(f => f.frameId !== previous);
+        patch = { ...patch, frameAttachmentId: step.frames[0]?.frameId };
+      } else if (!previous) frames.push({ frameId: next });
+      else {
+        if (frames.some(f => f.frameId === next)) throw new Error('Frame already attached');
+        frames.find(f => f.frameId === previous)!.frameId = next;
+      }
     }
     Object.assign(step, structuredClone(patch));
     if (step.caseMode && step.outcome !== 'pending') step.seeding = false;
@@ -121,7 +194,7 @@ export class WalkthroughManager extends EventEmitter {
     this.publish(record);
     // Publish saves first and can trigger synchronous edits. Check the latest links.
     if (previous && previous !== step.frameAttachmentId &&
-        !this.records.find(item => item.id === id)?.steps.some(item => item.frameAttachmentId === previous)) {
+        !this.linked(id, previous)) {
       try {
         this.store.frames.deleteFrame(id, previous);
       } catch (error) {
@@ -325,6 +398,7 @@ export class WalkthroughManager extends EventEmitter {
         throw new Error('The viewed content changed');
       }
       viewed.frameAttachmentId = frameId;
+      viewed.frames = [{ frameId }];
       this.publish(latest);
       return frameId;
     } catch (error) {

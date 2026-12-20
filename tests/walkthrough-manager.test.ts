@@ -5,6 +5,60 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
 import { createWalkthroughStore } from '../src/session/walkthrough-persistence.js';
 
+import { flattenWalkthroughFrame, paintInk, strokeRect } from '../src/session/walkthrough-flatten.js';
+import { MAX_STEP_FRAMES } from '../src/types/walkthrough.js';
+
+it('rejects oversized PNG dimensions before decoding the frame', async () => {
+  const image = readFileSync('build/icon.png');
+  image.writeUInt32BE(100000, 16);
+  await expect(flattenWalkthroughFrame(image, [], '#000000')).rejects.toThrow(/dimensions/);
+});
+
+it('bounds all pen points and clips diagonal ink at the bitmap edges', () => {
+  const stroke = { tool: 'pen' as const, points: [{ x: 10, y: 10 }, { x: 0, y: 0 }, { x: 1, y: 12 }] };
+  expect(strokeRect(stroke)).toEqual({ x: 0, y: 0, width: 10, height: 12 });
+  const bitmap = Buffer.alloc(10 * 10 * 4);
+  paintInk(bitmap, 10, 10, [stroke], '#12ab34');
+  expect(bitmap.readUInt32LE(4 * 55)).toBe(0xff12ab34);
+  expect(bitmap.readUInt32LE(4 * 9)).toBe(0);
+});
+
+it('keeps the original and its ink when replacing another frame and enforces the append cap', async () => {
+  const { id } = start();
+  const source = 'build/icon.png';
+  const original = await manager.addFrame(id, source, 'image/png');
+  const { id: stepId } = manager.addStep(id, { ...step, frameAttachmentId: original });
+  manager.freeze(id, stepId, original);
+  manager.ink(id, stepId, original, { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#ff0000');
+  const append = () => manager.appendFrame(id, stepId, source, 'image/png', 'Next');
+  const { frameId } = await append();
+  expect(() => manager.selectFrame(id, stepId, 'unknown')).toThrow();
+  manager.selectFrame(id, stepId, frameId);
+  const replacement = await manager.addFrame(id, source, 'image/png');
+  manager.updateStep(id, stepId, { frameAttachmentId: replacement });
+  expect(reload().get(id)).toMatchObject({
+    steps: [{ frames: [{ frameId: original }, { frameId: replacement, label: 'Next' }] }],
+    annotations: [{ frameAttachmentId: original }],
+  });
+  expect(manager.getFrame(id, frameId)).toBeUndefined();
+  for (let i = 2; i < MAX_STEP_FRAMES - 1; i++) await append();
+  const results = await Promise.allSettled([append(), append()]);
+  expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+  expect(reload().get(id)?.steps[0].frames).toHaveLength(MAX_STEP_FRAMES);
+  await expect(append()).rejects.toThrow(/limit/);
+});
+
+it('removes an in-flight append when the owner ends during the file read', async () => {
+  const { id } = start();
+  const { id: stepId } = manager.addStep(id, step);
+  const pending = manager.appendFrame(id, stepId, 'build/icon.png', 'image/png');
+  manager.end(id);
+  await expect(pending).rejects.toThrow(/ended/);
+  const index = join(dir, 'walkthrough-frames', 'index.json');
+  expect(JSON.parse(readFileSync(index, 'utf8')).frames).toEqual([]);
+  expect(reload().get(id)?.steps[0].frameAttachmentId).toBeUndefined();
+});
+
 let dir: string;
 let manager: WalkthroughManager;
 const reload = () => new WalkthroughManager(createWalkthroughStore(dir));

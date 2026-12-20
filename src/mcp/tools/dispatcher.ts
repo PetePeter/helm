@@ -1070,6 +1070,11 @@ export async function callMcpTool(
           ...(args.outcome !== undefined ? { outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome') } : {}),
           ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
         }, ...walkthroughPaths(args));
+      case 'walkthrough_frame_add':
+        return service.walkthrough.frameAdd(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'),
+          asString(args.framePath, 'framePath is required'), args.label === undefined ? undefined : asString(args.label, 'Invalid label'));
+      case 'walkthrough_annotations_get':
+        return service.walkthrough.annotationsGet(requireCallerSession(authContext, name), asString(args.stepId, 'stepId is required'));
       case 'walkthrough_wait_input':
         if (args.timeoutMs !== undefined && typeof args.timeoutMs !== 'number') throw new Error('Invalid timeoutMs');
         return service.walkthrough.waitInput(requireCallerSession(authContext, name), args.timeoutMs);

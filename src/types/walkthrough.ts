@@ -1,6 +1,8 @@
 export type WalkthroughLayout = 'frame' | 'slides' | 'sidebar';
 export type WalkthroughStatus = 'running' | 'paused' | 'ended';
 
+export const MAX_STEP_FRAMES = 16;
+export interface StepFrame { frameId: string; label?: string }
 export type CaseMode = 'wait' | 'queue';
 
 export interface WalkthroughStep {
@@ -12,6 +14,7 @@ export interface WalkthroughStep {
   outcome: 'pending' | 'pass' | 'fail' | 'evidence';
   note: string;
   content?: { format: 'md' | 'html'; body: string };
+  frames?: StepFrame[];
   frameAttachmentId?: string;
   parentStepId?: string;
   captions?: string[];
@@ -72,7 +75,7 @@ export interface Walkthrough {
 }
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };
-export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId' | 'caseMode' | 'captions'>>;
+export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId' | 'caseMode' | 'captions' | 'frames'>>;
 export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
 
 export function waitingForCase(record: Walkthrough): boolean {
