@@ -303,3 +303,9 @@ default spot.
 - [preload-api-boundary.md](preload-api-boundary.md) — IPC/contextBridge rules
 - [terminal-architecture.md](terminal-architecture.md) — PTY stack and terminal adoption
 - [artifact-viewer.md](artifact-viewer.md) — the Artifacts pane
+
+## Walkthrough
+
+The Walkthrough tab opens in the centre group on a fresh layout. Restore it from the pane menu on existing layouts.
+It follows the selected session's latest live or saved step, fitting the frame above the path, intent and outcome.
+The input holds a local draft only. Slides and Sidebar are reserved for future layouts.

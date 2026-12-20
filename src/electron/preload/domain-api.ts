@@ -40,6 +40,8 @@ import {
 export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   walkthroughGet: (sessionId: string, id: string): Promise<Walkthrough> =>
     ipcRenderer.invoke('walkthrough:get', sessionId, id),
+  walkthroughFrame: (sessionId: string, id: string, frameId: string): Promise<string> =>
+    ipcRenderer.invoke('walkthrough:frame', sessionId, id, frameId),
   walkthroughList: (sessionId: string): Promise<Walkthrough[]> =>
     ipcRenderer.invoke('walkthrough:list', sessionId),
   walkthroughSetLayout: (sessionId: string, id: string, layout: WalkthroughLayout): Promise<Walkthrough> =>

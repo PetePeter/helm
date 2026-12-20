@@ -146,6 +146,7 @@ export const PANE_TIMESHEET = 'timesheet';
 export const PANE_DRAFT = 'draft';
 export const PANE_TODOS = 'todos';
 export const PANE_USER_TASKS = 'user-tasks';
+export const PANE_WALKTHROUGH = 'walkthrough';
 export const PANE_CHAT = 'chat';
 
 /**
@@ -154,6 +155,7 @@ export const PANE_CHAT = 'chat';
  */
 export const DOCK_PANES: readonly DockPaneDescriptor[] = Object.freeze([
   Object.freeze({ id: PANE_TERMINAL, kind: 'view', title: 'Terminal', icon: '▶', shortcut: 't', closable: true, home: 'center' }),
+  Object.freeze({ id: PANE_WALKTHROUGH, kind: 'view', title: 'Walkthrough', icon: '🎞', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_CHAT, kind: 'view', title: 'Chat', icon: '💬', shortcut: 'j', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_PLAN_SCREEN, kind: 'view', title: 'Plans', icon: '🗺', shortcut: 'p', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_MEMORIES, kind: 'view', title: 'Memories', icon: '🧠', shortcut: 'm', closable: true, home: 'center' }),

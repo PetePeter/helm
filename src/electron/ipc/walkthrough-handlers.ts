@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { IpcMain } from 'electron';
 import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
 import type { WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
@@ -21,6 +22,13 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession }: Depend
   }
 
   ipc.handle('walkthrough:get', (_, sessionId: string, id: string) => owned(sessionId, id));
+  ipc.handle('walkthrough:frame', async (_, sessionId: string, id: string, frameId: string) => {
+    owned(sessionId, id);
+    const frame = manager.getFrame(id, frameId);
+    if (!frame) throw new Error('Unknown frame');
+    const bytes = await readFile(frame.path);
+    return `data:${frame.mime};base64,${bytes.toString('base64')}`;
+  });
   ipc.handle('walkthrough:list', (_, sessionId: string) => {
     requireSession(sessionId);
     return manager.list().filter(record => record.sessionId === sessionId);

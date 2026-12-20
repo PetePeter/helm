@@ -33,3 +33,12 @@ it('lists, changes and reads the owner’s walkthrough', async () => {
   await invoke('walkthrough:setStatus', 'owner', record.id, 'paused');
   expect(await invoke('walkthrough:get', 'owner', record.id)).toMatchObject({ layout: 'slides', status: 'paused' });
 });
+
+it('serves only a frame belonging to the selected session and walkthrough', async () => {
+  const { manager, record, invoke } = setup();
+  const lookup = vi.spyOn(manager, 'getFrame').mockReturnValue(undefined);
+  await expect(invoke('walkthrough:frame', 'other', record.id, 'f')).rejects.toThrow(/session/i);
+  expect(lookup).not.toHaveBeenCalled();
+  await expect(invoke('walkthrough:frame', 'owner', record.id, 'f')).rejects.toThrow(/unknown frame/i);
+  expect(lookup).toHaveBeenCalledWith(record.id, 'f');
+});

@@ -34,3 +34,8 @@ describe('dock pane registry', () => {
     expect(getPaneComponent('not-a-pane')).toBeUndefined();
   });
 });
+
+it('registers Walkthrough in the dock catalogue', () => {
+  expect(DOCK_PANES.find(p => p.id === 'walkthrough')?.title).toBe('Walkthrough');
+  expect(getPaneComponent('walkthrough')).toBeTruthy();
+});

@@ -9,6 +9,7 @@
  */
 
 import { reactive, type Component } from 'vue';
+import WalkthroughPane from './components/dock/WalkthroughPane.vue';
 import TerminalPane from './components/dock/TerminalPane.vue';
 import PlanScreenPane from './components/dock/PlanScreenPane.vue';
 import MemoriesPane from './components/dock/MemoriesPane.vue';
@@ -33,6 +34,7 @@ import {
   PANE_DRAFT,
   PANE_TODOS,
   PANE_USER_TASKS,
+  PANE_WALKTHROUGH,
   PANE_CHAT,
   PANE_SESSIONS,
   PANE_TERMINAL,
@@ -58,6 +60,7 @@ export const DOCK_PANE_COMPONENTS: Readonly<Record<PaneId, Component>> = Object.
   [PANE_DRAFT]: DraftPane,
   [PANE_TODOS]: TodosPane,
   [PANE_USER_TASKS]: UserTasksPane,
+  [PANE_WALKTHROUGH]: WalkthroughPane,
   [PANE_CHAT]: ChatPane,
 });
 
