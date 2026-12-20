@@ -26,7 +26,7 @@
 |----------|---------|
 | [controls.md](controls.md) | Gamepad button + keyboard mappings, navigation priority chain |
 | [gamepad-input-model.md](gamepad-input-model.md) | **Proposal, not shipped** — pane-addressed gamepad model, shared input contract, command registry + radial wheel |
-| [uat-review-mode.md](uat-review-mode.md) | **Proposal, not shipped** — agent-run UAT on TV/projector; voice + phone interjections, drawing, issue → plan → factory, end recap |
+| [uat-review-mode.md](uat-review-mode.md) | Walkthroughs for live UAT, saved evidence and designs, Android controls, annotated issues and the fixed-step recap |
 | [keyboard-routing.md](keyboard-routing.md) | Keyboard router — one listener, declared precedence, per-screen handlers, focused-vs-visible ownership |
 | [terminal-architecture.md](terminal-architecture.md) | PTY stack, input/output routing, activity dots, key modules |
 | [api-tools.md](api-tools.md) | API tools — Helm-hosted agent loop over an OpenAI-compatible endpoint, ticked tools, cache-first prompt, auto chat reply |

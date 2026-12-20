@@ -1,75 +1,60 @@
-# UAT Review Mode — Proposal, not shipped
+# Walkthroughs in Helm
 
-An agent runs user-acceptance testing (UAT) on a build, for example a Cyberfile epic from the factory. The user watches from across the room and only steps in when something is wrong or more evidence is needed.
+Ask the **Walkthrough presenter** to “UAT this epic”, “walk me through this design” or “explain this bug”. Select the presenting session and open **Walkthrough**. Helm supports one active run at a time. The owner publishes the evidence and the reviewer controls what they see.
 
-## Why
+## Review a step
 
-Manual UAT means running the installer and setup, then walking through every screen by hand. The agent can do the walking. The user's time goes on judging the results and catching cases the agent missed, such as "that's fine with 1 patient, show me 100."
+Each step answers three questions. **Path** tells you how to reach the state. **Intent** says what to check. **Outcome** records the observation. For example, “Basket → Review order” might check that the total includes delivery. A useful failure note says “$8 shown after adding $2 delivery, expected $10”.
 
-## Other uses
+Choose **Frame** for a large image with the record underneath, **Slides** for evidence beside the explanation, or **Sidebar** to keep the steps and issues visible. The [original layouts](mockups/uat-review-mode/) remain visual references.
 
-The same mode covers any walkthrough where the agent presents and the user interjects. For example, the agent can explain a tricky problem step by step: each step is one record with its path, intent and outcome, and the user can ask questions, draw, or request more evidence. UAT is the first use, not the only one.
+Use the progress strip or Alt+Left / Alt+Right to revisit a published step. The banner shows the presenter’s live position. Alt+End returns there. Select a frame when the step has several. Type or dictate into **Walkthrough input**, then send a comment or request an extra case against the step in view.
 
-## Who and where
+**Pause does not stop the app.** Ask the presenter to stop actions before inspecting time-sensitive state. Seeking alone leaves the presenter free to continue. Drawing freezes the displayed evidence. Timers and requests in the underlying app can still complete.
 
-- **Audience:** one person, the user, reviewing the agent's work. This is not a stakeholder demo.
-- **Display:** a regular dock pane in the desktop app, like any other pane. Full screen is not a goal. The pane must still read well on a TV or projector.
-- **Controls:** all speech arrives as text. There is no speech pipeline specific to this mode.
-  - **PC (primary):** a text input. Type on the keyboard, or use any dictation tool that types into it. Doodling and filing feedback both happen in the pane with the mouse or pen.
-  - **Phone (optional):** needs a phone paired over Bluetooth or Wi-Fi. It mirrors the controls and the drawing pad, and uses the existing chat speech-to-text (STT) and text-to-speech (TTS). Nothing depends on it.
-  - **Narration:** written text only, shown as captions in the pane. Helm adds no speech output. A paired phone may read it aloud with its existing TTS.
-  - **Gamepad:** no role in this mode.
+## Present a run
 
-## Source material
+Read the acceptance criteria first and make one step per observable check. For a design, read the plan and mock-ups. Call `walkthrough_start` with a title, the project directory as `targetDir` and one source. Keep the returned `walkthroughId`.
 
-- **Live app:** the agent drives the running build.
-- **Saved screenshots:** the agent presents evidence from a previous run.
-- **On-disk plans and mock-ups:** the agent presents design material (plan docs, Markdown/HTML mock-ups, images) as step content, for walkthroughs of a design before it is built.
+| Source | Evidence to publish |
+| --- | --- |
+| `live` | Drive the app and take screenshots yourself. Pass a local PNG or JPEG as `framePath`. |
+| `saved` | Replay saved frames in order. Identify the build and when the evidence was recorded. |
+| `design` | Pass a plan or mock-up as `contentPath`. Helm takes a snapshot of a UTF-8 .md or .html file inside `targetDir` (up to 1 MiB). |
 
-## Look
+For an explanation, prefer Markdown with a fenced Mermaid diagram showing where actual behavior diverges. Keep speculation separate from observations. A design step can be as small as this call to `walkthrough_step`.
 
-The pane can show any of three layouts, and the user can switch between them at any time:
+```json
+{
+  "label": "Delivery total",
+  "path": "Basket → Review order",
+  "intent": "Show when delivery enters the total",
+  "contentPath": "design/checkout.md"
+}
+```
 
-1. The current frame filling the pane, with captions below.
-2. One slide per step, showing the screenshot, the check and the verdict.
-3. The live app with a step list in a sidebar.
+Keep the returned `stepId`. Use either `contentPath` or inline `content` on a call. Append related views with `walkthrough_frame_add` (up to 16 frames per step, 16 MiB each). Adding a frame preserves the selected view. Use `walkthrough_narrate` for short plain-text captions. Record `outcome` and `note` with `walkthrough_step_update`. Leave unresolved checks pending, use pass or fail for tests and evidence for illustrative material.
 
-Mock-ups: [docs/mockups/uat-review-mode/](mockups/uat-review-mode/) — `l1`/`l2`/`l3` are the three layouts, `l4` a content step (Markdown + diagram) while the user has seeked back from live, `l5` the end recap (before/after), `phone` the paired-phone controls (HTML source + PNG each). Follow them for look and layout.
+## Respond to the reviewer
 
-**Seeking:** the user can move freely between steps (slides) already published. When the agent is running, seeking only changes what the user views; the live position stays with the agent and the user can jump back to it. When paused, the agent controls whether its position follows the user's seek.
+- Use `walkthrough_ask` for a question with distinct options. Call `walkthrough_wait_input` once per event instead of polling. One owner wait can be active. It replaces push delivery while pending. Answers queue until read. Match the question ID and treat a timeout as unanswered.
+- When paused, inspect `userViewedStepId` and `liveStepId` with `walkthrough_get`. Use `walkthrough_follow_user` with `follow: true` to join the reviewer. Resume clears following. Check the app again before driving it.
+- **Wait** holds progress for an extra case. **Queue** lets the presenter continue other checks during setup. The presenter can suggest a mode with `suggestedMode`. Respect the reviewer’s choice. Use the event’s `caseStepId` for updates. Delegate setup to a fast agent when allowed or seed the case yourself. Set `seeding` to false to present it, then record its outcome to release Wait.
 
-**Keyboard navigation keeps focus:** seek shortcuts (next/previous step, jump to live) work while the pane's text input has focus and never move focus out of it, so a dictation (STT) tool typing into the input keeps working. Use Alt+Left/Right for previous/next and Alt+End for live. Leave plain typing and Ctrl+Left/Right word movement to the input.
+## Mark and file an issue
 
-## The step record
+Use **Pen** or **Box** on a frame. For a document, choose **Draw** to capture a frame first. Describe the problem, choose **File issue**, enter a title and select **File with annotation**. Helm creates a linked bug plan. An available factory can take ready work through its normal intake. A **no factory** status still leaves the plan available.
 
-For every step the agent records:
+Read comments, strokes and flattened images with `walkthrough_annotations_get`. Avoid filing a second copy of a reviewer’s plan. For a separate agent finding use `walkthrough_issue_file` with the step ID, title, detail and optionally a frame ID from that step.
 
-- **Path:** how it reached this screen.
-- **Intent:** what it is about to demonstrate.
-- **Outcome:** the result (pass, fail or needs evidence).
+### Android remote
 
-- **Content (optional):** a Markdown or HTML body for the step. In a problem-solving walkthrough the agent is encouraged to explain with diagrams or graphs (for example Mermaid) rather than prose alone. The body is AI-authored, so it renders contained like an artifact (opaque-origin document under its own CSP).
+Both directions require **negotiated protocol v6**. Older links receive no walkthrough state and cannot send walkthrough commands. Check both builds and reconnect if controls are missing. The phone mirrors the viewed step, caption and an optional preview. Use Back and Next, change layout, pause or resume, comment or request a case. Read aloud is a phone playback option.
 
-This record is what the agent narrates, what drives the slides and sidebar, and what the end recap draws on.
+Draw directly on the Android preview. Ink maps back to the original frame even when the phone shows a thumbnail. **Undo mine** removes your own stroke while the frame is frozen. If the view changes, check the current frame before retrying. While the marked frame is frozen, tap **File issue**, enter a title and tap **File issue** again. Without a preview, use the desktop to inspect the evidence.
 
-## Interjections
+## Close the run
 
-The user can interrupt at any point, through the pane's text input or the paired phone.
+Finish queued cases and call `walkthrough_recap`. A linked plan reaching done marks the issue fixed. Each affected original step needs one re-demo, even with several fixes. Completed Wait cases are exempt. For each outstanding item, repeat the check and publish a new `walkthrough_step` with the original ID in `recapOf` and a fresh `framePath`. Compare Before and After and record the actual result. A repeat failure still warrants attention.
 
-- **Extra case** (e.g. "show 100 patients"): the user picks how it runs each time:
-  - **Wait:** the run pauses while a fast agent seeds the data, then the new case is demonstrated.
-  - **Queue:** the run carries on, and the new case is demonstrated once its data is ready.
-- **Drawing:** a stroke in the pane, or on the paired phone, freezes the frame. The ink shows on both live. The annotated frame is also filed as an issue.
-- **Issue:** filed straight away, then investigated, then turned into a plan. If a factory exists, it runs the plan as soon as possible. The UAT carries on meanwhile.
-
-## End recap
-
-Once all steps are done, the agent demonstrates again every step that was fixed during the session. Steps where the user chose **wait** were already re-verified live, so they are left out.
-
-## Known limits
-
-- Pausing the agent does not pause the app under test. Timers, background jobs and animations keep running, so a frozen frame is a snapshot, not a stopped app.
-
-## Open
-
-- Whether the checks come from the epic's acceptance criteria (assumed: yes).
+Only the reviewer can choose **Skip**. `walkthrough_end` refuses to close while recap items remain. Once clear, summarize failures, open issues and skips, then end the run. The ended view is read-only. Use `walkthrough_export` with `format` set to `markdown` to create an artifact with frames.
