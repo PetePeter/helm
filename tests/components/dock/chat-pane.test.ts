@@ -6,6 +6,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatJournalEntry } from '../../../src/mobile/mobile-chat-journal.js';
+import WalkthroughWindow from '../../../renderer/components/WalkthroughWindow.vue';
 import ChatPane from '../../../renderer/components/dock/ChatPane.vue';
 import DockPane from '../../../renderer/components/dock/DockPane.vue';
 import { appState } from '../../../renderer/stores/app.js';
@@ -101,6 +102,28 @@ describe('ChatPane', () => {
     if (scrollToDescriptor) Object.defineProperty(HTMLElement.prototype, 'scrollTo', scrollToDescriptor);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
     if (innerHeightDescriptor) Object.defineProperty(window, 'innerHeight', innerHeightDescriptor);
+  });
+
+  it('loads and sends only the presenter chat in a detached walkthrough', async () => {
+    const sessions = [...appState.sessions];
+    Object.assign(window.helm!, {
+      tools: { toolsGetAll: async () => ({ cliTypes: {} }) },
+      events: { onSessionUpdated: () => () => {}, onSessionRemoved: () => () => {} },
+      walkthrough: { onWalkthroughChanged: () => () => {}, walkthroughList: async () => [] },
+    });
+    vi.stubGlobal('sessionStore', { load: async () => sessions });
+    try {
+      wrapper = mount(WalkthroughWindow, { props: { sessionId: 'two' }, global: { plugins: [createPinia()] } });
+      await flushPromises();
+      expect(wrapper.get('.chat-pane__thread').text()).toContain('second thread');
+      expect(history).not.toHaveBeenCalledWith('one');
+      await wrapper.get('.chat-pane__input').setValue('review');
+      await wrapper.get('.chat-pane__composer').trigger('submit');
+      await flushPromises();
+      expect(chatSend).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'two', text: 'review' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('shows the active top-level session thread and follows active-session changes', async () => {

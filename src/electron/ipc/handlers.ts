@@ -165,6 +165,7 @@ import { cliTypeLoginDir } from '../../session/hooks/login-folders.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
 import { hostname } from 'node:os';
 import { renderFramePng } from '../../session/walkthrough-frame-store.js';
+import { registerWalkthroughWindow } from './walkthrough-window.js';
 import { registerWalkthroughHandlers } from './walkthrough-handlers.js';
 import type { Walkthrough } from '../../types/walkthrough.js';
 import { ProfileRuntimeComposition } from '../profile-runtime-composition.js';
@@ -1011,6 +1012,8 @@ export function registerIPCHandlers(
     owner: id => registry.findSessionOwner(id),
     flatten: (frame, ink) => renderFramePng(frame, ink.strokes, ink.color),
   };
+  registerWalkthroughWindow(dirname ?? process.cwd(), activeRuntime.configDir, windowManager, sessionManager,
+    id => Boolean(registry.findSessionOwner(id)), owner => broadcastToRenderers('walkthrough:windowChanged', owner));
   registerWalkthroughHandlers({
     ipc: ipcMain,
     manager: walkthroughManager,

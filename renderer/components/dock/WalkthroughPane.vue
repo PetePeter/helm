@@ -14,9 +14,22 @@ import InkOverlay from './walkthrough/InkOverlay.vue';
 import StepContent from './walkthrough/StepContent.vue';
 import StepCard from './walkthrough/StepCard.vue';
 
+const props = defineProps<{ detached?: boolean }>();
+const windowError = ref('');
+async function showWindow() {
+  windowError.value = '';
+  try {
+    await walkthroughClient.walkthroughWindow('open', session.value ?? undefined);
+  } catch (error) {
+    console.error('Cannot open walkthrough window', error);
+    windowError.value = 'Could not open the walkthrough window.';
+  }
+}
+function redock() { window.close(); }
 const app = useAppStore();
 const store = useWalkthroughStore();
 const session = computed(() => app.state.activeSessionId);
+const detachedHere = computed(() => !!session.value && store.detachedOwner === session.value);
 const record = computed(() => session.value ? store.displayed(session.value) : null);
 const ended = computed(() => record.value?.status === 'ended');
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
@@ -166,7 +179,7 @@ onUnmounted(registerKeyHandler({
   id: 'walkthrough-seek',
   scope: 'pane',
   allowInEditable: true,
-  claims: ctx => ctx.isFocused(PANE_WALKTHROUGH) && ctx.isVisible(PANE_WALKTHROUGH),
+  claims: ctx => !detachedHere.value && ctx.isFocused(PANE_WALKTHROUGH) && ctx.isVisible(PANE_WALKTHROUGH),
   handle({ combo }) {
     if (!record.value || !step.value) return false;
     if (combo === 'alt+end') seek(null);
@@ -262,9 +275,16 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
 </script>
 
 <template>
-  <section class="walkthrough" aria-label="Walkthrough">
+  <section v-if="detachedHere" aria-label="Detached walkthrough">
+    <button @click="showWindow">Focus Walkthrough window</button>
+    <span v-if="windowError" role="alert">{{ windowError }}</span>
+  </section>
+  <section v-else class="walkthrough" aria-label="Walkthrough">
     <header v-if="record">
       <strong>{{ record.title }}</strong>
+      <button v-if="props.detached" @click="redock">Re-dock</button>
+      <button v-else @click="showWindow">Snap out</button>
+      <span v-if="windowError" role="alert">{{ windowError }}</span>
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
       <select v-if="!ended && step?.frames && step.frames.length > 1" aria-label="Frame"

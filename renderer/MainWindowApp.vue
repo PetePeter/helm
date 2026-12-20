@@ -41,7 +41,7 @@ import { useRuntimeGroups } from './composables/useRuntimeGroups.js';
 import { useRuntimeGroupActions } from './composables/useRuntimeGroupActions.js';
 import { useItemEditor } from './composables/useItemEditor.js';
 import { usePlanWorkspaceController } from './composables/usePlanWorkspaceController.js';
-import { appClient, configClient, deliveryClient, dialogClient, eventsClient, projectsClient, sessionsClient, systemClient } from './ipc/clients.js';
+import { walkthroughClient, appClient, configClient, deliveryClient, dialogClient, eventsClient, projectsClient, sessionsClient, systemClient } from './ipc/clients.js';
 import {
   contextMenu,
   hideContextMenu,
@@ -81,6 +81,7 @@ import {
   PANE_ARTIFACTS,
   PANE_CHAT,
   PANE_DRAFT,
+  PANE_WALKTHROUGH,
   PANE_TODOS,
   PANE_PLAN_SCREEN,
   PANE_SESSIONS,
@@ -138,7 +139,7 @@ import { useFactories } from './stores/factories.js';
 import { claimedFactorySessionIds } from './factory/factory-list.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
 import { createSelectionKeyHandlers } from './keyboard/handlers/selection-keys.js';
-import { useWalkthroughStore } from './stores/walkthrough.js';
+import { bindWalkthroughDock, useWalkthroughStore } from './stores/walkthrough.js';
 import { useSessionSelectionStore } from './stores/session-selection.js';
 import { useOpenGrid } from './composables/useOpenGrid.js';
 import { useLlmNotificationsStore } from './stores/llmNotifications.js';
@@ -586,6 +587,7 @@ useSessionViewMemory({
 });
 
 const walkthrough = useWalkthroughStore();
+onUnmounted(bindWalkthroughDock(walkthrough, () => state.activeSessionId, activateDockPane));
 watch(() => state.activeSessionId, id => {
   if (id) void walkthrough.load(id).catch(error => console.warn('Cannot load walkthrough', error));
 }, { immediate: true });
@@ -634,7 +636,13 @@ let uninstallKeyRouter: (() => void) | null = null;
  * Artifacts; it never toggles.
  */
 const workspaceKeyHandlers = createWorkspaceKeyHandlers({
-  activatePane: (paneId) => { void activateDockPane(paneId, paneId === PANE_ARTIFACTS || paneId === PANE_DRAFT || paneId === PANE_TODOS); },
+  activatePane: (paneId) => {
+    if (paneId === PANE_WALKTHROUGH && walkthrough.detachedOwner) {
+      void walkthroughClient.walkthroughWindow('focus');
+      return;
+    }
+    void activateDockPane(paneId, paneId === PANE_ARTIFACTS || paneId === PANE_DRAFT || paneId === PANE_TODOS);
+  },
   collapsePane: (paneId) => dockWorkspace.setCollapsed(paneId, true),
   isPaneCollapsed: (paneId) => dockWorkspace.isCollapsed(paneId),
   cycleSession: (direction) => { cycleActiveSession(direction); },

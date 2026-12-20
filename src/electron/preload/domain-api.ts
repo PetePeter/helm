@@ -38,6 +38,13 @@ import {
 } from './domain-builders.js';
 
 export const PRELOAD_METHOD_IMPLEMENTATIONS = {
+  walkthroughWindow: (action: 'open' | 'focus' | 'state', sessionId?: string): Promise<string | null> =>
+    ipcRenderer.invoke('walkthrough:window', action, sessionId),
+  onWalkthroughWindowChanged: (callback: (owner: string | null) => void) => {
+    const listener = (_event: unknown, owner: string | null) => callback(owner);
+    ipcRenderer.on('walkthrough:windowChanged', listener);
+    return () => ipcRenderer.removeListener('walkthrough:windowChanged', listener);
+  },
   walkthroughGet: (sessionId: string, id: string): Promise<Walkthrough> =>
     ipcRenderer.invoke('walkthrough:get', sessionId, id),
   walkthroughFrame: (sessionId: string, id: string, frameId: string): Promise<string> =>

@@ -12,6 +12,7 @@ import SandboxBadge from './components/common/SandboxBadge.vue';
 
 const MainWindowApp = defineAsyncComponent(() => import('./MainWindowApp.vue'));
 const PlannerPopOutWindow = defineAsyncComponent(() => import('./components/PlannerPopOutWindow.vue'));
+const WalkthroughWindow = defineAsyncComponent(() => import('./components/WalkthroughWindow.vue'));
 const GridWindow = defineAsyncComponent(() => import('./components/grid/GridWindow.vue'));
 
 // One parser for the whole renderer, so the shell and every window-keyed
@@ -30,5 +31,6 @@ const plannerPopOutDirPath = computed(() => identity.value.kind === 'planner' ? 
     v-else-if="isPlannerPopOut"
     :dir-path="plannerPopOutDirPath"
   />
+  <WalkthroughWindow v-else-if="identity.kind === 'walkthrough'" :session-id="identity.sessionId" />
   <MainWindowApp v-else />
 </template>

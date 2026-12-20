@@ -19,6 +19,11 @@ function setSearch(search: string): void {
 }
 
 describe('parseWindowIdentity', () => {
+  it('keys a detached walkthrough by its owner', () => {
+    expect(windowIdentityKey(parseWindowIdentity('?walkthroughOwner=s'))).toBe('walkthrough:s');
+    expect(parseWindowIdentity('?walkthroughOwner=%20')).toEqual({ kind: 'main' });
+  });
+
   it('treats an empty query as the main window', () => {
     expect(parseWindowIdentity('')).toEqual({ kind: 'main' });
     expect(parseWindowIdentity('?')).toEqual({ kind: 'main' });

@@ -1,9 +1,27 @@
 import { defineStore } from 'pinia';
-import { onScopeDispose, shallowReactive } from 'vue';
+import { onScopeDispose, ref, shallowReactive } from 'vue';
 import type { Walkthrough } from '../../src/types/walkthrough.js';
+import { PANE_WALKTHROUGH } from '../dock-types.js';
 import { walkthroughClient } from '../ipc/clients.js';
 
+// Only the main window owns the dock. A live event supersedes the startup snapshot.
+export function bindWalkthroughDock(store: { detachedOwner: string | null }, selected: () => string | null,
+  activateDockPane: (id: typeof PANE_WALKTHROUGH) => void) {
+  let receivedWindowChange = false;
+  const unsubscribe = walkthroughClient.onWalkthroughWindowChanged(owner => {
+    receivedWindowChange = true;
+    const previous = store.detachedOwner;
+    store.detachedOwner = owner;
+    if (!owner && previous && previous === selected()) void activateDockPane(PANE_WALKTHROUGH);
+  });
+  void walkthroughClient.walkthroughWindow('state').then(owner => {
+    if (!receivedWindowChange) store.detachedOwner = owner;
+  });
+  return unsubscribe;
+}
+
 export const useWalkthroughStore = defineStore('walkthrough', () => {
+  const detachedOwner = ref<string | null>(null);
   const bySession = shallowReactive(new Map<string, Walkthrough>());
   const pending = new Map<string, symbol>();
 
@@ -74,5 +92,5 @@ export const useWalkthroughStore = defineStore('walkthrough', () => {
     await walkthroughClient.walkthroughInterject(sessionId, record.id, viewedStep(sessionId)?.id ?? null, kind, '');
   }
 
-  return { interject, bySession, load, active, displayed, steps, currentStep, viewedStep, seek };
+  return { detachedOwner, interject, bySession, load, active, displayed, steps, currentStep, viewedStep, seek };
 });

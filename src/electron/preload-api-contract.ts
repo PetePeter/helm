@@ -7,7 +7,7 @@ export const PRELOAD_API_COMPATIBILITY_POLICY = {
 } as const;
 
 export const PRELOAD_API_DOMAINS = {
-  walkthrough: ['walkthroughGet', 'walkthroughFrame', 'walkthroughList', 'walkthroughCapture', 'walkthroughSelectFrame', 'walkthroughFreeze', 'walkthroughInk', 'walkthroughFileIssue', 'walkthroughInterject', 'walkthroughAnswer', 'walkthroughSetViewedStep', 'walkthroughSkipRecap', 'walkthroughSetLayout', 'walkthroughSetStatus', 'onWalkthroughChanged'],
+  walkthrough: ['walkthroughWindow', 'onWalkthroughWindowChanged', 'walkthroughGet', 'walkthroughFrame', 'walkthroughList', 'walkthroughCapture', 'walkthroughSelectFrame', 'walkthroughFreeze', 'walkthroughInk', 'walkthroughFileIssue', 'walkthroughInterject', 'walkthroughAnswer', 'walkthroughSetViewedStep', 'walkthroughSkipRecap', 'walkthroughSetLayout', 'walkthroughSetStatus', 'onWalkthroughChanged'],
   app: [
     'appGetVersion',
     'appGetSandbox',

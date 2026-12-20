@@ -10,6 +10,7 @@
 
 export type WindowIdentity =
   | { kind: 'main' }
+  | { kind: 'walkthrough'; sessionId: string }
   | { kind: 'planner'; dirPath: string }
   | { kind: 'grid'; gridId: number };
 
@@ -39,12 +40,14 @@ export function parseWindowIdentity(search: string): WindowIdentity {
     const dirPath = param(params, 'dirPath');
     return dirPath ? { kind: 'planner', dirPath } : MAIN;
   }
-  return MAIN;
+  const sessionId = param(params, 'walkthroughOwner');
+  return sessionId ? { kind: 'walkthrough', sessionId } : MAIN;
 }
 
 /** Stable map/storage key for an identity. */
 export function windowIdentityKey(identity: WindowIdentity): string {
   switch (identity.kind) {
+    case 'walkthrough': return `walkthrough:${identity.sessionId}`;
     case 'planner': return `planner:${identity.dirPath}`;
     case 'grid': return `grid:${identity.gridId}`;
     default: return 'main';

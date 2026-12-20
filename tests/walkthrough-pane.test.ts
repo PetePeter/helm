@@ -8,7 +8,7 @@ import StepContent from '../renderer/components/dock/walkthrough/StepContent.vue
 import WalkthroughPane from '../renderer/components/dock/WalkthroughPane.vue';
 import { artifactsClient, walkthroughClient } from '../renderer/ipc/clients.js';
 import { useChipBarStore } from '../renderer/stores/chip-bar.js';
-import { useWalkthroughStore } from '../renderer/stores/walkthrough.js';
+import { bindWalkthroughDock, useWalkthroughStore } from '../renderer/stores/walkthrough.js';
 import type { Walkthrough } from '../src/types/walkthrough.js';
 
 const state = reactive({ activeSessionId: 's' });
@@ -17,6 +17,8 @@ vi.mock('../renderer/stores/app.js', () => ({ useAppStore: () => ({ state }) }))
 vi.mock('../renderer/ipc/clients.js', () => ({
   artifactsClient: { artifactPrepareRender: vi.fn(async () => 'token') },
   walkthroughClient: {
+    walkthroughWindow: vi.fn(async () => null),
+    onWalkthroughWindowChanged: vi.fn(() => () => {}),
     walkthroughSetViewedStep: vi.fn(async (session: string, id: string, target: string | null) => {
       const store = useWalkthroughStore();
       const record = store.displayed(session)!;
@@ -336,6 +338,36 @@ it('routes only focused Alt navigation and preserves control focus and native sh
   } finally {
     records.delete('s');
     stop();
+    pane.unmount();
+  }
+});
+
+it('only replaces the detached owner and reactivates its dock on close if still selected', async () => {
+  const pinia = createPinia();
+  const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
+  const store = useWalkthroughStore(pinia);
+  const activateDockPane = vi.fn();
+  const stop = bindWalkthroughDock(store, () => state.activeSessionId, activateDockPane);
+  const changed = vi.mocked(walkthroughClient.onWalkthroughWindowChanged).mock.calls.at(-1)![0];
+  try {
+    changed('s');
+    await flushPromises();
+    expect(pane.text()).toContain('Focus Walkthrough window');
+    state.activeSessionId = 'other';
+    await flushPromises();
+    expect(pane.text()).toContain('No active walkthrough');
+    expect(pane.text()).not.toContain('Focus Walkthrough window');
+    changed(null);
+    expect(activateDockPane).not.toHaveBeenCalled();
+    state.activeSessionId = 's';
+    changed('s');
+    changed(null);
+    await flushPromises();
+    expect(activateDockPane).toHaveBeenCalledExactlyOnceWith('walkthrough');
+    expect(pane.text()).not.toContain('Focus Walkthrough window');
+  } finally {
+    stop();
+    state.activeSessionId = 's';
     pane.unmount();
   }
 });
