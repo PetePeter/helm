@@ -122,3 +122,17 @@ it('requires a string step ID or null for jump to live', async () => {
   expect(manager.get(record.id)).toMatchObject({ status: 'ended', userViewedStepId: first.id });
   await expect(invoke('walkthrough:setStatus', 'owner', record.id, 'paused')).rejects.toThrow(/ended/);
 });
+
+it('restricts freeze and ink to the owner and rejects invalid strokes', async () => {
+  const { manager, record, invoke } = setup();
+  vi.spyOn(manager, 'getFrame').mockReturnValue({ path: 'frame.png', mime: 'image/png' });
+  const step = manager.addStep(record.id, { label: 'A', path: '', intent: '', frameAttachmentId: 'f' });
+  const args = [record.id, step.id, 'f'];
+  for (const channel of ['walkthrough:freeze', 'walkthrough:ink']) {
+    await expect(invoke(channel, 'other', ...args)).rejects.toThrow(/session/);
+  }
+  await invoke('walkthrough:freeze', 'owner', ...args);
+  await expect(invoke('walkthrough:ink', 'owner', ...args, { tool: 'pen', points: [] }, '#112233')).rejects.toThrow(/ink/);
+  await invoke('walkthrough:ink', 'owner', ...args, { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#112233');
+  expect(manager.getActive()?.annotations?.[0].strokes).toHaveLength(1);
+});

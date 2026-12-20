@@ -1,11 +1,11 @@
 import { logger } from '../utils/logger.js';
-import { WALKTHROUGH_COMMENT_LIMIT } from '../types/walkthrough.js';
-import { validStep } from './walkthrough-persistence.js';
+import { MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT } from '../types/walkthrough.js';
+import { validStep, validStroke } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import type {
-  InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
+  InkStroke, InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
 } from '../types/walkthrough.js';
 
 export interface WalkthroughStore {
@@ -79,7 +79,7 @@ export class WalkthroughManager extends EventEmitter {
     const step: WalkthroughStep = {
       outcome: 'pending', note: '', ...structuredClone(input), id: randomUUID(), index: record.steps.length + 1,
     };
-    if (record.userViewedStepId === record.liveStepId) record.userViewedStepId = step.id;
+    if (!record.frozen && record.userViewedStepId === record.liveStepId) record.userViewedStepId = step.id;
     record.liveStepId = step.id;
     record.steps.push(step);
     this.publish(record);
@@ -97,6 +97,10 @@ export class WalkthroughManager extends EventEmitter {
     }
     this.checkFrame(id, patch.frameAttachmentId);
     const previous = step.frameAttachmentId;
+    if (previous && 'frameAttachmentId' in patch && previous !== patch.frameAttachmentId) {
+      if (record.frozen && record.userViewedStepId === stepId) throw new Error('Frame is frozen');
+      if (record.annotations) record.annotations = record.annotations.filter(a => a.stepId !== stepId);
+    }
     Object.assign(step, structuredClone(patch));
     this.publish(record);
     // Publish saves first and can trigger synchronous edits. Check the latest links.
@@ -171,9 +175,75 @@ export class WalkthroughManager extends EventEmitter {
     // Resolve jump-to-live here in case another step arrived during IPC.
     const target = stepId === null ? record.liveStepId : stepId;
     if (!record.steps.some(step => step.id === target)) throw new Error('Unknown walkthrough step');
+    delete record.frozen;
     record.userViewedStepId = target;
     if (record.status === 'paused' && record.followingUser) record.liveStepId = target;
     return this.publish(record);
+  }
+
+  async captureContent(id: string, stepId: string, capture: () => Promise<Buffer>): Promise<string> {
+    const record = this.editable(id);
+    const step = record.steps.find(item => item.id === stepId);
+    if (!step?.content || step.frameAttachmentId || record.userViewedStepId !== stepId) {
+      throw new Error('Expected a viewed content-only step');
+    }
+    this.publish({ ...record, frozen: true });
+    let frameId: string | undefined;
+    try {
+      const png = await capture();
+      frameId = await this.addFrame(id, png, 'image/png');
+      const latest = this.editable(id);
+      const viewed = latest.steps.find(item => item.id === stepId);
+      if (!latest.frozen || latest.userViewedStepId !== stepId || viewed?.frameAttachmentId ||
+          viewed?.content?.format !== step.content.format || viewed.content.body !== step.content.body) {
+        throw new Error('The viewed content changed');
+      }
+      viewed.frameAttachmentId = frameId;
+      this.publish(latest);
+      return frameId;
+    } catch (error) {
+      const current = this.get(id);
+      const attached = current?.steps.find(item => item.id === stepId)?.frameAttachmentId;
+      if (frameId && attached !== frameId) this.store.frames.deleteFrame(id, frameId);
+      if (current?.status !== 'ended' && current?.frozen && current.userViewedStepId === stepId && !attached) {
+        delete current.frozen;
+        this.publish(current);
+      }
+      throw error;
+    }
+  }
+
+  freeze(id: string, stepId: string, frameId: string): void {
+    const record = this.editable(id);
+    const step = record.steps.find(item => item.id === stepId);
+    if (!step || record.userViewedStepId !== stepId || !frameId || step.frameAttachmentId !== frameId) {
+      throw new Error('The viewed frame changed');
+    }
+    if (!record.frozen) this.publish({ ...record, frozen: true });
+  }
+
+  ink(id: string, stepId: string, frameId: string, action: InkStroke | 'undo', color?: string): void {
+    const record = this.editable(id);
+    if (!record.frozen || record.userViewedStepId !== stepId ||
+        !frameId || record.steps.find(step => step.id === stepId)?.frameAttachmentId !== frameId) {
+      throw new Error('The frozen frame changed');
+    }
+    const annotations = record.annotations ??= [];
+    let annotation = annotations.find(a => a.stepId === stepId && a.frameAttachmentId === frameId);
+    if (action === 'undo') {
+      annotation?.strokes.pop();
+    } else {
+      if (annotation && annotation.strokes.length >= MAX_INK_STROKES) throw new Error('Ink stroke limit reached');
+      if (!validStroke(action) || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) {
+        throw new Error('Invalid ink');
+      }
+      if (!annotation) {
+        annotation = { stepId, frameAttachmentId: frameId, color, strokes: [] };
+        annotations.push(annotation);
+      }
+      annotation.strokes.push(structuredClone(action));
+    }
+    this.publish(record);
   }
 
   followUser(id: string, follow: boolean): Walkthrough {

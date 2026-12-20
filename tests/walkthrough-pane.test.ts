@@ -21,6 +21,9 @@ vi.mock('../renderer/ipc/clients.js', () => ({
       const record = store.displayed(session)!;
       store.bySession.set(session, { ...record, userViewedStepId: target ?? record.steps.at(-1)?.id });
     }),
+    walkthroughCapture: vi.fn(async () => ({ frameId: 'snap', width: 800, height: 600 })),
+    walkthroughFreeze: vi.fn(async () => {}),
+    walkthroughInk: vi.fn(async () => {}),
     walkthroughInterject: vi.fn(),
     walkthroughSetLayout: vi.fn(),
     walkthroughList: async (id: string) => records.has(id) ? [records.get(id)!] : [],
@@ -47,7 +50,31 @@ it('follows published frames, captions and outcome changes without replacing the
     expect(pane.text()).toContain(field);
   }
   expect(pane.get('img').attributes('src')).toBe('data:image/png;base64,AAAA');
+  const img = pane.get('img');
+  Object.defineProperties(img.element, { naturalWidth: { value: 800 }, naturalHeight: { value: 600 } });
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  await img.trigger('load');
+  context.mockRestore();
+  const canvas = pane.get('canvas');
+  Object.assign(canvas.element, {
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 400, height: 300 }),
+    setPointerCapture: vi.fn(),
+    getContext: () => null,
+  });
+  await pane.get('[aria-label="Box"]').trigger('click');
+  canvas.element.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, clientX: 20, clientY: 40 }));
+  expect(walkthroughClient.walkthroughFreeze).toHaveBeenCalledWith('s', 'w', 'one', 'frame');
+  canvas.element.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 50, clientY: 80 }));
+  await flushPromises();
+  expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'frame',
+    { tool: 'box', points: [{ x: 20, y: 40 }, { x: 80, y: 120 }] }, expect.any(String));
   expect(pane.get('.pass').text()).toBe('pass');
+  store.bySession.set('s', { ...record, status: 'ended' });
+  await flushPromises();
+  expect(pane.find('img').exists()).toBe(true);
+  expect(pane.find('[aria-label="Pen"]').exists()).toBe(false);
+  store.bySession.set('s', record);
+  await flushPromises();
   await pane.get('input[placeholder="Type or dictate…"]').setValue('draft');
   store.bySession.set('s', { ...record, steps: [...record.steps, {
     ...record.steps[0], index: 2, id: 'two', outcome: 'fail', frameAttachmentId: undefined,
@@ -134,6 +161,34 @@ it.each(['frame', 'slides', 'sidebar'] as const)('contains design steps in %s', 
   await flushPromises();
   expect(pane.get('iframe').attributes()).toMatchObject({ sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', src: 'helm-artifact://doc/?k=token' });
   expect(artifactsClient.artifactPrepareRender).toHaveBeenLastCalledWith(expect.stringContaining('class="mermaid"'));
+  await pane.get('iframe').trigger('load');
+  store.bySession.set('s', { ...record, status: 'ended' });
+  await flushPromises();
+  await pane.get('iframe').trigger('load');
+  expect(pane.find('[aria-label="Draw on content"]').exists()).toBe(false);
+  store.bySession.set('s', record);
+  await flushPromises();
+  await pane.get('iframe').trigger('load');
+  await pane.get('button[aria-label="Draw on content"]').trigger('click');
+  const surface = pane.get('canvas').element;
+  const ctx = { beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), clearRect: vi.fn() };
+  Object.assign(surface, {
+    getContext: () => ctx,
+    getBoundingClientRect: () => ({ x: 10, y: 20, left: 10, top: 20, width: 400, height: 300 }),
+    setPointerCapture: vi.fn(),
+  });
+  surface.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 20, clientY: 40 }));
+  expect(walkthroughClient.walkthroughCapture).toHaveBeenCalledWith('s', 'w', 'one',
+    { x: 10, y: 20, width: 400, height: 300 });
+  await flushPromises();
+  surface.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 25, clientY: 50 }));
+  expect([surface.width, surface.height]).toEqual([400, 300]);
+  expect(ctx.lineTo).toHaveBeenLastCalledWith(15, 30);
+  expect(ctx.stroke).toHaveBeenCalled();
+  surface.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 30, clientY: 60 }));
+  await flushPromises();
+  expect(walkthroughClient.walkthroughInk).toHaveBeenLastCalledWith('s', 'w', 'one', 'snap',
+    { tool: 'pen', points: [{ x: 20, y: 40 }, { x: 30, y: 60 }, { x: 40, y: 80 }] }, expect.any(String));
   store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], frameAttachmentId: 'pic',
     content: { format: 'html', body: '<b id="untrusted">Mock</b>' } }] });
   await flushPromises();

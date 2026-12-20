@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
+import { MAX_INK_COORDINATE, MAX_INK_POINTS, MAX_INK_STROKES } from '../types/walkthrough.js';
+import type { InkStroke, Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
 import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
 import { WalkthroughFrameStore } from './walkthrough-frame-store.js';
@@ -16,12 +17,24 @@ export function validStep(value: unknown): value is WalkthroughStep {
     && ['pending', 'pass', 'fail', 'evidence'].some(outcome => value.outcome === outcome);
 }
 
+export function validStroke(value: unknown): value is InkStroke {
+  return isRecord(value) && Array.isArray(value.points) && value.points.length > 0 && value.points.length <= MAX_INK_POINTS
+    && (value.tool === 'pen' || (value.tool === 'box' && value.points.length === 2))
+    && value.points.every(point => isRecord(point) && isNumber(point.x) && isNumber(point.y)
+      && point.x >= 0 && point.x <= MAX_INK_COORDINATE && point.y >= 0 && point.y <= MAX_INK_COORDINATE);
+}
+
 function validRecord(value: unknown): value is Walkthrough {
   return isRecord(value) && isString(value.id) && isString(value.sessionId) && isNumber(value.createdAt)
     && isAnyString(value.title) && isAnyString(value.targetDir)
     && (value.source === 'live' || value.source === 'saved' || value.source === 'design')
     && ['running', 'paused', 'ended'].some(status => value.status === status)
     && ['frame', 'slides', 'sidebar'].some(layout => value.layout === layout)
+    && (value.frozen === undefined || typeof value.frozen === 'boolean')
+    && (value.annotations === undefined || (Array.isArray(value.annotations)
+      && value.annotations.every(a => isRecord(a) && isString(a.stepId) && isString(a.frameAttachmentId)
+        && isString(a.color) && Array.isArray(a.strokes) && a.strokes.length <= MAX_INK_STROKES
+        && a.strokes.every(validStroke))))
     && (value.interjections === undefined || (Array.isArray(value.interjections)
       && value.interjections.every(item => isRecord(item) && isNumber(item.at) && isString(item.text)
         && (item.failed === undefined || typeof item.failed === 'boolean')

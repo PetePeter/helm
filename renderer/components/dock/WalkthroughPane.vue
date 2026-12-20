@@ -8,6 +8,7 @@ import { walkthroughClient } from '../../ipc/clients.js';
 import { WALKTHROUGH_COMMENT_LIMIT, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
+import InkOverlay from './walkthrough/InkOverlay.vue';
 import StepContent from './walkthrough/StepContent.vue';
 import StepCard from './walkthrough/StepCard.vue';
 
@@ -179,8 +180,8 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
     <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
                v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps }" @jump="seek">
       <div class="stage">
-        <StepContent :key="step.id" :content="step.content" :has-frame="!!step.frameAttachmentId">
-          <img v-if="image" :src="image" :alt="step.label" @error="image = ''; frameMessage = 'Could not display this frame.'">
+        <StepContent :key="step.id + ended" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step">
+          <InkOverlay v-if="image" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />
           <span v-else>{{ frameMessage }}</span>
         </StepContent>
       </div>
@@ -268,7 +269,6 @@ input { flex: 1 1 14em; }
   color: var(--text-secondary);
   font-size: 18px;
 }
-img { width: 100%; height: 100%; object-fit: contain; }
 .source {
   font-weight: bold;
   text-transform: uppercase;

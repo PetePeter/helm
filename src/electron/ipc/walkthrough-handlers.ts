@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { IpcMain } from 'electron';
 import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
-import type { InterjectionKind, WalkthroughContext, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
+import type { InkStroke, InterjectionKind, WalkthroughContext, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 
 interface Dependencies {
   ipc: Pick<IpcMain, 'handle'>;
@@ -33,6 +33,34 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: 
   ipc.handle('walkthrough:list', (_, sessionId: string) => {
     requireSession(sessionId);
     return manager.list().filter(record => record.sessionId === sessionId);
+  });
+  ipc.handle('walkthrough:capture', async ({ sender }, sessionId: string, id: string, stepId: string,
+                                           rect: Electron.Rectangle) => {
+    owned(sessionId, id);
+    const { x, y, width, height } = rect;
+    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 1 || height < 1) {
+      throw new Error('Invalid content bounds');
+    }
+    const dip = (v: number) => Math.round(v * sender.getZoomFactor());
+    let pixels = { width: 0, height: 0 };
+    const frameId = await manager.captureContent(id, stepId, async () => {
+      const image = await sender.capturePage({ x: dip(x), y: dip(y), width: dip(width), height: dip(height) });
+      if (image.isEmpty()) throw new Error('Empty content capture');
+      const png = image.toPNG();
+      // PNG IHDR stores physical dimensions, including high-DPI captures.
+      pixels = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+      return png;
+    });
+    return { frameId, ...pixels };
+  });
+  ipc.handle('walkthrough:freeze', (_, sessionId: string, id: string, stepId: string, frameId: string) => {
+    owned(sessionId, id);
+    manager.freeze(id, stepId, frameId);
+  });
+  ipc.handle('walkthrough:ink', (_, sessionId: string, id: string, stepId: string, frameId: string,
+                                 action: InkStroke | 'undo', color?: string) => {
+    owned(sessionId, id);
+    manager.ink(id, stepId, frameId, action, color);
   });
   ipc.handle('walkthrough:interject', async (_, sessionId: string, id: string, stepId: string | null,
     kind: InterjectionKind, input: string) => {

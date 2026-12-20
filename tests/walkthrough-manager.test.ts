@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -55,6 +55,9 @@ it('persists only the viewed cursor when reviewing history alongside a fresh wal
   expect(manager.getActive()).toEqual(fresh);
   expect(() => manager.setViewedStep(id, 'missing')).toThrow(/Unknown walkthrough step/);
   expect(() => manager.setStatus(id, 'paused')).toThrow(/ended/);
+  expect(() => manager.freeze(id, first.id, 'f')).toThrow(/ended/);
+  expect(() => manager.ink(id, first.id, 'f', 'undo')).toThrow(/ended/);
+  expect(() => manager.ink(id, first.id, 'f', { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#ffffff')).toThrow(/ended/);
   expect(() => manager.updateStep(id, first.id, { note: 'edit' })).toThrow(/ended/);
   expect(manager.setViewedStep(id, null).userViewedStepId).toBe(last.id);
 });
@@ -164,4 +167,83 @@ it('pins a seek across advances and limits following to a pause', () => {
   manager.setStatus(id, 'running');
   manager.setViewedStep(id, c);
   expect(manager.get(id)?.liveStepId).toBe(a);
+});
+
+it('pins the viewed frame through advance, reload and undo until explicit navigation', async () => {
+  const { id } = start();
+  const frameAttachmentId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  const a = manager.addStep(id, { ...step, frameAttachmentId });
+  manager.freeze(id, a.id, frameAttachmentId);
+  const b = manager.addStep(id, step);
+  expect(manager.get(id)).toMatchObject({ frozen: true, userViewedStepId: a.id, liveStepId: b.id });
+  manager.setViewedStep(id, null);
+  expect(manager.get(id)?.frozen).toBeFalsy();
+  manager.setViewedStep(id, a.id);
+  manager.freeze(id, a.id, frameAttachmentId);
+  const stroke = { tool: 'pen' as const, points: [{ x: 32, y: 44 }] };
+  manager.ink(id, a.id, frameAttachmentId, stroke, '#ffaa22');
+  manager.ink(id, a.id, frameAttachmentId, { tool: 'box', points: [...stroke.points, { x: 55, y: 90 }] }, '#ffaa22');
+  manager = reload();
+  manager.ink(id, a.id, frameAttachmentId, 'undo');
+  expect(reload().get(id)?.annotations).toEqual([{ stepId: a.id, frameAttachmentId, color: '#ffaa22', strokes: [stroke] }]);
+  manager.setViewedStep(id, null);
+  expect(() => manager.ink(id, a.id, frameAttachmentId, stroke, '#ffaa22')).toThrow();
+});
+
+it('freezes before content capture, stores PNG once and leaves the document intact', async () => {
+  const { id } = start();
+  const content = { format: 'md' as const, body: 'Plan' };
+  const a = manager.addStep(id, { ...step, content });
+  const capture = vi.fn(async () => {
+    expect(manager.getActive()?.frozen).toBe(true);
+    manager.addStep(id, step);
+    return readFileSync('build/icon.png');
+  });
+  const frameId = await manager.captureContent(id, a.id, capture);
+  expect(manager.getFrame(id, frameId)?.mime).toBe('image/png');
+  expect(reload().get(id)).toMatchObject({ userViewedStepId: a.id, steps: [
+    { content, frameAttachmentId: frameId }, { label: step.label },
+  ] });
+  await expect(manager.captureContent(id, a.id, capture)).rejects.toThrow();
+  expect(capture).toHaveBeenCalledTimes(1);
+});
+
+it('discards stale content capture after a seek and releases a failed freeze', async () => {
+  const { id } = start();
+  const b = manager.addStep(id, step);
+  const a = manager.addStep(id, { ...step, content: { format: 'html', body: '<b>hi</b>' } });
+  await expect(manager.captureContent(id, a.id, async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+  expect(manager.getActive()?.frozen).toBeFalsy();
+  await expect(manager.captureContent(id, a.id, async () => {
+    manager.setViewedStep(id, b.id);
+    return readFileSync('build/icon.png');
+  })).rejects.toThrow();
+  expect(manager.getActive()?.steps[1].frameAttachmentId).toBeUndefined();
+});
+
+it('bounds ink points, coordinates and strokes, allowing undo at capacity', async () => {
+  const { id } = start();
+  const frameAttachmentId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  const a = manager.addStep(id, { ...step, frameAttachmentId });
+  manager.freeze(id, a.id, frameAttachmentId);
+  const point = { x: 32768, y: 0 };
+  const add = (points = [point]) => manager.ink(id, a.id, frameAttachmentId, { tool: 'pen', points }, '#abcdef');
+  expect(() => add([{ x: 32769, y: 0 }])).toThrow();
+  expect(() => add([{ x: 0, y: 32769 }])).toThrow();
+  expect(() => add(Array(5001).fill(point))).toThrow();
+  add(Array(5000).fill(point));
+  const record = manager.get(id)!;
+  const annotation = record.annotations![0];
+  annotation.strokes = Array.from({ length: 500 }, () => ({ tool: 'pen', points: [point] }));
+  const store = createWalkthroughStore(dir);
+  store.save([record]);
+  manager = reload();
+  expect(() => add()).toThrow();
+  manager.ink(id, a.id, frameAttachmentId, 'undo');
+  add();
+  expect(reload().get(id)?.annotations?.[0].strokes).toHaveLength(500);
+  manager.end(id);
+  const capture = vi.fn(async () => Buffer.alloc(0));
+  await expect(manager.captureContent(id, a.id, capture)).rejects.toThrow(/ended/);
+  expect(capture).not.toHaveBeenCalled();
 });
