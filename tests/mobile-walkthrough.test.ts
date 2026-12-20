@@ -110,7 +110,7 @@ it('joins phone batches across desktop edits and limits undo to the authenticate
   const batch = { ...target, action: 'stroke', color: '#123456', stroke, strokeId: 'one', offset: 0 } as const;
   const route = async (command: object, author = 'mobile:a') => {
     const decoded = decodeRecord(Buffer.from(JSON.stringify(command)));
-    if (decoded?.t !== 'walkthrough_command') throw Error('invalid command');
+    if (decoded?.t !== 'walkthrough_command' || decoded.action === 'comment') throw Error('invalid command');
     await control(manager.get(id)!, decoded, author, deps);
   };
   await route(batch);

@@ -19,12 +19,6 @@ const store = useWalkthroughStore();
 const session = computed(() => app.state.activeSessionId);
 const record = computed(() => session.value ? store.displayed(session.value) : null);
 const ended = computed(() => record.value?.status === 'ended');
-const draft = computed({
-  get: () => record.value ? store.drafts.get(record.value.sessionId) ?? '' : '',
-  set: (value: string) => {
-    if (record.value) store.drafts.set(record.value.sessionId, value);
-  },
-});
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
 const stepIssues = computed(() => record.value?.issues?.filter(issue => issue.stepId === step.value?.id) ?? []);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
@@ -69,11 +63,11 @@ watch(() => [record.value?.id, step.value?.id, step.value?.frameAttachmentId].jo
 async function fileIssue(mode: CaseMode | 'try') {
   const active = record.value;
   const viewed = step.value;
-  if (!active || !viewed || !issueDetail.value?.trim() || sendingComment.value) return;
+  if (!active || !viewed || !issueDetail.value?.trim() || sendingIssue.value) return;
   const comment = issueDetail.value.trim();
   const sameFrame = () => record.value?.id === active.id && step.value?.id === viewed.id &&
     step.value.frameAttachmentId === viewed.frameAttachmentId;
-  sendingComment.value = true;
+  sendingIssue.value = true;
   feedbackError.value = '';
   issueResult.value = '';
   try {
@@ -93,7 +87,7 @@ async function fileIssue(mode: CaseMode | 'try') {
     if (sameFrame()) feedbackError.value = mode === 'try'
       ? 'Could not request the case.' : 'Could not file issue. Check the frame and try again.';
   } finally {
-    if (record.value?.id === active.id) sendingComment.value = false;
+    if (record.value?.id === active.id) sendingIssue.value = false;
   }
 }
 
@@ -121,32 +115,29 @@ async function answer(questionId: string, option: string) {
 
 const modes = ['wait', 'queue'] as const;
 const cases = computed(() => stepRows(record.value?.steps ?? []).filter(({ item }) => item.caseMode && item.outcome === 'pending'));
-const sendingComment = ref(false);
+const sendingIssue = ref(false);
 const sendingControl = ref(false);
 const feedbackError = ref('');
 const paused = computed(() => record.value?.status === 'paused');
 watch(() => record.value?.id, () => {
   feedbackError.value = '';
   issueResult.value = '';
-  sendingComment.value = false;
+  sendingIssue.value = false;
   sendingControl.value = false;
 });
 
-async function submit(kind: 'pause' | 'resume' | 'comment') {
+async function submit(kind: 'pause' | 'resume') {
   const id = record.value?.id;
-  const hasText = kind === 'comment';
-  const sending = hasText ? sendingComment : sendingControl;
-  const text = hasText ? draft.value : '';
-  if (!id || !session.value || sending.value || (hasText && !text.trim())) return;
-  sending.value = true;
+  if (!id || !session.value || sendingControl.value) return;
+  sendingControl.value = true;
   feedbackError.value = '';
   try {
-    await store.interject(session.value, kind, text);
+    await store.interject(session.value, kind);
   } catch (error) {
     console.error('Walkthrough delivery failed', error);
     if (record.value?.id === id) feedbackError.value = 'Delivery failed. Check the presenting session.';
   } finally {
-    if (record.value?.id === id) sending.value = false;
+    if (record.value?.id === id) sendingControl.value = false;
   }
 }
 
@@ -285,9 +276,6 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
       <span v-if="pickerError" role="alert">{{ pickerError }}</span>
       <span v-if="ended">Ended · Read only</span>
       <template v-else>
-        <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
-               @keydown.enter.stop="!$event.isComposing && submit('comment')">
-        <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
         <button :disabled="sendingControl || waitingForCase(record)" :aria-label="paused ? 'Resume' : 'Pause'"
                 title="Pausing asks the agent to wait. The app under test keeps running."
                 @click="submit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume' : 'Pause' }}</button>
@@ -341,14 +329,14 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
         <button v-if="!step.frameAttachmentId" @click="issueDetail = ''">Just try this</button>
         <button :disabled="!step.frameAttachmentId" @click="clearInk">Clear doodles</button>
         <span role="status">{{ issueResult }}</span>
-        <dialog v-if="issueDetail !== null" :ref="showDialog" @cancel.prevent="!sendingComment && (issueDetail = null)">
+        <dialog v-if="issueDetail !== null" :ref="showDialog" @cancel.prevent="!sendingIssue && (issueDetail = null)">
           <strong>{{ step.frameAttachmentId ? 'Raise issue' : 'Just try this' }}</strong>
-          <textarea v-model="issueDetail" :disabled="sendingComment" autofocus aria-label="Issue comment" :maxlength="WALKTHROUGH_COMMENT_LIMIT" />
+          <textarea v-model="issueDetail" :disabled="sendingIssue" autofocus aria-label="Issue comment" :maxlength="WALKTHROUGH_COMMENT_LIMIT" />
           <span v-if="step.suggestedMode">Presenter suggests {{ step.suggestedMode }}</span>
-          <button v-for="mode in modes" :key="mode" :disabled="!step.frameAttachmentId || sendingComment || !issueDetail.trim()"
+          <button v-for="mode in modes" :key="mode" :disabled="!step.frameAttachmentId || sendingIssue || !issueDetail.trim()"
                   @click="fileIssue(mode)">{{ mode === 'wait' ? 'Fix now (wait)' : 'Add to queue' }}</button>
-          <button :disabled="sendingComment || !issueDetail.trim()" @click="fileIssue('try')">Just try this (no issue)</button>
-          <button :disabled="sendingComment" @click="issueDetail = null">Cancel</button>
+          <button :disabled="sendingIssue || !issueDetail.trim()" @click="fileIssue('try')">Just try this (no issue)</button>
+          <button :disabled="sendingIssue" @click="issueDetail = null">Cancel</button>
           <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
         </dialog>
       </div>
@@ -456,7 +444,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 strong { flex: 1 1 12em; }
 header select { max-width: min(100%, 18em); }
 header span { white-space: nowrap; }
-.recap button, header > button, .question button, input, select {
+.recap button, header > button, .question button, select {
   min-width: 0;
   background: var(--bg-tertiary);
   color: inherit;
@@ -465,7 +453,6 @@ header span { white-space: nowrap; }
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-input { flex: 1 1 14em; }
 .empty { grid-row: 2; }
 .frame {
   display: grid;

@@ -1,15 +1,13 @@
 import { defineStore } from 'pinia';
 import { onScopeDispose, shallowReactive } from 'vue';
-import type { CaseMode, InterjectionKind, Walkthrough } from '../../src/types/walkthrough.js';
+import type { Walkthrough } from '../../src/types/walkthrough.js';
 import { walkthroughClient } from '../ipc/clients.js';
 
 export const useWalkthroughStore = defineStore('walkthrough', () => {
   const bySession = shallowReactive(new Map<string, Walkthrough>());
   const pending = new Map<string, symbol>();
-  const drafts = shallowReactive(new Map<string, string>());
 
   function setDisplayed(sessionId: string, current?: Walkthrough) {
-    if (!current || current.status === 'ended' || current.id !== bySession.get(sessionId)?.id) drafts.delete(sessionId);
     if (current) bySession.set(sessionId, current);
     else bySession.delete(sessionId);
   }
@@ -70,14 +68,11 @@ export const useWalkthroughStore = defineStore('walkthrough', () => {
     }
   }
 
-  async function interject(sessionId: string, kind: InterjectionKind, text: string, mode?: CaseMode) {
+  async function interject(sessionId: string, kind: 'pause' | 'resume') {
     const record = active(sessionId);
     if (!record) throw new Error('Walkthrough unavailable');
-    await walkthroughClient.walkthroughInterject(sessionId, record.id, viewedStep(sessionId)?.id ?? null, kind, text, ...(mode ? [mode] as const : []));
-    if ((kind === 'comment' || kind === 'case') && active(sessionId)?.id === record.id && drafts.get(sessionId) === text) {
-      drafts.delete(sessionId);
-    }
+    await walkthroughClient.walkthroughInterject(sessionId, record.id, viewedStep(sessionId)?.id ?? null, kind, '');
   }
 
-  return { interject, drafts, bySession, load, active, displayed, steps, currentStep, viewedStep, seek };
+  return { interject, bySession, load, active, displayed, steps, currentStep, viewedStep, seek };
 });

@@ -15,6 +15,8 @@ Use walkthrough_step with a short title in label and 1-3 sentences in descriptio
 
 ## Handle interruptions
 
+The user replies in this session's terminal/chat. On feedback, immediately read walkthrough_get and match userViewedStepId to the step label before replying. This keeps raw terminal input unchanged. The view is current at lookup time, so confirm the step if the user has moved on. Feedback never resumes a paused walkthrough.
+
 Use walkthrough_ask for a choice and walkthrough_wait_input for one event at a time. Never poll. A timeout gives no answer. Handle pushed events between waits and match answers by questionId. Pause does not stop the app. Stop driving it yourself and check walkthrough_get for userViewedStepId when paused. A reviewer can seek behind liveStepId. Use walkthrough_follow_user with follow=true to discuss that step. Resume clears following. Recheck app state before continuing.
 
 Reviewer verdicts arrive as verdict events with stepId and pass, fail or reset. The reviewer may be looking at an earlier step. Keep recording the actual agent outcome. A reviewer override takes precedence in progress, recap and export, but cannot finish a case.

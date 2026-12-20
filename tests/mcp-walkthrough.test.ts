@@ -237,6 +237,7 @@ it('reports the view and restricts follow_user to a paused owner', async () => {
   const follow = (caller: string, value: unknown) => call(caller, 'follow_user', { follow: value });
   await expect(follow('alice', true)).rejects.toThrow(/paused/);
   manager.setStatus(id, 'paused');
+  await expect(call('alice', 'get')).resolves.toMatchObject({ status: 'paused', userViewedStepId: first.id });
   await expect(follow('bob', true)).rejects.toThrow(/owner/);
   await expect(follow('alice', 'true')).rejects.toThrow(/boolean/);
   await follow('alice', true);

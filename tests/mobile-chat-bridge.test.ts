@@ -1392,6 +1392,21 @@ describe('protocol 6 walkthrough remote', () => {
     expect(manager.get(id)?.userViewedStepId).toBe(latest.id);
   });
 
+  it('routes only current v6 comments through owner chat and stays paused', async () => {
+    manager.setStatus(id, 'paused');
+    version = 5;
+    await remote('comment', { text: 'legacy' });
+    version = 6;
+    await remote('comment', { text: 'old', stepId: 'stale' });
+    expect(dispatched).toEqual([]);
+    await remote('comment', { text: 'look', sessionId: 's2' });
+    expect(dispatched).toEqual([{
+      method: 'session_send_text', params: { sessionId: 's1', text: 'look' }, deviceId: `mobile:${phone.id}`,
+    }]);
+    expect(send).not.toHaveBeenCalled();
+    expect(manager.get(id)).toMatchObject({ status: 'paused', userViewedStepId: stepId });
+  });
+
   it('routes controls to the manager with only the authenticated proxy as sender', async () => {
     const command = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, action: 'pause' } as const;
     expect(decodeRecord(encodeWalkthrough(command))).toEqual(command);
@@ -1404,8 +1419,6 @@ describe('protocol 6 walkthrough remote', () => {
     expect(manager.get(id)?.status).toBe('running');
     await remote('layout', { layout: 'slides' });
     expect(manager.get(id)?.layout).toBe('slides');
-    await remote('comment', { text: 'look' });
-    expect(send.mock.calls.at(-1)).toContain('look');
     await remote('case', { mode: 'wait', text: 'retry' });
     expect(manager.get(id)?.steps.at(-1)?.caseMode).toBe('wait');
   });

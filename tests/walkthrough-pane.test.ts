@@ -59,7 +59,7 @@ it('offers skip and compares the linked frames in recap', async () => {
   pane.unmount();
 });
 
-it('follows published frames, captions and outcome changes without replacing the input', async () => {
+it('follows published frames, captions and outcome changes without a separate feedback box', async () => {
   const pinia = createPinia();
   const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
   await flushPromises();
@@ -140,7 +140,7 @@ it('follows published frames, captions and outcome changes without replacing the
   expect(pane.find('select[aria-label="Frame"]').exists()).toBe(false);
   store.bySession.set('s', record);
   await flushPromises();
-  await pane.get('input[placeholder="Type or dictate…"]').setValue('draft');
+  expect(pane.find('input').exists()).toBe(false);
   store.bySession.set('s', { ...record, steps: [...record.steps, {
     ...record.steps[0], index: 2, id: 'two', outcome: 'fail', frameAttachmentId: undefined,
   }] });
@@ -148,27 +148,20 @@ it('follows published frames, captions and outcome changes without replacing the
   expect(pane.text()).toContain('Step 2 / 2');
   expect(pane.get('select.fail option[value=reset]').text()).toBe('fail');
   expect(pane.find('img').exists()).toBe(false);
-  expect(pane.get('input').element.value).toBe('draft');
-  await pane.get('input').trigger('keydown', { key: 'Enter' });
-  await flushPromises();
-  expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('s', 'w', 'two', 'comment', 'draft');
-  expect(pane.get('input').element.value).toBe('');
-  expect(pane.get('input').element.maxLength).toBe(4000);
+  expect(pane.findAll('button').some(button => button.text() === 'Send')).toBe(false);
   let finish!: () => void;
   vi.mocked(walkthroughClient.walkthroughInterject).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
-  await pane.get('input').setValue('still verifying');
-  await pane.get('input').trigger('keydown', { key: 'Enter' });
   expect(pane.get('[aria-label="Pause"]').attributes('disabled')).toBeUndefined();
   await pane.get('[aria-label="Pause"]').trigger('click');
+  expect(pane.get('[aria-label="Pause"]').attributes('disabled')).toBeDefined();
   finish();
   expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('s', 'w', 'two', 'pause', '');
   await flushPromises();
   vi.mocked(walkthroughClient.walkthroughInterject).mockRejectedValueOnce(new Error('offline'));
-  await pane.get('input').setValue('keep this');
-  await pane.get('input').trigger('keydown', { key: 'Enter' });
+  await pane.get('[aria-label="Pause"]').trigger('click');
   await flushPromises();
   expect(pane.get('[role="alert"]').text()).toContain('Delivery failed');
-  expect(pane.get('input').element.value).toBe('keep this');
+  expect(pane.get('[aria-label="Pause"]').attributes('disabled')).toBeUndefined();
   pane.unmount();
 });
 
@@ -286,7 +279,7 @@ it('discards late documents and reports preparation errors without displaying st
   view.unmount();
 });
 
-it('routes only focused Alt navigation and preserves the input and native word editing', async () => {
+it('routes only focused Alt navigation and preserves control focus and native shortcuts', async () => {
   const pinia = createPinia();
   const pane = mount(WalkthroughPane, { attachTo: document.body, global: { plugins: [pinia] } });
   let focused = false;
@@ -305,9 +298,8 @@ it('routes only focused Alt navigation and preserves the input and native word e
     };
     store.bySession.set('s', record);
     await flushPromises();
-    const input = pane.get('input').element;
+    const input = pane.get<HTMLButtonElement>('[aria-label="Pause"]').element;
     input.focus();
-    await pane.get('input').setValue('two words');
     const key = (key: string, mods: KeyboardEventInit = { altKey: true }) =>
       input.dispatchEvent(new KeyboardEvent('keydown', { key, ...mods, bubbles: true, cancelable: true }));
     expect(key('ArrowLeft')).toBe(true);
@@ -327,7 +319,6 @@ it('routes only focused Alt navigation and preserves the input and native word e
     await flushPromises();
     expect(pane.text()).toContain('Step 2 / 2');
     expect(document.activeElement).toBe(input);
-    expect(input.value).toBe('two words');
 
     records.set('s', { ...record, status: 'ended', liveStepId: 'B', userViewedStepId: 'B' });
     await store.load('s');
@@ -335,7 +326,7 @@ it('routes only focused Alt navigation and preserves the input and native word e
     expect(pane.find('input').exists()).toBe(false);
     expect(pane.find('select').exists()).toBe(false);
     expect(pane.find('[aria-label="Pause"]').exists()).toBe(false);
-    await expect(store.interject('s', 'comment', 'blocked')).rejects.toThrow(/unavailable/);
+    await expect(store.interject('s', 'pause')).rejects.toThrow(/unavailable/);
     for (const [key, index] of [['ArrowLeft', 1], ['ArrowRight', 2], ['ArrowLeft', 1], ['End', 2]] as const) {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true, bubbles: true }));
       await flushPromises();
@@ -349,7 +340,7 @@ it('routes only focused Alt navigation and preserves the input and native word e
   }
 });
 
-it('restores independent drafts after switching and starts a replacement empty', async () => {
+it('keeps feedback in session chat across switches and replacements', async () => {
   const alpha: Walkthrough = {
     sessionId: 'a', id: 'one', title: 'Alpha', status: 'running', layout: 'frame',
     source: 'live', createdAt: 1, targetDir: '', steps: [],
@@ -360,21 +351,20 @@ it('restores independent drafts after switching and starts a replacement empty',
   const pane = mount(WalkthroughPane, { global: { plugins: [createPinia()] } });
   try {
     await flushPromises();
-    await pane.get('input').setValue('keep me');
+    expect(pane.find('input, textarea').exists()).toBe(false);
     state.activeSessionId = 'b';
     await flushPromises();
-    expect(pane.get('input').element.value).toBe('');
-    await pane.get('input').setValue('bravo draft');
+    expect(pane.find('input, textarea').exists()).toBe(false);
     state.activeSessionId = 'a';
     await flushPromises();
-    expect(pane.get('input').element.value).toBe('keep me');
+    expect(pane.find('input, textarea').exists()).toBe(false);
     records.set('a', { ...alpha, id: 'new' });
     state.activeSessionId = 'b';
     await flushPromises();
-    expect(pane.get('input').element.value).toBe('bravo draft');
+    expect(pane.find('input, textarea').exists()).toBe(false);
     state.activeSessionId = 'a';
     await flushPromises();
-    expect(pane.get('input').element.value).toBe('');
+    expect(pane.find('input, textarea').exists()).toBe(false);
   } finally {
     pane.unmount();
     state.activeSessionId = 's';
@@ -382,7 +372,7 @@ it('restores independent drafts after switching and starts a replacement empty',
   }
 });
 
-it('queues exploratory cases without a frame or bug and preserves the comment draft', async () => {
+it('queues exploratory cases without a frame or bug', async () => {
   const pinia = createPinia();
   state.activeSessionId = 'case-session';
   const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
@@ -396,19 +386,17 @@ it('queues exploratory cases without a frame or bug and preserves the comment dr
   });
   await flushPromises();
   const justTry = () => pane.findAll('button').find(button => button.text().startsWith('Just try this'))!;
-  await pane.get('input').setValue('100 patients');
   await justTry().trigger('click');
   expect(pane.text()).toContain('Presenter suggests wait');
   await pane.get('textarea').setValue('100 patients');
   await pane.get('dialog').findAll('button').find(b => b.text().startsWith('Just try this'))!.trigger('click');
   await flushPromises();
   expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('case-session', 'w', 'one', 'case', '100 patients', 'queue');
-  expect(pane.get('input').element.value).toBe('100 patients');
   pane.unmount();
   state.activeSessionId = 's';
 });
 
-it('derives an issue title without consuming the draft and shows the sidebar link even if notification fails', async () => {
+it('derives an issue title and shows the sidebar link even if notification fails', async () => {
   const pinia = createPinia();
   const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
   await flushPromises();
@@ -423,7 +411,6 @@ it('derives an issue title without consuming the draft and shows the sidebar lin
   store.bySession.set('s', record);
   await flushPromises();
   const button = (text: string) => pane.findAll('button').find(b => b.text() === text)!;
-  await pane.get('[aria-label="Walkthrough input"]').setValue('Blank rows');
   vi.mocked(walkthroughClient.walkthroughInterject).mockImplementationOnce(async () => {
     store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], verdict: 'fail' }] });
     throw new Error('offline');
@@ -437,7 +424,6 @@ it('derives an issue title without consuming the draft and shows the sidebar lin
   await button('Fix now (wait)').trigger('click');
   await flushPromises();
   expect(walkthroughClient.walkthroughFileIssue).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'Empty list', 'Empty list', 'wait');
-  expect(pane.get<HTMLInputElement>('[aria-label="Walkthrough input"]').element.value).toBe('Blank rows');
   await button('Clear doodles').trigger('click');
   expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'clear');
   expect(pane.text()).toContain('Issue filed, but presenter notification failed.');

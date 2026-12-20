@@ -52,12 +52,16 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
   return encodeWalkthrough(state);
 }
 
-export async function control(record: Walkthrough, command: MobileWalkthroughCommand,
+export function targetsCurrentView(record: Walkthrough, command: MobileWalkthroughCommand): boolean {
+  return command.walkthroughId === record.id && record.status !== 'ended' && (record.userViewedStepId ?? null) === command.stepId;
+}
+
+export async function control(record: Walkthrough, command: Exclude<MobileWalkthroughCommand, { action: 'comment' }>,
   proxy: string, { manager, send, issues }: MobileWalkthrough,
   reply?: (notice: NonNullable<MobileWalkthroughState['notice']>) => void): Promise<void> {
   const { id, sessionId, steps } = record;
   const { stepId, action } = command;
-  if (command.walkthroughId !== id || record.status === 'ended' || (record.userViewedStepId ?? null) !== stepId) return;
+  if (!targetsCurrentView(record, command)) return;
   switch (action) {
     case 'jump': manager.setViewedStep(id, null, 'mobile'); return;
     case 'layout': manager.setLayout(id, command.layout); return;
@@ -90,7 +94,7 @@ export async function control(record: Walkthrough, command: MobileWalkthroughCom
       return;
     }
     default:
-      await manager.interject(id, stepId, action, action === 'verdict' || action === 'comment' || action === 'case' ? command.text : '',
+      await manager.interject(id, stepId, action, action === 'verdict' || action === 'case' ? command.text : '',
         async (text, walkthrough) => {
           const result = await send(sessionId, text, { senderSessionId: proxy, senderSessionName: proxy, walkthrough });
           if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');

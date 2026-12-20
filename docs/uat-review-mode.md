@@ -10,7 +10,9 @@ Give each step a short title in `label`. Write 1–3 sentences in `description` 
 
 Choose **Frame** for a large image with the record underneath, **Slides** for evidence beside the explanation, or **Sidebar** to keep the steps and issues visible. The [original layouts](mockups/uat-review-mode/) remain visual references.
 
-Use the progress strip or Alt+Left / Alt+Right to revisit a published step. The banner shows the presenter’s live position. Alt+End returns there. Select a frame when the step has several. Type or dictate into **Walkthrough input**, then send a comment against the step in view.
+Use the progress strip or Alt+Left / Alt+Right to revisit a published step. The banner shows the presenter’s live position. Alt+End returns there. Select a frame when the step has several. Reply in the presenting session’s terminal or Helm chat. Typing leaves a paused walkthrough paused.
+
+For presenters, the user replies in this session's terminal/chat. Read `walkthrough_get` immediately and use `userViewedStepId` to identify the step. This keeps terminal keystrokes unchanged. The returned view reflects lookup time, so confirm the step if the reviewer has moved on.
 
 **Pause does not stop the app.** Ask the presenter to stop actions before inspecting time-sensitive state. Seeking alone leaves the presenter free to continue. Drawing freezes the displayed evidence. Timers and requests in the underlying app can still complete.
 
@@ -58,7 +60,7 @@ Read comments, strokes and flattened images with `walkthrough_annotations_get`. 
 
 ### Android remote
 
-Both directions require **negotiated protocol v6**. Older links receive no walkthrough state and cannot send walkthrough commands. Check both builds and reconnect if controls are missing. The phone mirrors the viewed step, caption and an optional preview. Use Back and Next, change layout, pause or resume, comment or request a case. Read aloud is a phone playback option.
+Both directions require **negotiated protocol v6**. Older links receive no walkthrough state and cannot send walkthrough commands. Check both builds and reconnect if controls are missing. The phone mirrors the viewed step, caption and an optional preview. Use Back and Next, change layout, pause or resume, comment or request a case. Phone comments go to the presenting session through Helm chat. Read aloud is a phone playback option.
 
 Draw directly on the Android preview. Ink maps back to the original frame even when the phone shows a thumbnail. **Undo mine** removes your own stroke while the frame is frozen. If the view changes, check the current frame before retrying. Use the status dropdown to pass, fail or reset the viewed step. **Raise issue** opens the comment field and the same two filing choices. **Clear** removes this device’s marks only. Without a preview, use the desktop to inspect the evidence.
 

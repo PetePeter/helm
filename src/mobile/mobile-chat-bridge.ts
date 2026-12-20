@@ -36,9 +36,9 @@
  * failure is logged and answered (or dropped).
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { logger } from '../utils/logger.js';
-import { control, mirror, type MobileWalkthrough } from './mobile-walkthrough.js';
+import { control, mirror, targetsCurrentView, type MobileWalkthrough } from './mobile-walkthrough.js';
 import type { Walkthrough } from '../types/walkthrough.js';
 import { mobileAuthContext } from './mobile-identity.js';
 import { RESERVED_WALKTHROUGH_METHOD, GateError, MOBILE_DENY_MESSAGE, RESERVED_CHAT_CURSOR_METHOD, RESERVED_CHAT_DELETE_METHOD } from './mobile-gate.js';
@@ -555,6 +555,18 @@ export class MobileChatBridge implements ChatBridge {
           !this.deps.sessions.getSession(target.sessionId) ||
           this.profileForSession(target.sessionId) !== bound.userProfileId) return;
       try {
+        if (record.action === 'comment') {
+          if (!targetsCurrentView(target, record)) return;
+          // The v6 command has no RPC id. Give its chat echo a unique origin, without sending an unsolicited RPC result.
+          const call: MobileCallRecord = {
+            v: record.v, t: 'call', id: randomUUID(), method: SESSION_SEND_TEXT_METHOD,
+            params: { sessionId: target.sessionId, text: record.text },
+          };
+          this.markChannelAffinity(call, bound.userProfileId);
+          await gate.handle(bound.id, call.method, call.params);
+          this.journalPhoneReply(machineId, bound.userProfileId, call);
+          return;
+        }
         await control(target, record, mobileAuthContext(bound.id).sessionId!, walkthrough, notice => {
           const payload = mirror(target, walkthrough, undefined, notice);
           if (payload.length < MAX_ENVELOPE_BYTES) this.send(machineId, payload);
