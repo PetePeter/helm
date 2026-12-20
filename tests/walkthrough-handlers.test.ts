@@ -3,17 +3,21 @@ import { registerWalkthroughHandlers } from '../src/electron/ipc/walkthrough-han
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
 
 function setup() {
-  const manager = new WalkthroughManager({ load: () => [], save: () => {} });
+  const save = vi.fn();
+  const manager = new WalkthroughManager({ load: () => [], save });
   const record = manager.start({ sessionId: 'owner', title: 'Checkout', targetDir: process.cwd(), source: 'live' });
   const handle = vi.fn();
   const send = vi.fn(async () => ({ deliveryStatus: 'confirmed' }));
-  registerWalkthroughHandlers({ send, ipc: { handle }, manager, hasSession: id => id === 'owner' || id === 'other' });
+  const planManager = { createWithType: vi.fn(() => ({ id: 'uuid', humanId: 'P-42' })), delete: vi.fn() };
+  const planAttachmentManager = { add: vi.fn(() => ({ id: 'attachment' })), delete: vi.fn() };
+  const flatten = vi.fn(async () => Buffer.from('png'));
+  registerWalkthroughHandlers({ send, flatten, owner: () => ({ planManager, planAttachmentManager }), ipc: { handle }, manager, hasSession: id => id === 'owner' || id === 'other' });
   const invoke = async (channel: string, ...args: unknown[]) => {
     const entry = handle.mock.calls.find(([name]) => name === channel);
     if (!entry) throw new Error('Missing handler ' + channel);
     return entry[1]({}, ...args);
   };
-  return { send, manager, record, invoke };
+  return { save, planManager, planAttachmentManager, flatten, send, manager, record, invoke };
 }
 
 it('accepts only a current chip from the owner and routes it exclusively to wait_input', async () => {
@@ -159,4 +163,83 @@ it('restricts freeze and ink to the owner and rejects invalid strokes', async ()
   await expect(invoke('walkthrough:ink', 'owner', ...args, { tool: 'pen', points: [] }, '#112233')).rejects.toThrow(/ink/);
   await invoke('walkthrough:ink', 'owner', ...args, { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#112233');
   expect(manager.getActive()?.annotations?.[0].strokes).toHaveLength(1);
+});
+
+function issueSetup() {
+  const env = setup();
+  const { manager, record } = env;
+  vi.spyOn(manager, 'getFrame').mockReturnValue({ path: 'stored.png', mime: 'image/png' });
+  const step = manager.addStep(record.id, { label: 'Cart', path: '/buy', intent: 'Pay', note: 'Blank', frameAttachmentId: 'f' });
+  manager.freeze(record.id, step.id, 'f');
+  manager.ink(record.id, step.id, 'f', { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#112233');
+  const file = (session = 'owner', frame = 'f', title = 'Broken') =>
+    env.invoke('walkthrough:fileIssue', session, record.id, step.id, frame, title, 'Missing button');
+  return { ...env, file, step };
+}
+
+it('files stored annotated evidence in the target project and notifies the presenter', async () => {
+  const { file, step, manager, record, flatten, planManager, planAttachmentManager, send } = issueSetup();
+  await expect(file('missing')).rejects.toThrow(/session/);
+  await expect(file('other')).rejects.toThrow(/session/);
+  await expect(file('owner', 'wrong')).rejects.toThrow(/frame/);
+  await expect(file('owner', 'f', ' ')).rejects.toThrow(/title/);
+  expect(flatten).not.toHaveBeenCalled();
+  await file();
+  expect(flatten).toHaveBeenCalledWith(expect.objectContaining({ path: 'stored.png' }), manager.getActive()!.annotations![0]);
+  expect(planManager.createWithType).toHaveBeenCalledExactlyOnceWith(record.targetDir, 'Broken', expect.any(String), 'bug');
+  for (const text of ['Cart', '/buy', 'Pay', 'Blank', 'fail', 'Missing button']) {
+    expect(planManager.createWithType.mock.calls[0][2]).toContain(text);
+  }
+  expect(planAttachmentManager.add).toHaveBeenCalledWith('uuid', {
+    filename: 'walkthrough.png', content: Buffer.from('png'), contentType: 'image/png',
+  });
+  expect(manager.getActive()).toMatchObject({ status: 'running', steps: [{ outcome: 'fail' }],
+    issues: [{ stepId: step.id, planId: 'uuid', status: 'investigating' }] });
+  expect(send).toHaveBeenCalledWith('owner', expect.stringContaining('P-42'), expect.anything());
+});
+
+it('notifies an input waiter once and rejects ended reviews', async () => {
+  const { manager, record, file, send, planManager } = issueSetup();
+  const input = manager.waitInput(record.id);
+  await expect(file()).resolves.toBe(true);
+  await expect(input).resolves.toMatchObject({ kind: 'comment', text: expect.stringContaining('P-42') });
+  expect(send).not.toHaveBeenCalled();
+  manager.end(record.id);
+  await expect(file()).rejects.toThrow(/ended/);
+  expect(planManager.createWithType).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the frozen step and rolls back the plan and attachment when saving the issue fails', async () => {
+  const { manager, file, save, planManager, planAttachmentManager, send } = issueSetup();
+  const before = manager.getActive();
+  save.mockImplementationOnce(() => { throw new Error('save failed'); });
+  await expect(file()).rejects.toThrow('save failed');
+  expect(manager.getActive()).toEqual(before);
+  expect(planAttachmentManager.delete).toHaveBeenCalledWith('uuid', 'attachment');
+  expect(planManager.delete).toHaveBeenCalledWith('uuid');
+  expect(send).not.toHaveBeenCalled();
+  await expect(file()).resolves.toBe(true);
+  expect(manager.getActive()?.issues).toHaveLength(1);
+});
+
+it('keeps the committed plan if a change listener throws after saving', async () => {
+  const { manager, file, planManager, planAttachmentManager } = issueSetup();
+  manager.once('walkthrough:changed', () => { throw new Error('listener failed'); });
+  await expect(file()).resolves.toBe(true);
+  expect(manager.getActive()?.issues).toHaveLength(1);
+  expect(planAttachmentManager.delete).not.toHaveBeenCalled();
+  expect(planManager.delete).not.toHaveBeenCalled();
+});
+
+it('rejects stale ink and rolls back attachment failures without failing the step', async () => {
+  const { file, manager, record, step, planManager, planAttachmentManager, send } = issueSetup();
+  const pending = file();
+  manager.ink(record.id, step.id, 'f', { tool: 'pen', points: [{ x: 4, y: 5 }] }, '#112233');
+  await expect(pending).rejects.toThrow(/changed/);
+  expect(planManager.createWithType).not.toHaveBeenCalled();
+  planAttachmentManager.add.mockImplementationOnce(() => { throw new Error('disk'); });
+  await expect(file()).rejects.toThrow('disk');
+  expect(planManager.delete).toHaveBeenCalledWith('uuid');
+  expect(manager.getActive()!.steps[0].outcome).toBe('pending');
+  expect(send).not.toHaveBeenCalled();
 });

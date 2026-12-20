@@ -56,6 +56,8 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   walkthroughInk: (sessionId: string, id: string, stepId: string, frameId: string,
                    action: InkStroke | 'undo', color?: string): Promise<void> =>
     ipcRenderer.invoke('walkthrough:ink', sessionId, id, stepId, frameId, action, color),
+  walkthroughFileIssue: (sessionId: string, id: string, stepId: string, frameId: string, title: string, comment: string): Promise<boolean> =>
+    ipcRenderer.invoke('walkthrough:fileIssue', sessionId, id, stepId, frameId, title, comment),
   walkthroughInterject: (sessionId: string, id: string, stepId: string | null, kind: InterjectionKind, text: string, mode?: CaseMode): Promise<void> =>
     ipcRenderer.invoke('walkthrough:interject', sessionId, id, stepId, kind, text, mode),
   walkthroughSetViewedStep: (sessionId: string, id: string, stepId: string | null): Promise<void> =>

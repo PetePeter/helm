@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { Annotation, WalkthroughIssue } from '../types/walkthrough.js';
+import type { PlanManager } from './plan-manager.js';
+import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import { logger } from '../utils/logger.js';
 import { MAX_STEP_FRAMES, MAX_INK_STROKES, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, type CaseMode } from '../types/walkthrough.js';
 import { strokeRect } from './walkthrough-flatten.js';
@@ -8,6 +12,14 @@ import type { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import type {
   WalkthroughInput, InkStroke, InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughContext, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
 } from '../types/walkthrough.js';
+
+export interface IssueDependencies {
+  owner: (sessionId: string) => {
+    planManager: Pick<PlanManager, 'createWithType' | 'delete'>;
+    planAttachmentManager: Pick<PlanAttachmentManager, 'add' | 'delete'>;
+  } | null | undefined;
+  flatten: (frame: NonNullable<ReturnType<WalkthroughFrameStore['getFrame']>>, annotation: Annotation) => Promise<Buffer>;
+}
 
 export interface WalkthroughStore {
   readonly frames: WalkthroughFrameStore;
@@ -413,6 +425,69 @@ export class WalkthroughManager extends EventEmitter {
     }
   }
 
+  private readonly filing = new Set<string>();
+
+  async fileIssue(id: string, stepId: string, frameId: string, title: string, comment: string,
+                  { owner, flatten }: IssueDependencies): Promise<{ issue: WalkthroughIssue; push: boolean; text: string }> {
+    if (typeof title !== 'string' || !title.trim() || title.length > 200 || /[\r\n]/.test(title)) throw new Error('Invalid issue title');
+    if (typeof comment !== 'string' || comment.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error('Invalid issue comment');
+    if (this.filing.has(id)) throw new Error('Already filing an issue');
+    const snapshot = () => {
+      // editable returns a deep copy. Keep issue, step and input changes on that draft until save succeeds.
+      const record = this.editable(id);
+      const step = record.steps.find(s => s.id === stepId);
+      const ink = record.annotations?.find(a => a.stepId === stepId && a.frameAttachmentId === frameId);
+      if (!record.frozen || record.userViewedStepId !== stepId || !step || step.frameAttachmentId !== frameId || !ink?.strokes.length) {
+        throw new Error('The annotated frame changed');
+      }
+      return { record, step, ink };
+    };
+    const before = snapshot();
+    const frame = this.getFrame(id, frameId);
+    if (!frame) throw new Error('Unknown frame');
+    this.filing.add(id);
+    try {
+      const content = await flatten(frame, before.ink);
+      const { record, step, ink } = snapshot();
+      if (!isDeepStrictEqual(before.ink, ink) || !isDeepStrictEqual(before.step, step)) throw new Error('Step or ink changed');
+      const runtime = owner(record.sessionId);
+      if (!runtime) throw new Error('Unknown session');
+      const { planManager, planAttachmentManager } = runtime;
+      const description = [
+        '## Problem Statement', comment.trim() || title.trim(),
+        '## User POV', record.title, 'Step ' + step.index + ' · ' + step.label, 'Path: ' + step.path,
+        'Frame: ' + (step.frames?.find(f => f.frameId === frameId)?.label || frameId),
+        'Intent: ' + step.intent, 'Outcome: fail (previously ' + step.outcome + ')', step.note,
+        '## Done Statement', 'The step works as intended and the reported issue is resolved.',
+        '## Files / Classes Affected', 'To be determined during investigation.',
+        '## TDD Suggestions', 'Reproduce the failure shown in walkthrough.png and add a regression test.',
+        '## Acceptance Criteria', 'Repeat the recorded path and verify the intended result.',
+      ].join('\n');
+      const plan = planManager.createWithType(record.targetDir, title.trim(), description, 'bug');
+      let attachmentId: string | undefined;
+      try {
+        attachmentId = planAttachmentManager.add(plan.id, { filename: 'walkthrough.png', content, contentType: 'image/png' }).id;
+        const issue: WalkthroughIssue = { planId: plan.id, humanId: plan.humanId, stepId, status: 'investigating' };
+        (record.issues ??= []).push(issue);
+        step.outcome = 'fail';
+        if (step.caseMode) step.seeding = false;
+        this.releaseCasePause(record);
+        delete record.frozen;
+        record.userViewedStepId = record.liveStepId;
+        const text = 'Investigate walkthrough bug ' + (issue.humanId ?? issue.planId)
+          + ' and its annotated attachment. Continue the walkthrough.';
+        const push = this.recordInput(record, { kind: 'comment', stepId, text, at: Date.now() });
+        return { issue, push, text };
+      } catch (error) {
+        if (attachmentId) planAttachmentManager.delete(plan.id, attachmentId);
+        planManager.delete(plan.id);
+        throw error;
+      }
+    } finally {
+      this.filing.delete(id);
+    }
+  }
+
   freeze(id: string, stepId: string, frameId: string): void {
     const record = this.editable(id);
     const step = record.steps.find(item => item.id === stepId);
@@ -493,7 +568,12 @@ export class WalkthroughManager extends EventEmitter {
       this.waiter?.resolve(structuredClone(waitingInput));
       this.waiter = undefined;
     }
-    this.emit('walkthrough:changed', structuredClone(record));
+    // Storage and memory are already committed. A broken observer must not trigger a plan rollback.
+    try {
+      this.emit('walkthrough:changed', structuredClone(record));
+    } catch (error) {
+      logger.error(`[Walkthrough] Change notification failed for ${record.id}: ${error}`);
+    }
     return structuredClone(record);
   }
 }

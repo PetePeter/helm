@@ -26,6 +26,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
     walkthroughSelectFrame: vi.fn(),
     walkthroughFreeze: vi.fn(async () => {}),
     walkthroughInk: vi.fn(async () => {}),
+    walkthroughFileIssue: vi.fn(),
     walkthroughInterject: vi.fn(),
     walkthroughSetLayout: vi.fn(),
     walkthroughList: async (id: string) => records.has(id) ? [records.get(id)!] : [],
@@ -352,4 +353,34 @@ it('lets the user override the suggested extra case mode and clears the draft', 
   expect(pane.get('input').element.value).toBe('');
   pane.unmount();
   state.activeSessionId = 's';
+});
+
+it('files a titled issue with the draft and shows the sidebar link even if notification fails', async () => {
+  const pinia = createPinia();
+  const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
+  await flushPromises();
+  const store = useWalkthroughStore(pinia);
+  const record: Walkthrough = {
+    sessionId: 's', id: 'w', title: 'Review', status: 'running', layout: 'sidebar', userViewedStepId: 'one', liveStepId: 'one',
+    source: 'live', createdAt: 1, targetDir: 'project', frozen: true, steps: [{
+      id: 'one', index: 1, label: 'Paging', path: '/list', intent: 'Check rows', outcome: 'pass', note: '', frameAttachmentId: 'f',
+    }],
+    annotations: [{ stepId: 'one', frameAttachmentId: 'f', color: '#112233', strokes: [{ tool: 'pen', points: [{ x: 2, y: 1 }] }] }],
+  };
+  store.bySession.set('s', record);
+  await flushPromises();
+  const button = (text: string) => pane.findAll('button').find(b => b.text() === text)!;
+  await pane.get('[aria-label="Walkthrough input"]').setValue('Blank rows');
+  await button('File issue').trigger('click');
+  await pane.get('[aria-label="Issue title"]').setValue('Empty list');
+  vi.mocked(walkthroughClient.walkthroughFileIssue).mockResolvedValueOnce(false);
+  await button('File with annotation').trigger('click');
+  await flushPromises();
+  expect(walkthroughClient.walkthroughFileIssue).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'Empty list', 'Blank rows');
+  expect(pane.text()).toContain('Issue filed, but presenter notification failed.');
+  store.bySession.set('s', { ...record, frozen: false, issues: [{ planId: 'id', humanId: 'P-42', stepId: 'one', status: 'investigating' }] });
+  await flushPromises();
+  expect(pane.get('nav').text()).toContain('P-42 · investigating');
+  expect(pane.text()).not.toContain('File issue');
+  pane.unmount();
 });

@@ -47,6 +47,13 @@ export interface WalkthroughContext {
   questionId?: string;
 }
 
+export interface WalkthroughIssue {
+  planId: string;
+  humanId?: string;
+  stepId: string;
+  status: 'investigating';
+}
+
 export type WalkthroughInput = Omit<WalkthroughContext, 'walkthroughId'> & {
   text: string;
   at: number;
@@ -55,6 +62,7 @@ export type WalkthroughInput = Omit<WalkthroughContext, 'walkthroughId'> & {
 };
 
 export interface Walkthrough {
+  issues?: WalkthroughIssue[];
   frozen?: boolean;
   annotations?: Annotation[];
   id: string;

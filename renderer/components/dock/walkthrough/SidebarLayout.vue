@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { WalkthroughStep } from '../../../../src/types/walkthrough.js';
+import type { WalkthroughIssue, WalkthroughStep } from '../../../../src/types/walkthrough.js';
 import { stepRows } from './step-rows.js';
 import StepCard from './StepCard.vue';
 
-const props = defineProps<{ steps: WalkthroughStep[]; step: WalkthroughStep }>();
+const props = defineProps<{ issues?: WalkthroughIssue[]; steps: WalkthroughStep[]; step: WalkthroughStep }>();
 defineEmits<{ jump: [id: string] }>();
 
 const rows = computed(() => stepRows(props.steps));
@@ -17,6 +17,10 @@ const rows = computed(() => stepRows(props.steps));
       <StepCard :step="step" />
     </div>
     <nav aria-label="Steps">
+      <strong v-if="issues?.length">Issues</strong>
+      <button v-for="issue in issues" :key="issue.planId" type="button" @click="$emit('jump', issue.stepId)">
+        {{ issue.humanId ?? issue.planId }} · {{ issue.status }}
+      </button>
       <strong>Steps</strong>
       <button v-for="{ item, number } in rows" :key="item.id" type="button"
               :class="{ subcase: item.parentStepId }"

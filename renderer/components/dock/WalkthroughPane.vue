@@ -27,6 +27,35 @@ const draft = computed({
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
 
+const canFile = computed(() => record.value?.frozen && record.value.annotations?.some(a =>
+  a.stepId === step.value?.id && a.frameAttachmentId === step.value?.frameAttachmentId && a.strokes.length));
+const issueTitle = ref<string | null>(null);
+const issueResult = ref('');
+watch(() => [record.value?.id, step.value?.id, step.value?.frameAttachmentId].join('/'), () => { issueTitle.value = null; });
+
+async function fileIssue() {
+  const active = record.value;
+  const viewed = step.value;
+  if (!active || !viewed?.frameAttachmentId || !issueTitle.value?.trim() || sendingComment.value) return;
+  const comment = draft.value;
+  sendingComment.value = true;
+  feedbackError.value = '';
+  issueResult.value = '';
+  try {
+    const notified = await walkthroughClient.walkthroughFileIssue(active.sessionId, active.id, viewed.id,
+      viewed.frameAttachmentId, issueTitle.value, comment);
+    if (record.value?.id !== active.id) return;
+    issueTitle.value = null;
+    if (draft.value === comment) draft.value = '';
+    issueResult.value = notified ? 'Issue filed' : 'Issue filed, but presenter notification failed.';
+  } catch (error) {
+    console.error('Walkthrough issue filing failed', error);
+    if (record.value?.id === active.id) feedbackError.value = 'Could not file issue. Check the frame and try again.';
+  } finally {
+    if (record.value?.id === active.id) sendingComment.value = false;
+  }
+}
+
 const captions = ref<HTMLElement>();
 watch([() => step.value?.id, () => step.value?.captions?.length], () => {
   if (captions.value) captions.value.scrollTop = captions.value.scrollHeight;
@@ -57,12 +86,14 @@ const feedbackError = ref('');
 const paused = computed(() => record.value?.status === 'paused');
 watch(() => record.value?.id, () => {
   feedbackError.value = '';
+  issueResult.value = '';
   sendingComment.value = false;
   sendingControl.value = false;
 });
 
 async function submit(kind: InterjectionKind, mode?: CaseMode) {
   const id = record.value?.id;
+  if (canFile.value && issueTitle.value !== null && (kind === 'comment' || kind === 'case')) return;
   const hasText = kind === 'comment' || kind === 'case';
   const sending = hasText ? sendingComment : sendingControl;
   const text = hasText ? draft.value : '';
@@ -197,8 +228,18 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <template v-else>
         <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
                @keydown.enter.stop="!$event.isComposing && submit('comment')">
-        <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
-        <template v-if="step && draft.trim()">
+        <button v-if="!canFile || issueTitle === null" :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
+        <template v-if="canFile">
+          <button v-if="issueTitle === null" :disabled="sendingComment" @click="issueTitle = ''">File issue</button>
+          <template v-else>
+            <input v-model="issueTitle" maxlength="200" aria-label="Issue title" placeholder="Issue title"
+                   :disabled="sendingComment" @keydown.enter.stop="!$event.isComposing && fileIssue()">
+            <button :disabled="sendingComment || !issueTitle.trim()" @click="fileIssue">File with annotation</button>
+            <button :disabled="sendingComment" @click="issueTitle = null">Cancel</button>
+          </template>
+        </template>
+        <span v-if="issueResult" role="status">{{ issueResult }}</span>
+        <template v-if="step && draft.trim() && (!canFile || issueTitle === null)">
           <span>Extra case</span>
           <button v-for="mode in modes" :key="mode" :disabled="sendingControl || sendingComment"
                   @click="submit('case', mode)">{{ mode === 'wait' ? 'Wait' : 'Queue' }}{{ step.suggestedMode === mode ? ' (suggested)' : '' }}</button>
@@ -237,7 +278,7 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <span v-else>Waiting for the first step…</span>
     </div>
     <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
-               v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps }" @jump="seek">
+               v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps, ...(record.layout === 'sidebar' ? { issues: record.issues } : {}) }" @jump="seek">
       <div class="stage">
         <StepContent :key="step.id + ended" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step">
           <InkOverlay v-if="image" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />

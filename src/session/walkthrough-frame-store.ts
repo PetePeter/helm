@@ -8,6 +8,13 @@ import type { InkStroke } from '../types/walkthrough.js';
 import { flattenWalkthroughFrame } from './walkthrough-flatten.js';
 import { atomicWriteFile, atomicWriteFileSync, isRecord } from './persistence-utils.js';
 
+export async function renderFramePng(frame: { path: string }, strokes: InkStroke[], color: string) {
+  const bytes = await readWalkthroughFile(frame.path, MAX_FRAME_BYTES, 'frame');
+  const png = await flattenWalkthroughFrame(bytes, strokes, color);
+  checkSize(png.length);
+  return png;
+}
+
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 interface Frame {
@@ -138,9 +145,7 @@ export class WalkthroughFrameStore {
   async flatten(walkthroughId: string, id: string, strokes: InkStroke[], color: string) {
     const frame = this.getFrame(walkthroughId, id);
     if (!frame) throw new Error('Unknown walkthrough frame');
-    const bytes = await readWalkthroughFile(frame.path, MAX_FRAME_BYTES, 'frame');
-    const png = await flattenWalkthroughFrame(bytes, strokes, color);
-    checkSize(png.length);
+    const png = await renderFramePng(frame, strokes, color);
     const path = this.inkPath(frame);
     await atomicWriteFile(path, png);
     if (!this.getFrame(walkthroughId, id)) {

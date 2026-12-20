@@ -1,16 +1,17 @@
+import { logger } from '../../utils/logger.js';
 import { readFile } from 'node:fs/promises';
 import type { IpcMain } from 'electron';
-import type { WalkthroughManager } from '../../session/walkthrough-manager.js';
+import type { IssueDependencies, WalkthroughManager } from '../../session/walkthrough-manager.js';
 import type { CaseMode, InkStroke, InterjectionKind, WalkthroughContext, WalkthroughLayout, WalkthroughStatus } from '../../types/walkthrough.js';
 
-interface Dependencies {
+interface Dependencies extends IssueDependencies {
   ipc: Pick<IpcMain, 'handle'>;
   manager: WalkthroughManager;
   send: (sessionId: string, text: string, options: { source: 'desktop'; walkthrough: WalkthroughContext }) => Promise<{ deliveryStatus: string }>;
   hasSession: (sessionId: string) => boolean;
 }
 
-export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: Dependencies): void {
+export function registerWalkthroughHandlers({ ipc, manager, hasSession, send, owner, flatten }: Dependencies): void {
   function requireSession(sessionId: string) {
     if (typeof sessionId !== 'string' || !sessionId || !hasSession(sessionId)) throw new Error('Unknown session');
   }
@@ -65,6 +66,23 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: 
                                  action: InkStroke | 'undo', color?: string) => {
     owned(sessionId, id);
     manager.ink(id, stepId, frameId, action, color);
+  });
+  ipc.handle('walkthrough:fileIssue', async (_, sessionId: string, id: string, stepId: string, frameId: string,
+                                             title: string, comment: string) => {
+    owned(sessionId, id);
+    const { issue, push, text } = await manager.fileIssue(id, stepId, frameId, title, comment, { owner, flatten });
+    if (!push) return true;
+    // Delivery failure must never invite a retry of an already filed bug.
+    try {
+      const result = await send(sessionId, text, {
+        source: 'desktop', walkthrough: { walkthroughId: id, stepId, kind: 'comment' },
+      });
+      if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');
+      return true;
+    } catch (error) {
+      logger.error(`[Walkthrough] Could not notify presenter about ${issue.planId}: ${error}`);
+      return false;
+    }
   });
   ipc.handle('walkthrough:answer', (_, sessionId: string, id: string, questionId: string, option: string) => {
     owned(sessionId, id);
