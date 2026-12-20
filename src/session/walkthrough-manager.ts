@@ -302,7 +302,7 @@ export class WalkthroughManager extends EventEmitter {
     return push;
   }
 
-  private readonly pendingControls = new Set<string>();
+  private readonly pendingControls = new Map<string, { statusChanged: boolean }>();
 
   async interject(id: string, stepId: string | null, kind: InterjectionKind, input: string,
     deliver: (text: string, context: WalkthroughContext) => Promise<void>, mode?: CaseMode) {
@@ -344,22 +344,32 @@ export class WalkthroughManager extends EventEmitter {
     const context = { kind, stepId, ...(caseStepId ? { caseStepId, mode } : {}) };
     const event = { ...context, text, at: Date.now() };
     const index = record.interjections?.length ?? 0;
-    if (control) this.pendingControls.add(id);
+    const pending = { statusChanged: false };
+    if (control) this.pendingControls.set(id, pending);
+    let pushing = false;
     try {
-      if (this.recordInput(record, event)) await deliver(text, { walkthroughId: id, ...context });
+      pushing = this.recordInput(record, event);
+      if (pushing) await deliver(text, { walkthroughId: id, ...context });
     } catch (error) {
       // Re-read after delivery so new steps, seeks and concurrent comments survive.
       const latest = this.get(id);
       const failed = latest?.interjections?.[index];
       if (latest && latest.status !== 'ended' && failed) {
+        // Push reserves the input before publish. Hand it to a late waiter only
+        // after push fails, so a successful push can never be delivered twice.
+        if (pushing && this.waiter?.id === id) {
+          this.publish(latest, failed);
+          return;
+        }
         failed.failed = true;
-        if (caseStepId) {
+        failed.delivered = false;
+        if (caseStepId && latest.steps.find(step => step.id === caseStepId)?.outcome === 'pending') {
           latest.steps = latest.steps.filter(step => step.id !== caseStepId);
           latest.steps.forEach((step, i) => { step.index = i + 1; });
           if (latest.userViewedStepId === caseStepId) latest.userViewedStepId = stepId ?? undefined;
           if (latest.liveStepId === caseStepId) latest.liveStepId = record.liveStepId;
           this.releaseCasePause(latest);
-        } else if (control && latest.status === record.status) {
+        } else if (!caseStepId && control && !pending.statusChanged && latest.status === record.status) {
           latest.status = status;
           if (followingUser === undefined) delete latest.followingUser;
           else latest.followingUser = followingUser;
@@ -378,7 +388,11 @@ export class WalkthroughManager extends EventEmitter {
     if (status === 'running' && waitingForCase(record)) throw new Error('Waiting for an extra case outcome');
     if (status === 'paused') delete record.resumeAfterCases;
     if (status !== 'paused') delete record.followingUser;
-    return this.publish({ ...record, status });
+    const updated = this.publish({ ...record, status });
+    // An explicit decision supersedes an optimistic control even if the status cycles back.
+    const pending = this.pendingControls.get(record.id);
+    if (pending) pending.statusChanged = true;
+    return updated;
   }
 
   setViewedStep(id: string, stepId: string | null): Walkthrough {

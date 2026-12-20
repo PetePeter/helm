@@ -238,6 +238,44 @@ it.each(['wait', 'queue'] as const)('persists %s cases without advancing until s
   expect(manager.getActive()?.status).toBe('running');
 });
 
+it('keeps a resolved Wait case when push verification fails', async () => {
+  const { id } = start();
+  const parent = manager.addStep(id, step);
+  await expect(manager.interject(id, parent.id, 'case', 'More', async () => {
+    const child = manager.getActive()!.steps[1];
+    manager.updateStep(id, child.id, { seeding: false });
+    manager.updateStep(id, child.id, { outcome: 'pass' });
+    throw new Error('offline');
+  }, 'wait')).rejects.toThrow('offline');
+  expect(reload().getActive()).toMatchObject({ status: 'running', steps: [parent, { outcome: 'pass' }] });
+});
+
+it.each(['pause', 'resume'] as const)('preserves a later status decision after failed %s', async kind => {
+  const { id } = start();
+  const before = kind === 'pause' ? 'running' : 'paused';
+  const after = kind === 'pause' ? 'paused' : 'running';
+  manager.setStatus(id, before);
+  await expect(manager.interject(id, null, kind, '', async () => {
+    manager.setStatus(id, before);
+    manager.setStatus(id, after);
+    throw new Error('offline');
+  })).rejects.toThrow('offline');
+  expect(reload().getActive()?.status).toBe(after);
+});
+
+it.each([true, false])('delivers once with a late waiter and push failure=%s', async fails => {
+  const { id } = start();
+  let waiting!: ReturnType<typeof manager.waitInput>;
+  await manager.interject(id, null, 'pause', '', async () => {
+    waiting = manager.waitInput(id, 20);
+    if (fails) throw new Error('offline');
+  });
+  expect(await waiting).toMatchObject(fails ? { kind: 'pause', delivered: true } : { timeout: true });
+  expect(manager.getActive()?.status).toBe('paused');
+  expect(manager.getActive()?.interjections?.[0].failed).toBeFalsy();
+  expect(await manager.waitInput(id, 0)).toEqual({ timeout: true });
+});
+
 it('rolls back failed wait without losing concurrent progress', async () => {
   const { id } = start();
   const parent = manager.addStep(id, step);
