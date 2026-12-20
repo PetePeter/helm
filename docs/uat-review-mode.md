@@ -35,6 +35,8 @@ The pane can show any of three layouts, and the user can switch between them at 
 
 **Seeking:** the user can move freely between steps (slides) already published. When the agent is running, seeking only changes what the user views; the live position stays with the agent and the user can jump back to it. When paused, the agent controls whether its position follows the user's seek.
 
+**Keyboard navigation keeps focus:** seek shortcuts (next/previous step, jump to live) work while the pane's text input has focus and never move focus out of it, so a dictation (STT) tool typing into the input keeps working. Use modifier chords so plain typing is never captured.
+
 ## The step record
 
 For every step the agent records:
