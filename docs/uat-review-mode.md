@@ -34,7 +34,7 @@ The pane can show any of three layouts, and the user can switch between them at 
 2. One slide per step, showing the screenshot, the check and the verdict.
 3. The live app with a step list in a sidebar.
 
-Mock-ups: [docs/mockups/uat-review-mode/](mockups/uat-review-mode/) — `l1`/`l2`/`l3` are the three layouts, `phone` the paired-phone controls (HTML source + PNG each). Follow them for look and layout.
+Mock-ups: [docs/mockups/uat-review-mode/](mockups/uat-review-mode/) — `l1`/`l2`/`l3` are the three layouts, `l4` a content step (Markdown + diagram) while the user has seeked back from live, `l5` the end recap (before/after), `phone` the paired-phone controls (HTML source + PNG each). Follow them for look and layout.
 
 **Seeking:** the user can move freely between steps (slides) already published. When the agent is running, seeking only changes what the user views; the live position stays with the agent and the user can jump back to it. When paused, the agent controls whether its position follows the user's seek.
 

@@ -1,0 +1,18 @@
+<!doctype html><meta charset=utf-8><link rel=stylesheet href=base.css><body>
+<div class=top><span class=brand>HELM · WALKTHROUGH</span><span class="pill live">● LIVE · step 6</span><span class=pill>Why the ward label is wrong</span><span class=pill style="margin-left:auto">Viewing 3 / 6</span><span class=pill style="min-width:420px;color:#555">💬 Type or dictate…</span></div>
+<div style='padding:28px 80px 0'><div class=cap style='display:flex;align-items:center;gap:18px;padding:12px 22px;border-color:#ff9f1a;background:rgba(255,159,26,.08)'><span class=warn>◀ Viewing an earlier step.</span><span class=mut>The agent is live on step 6.</span><span class='tag tq' style='margin-left:auto'>Ctrl+End · jump to live</span></div></div>
+<div style='padding:24px 80px;display:grid;grid-template-columns:1.4fr 1fr;gap:48px'>
+<div class=cap style='height:640px;padding:28px'><div class=k>Step 3 · Content (Markdown + Mermaid, contained)</div>
+<div style='font-size:34px;font-weight:700;margin:10px 0 18px'>Where the ward value comes from</div>
+<svg width='100%' height='440' viewBox='0 0 900 440' font-family='Segoe UI' font-size='22'>
+<defs><marker id=a markerWidth=10 markerHeight=10 refX=9 refY=5 orient=auto><path d='M0,0 L10,5 L0,10 z' fill='#999'/></marker></defs>
+<g fill='#1a1a1a' stroke='#222'><rect x=20 y=40 width=230 height=80 rx=10 /><rect x=335 y=40 width=230 height=80 rx=10 /><rect x=650 y=40 width=230 height=80 rx=10 /><rect x=335 y=280 width=230 height=80 rx=10 stroke='#ff5f5f' /></g>
+<g fill='#eee' text-anchor=middle><text x=135 y=88>Admission API</text><text x=450 y=88>Patient cache</text><text x=765 y=88>Patient list</text><text x=450 y=328>Transfer event</text></g>
+<g stroke='#999' stroke-width=2 marker-end='url(#a)'><line x1=250 y1=80 x2=333 y2=80 /><line x1=565 y1=80 x2=648 y2=80 /><line x1=450 y1=278 x2=450 y2=124 stroke-dasharray='8 6' /></g>
+<text x=470 y=210 fill='#ff5f5f' font-size=20>not invalidated ✗</text></svg></div>
+<div style='display:flex;flex-direction:column;gap:22px'>
+<div class=cap><div class=k>Path</div>Trace from list → cache → API</div>
+<div class=cap><div class=k>Intent</div>Show why a transferred patient keeps the old ward</div>
+<div class=cap><div class=k>Outcome</div><span class='tag tfail'>ROOT CAUSE</span> Cache misses the transfer event</div>
+<div class=cap><div class=k>Keys (input keeps focus)</div><span class=mut>Ctrl+← / Ctrl+→ step · Ctrl+End live</span></div></div></div>
+<div style='position:absolute;bottom:40px;left:80px;right:80px;display:flex;gap:10px'><div style='flex:1;height:10px;border-radius:5px;background:#44cc44'></div><div style='flex:1;height:10px;border-radius:5px;background:#44cc44'></div><div style='flex:1;height:10px;border-radius:5px;background:#ccff00;outline:3px solid #ccff00;outline-offset:3px'></div><div style='flex:1;height:10px;border-radius:5px;background:#44cc44'></div><div style='flex:1;height:10px;border-radius:5px;background:#44cc44'></div><div style='flex:1;height:10px;border-radius:5px;background:#ff9f1a'></div></div>
