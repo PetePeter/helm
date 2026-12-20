@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ it.each(['running', 'paused'] as const)('excludes another presenter while %s acr
   }
 });
 
-it('persists ordered steps, subcases, verdicts and layout and emits detached snapshots', () => {
+it('persists ordered steps, subcases, verdicts and layout and emits detached snapshots', async () => {
   const changed = vi.fn();
   manager.on('walkthrough:changed', changed);
   const { id } = start();
@@ -34,7 +34,7 @@ it('persists ordered steps, subcases, verdicts and layout and emits detached sna
   expect(first).toMatchObject({ index: 1, outcome: 'pending' });
   expect(() => manager.addStep(id, { ...step, parentStepId: 'missing' })).toThrow();
   const child = manager.addStep(id, { ...step, label: '1a', parentStepId: first.id });
-  const patch = { note: 'ok', outcome: 'pass' as const, frameAttachmentId: 'shot' };
+  const patch = { note: 'ok', outcome: 'pass' as const, frameAttachmentId: await manager.addFrame(id, 'build/icon.png', 'image/png') };
   manager.updateStep(id, child.id, patch);
   manager.setLayout(id, 'slides');
   expect(changed).toHaveBeenCalledTimes(5);
@@ -67,7 +67,7 @@ it('ended is terminal even via step updates', () => {
 });
 
 it('does not publish a failed write', () => {
-  manager = new WalkthroughManager({ load: () => [], save() { throw new Error('disk'); } });
+  manager = new WalkthroughManager({ frames: createWalkthroughStore(dir).frames, load: () => [], save() { throw new Error('disk'); } });
   expect(start).toThrow('disk');
   expect(manager.getActive()).toBeNull();
 });
@@ -82,6 +82,41 @@ it.each(['md', 'html'] as const)('stores detached %s content on add and update',
   updated.content!.body = 'external';
   expect(manager.get(id)?.steps[0].content).toEqual({ format, body: 'second' });
   expect(reload().get(id)).toEqual(manager.get(id));
+});
+
+it('keeps ended frames for replay, rejects cross-links and cleans up on deletion', async () => {
+  const { id } = start();
+  const frameAttachmentId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  manager.addStep(id, { ...step, frameAttachmentId });
+  manager.end(id);
+  const current = start();
+  const next = manager.addStep(current.id, step);
+  expect(() => manager.addStep(current.id, { ...step, frameAttachmentId })).toThrow(/frame/);
+  expect(() => manager.updateStep(current.id, next.id, { frameAttachmentId })).toThrow(/frame/);
+  manager = reload();
+  expect(manager.getFrame(id, frameAttachmentId)).toBeDefined();
+  manager.delete(id);
+  expect(reload().get(id)).toBeNull();
+  expect(createWalkthroughStore(dir).frames.getFrame(id, frameAttachmentId)).toBeUndefined();
+  expect(manager.getActive()?.id).toBe(current.id);
+});
+
+it('sweeps unknown owners only after a successful walkthrough load', async () => {
+  const { id } = start();
+  const live = await manager.addFrame(id, 'build/icon.png', 'image/png');
+  const frames = createWalkthroughStore(dir).frames;
+  const orphan = await frames.addFrame('gone', 'build/icon.png', 'image/png');
+  const stale = frames.getFrame('gone', orphan)!.path;
+  const kept = frames.getFrame(id, live)!.path;
+  reload();
+  expect(existsSync(stale)).toBe(false);
+  expect(frames.getFrame('gone', orphan)).toBeUndefined();
+  writeFileSync(join(dir, 'walkthroughs.json'), '{');
+  reload();
+  expect(existsSync(kept)).toBe(true);
+  rmSync(join(dir, 'walkthroughs.json'));
+  reload();
+  expect(existsSync(kept)).toBe(false);
 });
 
 it.each([{ outcome: 'invalid' }, { content: { format: 'js', body: '' } }, { content: { format: 'md', body: 42 } }, { id: 'swap' }])('rejects malformed step patch %j without publishing', patch => {

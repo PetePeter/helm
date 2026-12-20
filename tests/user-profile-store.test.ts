@@ -38,7 +38,8 @@ describe('UserProfileStore', () => {
     expect(store.list().find(item => item.id === profile.id)).toEqual({ id: profile.id, name: 'Ari', pinHash: hash });
     const document = readFileSync(store.filePath, 'utf8');
     expect(document).toContain(hash);
-    expect(document).not.toContain('2718');
+    // Both the generated UUID and the salted hash can contain any four digits.
+    expect(document.replace(hash, '').replaceAll(profile.id, '')).not.toContain('2718');
   });
 
   it('persists a directly assigned admin profile and protects it from deletion', () => {

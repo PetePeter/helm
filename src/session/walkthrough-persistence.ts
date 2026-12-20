@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
 import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
+import { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import { atomicWriteFileSync, isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
 
 export function validStep(value: unknown): value is WalkthroughStep {
@@ -27,14 +28,21 @@ function validRecord(value: unknown): value is Walkthrough {
 export function createWalkthroughStore(configDir: string): WalkthroughStore {
   const path = join(configDir, 'walkthroughs.json');
   let loadFailed = false;
+  const frames = new WalkthroughFrameStore(configDir);
   return {
+    frames,
     load() {
       try {
-        if (!existsSync(path)) return [];
-        const records: unknown = JSON.parse(readFileSync(path, 'utf8'));
+        const records: unknown = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];
         if (!Array.isArray(records) || !records.every(validRecord)
           || records.filter(record => record.status !== 'ended').length > 1) {
           throw new Error('Invalid walkthrough records');
+        }
+        // A failed load must never be mistaken for an empty owner list.
+        try {
+          frames.sweepOrphans(new Set(records.map(record => record.id)));
+        } catch (error) {
+          logger.error(`[Walkthrough] Frame cleanup failed: ${error}`);
         }
         return records;
       } catch (error) {

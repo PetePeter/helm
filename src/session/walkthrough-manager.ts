@@ -1,11 +1,13 @@
 import { validStep } from './walkthrough-persistence.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import type { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import type {
   AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
 } from '../types/walkthrough.js';
 
 export interface WalkthroughStore {
+  readonly frames: WalkthroughFrameStore;
   load(): Walkthrough[];
   save(records: Walkthrough[]): void;
 }
@@ -37,8 +39,33 @@ export class WalkthroughManager extends EventEmitter {
     });
   }
 
+  async addFrame(id: string, source: string | Uint8Array, mime: string): Promise<string> {
+    this.editable(id);
+    return this.store.frames.addFrame(id, source, mime);
+  }
+
+  getFrame(id: string, frameAttachmentId: string) {
+    return this.store.frames.getFrame(id, frameAttachmentId);
+  }
+
+  private checkFrame(id: string, frameAttachmentId?: string): void {
+    if (frameAttachmentId !== undefined && !this.getFrame(id, frameAttachmentId)) {
+      throw new Error('Unknown walkthrough frame');
+    }
+  }
+
+  delete(id: string): void {
+    const next = this.records.filter(item => item.id !== id);
+    if (next.length === this.records.length) throw new Error('Unknown walkthrough');
+    this.store.save(next);
+    this.records = next;
+    this.store.frames.deleteWalkthrough(id);
+    this.emit('walkthrough:deleted', id);
+  }
+
   addStep(id: string, input: AddStep): WalkthroughStep {
     const record = this.editable(id);
+    this.checkFrame(id, input.frameAttachmentId);
     if (input.parentStepId !== undefined && !record.steps.some(step => step.id === input.parentStepId)) {
       throw new Error('Unknown parent step');
     }
@@ -59,6 +86,7 @@ export class WalkthroughManager extends EventEmitter {
       || Object.keys(patch).some(key => !allowed.includes(key)) || !validStep({ ...step, ...patch })) {
       throw new Error('Invalid walkthrough step patch');
     }
+    this.checkFrame(id, patch.frameAttachmentId);
     Object.assign(step, structuredClone(patch));
     this.publish(record);
     return structuredClone(step);
