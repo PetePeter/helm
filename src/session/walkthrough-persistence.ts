@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_STEP_FRAMES, MAX_INK_COORDINATE, MAX_INK_POINTS, MAX_INK_STROKES } from '../types/walkthrough.js';
-import type { InkStroke, Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
+import { MAX_STEP_FRAMES, validStroke, MAX_INK_STROKES } from '../types/walkthrough.js';
+import type { Walkthrough, WalkthroughStep } from '../types/walkthrough.js';
 import { logger } from '../utils/logger.js';
 import type { WalkthroughStore } from './walkthrough-manager.js';
 import { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import { atomicWriteFileSync, isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
+
+export { validStroke };
 
 export function validStep(value: unknown): value is WalkthroughStep {
   return isRecord(value) && isString(value.id) && isNumber(value.index)
@@ -22,13 +24,6 @@ export function validStep(value: unknown): value is WalkthroughStep {
     && (value.parentStepId === undefined || isString(value.parentStepId))
     && (value.frameAttachmentId === undefined || isString(value.frameAttachmentId))
     && ['pending', 'pass', 'fail', 'evidence'].some(outcome => value.outcome === outcome);
-}
-
-export function validStroke(value: unknown): value is InkStroke {
-  return isRecord(value) && Array.isArray(value.points) && value.points.length > 0 && value.points.length <= MAX_INK_POINTS
-    && (value.tool === 'pen' || (value.tool === 'box' && value.points.length === 2))
-    && value.points.every(point => isRecord(point) && isNumber(point.x) && isNumber(point.y)
-      && point.x >= 0 && point.x <= MAX_INK_COORDINATE && point.y >= 0 && point.y <= MAX_INK_COORDINATE);
 }
 
 function validRecord(value: unknown): value is Walkthrough {

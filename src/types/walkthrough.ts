@@ -29,6 +29,15 @@ export const MAX_INK_COORDINATE = 32768;
 
 export interface InkPoint { x: number; y: number }
 export interface InkStroke { tool: 'pen' | 'box'; points: InkPoint[] }
+export function validStroke(value: unknown): value is InkStroke {
+  if (!value || typeof value !== 'object') return false;
+  const { tool, points } = value as Partial<InkStroke>;
+  return Array.isArray(points) && points.length > 0 && points.length <= MAX_INK_POINTS
+    && (tool === 'pen' || (tool === 'box' && points.length === 2))
+    && points.every(point => Number.isFinite(point?.x) && Number.isFinite(point?.y)
+      && point.x >= 0 && point.x <= MAX_INK_COORDINATE && point.y >= 0 && point.y <= MAX_INK_COORDINATE);
+}
+
 export interface Annotation {
   stepId: string;
   frameAttachmentId: string;

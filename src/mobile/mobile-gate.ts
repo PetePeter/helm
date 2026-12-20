@@ -267,6 +267,8 @@ export interface MobileGateDeps {
   timesheet?: (params: unknown, userProfileId?: string) => unknown;
 }
 
+export const RESERVED_WALKTHROUGH_METHOD = '__walkthrough_command__';
+
 export class MobileGate {
   private readonly deviceStore: MobileGateDeps['deviceStore'];
   private readonly dispatch: MobileGateDeps['dispatch'];
@@ -315,6 +317,14 @@ export class MobileGate {
         .map(t => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema }));
       this.logOutcome(deviceId, method, 'ok');
       return { tools };
+    }
+
+    // A control can deliver text. License the action before the bridge resolves its target.
+    if (method === RESERVED_WALKTHROUGH_METHOD) {
+      if (!this.isToolAllowed(deviceId, 'session_send_text')) return this.denied(deviceId, method);
+      this.consumeOrThrow(deviceId, method);
+      this.logOutcome(deviceId, method, 'ok');
+      return { ok: true };
     }
 
     // 2b. The chat catch-up cursor. The body of the answer means nothing — the

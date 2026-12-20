@@ -9,6 +9,13 @@
  * real MobileDeviceStore. Only the radio is faked.
  */
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { logger } from '../src/utils/logger';
+import { WalkthroughManager } from '../src/session/walkthrough-manager';
+import { createWalkthroughStore } from '../src/session/walkthrough-persistence';
+import { encodeWalkthrough, MAX_ENVELOPE_BYTES } from '../src/mobile/mobile-envelope';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SessionChangeFeed } from '../src/session/session-change-feed';
 import { EventEmitter } from 'node:events';
@@ -1272,5 +1279,155 @@ describe('MobileChatBridge session change notices', () => {
     feed.touch('s1');
     await advance(5_000);
     expect(notices()).toEqual([]);
+  });
+});
+
+describe('protocol 6 walkthrough remote', () => {
+  let manager: WalkthroughManager;
+  let dir: string;
+  let id: string;
+  let stepId: string;
+  let version: number;
+  const send = vi.fn(async () => ({ deliveryStatus: 'confirmed' }));
+  const resize = vi.fn();
+  const step = { label: 'Pay', path: 'Cart', intent: 'Checkout' };
+
+  beforeEach(() => {
+    bridge.stop();
+    vi.useFakeTimers();
+    version = 6;
+    dir = mkdtempSync(join(tmpdir(), 'mobile-walkthrough-'));
+    manager = new WalkthroughManager(createWalkthroughStore(dir));
+    links.online.add(phone.machineId);
+    send.mockClear();
+    const image = {
+      isEmpty: () => false, getSize: () => ({ width: 1200, height: 900 }),
+      toJPEG: vi.fn().mockReturnValueOnce(Buffer.alloc(900000)).mockReturnValue(Buffer.from('small')),
+      resize,
+    };
+    resize.mockReturnValue(image);
+    bridge = new MobileChatBridge({
+      links, deviceStore, gate: () => gate, journal,
+      sessions: { getSession: key => SESSIONS.get(key) ?? null, updateSession: vi.fn() },
+      negotiatedProtocol: () => version,
+      profileForSession: key => key === 's1' ? '1' : '2',
+      walkthrough: { manager, send, image: () => image as unknown as Electron.NativeImage },
+    });
+    bridge.start();
+    id = manager.start({ sessionId: 's1', title: 'Test', targetDir: dir, source: 'live' }).id;
+    stepId = manager.addStep(id, step).id;
+  });
+
+  afterEach(() => {
+    bridge.stop();
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function remote(action: string, extra = {}) {
+    links.receive(phone.machineId, Buffer.from(JSON.stringify({
+      v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, action, ...extra,
+    })));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('coalesces changes, shrinks oversized base64 and mirrors original-pixel ink', async () => {
+    const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');
+    manager.updateStep(id, stepId, { frameAttachmentId: frameId });
+    const stroke = { tool: 'pen', points: [{ x: 3, y: 4 }] };
+    await remote('stroke', { stroke, frameId, color: '#ff0000' });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.sent).toHaveLength(1);
+    expect(links.sent[0].payload.length).toBeLessThan(MAX_ENVELOPE_BYTES);
+    expect(resize).toHaveBeenCalledWith({ width: 800 });
+    expect(links.records()[0]).toMatchObject({
+      t: 'walkthrough_state', stepId, ink: { strokes: [stroke] },
+      attachment: { frameId, width: 1200, base64: Buffer.from('small').toString('base64') },
+    });
+  });
+
+  it('routes controls to the manager with only the authenticated proxy as sender', async () => {
+    const command = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, action: 'pause' } as const;
+    expect(decodeRecord(encodeWalkthrough(command))).toEqual(command);
+    await remote('pause', { senderSessionId: 's1', sessionId: 's2' });
+    expect(manager.get(id)?.status).toBe('paused');
+    expect(send).toHaveBeenCalledWith('s1', expect.any(String), expect.objectContaining({
+      senderSessionId: `mobile:${phone.id}`, walkthrough: expect.objectContaining({ kind: 'pause' }),
+    }));
+    await remote('resume');
+    expect(manager.get(id)?.status).toBe('running');
+    await remote('layout', { layout: 'slides' });
+    expect(manager.get(id)?.layout).toBe('slides');
+    await remote('comment', { text: 'look' });
+    expect(send.mock.calls.at(-1)).toContain('look');
+    await remote('case', { mode: 'wait', text: 'retry' });
+    expect(manager.get(id)?.steps.at(-1)?.caseMode).toBe('wait');
+  });
+
+  it('contains a stale frame rejection and continues handling commands', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await remote('stroke', {
+        frameId: 'stale', stroke: { tool: 'pen', points: [{ x: 1, y: 2 }] }, color: '#abcdef',
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Walkthrough stroke rejected'));
+      expect(manager.get(id)?.frozen).toBeFalsy();
+      await remote('pause');
+      expect(manager.get(id)?.status).toBe('paused');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('restores a mid-step view on reconnect and cancels queued pushes on stop', async () => {
+    links.online.clear();
+    await vi.advanceTimersByTimeAsync(200);
+    links.online.add(phone.machineId);
+    links.receive(phone.machineId, encodeCall('cursor', '__chat_cursor__'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.records().at(-1)).toMatchObject({ t: 'walkthrough_state', stepId });
+    links.sent.length = 0;
+    manager.setLayout(id, 'sidebar');
+    bridge.stop();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.sent).toHaveLength(0);
+  });
+
+  it('requires the prompt grant and rechecks device binding before a pending push', async () => {
+    deviceStore.update(phone.id, { allow: [] });
+    await remote('pause');
+    expect(manager.get(id)?.status).toBe('running');
+    deviceStore.update(phone.id, { enabled: false, allow: ['*'] });
+    await remote('pause');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.sent).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rejects unknown, stale, malformed, cross-profile, ended and legacy commands', async () => {
+    version = 5;
+    await remote('pause');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.sent).toHaveLength(0);
+    version = 6;
+    await remote('pause', { walkthroughId: 'missing' });
+    await remote('pause', { stepId: 'old' });
+    await remote('layout', { layout: 'invalid' });
+    expect(manager.get(id)?.layout).toBe('frame');
+    expect(manager.get(id)?.status).toBe('running');
+    const second = manager.addStep(id, step).id;
+    await remote('back', { stepId: second });
+    expect(manager.get(id)?.userViewedStepId).toBe(stepId);
+    await remote('next');
+    manager.end(id);
+    await remote('back', { stepId: second });
+    expect(manager.get(id)?.userViewedStepId).toBe(second);
+    await vi.advanceTimersByTimeAsync(200);
+    links.sent.length = 0;
+    const other = manager.start({ sessionId: 's2', title: 'Other', targetDir: dir, source: 'live' });
+    await remote('pause', { walkthroughId: other.id, stepId: null });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.sent).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
   });
 });

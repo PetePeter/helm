@@ -66,6 +66,29 @@ commit. Additive changes do neither.
 | 3 | `MAX_FRAME_BYTES` 128 KiB → 1 MiB, and download replies become a **binary record** — marker byte, small JSON header, raw bytes — instead of base64 inside a JSON result. Both are breaking in the same direction: a v2 peer can neither read a 1 MiB frame nor decode the record, so `PROTOCOL_MIN` moved to 3 with the max. The handshake crypto is unchanged, which is why the committed channel vectors still pin version 2. |
 | 4 | The binary record turns **around**: a phone may send blob frames (artifact attachment upload slices), which protocol 3 only ever carried Helm→phone. The frame layout, `MAX_FRAME_BYTES` and the handshake are unchanged, so `PROTOCOL_MIN` stays at 3 — but the direction change is the boundary, so `PROTOCOL_MAX` moves to 4. Both ends gate the upload feature on the **negotiated** version reaching 4, never on their own build max: an old desktop plus a new phone links fine at protocol 3 and the phone's attach toolbar simply stays dark. Uncommitted upload slots expire after two minutes; there is no abort tool. |
 | 5 | The **session change feed**: `session_list` answers a delta when given `since`, and Helm pushes a `changes` record when the list moves (see [chat-fan-out.md](chat-fan-out.md)). Additive on the wire, so Helm's `PROTOCOL_MIN` stays at 3 and an older app keeps polling the plain list. The **app's** minimum moved to 5: it has no poll left, so against an older Helm its list would load once and then silently never update — it refuses by name instead. |
+| 6 | Walkthrough mirror and remote. Only links negotiating 6 receive `walkthrough_state` (current step, optional JPEG attachment in base64, ink in original pixels) or may send `walkthrough_command`. Versions 3–5 remain supported. Commands require the device's `session_send_text` grant and target its own profile. |
+
+### Walkthrough records on protocol 6
+
+Envelope `v` stays at 1. The bridge coalesces changes over 150 ms and sends the current view again
+when a linked phone requests chat catch-up. Each state replaces the previous one for that walkthrough.
+The optional attachment carries a JPEG preview. Its `width` and `height` give the original pixel space
+for drawing, even when the preview was resized. Ink is omitted if it alone would use over half the envelope.
+
+A phone echoes the displayed `walkthroughId` and `stepId` (null before the first step) in each command.
+
+```json
+{"v":1,"t":"walkthrough_command","walkthroughId":"review-id","stepId":"step-id","action":"pause"}
+```
+
+- `pause`, `resume`, `back` and `next` take no other fields.
+- `layout` takes `layout` set to `frame`, `slides` or `sidebar`.
+- `comment` takes `text`. For an extra case use `case` with `text` and `mode` set to `wait` or `queue`.
+- `stroke` takes the attachment's `frameId`, a `#rrggbb` color in `color` and a `stroke` with
+  `tool` (`pen` or `box`) and `points` (objects with numeric `x` and `y`).
+
+Commands have no separate reply. Follow the next state push for changes. The desktop ignores stale
+or ended targets and resolves the session from its own walkthrough record.
 
 ## Invariants
 

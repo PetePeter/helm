@@ -81,3 +81,10 @@ describe('parseProtocolRange', () => {
     expect(parseProtocolRange(min, max)).toBeNull();
   });
 });
+
+it('negotiates the walkthrough protocol without excluding previous phones', () => {
+  for (const version of [3, 4, 5, 6]) {
+    expect(negotiateProtocolVersion(LOCAL_PROTOCOL_RANGE, { min: version, max: version },
+      { local: 'Helm', peer: 'phone' })).toEqual({ ok: true, version });
+  }
+});

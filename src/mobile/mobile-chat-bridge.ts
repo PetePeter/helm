@@ -16,11 +16,11 @@
  * and this bridge then replays the journal gap over the same link, oldest first.
  * See docs/chat-fan-out.md.
  *
- * INBOUND. Every record a phone sends is a `call`, and every call goes through
+ * INBOUND. Calls and protocol-6 walkthrough commands both go through
  * `MobileGate.handle` — there is no other route to a tool from here, and no
  * second gate. A phone's chat REPLY is therefore a `session_send_text` call,
  * gated like any other, rather than a privileged side channel that
- * would have to be trusted separately. Anything that is not a well-formed call
+ * would have to be trusted separately. Anything that is not a well-formed record
  * from a REGISTERED machine is dropped silently: answering would tell a stranger
  * their bytes were understood.
  *
@@ -37,12 +37,15 @@
  */
 
 import { logger } from '../utils/logger.js';
-import { GateError, MOBILE_DENY_MESSAGE, RESERVED_CHAT_CURSOR_METHOD, RESERVED_CHAT_DELETE_METHOD } from './mobile-gate.js';
+import { control, mirror, type MobileWalkthrough } from './mobile-walkthrough.js';
+import type { Walkthrough } from '../types/walkthrough.js';
+import { mobileAuthContext } from './mobile-identity.js';
+import { RESERVED_WALKTHROUGH_METHOD, GateError, MOBILE_DENY_MESSAGE, RESERVED_CHAT_CURSOR_METHOD, RESERVED_CHAT_DELETE_METHOD } from './mobile-gate.js';
 import type { ChatJournalEntry } from './mobile-chat-journal.js';
 import {
-  BLOB_UPLOAD_MIN_PROTOCOL,
+  BLOB_UPLOAD_MIN_PROTOCOL, WALKTHROUGH_MIN_PROTOCOL,
 } from './protocol-version.js';
-import { decodeBlobResult, decodeRecord, encodeBlobResult, encodeChanges, encodeChat, encodeCompressed, encodeError, encodeResult, isBlobPayload } from './mobile-envelope.js';
+import { MAX_ENVELOPE_BYTES, decodeBlobResult, decodeRecord, encodeBlobResult, encodeChanges, encodeChat, encodeCompressed, encodeError, encodeResult, isBlobPayload } from './mobile-envelope.js';
 import type { ChatRecordInput, MobileCallRecord, MobileChatKind } from './mobile-envelope.js';
 import { renderCallInterruption } from './mobile-call-interruption.js';
 import type { MobileArtifactUploadService } from './mobile-artifact-upload.js';
@@ -115,6 +118,7 @@ export interface MobileChatBridgeDeps {
   /** MUST resolve to the ONE MobileGate. Returning undefined denies everything. */
   gate: () => MobileCallGate | undefined;
   sessions: MobileChatSessions;
+  walkthrough?: MobileWalkthrough;
   /** Profile that owns a session. Missing ownership is treated as unroutable. */
   profileForSession?: (sessionId: string) => string | undefined;
   /** Every journaled message is appended here once, delivered or not. */
@@ -190,6 +194,7 @@ export class MobileChatBridge implements ChatBridge {
   start(): void {
     if (this.listening) return;
     this.listening = true;
+    this.deps.walkthrough?.manager.on('walkthrough:changed', this.onWalkthrough);
     this.deps.links.on('message', this.onMessage);
     this.deps.links.on('offline', this.onOffline);
     for (const feed of this.sessionFeeds()) feed.on('moved', this.onSessionsMoved);
@@ -199,6 +204,9 @@ export class MobileChatBridge implements ChatBridge {
   stop(): void {
     if (!this.listening) return;
     this.listening = false;
+    this.deps.walkthrough?.manager.off('walkthrough:changed', this.onWalkthrough);
+    for (const timer of this.walkthroughTimers.values()) clearTimeout(timer);
+    this.walkthroughTimers.clear();
     this.deps.links.off?.('message', this.onMessage);
     this.deps.links.off?.('offline', this.onOffline);
     for (const feed of this.sessionFeeds()) feed.off('moved', this.onSessionsMoved);
@@ -429,6 +437,33 @@ export class MobileChatBridge implements ChatBridge {
     return this.linkedMachines(profileId).map(machineId => this.send(machineId, payload)).some(Boolean);
   }
 
+  private readonly walkthroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  private supportsWalkthrough(machineId: string): boolean {
+    return (this.deps.negotiatedProtocol?.(machineId) ?? 0) >= WALKTHROUGH_MIN_PROTOCOL;
+  }
+
+  private readonly onWalkthrough = ({ id }: Walkthrough): void => {
+    if (this.walkthroughTimers.has(id)) return;
+    this.walkthroughTimers.set(id, setTimeout(() => {
+      this.walkthroughTimers.delete(id);
+      try {
+        const deps = this.deps.walkthrough;
+        const record = deps?.manager.get(id);
+        if (!deps || !record || !this.deps.sessions.getSession(record.sessionId)) return;
+        const profile = this.profileForSession(record.sessionId);
+        if (!profile) return;
+        const machines = this.linkedMachines(profile).filter(machine => this.supportsWalkthrough(machine));
+        if (!machines.length) return;
+        const payload = mirror(record, deps);
+        if (payload.length >= MAX_ENVELOPE_BYTES) return;
+        for (const machine of machines) this.send(machine, payload);
+      } catch (error) {
+        logger.warn(`[MobileChat] Walkthrough mirror failed: ${describe(error)}`);
+      }
+    }, 150));
+  };
+
   /** Enabled, registered devices this hub currently holds a link to. */
   private linkedMachines(profileId = '1', excludingMachineId?: string): string[] {
     return this.deps.deviceStore
@@ -472,6 +507,30 @@ export class MobileChatBridge implements ChatBridge {
     }
 
     const record = decodeRecord(payload);
+    if (record?.t === 'walkthrough_command') {
+      const { walkthrough } = this.deps;
+      const gate = this.deps.gate();
+      if (!walkthrough || !gate || !this.supportsWalkthrough(machineId)) return;
+      const profile = device.userProfileId;
+      try {
+        await gate.handle(device.id, RESERVED_WALKTHROUGH_METHOD, {});
+      } catch (error) {
+        if (error instanceof GateError) return;
+        throw error;
+      }
+      const bound = this.deps.deviceStore.getByMachineId(machineId);
+      const target = walkthrough.manager.get(record.walkthroughId);
+      if (!this.listening || !bound || bound.id !== device.id || bound.enabled === false ||
+          !bound.userProfileId || bound.userProfileId !== profile || !target ||
+          !this.deps.sessions.getSession(target.sessionId) ||
+          this.profileForSession(target.sessionId) !== bound.userProfileId) return;
+      try {
+        await control(target, record, mobileAuthContext(bound.id).sessionId!, walkthrough);
+      } catch (error) {
+        logger.warn(`[MobileChat] Walkthrough ${record.action} rejected: ${describe(error)}`);
+      }
+      return;
+    }
     if (!record || record.t !== 'call') {
       // A phone may only ASK. Results and chat records travel Helm → phone only.
       logger.warn(`[MobileChat] Dropped a malformed or non-call record from ${device.id}`);
@@ -518,6 +577,11 @@ export class MobileChatBridge implements ChatBridge {
       );
       if (isCursor) {
         this.replayAfter(machineId, cursorIn(record.params));
+        // A phone joining mid-step should not have to wait for the next edit.
+        if (this.supportsWalkthrough(machineId)) {
+          const active = this.deps.walkthrough?.manager.getActive();
+          if (active && this.profileForSession(active.sessionId) === device.userProfileId) this.onWalkthrough(active);
+        }
       }
       if (record.method === RESERVED_CHAT_DELETE_METHOD) {
         const request = chatDeleteIn(record.params);

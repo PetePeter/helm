@@ -11,11 +11,10 @@
  * The record kinds are a closed set, and the split is a security boundary as
  * much as a protocol one:
  *
- *   call   phone → Helm. A tool invocation. EVERY inbound record is one of
- *          these, including "send this text to a session" — a phone reply is a
- *          `session_send_text` call, not a privileged side channel. That is what
- *          makes "no path skips MobileGate" true by construction rather than by
- *          discipline.
+ *   call   phone -> Helm. Tool invocations including chat replies go through MobileGate.
+ *   walkthrough_state   Helm -> phone. Protocol 6 current step and optional JPEG.
+ *   walkthrough_command phone -> Helm. Protocol 6 remote actions use MobileGate's
+ *          reserved walkthrough method and the local device's proxy identity.
  *   result Helm → phone. The gate's return value for one call id.
  *   error  Helm → phone. A JSON-RPC-shaped failure for one call id. Deny
  *          messages stay uniform; nothing here widens what a phone learns.
@@ -41,6 +40,8 @@
  * be dropped and logged, not propagated into the session layer.
  */
 
+import type { CaseMode, InkStroke, WalkthroughLayout, WalkthroughStatus } from '../types/walkthrough.js';
+import { WALKTHROUGH_COMMENT_LIMIT, validStroke } from '../types/walkthrough.js';
 import { gzipSync } from 'node:zlib';
 import type { SessionAlertKind } from '../session/session-alert.js';
 
@@ -240,7 +241,42 @@ export interface MobileChangesRecord {
   seq: number;
 }
 
+interface WalkthroughTarget {
+  v: number;
+  walkthroughId: string;
+  stepId: string | null;
+}
+
+export type MobileWalkthroughCommand = WalkthroughTarget & { t: 'walkthrough_command' } & (
+  | { action: 'pause' | 'resume' | 'back' | 'next' }
+  | { action: 'layout'; layout: WalkthroughLayout }
+  | { action: 'comment'; text: string }
+  | { action: 'case'; text: string; mode: CaseMode }
+  | { action: 'stroke'; frameId: string; stroke: InkStroke; color: string }
+);
+
+export interface MobileWalkthroughState extends WalkthroughTarget {
+  t: 'walkthrough_state';
+  sessionId: string;
+  title: string;
+  status: WalkthroughStatus;
+  layout: WalkthroughLayout;
+  index: number;
+  count: number;
+  label: string;
+  caption: string;
+  waiting: boolean;
+  attachment?: { frameId: string; mime: 'image/jpeg'; base64: string; width: number; height: number };
+  ink?: { color: string; strokes: InkStroke[] };
+}
+
+export function encodeWalkthrough(record: MobileWalkthroughState | MobileWalkthroughCommand): Buffer {
+  return encode(record);
+}
+
 export type MobileRecord =
+  | MobileWalkthroughState
+  | MobileWalkthroughCommand
   | MobileCallRecord
   | MobileResultRecord
   | MobileErrorRecord
@@ -564,6 +600,35 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
       return Array.isArray(record.addresses) && record.addresses.every(isString)
         ? ({ ...record } as unknown as MobileLanRecord)
         : null;
+    case 'walkthrough_state':
+    case 'walkthrough_command': {
+      if (!isString(record.walkthroughId) || !record.walkthroughId ||
+          !(record.stepId === null || isString(record.stepId))) return null;
+      const layout = record.layout === 'frame' || record.layout === 'slides' || record.layout === 'sidebar';
+      if (record.t === 'walkthrough_state') {
+        const state = record as unknown as MobileWalkthroughState;
+        const { attachment, ink } = state;
+        return layout && ['running', 'paused', 'ended'].includes(state.status)
+          && [state.sessionId, state.title, state.label, state.caption].every(isString)
+          && Number.isInteger(state.index) && Number.isInteger(state.count) && typeof state.waiting === 'boolean'
+          && (attachment === undefined || (attachment?.mime === 'image/jpeg' && isString(attachment.frameId)
+            && isString(attachment.base64) && Number.isInteger(attachment.width) && Number.isInteger(attachment.height)))
+          && (ink === undefined || (isString(ink?.color) && Array.isArray(ink.strokes) && ink.strokes.every(validStroke)))
+          ? state : null;
+      }
+      const command = record as unknown as MobileWalkthroughCommand;
+      switch (command.action) {
+        case 'pause': case 'resume': case 'next': case 'back': return command;
+        case 'layout': return layout ? command : null;
+        case 'comment': case 'case':
+          return isString(command.text) && command.text.trim() && command.text.length <= WALKTHROUGH_COMMENT_LIMIT
+            && (command.action === 'comment' || command.mode === 'wait' || command.mode === 'queue') ? command : null;
+        case 'stroke':
+          return isString(command.frameId) && validStroke(command.stroke)
+            && isString(command.color) && /^#[0-9a-f]{6}$/i.test(command.color) ? command : null;
+        default: return null;
+      }
+    }
     case 'changes':
       return isString(record.kind) && typeof record.seq === 'number'
         ? ({ ...record } as unknown as MobileChangesRecord)

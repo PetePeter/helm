@@ -8,7 +8,7 @@
 
 import { scheduleFactoryRestartNotices } from '../../session/factory-restart-notice.js';
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow, app, dialog, ipcMain, net, powerMonitor } from 'electron';
+import { BrowserWindow, nativeImage, app, dialog, ipcMain, net, powerMonitor } from 'electron';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
 import { MessageFlightGate } from './message-flight-gate.js';
 import { SessionManager } from '../../session/manager.js';
@@ -1215,6 +1215,11 @@ export function registerIPCHandlers(
 
   // The bridge is the phone chat surface; all inbound tool calls use the gate.
   const mobileChatBridge = new MobileChatBridge({
+    walkthrough: {
+      manager: walkthroughManager,
+      image: path => nativeImage.createFromPath(path),
+      send: (id, text, options) => profileComposition.sendTextToSession(id, text, options),
+    },
     links: mobileLinkManager,
     // A deleted bubble of an API session also leaves the model's history.
     onMessagesDeleted: (sessionId, removed) => apiSessionHost.forgetMessages(

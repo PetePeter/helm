@@ -45,8 +45,11 @@ export const PROTOCOL_MIN = 3;
  * plain list. The bump exists for the OTHER direction: a phone built for the
  * feed has no poll left, so it sets its own minimum to 5 and refuses an older
  * Helm by name instead of showing a list that silently never updates.
+ *
+ * 6 - walkthrough state and remote commands. Both directions require version 6.
  */
-export const PROTOCOL_MAX = 5;
+export const PROTOCOL_MAX = 6;
+export const WALKTHROUGH_MIN_PROTOCOL = 6;
 
 /** The protocol a link must have negotiated before an inbound blob is accepted. */
 export const BLOB_UPLOAD_MIN_PROTOCOL = 4;
