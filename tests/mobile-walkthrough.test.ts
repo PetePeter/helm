@@ -23,6 +23,36 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+it('mirrors only viewed step links and note through layout changes', () => {
+  const record = deps.manager.get(id)!;
+  record.steps[0].note = 'Check totals';
+  record.issues = [
+    { stepId, planId: 'one', humanId: 'P-0006', status: 'planned', detail: 'private' },
+    { stepId: 'other', planId: 'hidden', status: 'blocked' },
+    { stepId, planId: 'two', humanId: 'P-0007', status: 'fixed', author: 'agent' },
+  ];
+  for (const layout of ['frame', 'sidebar', 'slides'] as const) {
+    record.layout = layout;
+    const state = decodeRecord(mirror(record, deps));
+    expect(state).toMatchObject({ layout, note: 'Check totals', issues: [
+      { planId: 'one', label: 'P-0006 · planned · User' },
+      { planId: 'two', label: 'P-0007 · fixed · Agent' },
+    ] });
+    expect(JSON.stringify(state)).not.toContain('private');
+  }
+});
+
+it('bounds oversized presenter notes and issue labels without changing plan targets', () => {
+  const record = deps.manager.get(id)!;
+  record.steps[0].note = 'n'.repeat(MAX_ENVELOPE_BYTES);
+  record.issues = [{ stepId, planId: 'target', humanId: 'x'.repeat(600), status: 'planned' }];
+  const payload = mirror(record, deps);
+  expect(payload.length).toBeLessThan(MAX_ENVELOPE_BYTES);
+  expect(decodeRecord(payload)).toMatchObject({
+    note: 'n'.repeat(4000), issues: [{ planId: 'target', label: 'x'.repeat(512) }],
+  });
+});
+
 it('keeps the bounded description independent of narration', () => {
   const record = deps.manager.get(id)!;
   expect(decodeRecord(mirror(record, deps))).toMatchObject({ description: 'Cart\n\nReview' });

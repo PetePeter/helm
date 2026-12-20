@@ -153,7 +153,7 @@ internal fun PhoneChatContent(
     val view = active?.takeIf { it.sessionId == sessionId }
     var open by rememberSaveable(sessionId, view?.walkthroughId) { mutableStateOf(false) }
     if (view != null && open) {
-        WalkthroughScreen(view, client) { open = false }
+        WalkthroughScreen(view, client, state.homeState::openPlan) { open = false }
         return
     }
     val artifactsForChat = when (val listed = state.chat.artifactList) {

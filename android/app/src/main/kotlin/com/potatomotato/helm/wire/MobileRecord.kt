@@ -12,6 +12,8 @@ package com.potatomotato.helm.wire
  */
 sealed interface MobileRecord {
 
+    data class WalkthroughIssue(val planId: String, val label: String)
+
     data class Walkthrough(
         val walkthroughId: String, val sessionId: String, val stepId: String?,
         val title: String, val label: String, val caption: String,
@@ -21,6 +23,8 @@ sealed interface MobileRecord {
         val undoRefused: Boolean = false,
         val outcome: String = "pending", val verdict: String? = null,
         val description: String = "",
+        val note: String = "",
+        val issues: List<WalkthroughIssue> = emptyList(),
     ) : MobileRecord
 
     /** Phone -> Helm. A gated tool invocation. */

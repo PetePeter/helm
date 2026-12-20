@@ -231,6 +231,7 @@ object MobileEnvelope {
         val width = attachment?.optInt("width") ?: 0
         val height = attachment?.optInt("height") ?: 0
         val aspect = if (width > 0 && height > 0) width.toFloat() / height else null
+        val issues = json.optJSONArray("issues")
         return MobileRecord.Walkthrough(
             id, session, step, json.opt("title") as? String ?: return null,
             json.opt("label") as? String ?: return null, json.opt("caption") as? String ?: return null,
@@ -240,6 +241,16 @@ object MobileEnvelope {
             json.opt("notice") == "undo_unfrozen",
             json.opt("outcome") as? String ?: "pending", json.opt("verdict") as? String,
             (json.opt("description") as? String).orEmpty().take(2000),
+            note = (json.opt("note") as? String).orEmpty().take(4000),
+            issues = issues?.let { array ->
+                (0 until array.length()).mapNotNull { i ->
+                    val issue = array.optJSONObject(i) ?: return@mapNotNull null
+                    val planId = issue.opt("planId") as? String ?: return@mapNotNull null
+                    if (planId.isBlank()) return@mapNotNull null
+                    val label = (issue.opt("label") as? String) ?: planId
+                    MobileRecord.WalkthroughIssue(planId, label.take(512))
+                }
+            }.orEmpty(),
         )
     }
 

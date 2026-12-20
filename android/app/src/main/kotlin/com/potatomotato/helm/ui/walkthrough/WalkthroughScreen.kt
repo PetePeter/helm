@@ -42,7 +42,7 @@ internal fun WalkthroughEntry(view: Walkthrough, open: () -> Unit) {
 }
 
 @Composable
-internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, close: () -> Unit) {
+internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, openPlan: (String) -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -88,6 +88,10 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
                         })
                     }
                 }
+            }
+            if (view.note.isNotBlank()) Text(view.note, color = HelmColors.Txt, style = MaterialTheme.typography.bodyMedium)
+            view.issues.forEach { issue ->
+                GhostButton(issue.label, { openPlan(issue.planId) }, contentColor = HelmColors.Accent)
             }
             if (view.caption.isNotBlank()) Text(view.caption, color = HelmColors.Txt,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = HelmSpacing.Xl * 4).verticalScroll(rememberScrollState()))

@@ -1,5 +1,5 @@
 import type { IssueDependencies, WalkthroughManager } from '../session/walkthrough-manager.js';
-import { stepDescription, MAX_STEP_DESCRIPTION, waitingForCase, type Walkthrough, type WalkthroughContext, type WalkthroughStep } from '../types/walkthrough.js';
+import { issueLabel, stepDescription, MAX_STEP_DESCRIPTION, waitingForCase, type Walkthrough, type WalkthroughContext, type WalkthroughStep } from '../types/walkthrough.js';
 import { encodeWalkthrough, MAX_ENVELOPE_BYTES, MOBILE_ENVELOPE_VERSION,
   type MobileWalkthroughCommand, type MobileWalkthroughState } from './mobile-envelope.js';
 
@@ -20,6 +20,9 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
     v: MOBILE_ENVELOPE_VERSION, t: 'walkthrough_state', walkthroughId: record.id,
     sessionId: record.sessionId, title: record.title.slice(0, 512), status: record.status,
     outcome: step?.outcome, verdict: step?.verdict,
+    note: step?.note?.slice(0, 4000),
+    issues: record.issues?.filter(issue => issue.stepId === step?.id)
+      .map(issue => ({ planId: issue.planId, label: issueLabel(issue).slice(0, 512) })),
     layout: record.layout, stepId: step?.id ?? null, index: step?.index ?? 0, count: record.steps.length,
     label: step?.label.slice(0, 512) ?? '',
     description: step && stepDescription(step).slice(0, MAX_STEP_DESCRIPTION),

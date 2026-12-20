@@ -20,6 +20,27 @@ class WalkthroughClientTest {
         "attachment":{"frameId":"f","mime":"image/png","width":1080,"height":1440,"base64":"YWJj"}
     }""".toByteArray()) as Walkthrough
 
+    @Test fun reviewLinksUsePlanIdsAndOlderViewsDefaultToEmpty() {
+        assertTrue(view.issues.isEmpty())
+        assertEquals("", view.note)
+        val payload = """{
+            "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
+            "title":"Trial","label":"Cart","caption":"Review","index":1,"count":4,
+            "status":"paused","layout":"sidebar","waiting":false,"note":"Check totals",
+            "issues":[{"planId":"one","label":"P-0006"},{"planId":"two","label":"P-0007"}]
+        }"""
+        val oversized = JSONObject(payload).put("note", "n".repeat(4001))
+        oversized.getJSONArray("issues").getJSONObject(0).put("label", "x".repeat(513))
+        val bounded = MobileEnvelope.decode(oversized.toString().toByteArray()) as Walkthrough
+        assertEquals("n".repeat(4000), bounded.note)
+        assertEquals("x".repeat(512), bounded.issues.first().label)
+        assertEquals("one", bounded.issues.first().planId)
+        val review = MobileEnvelope.decode(payload.toByteArray()) as Walkthrough
+        assertEquals("Check totals", review.note)
+        assertEquals(listOf("one", "two"), review.issues.map { it.planId })
+        assertEquals(listOf("P-0006", "P-0007"), review.issues.map { it.label })
+    }
+
     @Test fun reviewerControlsRequireV6AndRouteBothModes() {
         assertEquals("Check prices", view.description)
         assertEquals("Review", view.caption)

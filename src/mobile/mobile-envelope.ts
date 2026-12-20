@@ -262,6 +262,8 @@ export interface MobileWalkthroughState extends WalkthroughTarget {
   t: 'walkthrough_state';
   outcome?: string;
   verdict?: 'pass' | 'fail';
+  note?: string;
+  issues?: { planId: string; label: string }[];
   sessionId: string;
   title: string;
   status: WalkthroughStatus;
@@ -621,6 +623,9 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
         const { attachment, ink } = state;
         return layout && ['running', 'paused', 'ended'].includes(state.status)
           && validStepDescription(state.description)
+          && (state.note === undefined || isString(state.note))
+          && (state.issues === undefined || (Array.isArray(state.issues)
+            && state.issues.every(issue => isString(issue?.planId) && !!issue.planId.trim() && isString(issue.label))))
           && [state.sessionId, state.title, state.label, state.caption].every(isString)
           && Number.isInteger(state.index) && Number.isInteger(state.count) && typeof state.waiting === 'boolean'
           && (state.liveIndex === undefined || Number.isInteger(state.liveIndex))
