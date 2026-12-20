@@ -149,3 +149,14 @@ it('files the frozen frame via the manager and sends the presenter the proxy ide
   await expect(file()).rejects.toThrow();
   expect(createWithType).toHaveBeenCalledTimes(1);
 });
+
+it('routes proxy verdicts only for the viewed step and mirrors both outcomes', async () => {
+  const command = { v: 1, t: 'walkthrough_command', action: 'verdict', walkthroughId: id, stepId, text: 'pass' } as const;
+  expect(decodeRecord(Buffer.from(JSON.stringify({ ...command, text: 'pending' })))).toBeNull();
+  expect(decodeRecord(Buffer.from(JSON.stringify(command)))).toEqual(command);
+  vi.mocked(deps.send).mockResolvedValue({ deliveryStatus: 'confirmed' } as Awaited<ReturnType<typeof deps.send>>);
+  await control(deps.manager.getActive()!, command, 'phone', deps);
+  expect(decodeRecord(mirror(deps.manager.getActive()!, deps))).toMatchObject({ outcome: 'pending', verdict: 'pass' });
+  await control(deps.manager.getActive()!, { ...command, stepId: 'stale' }, 'phone', deps);
+  expect(deps.send).toHaveBeenCalledTimes(1);
+});

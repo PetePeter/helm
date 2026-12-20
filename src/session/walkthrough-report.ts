@@ -29,7 +29,7 @@ export async function exportWalkthrough(record: Walkthrough, manager: Walkthroug
   try {
     for (const step of record.steps) {
       lines.push('## ' + step.index + '. ' + literal(step.label), 'Path: ' + literal(step.path),
-        'Intent: ' + literal(step.intent), 'Outcome: ' + step.outcome, literal(step.note));
+        'Intent: ' + literal(step.intent), 'Outcome: ' + (step.verdict ?? step.outcome) + (step.verdict ? ' (reviewer override, agent: ' + step.outcome + ')' : ''), literal(step.note));
       for (const caption of step.captions ?? []) lines.push('Caption: ' + literal(caption));
       for (const [index, frame] of (step.frames ?? []).entries()) {
         const source = manager.getFrame(record.id, frame.frameId);
@@ -48,7 +48,7 @@ export async function exportWalkthrough(record: Walkthrough, manager: Walkthroug
         lines.push('### ' + literal(issue.humanId ?? issue.planId) + ' · ' + (issue.author ?? 'user') +
           ' · ' + (plan?.status ?? issue.status), literal(issue.title ?? plan?.title ?? ''), literal(issue.detail ?? ''));
       }
-      if (step.caseMode !== 'wait' && step.outcome === 'pass' && issues.length) {
+      if (step.caseMode !== 'wait' && (step.verdict ?? step.outcome) === 'pass' && issues.length) {
         recap.push('- ' + step.index + '. ' + literal(step.label) + ' — ' + literal(step.note));
       }
     }

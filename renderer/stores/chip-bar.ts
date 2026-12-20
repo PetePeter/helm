@@ -53,10 +53,10 @@ export const useChipBarStore = defineStore('chip-bar', () => {
     await executeSequenceForSession(sessionId, resolved);
   }
 
-  async function openPlan(planId: string): Promise<void> {
-    const sessionId = activeSessionId.value;
+  async function openPlan(planId: string, ownerSession?: string): Promise<void> {
+    const sessionId = ownerSession ?? activeSessionId.value;
     const plan = plans.value.find((item) => item.id === planId);
-    if (!sessionId || !plan) return;
+    if (!sessionId || (!ownerSession && !plan)) return;
 
     try {
       const item = await plansClient.planGetItem(planId);

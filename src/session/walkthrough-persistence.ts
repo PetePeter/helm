@@ -25,6 +25,7 @@ export function validStep(value: unknown): value is WalkthroughStep {
     && (value.recapSkipped === undefined || typeof value.recapSkipped === 'boolean')
     && (value.parentStepId === undefined || isString(value.parentStepId))
     && (value.frameAttachmentId === undefined || isString(value.frameAttachmentId))
+    && (value.verdict === undefined || value.verdict === 'pass' || value.verdict === 'fail')
     && ['pending', 'pass', 'fail', 'evidence'].some(outcome => value.outcome === outcome);
 }
 
@@ -43,6 +44,7 @@ function validRecord(value: unknown): value is Walkthrough {
     && (value.frozen === undefined || typeof value.frozen === 'boolean')
     && (value.issues === undefined || (Array.isArray(value.issues)
       && value.issues.every(issue => isRecord(issue) && isString(issue.planId) && isString(issue.stepId)
+        && (issue.caseStepId === undefined || isString(issue.caseStepId))
         && (issue.author === undefined || issue.author === 'agent' || issue.author === 'user')
         && (issue.title === undefined || isString(issue.title)) && (issue.detail === undefined || isString(issue.detail))
         && (issue.humanId === undefined || isString(issue.humanId)) && ISSUE_STATUSES.some(status => issue.status === status))))
@@ -57,7 +59,7 @@ function validRecord(value: unknown): value is Walkthrough {
         && (item.stepId === null || isString(item.stepId))
         && ((item.kind === 'case' && (item.mode === 'wait' || item.mode === 'queue') && isString(item.caseStepId))
           || (item.kind === 'answer' && isString(item.questionId))
-          || item.kind === 'issue' || item.kind === 'comment' || item.kind === 'pause' || item.kind === 'resume'))))
+          || item.kind === 'verdict' || item.kind === 'issue' || item.kind === 'comment' || item.kind === 'pause' || item.kind === 'resume'))))
     && Array.isArray(value.steps) && value.steps.every(validStep);
 }
 

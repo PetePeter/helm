@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest';
 import StepContent from '../renderer/components/dock/walkthrough/StepContent.vue';
 import WalkthroughPane from '../renderer/components/dock/WalkthroughPane.vue';
 import { artifactsClient, walkthroughClient } from '../renderer/ipc/clients.js';
+import { useChipBarStore } from '../renderer/stores/chip-bar.js';
 import { useWalkthroughStore } from '../renderer/stores/walkthrough.js';
 import type { Walkthrough } from '../src/types/walkthrough.js';
 
@@ -27,7 +28,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
     walkthroughFreeze: vi.fn(async () => {}),
     walkthroughInk: vi.fn(async () => {}),
     walkthroughFileIssue: vi.fn(),
-    walkthroughInterject: vi.fn(),
+    walkthroughInterject: vi.fn(async () => {}),
     walkthroughSkipRecap: vi.fn(),
     walkthroughSetLayout: vi.fn(),
     walkthroughList: async (id: string) => records.has(id) ? [records.get(id)!] : [],
@@ -100,13 +101,25 @@ it('follows published frames, captions and outcome changes without replacing the
     getContext: () => ctx,
   });
   await pane.get('[aria-label="Box"]').trigger('click');
+  let finishPause!: () => void;
+  const interject = vi.mocked(walkthroughClient.walkthroughInterject);
+  interject.mockClear().mockImplementationOnce(() => new Promise<void>(resolve => { finishPause = resolve; }));
   canvas.element.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, clientX: 20, clientY: 40 }));
+  expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('s', 'w', 'one', 'pause', '');
   expect(walkthroughClient.walkthroughFreeze).toHaveBeenCalledWith('s', 'w', 'one', 'frame');
   canvas.element.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 50, clientY: 80 }));
   await flushPromises();
   expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'frame',
     { tool: 'box', points: [{ x: 20, y: 40 }, { x: 80, y: 120 }] }, expect.any(String));
-  expect(pane.get('.pass').text()).toBe('pass');
+  canvas.element.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 3, clientX: 30, clientY: 45 }));
+  canvas.element.dispatchEvent(new PointerEvent('pointerup', { pointerId: 3, clientX: 60, clientY: 90 }));
+  await flushPromises();
+  expect(interject).toHaveBeenCalledTimes(1);
+  expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'frame',
+    { tool: 'box', points: [{ x: 40, y: 50 }, { x: 100, y: 140 }] }, expect.any(String));
+  finishPause();
+  await flushPromises();
+  expect(pane.get('select.pass option[value=reset]').text()).toBe('pass');
   const pen = { tool: 'pen' as const, points: [{ x: 11, y: 33 }] };
   const remote = { ...pen, author: 'mobile:a' };
   const ink = { stepId: 'one', frameAttachmentId: 'frame', color: '#112233', strokes: [remote] };
@@ -131,7 +144,7 @@ it('follows published frames, captions and outcome changes without replacing the
   }] });
   await flushPromises();
   expect(pane.text()).toContain('Step 2 / 2');
-  expect(pane.get('.fail').text()).toBe('fail');
+  expect(pane.get('select.fail option[value=reset]').text()).toBe('fail');
   expect(pane.find('img').exists()).toBe(false);
   expect(pane.get('input').element.value).toBe('draft');
   await pane.get('input').trigger('keydown', { key: 'Enter' });
@@ -367,7 +380,7 @@ it('restores independent drafts after switching and starts a replacement empty',
   }
 });
 
-it('lets the user override the suggested extra case mode and clears the draft', async () => {
+it('queues exploratory cases without a frame or bug and preserves the comment draft', async () => {
   const pinia = createPinia();
   state.activeSessionId = 'case-session';
   const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
@@ -380,17 +393,20 @@ it('lets the user override the suggested extra case mode and clears the draft', 
     }],
   });
   await flushPromises();
+  const justTry = () => pane.findAll('button').find(button => button.text().startsWith('Just try this'))!;
   await pane.get('input').setValue('100 patients');
-  expect(pane.text()).toContain('Wait (suggested)');
-  await pane.findAll('button').find(button => button.text() === 'Queue')!.trigger('click');
+  await justTry().trigger('click');
+  expect(pane.text()).toContain('Presenter suggests wait');
+  await pane.get('textarea').setValue('100 patients');
+  await pane.get('dialog').findAll('button').find(b => b.text().startsWith('Just try this'))!.trigger('click');
   await flushPromises();
   expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('case-session', 'w', 'one', 'case', '100 patients', 'queue');
-  expect(pane.get('input').element.value).toBe('');
+  expect(pane.get('input').element.value).toBe('100 patients');
   pane.unmount();
   state.activeSessionId = 's';
 });
 
-it('files a titled issue with the draft and shows the sidebar link even if notification fails', async () => {
+it('derives an issue title without consuming the draft and shows the sidebar link even if notification fails', async () => {
   const pinia = createPinia();
   const pane = mount(WalkthroughPane, { global: { plugins: [pinia] } });
   await flushPromises();
@@ -406,18 +422,31 @@ it('files a titled issue with the draft and shows the sidebar link even if notif
   await flushPromises();
   const button = (text: string) => pane.findAll('button').find(b => b.text() === text)!;
   await pane.get('[aria-label="Walkthrough input"]').setValue('Blank rows');
-  await button('File issue').trigger('click');
-  await pane.get('[aria-label="Issue title"]').setValue('Empty list');
-  vi.mocked(walkthroughClient.walkthroughFileIssue).mockResolvedValueOnce(false);
-  await button('File with annotation').trigger('click');
+  vi.mocked(walkthroughClient.walkthroughInterject).mockImplementationOnce(async () => {
+    store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], verdict: 'fail' }] });
+    throw new Error('offline');
+  });
+  await pane.find('select[aria-label^="Reviewer"]').setValue('fail');
   await flushPromises();
-  expect(walkthroughClient.walkthroughFileIssue).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'Empty list', 'Blank rows');
+  expect(walkthroughClient.walkthroughInterject).toHaveBeenCalledWith('s', 'w', 'one', 'verdict', 'fail');
+  expect(pane.text()).toContain('Saved, not delivered to presenter');
+  await pane.get('[aria-label="Issue comment"]').setValue('Empty list');
+  vi.mocked(walkthroughClient.walkthroughFileIssue).mockResolvedValueOnce(false);
+  await button('Fix now (wait)').trigger('click');
+  await flushPromises();
+  expect(walkthroughClient.walkthroughFileIssue).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'Empty list', 'Empty list', 'wait');
+  expect(pane.get<HTMLInputElement>('[aria-label="Walkthrough input"]').element.value).toBe('Blank rows');
+  await button('Clear doodles').trigger('click');
+  expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'clear');
   expect(pane.text()).toContain('Issue filed, but presenter notification failed.');
   store.bySession.set('s', { ...record, frozen: false, issues: [
     { planId: 'id', humanId: 'P-42', stepId: 'one', status: 'investigating' },
     { planId: 'agent', humanId: 'P-43', stepId: 'one', status: 'investigating', author: 'agent' },
   ] });
   await flushPromises();
+  const openPlan = vi.spyOn(useChipBarStore(pinia), 'openPlan').mockResolvedValue();
+  await button('P-42 · investigating · User').trigger('click');
+  expect(openPlan).toHaveBeenCalledWith('id', 's');
   expect(pane.get('nav').text()).toContain('P-42 · investigating · User');
   expect(pane.get('nav').text()).toContain('P-43 · investigating · Agent');
   store.bySession.set('s', { ...store.bySession.get('s')!, layout: 'frame' });
@@ -428,6 +457,9 @@ it('files a titled issue with the draft and shows the sidebar link even if notif
     await flushPromises();
     expect(pane.text()).toContain('P-42 · fixed · User');
   }
+  await pane.get('.recap button').trigger('click');
+  expect(openPlan).toHaveBeenCalledTimes(2);
+  expect(openPlan).toHaveBeenLastCalledWith('id', 's');
   expect(pane.text()).not.toContain('File issue');
   pane.unmount();
 });

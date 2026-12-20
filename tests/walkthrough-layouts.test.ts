@@ -15,14 +15,14 @@ const options = { props: { steps, step: steps[3] }, slots: { default: 'Screensho
 describe('walkthrough layouts', () => {
   it('groups late subcases under their parent and jumps by stable id', async () => {
     const view = mount(Sidebar, options);
-    const rows = view.findAll('button');
+    const rows = view.findAll('nav > div');
     expect(rows.map(row => row.get('span').text())).toEqual([
       '1 · Login', '2 · Patients', '2a · Large list', '2b · Empty list', '3 · Edit',
     ]);
     expect(rows[2].attributes('aria-current')).toBe('step');
     expect(rows[2].classes()).toContain('subcase');
     expect(rows[1].text()).toContain('fail');
-    await rows[4].trigger('click');
+    await rows[4].get('button').trigger('click');
     expect(view.emitted('jump')).toEqual([['2']]);
     expect(view.text()).toContain('Screenshot');
   });

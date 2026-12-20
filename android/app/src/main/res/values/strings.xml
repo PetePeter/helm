@@ -705,8 +705,12 @@
     <string name="walk_limit">Use at most 4,000 characters.</string>
     <string name="walk_undo_refused">Cannot undo because the frame is no longer frozen.</string>
     <string name="walk_undo">Undo mine</string>
-    <string name="walk_issue">File issue</string>
-    <string name="walk_issue_title">Issue title</string>
+    <string name="walk_issue">Raise issue</string>
+    <string name="walk_clear">Clear</string>
+    <string name="walk_fix">Fix now (wait)</string>
+    <string name="walk_add_queue">Add to queue</string>
+    <string name="walk_status">%1$s ▾ · Agent %2$s</string>
+    <string name="walk_issue_title">Issue comment</string>
     <string name="walk_ink">Draw on frame</string>
     <string name="walk_no_image">No preview available</string>
 </resources>

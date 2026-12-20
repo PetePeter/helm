@@ -54,10 +54,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   walkthroughFreeze: (sessionId: string, id: string, stepId: string, frameId: string): Promise<void> =>
     ipcRenderer.invoke('walkthrough:freeze', sessionId, id, stepId, frameId),
   walkthroughInk: (sessionId: string, id: string, stepId: string, frameId: string,
-                   action: InkStroke | 'undo', color?: string): Promise<void> =>
+                   action: InkStroke | 'undo' | 'clear', color?: string): Promise<void> =>
     ipcRenderer.invoke('walkthrough:ink', sessionId, id, stepId, frameId, action, color),
-  walkthroughFileIssue: (sessionId: string, id: string, stepId: string, frameId: string, title: string, comment: string): Promise<boolean> =>
-    ipcRenderer.invoke('walkthrough:fileIssue', sessionId, id, stepId, frameId, title, comment),
+  walkthroughFileIssue: (sessionId: string, id: string, stepId: string, frameId: string, title: string, comment: string, mode?: CaseMode): Promise<boolean> =>
+    ipcRenderer.invoke('walkthrough:fileIssue', sessionId, id, stepId, frameId, title, comment, mode),
   walkthroughInterject: (sessionId: string, id: string, stepId: string | null, kind: InterjectionKind, text: string, mode?: CaseMode): Promise<void> =>
     ipcRenderer.invoke('walkthrough:interject', sessionId, id, stepId, kind, text, mode),
   walkthroughSetViewedStep: (sessionId: string, id: string, stepId: string | null): Promise<void> =>

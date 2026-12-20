@@ -8,7 +8,7 @@ Each step answers three questions. **Path** tells you how to reach the state. **
 
 Choose **Frame** for a large image with the record underneath, **Slides** for evidence beside the explanation, or **Sidebar** to keep the steps and issues visible. The [original layouts](mockups/uat-review-mode/) remain visual references.
 
-Use the progress strip or Alt+Left / Alt+Right to revisit a published step. The banner shows the presenter’s live position. Alt+End returns there. Select a frame when the step has several. Type or dictate into **Walkthrough input**, then send a comment or request an extra case against the step in view.
+Use the progress strip or Alt+Left / Alt+Right to revisit a published step. The banner shows the presenter’s live position. Alt+End returns there. Select a frame when the step has several. Type or dictate into **Walkthrough input**, then send a comment against the step in view.
 
 **Pause does not stop the app.** Ask the presenter to stop actions before inspecting time-sensitive state. Seeking alone leaves the presenter free to continue. Drawing freezes the displayed evidence. Timers and requests in the underlying app can still complete.
 
@@ -43,7 +43,15 @@ Keep the returned `stepId`. Use either `contentPath` or inline `content` on a ca
 
 ## Mark and file an issue
 
-Use **Pen** or **Box** on a frame. For a document, choose **Draw** to capture a frame first. Describe the problem, choose **File issue**, enter a title and select **File with annotation**. Helm creates a linked bug plan. An available factory can take ready work through its normal intake. A **no factory** status still leaves the plan available.
+Choose **Pass** or **Fail** from the status pill on a step, including a step you revisit. Reset restores the agent outcome. A reviewer verdict takes precedence in progress, recap and export. Both values remain visible. The presenter receives a `verdict` event with the step ID. Only the reviewer can change it. A verdict does not complete a pending case.
+
+Use **Pen** or **Box** on a frame. For a document, choose **Draw** to capture a frame first. Starting a stroke requests **Pause**. Choose **Raise issue** with or without ink and describe the problem. Helm derives a title from the comment and saves a copy of the marked frame with a linked bug plan.
+
+- **Fix now (wait)** holds progress until the presenter fixes and re-demonstrates the case.
+- **Add to queue** leaves the case for later. Resume when ready if drawing paused the presentation.
+- **Just try this** queues a check without creating a bug. Use it for exploratory requests, including steps without a frame.
+
+**Clear doodles** removes your own marks and preserves filed attachments. Click a plan number in the pane or recap to open the plan. The chip shows its current status. An available factory can take ready work through normal intake. A **no factory** status still leaves the plan available.
 
 Read comments, strokes and flattened images with `walkthrough_annotations_get`. Avoid filing a second copy of a reviewer’s plan. For a separate agent finding use `walkthrough_issue_file` with the step ID, title, detail and optionally a frame ID from that step.
 
@@ -51,7 +59,7 @@ Read comments, strokes and flattened images with `walkthrough_annotations_get`. 
 
 Both directions require **negotiated protocol v6**. Older links receive no walkthrough state and cannot send walkthrough commands. Check both builds and reconnect if controls are missing. The phone mirrors the viewed step, caption and an optional preview. Use Back and Next, change layout, pause or resume, comment or request a case. Read aloud is a phone playback option.
 
-Draw directly on the Android preview. Ink maps back to the original frame even when the phone shows a thumbnail. **Undo mine** removes your own stroke while the frame is frozen. If the view changes, check the current frame before retrying. While the marked frame is frozen, tap **File issue**, enter a title and tap **File issue** again. Without a preview, use the desktop to inspect the evidence.
+Draw directly on the Android preview. Ink maps back to the original frame even when the phone shows a thumbnail. **Undo mine** removes your own stroke while the frame is frozen. If the view changes, check the current frame before retrying. Use the status dropdown to pass, fail or reset the viewed step. **Raise issue** opens the comment field and the same two filing choices. **Clear** removes this device’s marks only. Without a preview, use the desktop to inspect the evidence.
 
 ## Close the run
 

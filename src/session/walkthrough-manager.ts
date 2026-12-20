@@ -118,8 +118,17 @@ export class WalkthroughManager extends EventEmitter {
     return this.publish(record);
   }
 
+  private requireIssueCasesResolved(record: Walkthrough) {
+    const linked = new Set(record.issues?.map(issue => issue.caseStepId));
+    if (record.steps.some(step => linked.has(step.id) && step.caseMode === 'wait' && step.outcome === 'pending')) {
+      throw new Error('Waiting for a Fix now case outcome');
+    }
+  }
+
   addStep(id: string, input: AddStep): WalkthroughStep {
     const record = this.editable(id);
+    this.requireIssueCasesResolved(record);
+    if ('verdict' in input) throw new Error('Reviewer only');
     if (input.recapOf !== undefined) this.requireRecap(record, input.recapOf);
     this.checkFrame(id, input.frameAttachmentId);
     if (input.parentStepId !== undefined && !record.steps.some(step => step.id === input.parentStepId)) {
@@ -336,31 +345,42 @@ export class WalkthroughManager extends EventEmitter {
 
   private readonly pendingControls = new Map<string, { statusChanged: boolean }>();
 
+  private addCase(record: Walkthrough, parent: WalkthroughStep, text: string, mode: CaseMode) {
+    const caseStepId = randomUUID();
+    record.steps.push({
+      id: caseStepId, parentStepId: parent.id, index: record.steps.length + 1,
+      label: text.trim(), path: parent.path, intent: parent.intent, note: '', outcome: 'pending', seeding: true, caseMode: mode,
+    });
+    if (mode === 'wait' && record.status === 'running') {
+      record.resumeAfterCases = true;
+      record.status = 'paused';
+    }
+    return caseStepId;
+  }
+
   async interject(id: string, stepId: string | null, kind: InterjectionKind, input: string,
     deliver: (text: string, context: WalkthroughContext) => Promise<void>, mode?: CaseMode) {
     const record = this.editable(id);
-    if (stepId !== (record.userViewedStepId ?? record.liveStepId ?? null)) throw new Error('Step is no longer viewed');
-    const control = kind !== 'comment' && kind !== 'issue';
+    if (kind !== 'verdict' && stepId !== (record.userViewedStepId ?? record.liveStepId ?? null)) throw new Error('Step is no longer viewed');
+    const control = kind !== 'verdict' && kind !== 'comment' && kind !== 'issue';
     if (control && this.pendingControls.has(id)) throw new Error('Walkthrough control already pending');
     const { status, followingUser } = record;
     let text: string;
     let caseStepId: string | undefined;
-    if (kind === 'comment' || kind === 'issue' || kind === 'case') {
+    if (kind === 'verdict') {
+      const target = record.steps.find(step => step.id === stepId);
+      if (!target || (input !== 'pass' && input !== 'fail' && input !== 'reset')) throw new Error('Invalid verdict');
+      if (input === 'reset') delete target.verdict;
+      else target.verdict = input;
+      text = 'Reviewer verdict: ' + input;
+    } else if (kind === 'comment' || kind === 'issue' || kind === 'case') {
       if (typeof input !== 'string' || !input.trim()) throw new Error('Empty walkthrough comment');
       if (input.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error(`Comment exceeds ${WALKTHROUGH_COMMENT_LIMIT} characters`);
       text = input;
       if (kind === 'case') {
         const parent = record.steps.find(step => step.id === stepId);
         if (!parent || (mode !== 'wait' && mode !== 'queue')) throw new Error('Invalid extra case');
-        caseStepId = randomUUID();
-        record.steps.push({
-          id: caseStepId, parentStepId: parent.id, index: record.steps.length + 1,
-          label: text.trim(), path: parent.path, intent: parent.intent, note: '', outcome: 'pending', seeding: true, caseMode: mode,
-        });
-        if (mode === 'wait' && record.status === 'running') {
-          record.resumeAfterCases = true;
-          record.status = 'paused';
-        }
+        caseStepId = this.addCase(record, parent, text, mode);
       }
     } else if (kind === 'pause' && record.status === 'running') {
       record.status = 'paused';
@@ -401,7 +421,8 @@ export class WalkthroughManager extends EventEmitter {
           if (latest.userViewedStepId === caseStepId) latest.userViewedStepId = stepId ?? undefined;
           if (latest.liveStepId === caseStepId) latest.liveStepId = record.liveStepId;
           this.releaseCasePause(latest);
-        } else if (!caseStepId && control && !pending.statusChanged && latest.status === record.status) {
+        } else if (!caseStepId && control && !pending.statusChanged && latest.status === record.status &&
+                   !waitingForCase(latest)) {
           latest.status = status;
           if (followingUser === undefined) delete latest.followingUser;
           else latest.followingUser = followingUser;
@@ -474,9 +495,12 @@ export class WalkthroughManager extends EventEmitter {
   private readonly filing = new Set<string>();
 
   async fileIssue(id: string, stepId: string, frameId: string | undefined, title: string, comment: string,
-                  { owner, flatten }: IssueDependencies, author: 'user' | 'agent' = 'user'): Promise<{ issue: WalkthroughIssue; push: boolean; text: string }> {
+                  { owner, flatten }: IssueDependencies, author: 'user' | 'agent' = 'user', mode?: CaseMode): Promise<{ caseStepId?: string; issue: WalkthroughIssue; push: boolean; text: string }> {
     if (typeof title !== 'string' || !title.trim() || title.length > MAX_ISSUE_TITLE_LENGTH || /[\r\n]/.test(title)) throw new Error('Invalid issue title');
     if (typeof comment !== 'string' || comment.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error('Invalid issue comment');
+    if (mode !== undefined && (author !== 'user' || !['wait', 'queue'].includes(mode) || !comment.trim())) {
+      throw new Error('Invalid issue mode or detail');
+    }
     if (this.filing.has(id)) throw new Error('Already filing an issue');
     const snapshot = () => {
       // editable returns a deep copy. Keep issue, step and input changes on that draft until save succeeds.
@@ -488,7 +512,8 @@ export class WalkthroughManager extends EventEmitter {
         if (frameId !== undefined && !step.frames?.some(f => f.frameId === frameId)) {
           throw new Error('Frame does not belong to this step');
         }
-      } else if (!record.frozen || record.userViewedStepId !== stepId || !step || step.frameAttachmentId !== frameId || !ink?.strokes.length) {
+      } else if (!frameId || record.userViewedStepId !== stepId || !step || step.frameAttachmentId !== frameId ||
+          (!mode && (!record.frozen || !ink?.strokes.length))) {
         throw new Error('The annotated frame changed');
       }
       return { record, step, ink };
@@ -511,7 +536,8 @@ export class WalkthroughManager extends EventEmitter {
         '## User POV', record.title, 'Step ' + step.index + ' · ' + step.label, 'Path: ' + step.path,
         'Reported by: ' + author,
         'Frame: ' + (step.frames?.find(f => f.frameId === frameId)?.label || frameId || 'no frame'),
-        'Intent: ' + step.intent, 'Outcome: fail (previously ' + step.outcome + ')', step.note,
+        'Intent: ' + step.intent,
+        mode ? 'Agent outcome: ' + step.outcome : 'Outcome: fail (previously ' + step.outcome + ')', step.note,
         '## Done Statement', 'The step works as intended and the reported issue is resolved.',
         '## Files / Classes Affected', 'To be determined during investigation.',
         '## TDD Suggestions', content ? 'Reproduce the failure shown in walkthrough.png and add a regression test.' : 'Reproduce the recorded path and add a regression test.',
@@ -523,6 +549,14 @@ export class WalkthroughManager extends EventEmitter {
         if (content) attachmentId = planAttachmentManager.add(plan.id, { filename: 'walkthrough.png', content, contentType: 'image/png' }).id;
         const issue: WalkthroughIssue = { author, title: title.trim(), detail: comment.trim(), planId: plan.id, humanId: plan.humanId, stepId, status: 'investigating' };
         (record.issues ??= []).push(issue);
+        if (mode) {
+          const text = (mode === 'wait' ? 'Fix and re-demo before continuing' : 'Queued for later') +
+            ' · ' + (issue.humanId ?? issue.planId) + ' · ' + comment.trim();
+          const caseStepId = this.addCase(record, step, title, mode);
+          issue.caseStepId = caseStepId;
+          const push = this.recordInput(record, { kind: 'case', stepId, caseStepId, mode, text, at: Date.now() });
+          return { issue, push, text, caseStepId };
+        }
         step.outcome = 'fail';
         if (step.caseMode) step.seeding = false;
         this.releaseCasePause(record);
@@ -555,16 +589,19 @@ export class WalkthroughManager extends EventEmitter {
     if (!record.frozen) this.publish({ ...record, frozen: true });
   }
 
-  ink(id: string, stepId: string, frameId: string, action: InkStroke | 'undo', color?: string,
+  ink(id: string, stepId: string, frameId: string, action: InkStroke | 'undo' | 'clear', color?: string,
       remote?: { author: string; strokeId?: string; offset?: number }): void {
     const record = this.editable(id);
-    if ((!record.frozen && (!remote || action === 'undo')) || record.userViewedStepId !== stepId ||
+    if ((action !== 'clear' && !record.frozen && (!remote || action === 'undo')) || record.userViewedStepId !== stepId ||
         !frameId || record.steps.find(step => step.id === stepId)?.frameAttachmentId !== frameId) {
       throw new Error('The frozen frame changed');
     }
     const annotations = record.annotations ??= [];
     let annotation = annotations.find(a => a.stepId === stepId && a.frameAttachmentId === frameId);
-    if (action === 'undo') {
+    if (action === 'clear') {
+      if (!annotation) return;
+      annotation.strokes = annotation.strokes.filter(stroke => stroke.author !== remote?.author);
+    } else if (action === 'undo') {
       if (!annotation) return;
       const index = annotation.strokes.map(s => s.author).lastIndexOf(remote?.author);
       if (index < 0) return;
@@ -615,6 +652,7 @@ export class WalkthroughManager extends EventEmitter {
   }
 
   end(id: string): Walkthrough {
+    this.requireIssueCasesResolved(this.requireRecord(id));
     if (this.recapSteps(id).length) throw new Error('Outstanding recap steps. Call walkthrough_recap and re-demo each step or ask the user to skip.');
     return this.setStatus(id, 'ended');
   }

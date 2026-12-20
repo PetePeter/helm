@@ -11,3 +11,4 @@
   text-transform: uppercase;
   letter-spacing: .06em;
 }
+select.badge { background: var(--bg-secondary); cursor: pointer; }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReviewStatus from './ReviewStatus.vue';
 import type { WalkthroughStep } from '../../../../src/types/walkthrough.js';
 
 defineProps<{ step: WalkthroughStep; slide?: boolean }>();
@@ -14,7 +15,7 @@ defineProps<{ step: WalkthroughStep; slide?: boolean }>();
     </div>
     <div>
       <small>{{ slide ? 'Verdict' : 'Outcome' }}</small>
-      <b class="badge" :class="step.outcome">{{ step.seeding ? 'seeding' : step.outcome }}</b> {{ step.note }}
+      <ReviewStatus :step="step" /> {{ step.note }}
     </div>
   </footer>
 </template>

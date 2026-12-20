@@ -10,9 +10,9 @@ defineProps<{ steps: WalkthroughStep[]; step: WalkthroughStep }>();
     <div class="screenshot"><slot /></div>
     <StepCard :step="step" slide />
     <ol aria-label="Step outcomes">
-      <li v-for="item in steps" :key="item.id" :class="item.outcome"
-          :data-outcome="item.outcome" :aria-current="item.id === step.id ? 'step' : undefined"
-          :aria-label="item.label + ' · ' + item.outcome" :title="item.label + ' · ' + item.outcome" />
+      <li v-for="item in steps" :key="item.id" :class="(item.verdict ?? item.outcome)"
+          :data-outcome="(item.verdict ?? item.outcome)" :aria-current="item.id === step.id ? 'step' : undefined"
+          :aria-label="item.label + ' · ' + (item.verdict ?? item.outcome)" :title="item.label + ' · ' + (item.verdict ?? item.outcome)" />
     </ol>
   </section>
 </template>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { PANE_WALKTHROUGH } from '../../dock-types.js';
 import { registerKeyHandler } from '../../keyboard/router.js';
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { useChipBarStore } from '../../stores/chip-bar.js';
+import { provide, computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import { issueLabel, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode, type InterjectionKind, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { issueLabel, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import { stepRows } from './walkthrough/step-rows.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
@@ -28,30 +29,69 @@ const step = computed(() => session.value ? store.viewedStep(session.value) : nu
 const stepIssues = computed(() => record.value?.issues?.filter(issue => issue.stepId === step.value?.id) ?? []);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
 
-const canFile = computed(() => record.value?.frozen && record.value.annotations?.some(a =>
-  a.stepId === step.value?.id && a.frameAttachmentId === step.value?.frameAttachmentId && a.strokes.length));
-const issueTitle = ref<string | null>(null);
-const issueResult = ref('');
-watch(() => [record.value?.id, step.value?.id, step.value?.frameAttachmentId].join('/'), () => { issueTitle.value = null; });
+function showDialog(el: unknown) {
+  if (el instanceof HTMLDialogElement && !el.open) el.showModal?.();
+}
+const issueDetail = ref<string | null>(null);
+const chips = useChipBarStore();
+function openIssue(planId: string) {
+  if (record.value) void chips.openPlan(planId, record.value.sessionId);
+}
+provide('walkthroughEnded', ended);
+provide('reviewStep', async (id: string, value: string) => {
+  const active = record.value;
+  if (!active || ended.value) return;
+  try {
+    if (value === 'fail' && step.value?.id === id && step.value.frameAttachmentId) issueDetail.value = '';
+    await walkthroughClient.walkthroughInterject(active.sessionId, active.id, id, 'verdict', value);
+  } catch {
+    if (record.value?.id !== active.id) return;
+    const saved = record.value.steps.find(item => item.id === id);
+    feedbackError.value = saved && (saved.verdict ?? 'reset') === value
+      ? 'Saved, not delivered to presenter' : 'Could not confirm reviewer verdict.';
+  }
+});
 
-async function fileIssue() {
+async function clearInk() {
   const active = record.value;
   const viewed = step.value;
-  if (!active || !viewed?.frameAttachmentId || !issueTitle.value?.trim() || sendingComment.value) return;
-  const comment = draft.value;
+  if (!active || !viewed?.frameAttachmentId) return;
+  try {
+    await walkthroughClient.walkthroughInk(active.sessionId, active.id, viewed.id, viewed.frameAttachmentId, 'clear');
+  } catch {
+    feedbackError.value = 'Could not clear doodles.';
+  }
+}
+
+const issueResult = ref('');
+watch(() => [record.value?.id, step.value?.id, step.value?.frameAttachmentId].join('/'), () => { issueDetail.value = null; });
+
+async function fileIssue(mode: CaseMode | 'try') {
+  const active = record.value;
+  const viewed = step.value;
+  if (!active || !viewed || !issueDetail.value?.trim() || sendingComment.value) return;
+  const comment = issueDetail.value.trim();
+  const sameFrame = () => record.value?.id === active.id && step.value?.id === viewed.id &&
+    step.value.frameAttachmentId === viewed.frameAttachmentId;
   sendingComment.value = true;
   feedbackError.value = '';
   issueResult.value = '';
   try {
+    if (mode === 'try') {
+      await walkthroughClient.walkthroughInterject(active.sessionId, active.id, viewed.id, 'case', comment, 'queue');
+      if (sameFrame()) issueDetail.value = null;
+      return;
+    }
+    if (!viewed.frameAttachmentId) return;
     const notified = await walkthroughClient.walkthroughFileIssue(active.sessionId, active.id, viewed.id,
-      viewed.frameAttachmentId, issueTitle.value, comment);
-    if (record.value?.id !== active.id) return;
-    issueTitle.value = null;
-    if (draft.value === comment) draft.value = '';
+      viewed.frameAttachmentId, comment.replace(/[\r\n]+/g, ' ').slice(0, MAX_ISSUE_TITLE_LENGTH), comment, mode);
+    if (!sameFrame()) return;
+    issueDetail.value = null;
     issueResult.value = notified ? 'Issue filed' : 'Issue filed, but presenter notification failed.';
   } catch (error) {
     console.error('Walkthrough issue filing failed', error);
-    if (record.value?.id === active.id) feedbackError.value = 'Could not file issue. Check the frame and try again.';
+    if (sameFrame()) feedbackError.value = mode === 'try'
+      ? 'Could not request the case.' : 'Could not file issue. Check the frame and try again.';
   } finally {
     if (record.value?.id === active.id) sendingComment.value = false;
   }
@@ -92,17 +132,16 @@ watch(() => record.value?.id, () => {
   sendingControl.value = false;
 });
 
-async function submit(kind: InterjectionKind, mode?: CaseMode) {
+async function submit(kind: 'pause' | 'resume' | 'comment') {
   const id = record.value?.id;
-  if (canFile.value && issueTitle.value !== null && (kind === 'comment' || kind === 'case')) return;
-  const hasText = kind === 'comment' || kind === 'case';
+  const hasText = kind === 'comment';
   const sending = hasText ? sendingComment : sendingControl;
   const text = hasText ? draft.value : '';
   if (!id || !session.value || sending.value || (hasText && !text.trim())) return;
   sending.value = true;
   feedbackError.value = '';
   try {
-    await store.interject(session.value, kind, text, mode);
+    await store.interject(session.value, kind, text);
   } catch (error) {
     console.error('Walkthrough delivery failed', error);
     if (record.value?.id === id) feedbackError.value = 'Delivery failed. Check the presenting session.';
@@ -248,22 +287,7 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
       <template v-else>
         <input :key="record.id" v-model="draft" :maxlength="WALKTHROUGH_COMMENT_LIMIT" aria-label="Walkthrough input" placeholder="Type or dictate…"
                @keydown.enter.stop="!$event.isComposing && submit('comment')">
-        <button v-if="!canFile || issueTitle === null" :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
-        <template v-if="canFile">
-          <button v-if="issueTitle === null" :disabled="sendingComment" @click="issueTitle = ''">File issue</button>
-          <template v-else>
-            <input v-model="issueTitle" :maxlength="MAX_ISSUE_TITLE_LENGTH" aria-label="Issue title" placeholder="Issue title"
-                   :disabled="sendingComment" @keydown.enter.stop="!$event.isComposing && fileIssue()">
-            <button :disabled="sendingComment || !issueTitle.trim()" @click="fileIssue">File with annotation</button>
-            <button :disabled="sendingComment" @click="issueTitle = null">Cancel</button>
-          </template>
-        </template>
-        <span v-if="issueResult" role="status">{{ issueResult }}</span>
-        <template v-if="step && draft.trim() && (!canFile || issueTitle === null)">
-          <span>Extra case</span>
-          <button v-for="mode in modes" :key="mode" :disabled="sendingControl || sendingComment"
-                  @click="submit('case', mode)">{{ mode === 'wait' ? 'Wait' : 'Queue' }}{{ step.suggestedMode === mode ? ' (suggested)' : '' }}</button>
-        </template>
+        <button :disabled="sendingComment || !draft.trim()" @click="submit('comment')">Send</button>
         <button :disabled="sendingControl || waitingForCase(record)" :aria-label="paused ? 'Resume' : 'Pause'"
                 title="Pausing asks the agent to wait. The app under test keeps running."
                 @click="submit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume' : 'Pause' }}</button>
@@ -281,6 +305,9 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
       <section v-if="recaps.length" class="recap" aria-label="Recap">
         <strong>Recap</strong>
         <template v-for="{ original, demo } in recaps" :key="original.id">
+          <span>{{ original.verdict ?? original.outcome }}</span>
+          <button v-for="issue in record.issues?.filter(i => i.stepId === original.id)" :key="issue.planId"
+                  @click="openIssue(issue.planId)">{{ issueLabel(issue) }}</button>
           <button v-if="demo" @click="seek(demo.id)">{{ original.label }} · Re-demo</button>
           <span v-else-if="original.recapSkipped">{{ original.label }} · Skipped</span>
           <template v-else>
@@ -291,9 +318,9 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
       </section>
       <div v-if="step && live" class="navigation">
         <div class="progress" aria-label="Published steps">
-          <button v-for="item in record.steps" :key="item.id" :class="{ live: item.id === live.id }"
+          <button v-for="item in record.steps" :key="item.id" :class="{ live: item.id === live.id }" :data-outcome="item.verdict ?? item.outcome"
                   :aria-current="item.id === step.id ? 'step' : undefined"
-                  :title="item.index + ' · ' + item.label + (!ended && item.id === live.id ? ' (live)' : '')"
+                  :title="item.index + ' · ' + item.label + ' · ' + (item.verdict ?? item.outcome) + (!ended && item.id === live.id ? ' (live)' : '')"
                   @click="seek(item.id)" />
         </div>
         <small>Alt+← / Alt+→ step · Alt+End {{ ended ? 'final position' : 'live' }}</small>
@@ -308,26 +335,44 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
       <span v-else-if="!record">{{ loadMessage || 'No active walkthrough' }}</span>
       <span v-else>Waiting for the first step…</span>
     </div>
-    <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
-               v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps, ...(record.layout === 'sidebar' ? { issues: record.issues } : {}) }" @jump="seek">
-      <div class="stage" :class="{ comparison: before }">
-        <template v-if="before">
-          <strong>Before</strong>
-          <strong>After</strong>
-          <img v-if="beforeImage" :src="beforeImage" :alt="before.label + ' before'">
-          <span v-else>{{ beforeMessage }}</span>
-        </template>
-        <StepContent :key="step.id + ended" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step">
-          <InkOverlay v-if="image" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />
-          <span v-else>{{ frameMessage }}</span>
-        </StepContent>
+    <div v-else class="presentation">
+      <div v-if="!ended" class="review-actions">
+        <button :disabled="!step.frameAttachmentId" @click="issueDetail = ''">Raise issue</button>
+        <button v-if="!step.frameAttachmentId" @click="issueDetail = ''">Just try this</button>
+        <button :disabled="!step.frameAttachmentId" @click="clearInk">Clear doodles</button>
+        <span role="status">{{ issueResult }}</span>
+        <dialog v-if="issueDetail !== null" :ref="showDialog" @cancel.prevent="!sendingComment && (issueDetail = null)">
+          <strong>{{ step.frameAttachmentId ? 'Raise issue' : 'Just try this' }}</strong>
+          <textarea v-model="issueDetail" :disabled="sendingComment" autofocus aria-label="Issue comment" :maxlength="WALKTHROUGH_COMMENT_LIMIT" />
+          <span v-if="step.suggestedMode">Presenter suggests {{ step.suggestedMode }}</span>
+          <button v-for="mode in modes" :key="mode" :disabled="!step.frameAttachmentId || sendingComment || !issueDetail.trim()"
+                  @click="fileIssue(mode)">{{ mode === 'wait' ? 'Fix now (wait)' : 'Add to queue' }}</button>
+          <button :disabled="sendingComment || !issueDetail.trim()" @click="fileIssue('try')">Just try this (no issue)</button>
+          <button :disabled="sendingComment" @click="issueDetail = null">Cancel</button>
+          <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
+        </dialog>
       </div>
-      <StepCard v-if="record.layout === 'frame'" :step="step" />
-    </component>
+      <component :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
+                 v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps, ...(record.layout === 'sidebar' ? { issues: record.issues } : {}) }" @jump="seek" @open-issue="openIssue">
+        <div class="stage" :class="{ comparison: before }">
+          <template v-if="before">
+            <strong>Before</strong>
+            <strong>After</strong>
+            <img v-if="beforeImage" :src="beforeImage" :alt="before.label + ' before'">
+            <span v-else>{{ beforeMessage }}</span>
+          </template>
+          <StepContent :key="step.id + ended" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step">
+            <InkOverlay v-if="image" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />
+            <span v-else>{{ frameMessage }}</span>
+          </StepContent>
+        </div>
+        <StepCard v-if="record.layout === 'frame'" :step="step" />
+      </component>
+    </div>
     <div v-if="record?.layout !== 'sidebar' && stepIssues.length" class="captions" aria-live="polite">
-      <div v-for="issue in stepIssues" :key="issue.planId">
+      <button v-for="issue in stepIssues" :key="issue.planId" @click="openIssue(issue.planId)">
         {{ issueLabel(issue) }}
-      </div>
+      </button>
     </div>
     <div v-if="step?.captions?.length" :key="step.id" ref="captions" class="captions" role="log" aria-label="Step captions">
       <div v-for="(line, index) in step.captions" :key="index">{{ line }}</div>
@@ -341,6 +386,13 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
 </template>
 
 <style scoped>
+.presentation { display: flex; flex-direction: column; min-height: 0; }
+.presentation > :last-child { flex: 1; min-height: 0; }
+.review-actions { display: flex; gap: 6px; padding: 4px; }
+dialog { color: var(--text-primary); background: var(--bg-primary); border: 1px solid currentColor; border-radius: 8px; }
+dialog textarea { display: block; width: 100%; min-height: 6em; margin-block: 10px; }
+.progress [data-outcome="fail"] { border-bottom: 3px solid var(--danger); }
+.progress [data-outcome="pass"] { border-bottom: 3px solid var(--status-coding); }
 .walkthrough {
   container-type: inline-size;
   display: grid;

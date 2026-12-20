@@ -24,9 +24,7 @@ import com.potatomotato.helm.R
 import com.potatomotato.helm.link.InkGesture
 import com.potatomotato.helm.link.WalkthroughClient
 import com.potatomotato.helm.ui.components.GhostButton
-import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSpacing
-import com.potatomotato.helm.wire.MAX_ISSUE_TITLE_LENGTH
 import com.potatomotato.helm.wire.InkFrame
 import com.potatomotato.helm.wire.InkPoint
 import com.potatomotato.helm.wire.MobileRecord.Walkthrough
@@ -37,6 +35,7 @@ import kotlin.math.abs
 
 @Composable
 internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClient, failure: (Boolean) -> Unit) {
+    val latest = androidx.compose.runtime.rememberUpdatedState(view)
     val draft = remember { mutableStateListOf<InkPoint>() }
     val label = stringResource(R.string.walk_ink)
     val color = remember(frame.color) { Color(android.graphics.Color.parseColor(frame.color)) }
@@ -46,6 +45,8 @@ internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClien
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    val current = latest.value
+                    if (current.status == "running") failure(!client.command(current, "pause"))
                     val gesture = InkGesture()
                     var failed = false
                     fun flush() {
@@ -113,27 +114,29 @@ internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClien
 @Composable
 internal fun InkActions(view: Walkthrough, client: WalkthroughClient, failure: (Boolean) -> Unit) {
     val frame = view.frame ?: return
-    var title by remember { mutableStateOf<String?>(null) }
-    val enabled = frame.frozen && frame.strokes.isNotEmpty()
-    if (title != null && enabled) {
-        OutlinedTextField(title.orEmpty(), { if (it.length <= MAX_ISSUE_TITLE_LENGTH) title = it }, Modifier.fillMaxWidth(),
-            singleLine = true, label = { Text(stringResource(R.string.walk_issue_title)) })
-    }
+    var detail by remember(frame.id) { mutableStateOf<String?>(null) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-        if (title == null || !enabled) {
-            GhostButton(stringResource(R.string.walk_undo), { failure(!client.command(view, "undo")) },
-                Modifier.weight(1f), enabled, compact = true)
-        } else {
-            GhostButton(stringResource(R.string.pairing_cancel), { title = null }, Modifier.weight(1f), compact = true)
-        }
-        GhostButton(stringResource(R.string.walk_issue), {
-            if (title == null) title = ""
-            else {
-                val sent = client.command(view, "issue", title.orEmpty().trim())
-                failure(!sent)
-                if (sent) title = null
-            }
-        }, Modifier.weight(1f), enabled && (title == null || !title.isNullOrBlank()),
-            contentColor = HelmColors.Accent, compact = true)
+        GhostButton(stringResource(R.string.walk_undo), { failure(!client.command(view, "undo")) },
+            Modifier.weight(1f), frame.frozen && frame.strokes.isNotEmpty(), compact = true)
+        GhostButton(stringResource(R.string.walk_clear), { failure(!client.command(view, "clear")) },
+            Modifier.weight(1f), compact = true)
+        GhostButton(stringResource(R.string.walk_issue), { detail = "" }, Modifier.weight(1f), compact = true)
     }
+    if (detail != null) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { detail = null },
+        title = { Text(stringResource(R.string.walk_issue)) },
+        text = {
+            OutlinedTextField(detail.orEmpty(), { if (it.length <= 4000) detail = it }, Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.walk_issue_title)) })
+        },
+        confirmButton = {
+            listOf("wait" to R.string.walk_fix, "queue" to R.string.walk_add_queue).forEach { (mode, label) ->
+                androidx.compose.material3.TextButton(enabled = !detail.isNullOrBlank(), onClick = {
+                    val sent = client.command(view, "issue", detail.orEmpty().trim(), mode)
+                    failure(!sent)
+                    if (sent) detail = null
+                }) { Text(stringResource(label)) }
+            }
+        },
+    )
 }

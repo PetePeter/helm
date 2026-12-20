@@ -73,6 +73,19 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, clo
             key(view.walkthroughId, view.stepId, view.frame?.id, view.image) {
                 Preview(view, client) { failed = it }
             }
+            if (view.stepId != null) Box {
+                var expanded by remember(view.stepId) { mutableStateOf(false) }
+                GhostButton(stringResource(R.string.walk_status, view.verdict ?: view.outcome, view.outcome),
+                    { expanded = true }, compact = true)
+                androidx.compose.material3.DropdownMenu(expanded, { expanded = false }) {
+                    listOf("pass", "fail", "reset").forEach { value ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(value) }, onClick = {
+                            expanded = false
+                            act("verdict", value)
+                        })
+                    }
+                }
+            }
             if (view.caption.isNotBlank()) Text(view.caption, color = HelmColors.Txt,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = HelmSpacing.Xl * 4).verticalScroll(rememberScrollState()))
             Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {

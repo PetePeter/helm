@@ -430,3 +430,17 @@ it('keeps the annotated frame pinned when a queued case becomes ready', async ()
   manager.updateStep(id, child.id, { seeding: false });
   expect(manager.getActive()).toMatchObject({ frozen: true, userViewedStepId: parent.id, liveStepId: child.id });
 });
+
+it('persists and resets reviewer overrides independently of agent edits and the live cursor', async () => {
+  const { id } = start();
+  const first = manager.addStep(id, step);
+  manager.addStep(id, step);
+  const deliver = vi.fn();
+  await manager.interject(id, first.id, 'verdict', 'fail', deliver);
+  expect(deliver).toHaveBeenCalledWith(expect.stringContaining('fail'), expect.objectContaining({ stepId: first.id, kind: 'verdict' }));
+  manager.updateStep(id, first.id, { outcome: 'pass' });
+  expect(reload().get(id)?.steps[0]).toMatchObject({ verdict: 'fail', outcome: 'pass' });
+  expect(() => manager.updateStep(id, first.id, { ...step, verdict: 'pass' } as typeof step)).toThrow();
+  await manager.interject(id, first.id, 'verdict', 'reset', deliver);
+  expect(reload().get(id)?.steps[0].verdict).toBeUndefined();
+});

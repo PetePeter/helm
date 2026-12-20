@@ -346,6 +346,7 @@ it('files agent bugs and exports an owned, ended review with durable images', as
   const framed = await call('alice', 'issue_file', { ...input, stepId: next.stepId, frameId }) as { planId: string };
   expect(planAttachmentManager.list(framed.planId)).toHaveLength(1);
   expect(manager.getActive()?.frozen).toBe(true);
+  await manager.interject(id, next.stepId, 'verdict', 'pass', async () => {});
   await call('alice', 'step_update', { stepId, outcome: 'pass', note: 'Rows restored' });
   await call('alice', 'end');
   expect(new WalkthroughManager(createWalkthroughStore(dir)).get(id)?.issues?.[1].author).toBe('agent');
@@ -362,6 +363,8 @@ it('files agent bugs and exports an owned, ended review with durable images', as
   }
   expect(body).toContain(' · ');
   expect(body).toContain('Open — Rows restored');
+  expect(body).toContain('Outcome: pass (reviewer override, agent: fail)');
+  expect(body).toContain('Next —');
   expect(body).toContain(' · agent · ');
   const rendered = renderArtifact('markdown', body);
   expect(rendered).not.toContain('<script>');

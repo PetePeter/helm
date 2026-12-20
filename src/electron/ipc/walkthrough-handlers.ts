@@ -63,19 +63,19 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send, ow
     manager.freeze(id, stepId, frameId);
   });
   ipc.handle('walkthrough:ink', (_, sessionId: string, id: string, stepId: string, frameId: string,
-                                 action: InkStroke | 'undo', color?: string) => {
+                                 action: InkStroke | 'undo' | 'clear', color?: string) => {
     owned(sessionId, id);
     manager.ink(id, stepId, frameId, action, color);
   });
   ipc.handle('walkthrough:fileIssue', async (_, sessionId: string, id: string, stepId: string, frameId: string,
-                                             title: string, comment: string) => {
+                                             title: string, comment: string, mode?: CaseMode) => {
     owned(sessionId, id);
-    const { issue, push, text } = await manager.fileIssue(id, stepId, frameId, title, comment, { owner, flatten });
+    const { issue, push, text, caseStepId } = await manager.fileIssue(id, stepId, frameId, title, comment, { owner, flatten }, 'user', mode);
     if (!push) return true;
     // Delivery failure must never invite a retry of an already filed bug.
     try {
       const result = await send(sessionId, text, {
-        source: 'desktop', walkthrough: { walkthroughId: id, stepId, kind: 'comment' },
+        source: 'desktop', walkthrough: { walkthroughId: id, stepId, kind: mode ? 'case' : 'comment', mode, caseStepId },
       });
       if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');
       return true;

@@ -11,6 +11,7 @@ export interface WalkthroughStep {
   label: string;
   path: string;
   intent: string;
+  verdict?: 'pass' | 'fail';
   outcome: 'pending' | 'pass' | 'fail' | 'evidence';
   note: string;
   content?: { format: 'md' | 'html'; body: string };
@@ -56,7 +57,7 @@ export interface Annotation {
 }
 
 export const WALKTHROUGH_COMMENT_LIMIT = 4_000;
-export type InterjectionKind = 'answer' | 'issue' | 'case' | 'comment' | 'pause' | 'resume';
+export type InterjectionKind = 'verdict' | 'answer' | 'issue' | 'case' | 'comment' | 'pause' | 'resume';
 export interface WalkthroughContext {
   walkthroughId: string;
   stepId: string | null;
@@ -69,6 +70,7 @@ export interface WalkthroughContext {
 export const ISSUE_STATUSES = ['investigating', 'planned', 'no factory', 'building', 'blocked', 'fixed'] as const;
 
 export interface WalkthroughIssue {
+  caseStepId?: string;
   author?: 'agent' | 'user';
   title?: string;
   detail?: string;
@@ -111,7 +113,7 @@ export interface Walkthrough {
 }
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };
-export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'recapOf' | 'recapSkipped' | 'parentStepId' | 'caseMode' | 'captions' | 'frames'>>;
+export type StepUpdate = Partial<Omit<WalkthroughStep, 'verdict' | 'id' | 'index' | 'recapOf' | 'recapSkipped' | 'parentStepId' | 'caseMode' | 'captions' | 'frames'>>;
 export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId' | 'recapOf'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
 
 export function recapRows(record: Walkthrough) {

@@ -52,11 +52,20 @@ class WalkthroughClient(private val send: (ByteArray) -> Boolean) {
         if (negotiatedProtocol() < 6 || state.value != view) return false
         val command = target(view, action)
         when (action) {
-            "undo", "issue" -> {
+            "verdict" -> {
+                if (view.stepId == null || text !in listOf("pass", "fail", "reset")) return false
+                command.put("text", text)
+            }
+            "clear", "undo", "issue" -> {
                 val frame = view.frame ?: return false
-                if (!frame.frozen || frame.strokes.isEmpty()) return false
+                if ((action == "undo" || (action == "issue" && mode == null)) &&
+                    (!frame.frozen || frame.strokes.isEmpty())) return false
                 command.put("frameId", frame.id)
-                if (action == "issue") {
+                if (action == "issue" && mode != null) {
+                    if (mode !in listOf("wait", "queue") || text.isBlank() || text.length > 4000) return false
+                    command.put("title", text.trim().replace('\n', ' ').replace('\r', ' ').take(MAX_ISSUE_TITLE_LENGTH))
+                        .put("text", text).put("mode", mode)
+                } else if (action == "issue") {
                     if (text.isBlank() || text.length > MAX_ISSUE_TITLE_LENGTH || '\n' in text || '\r' in text) return false
                     command.put("title", text).put("text", "")
                 }

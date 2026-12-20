@@ -253,12 +253,15 @@ export type MobileWalkthroughCommand = WalkthroughTarget & { t: 'walkthrough_com
   | { action: 'comment'; text: string }
   | { action: 'case'; text: string; mode: CaseMode }
   | { action: 'stroke'; frameId: string; stroke: InkStroke; color: string; strokeId?: string; offset?: number }
-  | { action: 'undo'; frameId: string }
-  | { action: 'issue'; frameId: string; title: string; text: string }
+  | { action: 'verdict'; text: 'reset' | 'pass' | 'fail' }
+  | { action: 'undo' | 'clear'; frameId: string }
+  | { action: 'issue'; mode?: CaseMode; frameId: string; title: string; text: string }
 );
 
 export interface MobileWalkthroughState extends WalkthroughTarget {
   t: 'walkthrough_state';
+  outcome?: string;
+  verdict?: 'pass' | 'fail';
   sessionId: string;
   title: string;
   status: WalkthroughStatus;
@@ -634,9 +637,11 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
         case 'comment': case 'case':
           return isString(command.text) && command.text.trim() && command.text.length <= WALKTHROUGH_COMMENT_LIMIT
             && (command.action === 'comment' || command.mode === 'wait' || command.mode === 'queue') ? command : null;
-        case 'undo': return isString(command.frameId) ? command : null;
+        case 'verdict': return ['pass', 'fail', 'reset'].includes(command.text) ? command : null;
+        case 'clear': case 'undo': return isString(command.frameId) ? command : null;
         case 'issue':
-          return isString(command.frameId) && isString(command.title) && command.title.trim()
+          return (command.mode === undefined || command.mode === 'wait' || command.mode === 'queue')
+            && isString(command.frameId) && isString(command.title) && command.title.trim()
             && command.title.length <= MAX_ISSUE_TITLE_LENGTH && !/[\r\n]/.test(command.title)
             && isString(command.text) && command.text.length <= WALKTHROUGH_COMMENT_LIMIT ? command : null;
         case 'stroke':

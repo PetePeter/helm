@@ -19,6 +19,7 @@ export function mirror(record: Walkthrough, deps: MobileWalkthrough, snapshot?: 
   const state: MobileWalkthroughState = {
     v: MOBILE_ENVELOPE_VERSION, t: 'walkthrough_state', walkthroughId: record.id,
     sessionId: record.sessionId, title: record.title.slice(0, 512), status: record.status,
+    outcome: step?.outcome, verdict: step?.verdict,
     layout: record.layout, stepId: step?.id ?? null, index: step?.index ?? 0, count: record.steps.length,
     label: step?.label.slice(0, 512) ?? '', caption: (step?.captions?.at(-1) || [step?.intent, step?.outcome, step?.note].filter(Boolean).join(' · ')).slice(0, 4000),
     liveIndex: record.steps.find(item => item.id === record.liveStepId)?.index ?? 0,
@@ -71,20 +72,23 @@ export async function control(record: Walkthrough, command: MobileWalkthroughCom
         { author: proxy, strokeId: command.strokeId, offset: command.offset });
       return;
     }
+    case 'clear':
+      if (stepId) manager.ink(id, stepId, command.frameId, 'clear', undefined, { author: proxy });
+      return;
     case 'undo':
       if (!record.frozen) return reply?.('undo_unfrozen');
       if (stepId) manager.ink(id, stepId, command.frameId, 'undo', undefined, { author: proxy });
       return;
     case 'issue': {
       if (!stepId || !issues) return;
-      const { push, text } = await manager.fileIssue(id, stepId, command.frameId, command.title, command.text, issues);
+      const { push, text, caseStepId } = await manager.fileIssue(id, stepId, command.frameId, command.title, command.text, issues, 'user', command.mode);
       if (push) await send(sessionId, text, {
-        senderSessionId: proxy, senderSessionName: proxy, walkthrough: { walkthroughId: id, stepId, kind: 'comment' },
+        senderSessionId: proxy, senderSessionName: proxy, walkthrough: { walkthroughId: id, stepId, kind: command.mode ? 'case' : 'comment', mode: command.mode, caseStepId },
       });
       return;
     }
     default:
-      await manager.interject(id, stepId, action, action === 'comment' || action === 'case' ? command.text : '',
+      await manager.interject(id, stepId, action, action === 'verdict' || action === 'comment' || action === 'case' ? command.text : '',
         async (text, walkthrough) => {
           const result = await send(sessionId, text, { senderSessionId: proxy, senderSessionName: proxy, walkthrough });
           if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');

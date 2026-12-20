@@ -19,6 +19,7 @@ sealed interface MobileRecord {
         val status: String, val layout: String, val waiting: Boolean, val queued: Boolean,
         val image: String?, val imageAspect: Float?, val frame: InkFrame? = null,
         val undoRefused: Boolean = false,
+        val outcome: String = "pending", val verdict: String? = null,
     ) : MobileRecord
 
     /** Phone -> Helm. A gated tool invocation. */

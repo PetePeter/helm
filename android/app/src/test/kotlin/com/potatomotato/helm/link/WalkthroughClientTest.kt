@@ -20,6 +20,24 @@ class WalkthroughClientTest {
         "attachment":{"frameId":"f","mime":"image/png","width":1080,"height":1440,"base64":"YWJj"}
     }""".toByteArray()) as Walkthrough
 
+    @Test fun reviewerControlsRequireV6AndRouteBothModes() {
+        for (version in 3..6) {
+            client.negotiatedProtocol = { version }
+            client.receive(view)
+            assertEquals(version == 6, client.command(view, "verdict", "fail"))
+            assertEquals(version == 6, client.command(view, "clear"))
+            for (mode in listOf("wait", "queue")) {
+                assertEquals(version == 6, client.command(view, "issue", "Empty rows", mode))
+                if (version == 6) {
+                    assertEquals(mode, sent.last().getString("mode"))
+                    assertEquals("Empty rows", sent.last().getString("text"))
+                }
+            }
+        }
+        assertEquals(4, sent.size)
+        assertFalse(client.command(view, "verdict", "evidence"))
+    }
+
     @Test fun decodesUndoRefusalForTheCurrentFrame() {
         val refusal = MobileEnvelope.decode("""{
             "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",

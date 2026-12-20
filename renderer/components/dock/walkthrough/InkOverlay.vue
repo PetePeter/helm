@@ -22,6 +22,7 @@ let previewReady = !!frameId;
 let draft: InkStroke | undefined;
 let pointer: number | undefined;
 let frozen: Promise<boolean>;
+let pausing = false;
 
 function loaded(event: Event) {
   const img = event.target as HTMLImageElement;
@@ -73,6 +74,12 @@ function start(event: PointerEvent) {
     return;
   }
   error.value = '';
+  if (props.record.status === 'running' && !pausing) {
+    pausing = true;
+    void walkthroughClient.walkthroughInterject(sessionId, id, stepId, 'pause', '').catch(() => {
+      error.value = 'Could not notify the presenter to pause. Check the pause control.';
+    }).finally(() => { pausing = false; });
+  }
   pointer = event.pointerId;
   canvas.value!.setPointerCapture(pointer);
   if (!frameId) {

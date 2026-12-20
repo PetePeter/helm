@@ -48,6 +48,7 @@ it('records and delivers once to the owner, including a previously viewed step',
   manager.addStep(record.id, { label: 'B', path: '', intent: '' });
   const submit = (kind: string, text = '', owner = 'owner') =>
     invoke('walkthrough:interject', owner, record.id, step.id, kind, text);
+  await expect(submit('verdict', 'fail', 'other')).rejects.toThrow(/session/);
   await expect(submit('pause', '', 'other')).rejects.toThrow(/session/);
   await expect(submit('comment', ' ')).rejects.toThrow();
   await expect(submit('bad')).rejects.toThrow();
@@ -68,6 +69,7 @@ it('records and delivers once to the owner, including a previously viewed step',
   await submit('resume');
   expect(manager.get(record.id)?.status).toBe('running');
   manager.end(record.id);
+  await expect(submit('verdict', 'pass')).rejects.toThrow(/ended/);
   await expect(submit('comment', 'late')).rejects.toThrow(/ended/);
   expect(send).toHaveBeenCalledTimes(3);
 });
@@ -387,6 +389,47 @@ it('rejects stale ink and rolls back attachment failures without failing the ste
   expect(planManager.delete).toHaveBeenCalledWith('uuid');
   expect(manager.getActive()!.steps[0].outcome).toBe('pending');
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['wait', 'queue'])('files a %s case with immutable ink and clears only local strokes', async mode => {
+  const { manager, record, step, invoke, send, planAttachmentManager } = issueSetup();
+  manager.ink(record.id, step.id, 'f', { tool: 'pen', points: [{ x: 5, y: 6 }] }, '#112233', { author: 'phone' });
+  await invoke('walkthrough:fileIssue', 'owner', record.id, step.id, 'f', 'Problem', 'Problem details', mode);
+  const active = manager.getActive()!;
+  expect(active.status).toBe(mode === 'wait' ? 'paused' : 'running');
+  expect(active.steps[1]).toMatchObject({ parentStepId: step.id, caseMode: mode });
+  expect(active.interjections?.at(-1)).toMatchObject({ kind: 'case', mode, caseStepId: active.steps[1].id });
+  expect(send).toHaveBeenCalled();
+  manager.setViewedStep(record.id, step.id);
+  expect(manager.getActive()?.frozen).toBeFalsy();
+  await invoke('walkthrough:ink', 'owner', record.id, step.id, 'f', 'clear');
+  expect(manager.getActive()?.annotations?.[0].strokes.map(s => s.author)).toEqual(['phone']);
+  expect(planAttachmentManager.add).toHaveBeenCalledTimes(1);
+});
+
+it('keeps Fix now paused when an earlier auto-pause notification fails late', async () => {
+  const { manager, record, step, invoke, send } = issueSetup();
+  let fail!: (err: Error) => void;
+  send.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const pending = invoke('walkthrough:interject', 'owner', record.id, step.id, 'pause', '');
+  await invoke('walkthrough:fileIssue', 'owner', record.id, step.id, 'f', 'Problem', 'Problem details', 'wait');
+  fail(new Error('offline'));
+  await expect(pending).rejects.toThrow('offline');
+  expect(manager.getActive()?.status).toBe('paused');
+  expect(() => manager.setStatus(record.id, 'running')).toThrow(/case/);
+  expect(() => manager.end(record.id)).toThrow(/case/);
+  const next = { label: 'Next', path: '', intent: '' };
+  expect(() => manager.addStep(record.id, next)).toThrow(/case/);
+  const caseId = manager.getActive()!.issues![0].caseStepId!;
+  manager.updateStep(record.id, caseId, { outcome: 'pass' });
+  expect(manager.addStep(record.id, next).label).toBe('Next');
+});
+
+it('retains the saved reviewer verdict on presenter delivery failure', async () => {
+  const { manager, invoke, record, step, send } = issueSetup();
+  send.mockResolvedValueOnce({ deliveryStatus: 'retry_failed' });
+  await expect(invoke('walkthrough:interject', 'owner', record.id, step.id, 'verdict', 'pass')).rejects.toThrow(/delivery/);
+  expect(manager.getActive()?.steps[0].verdict).toBe('pass');
 });
 
 it.each([false, true])('holds intake behind cold Codex role submission and rechecks pause (%s)', async paused => {
