@@ -1,0 +1,13 @@
+.pass { --outcome: var(--status-coding); }
+.fail { --outcome: var(--danger); }
+.pending { --outcome: var(--status-blocked); }
+.evidence { --outcome: var(--status-review); }
+.badge {
+  color: var(--outcome);
+  border: 1px solid;
+  border-radius: .4em;
+  padding: .1em .45em;
+  font-size: .85em;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}

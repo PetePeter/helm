@@ -3,12 +3,45 @@ import { computed, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
+import type { WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import SlideLayout from './walkthrough/SlideLayout.vue';
+import SidebarLayout from './walkthrough/SidebarLayout.vue';
+import StepCard from './walkthrough/StepCard.vue';
 
 const app = useAppStore();
 const store = useWalkthroughStore();
 const session = computed(() => app.state.activeSessionId);
 const record = computed(() => session.value ? store.active(session.value) : null);
-const step = computed(() => record.value?.steps.at(-1));
+const viewedId = ref<string>();
+const step = computed(() => record.value?.steps.find(item => item.id === viewedId.value) ?? record.value?.steps.at(-1));
+const layouts = { frame: 'div', slides: SlideLayout, sidebar: SidebarLayout };
+const pendingLayout = ref<WalkthroughLayout>();
+const layoutError = ref('');
+
+watch(() => record.value?.id, () => {
+  viewedId.value = undefined;
+  pendingLayout.value = undefined;
+  layoutError.value = '';
+});
+
+async function changeLayout(event: Event) {
+  const active = record.value;
+  if (!active) return;
+  const select = event.target as HTMLSelectElement;
+  const layout = select.value as WalkthroughLayout;
+  // The store receives the published record, including any concurrent step updates.
+  pendingLayout.value = layout;
+  layoutError.value = '';
+  try {
+    await walkthroughClient.walkthroughSetLayout(active.sessionId, active.id, layout);
+  } catch (error) {
+    console.error('Walkthrough layout failed', error);
+    if (record.value?.id === active.id) layoutError.value = 'Could not save the layout. Try again.';
+  } finally {
+    if (record.value?.id === active.id) pendingLayout.value = undefined;
+  }
+}
+
 const loadMessage = ref('');
 const frameMessage = ref('');
 const image = ref('');
@@ -52,24 +85,26 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
       <input :key="record.id" aria-label="Walkthrough input" placeholder="Type or dictate…">
-      <select aria-label="Layout">
-        <option>Frame</option>
-        <option disabled>Slides</option>
-        <option disabled>Sidebar</option>
+      <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
+        <option value="frame">Frame</option>
+        <option value="slides">Slides</option>
+        <option value="sidebar">Sidebar</option>
       </select>
+      <span v-if="layoutError" role="alert">{{ layoutError }}</span>
     </header>
-    <div class="stage">
+    <div v-if="!record || !step" class="stage empty">
       <span v-if="!session">Select a session to view its walkthrough.</span>
       <span v-else-if="!record">{{ loadMessage || 'No active walkthrough' }}</span>
-      <span v-else-if="!step">Waiting for the first step…</span>
-      <img v-else-if="image" :src="image" :alt="step.label" @error="image = ''; frameMessage = 'Could not display this frame.'">
-      <span v-else>{{ frameMessage }}</span>
+      <span v-else>Waiting for the first step…</span>
     </div>
-    <footer v-if="step" aria-live="polite">
-      <div><small>How I got here</small>{{ step.path }}</div>
-      <div><small>What I'm showing</small><b>{{ step.label }}</b> {{ step.intent }}</div>
-      <div><small>Outcome</small><b class="badge" :class="step.outcome">{{ step.outcome }}</b> {{ step.note }}</div>
-    </footer>
+    <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
+               v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps }" @jump="viewedId = $event">
+      <div class="stage">
+        <img v-if="image" :src="image" :alt="step.label" @error="image = ''; frameMessage = 'Could not display this frame.'">
+        <span v-else>{{ frameMessage }}</span>
+      </div>
+      <StepCard v-if="record.layout === 'frame'" :step="step" />
+    </component>
   </section>
 </template>
 
@@ -77,14 +112,14 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
 .walkthrough {
   container-type: inline-size;
   display: grid;
-  grid-template-rows: auto minmax(100px, 1fr) auto;
+  grid-template-rows: auto minmax(100px, 1fr);
   height: 100%;
   overflow: auto;
   background: var(--bg-primary);
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
-header, footer {
+header {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -105,8 +140,14 @@ input, select {
   border-radius: 8px;
 }
 input { flex: 1 1 14em; }
+.empty { grid-row: 2; }
+.frame {
+  display: grid;
+  grid-template-rows: minmax(100px, 1fr) auto;
+  overflow: auto;
+}
 .stage {
-  grid-row: 2;
+  min-height: 0;
   display: grid;
   place-items: center;
   grid-template: 100% / 100%;
@@ -116,29 +157,14 @@ input { flex: 1 1 14em; }
   font-size: 18px;
 }
 img { width: 100%; height: 100%; object-fit: contain; }
-footer {
-  display: grid;
-  grid-template-columns: 1fr 1.3fr 1fr;
-  align-items: start;
-  gap: 2cqw;
-  padding: 1em 3%;
-  line-height: 1.4;
-  font-size: clamp(18px, 2cqw, 32px);
-  border-top: 1px solid var(--border);
-}
-small, .source, .badge {
+.source {
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: .06em;
   color: var(--accent);
-}
-small { display: block; font-size: .75em; margin-bottom: .4em; }
-.source, .badge { border: 1px solid; border-radius: .4em; padding: .1em .45em; font-size: .85em; }
-.pass { color: var(--status-coding); }
-.fail { color: var(--danger); }
-.pending { color: var(--status-blocked); }
-.evidence { color: var(--status-review); }
-@container (max-width: 600px) {
-  footer { grid-template-columns: 1fr; }
+  border: 1px solid;
+  border-radius: .4em;
+  padding: .1em .45em;
+  font-size: .85em;
 }
 </style>
