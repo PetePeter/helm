@@ -69,6 +69,18 @@ export class HelmWalkthroughService {
     return this.manager.updateStep(active.id, stepId, patch);
   }
 
+  waitInput(sessionId: string, timeoutMs?: number) {
+    return this.manager.waitInput(this.owned(sessionId).id, timeoutMs);
+  }
+
+  narrate(sessionId: string, text: string, stepId?: string) {
+    return this.manager.narrate(this.owned(sessionId).id, text, stepId);
+  }
+
+  ask(sessionId: string, question: string, options: string[]) {
+    return this.manager.ask(this.owned(sessionId).id, question, options);
+  }
+
   followUser(sessionId: string, follow: boolean) {
     return this.manager.followUser(this.owned(sessionId).id, follow);
   }

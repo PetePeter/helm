@@ -62,6 +62,10 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession, send }: 
     owned(sessionId, id);
     manager.ink(id, stepId, frameId, action, color);
   });
+  ipc.handle('walkthrough:answer', (_, sessionId: string, id: string, questionId: string, option: string) => {
+    owned(sessionId, id);
+    manager.answer(id, questionId, option);
+  });
   ipc.handle('walkthrough:interject', async (_, sessionId: string, id: string, stepId: string | null,
     kind: InterjectionKind, input: string, mode?: CaseMode) => {
     owned(sessionId, id);

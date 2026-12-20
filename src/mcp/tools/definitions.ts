@@ -1425,6 +1425,38 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'walkthrough_wait_input',
+    title: 'Wait for Walkthrough Input',
+    description: 'Wait for one input or {timeout:true}. Defaults to 120000 ms. A pending wait replaces push delivery. Answers queue until read. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { timeoutMs: { type: 'integer', minimum: 0, maximum: 120000 } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_narrate',
+    title: 'Narrate Walkthrough',
+    description: 'Append a plain text caption to the live step or a specified step. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { text: { type: 'string' }, stepId: { type: 'string' } },
+      required: ['text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'walkthrough_ask',
+    title: 'Ask Walkthrough Question',
+    description: 'Show one question with distinct answer options. Read the answer with walkthrough_wait_input. Owner only.',
+    inputSchema: {
+      type: 'object',
+      properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' }, minItems: 1, uniqueItems: true } },
+      required: ['question', 'options'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'walkthrough_follow_user',
     title: 'Follow Walkthrough User',
     description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.',

@@ -1070,6 +1070,15 @@ export async function callMcpTool(
           ...(args.outcome !== undefined ? { outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome') } : {}),
           ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
         }, ...walkthroughPaths(args));
+      case 'walkthrough_wait_input':
+        if (args.timeoutMs !== undefined && typeof args.timeoutMs !== 'number') throw new Error('Invalid timeoutMs');
+        return service.walkthrough.waitInput(requireCallerSession(authContext, name), args.timeoutMs);
+      case 'walkthrough_narrate':
+        return service.walkthrough.narrate(requireCallerSession(authContext, name),
+          asString(args.text, 'text is required'), args.stepId === undefined ? undefined : asString(args.stepId, 'Invalid stepId'));
+      case 'walkthrough_ask':
+        return service.walkthrough.ask(requireCallerSession(authContext, name),
+          asString(args.question, 'question is required'), asStringArray(args.options, 'options must be strings'));
       case 'walkthrough_follow_user':
         if (typeof args.follow !== 'boolean') throw new Error('follow must be a boolean');
         return service.walkthrough.followUser(requireCallerSession(authContext, name), args.follow);

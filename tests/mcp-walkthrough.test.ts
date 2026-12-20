@@ -22,6 +22,73 @@ function setup() {
 }
 
 
+it('persists live and targeted captions and protects an outstanding decision', async () => {
+  const { call, dir, manager } = setup();
+  await call('alice', 'start', start);
+  await expect(call('alice', 'narrate', { text: 'Early' })).rejects.toThrow(/step/);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  await call('alice', 'step', step);
+  manager.setViewedStep(manager.getActive()!.id, stepId);
+  await call('alice', 'narrate', { text: 'Live' });
+  await call('alice', 'narrate', { text: 'First', stepId });
+  await call('alice', 'narrate', { text: 'Second', stepId });
+  await expect(call('alice', 'narrate', { text: 'Oops', stepId: 'missing' })).rejects.toThrow(/step/);
+  const question = { question: 'Proceed?', options: ['Yes', 'No'] };
+  for (const options of [[], [' '], ['Yes', ' Yes '], [1]]) {
+    await expect(call('alice', 'ask', { ...question, options })).rejects.toThrow(/options/);
+  }
+  await call('alice', 'ask', question);
+  await expect(call('alice', 'ask', question)).rejects.toThrow(/pending/);
+  const restored = new WalkthroughManager(createWalkthroughStore(dir));
+  expect(restored.getActive()).toMatchObject({
+    steps: [{ captions: ['First', 'Second'] }, { captions: ['Live'] }], pendingQuestion: question,
+  });
+  expect(restored.end(restored.getActive()!.id).pendingQuestion).toBeUndefined();
+});
+
+it('routes input to a waiting owner or push exactly once and releases waits at end', async () => {
+  const { call, manager } = setup();
+  await call('alice', 'start', start);
+  const { stepId } = await call('alice', 'step', step) as { stepId: string };
+  const id = manager.getActive()!.id;
+  const pushed: string[] = [];
+  const send = async (text: string) => { pushed.push(text); };
+  const wait = (timeoutMs = 120000) => call('alice', 'wait_input', { timeoutMs });
+  for (const invalid of [-1, 120001, 1.5, '5', null]) {
+    await expect(call('alice', 'wait_input', { timeoutMs: invalid })).rejects.toThrow(/timeoutMs/);
+  }
+  const pending = wait();
+  await expect(wait()).rejects.toThrow(/pending/);
+  await manager.interject(id, stepId, 'comment', 'one', send);
+  await expect(pending).resolves.toMatchObject({ kind: 'comment', text: 'one', stepId });
+  await manager.interject(id, stepId, 'comment', 'two', send);
+  expect(pushed).toEqual(['two']);
+  await expect(wait(5)).resolves.toEqual({ timeout: true });
+  const extra = wait();
+  await manager.interject(id, stepId, 'case', 'try again', send, 'wait');
+  await expect(extra).resolves.toMatchObject({ kind: 'case', mode: 'wait', caseStepId: expect.any(String) });
+  expect(manager.getActive()?.status).toBe('paused');
+  expect(pushed).toEqual(['two']);
+  const last = wait();
+  await call('alice', 'end');
+  await expect(last).rejects.toThrow(/ended/);
+});
+
+it('reads queued answers in order once across reloads', async () => {
+  const { call, manager, dir } = setup();
+  await call('alice', 'start', start);
+  const id = manager.getActive()!.id;
+  for (const choice of ['Yes', 'No']) {
+    const { questionId } = await call('alice', 'ask', { question: 'Proceed?', options: ['Yes', 'No'] }) as { questionId: string };
+    manager.answer(id, questionId, choice);
+  }
+  for (const text of ['Yes', 'No']) {
+    const restored = new WalkthroughManager(createWalkthroughStore(dir));
+    await expect(restored.waitInput(id, 5)).resolves.toMatchObject({ kind: 'answer', text });
+  }
+  await expect(new WalkthroughManager(createWalkthroughStore(dir)).waitInput(id, 5)).resolves.toEqual({ timeout: true });
+});
+
 it('names the owner and walkthrough on every overlapping start, including paused', async () => {
   const { manager, call } = setup();
   const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
@@ -39,7 +106,8 @@ it('restricts mutations to the caller and supports reading ended history', async
   const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
   const { stepId } = await call('alice', 'step', step) as { stepId: string };
   const update = { stepId, outcome: 'pass', note: 'Visible' };
-  for (const [tool, args] of [['step', step], ['step_update', update], ['end', {}]] as const) {
+  for (const [tool, args] of [['step', step], ['step_update', update], ['narrate', { text: 'Caption' }],
+    ['ask', { question: 'Proceed?', options: ['Yes', 'No'] }], ['wait_input', { timeoutMs: 1 }], ['end', {}]] as const) {
     await expect(call('bob', tool, { ...args, sessionId: 'alice' })).rejects.toThrow(/owner/);
     await expect(call(undefined, tool, args)).rejects.toThrow(/session/);
   }

@@ -12,6 +12,7 @@ export function validStep(value: unknown): value is WalkthroughStep {
     && isAnyString(value.label) && isAnyString(value.path) && isAnyString(value.intent) && isAnyString(value.note)
     && (value.content === undefined || (isRecord(value.content) && isAnyString(value.content.body)
       && (value.content.format === 'md' || value.content.format === 'html')))
+    && (value.captions === undefined || (Array.isArray(value.captions) && value.captions.every(isString)))
     && (value.seeding === undefined || typeof value.seeding === 'boolean')
     && (value.caseMode === undefined || value.caseMode === 'wait' || value.caseMode === 'queue')
     && (value.suggestedMode === undefined || value.suggestedMode === 'wait' || value.suggestedMode === 'queue')
@@ -33,6 +34,11 @@ function validRecord(value: unknown): value is Walkthrough {
     && (value.source === 'live' || value.source === 'saved' || value.source === 'design')
     && ['running', 'paused', 'ended'].some(status => value.status === status)
     && ['frame', 'slides', 'sidebar'].some(layout => value.layout === layout)
+    && (value.pendingQuestion === undefined || (isRecord(value.pendingQuestion)
+      && isString(value.pendingQuestion.id) && isString(value.pendingQuestion.question)
+      && (value.pendingQuestion.stepId === null || isString(value.pendingQuestion.stepId))
+      && Array.isArray(value.pendingQuestion.options) && value.pendingQuestion.options.length > 0
+      && value.pendingQuestion.options.every(isString)))
     && (value.resumeAfterCases === undefined || typeof value.resumeAfterCases === 'boolean')
     && (value.frozen === undefined || typeof value.frozen === 'boolean')
     && (value.annotations === undefined || (Array.isArray(value.annotations)
@@ -41,10 +47,12 @@ function validRecord(value: unknown): value is Walkthrough {
         && a.strokes.every(validStroke))))
     && (value.interjections === undefined || (Array.isArray(value.interjections)
       && value.interjections.every(item => isRecord(item) && isNumber(item.at) && isString(item.text)
+        && (item.delivered === undefined || typeof item.delivered === 'boolean')
         && (item.failed === undefined || typeof item.failed === 'boolean')
         && (item.stepId === null || isString(item.stepId))
         && ((item.kind === 'case' && (item.mode === 'wait' || item.mode === 'queue') && isString(item.caseStepId))
-          || item.kind === 'comment' || item.kind === 'pause' || item.kind === 'resume'))))
+          || (item.kind === 'answer' && isString(item.questionId))
+          || item.kind === 'issue' || item.kind === 'comment' || item.kind === 'pause' || item.kind === 'resume'))))
     && Array.isArray(value.steps) && value.steps.every(validStep);
 }
 

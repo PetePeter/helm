@@ -27,6 +27,28 @@ const draft = computed({
 const step = computed(() => session.value ? store.viewedStep(session.value) : null);
 const live = computed(() => session.value ? store.currentStep(session.value) : null);
 
+const captions = ref<HTMLElement>();
+watch([() => step.value?.id, () => step.value?.captions?.length], () => {
+  if (captions.value) captions.value.scrollTop = captions.value.scrollHeight;
+}, { flush: 'post' });
+
+const answering = ref<string>();
+const question = computed(() => ended.value ? undefined : record.value?.pendingQuestion);
+
+async function answer(questionId: string, option: string) {
+  const active = record.value;
+  if (!active || question.value?.id !== questionId || answering.value === questionId) return;
+  answering.value = questionId;
+  feedbackError.value = '';
+  try {
+    await walkthroughClient.walkthroughAnswer(active.sessionId, active.id, questionId, option);
+  } catch {
+    if (question.value?.id === questionId) feedbackError.value = 'Could not send your answer. Try again.';
+  } finally {
+    if (answering.value === questionId) answering.value = undefined;
+  }
+}
+
 const modes = ['wait', 'queue'] as const;
 const cases = computed(() => stepRows(record.value?.steps ?? []).filter(({ item }) => item.caseMode && item.outcome === 'pending'));
 const sendingComment = ref(false);
@@ -200,6 +222,14 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       </div>
       <StepCard v-if="record.layout === 'frame'" :step="step" />
     </component>
+    <div v-if="step?.captions?.length" :key="step.id" ref="captions" class="captions" role="log" aria-label="Step captions">
+      <div v-for="(line, index) in step.captions" :key="index">{{ line }}</div>
+    </div>
+    <div v-if="question" :key="question.id" class="question" role="group" :aria-label="question.question">
+      <strong>{{ question.question }}</strong>
+      <button v-for="option in question.options" :key="option" :disabled="answering === question.id"
+              @click="answer(question.id, option)">{{ option }}</button>
+    </div>
   </section>
 </template>
 
@@ -214,6 +244,16 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
+.captions, .question {
+  padding: 10px 2%;
+  border-top: 1px solid var(--border);
+  font-size: clamp(16px, 1.6cqw, 23px);
+  max-height: 8em;
+  overflow: auto;
+}
+.captions { white-space: pre-wrap; line-height: 1.5; }
+.question { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--bg-secondary); }
+.question button { border-radius: 1.5em; padding: .4em 1em; cursor: pointer; }
 header {
   display: flex;
   align-items: center;
@@ -256,7 +296,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 .seek-banner button { margin-left: auto; background: transparent; color: var(--accent); cursor: pointer; }
 strong { flex: 1 1 12em; }
 header span { white-space: nowrap; }
-header > button, input, select {
+header > button, .question button, input, select {
   min-width: 0;
   background: var(--bg-tertiary);
   color: inherit;

@@ -14,6 +14,7 @@ export interface WalkthroughStep {
   content?: { format: 'md' | 'html'; body: string };
   frameAttachmentId?: string;
   parentStepId?: string;
+  captions?: string[];
   suggestedMode?: CaseMode;
   caseMode?: CaseMode;
   seeding?: boolean;
@@ -33,14 +34,22 @@ export interface Annotation {
 }
 
 export const WALKTHROUGH_COMMENT_LIMIT = 4_000;
-export type InterjectionKind = 'case' | 'comment' | 'pause' | 'resume';
+export type InterjectionKind = 'answer' | 'issue' | 'case' | 'comment' | 'pause' | 'resume';
 export interface WalkthroughContext {
   walkthroughId: string;
   stepId: string | null;
   kind: InterjectionKind;
   mode?: CaseMode;
   caseStepId?: string;
+  questionId?: string;
 }
+
+export type WalkthroughInput = Omit<WalkthroughContext, 'walkthroughId'> & {
+  text: string;
+  at: number;
+  failed?: boolean;
+  delivered?: boolean;
+};
 
 export interface Walkthrough {
   frozen?: boolean;
@@ -54,15 +63,16 @@ export interface Walkthrough {
   layout: WalkthroughLayout;
   createdAt: number;
   steps: WalkthroughStep[];
+  pendingQuestion?: { id: string; question: string; options: string[]; stepId: string | null };
   resumeAfterCases?: boolean;
-  interjections?: (Omit<WalkthroughContext, 'walkthroughId'> & { text: string; at: number; failed?: boolean })[];
+  interjections?: WalkthroughInput[];
   liveStepId?: string;
   userViewedStepId?: string;
   followingUser?: boolean;
 }
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };
-export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId' | 'caseMode'>>;
+export type StepUpdate = Partial<Omit<WalkthroughStep, 'id' | 'index' | 'parentStepId' | 'caseMode' | 'captions'>>;
 export type AddStep = Pick<WalkthroughStep, 'label' | 'path' | 'intent' | 'parentStepId'> & Omit<StepUpdate, 'seeding' | 'suggestedMode'>;
 
 export function waitingForCase(record: Walkthrough): boolean {

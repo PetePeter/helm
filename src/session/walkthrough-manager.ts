@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { WalkthroughFrameStore } from './walkthrough-frame-store.js';
 import type {
-  InkStroke, InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughContext, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
+  WalkthroughInput, InkStroke, InterjectionKind, AddStep, StartWalkthrough, StepUpdate, Walkthrough, WalkthroughContext, WalkthroughLayout, WalkthroughStatus, WalkthroughStep,
 } from '../types/walkthrough.js';
 
 export interface WalkthroughStore {
@@ -67,6 +67,7 @@ export class WalkthroughManager extends EventEmitter {
     this.store.save(next);
     this.records = next;
     this.store.frames.deleteWalkthrough(id);
+    this.cancelWait(id);
     this.emit('walkthrough:deleted', id);
   }
 
@@ -130,6 +131,29 @@ export class WalkthroughManager extends EventEmitter {
     return structuredClone(step);
   }
 
+  narrate(id: string, text: string, stepId?: string) {
+    const record = this.editable(id);
+    const step = record.steps.find(item => item.id === (stepId ?? record.liveStepId));
+    if (!step) throw new Error('Unknown walkthrough step');
+    if (!text.trim()) throw new Error('Caption text is required');
+    (step.captions ??= []).push(text);
+    this.publish(record);
+    return { stepId: step.id };
+  }
+
+  ask(id: string, question: string, options: string[]) {
+    const record = this.editable(id);
+    if (record.pendingQuestion) throw new Error('A walkthrough question is already pending');
+    const choices = options.map(option => option.trim());
+    if (!question.trim() || !choices.length || choices.includes('') || new Set(choices).size !== choices.length) {
+      throw new Error('Expected a question and distinct, non-empty options');
+    }
+    const questionId = randomUUID();
+    record.pendingQuestion = { id: questionId, question, options: choices, stepId: record.liveStepId ?? null };
+    this.publish(record);
+    return { questionId };
+  }
+
   private releaseCasePause(record: Walkthrough) {
     if (record.resumeAfterCases && !waitingForCase(record)) {
       record.status = 'running';
@@ -138,18 +162,73 @@ export class WalkthroughManager extends EventEmitter {
     }
   }
 
+  // The sole active walkthrough allows one waiter. Reject overlapping waits; only answers queue FIFO.
+  // Reserve an input before notifying listeners,
+  // so a reentrant wait cannot also claim a push or another wait's answer.
+  private waiter?: { id: string; resolve: (input: WalkthroughInput) => void; reject: (error: Error) => void };
+
+  async waitInput(id: string, timeoutMs = 120_000): Promise<WalkthroughInput | { timeout: true }> {
+    const record = this.editable(id);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 120_000) {
+      throw new Error('timeoutMs must be an integer from 0 to 120000');
+    }
+    if (this.waiter) throw new Error('An input wait is already pending');
+    // Legacy events without the flag already went through push.
+    const queued = record.interjections?.find(item => item.delivered === false && !item.failed);
+    if (queued) {
+      queued.delivered = true;
+      this.publish(record);
+      return structuredClone(queued);
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiter = undefined;
+        resolve({ timeout: true });
+      }, timeoutMs);
+      this.waiter = {
+        id,
+        resolve: input => { clearTimeout(timer); resolve(input); },
+        reject: error => { clearTimeout(timer); reject(error); },
+      };
+    });
+  }
+
+  private cancelWait(id: string) {
+    if (this.waiter?.id !== id) return;
+    this.waiter.reject(new Error('Walkthrough has ended'));
+    this.waiter = undefined;
+  }
+
+  answer(id: string, questionId: string, option: string) {
+    const record = this.editable(id);
+    const pending = record.pendingQuestion;
+    if (!pending || pending.id !== questionId) throw new Error('Stale walkthrough question');
+    if (!pending.options.includes(option)) throw new Error('Invalid answer option');
+    delete record.pendingQuestion;
+    this.recordInput(record, { kind: 'answer', questionId, stepId: pending.stepId, text: option, at: Date.now() });
+  }
+
+  private recordInput(record: Walkthrough, input: WalkthroughInput) {
+    const waiter = this.waiter?.id === record.id ? this.waiter : undefined;
+    const push = !waiter && input.kind !== 'answer';
+    input.delivered = !!waiter || push;
+    (record.interjections ??= []).push(input);
+    this.publish(record, waiter ? input : undefined);
+    return push;
+  }
+
   private readonly pendingControls = new Set<string>();
 
   async interject(id: string, stepId: string | null, kind: InterjectionKind, input: string,
     deliver: (text: string, context: WalkthroughContext) => Promise<void>, mode?: CaseMode) {
     const record = this.editable(id);
     if (stepId !== (record.userViewedStepId ?? record.liveStepId ?? null)) throw new Error('Step is no longer viewed');
-    const control = kind !== 'comment';
+    const control = kind !== 'comment' && kind !== 'issue';
     if (control && this.pendingControls.has(id)) throw new Error('Walkthrough control already pending');
     const { status, followingUser } = record;
     let text: string;
     let caseStepId: string | undefined;
-    if (kind === 'comment' || kind === 'case') {
+    if (kind === 'comment' || kind === 'issue' || kind === 'case') {
       if (typeof input !== 'string' || !input.trim()) throw new Error('Empty walkthrough comment');
       if (input.length > WALKTHROUGH_COMMENT_LIMIT) throw new Error(`Comment exceeds ${WALKTHROUGH_COMMENT_LIMIT} characters`);
       text = input;
@@ -179,11 +258,10 @@ export class WalkthroughManager extends EventEmitter {
     }
     const context = { kind, stepId, ...(caseStepId ? { caseStepId, mode } : {}) };
     const event = { ...context, text, at: Date.now() };
-    const index = (record.interjections ??= []).push(event) - 1;
+    const index = record.interjections?.length ?? 0;
     if (control) this.pendingControls.add(id);
     try {
-      this.publish(record);
-      await deliver(text, { walkthroughId: id, ...context });
+      if (this.recordInput(record, event)) await deliver(text, { walkthroughId: id, ...context });
     } catch (error) {
       // Re-read after delivery so new steps, seeks and concurrent comments survive.
       const latest = this.get(id);
@@ -211,6 +289,7 @@ export class WalkthroughManager extends EventEmitter {
 
   setStatus(id: string, status: WalkthroughStatus): Walkthrough {
     const record = this.editable(id);
+    if (status === 'ended') delete record.pendingQuestion;
     if (status === 'running' && waitingForCase(record)) throw new Error('Waiting for an extra case outcome');
     if (status === 'paused') delete record.resumeAfterCases;
     if (status !== 'paused') delete record.followingUser;
@@ -327,7 +406,7 @@ export class WalkthroughManager extends EventEmitter {
     return record;
   }
 
-  private publish(record: Walkthrough): Walkthrough {
+  private publish(record: Walkthrough, waitingInput?: WalkthroughInput): Walkthrough {
     // Seeking through history must not promote an older review above a newer one.
     const next = this.records.slice();
     const index = next.findIndex(item => item.id === record.id);
@@ -335,6 +414,11 @@ export class WalkthroughManager extends EventEmitter {
     else next[index] = record;
     this.store.save(next);
     this.records = next;
+    if (record.status === 'ended') this.cancelWait(record.id);
+    if (waitingInput) {
+      this.waiter?.resolve(structuredClone(waitingInput));
+      this.waiter = undefined;
+    }
     this.emit('walkthrough:changed', structuredClone(record));
     return structuredClone(record);
   }

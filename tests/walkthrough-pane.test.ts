@@ -21,6 +21,7 @@ vi.mock('../renderer/ipc/clients.js', () => ({
       const record = store.displayed(session)!;
       store.bySession.set(session, { ...record, userViewedStepId: target ?? record.steps.at(-1)?.id });
     }),
+    walkthroughAnswer: vi.fn(),
     walkthroughCapture: vi.fn(async () => ({ frameId: 'snap', width: 800, height: 600 })),
     walkthroughFreeze: vi.fn(async () => {}),
     walkthroughInk: vi.fn(async () => {}),
@@ -49,6 +50,13 @@ it('follows published frames, captions and outcome changes without replacing the
   for (const field of ['Patient list', 'Step 1 / 1', 'Paging', 'Login → Patients', 'Check rows', 'Five rows']) {
     expect(pane.text()).toContain(field);
   }
+  store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], captions: ['<b>Plain</b>', 'Next'] }],
+    pendingQuestion: { id: 'q', question: 'Continue?', options: ['Yes', 'No'], stepId: 'one' } });
+  await flushPromises();
+  expect(pane.get('[role="log"]').text()).toContain('<b>Plain</b>');
+  expect(pane.text()).toContain('Continue?');
+  await pane.get('.question button').trigger('click');
+  expect(walkthroughClient.walkthroughAnswer).toHaveBeenCalledWith('s', 'w', 'q', 'Yes');
   expect(pane.get('img').attributes('src')).toBe('data:image/png;base64,AAAA');
   const img = pane.get('img');
   Object.defineProperties(img.element, { naturalWidth: { value: 800 }, naturalHeight: { value: 600 } });

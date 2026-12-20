@@ -16,6 +16,21 @@ function setup() {
   return { send, manager, record, invoke };
 }
 
+it('accepts only a current chip from the owner and routes it exclusively to wait_input', async () => {
+  const { manager, record, invoke, send } = setup();
+  const { questionId } = manager.ask(record.id, 'Continue?', ['Yes', 'No']);
+  const answer = (session: string, id: string, value: string) => invoke('walkthrough:answer', session, record.id, id, value);
+  await expect(answer('other', questionId, 'Yes')).rejects.toThrow(/session/);
+  await expect(answer('owner', 'old', 'Yes')).rejects.toThrow(/question/);
+  await expect(answer('owner', questionId, 'Maybe')).rejects.toThrow(/option/);
+  const waiting = manager.waitInput(record.id, 1000);
+  await answer('owner', questionId, 'Yes');
+  await expect(waiting).resolves.toMatchObject({ kind: 'answer', questionId, text: 'Yes' });
+  await expect(answer('owner', questionId, 'Yes')).rejects.toThrow(/question/);
+  expect(send).not.toHaveBeenCalled();
+  expect(manager.getActive()?.pendingQuestion).toBeUndefined();
+});
+
 it('records and delivers once to the owner, including a previously viewed step', async () => {
   const { send, manager, record, invoke } = setup();
   const step = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
@@ -34,7 +49,7 @@ it('records and delivers once to the owner, including a previously viewed step',
     source: 'desktop', walkthrough: { walkthroughId: record.id, stepId: step.id, kind: 'comment' },
   });
   expect(manager.get(record.id)?.interjections).toEqual([
-    { kind: 'comment', stepId: step.id, text: '100 patients', at: expect.any(Number) },
+    { kind: 'comment', stepId: step.id, text: '100 patients', delivered: true, at: expect.any(Number) },
   ]);
   await submit('pause');
   expect(manager.get(record.id)?.status).toBe('paused');
