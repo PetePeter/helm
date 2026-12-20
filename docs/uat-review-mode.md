@@ -33,6 +33,8 @@ The pane can show any of three layouts, and the user can switch between them at 
 2. One slide per step, showing the screenshot, the check and the verdict.
 3. The live app with a step list in a sidebar.
 
+**Seeking:** the user can move freely between steps (slides) already published. When the agent is running, seeking only changes what the user views; the live position stays with the agent and the user can jump back to it. When paused, the agent controls whether its position follows the user's seek.
+
 ## The step record
 
 For every step the agent records:
@@ -40,6 +42,8 @@ For every step the agent records:
 - **Path:** how it reached this screen.
 - **Intent:** what it is about to demonstrate.
 - **Outcome:** the result (pass, fail or needs evidence).
+
+- **Content (optional):** a Markdown or HTML body for the step. In a problem-solving walkthrough the agent is encouraged to explain with diagrams or graphs (for example Mermaid) rather than prose alone. The body is AI-authored, so it renders contained like an artifact (opaque-origin document under its own CSP).
 
 This record is what the agent narrates, what drives the slides and sidebar, and what the end recap draws on.
 
