@@ -1,3 +1,7 @@
+import { scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
+import { deliverPromptSequenceToSession } from '../src/session/sequence-delivery.js';
+import { promptSubmitSignal } from '../src/session/prompt-submit-signal.js';
+import { PtyManager } from '../src/session/pty-manager.js';
 import { expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { bindWalkthroughIssues } from '../src/session/walkthrough-issues.js';
@@ -193,7 +197,7 @@ function trackedIssue(active = true, readyIds: string[] = []) {
     transition('ready');
     return plan;
   });
-  const notify = vi.fn(async () => ({}));
+  const notify = vi.fn(async (_id: string, _text: string) => ({}));
   const factory = { id: 'factory', paused: false };
   const factories = new EventEmitter();
   const sessions = new EventEmitter();
@@ -201,13 +205,17 @@ function trackedIssue(active = true, readyIds: string[] = []) {
     ? readyIds.map(id => ({ ...plan, id, humanId: id, status: 'ready' }))
     : [plan];
   const intake = vi.fn(() => plans);
+  const managers = ['other', 'paused', 'factory'].map(factoryId =>
+    ({ id: factoryId + '-manager', factoryId, factoryRoleId: 'factory-manager', cliType: 'codex' }));
   const runtime = {
     planManager: Object.assign(events, { getItem: (id: string) => plans.find(item => item.id === id) ?? null,
       getStartableForDirectory: intake }),
     projectStore: { getById: () => ({ canonicalPath: env.record.targetDir }) },
     factoryManager: Object.assign(factories, { list: (id: string) => id === 'project' ? [{ id: 'paused', paused: true }, factory] : [] }),
-    sessionManager: Object.assign(sessions, { getAllSessions: () => active ? ['other', 'paused', 'factory'].map(factoryId =>
-      ({ id: factoryId + '-manager', factoryId, factoryRoleId: 'factory-manager' })) : [] }),
+    sessionManager: Object.assign(sessions, {
+      getSession: (id: string) => managers.find(session => session.id === id),
+      getAllSessions: () => active ? managers : [],
+    }),
   } as unknown as ProfileRuntime;
   const manager = readyIds.length ? new WalkthroughManager({
     load: () => readyIds.map((planId, index) => ({
@@ -223,7 +231,7 @@ function trackedIssue(active = true, readyIds: string[] = []) {
     active = true;
     sessions.emit('session:added', { factoryRoleId: 'factory-manager' });
   };
-  return { ...env, manager, transition, notify, cleanup, events, plan, factory, factories, intake, startManager, status: () => manager.getActive()?.issues?.[0].status };
+  return { ...env, runtime, manager, transition, notify, cleanup, events, plan, factory, factories, intake, startManager, status: () => manager.getActive()?.issues?.[0].status };
 }
 
 it('alerts only the active project manager after filing and follows the plan through completion', async () => {
@@ -379,4 +387,49 @@ it('rejects stale ink and rolls back attachment failures without failing the ste
   expect(planManager.delete).toHaveBeenCalledWith('uuid');
   expect(manager.getActive()!.steps[0].outcome).toBe('pending');
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('holds intake behind cold Codex role submission and rechecks pause (%s)', async paused => {
+  vi.useFakeTimers();
+  const ids = ['P-0001', 'P-0002', 'P-0003'];
+  const { runtime, notify, factory, factories, startManager, cleanup } = trackedIssue(false, ids);
+  const sessionId = 'factory-manager';
+  const writes: string[] = [];
+  const ptyManager = new PtyManager();
+  ptyManager.adopt(sessionId, {
+    pid: 1, onData() {}, onExit() {}, resize() {}, kill() {},
+    write(data) { writes.push(data); },
+  }, { cols: 120, rows: 30 });
+  const cfg = { provider: 'codex', submitSuffix: '\r' } as const;
+  const configLoader = { getCliTypeEntry: () => cfg } as any;
+  const delivery = { sessionId, ptyManager, sessionManager: runtime.sessionManager, configLoader };
+  try {
+    notify.mockImplementation(async (_, text) => {
+      await deliverPromptSequenceToSession({ ...delivery, text });
+      return {};
+    });
+    startManager();
+    scheduleSessionReloadPrompt({ ...delivery, cfg: cfg as any, factoryRole: true,
+      cliSessionName: 'cold', isResume: false, contextText: 'role instructions', fallbackCompleteDelayMs: 1500 });
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(writes).toEqual([]);
+    factory.paused = paused;
+    factories.emit('changed');
+    await vi.advanceTimersByTimeAsync(900);
+    expect(writes).toEqual(['role instructions', '\r']);
+    promptSubmitSignal.record(sessionId, Date.now());
+    await vi.runAllTimersAsync();
+    if (paused) {
+      expect(notify).not.toHaveBeenCalled();
+      factory.paused = false;
+      factories.emit('changed');
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(writes).toEqual(['role instructions', '\r', ...ids.flatMap(id =>
+      [expect.stringContaining('Walkthrough issue ' + id + ' '), '\r'])]);
+  } finally {
+    cleanup();
+    promptSubmitSignal.forget(sessionId);
+    vi.useRealTimers();
+  }
 });

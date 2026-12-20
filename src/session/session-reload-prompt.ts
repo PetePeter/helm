@@ -1,3 +1,4 @@
+import type { SessionInfo } from '../types/session.js';
 import { initialPromptFor } from '../config/initial-prompt-audience.js';
 import type { ConfigLoader, SequenceListItem } from '../config/loader.js';
 import { parseSubmitSuffix } from '../mcp/submit-suffix.js';
@@ -33,6 +34,14 @@ export interface SessionReloadPromptParams {
   onPromptCancel?: (cancel: () => void) => void;
   fallbackCompleteDelayMs?: number;
   markRestored?: (sessionId: string) => void;
+}
+
+// SessionManager updates rows in place. A replacement with the same ID must
+// never inherit a previous process's startup wait.
+const pendingRolePrompts = new WeakMap<SessionInfo, Promise<void>>();
+
+export function pendingRolePrompt(session: SessionInfo): Promise<void> | undefined {
+  return pendingRolePrompts.get(session);
 }
 
 export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): void {
@@ -81,7 +90,21 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     return;
   }
 
-  const onComplete = buildPromptCompleteHandler(params, deliverText);
+  // session:added listeners run in a microtask. Register before the initial
+  // delay, and keep intake out of the composer through submit recovery.
+  const session = params.factoryRole && params.contextText && !params.armContextText && params.configLoader
+    ? params.sessionManager.getSession(params.sessionId) : null;
+  let settled: (() => void) | undefined;
+  if (session) {
+    const pending = new Promise<void>(resolve => {
+      settled = () => {
+        if (pendingRolePrompts.get(session) === pending) pendingRolePrompts.delete(session);
+        resolve();
+      };
+    });
+    pendingRolePrompts.set(session, pending);
+  }
+  const onComplete = buildPromptCompleteHandler(params, deliverText, settled);
   const cancel = scheduleInitialPrompt(
     params.sessionId,
     promptConfig,
@@ -93,13 +116,13 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
   );
 
   if (cancel) {
-    params.onPromptCancel?.(cancel);
+    params.onPromptCancel?.(() => { cancel(); settled?.(); });
   } else if (onComplete) {
     const delay = params.fallbackCompleteDelayMs ?? 500;
     if (delay <= 0) onComplete();
     else {
       const timeout = setTimeout(onComplete, delay);
-      params.onPromptCancel?.(() => clearTimeout(timeout));
+      params.onPromptCancel?.(() => { clearTimeout(timeout); settled?.(); });
     }
   }
 }
@@ -124,6 +147,7 @@ export function resolveInitialPromptConfig(
 function buildPromptCompleteHandler(
   params: SessionReloadPromptParams,
   deliverText: (sessionId: string, text: string) => Promise<void>,
+  settled?: () => void,
 ): (() => void) | undefined {
   const contextText = typeof params.contextText === 'string' && params.contextText.length > 0
     ? params.contextText
@@ -148,19 +172,18 @@ function buildPromptCompleteHandler(
           ...(params.contextDeliveryContext ? { deliveryContext: params.contextDeliveryContext } : {}),
           verifyDelivery: {
             label: 'spawn initial prompt',
-            background: true,
             ...(isCodex ? { requirePromptSubmit: true } : {}),
-            onComplete: (result) => {
-              const writeLog = result.status === 'confirmed' || result.status === 'retry_confirmed'
-                ? logger.info
-                : logger.warn;
-              writeLog(`[ConfiguredSessionSpawn] Initial prompt verification ${result.status} for ${params.sessionId}: ${result.detail}`);
-            },
           },
-        })).catch((error) => {
+        })).then(result => {
+          if (!result) return;
+          const writeLog = result.status === 'confirmed' || result.status === 'retry_confirmed'
+            ? logger.info
+            : logger.warn;
+          writeLog(`[ConfiguredSessionSpawn] Initial prompt verification ${result.status} for ${params.sessionId}: ${result.detail}`);
+        }).catch((error) => {
           // A session closed before its first prompt lands (a factory merge can do that) has nowhere to deliver it.
           logger.warn(`[ConfiguredSessionSpawn] Initial prompt for ${params.sessionId} not delivered: ${error}`);
-        });
+        }).finally(settled);
       } else {
         void deliverText(params.sessionId, contextText);
       }

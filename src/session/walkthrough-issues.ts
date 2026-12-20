@@ -1,3 +1,4 @@
+import { pendingRolePrompt } from './session-reload-prompt.js';
 import type { PlanTransition } from '../types/plan.js';
 import type { SessionInfo, SessionRemovedEvent } from '../types/session.js';
 import { logger } from '../utils/logger.js';
@@ -11,6 +12,7 @@ export function bindWalkthroughIssues(
   { planManager, factoryManager, sessionManager, projectStore }: ProfileRuntime,
   notify: (sessionId: string, text: string) => Promise<unknown>,
 ): () => void {
+  const waiting = new Set<Promise<void>>();
   function refresh(planId: string) {
     const plan = planManager.getItem(planId);
     if (!plan) return;
@@ -29,6 +31,18 @@ export function bindWalkthroughIssues(
       const manager = sessions.find(s => !s.frozen && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID
         && active.some(factory => factory.id === s.factoryId));
       if (!manager) return 'no factory';
+      const startup = pendingRolePrompt(manager);
+      if (startup) {
+        // Re-evaluate all eligibility (including pause, claim and manager
+        // replacement) once per startup, without committing a stale send.
+        if (!waiting.has(startup)) {
+          waiting.add(startup);
+          void startup.then(() => {
+            if (waiting.delete(startup)) refreshIssues();
+          });
+        }
+        return 'no factory';
+      }
 
       // factory_status derives intake from unclaimed startable plans. Only the manager
       // allocates them to sequences and starts workers under the normal factory gates.
@@ -77,6 +91,7 @@ export function bindWalkthroughIssues(
     factoryManager.off('changed', refreshIssues);
     sessionManager.off('session:added', managerChanged);
     sessionManager.off('session:removed', removed);
+    waiting.clear();
     pending.clear();
   };
 }

@@ -67,15 +67,20 @@ export function scheduleInitialPrompt(
       // And only onto a SETTLED screen: a SessionStart hook reply re-renders
       // the TUI mid-write, splitting the paste and submitting its tail as a
       // stray user message. waitForQuiet bounds itself and fails open.
-      if (waitForQuiet) await waitForQuiet(sessionId);
-      if (cancelled) return;
-      logger.info(`[InitialPrompt] Sending rename command for session ${sessionId}`);
-      await deliver(sessionId, config.renameCommand + '\r');
-      // Codex composers can swallow the submit that follows a paste (known
-      // wedge): a second bare CR after a settle beat completes it, and is a
-      // no-op for CLIs whose composer already submitted.
-      await new Promise(resolve => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
-      if (!cancelled) writeToPty(sessionId, '\r');
+      try {
+        if (waitForQuiet) await waitForQuiet(sessionId);
+        if (cancelled) return;
+        logger.info(`[InitialPrompt] Sending rename command for session ${sessionId}`);
+        await deliver(sessionId, config.renameCommand + '\r');
+        // Codex composers can swallow the submit that follows a paste (known
+        // wedge): a second bare CR after a settle beat completes it, and is a
+        // no-op for CLIs whose composer already submitted.
+        await new Promise(resolve => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
+        if (!cancelled) writeToPty(sessionId, '\r');
+      } catch (error) {
+        // Like an init item, an optional rename must not strand the role prompt.
+        logger.warn(`[InitialPrompt] Rename failed for session ${sessionId}: ${error}`);
+      }
     }
 
     if (promptItems.length > 0) {

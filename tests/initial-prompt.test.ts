@@ -688,6 +688,14 @@ describe('rename command in scheduleInitialPrompt', () => {
     expect(writeToPty.mock.calls[0]).toEqual(['s1', '/rename hub-s1\r']);
   });
 
+  it('still releases the role prompt when the startup rename fails', async () => {
+    const complete = vi.fn();
+    scheduleInitialPrompt('s1', { initialPromptDelay: 0, renameCommand: '/rename hub-s1' },
+      vi.fn(), async () => { throw new Error('rename refused'); }, complete);
+    await vi.runAllTimersAsync();
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it('skips the rename when cancelled during the quiet window', async () => {
     const writeToPty = vi.fn();
     let releaseQuiet!: () => void;
