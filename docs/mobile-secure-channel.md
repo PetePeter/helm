@@ -72,7 +72,9 @@ commit. Additive changes do neither.
 
 Envelope `v` stays at 1. The bridge coalesces changes over 150 ms and sends the current view again
 when a linked phone requests chat catch-up. Each state replaces the previous one for that walkthrough.
-The optional attachment carries a JPEG preview. Its `width` and `height` give the original pixel space
+The viewed `index` and agent's `liveIndex` are one-based (zero before the first step).
+`following` is true when the view tracks live. `waiting` and `queued` report pending extra cases.
+The optional attachment carries a JPEG frame or a PNG content snapshot, never the source markup. Its `width` and `height` give the original pixel space
 for drawing, even when the preview was resized. Ink is omitted if it alone would use over half the envelope.
 
 A phone echoes the displayed `walkthroughId` and `stepId` (null before the first step) in each command.
@@ -81,7 +83,8 @@ A phone echoes the displayed `walkthroughId` and `stepId` (null before the first
 {"v":1,"t":"walkthrough_command","walkthroughId":"review-id","stepId":"step-id","action":"pause"}
 ```
 
-- `pause`, `resume`, `back` and `next` take no other fields.
+- `pause`, `resume`, `back`, `next` and `jump` take no other fields. Back and next seek only the
+  shared view. Jump resolves the current live step on the desktop and resumes following.
 - `layout` takes `layout` set to `frame`, `slides` or `sidebar`.
 - `comment` takes `text`. For an extra case use `case` with `text` and `mode` set to `wait` or `queue`.
 - `stroke` takes the attachment's `frameId`, a `#rrggbb` color in `color` and a `stroke` with

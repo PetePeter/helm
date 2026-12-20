@@ -4,14 +4,21 @@ package com.potatomotato.helm.wire
  * The application records that ride inside a SecureChannel message.
  *
  * This is the Kotlin half of `src/mobile/mobile-envelope.ts`, and the split is a
- * security boundary as much as a protocol one: everything the phone SENDS is a
- * [Call], including a chat reply, which is why "no path skips MobileGate" is
- * true by construction rather than by discipline.
+ * security boundary. Ordinary calls and protocol 6 walkthrough commands both
+ * pass through MobileGate on the desktop.
  *
  * The SET of kinds is pinned by `tests/fixtures/mobile-envelope-vectors.json`;
  * adding one is a wire break, which is what protocol 3 was for.
  */
 sealed interface MobileRecord {
+
+    data class Walkthrough(
+        val walkthroughId: String, val sessionId: String, val stepId: String?,
+        val title: String, val label: String, val caption: String,
+        val index: Int, val count: Int, val liveIndex: Int?, val following: Boolean?,
+        val status: String, val layout: String, val waiting: Boolean, val queued: Boolean,
+        val image: String?, val imageAspect: Float?,
+    ) : MobileRecord
 
     /** Phone -> Helm. A gated tool invocation. */
     data class Call(

@@ -8,6 +8,7 @@
 
 import { scheduleFactoryRestartNotices } from '../../session/factory-restart-notice.js';
 import { randomUUID } from 'node:crypto';
+import { snapshotWalkthrough } from '../walkthrough-snapshot.js';
 import { BrowserWindow, nativeImage, app, dialog, ipcMain, net, powerMonitor } from 'electron';
 import type { SessionMessageFlight } from '../../session/message-flight.js';
 import { MessageFlightGate } from './message-flight-gate.js';
@@ -1217,6 +1218,7 @@ export function registerIPCHandlers(
   const mobileChatBridge = new MobileChatBridge({
     walkthrough: {
       manager: walkthroughManager,
+      snapshot: snapshotWalkthrough,
       image: path => nativeImage.createFromPath(path),
       send: (id, text, options) => profileComposition.sendTextToSession(id, text, options),
     },

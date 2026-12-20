@@ -43,6 +43,10 @@ class MobileEnvelopeVectorsTest {
             // merely that the payload parsed.
             val expected = JSONObject(json)
             when (record) {
+                is MobileRecord.Walkthrough -> {
+                    assertEquals(name, expected.getString("walkthroughId"), record.walkthroughId)
+                    assertEquals(name, expected.getInt("index"), record.index)
+                }
                 is MobileRecord.Call -> {
                     assertEquals(name, expected.getString("id"), record.id)
                     assertEquals(name, expected.getString("method"), record.method)

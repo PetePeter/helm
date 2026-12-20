@@ -207,9 +207,36 @@ object MobileEnvelope {
             "error" -> decodeFailure(record)
             "chat" -> decodeChat(record)
             "lan" -> decodeLan(record)
+            "walkthrough_state" -> decodeWalkthrough(record)
             "changes" -> decodeChanges(record)
             else -> null
         }
+    }
+
+    private fun decodeWalkthrough(json: JSONObject): MobileRecord.Walkthrough? {
+        val count = json.opt("count") as? Int ?: return null
+        val index = json.opt("index") as? Int ?: return null
+        val live = json.opt("liveIndex") as? Int
+        val id = json.opt("walkthroughId") as? String ?: return null
+        val session = json.opt("sessionId") as? String ?: return null
+        val step = json.opt("stepId") as? String
+        if (id.isBlank() || session.isBlank() || index !in 0..count || (live != null && live !in 0..count) ||
+            (index == 0) != (step == null) || step?.isBlank() == true) return null
+        val status = json.opt("status") as? String ?: return null
+        val layout = json.opt("layout") as? String ?: return null
+        if (status !in listOf("running", "paused", "ended") || layout !in listOf("frame", "slides", "sidebar")) return null
+        val attachment = json.optJSONObject("attachment")
+        val image = attachment?.takeIf { it.opt("mime") in listOf("image/jpeg", "image/png") }
+            ?.opt("base64") as? String
+        val width = attachment?.optInt("width") ?: 0
+        val height = attachment?.optInt("height") ?: 0
+        val aspect = if (width > 0 && height > 0) width.toFloat() / height else null
+        return MobileRecord.Walkthrough(
+            id, session, step, json.opt("title") as? String ?: return null,
+            json.opt("label") as? String ?: return null, json.opt("caption") as? String ?: return null,
+            index, count, live, json.opt("following") as? Boolean, status, layout,
+            json.opt("waiting") as? Boolean ?: return null, json.optBoolean("queued"), image, aspect,
+        )
     }
 
     /** Type-checked like every other key: a numeric kind or a missing seq is malformed. */

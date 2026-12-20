@@ -37,7 +37,8 @@ object ProtocolVersion {
      * itself keeps its minimum at 3 (an older app still polls and still works);
      * only this side raised its floor.
      */
-    const val MAX = 5
+    // 6 adds the gated walkthrough mirror and remote commands.
+    const val MAX = 6
 
     /** A version beyond this is corruption, not a future build. */
     private const val ABSURD = 4096

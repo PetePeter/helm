@@ -686,4 +686,22 @@
     <string name="task_next_check">⏰ %1$s</string>
     <string name="task_no_timer">no timer</string>
     <string name="task_due_now">due now</string>
+    <string name="walk_open">Walkthrough · %1$s</string>
+    <string name="walk_position">Viewing %1$d / %2$d · live %3$s</string>
+    <string name="walk_jump">Jump to live</string>
+    <string name="walk_back">Back</string>
+    <string name="walk_next">Next</string>
+    <string name="walk_pause">Pause</string>
+    <string name="walk_resume">Resume</string>
+    <string name="walk_frame">Frame</string>
+    <string name="walk_slides">Slides</string>
+    <string name="walk_sidebar">Sidebar</string>
+    <string name="walk_wait">WAIT</string>
+    <string name="walk_queue">QUEUE</string>
+    <string name="walk_voice">Read aloud</string>
+    <string name="walk_comment">Comment on this step…</string>
+    <string name="walk_case">Describe an extra case…</string>
+    <string name="walk_failed">Could not send. Check the current step and connection.</string>
+    <string name="walk_limit">Use at most 4,000 characters.</string>
+    <string name="walk_no_image">No preview available</string>
 </resources>

@@ -409,14 +409,14 @@ export class WalkthroughManager extends EventEmitter {
     return updated;
   }
 
-  setViewedStep(id: string, stepId: string | null): Walkthrough {
+  setViewedStep(id: string, stepId: string | null, source: 'desktop' | 'mobile' = 'desktop'): Walkthrough {
     const record = this.requireRecord(id);
     // Resolve jump-to-live here in case another step arrived during IPC.
     const target = stepId === null ? record.liveStepId : stepId;
     if (!record.steps.some(step => step.id === target)) throw new Error('Unknown walkthrough step');
     delete record.frozen;
     record.userViewedStepId = target;
-    if (record.status === 'paused' && record.followingUser) record.liveStepId = target;
+    if (source === 'desktop' && record.status === 'paused' && record.followingUser) record.liveStepId = target;
     return this.publish(record);
   }
 

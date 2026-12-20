@@ -100,6 +100,7 @@ fun ChatScreen(
     onDelete: (keys: Set<String>) -> Unit,
     onTerminal: () -> Unit,
     modifier: Modifier = Modifier,
+    header: @Composable () -> Unit = {},
     /** Per-message attachment fetch state, keyed like the thread. */
     pulls: Map<String, PullState> = emptyMap(),
     onPull: (key: String, attachment: ChatAttachment) -> Unit = { _, _ -> },
@@ -321,6 +322,7 @@ fun ChatScreen(
     // tab row) is owned by the session scaffold, so it does not flicker or
     // re-lay-out when the user moves between a session's tabs.
     Column(modifier = modifier.fillMaxSize().background(HelmColors.Bg)) {
+        header()
         session?.let { CacheBanner(it, onUnfreeze = { onUnfreeze(null) }) }
         if (selecting) {
             SelectionBar(

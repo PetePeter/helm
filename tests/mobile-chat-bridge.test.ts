@@ -1291,11 +1291,13 @@ describe('protocol 6 walkthrough remote', () => {
   const send = vi.fn(async () => ({ deliveryStatus: 'confirmed' }));
   const resize = vi.fn();
   const step = { label: 'Pay', path: 'Cart', intent: 'Checkout' };
+  const snapshot = vi.fn<() => Promise<Electron.NativeImage>>();
 
   beforeEach(() => {
     bridge.stop();
     vi.useFakeTimers();
     version = 6;
+    snapshot.mockReset();
     dir = mkdtempSync(join(tmpdir(), 'mobile-walkthrough-'));
     manager = new WalkthroughManager(createWalkthroughStore(dir));
     links.online.add(phone.machineId);
@@ -1311,7 +1313,7 @@ describe('protocol 6 walkthrough remote', () => {
       sessions: { getSession: key => SESSIONS.get(key) ?? null, updateSession: vi.fn() },
       negotiatedProtocol: () => version,
       profileForSession: key => key === 's1' ? '1' : '2',
-      walkthrough: { manager, send, image: () => image as unknown as Electron.NativeImage },
+      walkthrough: { manager, send, snapshot, image: () => image as unknown as Electron.NativeImage },
     });
     bridge.start();
     id = manager.start({ sessionId: 's1', title: 'Test', targetDir: dir, source: 'live' }).id;
@@ -1344,6 +1346,49 @@ describe('protocol 6 walkthrough remote', () => {
       t: 'walkthrough_state', stepId, ink: { strokes: [stroke] },
       attachment: { frameId, width: 1200, base64: Buffer.from('small').toString('base64') },
     });
+  });
+
+  it('reuses the content snapshot on repeat publishes and invalidates it when the body changes', async () => {
+    snapshot.mockResolvedValue({
+      isEmpty: () => false, getSize: () => ({ width: 320, height: 240 }),
+      toPNG: () => Buffer.from('preview'),
+    } as unknown as Electron.NativeImage);
+    manager.updateStep(id, stepId, { content: { format: 'md', body: '# Pay' } });
+    await vi.advanceTimersByTimeAsync(200);
+    manager.setLayout(id, 'sidebar');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(links.records().at(-1)).toMatchObject({ layout: 'sidebar', attachment: { mime: 'image/png' } });
+    manager.updateStep(id, stepId, { content: { format: 'md', body: '# Paid' } });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops stale content captures and sends PNGs only to protocol 6 peers', async () => {
+    version = 5;
+    manager.updateStep(id, stepId, { content: { format: 'md', body: '# Pay' } });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(snapshot).not.toHaveBeenCalled();
+    version = 6;
+    const image = {
+      isEmpty: () => false, getSize: () => ({ width: 320, height: 240 }),
+      toPNG: () => Buffer.from('pixels'),
+    } as unknown as Electron.NativeImage;
+    let finish!: (value: Electron.NativeImage) => void;
+    snapshot.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(image);
+    manager.setLayout(id, 'slides');
+    await vi.advanceTimersByTimeAsync(200);
+    const latest = manager.addStep(id, step);
+    finish(image);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.records()).toEqual([expect.objectContaining({ stepId: latest.id })]);
+    await remote('back', { stepId: latest.id });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(links.records().at(-1)).toMatchObject({
+      stepId, index: 1, liveIndex: 2, following: false, attachment: { mime: 'image/png', base64: 'cGl4ZWxz' },
+    });
+    await remote('jump');
+    expect(manager.get(id)?.userViewedStepId).toBe(latest.id);
   });
 
   it('routes controls to the manager with only the authenticated proxy as sender', async () => {

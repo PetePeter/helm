@@ -149,7 +149,7 @@ class TimeRepositoryTest {
         assertEquals(null, stats.medianCycleMin)
         assertEquals(null, stats.etaOnTimePct)
         assertEquals(listOf("queued" to 20, "coding" to 30), stats.stages)
-        assertEquals(listOf(FactoryCliRow("Claude", 1, null, 1)), stats.byCli)
+        assertEquals(listOf(FactoryCliRow("Claude", 1, null, null, 1, null, null)), stats.byCli)
     }
 
     @Test

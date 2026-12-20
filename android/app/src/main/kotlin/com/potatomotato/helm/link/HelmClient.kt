@@ -86,6 +86,7 @@ class HelmClient(
     shares: ShareFlow = ShareFlow(),
 ) {
     val sessions = SessionClient(this, sessions, chats, alerts, control, factories)
+    val walkthrough = WalkthroughClient(send)
     val artifacts = ArtifactClient(this, artifacts, uploads, shares, control, chats)
     val plans = PlanClient(this, plans, sequences, planWrites, contexts)
     val workspace = WorkspaceClient(this, capabilities, control, time, contexts)
@@ -136,6 +137,7 @@ class HelmClient(
 
     /** Everything outstanding fails when the link goes. Nothing waits forever. */
     fun onLinkLost() {
+        walkthrough.clear()
         val abandoned = pending.values.toList()
         if (abandoned.isNotEmpty()) {
             HelmLog.w(HelmLog.CLIENT, "the link went; failing ${abandoned.size} calls that will never be answered")
@@ -216,6 +218,7 @@ class HelmClient(
             // off reaches a phone that is connected right now.
             is MobileRecord.Lan -> onLanAddresses(record.addresses)
 
+            is MobileRecord.Walkthrough -> walkthrough.receive(record)
             is MobileRecord.Changes -> when (record.kind) {
                 USER_TASKS_CHANGE_KIND -> userTasks.onChanged()
                 else -> sessions.onChanges(record)

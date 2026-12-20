@@ -12,7 +12,7 @@
  * much as a protocol one:
  *
  *   call   phone -> Helm. Tool invocations including chat replies go through MobileGate.
- *   walkthrough_state   Helm -> phone. Protocol 6 current step and optional JPEG.
+ *   walkthrough_state   Helm -> phone. Protocol 6 current step and optional JPEG or PNG.
  *   walkthrough_command phone -> Helm. Protocol 6 remote actions use MobileGate's
  *          reserved walkthrough method and the local device's proxy identity.
  *   result Helm → phone. The gate's return value for one call id.
@@ -248,7 +248,7 @@ interface WalkthroughTarget {
 }
 
 export type MobileWalkthroughCommand = WalkthroughTarget & { t: 'walkthrough_command' } & (
-  | { action: 'pause' | 'resume' | 'back' | 'next' }
+  | { action: 'pause' | 'resume' | 'back' | 'next' | 'jump' }
   | { action: 'layout'; layout: WalkthroughLayout }
   | { action: 'comment'; text: string }
   | { action: 'case'; text: string; mode: CaseMode }
@@ -266,7 +266,10 @@ export interface MobileWalkthroughState extends WalkthroughTarget {
   label: string;
   caption: string;
   waiting: boolean;
-  attachment?: { frameId: string; mime: 'image/jpeg'; base64: string; width: number; height: number };
+  liveIndex?: number;
+  following?: boolean;
+  queued?: boolean;
+  attachment?: { frameId: string; mime: 'image/jpeg' | 'image/png'; base64: string; width: number; height: number };
   ink?: { color: string; strokes: InkStroke[] };
 }
 
@@ -611,14 +614,17 @@ export function decodeRecord(payload: Buffer): MobileRecord | null {
         return layout && ['running', 'paused', 'ended'].includes(state.status)
           && [state.sessionId, state.title, state.label, state.caption].every(isString)
           && Number.isInteger(state.index) && Number.isInteger(state.count) && typeof state.waiting === 'boolean'
-          && (attachment === undefined || (attachment?.mime === 'image/jpeg' && isString(attachment.frameId)
+          && (state.liveIndex === undefined || Number.isInteger(state.liveIndex))
+          && (state.following === undefined || typeof state.following === 'boolean')
+          && (state.queued === undefined || typeof state.queued === 'boolean')
+          && (attachment === undefined || ((attachment?.mime === 'image/jpeg' || attachment?.mime === 'image/png') && isString(attachment.frameId)
             && isString(attachment.base64) && Number.isInteger(attachment.width) && Number.isInteger(attachment.height)))
           && (ink === undefined || (isString(ink?.color) && Array.isArray(ink.strokes) && ink.strokes.every(validStroke)))
           ? state : null;
       }
       const command = record as unknown as MobileWalkthroughCommand;
       switch (command.action) {
-        case 'pause': case 'resume': case 'next': case 'back': return command;
+        case 'pause': case 'resume': case 'next': case 'back': case 'jump': return command;
         case 'layout': return layout ? command : null;
         case 'comment': case 'case':
           return isString(command.text) && command.text.trim() && command.text.length <= WALKTHROUGH_COMMENT_LIMIT

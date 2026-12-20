@@ -146,6 +146,7 @@ object HelmPairing {
         // Where the attach toolbar's greying reads the negotiated protocol from.
         // A lookup, not a captured number: the version changes when the transport
         // swaps, and a stale 4 would offer uploads to a desktop that has none.
+        client.walkthrough.negotiatedProtocol = { controller?.protocolVersion ?: 0 }
         client.artifacts.negotiatedProtocol = { controller?.protocolVersion ?: 0 }
         // Staging copies a pick into a Context-owned cache dir; the stream port
         // is what an upload attempt reopens it with. Both need the Context, so

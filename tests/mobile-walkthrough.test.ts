@@ -59,3 +59,36 @@ it('ignores stale navigation and keeps ended history read-only even for seek', a
   expect(manager.get(id)?.userViewedStepId).toBe(latest.id);
   expect(deps.send).not.toHaveBeenCalled();
 });
+
+it('seeks independently even while paused following the user and jumps to the live step', async () => {
+  const { manager } = deps;
+  const latest = manager.addStep(id, step);
+  const command = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId: latest.id } as const;
+  await control(manager.get(id)!, { ...command, action: 'pause' }, 'mobile:test',
+    { ...deps, send: async () => ({ deliveryStatus: 'confirmed' }) });
+  manager.followUser(id, true);
+  await control(manager.get(id)!, { ...command, action: 'back' }, 'mobile:test', deps);
+  const state = () => decodeRecord(mirror(manager.get(id)!, deps));
+  expect(state()).toMatchObject({ index: 1, liveIndex: 2, following: false });
+  const jump = { ...command, action: 'jump', stepId } as const;
+  expect(decodeRecord(Buffer.from(JSON.stringify(jump)))).toEqual(jump);
+  await control(manager.get(id)!, jump, 'mobile:test', deps);
+  expect(state()).toMatchObject({ index: 2, liveIndex: 2, following: true });
+  manager.addStep(id, step);
+  expect(state()).toMatchObject({ index: 3, liveIndex: 3, following: true });
+});
+
+it('sends only bounded PNG pixels for content and omits oversized snapshots', () => {
+  const record = deps.manager.get(id)!;
+  record.steps[0].content = { format: 'html', body: '<b>private markup</b>' };
+  const image = {
+    getSize: () => ({ width: 1080, height: 1440 }), isEmpty: () => false,
+    resize: vi.fn().mockReturnThis(), toPNG: vi.fn().mockReturnValue(Buffer.from('pixels')),
+  };
+  const render = () => mirror(record, deps, image as unknown as Electron.NativeImage);
+  expect(render().toString()).not.toContain('private markup');
+  expect(decodeRecord(render())).toMatchObject({ attachment: { mime: 'image/png', base64: 'cGl4ZWxz' } });
+  image.toPNG.mockReturnValue(Buffer.alloc(MAX_ENVELOPE_BYTES));
+  expect(decodeRecord(render())).not.toHaveProperty('attachment');
+  expect(render().length).toBeLessThan(MAX_ENVELOPE_BYTES);
+});
