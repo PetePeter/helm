@@ -38,7 +38,7 @@ Mock-ups: [docs/mockups/uat-review-mode/](mockups/uat-review-mode/) — `l1`/`l2
 
 **Seeking:** the user can move freely between steps (slides) already published. When the agent is running, seeking only changes what the user views; the live position stays with the agent and the user can jump back to it. When paused, the agent controls whether its position follows the user's seek.
 
-**Keyboard navigation keeps focus:** seek shortcuts (next/previous step, jump to live) work while the pane's text input has focus and never move focus out of it, so a dictation (STT) tool typing into the input keeps working. Use modifier chords so plain typing is never captured.
+**Keyboard navigation keeps focus:** seek shortcuts (next/previous step, jump to live) work while the pane's text input has focus and never move focus out of it, so a dictation (STT) tool typing into the input keeps working. Use Alt+Left/Right for previous/next and Alt+End for live. Leave plain typing and Ctrl+Left/Right word movement to the input.
 
 ## The step record
 

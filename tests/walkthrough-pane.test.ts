@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { installKeyRouter } from '../renderer/keyboard/router.js';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { expect, it, vi } from 'vitest';
@@ -10,6 +11,11 @@ import type { Walkthrough } from '../src/types/walkthrough.js';
 vi.mock('../renderer/stores/app.js', () => ({ useAppStore: () => ({ state: { activeSessionId: 's' } }) }));
 vi.mock('../renderer/ipc/clients.js', () => ({
   walkthroughClient: {
+    walkthroughSetViewedStep: vi.fn(async (session: string, id: string, target: string | null) => {
+      const store = useWalkthroughStore();
+      const record = store.active(session)!;
+      store.bySession.set(session, { ...record, userViewedStepId: target ?? record.steps.at(-1)?.id });
+    }),
     walkthroughSetLayout: vi.fn(),
     walkthroughList: async () => [],
     onWalkthroughChanged: () => () => {},
@@ -67,7 +73,7 @@ it('saves the layout for the active walkthrough and keeps a sidebar jump local',
   expect(store.currentStep('s')?.label).toBe('B');
   await pane.get('select').setValue('slides');
   expect(walkthroughClient.walkthroughSetLayout).toHaveBeenCalledWith('s', 'walk', 'slides');
-  store.bySession.set('s', { ...record, layout: 'slides' });
+  store.bySession.set('s', { ...store.active('s')!, layout: 'slides' });
   await flushPromises();
   expect(pane.get('li[aria-current]').attributes('title')).toContain('A');
   store.bySession.set('s', { ...record, id: 'next', layout: 'frame' });
@@ -84,4 +90,52 @@ it('saves the layout for the active walkthrough and keeps a sidebar jump local',
   log.mockRestore();
   expect(pane.text()).toContain('Step 2 / 2');
   pane.unmount();
+});
+
+it('routes only focused Alt navigation and preserves the input and native word editing', async () => {
+  const pinia = createPinia();
+  const pane = mount(WalkthroughPane, { attachTo: document.body, global: { plugins: [pinia] } });
+  let focused = false;
+  const stop = installKeyRouter({
+    getActiveSessionId: () => 's', getFocusedPane: () => focused ? 'walkthrough' : 'chat',
+    isPaneVisible: () => true, isModalOpen: () => false,
+  });
+  try {
+    await flushPromises();
+    const store = useWalkthroughStore(pinia);
+    const record: Walkthrough = {
+      sessionId: 's', id: 'walk', title: 'Review', status: 'running', layout: 'frame',
+      source: 'live', createdAt: 1, targetDir: '', steps: ['A', 'B'].map((label, i) => ({
+        id: label, label, index: i + 1, path: '', intent: '', note: '', outcome: 'pending',
+      })),
+    };
+    store.bySession.set('s', record);
+    await flushPromises();
+    const input = pane.get('input').element;
+    input.focus();
+    input.value = 'two words';
+    const key = (key: string, mods: KeyboardEventInit = { altKey: true }) =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, ...mods, bubbles: true, cancelable: true }));
+    expect(key('ArrowLeft')).toBe(true);
+    focused = true;
+    expect(key('a', {})).toBe(true);
+    expect(key('ArrowLeft', { ctrlKey: true })).toBe(true);
+    expect(key('ArrowLeft')).toBe(false);
+    await flushPromises();
+    expect(document.activeElement).toBe(input);
+    expect(pane.text()).toContain('Viewing an earlier step');
+    expect(pane.get('.progress [aria-current]').attributes('title')).toContain('A');
+    expect(pane.get('.progress .live').attributes('title')).toContain('B');
+    expect(walkthroughClient.walkthroughSetViewedStep).toHaveBeenCalledWith('s', 'walk', 'A');
+    expect(key('ArrowRight')).toBe(false);
+    expect(key('ArrowLeft')).toBe(false);
+    expect(key('End')).toBe(false);
+    await flushPromises();
+    expect(pane.text()).toContain('Step 2 / 2');
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('two words');
+  } finally {
+    stop();
+    pane.unmount();
+  }
 });

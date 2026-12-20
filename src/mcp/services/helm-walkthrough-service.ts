@@ -45,6 +45,10 @@ export class HelmWalkthroughService {
     return this.manager.updateStep(active.id, stepId, patch);
   }
 
+  followUser(sessionId: string, follow: boolean) {
+    return this.manager.followUser(this.owned(sessionId).id, follow);
+  }
+
   end(sessionId: string) {
     return this.manager.end(this.owned(sessionId).id);
   }

@@ -85,6 +85,23 @@ it('stores frame snapshots on add and update and preserves the last frame on not
   expect(manager.getActive()!.steps).toHaveLength(2);
 });
 
+it('reports the view and restricts follow_user to a paused owner', async () => {
+  const { call, manager } = setup();
+  await call('alice', 'start', start);
+  const { id } = manager.getActive()!;
+  const first = manager.addStep(id, step);
+  manager.addStep(id, step);
+  manager.setViewedStep(id, first.id);
+  await expect(call('alice', 'get')).resolves.toMatchObject({ userViewedStepId: first.id });
+  const follow = (caller: string, value: unknown) => call(caller, 'follow_user', { follow: value });
+  await expect(follow('alice', true)).rejects.toThrow(/paused/);
+  manager.setStatus(id, 'paused');
+  await expect(follow('bob', true)).rejects.toThrow(/owner/);
+  await expect(follow('alice', 'true')).rejects.toThrow(/boolean/);
+  await follow('alice', true);
+  expect(manager.getActive()?.liveStepId).toBe(first.id);
+});
+
 it('advertises structured content for both step tools', () => {
   for (const name of ['walkthrough_step', 'walkthrough_step_update']) {
     expect(MCP_TOOLS.find(tool => tool.name === name)?.inputSchema).toMatchObject({

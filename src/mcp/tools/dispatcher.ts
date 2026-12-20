@@ -1057,6 +1057,9 @@ export async function callMcpTool(
           outcome: asEnum(args.outcome, ['pending', 'pass', 'fail', 'evidence'] as const, 'outcome'),
           ...(args.note !== undefined ? { note: asStringValue(args.note, 'note must be a string') } : {}),
         }, args.framePath === undefined ? undefined : asString(args.framePath, 'Invalid framePath'));
+      case 'walkthrough_follow_user':
+        if (typeof args.follow !== 'boolean') throw new Error('follow must be a boolean');
+        return service.walkthrough.followUser(requireCallerSession(authContext, name), args.follow);
       case 'walkthrough_get':
         return service.walkthrough.get(args.walkthroughId === undefined ? undefined : asString(args.walkthroughId, 'Invalid walkthroughId'));
       case 'walkthrough_end':

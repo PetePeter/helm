@@ -33,6 +33,11 @@ export function registerWalkthroughHandlers({ ipc, manager, hasSession }: Depend
     requireSession(sessionId);
     return manager.list().filter(record => record.sessionId === sessionId);
   });
+  ipc.handle('walkthrough:setViewedStep', (_, sessionId: string, id: string, stepId: string | null) => {
+    owned(sessionId, id);
+    if (stepId !== null && typeof stepId !== 'string') throw new Error('Invalid walkthrough step ID');
+    manager.setViewedStep(id, stepId);
+  });
   ipc.handle('walkthrough:setLayout', (_, sessionId: string, id: string, layout: WalkthroughLayout) => {
     owned(sessionId, id);
     if (!['frame', 'slides', 'sidebar'].includes(layout)) throw new Error('Invalid walkthrough layout');

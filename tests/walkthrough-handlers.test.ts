@@ -42,3 +42,27 @@ it('serves only a frame belonging to the selected session and walkthrough', asyn
   await expect(invoke('walkthrough:frame', 'owner', record.id, 'f')).rejects.toThrow(/unknown frame/i);
   expect(lookup).toHaveBeenCalledWith(record.id, 'f');
 });
+
+it('accepts only published steps from the owning session', async () => {
+  const { record, manager, invoke } = setup();
+  const seek = (owner: string, id: string) => invoke('walkthrough:setViewedStep', owner, record.id, id);
+  const step = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
+  await expect(seek('other', step.id)).rejects.toThrow(/session/);
+  await expect(seek('owner', 'missing')).rejects.toThrow(/step/);
+  await seek('owner', step.id);
+  expect(manager.getActive()?.userViewedStepId).toBe(step.id);
+});
+
+it('requires a string step ID or null for jump to live', async () => {
+  const { record, manager, invoke } = setup();
+  const first = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
+  const last = manager.addStep(record.id, { label: 'B', path: '', intent: '' });
+  const seek = (value: unknown) => invoke('walkthrough:setViewedStep', 'owner', record.id, value);
+  await seek(first.id);
+  for (const invalid of [undefined, 1, false, {}, [last.id]]) {
+    await expect(seek(invalid)).rejects.toThrow(/Invalid walkthrough step ID/);
+  }
+  expect(manager.getActive()?.userViewedStepId).toBe(first.id);
+  await seek(null);
+  expect(manager.getActive()?.userViewedStepId).toBe(last.id);
+});

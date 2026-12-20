@@ -24,6 +24,9 @@ export interface Walkthrough {
   layout: WalkthroughLayout;
   createdAt: number;
   steps: WalkthroughStep[];
+  liveStepId?: string;
+  userViewedStepId?: string;
+  followingUser?: boolean;
 }
 
 export type StartWalkthrough = Pick<Walkthrough, 'sessionId' | 'title' | 'targetDir' | 'source'> & { layout?: WalkthroughLayout };

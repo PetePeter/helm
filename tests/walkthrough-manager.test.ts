@@ -128,3 +128,24 @@ it.each([{ outcome: 'invalid' }, { content: { format: 'js', body: '' } }, { cont
   expect(changed).not.toHaveBeenCalled();
   expect(reload().get(id)?.steps).toEqual([original]);
 });
+
+it('pins a seek across advances and limits following to a pause', () => {
+  const { id } = start();
+  const a = manager.addStep(id, step).id;
+  const b = manager.addStep(id, step).id;
+  manager.setViewedStep(id, a);
+  const c = manager.addStep(id, step).id;
+  expect(manager.get(id)).toMatchObject({ liveStepId: c, userViewedStepId: a });
+  manager.setStatus(id, 'paused');
+  manager.followUser(id, true);
+  expect(manager.get(id)?.liveStepId).toBe(a);
+  manager.setViewedStep(id, b);
+  expect(manager.get(id)?.liveStepId).toBe(b);
+  manager.followUser(id, false);
+  manager.setViewedStep(id, a);
+  expect(manager.get(id)?.liveStepId).toBe(b);
+  manager.followUser(id, true);
+  manager.setStatus(id, 'running');
+  manager.setViewedStep(id, c);
+  expect(manager.get(id)?.liveStepId).toBe(a);
+});

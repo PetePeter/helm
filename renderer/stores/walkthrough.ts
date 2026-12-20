@@ -32,6 +32,34 @@ export const useWalkthroughStore = defineStore('walkthrough', () => {
 
   const active = (sessionId: string) => bySession.get(sessionId) ?? null;
   const steps = (sessionId: string) => active(sessionId)?.steps ?? [];
-  const currentStep = (sessionId: string) => steps(sessionId).at(-1) ?? null;
-  return { bySession, load, active, steps, currentStep };
+  const currentStep = (sessionId: string) => {
+    const record = active(sessionId);
+    return record?.steps.find(step => step.id === record.liveStepId) ?? record?.steps.at(-1) ?? null;
+  };
+
+  // Keep rapid key repeats relative to the latest request until main broadcasts its result.
+  const seeking = shallowReactive(new Map<string, { stepId: string | null }>());
+  function viewedStep(sessionId: string) {
+    const record = active(sessionId);
+    if (!record) return null;
+    const request = seeking.get(record.id);
+    const id = request ? request.stepId : record.userViewedStepId;
+    return record.steps.find(step => step.id === id) ?? currentStep(sessionId);
+  }
+
+  async function seek(sessionId: string, stepId: string | null) {
+    const record = active(sessionId);
+    if (!record) return;
+    const request = { stepId };
+    seeking.set(record.id, request);
+    try {
+      await walkthroughClient.walkthroughSetViewedStep(sessionId, record.id, stepId);
+    } catch (error) {
+      console.error('Walkthrough seek failed', error);
+    } finally {
+      if (seeking.get(record.id) === request) seeking.delete(record.id);
+    }
+  }
+
+  return { bySession, load, active, steps, currentStep, viewedStep, seek };
 });

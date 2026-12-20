@@ -19,6 +19,11 @@ export class WalkthroughManager extends EventEmitter {
   constructor(private readonly store: WalkthroughStore) {
     super();
     this.records = store.load();
+    for (const record of this.records) {
+      // Older walkthroughs always presented the last published step.
+      record.liveStepId ??= record.steps.at(-1)?.id;
+      record.userViewedStepId ??= record.liveStepId;
+    }
   }
 
   list(): Walkthrough[] {
@@ -73,6 +78,8 @@ export class WalkthroughManager extends EventEmitter {
     const step: WalkthroughStep = {
       outcome: 'pending', note: '', ...structuredClone(input), id: randomUUID(), index: record.steps.length + 1,
     };
+    if (record.userViewedStepId === record.liveStepId) record.userViewedStepId = step.id;
+    record.liveStepId = step.id;
     record.steps.push(step);
     this.publish(record);
     return structuredClone(step);
@@ -104,7 +111,28 @@ export class WalkthroughManager extends EventEmitter {
   }
 
   setStatus(id: string, status: WalkthroughStatus): Walkthrough {
-    return this.publish({ ...this.editable(id), status });
+    const record = this.editable(id);
+    if (status !== 'paused') delete record.followingUser;
+    return this.publish({ ...record, status });
+  }
+
+  setViewedStep(id: string, stepId: string | null): Walkthrough {
+    const record = this.editable(id);
+    // Resolve jump-to-live here in case another step arrived during IPC.
+    const target = stepId === null ? record.liveStepId : stepId;
+    if (!record.steps.some(step => step.id === target)) throw new Error('Unknown walkthrough step');
+    record.userViewedStepId = target;
+    if (record.status === 'paused' && record.followingUser) record.liveStepId = target;
+    return this.publish(record);
+  }
+
+  followUser(id: string, follow: boolean): Walkthrough {
+    const record = this.editable(id);
+    if (record.status !== 'paused') throw new Error('Walkthrough must be paused');
+    if (typeof follow !== 'boolean') throw new Error('follow must be a boolean');
+    record.followingUser = follow;
+    if (follow) record.liveStepId = record.userViewedStepId;
+    return this.publish(record);
   }
 
   setLayout(id: string, layout: WalkthroughLayout): Walkthrough {

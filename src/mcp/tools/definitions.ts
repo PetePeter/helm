@@ -1416,6 +1416,17 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'walkthrough_follow_user',
+    title: 'Follow Walkthrough User',
+    description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.',
+    inputSchema: {
+      type: 'object',
+      properties: { follow: { type: 'boolean' } },
+      required: ['follow'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'walkthrough_get',
     title: 'Get Walkthrough',
     description: 'Read the active walkthrough or supply walkthroughId for a specific record.',

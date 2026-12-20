@@ -87,6 +87,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'walkthrough_start', title: 'Start Walkthrough', description: 'Start the only active walkthrough in Helm. Returns walkthroughId.' },
     { name: 'walkthrough_step', title: 'Add Walkthrough Step', description: 'Publish a step in your active walkthrough. Returns stepId.' },
     { name: 'walkthrough_step_update', title: 'Update Walkthrough Step', description: 'Record an outcome for a step in your active walkthrough.' },
+    { name: 'walkthrough_follow_user', title: 'Follow Walkthrough User', description: 'Follow the user’s viewed step while paused, or stop following. Owner only. Resuming clears follow mode.' },
     { name: 'walkthrough_get', title: 'Get Walkthrough', description: 'Read the active walkthrough or supply walkthroughId for a specific record.' },
     { name: 'walkthrough_end', title: 'End Walkthrough', description: 'End your walkthrough so another presenter can start.' },
     { name: 'session_todo_add', title: 'Add Session Todo', description: 'Add an open item to your own LLM-maintained session todo list.' },

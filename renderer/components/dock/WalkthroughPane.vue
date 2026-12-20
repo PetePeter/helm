@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { PANE_WALKTHROUGH } from '../../dock-types.js';
+import { registerKeyHandler } from '../../keyboard/router.js';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
@@ -12,14 +14,35 @@ const app = useAppStore();
 const store = useWalkthroughStore();
 const session = computed(() => app.state.activeSessionId);
 const record = computed(() => session.value ? store.active(session.value) : null);
-const viewedId = ref<string>();
-const step = computed(() => record.value?.steps.find(item => item.id === viewedId.value) ?? record.value?.steps.at(-1));
+const step = computed(() => session.value ? store.viewedStep(session.value) : null);
+const live = computed(() => session.value ? store.currentStep(session.value) : null);
+
+function seek(id: string | null) {
+  if (session.value) void store.seek(session.value, id);
+}
+
+onUnmounted(registerKeyHandler({
+  id: 'walkthrough-seek',
+  scope: 'pane',
+  allowInEditable: true,
+  claims: ctx => ctx.isFocused(PANE_WALKTHROUGH) && ctx.isVisible(PANE_WALKTHROUGH),
+  handle({ combo }) {
+    if (!record.value || !step.value) return false;
+    if (combo === 'alt+end') seek(null);
+    else {
+      const delta = combo === 'alt+arrowleft' ? -1 : combo === 'alt+arrowright' ? 1 : 0;
+      if (!delta) return false;
+      const target = record.value.steps[step.value.index - 1 + delta];
+      if (target) seek(target.id);
+    }
+    return true;
+  },
+}));
 const layouts = { frame: 'div', slides: SlideLayout, sidebar: SidebarLayout };
 const pendingLayout = ref<WalkthroughLayout>();
 const layoutError = ref('');
 
 watch(() => record.value?.id, () => {
-  viewedId.value = undefined;
   pendingLayout.value = undefined;
   layoutError.value = '';
 });
@@ -91,6 +114,19 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
         <option value="sidebar">Sidebar</option>
       </select>
       <span v-if="layoutError" role="alert">{{ layoutError }}</span>
+      <div v-if="step && live" class="navigation">
+        <div class="progress" aria-label="Published steps">
+          <button v-for="item in record.steps" :key="item.id" :class="{ live: item.id === live.id }"
+                  :aria-current="item.id === step.id ? 'step' : undefined"
+                  :title="item.index + ' · ' + item.label + (item.id === live.id ? ' (live)' : '')"
+                  @click="seek(item.id)" />
+        </div>
+        <small>Alt+← / Alt+→ step · Alt+End live</small>
+      </div>
+      <div v-if="step && live && step.id !== live.id" class="seek-banner" role="status">
+        Viewing {{ step.index < live.index ? 'an earlier' : 'a later' }} step · Agent on step {{ live.index }}
+        <button @click="seek(null)">Jump to live (Alt+End)</button>
+      </div>
     </header>
     <div v-if="!record || !step" class="stage empty">
       <span v-if="!session">Select a session to view its walkthrough.</span>
@@ -98,7 +134,7 @@ watch([() => record.value?.id, () => step.value?.frameAttachmentId], async ([id,
       <span v-else>Waiting for the first step…</span>
     </div>
     <component v-else :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
-               v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps }" @jump="viewedId = $event">
+               v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps }" @jump="seek">
       <div class="stage">
         <img v-if="image" :src="image" :alt="step.label" @error="image = ''; frameMessage = 'Could not display this frame.'">
         <span v-else>{{ frameMessage }}</span>
@@ -128,6 +164,37 @@ header {
   font-size: clamp(16px, 1.6cqw, 23px);
 }
 header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+.navigation, .seek-banner {
+  display: flex;
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.progress { display: flex; flex: 1 1 12em; gap: 4px; overflow: auto; padding: 4px; }
+.progress button {
+  flex: 1;
+  min-width: 8px;
+  padding: 0;
+  height: 12px;
+  border: none;
+  border-radius: 4px;
+  background: var(--border);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.progress .live { background: var(--accent); }
+.progress [aria-current] { outline: 2px solid currentColor; outline-offset: 2px; }
+.seek-banner {
+  box-sizing: border-box;
+  padding: 8px 12px;
+  color: #ffac38;
+  background: #ff9f1a14;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+.seek-banner button { margin-left: auto; background: transparent; color: var(--accent); cursor: pointer; }
 strong { flex: 1 1 12em; }
 header span { white-space: nowrap; }
 input, select {
