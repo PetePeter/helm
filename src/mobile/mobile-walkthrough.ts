@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { IssueDependencies, WalkthroughManager } from '../session/walkthrough-manager.js';
 import { recapRows, issueLabel, stepDescription, MAX_STEP_DESCRIPTION, waitingForCase, type Walkthrough, type WalkthroughContext, type WalkthroughStep } from '../types/walkthrough.js';
 import { encodeWalkthrough, MAX_ENVELOPE_BYTES, MOBILE_ENVELOPE_VERSION,
@@ -131,5 +132,57 @@ export async function control(record: Walkthrough, command: Exclude<MobileWalkth
           const result = await send(sessionId, text, { senderSessionId: proxy, senderSessionName: proxy, walkthrough });
           if (result.deliveryStatus === 'retry_failed') throw new Error('Walkthrough delivery failed');
         }, action === 'case' ? command.mode : undefined);
+  }
+}
+
+/**
+ * The phone's view of a content-only (HTML/MD) step: one render per body, and
+ * — when the phone starts inking — that exact render adopted as the step's
+ * frame, so strokes land in the pixel space the phone drew in.
+ */
+export class ContentPreview {
+  private current?: { key: string; image: Promise<Electron.NativeImage> };
+  /** In-flight adoptions, so a burst of first strokes captures once. */
+  private readonly adoptions = new Map<string, Promise<string>>();
+
+  private static key(step: WalkthroughStep): string | undefined {
+    if (!step.content) return undefined;
+    const hash = createHash('sha256').update(step.content.body).digest('hex');
+    return `${step.id}:${step.content.format}:${hash}`;
+  }
+
+  /** Cached snapshot of the step's content; an empty or failed render is not kept. */
+  async render(step: WalkthroughStep, snapshot: NonNullable<MobileWalkthrough['snapshot']>): Promise<Electron.NativeImage> {
+    const key = ContentPreview.key(step)!;
+    if (this.current?.key !== key) this.current = { key, image: snapshot(step.content!) };
+    const entry = this.current;
+    try {
+      const image = await entry.image;
+      if (image.isEmpty() && this.current === entry) this.current = undefined;
+      return image;
+    } catch (error) {
+      if (this.current === entry) this.current = undefined;
+      throw error;
+    }
+  }
+
+  clear(): void {
+    this.current = undefined;
+  }
+
+  /** The step's frame id, adopting the current render if the step has none. Undefined when the render is stale. */
+  adopt(manager: WalkthroughManager, record: Walkthrough, stepId: string): Promise<string | undefined> | string | undefined {
+    const step = record.steps.find(item => item.id === stepId);
+    if (step?.frameAttachmentId) return step.frameAttachmentId;
+    const entry = this.current;
+    if (!step || !entry || entry.key !== ContentPreview.key(step)) return undefined;
+    const key = `${record.id}:${stepId}`;
+    let pending = this.adoptions.get(key);
+    if (!pending) {
+      pending = manager.captureContent(record.id, stepId, async () => (await entry.image).toPNG())
+        .finally(() => this.adoptions.delete(key));
+      this.adoptions.set(key, pending);
+    }
+    return pending;
   }
 }

@@ -9,7 +9,7 @@
  * real MobileDeviceStore. Only the radio is faked.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logger } from '../src/utils/logger';
@@ -1362,6 +1362,29 @@ describe('protocol 6 walkthrough remote', () => {
     manager.updateStep(id, stepId, { content: { format: 'md', body: '# Paid' } });
     await vi.advanceTimersByTimeAsync(200);
     expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('adopts the phone-viewed content snapshot as the frame on the first stroke', async () => {
+    const png = readFileSync('build/icon.png');
+    snapshot.mockResolvedValue({
+      isEmpty: () => false, getSize: () => ({ width: 320, height: 240 }), toPNG: () => png,
+    } as unknown as Electron.NativeImage);
+    manager.updateStep(id, stepId, { content: { format: 'html', body: '<table></table>' } });
+    await vi.advanceTimersByTimeAsync(200);
+    const stroke = { tool: 'pen', points: [{ x: 10, y: 20 }] };
+    await Promise.all([
+      remote('stroke', { stroke, frameId: stepId, color: '#ff0000', strokeId: 'a', offset: 0 }),
+      remote('stroke', { stroke, frameId: stepId, color: '#ff0000', strokeId: 'b', offset: 0 }),
+    ]);
+    // The capture writes the frame to disk: wait on real I/O, not fake timers.
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(manager.get(id)!.annotations?.[0]?.strokes).toHaveLength(2));
+    const record = manager.get(id)!;
+    const frameId = record.steps[0].frameAttachmentId;
+    expect(frameId).toBeTruthy();
+    expect(frameId).not.toBe(stepId);
+    expect(record.frozen).toBe(true);
+    expect(record.annotations?.find(a => a.frameAttachmentId === frameId)?.strokes).toHaveLength(2);
   });
 
   it('drops stale content captures and sends PNGs only to protocol 6 peers', async () => {

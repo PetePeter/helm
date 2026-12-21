@@ -21,8 +21,9 @@ data class InkFrame(
     companion object {
         fun decode(state: JSONObject, width: Int, height: Int): InkFrame? {
             val id = state.optJSONObject("attachment")?.opt("frameId") as? String ?: return null
-            // A preview of uncaptured HTML uses the step id and cannot be annotated.
-            if (id.isBlank() || id == state.opt("stepId") || width !in 1..32768 || height !in 1..32768) return null
+            // A preview of uncaptured HTML/MD is addressed by the step id; Helm adopts that
+            // exact snapshot as the step's frame on the first stroke, so it is inkable too.
+            if (id.isBlank() || width !in 1..32768 || height !in 1..32768) return null
             val ink = state.optJSONObject("ink")
             val color = ink?.optString("color") ?: "#ff3b8d"
             if (!Regex("#[0-9a-fA-F]{6}").matches(color)) return null

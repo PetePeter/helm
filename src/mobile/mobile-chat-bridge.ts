@@ -36,9 +36,9 @@
  * failure is logged and answered (or dropped).
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { logger } from '../utils/logger.js';
-import { control, mirror, targetsCurrentView, type MobileWalkthrough } from './mobile-walkthrough.js';
+import { ContentPreview, control, mirror, targetsCurrentView, type MobileWalkthrough } from './mobile-walkthrough.js';
 import type { Walkthrough } from '../types/walkthrough.js';
 import { mobileAuthContext } from './mobile-identity.js';
 import { RESERVED_WALKTHROUGH_METHOD, GateError, MOBILE_DENY_MESSAGE, RESERVED_CHAT_CURSOR_METHOD, RESERVED_CHAT_DELETE_METHOD } from './mobile-gate.js';
@@ -208,7 +208,7 @@ export class MobileChatBridge implements ChatBridge {
     this.deps.walkthrough?.manager.off('walkthrough:changed', this.onWalkthrough);
     for (const timer of this.walkthroughTimers.values()) clearTimeout(timer);
     this.walkthroughTimers.clear();
-    this.contentPreview = undefined;
+    this.contentPreview.clear();
     this.deps.links.off?.('message', this.onMessage);
     this.deps.links.off?.('offline', this.onOffline);
     for (const feed of this.sessionFeeds()) feed.off('moved', this.onSessionsMoved);
@@ -440,7 +440,7 @@ export class MobileChatBridge implements ChatBridge {
   }
 
   // Only one walkthrough is active. Keep one render, including while it is in flight.
-  private contentPreview?: { key: string; image: Promise<Electron.NativeImage> };
+  private readonly contentPreview = new ContentPreview();
   private readonly walkthroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   private supportsWalkthrough(machineId: string): boolean {
@@ -462,16 +462,9 @@ export class MobileChatBridge implements ChatBridge {
         const step = record.steps.find(item => item.id === record?.userViewedStepId);
         let snapshot: Electron.NativeImage | undefined;
         if (step?.content && !step.frameAttachmentId && deps.snapshot && record.status !== 'ended') {
-          const hash = createHash('sha256').update(step.content.body).digest('hex');
-          const key = `${step.id}:${step.content.format}:${hash}`;
           try {
-            if (this.contentPreview?.key !== key) {
-              this.contentPreview = { key, image: deps.snapshot(step.content) };
-            }
-            snapshot = await this.contentPreview.image;
-            if (snapshot.isEmpty() && this.contentPreview?.key === key) this.contentPreview = undefined;
+            snapshot = await this.contentPreview.render(step, deps.snapshot);
           } catch (error) {
-            if (this.contentPreview?.key === key) this.contentPreview = undefined;
             logger.warn(`[MobileChat] Snapshot failed: ${describe(error)}`);
           }
           // A seek, disconnect or re-pair may have raced the capture.
@@ -484,7 +477,7 @@ export class MobileChatBridge implements ChatBridge {
           const peers = this.linkedMachines(profile);
           machines = machines.filter(machine => peers.includes(machine) && this.supportsWalkthrough(machine));
         }
-        if (record.status === 'ended') this.contentPreview = undefined;
+        if (record.status === 'ended') this.contentPreview.clear();
         const payload = mirror(record, deps, snapshot);
         if (payload.length >= MAX_ENVELOPE_BYTES) return;
         for (const machine of machines) this.send(machine, payload);
@@ -567,7 +560,14 @@ export class MobileChatBridge implements ChatBridge {
           this.journalPhoneReply(machineId, bound.userProfileId, call);
           return;
         }
-        await control(target, record, mobileAuthContext(bound.id).sessionId!, walkthrough, notice => {
+        let command = record;
+        if ('frameId' in command && command.action !== 'frame' && command.stepId && command.frameId === command.stepId) {
+          if (!targetsCurrentView(target, command)) return;
+          const frameId = await this.contentPreview.adopt(walkthrough.manager, target, command.stepId);
+          if (!frameId) return;
+          command = { ...command, frameId };
+        }
+        await control(walkthrough.manager.get(target.id) ?? target, command, mobileAuthContext(bound.id).sessionId!, walkthrough, notice => {
           const payload = mirror(target, walkthrough, undefined, notice);
           if (payload.length < MAX_ENVELOPE_BYTES) this.send(machineId, payload);
         });
