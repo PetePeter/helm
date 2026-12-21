@@ -196,7 +196,12 @@ export class SecureChannel extends EventEmitter {
   private peerConfirmed = false;
   private handshakeSettled = false;
 
-  /** Messages decrypted before the local user finished comparing the SAS. */
+  /**
+   * Messages decrypted before they could be delivered: the SAS comparison is
+   * unfinished, or nobody listens yet. The second happens on every PSK reconnect
+   * whose first messages share a chunk with CONFIRM — open()'s caller cannot
+   * attach a listener until its promise resolves.
+   */
   private readonly pendingMessages: Buffer[] = [];
 
   private resolveHandshake: ((channel: SecureChannel) => void) | null = null;
@@ -206,7 +211,7 @@ export class SecureChannel extends EventEmitter {
 
   private constructor(options: SecureChannelOptions) {
     super();
-    // Data held across the SAS prompt is delivered to the FIRST listener, not
+    // Held data (see pendingMessages) is delivered to the FIRST listener, not
     // dropped on the floor at confirm time: the desktop confirms inside
     // MobilePairing and the link manager attaches its listener only afterwards.
     // `newListener` fires before the listener is added, hence the microtask.
@@ -480,11 +485,8 @@ export class SecureChannel extends EventEmitter {
 
   private handleData(body: Buffer): void {
     const plaintext = this.openSealed(body);
-    if (this.sasConfirmationRequired) {
-      this.pendingMessages.push(plaintext);
-      return;
-    }
-    this.emit('message', plaintext);
+    this.pendingMessages.push(plaintext);
+    this.flushPending();
   }
 
   /**

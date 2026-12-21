@@ -98,6 +98,35 @@ describe('SecureChannel handshake', () => {
     expect((await received).toString()).toBe('session_list');
   });
 
+  it('holds data that lands in the same chunk as the handshake until someone listens', async () => {
+    // Regression: a reconnecting phone sends its chat cursor right behind its
+    // CONFIRM. Coalesced by TCP, both are parsed before open()'s caller can
+    // attach a listener, so the cursor vanished and no catch-up ever ran.
+    const psk = randomBytes(32);
+    const { a, b } = createMemoryPipePair();
+    const held: Buffer[] = [];
+    const opening = SecureChannel.open({ pipe: a, role: 'initiator', machineId: 'desktop', sessionId: SESSION_ID, psk });
+    const phone = await SecureChannel.open({
+      pipe: {
+        write: (chunk) => { held.push(chunk); if (held.length === 1) b.write(held.shift()!); },
+        onData: (handler) => b.onData(handler),
+        onClose: (handler) => b.onClose(handler),
+        close: () => b.close(),
+      },
+      role: 'responder', machineId: 'phone', psk,
+    });
+    phone.send(Buffer.from('cursor'));
+    phone.send(Buffer.from('device_info'));
+    b.write(Buffer.concat(held));
+
+    const desktop = await opening;
+    await new Promise((r) => setImmediate(r));
+    const received: string[] = [];
+    desktop.on('message', (message: Buffer) => received.push(message.toString()));
+    await new Promise((r) => setImmediate(r));
+    expect(received).toEqual(['cursor', 'device_info']);
+  });
+
   it('closes the channel when the user rejects the SAS', async () => {
     const { a, b } = createMemoryPipePair();
     const [initiator] = await Promise.all([
