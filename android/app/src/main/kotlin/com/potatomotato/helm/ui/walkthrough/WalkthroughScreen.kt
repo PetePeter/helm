@@ -8,7 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -307,11 +312,15 @@ private fun rememberWalkBitmap(encoded: String?): ImageBitmap? {
 }
 
 /**
- * Fills the space it is given. Long-press starts drawing on an inkable frame,
- * or opens the "just try this" editor when there is no frame to draw on; while
- * drawing only the Undo / Done / ✕ pill shows. Inline, tap opens fullscreen
- * ([expand]); fullscreen ([expand] null) pinch-zooms instead. Zoom is a layer
- * transform on the fitted rectangle, so ink still maps to source pixels.
+ * Fills the space it is given. The pencil (or long-press) starts drawing on an
+ * inkable frame, or opens the "just try this" editor when there is no frame;
+ * while drawing only the Undo / Done / ✕ pill shows. Inline, tap and the expand
+ * button open fullscreen ([expand]); fullscreen passes null.
+ *
+ * Pinch-zoom and pan work in both modes: two fingers always transform, one
+ * finger draws (or pans when zoomed and not drawing). The transform is a
+ * graphicsLayer on the fitted rectangle and the gesture is read in the parent's
+ * coordinates, so InkPad's local coordinates stay in source-pixel space.
  */
 @Composable
 private fun Preview(
@@ -327,8 +336,35 @@ private fun Preview(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val shape = RoundedCornerShape(12.dp)
+    val currentDrawing by rememberUpdatedState(drawing)
     BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(HelmColors.Surface2)
-        .border(HelmSize.Hairline, if (drawing) HelmColors.Accent else HelmColors.Line, shape),
+        .border(HelmSize.Hairline, if (drawing) HelmColors.Accent else HelmColors.Line, shape)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var travelled = 0f
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pressed = event.changes.count { it.pressed }
+                    if (pressed == 0) break
+                    val pinch = pressed > 1
+                    if (!pinch && (currentDrawing || scale <= 1f)) continue
+                    val pan = event.calculatePan()
+                    if (!pinch) {
+                        travelled += pan.getDistance()
+                        if (travelled < viewConfiguration.touchSlop) continue
+                    }
+                    val zoom = if (pinch) event.calculateZoom() else 1f
+                    val next = (scale * zoom).coerceIn(1f, 6f)
+                    val applied = next / scale
+                    // Keep the point under the fingers fixed: layer origin is the box centre.
+                    val focus = event.calculateCentroid() - Offset(size.width / 2f, size.height / 2f)
+                    offset = if (next == 1f) Offset.Zero else focus - (focus - offset) * applied + pan
+                    scale = next
+                    event.changes.forEach { it.consume() }
+                }
+            }
+        },
         contentAlignment = Alignment.Center) {
         val image = bitmap
         val aspect = view.imageAspect ?: image?.let { it.width.toFloat() / it.height }
@@ -353,12 +389,7 @@ private fun Preview(
                     onDoubleTap = if (expand == null) ({ scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero }) else null,
                     onLongPress = { if (frame != null) drawing = true else raise() },
                 )
-            }.then(if (expand != null) Modifier else Modifier.pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 6f)
-                    offset = if (scale == 1f) Offset.Zero else offset + pan * scale
-                }
-            }))
+            })
         }
         if (drawing && view.frame != null) {
             BackHandler { drawing = false }
@@ -366,8 +397,12 @@ private fun Preview(
                 failure(!client.command(view, "clear"))
                 drawing = false
             }, modifier = Modifier.align(Alignment.TopCenter).padding(top = HelmSpacing.Sm))
-        } else if (expand != null) IconButton(expand, Modifier.align(Alignment.BottomEnd)) {
-            Icon(HelmIcons.Expand, stringResource(R.string.walk_fullscreen), tint = HelmColors.Dim)
+        } else Column(Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Xs),
+            verticalArrangement = Arrangement.spacedBy(HelmSpacing.Xs)) {
+            HelmIconButton(HelmIcons.Pencil, stringResource(R.string.walk_ink),
+                { if (view.frame != null) drawing = true else raise() }, style = CircleStyle.Surface)
+            if (expand != null) HelmIconButton(HelmIcons.Expand, stringResource(R.string.walk_fullscreen), expand,
+                style = CircleStyle.Surface)
         }
     }
 }
@@ -412,7 +447,7 @@ private fun FullscreenPreview(
                 Preview(view, client, bitmap, Modifier.fillMaxSize(), null, failure, raise)
             }
             HelmIconButton(HelmIcons.Collapse, stringResource(R.string.walk_cancel), dismiss,
-                Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Md), style = CircleStyle.Surface)
+                Modifier.align(Alignment.TopEnd).padding(HelmSpacing.Md), style = CircleStyle.Surface)
         }
     }
 }

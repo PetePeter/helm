@@ -76,7 +76,10 @@ internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClien
                     }
                     try {
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            val event = awaitPointerEvent()
+                            // A second finger means pinch/pan, not ink: end the stroke and let the zoom take over.
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             change.consume()
                             add(change.position)
                             if (!change.pressed) break
