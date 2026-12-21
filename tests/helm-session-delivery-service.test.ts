@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { scheduleSessionReloadPrompt } from '../src/session/session-reload-prompt.js';
 import { HelmSessionDeliveryService } from '../src/mcp/services/helm-session-delivery-service.js';
 import { buildHelmMsgDirective } from '../src/session/intersession-directive.js';
 import { ComfyUiSessionHost, registerComfyUiSessionHost } from '../src/session/comfyui/comfyui-session-host.js';
@@ -80,6 +81,59 @@ function getSentText(ptyManager: ReturnType<typeof makeDeps>['ptyManager']): str
 }
 
 describe('HelmSessionDeliveryService', () => {
+  describe('chat during CLI startup', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    function starting(renameCommand?: string) {
+      const deps = makeDeps();
+      scheduleSessionReloadPrompt({
+        sessionId: deps.receiver.id, cliSessionName: 'new', isResume: false,
+        cfg: { initialPromptDelay: 3000, renameCommand } as any,
+        sessionManager: deps.sessionManager as any, ptyManager: deps.ptyManager as any,
+      });
+      return deps;
+    }
+
+    it('holds desktop and phone chat in order even without init items', async () => {
+      const { service, receiver, ptyManager } = starting();
+      const first = service.sendDesktopChatTextToSession(receiver.id, 'desktop-first');
+      await vi.advanceTimersByTimeAsync(2500);
+      const second = service.sendTextToSession(receiver.id, 'phone-second', {
+        senderSessionId: 'mobile:device', senderSessionName: 'Phone',
+      });
+      await vi.advanceTimersByTimeAsync(499);
+      expect(ptyManager.deliverText).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(getSentText(ptyManager)).toContain('desktop-first');
+      await vi.runAllTimersAsync();
+      await Promise.all([first, second]);
+      expect(ptyManager.deliverText.mock.calls.map(c => c[1]).filter(t => /desktop-first|phone-second/.test(t)))
+        .toEqual([expect.stringContaining('desktop-first'), expect.stringContaining('phone-second')]);
+    });
+
+    it('waits for rename submit recovery after the delay', async () => {
+      const { service, receiver, ptyManager } = starting('/rename new');
+      const sent = service.sendDesktopChatTextToSession(receiver.id, 'after-rename');
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(ptyManager.deliverText).toHaveBeenCalledTimes(1);
+      expect(getSentText(ptyManager)).toContain('/rename');
+      await vi.runAllTimersAsync();
+      await sent;
+      expect(ptyManager.deliverText.mock.calls.some(c => c[1].includes('after-rename'))).toBe(true);
+    });
+
+    it('rejects a held turn when the session closes before release', async () => {
+      const { service, receiver, sessionManager, ptyManager } = starting();
+      const rejected = expect(service.sendDesktopChatTextToSession(receiver.id, 'never send'))
+        .rejects.toThrow('Session closed during startup');
+      sessionManager.getSession.mockReturnValue(null);
+      await vi.runAllTimersAsync();
+      await rejected;
+      expect(ptyManager.deliverText).not.toHaveBeenCalled();
+    });
+  });
+
   describe('messages behind a pending handover', () => {
     const from = { senderSessionId: 'sender-session', senderSessionName: 'SenderSession' };
 

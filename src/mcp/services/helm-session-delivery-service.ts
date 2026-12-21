@@ -24,7 +24,7 @@ import {
   type SessionMessageFlight,
 } from '../../session/message-flight.js';
 import { buildTranscriptResumePrompt, writeStrippedTranscript } from '../../session/transcript-strip.js';
-import { scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
+import { pendingStartup, scheduleSessionReloadPrompt } from '../../session/session-reload-prompt.js';
 import { promptTimerStamp } from '../../session/prompt-staleness.js';
 import { isShowingStartupPrompt, startupPromptRefusal } from '../../session/startup-prompt-gate.js';
 import { parseSequence } from '../../input/sequence-parser.js';
@@ -142,6 +142,7 @@ export class HelmSessionDeliveryService {
   /** Ordered pair → last send time, for reverse-direction reply detection. */
   private lastDirectionAt = new Map<string, number>();
   /** Per-session tail of messages held behind a pending handover, in arrival order. */
+  private readonly startupChat = new WeakMap<SessionInfo, Promise<void>>();
   private heldBehindHandover = new Map<string, Promise<unknown>>();
 
   constructor(
@@ -292,6 +293,27 @@ export class HelmSessionDeliveryService {
     text: string,
     options?: SendTextOptions,
   ): Promise<SendTextResult> {
+    if (options?.source === 'desktop' || (options?.senderSessionId && isMobileSessionId(options.senderSessionId))) {
+      const target = this.findSession(sessionRef);
+      const wait = target && (this.startupChat.get(target) ?? pendingStartup(target));
+      if (target && wait) {
+        // Pin the original process and serialize the entire send, including
+        // submit verification. A failed turn must not strand later messages.
+        const result = wait.then(() => {
+          if (this.sessionManager.getSession(target.id) !== target) {
+            throw new Error(`Session closed during startup: ${target.id}`);
+          }
+          return this.sendText(target.id, text, options, true);
+        });
+        const tail = result.then(() => undefined, () => undefined);
+        this.startupChat.set(target, tail);
+        try {
+          return await result;
+        } finally {
+          if (this.startupChat.get(target) === tail) this.startupChat.delete(target);
+        }
+      }
+    }
     return this.sendText(sessionRef, text, options, true);
   }
 

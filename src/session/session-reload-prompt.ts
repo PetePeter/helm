@@ -38,11 +38,13 @@ export interface SessionReloadPromptParams {
 
 // SessionManager updates rows in place. A replacement with the same ID must
 // never inherit a previous process's startup wait.
-const pendingRolePrompts = new WeakMap<SessionInfo, Promise<void>>();
+const pendingStartups = new WeakMap<SessionInfo, Promise<void>>();
 
-export function pendingRolePrompt(session: SessionInfo): Promise<void> | undefined {
-  return pendingRolePrompts.get(session);
+export function pendingStartup(session: SessionInfo): Promise<void> | undefined {
+  return pendingStartups.get(session);
 }
+
+export const pendingRolePrompt = pendingStartup;
 
 export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): void {
   const deliverText = (sessionId: string, text: string): Promise<void> => {
@@ -92,37 +94,55 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
 
   // session:added listeners run in a microtask. Register before the initial
   // delay, and keep intake out of the composer through submit recovery.
-  const session = params.factoryRole && params.contextText && !params.armContextText && params.configLoader
+  const session = params.cfg && !params.cfg.api && !params.armContextText
     ? params.sessionManager.getSession(params.sessionId) : null;
+  const readyAt = Date.now() + (promptConfig.initialPromptDelay ?? 2000);
+  let floorTimer: ReturnType<typeof setTimeout> | undefined;
+  let finish: (() => void) | undefined;
   let settled: (() => void) | undefined;
   if (session) {
     const pending = new Promise<void>(resolve => {
-      settled = () => {
-        if (pendingRolePrompts.get(session) === pending) pendingRolePrompts.delete(session);
+      finish = () => {
+        if (pendingStartups.get(session) === pending) pendingStartups.delete(session);
         resolve();
       };
     });
-    pendingRolePrompts.set(session, pending);
+    pendingStartups.set(session, pending);
+    settled = () => {
+      // Empty init sequences skip scheduleInitialPrompt's timer. Preserve the
+      // configured floor without changing when existing spawn callbacks run.
+      const remaining = readyAt - Date.now();
+      if (remaining > 0) floorTimer = setTimeout(finish!, remaining);
+      else finish!();
+    };
   }
-  const onComplete = buildPromptCompleteHandler(params, deliverText, settled);
+  const cancelWait = () => { clearTimeout(floorTimer); finish?.(); };
+  const complete = buildPromptCompleteHandler(params, deliverText, settled);
+  const onComplete = () => {
+    complete?.();
+    if (!params.contextText) settled?.();
+  };
   const cancel = scheduleInitialPrompt(
     params.sessionId,
     promptConfig,
     (sid, data) => params.ptyManager.write(sid, data, 'system'),
     (sid, text) => deliverText(sid, text),
-    onComplete ?? (() => undefined),
+    onComplete,
     submit,
     waitForQuiet,
   );
 
   if (cancel) {
-    params.onPromptCancel?.(() => { cancel(); settled?.(); });
-  } else if (onComplete) {
+    params.onPromptCancel?.(() => { cancel(); cancelWait(); });
+  } else if (!complete) {
+    settled?.();
+    if (floorTimer) params.onPromptCancel?.(cancelWait);
+  } else {
     const delay = params.fallbackCompleteDelayMs ?? 500;
     if (delay <= 0) onComplete();
     else {
       const timeout = setTimeout(onComplete, delay);
-      params.onPromptCancel?.(() => { clearTimeout(timeout); settled?.(); });
+      params.onPromptCancel?.(() => { clearTimeout(timeout); cancelWait(); });
     }
   }
 }
@@ -185,7 +205,7 @@ function buildPromptCompleteHandler(
           logger.warn(`[ConfiguredSessionSpawn] Initial prompt for ${params.sessionId} not delivered: ${error}`);
         }).finally(settled);
       } else {
-        void deliverText(params.sessionId, contextText);
+        void deliverText(params.sessionId, contextText).finally(settled);
       }
       logger.info(`[ConfiguredSessionSpawn] Context prompt delivered to ${params.sessionId} (${contextText.length} chars)`);
     });
