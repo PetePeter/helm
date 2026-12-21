@@ -70,13 +70,6 @@ internal fun WalkthroughEntry(view: Walkthrough, open: () -> Unit) {
 
 internal fun twoPane(widthDp: Float) = widthDp >= 600f
 
-/** Extra-case mode cycles off → wait → queue → off from one composer toggle. */
-internal fun nextCaseMode(mode: String?): String? = when (mode) {
-    null -> "wait"
-    "wait" -> "queue"
-    else -> null
-}
-
 /** Tapping the active verdict again clears it, so ✓/✗ are toggles rather than a dropdown. */
 internal fun verdictFor(current: String?, tapped: String): String = if (current == tapped) "reset" else tapped
 
@@ -97,7 +90,6 @@ internal fun WalkthroughScreen(
 ) {
     BackHandler(onBack = close)
     var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var mode by rememberSaveable { mutableStateOf<String?>(null) }
     var read by rememberSaveable { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
@@ -117,7 +109,7 @@ internal fun WalkthroughScreen(
         }
     }
     fun act(action: String, value: String = "") {
-        failed = !client.command(view, action, value, mode)
+        failed = !client.command(view, action, value, null)
     }
     val bitmap = rememberWalkBitmap(view.image)
     var issue by rememberSaveable(view.stepId, view.frame?.id) { mutableStateOf<String?>(null) }
@@ -162,22 +154,11 @@ internal fun WalkthroughScreen(
             WalkBar(view, ::act, steps = { sheet = "steps" }, more = { sheet = "more" })
             Composer(draft, { draft = it }, ComposerSwap(HelmIcons.Chat, R.string.session_tab_chat, close),
                 onCall = onCall, onAttach = null,
-                placeholderRes = when (mode) {
-                    "wait" -> R.string.walk_case_wait
-                    "queue" -> R.string.walk_case_queue
-                    else -> R.string.walk_comment
-                },
+                placeholderRes = R.string.walk_comment,
+                // One plain comment: the presenter decides whether it is a fix-now, a queued case or a remark.
                 onSend = { text ->
-                    act(if (mode == null) "comment" else "case", text.trim())
-                    if (!failed) {
-                        draft = TextFieldValue()
-                        mode = null
-                    }
-                },
-                leading = {
-                    HelmIconButton(HelmIcons.Clock, stringResource(R.string.walk_case_mode), { mode = nextCaseMode(mode) },
-                        style = if (mode == null) CircleStyle.Surface else CircleStyle.Accent,
-                        enabled = view.stepId != null)
+                    act("comment", text.trim())
+                    if (!failed) draft = TextFieldValue()
                 })
         }
     }
@@ -364,8 +345,9 @@ private fun Preview(
                 failure(!client.command(view, "clear"))
                 drawing = false
             }, modifier = Modifier.align(Alignment.TopCenter).padding(top = HelmSpacing.Sm))
-        } else Icon(HelmIcons.Expand, stringResource(R.string.walk_fullscreen), tint = HelmColors.Dim,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Sm).size(18.dp))
+        } else IconButton(expand, Modifier.align(Alignment.BottomEnd)) {
+            Icon(HelmIcons.Expand, stringResource(R.string.walk_fullscreen), tint = HelmColors.Dim)
+        }
     }
 }
 

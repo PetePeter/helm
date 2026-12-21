@@ -84,8 +84,6 @@ internal fun Composer(
      * takes keystrokes, not dictation or a call, but a file path it can use.
      */
     voice: Boolean = true,
-    /** Optional control before the draft field (the walkthrough's wait/queue toggle). */
-    leading: (@Composable () -> Unit)? = null,
 ) {
     Hairline()
     val dictation = rememberDictation(draft = draft, onDraft = onDraft, onSubmit = onSend)
@@ -105,7 +103,6 @@ internal fun Composer(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
         ) {
-            leading?.invoke()
             ComposerDraft(
                 draft = draft,
                 onDraft = onDraft,
