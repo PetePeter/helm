@@ -1,12 +1,6 @@
 /**
- * Factory members answer their CLI's folder-trust prompt without a person.
- *
- * Every factory worktree is a brand-new folder, and trusting a parent does not cover a child, so
- * every member would sit on the prompt (Claude Code, before the startup-prompt gate, quit on it).
- * The user created the factory for its project: that is the consent, and it reaches no further
- * than the project's own directory and the worktrees Helm cut beside it. Any other session keeps
- * the prompt for its user. The answer is the least persistent "yes" each CLI offers
- * (see startup-prompt-rules.ts).
+ * Ordinary sessions trust only their displayed working directory. Factory members
+ * additionally have their repository and worktree ownership checked.
  *
  * Keys are judged on the rendered screen, never sent blind (UAT U14b: an arrow sent on the dialog's
  * first paint was lost, and the Enter confirmed "No, exit"). One loop reads the screen until it has
@@ -61,7 +55,7 @@ export function selectedOption(screen: readonly string[], marker: string): strin
 
 type Outcome = 'accepted' | 'gone' | 'unverified';
 
-async function steerAndAccept(sessionId: string, prompt: FolderTrustPrompt, deps: FactoryFolderTrustDeps): Promise<Outcome> {
+async function steerAndAccept(sessionId: string, prompt: FolderTrustPrompt, deps: FactoryFolderTrustDeps, expectedDir?: string): Promise<Outcome> {
   const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
   const promptRegex = compileCaseInsensitiveRegex(prompt.rule.regex);
   const acceptRegex = compileCaseInsensitiveRegex(prompt.acceptOption);
@@ -77,6 +71,11 @@ async function steerAndAccept(sessionId: string, prompt: FolderTrustPrompt, deps
     last = screen;
     if (sameReads < SETTLE_READS) continue;
     if (!livePromptMatch(screen, promptRegex)) return 'gone';
+    if (expectedDir) {
+      const paths = rows.map(row => row.replace(/^[\s│|]+|[\s│|]+$/g, ''))
+        .filter(row => /^(?:[a-z]:[\\/]|\/|\\\\)/i.test(row));
+      if (paths.length !== 1 || !samePath(paths[0], expectedDir)) return 'unverified';
+    }
     const selected = selectedOption(rows, prompt.selectedMarker);
     if (selected !== null && acceptRegex.test(selected)) {
       deps.write(sessionId, ENTER);
@@ -91,7 +90,7 @@ async function steerAndAccept(sessionId: string, prompt: FolderTrustPrompt, deps
 }
 
 /**
- * Answer the prompt when the blocked session is a factory member in its factory's project.
+ * Answer a recognized folder prompt for the session's working directory.
  * Resolves true when it answered (or the prompt left the screen meanwhile), so the caller does not
  * also alert the creator; false leaves the prompt to the user. A repeat
  * (the prompt outlived an answer) is left to the person: pressing again would only loop.
@@ -103,10 +102,11 @@ export async function answerFactoryFolderTrust(event: StartupPromptBlockedEvent,
   const factory = session?.factoryId ? deps.getFactory(session.factoryId) : null;
   const projectDir = factory ? deps.repoDir(factory) : undefined;
   const dir = session?.workingDir;
-  if (!session || !prompt || !factory || !projectDir || !dir) return false;
-  if (!samePath(dir, projectDir) && !isProjectWorktree(dir, projectDir)) return false;
+  if (!session || !prompt || !dir) return false;
+  if (session.factoryId && (!factory || !projectDir ||
+    (!samePath(dir, projectDir) && !isProjectWorktree(dir, projectDir)))) return false;
 
-  const outcome = await steerAndAccept(session.id, prompt, deps);
+  const outcome = await steerAndAccept(session.id, prompt, deps, factory ? undefined : dir);
   if (outcome === 'gone') {
     // Answered by someone else (or the CLI moved on): nothing left to press or to alert about.
     logger.info(`[FactoryFolderTrust] The folder-trust prompt of ${session.name} (${session.id}) left the screen before Helm answered`);
@@ -116,7 +116,7 @@ export async function answerFactoryFolderTrust(event: StartupPromptBlockedEvent,
     logger.warn(`[FactoryFolderTrust] Left the folder-trust prompt of ${session.name} (${session.id}) to the user: could not see the accept option selected`);
     return false;
   }
-  logger.info(`[FactoryFolderTrust] Trusted ${dir} for ${session.name} (${session.id}) in factory ${factory.id}`);
-  deps.recordEvent(factory.id, { at: Date.now(), kind: 'trust', text: `trusted folder ${dir} for ${session.name}`, sessionId: session.id });
+  logger.info(`[FactoryFolderTrust] Trusted ${dir} for ${session.name} (${session.id})`);
+  if (factory) deps.recordEvent(factory.id, { at: Date.now(), kind: 'trust', text: `trusted folder ${dir} for ${session.name}`, sessionId: session.id });
   return true;
 }

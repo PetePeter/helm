@@ -546,12 +546,13 @@ export class HelmSessionDeliveryService {
     if (session.comfyUiTool) {
       throw new Error('ComfyUI sessions accept prompts through chat; terminal input is disabled.');
     }
-    // Bare keys stay allowed, so a caller can still move a prompt's cursor; an Enter would answer it.
-    if (isShowingStartupPrompt(session) && sequenceSubmits(sequence, options.impliedSubmit ?? false)) {
+    // The paired phone's Terminal is interactive. Chat and agent submissions stay gated.
+    const directTerminal = isMobileSessionId(options.senderSessionId);
+    if (!directTerminal && isShowingStartupPrompt(session) && sequenceSubmits(sequence, options.impliedSubmit ?? false)) {
       throw new Error(startupPromptRefusal(session));
     }
     // Keys disturb a compacting TUI and reset the silence the handover waits on.
-    const held = this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), mayHold);
+    const held = !directTerminal && this.holdBehindHandover(session.id, () => this.sendInput(sessionRef, sequence, options, false), mayHold);
     if (held) return held;
 
     logger.debug(`[HelmSessionDelivery] session_send_input from "${options.senderSessionName}" to "${session.name}" (${session.id}): ${sequence.slice(0, 80)}`);
@@ -560,6 +561,8 @@ export class HelmSessionDeliveryService {
     const deliveryVerification = await deliverPromptSequenceToSession({
       sessionId: session.id,
       text: sequence,
+      directTerminal,
+      origin: directTerminal ? 'user' : 'system',
       ptyManager: this.ptyManager,
       sessionManager: this.sessionManager,
       configLoader: this.configLoader,

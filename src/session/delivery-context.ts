@@ -8,6 +8,8 @@ export interface PtyWriteOptions {
 }
 
 export interface TextDeliveryOptions {
+  /** Explicit keystrokes from the terminal, independent of queued prompts. */
+  directTerminal?: boolean;
   withReturn?: boolean;
   submitSuffix?: string;
   deliveryContext?: DeliveryContext;

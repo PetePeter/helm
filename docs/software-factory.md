@@ -397,13 +397,12 @@ flowchart LR
   before the dialog paints, and its Enter would answer the dialog. Before each write and each submit
   the gate re-reads the screen, so a hook that arrives while the dialog still shows releases nothing.
   Activity never marks a CLI ready: Helm's own first-prompt keystrokes are activity (UAT U14).
-- **Factory members only** get an answer from Helm: a session with a `factoryId` whose working
-  directory is its factory's project directory or a worktree Helm cut beside it. The user created
-  the factory for that project; that is the consent. Each answer is a `trust` event in the log.
-- **The least persistent yes**, by the CLI type's stored provider: Claude *Yes, I trust this
-  folder* (it has no session-only choice), Codex *Open restricted* (saves no trust), Copilot CLI
-  *Yes* (this session only, not *remember*). No CLI has a flag that trusts a folder for one run,
-  so none is passed.
+- **Folder trust** applies to ordinary sessions when the dialog shows the session's working
+  directory. Factory members must be in the factory repository or a Helm worktree. Helm logs
+  factory answers as trust events. The paired phone's Terminal stays interactive while queued
+  messages wait for startup.
+- **Trust choices** are Claude *Yes, I trust this folder*, Codex *Trust and continue* and
+  Copilot CLI *Yes* for this session.
 - **Never a blind Enter** (UAT U14b). Sent on the dialog's first paint, Claude's arrow was lost
   and the Enter confirmed *No, exit*. So one loop reads the rendered screen until it is unchanged
   for three reads, then: prompt gone → nothing to press and no alert; the row carrying the

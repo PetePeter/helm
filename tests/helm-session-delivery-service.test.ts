@@ -352,6 +352,14 @@ describe('HelmSessionDeliveryService', () => {
       expect(ptyManager.deliverText).not.toHaveBeenCalled();
     });
 
+    it.each(['{Enter}', 'yes{Send}'])('lets mobile Terminal answer with %j', async sequence => {
+      const { service, receiver, ptyManager } = onTrustPrompt();
+      await service.sendInputToSession(receiver.id, sequence, {
+        senderSessionId: 'mobile:device', senderSessionName: 'Phone', verify: false,
+      });
+      expect(ptyManager.deliverText).toHaveBeenCalledWith(receiver.id, '', expect.objectContaining({ directTerminal: true, submitSuffix: '\r' }));
+    });
+
     it('still takes bare keys, so a caller can move the prompt cursor', async () => {
       const { service, receiver } = onTrustPrompt();
       await expect(service.sendInputToSession(receiver.id, '{Down}', { ...from, verify: false })).resolves.toMatchObject({ ok: true });

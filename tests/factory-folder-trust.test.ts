@@ -1,5 +1,5 @@
 /**
- * Factory members answer the folder-trust prompt themselves; nobody else does (factory UAT blocker).
+ * Folder trust for factory members and ordinary sessions (factory UAT blocker).
  * Real FactoryManager for the event log, real directories for the worktree check, and the real
  * TerminalScreenBuffer rendering a fake TUI (seeded with real captures) that repaints its selection
  * when it reads the arrow key: the answer is judged on the rendered screen, as in the app.
@@ -180,12 +180,12 @@ describe('answerFactoryFolderTrust', () => {
     expect(tui.labels[tui.state.selected]).toBe('Yes, I trust this folder');
   });
 
-  it('codex: steps from "Trust and continue" to "Open restricted", which saves nothing', async () => {
+  it('codex: selects Trust and continue', async () => {
     const tui = await codexTui();
     const t = setup({}, tui, 'codex');
     await expect(t.answer(CODEX_FOLDER_TRUST.rule.regex)).resolves.toBe(true);
-    expect(t.writes).toEqual([ARROW_DOWN, ENTER]);
-    expect(tui.labels[tui.state.selected]).toBe('2. Open restricted');
+    expect(t.writes).toEqual([ENTER]);
+    expect(tui.labels[tui.state.selected]).toBe('1. Trust and continue');
   });
 
   it('copilot: presses Enter only after seeing "Yes" (this session only) selected', async () => {
@@ -208,8 +208,19 @@ describe('answerFactoryFolderTrust', () => {
     expect(t.writes).toEqual([]);
   });
 
-  it('leaves a session outside any factory to its user', async () => {
-    const t = setup({ factoryId: undefined }, null);
+  it.each([true, false])('ordinary session trusts only the displayed working directory (match %s)', async matches => {
+    const screen = ['Trust this folder?', projectDir, 'Files here can run code without asking. Learn more', '',
+      '  No, exit', '\u276f Yes, I trust this folder', '', 'Enter to confirm'].join('\r\n');
+    const tui = await fakeTui(screen, '\u276f', 1);
+    const t = setup({ factoryId: undefined, workingDir: matches ? projectDir : elsewhere }, tui);
+    await expect(t.answer()).resolves.toBe(matches);
+    expect(t.writes).toEqual(matches ? [ENTER] : []);
+    expect(t.events()).toEqual([]);
+  });
+
+  it('leaves an ordinary session with no visible folder path to its user', async () => {
+    const tui = await fakeTui(knownStartupPromptText.claudeFolderTrust, '\u276f', 0);
+    const t = setup({ factoryId: undefined }, tui);
     await expect(t.answer()).resolves.toBe(false);
     expect(t.writes).toEqual([]);
   });

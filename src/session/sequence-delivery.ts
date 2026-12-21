@@ -6,7 +6,7 @@ import type { PtyManager, WriteIntent } from './pty-manager.js';
 import type { SessionManager } from './manager.js';
 import { SUBMIT_SETTLE_DELAY_MS, type DeliveryContext, type TextDeliveryOptions } from './delivery-context.js';
 import { logger } from '../utils/logger.js';
-import { deliveryLock as sharedDeliveryLock, type DeliveryLock } from './delivery-lock.js';
+import { deliveryLock as sharedDeliveryLock, DeliveryLock } from './delivery-lock.js';
 import {
   verifyDeliveryAfterDelay,
   type DeliveryVerificationResult,
@@ -101,6 +101,8 @@ function escapeUnrecognizedBraces(text: string): string {
 /** Who a delivery speaks for. Only 'user' deliveries count as the user working (time tracking). */
 export type DeliveryOrigin = 'user' | 'system';
 
+const terminalLock = new DeliveryLock();
+
 type DeliveryObserver = (sessionId: string, origin: DeliveryOrigin) => void;
 let deliveryObserver: DeliveryObserver | null = null;
 
@@ -135,6 +137,7 @@ export async function deliverPromptSequenceToSession(input: {
    * re-read a value's escaped braces as keys.
    */
   rawSequence?: boolean;
+  directTerminal?: boolean;
   deliveryContext?: DeliveryContext;
   writeIntent?: WriteIntent;
   /** Defaults to 'system'. Set 'user' where the text is a human speaking (for example, on a phone). */
@@ -167,10 +170,12 @@ export async function deliverPromptSequenceToSession(input: {
   const submitSuffix = parseSubmitSuffix(cliEntry?.submitSuffix);
   let codexBusySubmitRecoverySent = false;
 
-  const lock = input.deliveryLock ?? sharedDeliveryLock;
+  // A queued first prompt can hold the normal lock until the user answers in Terminal.
+  const lock = input.deliveryLock ?? (input.directTerminal ? terminalLock : sharedDeliveryLock);
   const processedText = input.literal ? text.replace(/[{}]/g, brace => brace + brace) : input.rawSequence ? text : escapeUnrecognizedBraces(text);
-  const textDeliveryOptions: TextDeliveryOptions | undefined = deliveryContext || input.writeIntent || input.origin === 'user'
+  const textDeliveryOptions: TextDeliveryOptions | undefined = input.directTerminal || deliveryContext || input.writeIntent || input.origin === 'user'
     ? {
+      ...(input.directTerminal ? { directTerminal: true } : {}),
       ...(deliveryContext ? { deliveryContext } : {}),
       ...(input.writeIntent || input.origin === 'user' ? { writeIntent } : {}),
     }

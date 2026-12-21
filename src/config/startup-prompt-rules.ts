@@ -23,7 +23,7 @@ const ARROW_DOWN = '\x1b[B';
 export const ENTER = '\r';
 
 /**
- * How to accept a CLI's folder-trust dialog with the least persistent "yes" it offers. The answer is
+ * How to accept a CLI's folder-trust dialog with the affirmative trust option. The answer is
  * judged on the rendered screen: Enter goes only once the option row carrying `selectedMarker` reads
  * as `acceptOption` (UAT U14b: an arrow sent on the dialog's first paint was lost, and the Enter then
  * confirmed "No, exit").
@@ -47,7 +47,7 @@ export interface FolderTrustPrompt {
 export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'claude',
   rule: { regex: 'yes,\\s+i\\s+trust\\s+this\\s+folder' },
-  acceptOption: '^yes,\\s+i\\s+trust\\s+this\\s+folder',
+  acceptOption: '^(\\d+\\.\\s+)?yes,\\s+i\\s+trust\\s+this\\s+folder',
   selectedMarker: '\u276f',
   moveKey: ARROW_DOWN,
 };
@@ -61,9 +61,9 @@ export const CLAUDE_FOLDER_TRUST: FolderTrustPrompt = {
 export const CODEX_FOLDER_TRUST: FolderTrustPrompt = {
   provider: 'codex',
   rule: { regex: 'open\\s+restricted' },
-  acceptOption: '^(\\d+\\.\\s+)?open\\s+restricted',
+  acceptOption: '^(\\d+\\.\\s+)?trust\\s+and\\s+continue$',
   selectedMarker: '\u203a',
-  moveKey: ARROW_DOWN,
+  moveKey: '\x1b[A',
 };
 
 /**

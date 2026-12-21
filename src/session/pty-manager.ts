@@ -386,7 +386,7 @@ export class PtyManager extends EventEmitter {
       }
       // After the paste-mode wait: a CLI announcing the mode is painting its
       // first screen, which is when a startup prompt shows up.
-      await this.deliveryGate?.(sessionId);
+      if (!options?.directTerminal) await this.deliveryGate?.(sessionId);
       this.write(sessionId, buildPastePayload(text, enabled), options?.writeIntent ?? 'system');
       // The suffix stays a SEPARATE write after a settle beat: a CR concatenated
       // onto a paste block does not submit, it leaves the text sitting on the
@@ -394,7 +394,7 @@ export class PtyManager extends EventEmitter {
       if (suffix) await new Promise<void>(resolve => setTimeout(resolve, SUBMIT_SETTLE_DELAY_MS));
     }
     if (!suffix) return;
-    await this.deliveryGate?.(sessionId);
+    if (!options?.directTerminal) await this.deliveryGate?.(sessionId);
     this.write(sessionId, suffix, options?.writeIntent ?? 'system');
   }
 

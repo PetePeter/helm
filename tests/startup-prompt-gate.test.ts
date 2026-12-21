@@ -73,6 +73,8 @@ describe('delivery behind a startup prompt', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(t.writes).toEqual([]);
 
+    await t.manager.deliverText('w1', '', { directTerminal: true, submitSuffix: '\r' });
+    expect(t.writes).toEqual(['\r']);
     t.output(WELCOME);
     await vi.advanceTimersByTimeAsync(1_000);
     await done;
