@@ -135,6 +135,8 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
   const focusRequestId = ref(0);
   const focusedItemIds = ref<Partial<Record<PaneId, string>>>({});
   let persistedLoaded = false;
+  /** The session whose tab choices are on screen; its snapshot follows every change. */
+  let currentSessionId: string | null = null;
   // Reveal is session state, not layout: an opened autohide dock re-collapses on
   // the next launch, so it is deliberately outside the persisted tree.
   const revealedPanes = ref<PaneId[]>([]);
@@ -171,6 +173,8 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
 
   function apply(next: DockWorkspaceLayout, shouldPersist = true): void {
     layoutState.value = next;
+    // Remembered now, not on leaving: a restart would otherwise bring back stale tabs.
+    if (currentSessionId) rememberSessionTabs(currentSessionId, next);
     // A pane that left the tree (or slipped behind a collapsed rail) must hand
     // focus back rather than strand gamepad input on something unreachable.
     revealedPanes.value = revealedPanes.value.filter(paneId => !!findPaneGroup(next.root, paneId));
@@ -181,28 +185,28 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     if (shouldPersist) persist(next);
   }
 
+  /** Record the layout's active tabs for a session; false when already recorded. */
+  function rememberSessionTabs(sessionId: string, source: DockWorkspaceLayout): boolean {
+    const snapshot = activeTabs(source);
+    const existing = sessionTabsState.value[sessionId];
+    if (existing?.length === snapshot.length
+      && existing.every((paneId, index) => paneId === snapshot[index])) return false;
+    sessionTabsState.value = { ...sessionTabsState.value, [sessionId]: snapshot };
+    return true;
+  }
+
   function switchSessionTabs(previousSessionId: string | null, nextSessionId: string | null): void {
     if (!persistedLoaded) return;
     if (previousSessionId === nextSessionId) return;
 
     const currentLayout = layoutState.value;
-    let sessionTabs = sessionTabsState.value;
-    let snapshotsChanged = false;
-    if (previousSessionId) {
-      const previousSnapshot = activeTabs(currentLayout);
-      const existing = sessionTabs[previousSessionId];
-      if (!existing || existing.length !== previousSnapshot.length
-        || existing.some((paneId, index) => paneId !== previousSnapshot[index])) {
-        sessionTabs = { ...sessionTabs, [previousSessionId]: previousSnapshot };
-        snapshotsChanged = true;
-      }
-    }
+    const snapshotsChanged = !!previousSessionId && rememberSessionTabs(previousSessionId, currentLayout);
+    currentSessionId = nextSessionId;
 
-    const nextSnapshot = nextSessionId ? sessionTabs[nextSessionId] : undefined;
+    const nextSnapshot = nextSessionId ? sessionTabsState.value[nextSessionId] : undefined;
     const nextLayout = nextSnapshot ? applyActiveTabs(currentLayout, nextSnapshot) : currentLayout;
     if (!snapshotsChanged && nextLayout === currentLayout) return;
 
-    sessionTabsState.value = sessionTabs;
     if (nextLayout !== currentLayout) apply(nextLayout, false);
     persist(nextLayout);
   }
@@ -212,6 +216,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     const current = new Set(currentSessionIds);
     const removed = new Set(previousSessionIds.filter(id => !current.has(id)));
     if (!removed.size) return;
+    if (currentSessionId && removed.has(currentSessionId)) currentSessionId = null;
 
     const sessionTabs = { ...sessionTabsState.value };
     let changed = false;

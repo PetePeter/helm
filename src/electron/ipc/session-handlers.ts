@@ -12,7 +12,6 @@ import type { ConfigLoader } from '../../config/loader.js';
 import { CONTEXT_MENU_ACTION_IDS, type ContextMenuAction } from '../../types/context-menu.js';
 import { logger } from '../../utils/logger.js';
 import { keepWarmFor } from '../../session/keep-warmer.js';
-import { isSessionView } from '../../types/session.js';
 
 /** Helm's strip-and-reload actions, owned by the MCP control service (one implementation for MCP and UI). */
 export interface SessionActions {
@@ -110,20 +109,6 @@ export function setupSessionHandlers(
       return { success: true, frozen: Boolean(session.frozen) };
     } catch (error) {
       logger.error(`[Session] Set frozen failed: ${error}`);
-      return { success: false, error: String(error) };
-    }
-  });
-
-  /** Remember which pane (chat or terminal) the user last viewed this session in. */
-  ipcMain.handle('session:setPreferredView', (_event, id: string, view: unknown) => {
-    try {
-      if (!isSessionView(view)) throw new Error(`Invalid view: ${String(view)}`);
-      const session = sessionManager.getSession(id);
-      if (!session) throw new Error(`Session not found: ${id}`);
-      if (session.preferredView !== view) sessionManager.updateSession(id, { preferredView: view });
-      return { success: true };
-    } catch (error) {
-      logger.error(`[Session] Set preferred view failed: ${error}`);
       return { success: false, error: String(error) };
     }
   });

@@ -41,13 +41,6 @@ export const BUILTIN_SHELL_CLI_TYPE = 'shell';
 /**
  * CLI session information
  */
-/** Which pane shows a session: its chat or its terminal. */
-export type SessionView = 'chat' | 'terminal';
-
-export function isSessionView(value: unknown): value is SessionView {
-  return value === 'chat' || value === 'terminal';
-}
-
 export interface SessionInfo {
   /** Unique session identifier */
   id: string;
@@ -148,8 +141,6 @@ export interface SessionInfo {
   /** Keep-warm is on until switched off: KeepWarmer pings the session 10 s
    *  before its CLI's short prompt cache would lapse, so it never does. Persists. */
   keepWarm?: boolean;
-  /** The pane this session was last viewed in — reopened when it is selected again. Persists. */
-  preferredView?: SessionView;
   /** The CLI type's hooks are installed (or a hook event proved them): hook
    *  events alone move the dot and the cache timer, and keep-warm is offered.
    *  Runtime only — re-resolved from disk on every spawn. */

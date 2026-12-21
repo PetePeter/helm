@@ -249,8 +249,12 @@ older bare layout value. On a session change, the shell snapshots every group's
 active pane for the previous session, then applies the next session's snapshot
 where those panes currently live. Missing or closed panes are skipped; a
 session without a snapshot leaves the layout as it is. The snapshot update and
-layout change share one persistence write. After loading app data, the active
-session's snapshot is restored so tab selection survives restart.
+layout change share one persistence write. While a session is active, its
+snapshot also follows every tab change, so a restart never restores a stale
+choice. This is the only per-session view memory (Chat vs Terminal included);
+do not add a second one, because the two overwrite each other during a switch.
+After loading app data, the active session's snapshot is restored so tab
+selection survives restart.
 
 Snapshots are pruned only for session ids present in the previous observed list
 and absent from the new list. This diff-based cleanup leaves saved snapshots

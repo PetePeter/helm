@@ -24,7 +24,6 @@ export const PRELOAD_API_DOMAINS = {
     'sessionSetHidden',
     'sessionSetFrozen',
     'sessionSetKeepWarm',
-    'sessionSetPreferredView',
     'sessionQuickCompact',
     'sessionSwitchCli',
     'sessionClone',

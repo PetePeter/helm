@@ -272,6 +272,34 @@ describe('useDockWorkspace', () => {
     expect(writes).toHaveLength(1);
   });
 
+  // Regression: a second view memory ran before the snapshot, so sessions swapped Chat and Terminal.
+  it('keeps each session on the view it was left on, and a new session on what is showing', async () => {
+    let stored: unknown;
+    const persistence = { load: () => stored, save: (snapshot: unknown) => { stored = clone(snapshot); } };
+    const ws = useDockWorkspace(undefined, { persistence });
+    await ws.loadPersisted();
+    ws.switchSessionTabs(null, 'sessionA');
+    ws.activate(PANE_CHAT);
+    ws.switchSessionTabs('sessionA', 'sessionB');
+    expect(ws.isVisible(PANE_CHAT)).toBe(true);
+    ws.activate(PANE_TERMINAL);
+
+    for (let round = 0; round < 3; round++) {
+      ws.switchSessionTabs('sessionB', 'sessionA');
+      expect(ws.isVisible(PANE_CHAT)).toBe(true);
+      ws.switchSessionTabs('sessionA', 'sessionB');
+      expect(ws.isVisible(PANE_TERMINAL)).toBe(true);
+    }
+
+    // A tab changed on the active session survives a restart without leaving it first.
+    ws.activate(PANE_CHAT);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const restarted = useDockWorkspace(undefined, { persistence });
+    await restarted.loadPersisted();
+    restarted.switchSessionTabs(null, 'sessionB');
+    expect(restarted.isVisible(PANE_CHAT)).toBe(true);
+  });
+
   it('ignores session changes until the persisted dock state has loaded', async () => {
     const saved = {
       layout: edgeDockLayout(),
