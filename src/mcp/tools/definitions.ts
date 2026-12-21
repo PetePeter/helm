@@ -2018,7 +2018,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_create',
     title: 'Create Factory',
-    description: 'Create a Software Factory instance: a manager and its workers working one project toward targetBranch. A project can run many factories at once. Workers get a git worktree cut from targetBranch and are merged back onto it by factory_merge. pushToRemote (default true) makes Helm push targetBranch upstream after each successful merge; workers can never push themselves. Local-only: this decides what Helm pushes.',
+    description: 'Create a Software Factory instance: a manager and its workers working one project toward targetBranch. A project can run many factories at once. Workers get a git worktree cut from targetBranch and are merged back onto it by factory_merge. pushToRemote (default true) makes Helm push targetBranch upstream after each successful merge; workers can never push themselves. Local-only: this decides what Helm pushes. It starts no manager: start one with session_create { roleId: "factory-manager", factoryId, cliType } (cliType picks its tool).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2032,6 +2032,19 @@ export const MCP_TOOLS: McpTool[] = [
         keepWarmWorkers: { type: 'boolean', description: 'Keep workers and reviewers warm (session keep-warm). Default off; a change applies to live members.' },
         uatEvery: { type: 'integer', minimum: 0, maximum: 100, description: 'Plans landed per sequence between UAT rounds (see factory_update). Default 5; 0 = off.' },
         uatPrompt: { type: 'string', description: 'Project-specific UAT instructions added to Helm\'s round brief.' },
+        contextLimits: {
+          type: 'object',
+          description: 'Context limits (tokens) per role, per CLI type, overriding the CLI type\'s own for this factory\'s members: { role: { cliType: { amber, red } } }. Roles: factory-manager, sequence-manager, worker, reviewer. CLI type by id or name (tool_list). A role given replaces its limits ({} clears them); a role left out keeps its limits. User only.',
+          properties: Object.fromEntries(['factory-manager', 'sequence-manager', 'worker', 'reviewer'].map(role => [role, {
+            type: 'object',
+            additionalProperties: {
+              type: 'object',
+              properties: { amber: { type: 'integer', minimum: 1 }, red: { type: 'integer', minimum: 1 } },
+              required: ['amber', 'red'], additionalProperties: false,
+            },
+          }])),
+          additionalProperties: false,
+        },
       },
       required: ['projectId', 'name', 'targetBranch'],
       additionalProperties: false,
@@ -2052,7 +2065,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_update',
     title: 'Update Factory',
-    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote, keep-warm toggles or toolPools. A factory manager may change only maxWorkers, toolPools, uatEvery and uatPrompt, in its own factory. Running sessions keep the worktrees they already have. Local-only.',
+    description: 'Patch a factory\'s name, targetBranch, maxWorkers, pushToRemote, keep-warm toggles, toolPools or contextLimits. A factory manager may change only maxWorkers, toolPools, uatEvery and uatPrompt, in its own factory. Running sessions keep the worktrees they already have. Local-only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2074,6 +2087,19 @@ export const MCP_TOOLS: McpTool[] = [
               type: 'object',
               properties: { cliType: { type: 'string', description: 'CLI type id or name (tool_list).' }, max: { type: 'integer', minimum: 0, description: 'Live members of the role on this tool at most; 0 parks it.' }, prompt: { type: 'string', description: 'Optional: when to use this tool for the role. The spawner reads it before choosing.' } },
               required: ['cliType', 'max'], additionalProperties: false,
+            },
+          }])),
+          additionalProperties: false,
+        },
+        contextLimits: {
+          type: 'object',
+          description: 'Context limits (tokens) per role, per CLI type, overriding the CLI type\'s own for this factory\'s members: { role: { cliType: { amber, red } } }. Roles: factory-manager, sequence-manager, worker, reviewer. CLI type by id or name (tool_list). A role given replaces its limits ({} clears them); a role left out keeps its limits. User only.',
+          properties: Object.fromEntries(['factory-manager', 'sequence-manager', 'worker', 'reviewer'].map(role => [role, {
+            type: 'object',
+            additionalProperties: {
+              type: 'object',
+              properties: { amber: { type: 'integer', minimum: 1 }, red: { type: 'integer', minimum: 1 } },
+              required: ['amber', 'red'], additionalProperties: false,
             },
           }])),
           additionalProperties: false,

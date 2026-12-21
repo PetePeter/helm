@@ -1319,6 +1319,22 @@ export class HelmFactoryService {
     }
   }
 
+  /**
+   * The user pauses or resumes. On resume the factory manager is told: a spawn or merge it was
+   * refused while paused would otherwise leave it idle, waiting for news that never comes.
+   */
+  setPaused(id: string, paused: boolean): Factory {
+    const wasPaused = this.factories().mustGet(id).paused === true;
+    const factory = this.factories().setPaused(id, paused);
+    if (!wasPaused || paused) return factory;
+    const manager = this.deps.sessionManager.getAllSessions().find(s => s.factoryId === id && s.factoryRoleId === FACTORY_MANAGER_ROLE_ID);
+    if (manager) {
+      void Promise.resolve(this.deps.messageSession(manager.id, null, FACTORY_RESUMED_NOTICE))
+        .catch(error => logger.warn(`[Factory] ${factory.name}: could not tell ${manager.name} the factory resumed: ${error}`));
+    }
+    return factory;
+  }
+
   /** The pool's pick for a role, counting that role's live members per tool (by resolved CLI type id); undefined without a pool. */
   private poolTool(factory: Factory, roleId: string, requested: string | undefined): string | undefined {
     const pool = factory.toolPools?.[roleId as FactoryPoolRole];
@@ -1647,6 +1663,8 @@ function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: st
     ? `Your task concerns plan ${plan.humanId} "${plan.title}". Read it with plan_get, do your part, and report to the session that spawned you.`
     : 'Do your part and report to the session that spawned you.';
 }
+
+export const FACTORY_RESUMED_NOTICE = 'The user resumed this factory: spawns and merges are allowed again. Check factory_status and carry on with anything refused while it was paused.';
 
 /** A paused factory starts and lands nothing; what is already running keeps running. */
 function assertNotPaused(factory: Factory, what: string): void {

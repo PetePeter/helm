@@ -190,6 +190,7 @@ describe('spawnConfiguredSession — cliType resolution', () => {
         addSession: vi.fn((info: Record<string, unknown>) => { added.push(info); }),
         updateSession: vi.fn(),
         hasSession: vi.fn(() => false),
+        getSession: vi.fn((id: string) => added.find(info => info.id === id) ?? null),
         getSpawnCwdContext: () => ({ userProfileId: '1', projectStore }),
       } as any,
     };

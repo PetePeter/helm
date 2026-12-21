@@ -45,7 +45,7 @@ import { canDeliver, type MessagingParty } from '../session/factory-messaging.js
 import { inferCliProvider, isShellCliType } from '../session/hooks/hook-providers.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams, FactoryKeepWarmChange } from '../session/factory-manager.js';
 import { applyKeepWarmChange } from '../session/factory-keep-warm.js';
-import { FACTORY_POOL_ROLES, type FactoryPoolRole, type FactoryToolPools } from '../types/factory.js';
+import { FACTORY_POOL_ROLES, type FactoryContextLimits, type FactoryPoolRole, type FactoryToolPools } from '../types/factory.js';
 import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
@@ -62,7 +62,7 @@ import type { RingRetry } from '../session/ring-retry.js';
 import type { CreateScheduledTaskParams, ScheduledTask, UpdateScheduledTaskParams } from '../types/scheduled-task.js';
 import type { ContextBindingTargetType, ContextNode, ContextPermission, PlanContextRef } from '../types/context.js';
 import type { ApiSessionContextSize, SessionContextSize } from '../session/context-size.js';
-import type { ContextLevel } from '../session/context-limits.js';
+import { isValidContextLimits, type ContextLevel, type ContextLimits } from '../session/context-limits.js';
 import type { Skill, SkillCreateInput, SkillReview, SkillSummary, SkillUpdateInput } from '../types/skill.js';
 import { ContextManager } from '../session/context-manager.js';
 import { SkillManager } from '../session/skill-manager.js';
@@ -2177,7 +2177,9 @@ export class HelmControlService extends EventEmitter {
 
   createFactory(callerSessionId: string | undefined, params: CreateFactoryParams): Factory {
     this.requireNoFactoryRole(callerSessionId, 'factory_create');
-    return this.requireFactories().create(params);
+    return this.requireFactories().create({
+      ...params, ...(params.contextLimits ? { contextLimits: this.patchedContextLimits({}, params.contextLimits) } : {}),
+    });
   }
 
   updateFactory(callerSessionId: string | undefined, id: string, update: UpdateFactoryParams): Factory {
@@ -2188,7 +2190,29 @@ export class HelmControlService extends EventEmitter {
     if (!ownSettings) this.requireNoFactoryRole(callerSessionId, 'factory_update');
     return this.requireFactories().update(id, {
       ...update, ...(update.toolPools ? { toolPools: this.patchedToolPools(id, update.toolPools) } : {}),
+      ...(update.contextLimits ? { contextLimits: this.patchedContextLimits(this.requireFactories().mustGet(id).contextLimits ?? {}, update.contextLimits) } : {}),
     });
+  }
+
+  /** A context-limits patch over stored limits: a role given replaces its limits ({} clears them), the others stay. Tools are stored by id; a bad entry is refused, not dropped. */
+  private patchedContextLimits(base: FactoryContextLimits, patch: FactoryContextLimits): FactoryContextLimits {
+    const limits: FactoryContextLimits = { ...base };
+    for (const [role, tools] of Object.entries(patch)) {
+      if (role !== FACTORY_MANAGER_ROLE_ID && !(FACTORY_POOL_ROLES as readonly string[]).includes(role)) {
+        throw new Error(`contextLimits: unknown role "${role}"; roles are ${[FACTORY_MANAGER_ROLE_ID, ...FACTORY_POOL_ROLES].join(', ')}`);
+      }
+      if (!tools || typeof tools !== 'object') throw new Error(`contextLimits.${role} must be { cliType: { amber, red } }`);
+      const kept: Record<string, ContextLimits> = {};
+      for (const [name, value] of Object.entries(tools)) {
+        const cliType = this.configLoader.resolveCliType(name)?.id;
+        if (!cliType) throw new Error(`contextLimits.${role}: unknown CLI type ${JSON.stringify(name)} (see tool_list)`);
+        if (!isValidContextLimits(value as ContextLimits)) throw new Error(`contextLimits.${role}.${name}: amber must be above 0 and below red`);
+        const { amber, red } = value as ContextLimits;
+        kept[cliType] = { amber, red };
+      }
+      limits[role] = kept;
+    }
+    return limits;
   }
 
   /** A tool-pool patch over the stored pools: a role given replaces its pool (empty clears it), the others stay. Tools are stored by id; a bad row is refused, not dropped. */
@@ -2264,7 +2288,7 @@ export class HelmControlService extends EventEmitter {
   /** Pause or resume a factory. The user's switch: no session inside a factory may flip it. */
   setFactoryPaused(callerSessionId: string | undefined, id: string, paused: boolean): Factory {
     this.requireNoFactoryRole(callerSessionId, 'factory_set_paused');
-    return this.requireFactories().setPaused(id, paused);
+    return this.factoryService.setPaused(id, paused);
   }
 
   factorySync(callerSessionId: string | undefined, sessionRef?: string): Promise<FactorySyncResult> {

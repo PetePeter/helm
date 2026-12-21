@@ -51,3 +51,26 @@ describe('factory tool pools', { timeout: 30_000 }, () => {
     expect(h.savedFactories.at(-1)?.find(f => f.id === factory.id)?.toolPools).toEqual(expected);
   });
 });
+
+// MCP parity with the desktop: per role, per tool context limits.
+describe('factory context limits over MCP', { timeout: 30_000 }, () => {
+  it('patches per role (a role given replaces, {} clears, others stay), refuses bad input, and is the user\'s only', async () => {
+    const { h, factory, fm } = await team();
+    const { callMcpTool } = await import('../../src/mcp/tools/dispatcher.js');
+    const call = (args: Record<string, unknown>, sessionId?: string) => callMcpTool(
+      { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) },
+      'factory_update', { factoryId: factory.id, ...args }, sessionId ? { sessionId } : {});
+
+    await call({ contextLimits: { 'factory-manager': { 'claude-code': { amber: 100, red: 200 } }, worker: { codex: { amber: 10, red: 20 } } } });
+    await call({ contextLimits: { worker: { copilot: { amber: 30, red: 40 } } } });
+    expect(h.factories.get(factory.id)?.contextLimits).toEqual({
+      'factory-manager': { 'claude-code': { amber: 100, red: 200 } }, worker: { copilot: { amber: 30, red: 40 } },
+    });
+    await call({ contextLimits: { worker: {} } });
+    expect(h.factories.get(factory.id)?.contextLimits).toEqual({ 'factory-manager': { 'claude-code': { amber: 100, red: 200 } } });
+
+    await expect(call({ contextLimits: { bogus: {} } })).rejects.toThrow(/unknown role "bogus"/);
+    await expect(call({ contextLimits: { worker: { codex: { amber: 50, red: 20 } } } })).rejects.toThrow(/amber must be above 0 and below red/);
+    await expect(call({ contextLimits: { worker: { codex: { amber: 1, red: 2 } } } }, fm.id)).rejects.toThrow(/changed by the user/);
+  });
+});

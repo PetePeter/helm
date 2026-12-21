@@ -143,12 +143,11 @@ describe('factory_* MCP tools', () => {
     await expect(call('factory_get', { factoryId: f.id })).rejects.toThrow(/Factory not found/);
   });
 
-  it('context limits are UI-only: factory_create and factory_update ignore them', async () => {
+  it('factory_create takes context limits (role → tool → {amber, red})', async () => {
     const { h, call } = setup();
     const limits = { worker: { claude: { amber: 1000, red: 2000 } } };
     const f = await call('factory_create', { projectId: h.project.id, name: 'A', targetBranch: 'main', contextLimits: limits }) as { id: string; contextLimits?: unknown };
-    expect(f.contextLimits).toBeUndefined();
-    expect(await call('factory_update', { factoryId: f.id, name: 'B', contextLimits: limits })).not.toHaveProperty('contextLimits');
+    expect(f.contextLimits).toEqual(limits);
   });
 
   it('factory_delete reports the live sessions that block it', async () => {

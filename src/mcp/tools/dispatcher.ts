@@ -9,7 +9,7 @@ import type { UserTaskAttachRequest } from '../services/helm-user-task-service.j
 import type { UserTaskChecklistItemInput } from '../../types/user-task.js';
 import type { ScheduledTaskFrozenPolicy } from '../../types/scheduled-task.js';
 import type { CreateMqttRuleParams } from '../../types/mqtt-trigger.js';
-import { ROLE_WRITE_SCOPES, type FactoryToolPools } from '../../types/factory.js';
+import { ROLE_WRITE_SCOPES, type FactoryContextLimits, type FactoryToolPools } from '../../types/factory.js';
 import { isFleetSessionId, parseFleetSessionId } from '../peer/fleet-session-id.js';
 import { isProxySessionId } from '../peer/proxy-identity.js';
 import { assertFactoryToolAllowed } from '../factory-tool-gate.js';
@@ -1249,6 +1249,7 @@ export async function callMcpTool(
           ...(args.keepWarmWorkers !== undefined ? { keepWarmWorkers: asBoolean(args.keepWarmWorkers, 'keepWarmWorkers must be a boolean') } : {}),
           ...(args.uatEvery !== undefined ? { uatEvery: asFiniteNumber(args.uatEvery, 'uatEvery must be a number') } : {}),
           ...(args.uatPrompt !== undefined ? { uatPrompt: asString(args.uatPrompt, 'uatPrompt must be a string') } : {}),
+          ...(args.contextLimits !== undefined ? { contextLimits: asRecord(args.contextLimits) as FactoryContextLimits } : {}),
         });
       case 'factory_list':
         return service.listFactories(typeof args.projectId === 'string' ? args.projectId : undefined);
@@ -1265,6 +1266,7 @@ export async function callMcpTool(
           ...(args.toolPools !== undefined ? { toolPools: asRecord(args.toolPools) as FactoryToolPools } : {}),
           ...(args.uatEvery !== undefined ? { uatEvery: asFiniteNumber(args.uatEvery, 'uatEvery must be a number') } : {}),
           ...(args.uatPrompt !== undefined ? { uatPrompt: asString(args.uatPrompt, 'uatPrompt must be a string') } : {}),
+          ...(args.contextLimits !== undefined ? { contextLimits: asRecord(args.contextLimits) as FactoryContextLimits } : {}),
         });
       case 'factory_delete':
         return service.deleteFactory(authContext.sessionId, asString(args.factoryId, 'factoryId is required'));

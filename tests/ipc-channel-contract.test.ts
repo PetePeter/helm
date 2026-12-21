@@ -19,6 +19,7 @@ const DOCUMENTED_DYNAMIC_RENDERER_EVENT_SENDERS = new Set([
   'profile:registryChanged',
   // handlers.ts forwards manager snapshots via broadcastToRenderers(channel, payload).
   'walkthrough:changed',
+  'walkthrough:windowChanged',
 ]);
 
 function readSources(relativeRoots: string[]): string {

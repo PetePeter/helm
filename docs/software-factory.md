@@ -323,8 +323,10 @@ factory manager's tool) takes its own amber/red token limits (`Factory.contextLi
 context level is judged: the row ring, the AMBER/RED alerts injected into the CLI, `session_get`/`session_list`,
 and the phone badge (`resolveContextLimits(cli, window, factoryContextLimitsFor(factory, session))` in
 `src/session/context-limits.ts`). They are kept apart from `toolPools` because the factory manager has no pool
-and a manager's `factory_update {toolPools}` must not touch them. **UI only**: `factory_create` and
-`factory_update` do not accept them, so no AI can raise its own ceiling.
+and a manager's `factory_update {toolPools}` must not touch them. `factory_create` and `factory_update` take
+`contextLimits` too (role → CLI type id or name → `{amber, red}`; a role given replaces its limits, `{}` clears
+them), but only for the user or a session outside any factory, so no AI in a factory can raise its own ceiling.
+The factory manager's tool is picked when it is started: `session_create {roleId: "factory-manager", factoryId, cliType}`.
 
 **No polling.** Managers wait by ending their turn; a member's message wakes them (`FACTORY_AUTONOMY` in
 `src/session/hooks/role-context.ts`). Terminal reads of an LLM session are limited to one per target per 5 minutes for every
@@ -698,7 +700,9 @@ stateDiagram-v2
 The user pauses a factory with `factory_set_paused {factoryId, paused}` (MCP) or
 `factorySetPaused` (IPC). While paused, `factory_spawn` and `factory_merge` are refused with a
 reason; running workers keep running, so nothing in flight is lost. Resuming clears it. The flag
-is stored on the factory (it survives a restart) and is shown as `paused` in status. It is
+is stored on the factory (it survives a restart) and is shown as `paused` in status. On resume
+the factory manager is sent a notice (`FACTORY_RESUMED_NOTICE`), so a spawn it was refused while
+paused does not leave it idle. It is
 separate from the quota cap, which Helm decides by itself. Only the user flips it: it is refused
 to any session inside a factory (attached ad hoc ones included) and hard-denied to peers and phones.
 

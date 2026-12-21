@@ -53,4 +53,15 @@ describe('factory pause', () => {
     expect(HARD_DENY_TOOLS.has('factory_set_paused')).toBe(true);
     expect(h.factories.get(factory.id)?.paused).toBeUndefined();
   });
+
+  it('tells the factory manager on resume, so a refused spawn does not leave it idle', async () => {
+    const { h, factory, fm } = await team();
+    const call = callAs(h);
+    await call('factory_set_paused', { factoryId: factory.id, paused: true });
+    await call('factory_set_paused', { factoryId: factory.id, paused: false });
+    await vi.waitFor(() => expect(h.delivered.filter(d => d.sessionId === fm.id && /resumed this factory/.test(d.text))).toHaveLength(1));
+    await call('factory_set_paused', { factoryId: factory.id, paused: false }); // already running: no second notice
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(h.delivered.filter(d => /resumed this factory/.test(d.text))).toHaveLength(1);
+  });
 });
