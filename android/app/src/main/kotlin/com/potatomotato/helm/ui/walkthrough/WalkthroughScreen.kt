@@ -4,41 +4,58 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.rememberBottomSheetScaffoldState
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.potatomotato.helm.R
 import com.potatomotato.helm.link.WalkthroughClient
 import com.potatomotato.helm.ui.chat.Composer
 import com.potatomotato.helm.ui.chat.ComposerSwap
+import com.potatomotato.helm.ui.components.CircleStyle
 import com.potatomotato.helm.ui.components.GhostButton
 import com.potatomotato.helm.ui.components.HelmChip
+import com.potatomotato.helm.ui.components.HelmIconButton
 import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.components.MarkdownText
 import com.potatomotato.helm.ui.theme.HelmColors
+import com.potatomotato.helm.ui.theme.HelmSize
 import com.potatomotato.helm.ui.theme.HelmSpacing
 import com.potatomotato.helm.voice.AndroidTtsEngine
 import com.potatomotato.helm.wire.MobileRecord.Walkthrough
@@ -53,14 +70,38 @@ internal fun WalkthroughEntry(view: Walkthrough, open: () -> Unit) {
 
 internal fun twoPane(widthDp: Float) = widthDp >= 600f
 
+/** Extra-case mode cycles off → wait → queue → off from one composer toggle. */
+internal fun nextCaseMode(mode: String?): String? = when (mode) {
+    null -> "wait"
+    "wait" -> "queue"
+    else -> null
+}
+
+/** Tapping the active verdict again clears it, so ✓/✗ are toggles rather than a dropdown. */
+internal fun verdictFor(current: String?, tapped: String): String = if (current == tapped) "reset" else tapped
+
+/**
+ * The phone presenter view. The slide is only title, preview and description;
+ * every control lives in one bottom bar, the ⋯ sheet, or the composer. Drawing
+ * is a mode entered by long-pressing the preview, so the preview can otherwise
+ * be tapped to open fullscreen with pinch-zoom.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, openPlan: (String) -> Unit, close: () -> Unit) {
+internal fun WalkthroughScreen(
+    view: Walkthrough,
+    client: WalkthroughClient,
+    openPlan: (String) -> Unit,
+    onCall: (() -> Unit)?,
+    close: () -> Unit,
+) {
     BackHandler(onBack = close)
     var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
     var read by rememberSaveable { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var fullscreen by rememberSaveable(view.stepId, view.frame?.id) { mutableStateOf(false) }
     val context = LocalContext.current
     LaunchedEffect(view.undoRefused) {
         if (view.undoRefused) android.widget.Toast.makeText(context, R.string.walk_undo_refused,
@@ -78,6 +119,7 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, ope
     fun act(action: String, value: String = "") {
         failed = !client.command(view, action, value, mode)
     }
+    val bitmap = rememberWalkBitmap(view.image)
     var issue by rememberSaveable(view.stepId, view.frame?.id) { mutableStateOf<String?>(null) }
     val editor: @Composable () -> Unit = {
         BackHandler { issue = null }
@@ -89,99 +131,60 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, ope
             if (!failed) issue = null
         }, { issue = null })
     }
-    val slide: @Composable (Dp) -> Unit = { height ->
+    val slide: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().background(HelmColors.Bg)) {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(HelmSpacing.Md),
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
                 verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-                Text(stringResource(R.string.walk_position, view.index, view.count, view.liveIndex?.toString() ?: "—"),
-                    color = HelmColors.Accent, style = MaterialTheme.typography.labelLarge)
                 Text(view.label.ifBlank { view.title }, color = HelmColors.Txt, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                if (view.description.isNotBlank()) MarkdownText(view.description)
-                view.question?.let { question ->
-                    Text(question.prompt, color = HelmColors.Accent)
-                    question.options.forEach { option -> GhostButton(option, { act("answer", option) }) }
-                }
-                if (view.frames.size > 1) {
-                    view.frames.forEachIndexed { i, frame ->
-                        HelmChip("${i + 1} / ${view.frames.size} ${frame.label}", view.frame?.id == frame.id,
-                            { act("frame", frame.id) })
-                    }
-                }
                 key(view.walkthroughId, view.stepId, view.frame?.id, view.image) {
-                    Preview(view, client, height * 0.42f, { failed = it }, { issue = "" })
+                    Preview(view, client, bitmap, Modifier.weight(1f), { fullscreen = true },
+                        { failed = it }, { issue = "" })
                 }
-                if (view.stepId != null && view.frame == null)
-                    GhostButton(stringResource(R.string.walk_try), { issue = "" })
-                view.before?.let { GhostButton(stringResource(R.string.walk_before), { act("select", it) }) }
-                view.after?.let { GhostButton(stringResource(R.string.walk_after), { act("select", it) }) }
-                if (view.canSkip) GhostButton(stringResource(R.string.walk_skip), { act("skip") })
-                if (view.skipped) Text(stringResource(R.string.walk_skipped), color = HelmColors.Dim)
-                if (view.stepId != null) Box {
-                    var expanded by remember(view.stepId) { mutableStateOf(false) }
-                    GhostButton(stringResource(R.string.walk_status, view.verdict ?: view.outcome, view.outcome),
-                        { expanded = true }, compact = true)
-                    androidx.compose.material3.DropdownMenu(expanded, { expanded = false }) {
-                        listOf("pass", "fail", "reset").forEach { value ->
-                            androidx.compose.material3.DropdownMenuItem(text = { Text(value) }, onClick = {
-                                expanded = false
-                                act("verdict", value)
-                            })
-                        }
-                    }
-                }
-                if (view.note.isNotBlank()) Text(view.note, color = HelmColors.Txt, style = MaterialTheme.typography.bodyMedium)
-                view.issues.forEach { issue ->
-                    GhostButton(issue.label, { openPlan(issue.planId) }, contentColor = HelmColors.Accent)
-                }
-                if (view.caption.isNotBlank()) Text(view.caption, color = HelmColors.Txt,
-                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = HelmSpacing.Xl * 4).verticalScroll(rememberScrollState()))
-                Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-                    GhostButton(stringResource(R.string.walk_back), { act("back") }, Modifier.weight(1f), view.index > 1, compact = true)
-                    val paused = view.status == "paused"
-                    GhostButton(stringResource(if (paused) R.string.walk_resume else R.string.walk_pause),
-                        { act(if (paused) "resume" else "pause") }, Modifier.weight(1f), !view.waiting,
-                        contentColor = HelmColors.Accent, compact = true)
-                    GhostButton(stringResource(R.string.walk_next), { act("next") }, Modifier.weight(1f),
-                        view.index in 1 until view.count, compact = true)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-                    listOf("frame" to R.string.walk_frame, "slides" to R.string.walk_slides, "sidebar" to R.string.walk_sidebar)
-                        .forEach { (layout, label) ->
-                            HelmChip(stringResource(label), view.layout == layout, { act("layout", layout) }, Modifier.weight(1f))
-                        }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GhostButton(stringResource(R.string.walk_jump), { act("jump") }, Modifier.weight(1f),
-                        view.following == false && (view.liveIndex ?: 0) > 0, compact = true)
-                    HelmChip(stringResource(R.string.walk_voice), read, { read = !read })
+                val text = listOf(view.description, view.caption, view.note).filter { it.isNotBlank() }
+                if (text.isNotEmpty() || view.skipped) Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(HelmSpacing.Xs)) {
+                    if (view.skipped) Text(stringResource(R.string.walk_skipped), color = HelmColors.Dim)
+                    text.forEach { MarkdownText(it) }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(HelmSpacing.Sm), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-                listOf("wait" to R.string.walk_wait, "queue" to R.string.walk_queue).forEach { (option, label) ->
-                    val pending = if (option == "wait") view.waiting else view.queued
-                    HelmChip(stringResource(label) + if (pending) " •" else "", mode == option,
-                        if (view.stepId == null) null else ({ mode = option.takeUnless { it == mode } }), Modifier.weight(1f))
+            view.question?.let { question ->
+                Text(question.prompt, Modifier.padding(horizontal = HelmSpacing.Md), color = HelmColors.Accent)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(HelmSpacing.Sm),
+                    horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+                    question.options.forEach { option -> HelmChip(option, false, { act("answer", option) }) }
                 }
             }
+            if (view.waiting || view.queued) Text(stringResource(if (view.waiting) R.string.walk_waiting else R.string.walk_queued),
+                Modifier.padding(horizontal = HelmSpacing.Md), color = HelmColors.Dim, style = MaterialTheme.typography.bodySmall)
             if (failed) Text(stringResource(if (draft.text.length > 4000) R.string.walk_limit else R.string.walk_failed),
-                color = HelmColors.Danger)
+                Modifier.padding(horizontal = HelmSpacing.Md), color = HelmColors.Danger)
+            WalkBar(view, ::act, steps = { sheet = "steps" }, more = { sheet = "more" })
             Composer(draft, { draft = it }, ComposerSwap(HelmIcons.Chat, R.string.session_tab_chat, close),
-                onCall = null, onAttach = null, placeholderRes = if (mode == null) R.string.walk_comment else R.string.walk_case,
+                onCall = onCall, onAttach = null,
+                placeholderRes = when (mode) {
+                    "wait" -> R.string.walk_case_wait
+                    "queue" -> R.string.walk_case_queue
+                    else -> R.string.walk_comment
+                },
                 onSend = { text ->
                     act(if (mode == null) "comment" else "case", text.trim())
                     if (!failed) {
                         draft = TextFieldValue()
                         mode = null
                     }
+                },
+                leading = {
+                    HelmIconButton(HelmIcons.Clock, stringResource(R.string.walk_case_mode), { mode = nextCaseMode(mode) },
+                        style = if (mode == null) CircleStyle.Surface else CircleStyle.Accent,
+                        enabled = view.stepId != null)
                 })
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(HelmColors.Bg)) {
-        val height = maxHeight
         if (twoPane(maxWidth.value)) {
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) { slide(height) }
+                Box(Modifier.weight(1f)) { slide() }
                 Column(Modifier.width((this@BoxWithConstraints.maxWidth * 0.36f).coerceAtMost(360.dp)).fillMaxHeight()
                     .background(HelmColors.Surface)) {
                     if (issue != null) Column(Modifier.weight(1f)) { editor() }
@@ -190,27 +193,101 @@ internal fun WalkthroughScreen(view: Walkthrough, client: WalkthroughClient, ope
             }
         } else if (issue != null) {
             Column(Modifier.fillMaxSize()) { editor() }
-        } else if (view.steps.isEmpty()) {
-            slide(height)
-        } else {
-            val scaffold = rememberBottomSheetScaffoldState()
-            val sheet = scaffold.bottomSheetState
-            val scope = rememberCoroutineScope()
-            fun collapse() { scope.launch { sheet.partialExpand() } }
-            BackHandler(sheet.currentValue == androidx.compose.material3.SheetValue.Expanded) { collapse() }
-            BottomSheetScaffold(scaffoldState = scaffold, sheetPeekHeight = 56.dp,
-                sheetContainerColor = HelmColors.Surface, sheetDragHandle = null,
-                sheetContent = {
-                    GhostButton(stringResource(R.string.walk_steps, view.count), {
-                        if (sheet.currentValue == androidx.compose.material3.SheetValue.Expanded) collapse()
-                        else scope.launch { sheet.expand() }
-                    }, Modifier.height(56.dp), contentColor = HelmColors.Accent)
-                    StepList(view, Modifier.fillMaxHeight(0.65f)) {
-                        act("select", it)
-                        if (!failed) collapse()
-                    }
-                }) { padding -> Box(Modifier.padding(padding)) { slide(height) } }
+        } else slide()
+    }
+    if (sheet != null) ModalBottomSheet({ sheet = null }, containerColor = HelmColors.Surface) {
+        if (sheet == "steps") StepList(view, Modifier.fillMaxHeight(0.65f)) {
+            act("select", it)
+            if (!failed) sheet = null
+        } else MoreSheet(view, read, { read = !read }, ::act, openPlan) { sheet = null }
+    }
+    if (fullscreen && bitmap != null) FullscreenPreview(bitmap, view.label) { fullscreen = false }
+}
+
+@Composable
+private fun WalkBar(view: Walkthrough, act: (String, String) -> Unit, steps: () -> Unit, more: () -> Unit) {
+    val paused = view.status == "paused"
+    Row(Modifier.fillMaxWidth().background(HelmColors.Surface).padding(horizontal = HelmSpacing.Sm),
+        verticalAlignment = Alignment.CenterVertically) {
+        BarIcon(HelmIcons.ChevronLeft, stringResource(R.string.walk_back), view.index > 1) { act("back", "") }
+        BarIcon(if (paused) HelmIcons.Play else HelmIcons.Pause,
+            stringResource(if (paused) R.string.walk_resume else R.string.walk_pause), !view.waiting) {
+            act(if (paused) "resume" else "pause", "")
         }
+        BarIcon(HelmIcons.ChevronRight, stringResource(R.string.walk_next), view.index in 1 until view.count) { act("next", "") }
+        Spacer(Modifier.weight(1f))
+        HelmChip(stringResource(R.string.walk_counter, view.index, view.count), true, steps,
+            contentPadding = PaddingValues(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Xs))
+        Spacer(Modifier.weight(1f))
+        val verdict = view.verdict
+        val canJudge = view.stepId != null
+        BarIcon(HelmIcons.Check, stringResource(R.string.walk_pass), canJudge,
+            tint = HelmColors.Success, selected = verdict == "pass") { act("verdict", verdictFor(verdict, "pass")) }
+        BarIcon(HelmIcons.Close, stringResource(R.string.walk_fail), canJudge,
+            tint = HelmColors.Danger, selected = verdict == "fail") { act("verdict", verdictFor(verdict, "fail")) }
+        BarIcon(HelmIcons.More, stringResource(R.string.walk_more), true, onClick = more)
+    }
+}
+
+@Composable
+private fun BarIcon(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: Color = HelmColors.Txt,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick, enabled = enabled,
+        modifier = if (selected) Modifier.clip(RoundedCornerShape(50)).background(tint.copy(alpha = 0.16f)) else Modifier) {
+        Icon(icon, label, tint = if (enabled) tint else HelmColors.Faint)
+    }
+}
+
+@Composable
+private fun MoreSheet(
+    view: Walkthrough,
+    read: Boolean,
+    toggleRead: () -> Unit,
+    act: (String, String) -> Unit,
+    openPlan: (String) -> Unit,
+    dismiss: () -> Unit,
+) {
+    fun run(action: String, value: String = "") { act(action, value); dismiss() }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = HelmSpacing.Lg)) {
+        SheetRow(HelmIcons.Speaker, stringResource(R.string.walk_voice),
+            stringResource(if (read) R.string.walk_on else R.string.walk_off), onClick = toggleRead)
+        if (view.following == false && (view.liveIndex ?: 0) > 0)
+            SheetRow(HelmIcons.ArrowDown, stringResource(R.string.walk_jump),
+                stringResource(R.string.walk_live_step, view.liveIndex ?: 0)) { run("jump") }
+        view.before?.let { SheetRow(HelmIcons.Split, stringResource(R.string.walk_before)) { run("select", it) } }
+        view.after?.let { SheetRow(HelmIcons.Split, stringResource(R.string.walk_after)) { run("select", it) } }
+        if (view.frames.size > 1) {
+            SheetRow(HelmIcons.Image, stringResource(R.string.walk_frames), null, null)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = HelmSpacing.Lg),
+                horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+                view.frames.forEachIndexed { i, frame ->
+                    HelmChip("${i + 1} ${frame.label}".trim(), view.frame?.id == frame.id, { run("frame", frame.id) })
+                }
+            }
+        }
+        if (view.canSkip) SheetRow(HelmIcons.SkipForward, stringResource(R.string.walk_skip)) { run("skip") }
+        view.issues.forEach { issue ->
+            SheetRow(HelmIcons.File, issue.label) { dismiss(); openPlan(issue.planId) }
+        }
+        if (view.stepId != null)
+            SheetRow(HelmIcons.Spark, stringResource(R.string.walk_outcome, view.outcome), null, null)
+    }
+}
+
+@Composable
+private fun SheetRow(icon: ImageVector, label: String, trailing: String? = null, onClick: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = HelmSpacing.Lg, vertical = HelmSpacing.Md),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Md)) {
+        Icon(icon, null, tint = HelmColors.Dim)
+        Text(label, Modifier.weight(1f), color = HelmColors.Txt)
+        if (trailing != null) Text(trailing, color = HelmColors.Dim, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -231,28 +308,117 @@ private fun StepList(view: Walkthrough, modifier: Modifier, select: (String) -> 
 }
 
 @Composable
-private fun Preview(view: Walkthrough, client: WalkthroughClient, maxHeight: Dp, failure: (Boolean) -> Unit, raise: () -> Unit) {
-    val bitmap by produceState<ImageBitmap?>(null, view.image) {
-        val encoded = view.image ?: return@produceState
+private fun rememberWalkBitmap(encoded: String?): ImageBitmap? {
+    val bitmap by produceState<ImageBitmap?>(null, encoded) {
+        val data = encoded ?: return@produceState
         value = withContext(Dispatchers.Default) {
-            val bytes = try { Base64.decode(encoded, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return@withContext null }
+            val bytes = try { Base64.decode(data, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return@withContext null }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth !in 1..1600 || bounds.outHeight !in 1..1600) return@withContext null
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
         }
     }
-    val aspect = view.imageAspect ?: bitmap?.let { it.width.toFloat() / it.height }
-    // Keep scrollable space outside the ink surface even in landscape. The image
-    // and canvas must use the same fitted rectangle for source-pixel mapping.
-    Box(Modifier.fillMaxWidth().background(HelmColors.Surface), contentAlignment = Alignment.Center) {
+    return bitmap
+}
+
+/**
+ * Fills the space the slide gives it. Tap opens fullscreen; long-press starts
+ * drawing on an inkable frame, or opens the "just try this" editor when there
+ * is no frame to draw on. While drawing, only the Undo / Done / ✕ pill shows.
+ */
+@Composable
+private fun Preview(
+    view: Walkthrough,
+    client: WalkthroughClient,
+    bitmap: ImageBitmap?,
+    modifier: Modifier,
+    expand: () -> Unit,
+    failure: (Boolean) -> Unit,
+    raise: () -> Unit,
+) {
+    var drawing by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(HelmColors.Surface2)
+        .border(HelmSize.Hairline, if (drawing) HelmColors.Accent else HelmColors.Line, shape),
+        contentAlignment = Alignment.Center) {
         val image = bitmap
-        if (image != null && aspect != null) {
-            Box(Modifier.heightIn(max = maxHeight).aspectRatio(aspect)) {
-                Image(image, view.label, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
-                view.frame?.let { frame -> InkPad(view, frame, client, failure) }
-            }
-        } else Text(stringResource(R.string.walk_no_image), Modifier.padding(HelmSpacing.Xl), color = HelmColors.Dim)
+        val aspect = view.imageAspect ?: image?.let { it.width.toFloat() / it.height }
+        if (image == null || aspect == null) {
+            Text(stringResource(R.string.walk_no_image), Modifier.padding(HelmSpacing.Xl), color = HelmColors.Dim)
+            return@BoxWithConstraints
+        }
+        // Image and ink share one fitted rectangle so stroke points map to source pixels.
+        val width = minOf(maxWidth, maxHeight * aspect)
+        Box(Modifier.size(width, width / aspect)) {
+            Image(image, view.label, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            val frame = view.frame
+            if (drawing && frame != null) InkPad(view, frame, client, failure)
+            else Box(Modifier.fillMaxSize().pointerInput(frame?.id) {
+                detectTapGestures(onTap = { expand() }, onLongPress = { if (frame != null) drawing = true else raise() })
+            })
+        }
+        if (drawing && view.frame != null) {
+            BackHandler { drawing = false }
+            DrawPill(view, client, failure, done = { drawing = false; raise() }, cancel = {
+                failure(!client.command(view, "clear"))
+                drawing = false
+            }, modifier = Modifier.align(Alignment.TopCenter).padding(top = HelmSpacing.Sm))
+        } else Icon(HelmIcons.Expand, stringResource(R.string.walk_fullscreen), tint = HelmColors.Dim,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Sm).size(18.dp))
     }
-    if (bitmap != null && view.frame != null) InkActions(view, client, failure, raise)
+}
+
+@Composable
+private fun DrawPill(
+    view: Walkthrough,
+    client: WalkthroughClient,
+    failure: (Boolean) -> Unit,
+    done: () -> Unit,
+    cancel: () -> Unit,
+    modifier: Modifier,
+) {
+    val frame = view.frame ?: return
+    val pill = RoundedCornerShape(50)
+    Row(modifier.clip(pill).background(HelmColors.Surface).border(HelmSize.Hairline, HelmColors.Line, pill)
+        .padding(horizontal = HelmSpacing.Sm), verticalAlignment = Alignment.CenterVertically) {
+        Icon(HelmIcons.Pencil, null, tint = HelmColors.Accent, modifier = Modifier.padding(horizontal = HelmSpacing.Xs).size(20.dp))
+        BarIcon(HelmIcons.Undo, stringResource(R.string.walk_undo), frame.frozen && frame.strokes.isNotEmpty()) {
+            failure(!client.command(view, "undo"))
+        }
+        Text(stringResource(R.string.walk_done), Modifier.clip(pill).clickable(onClick = done)
+            .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm), color = HelmColors.Accent,
+            style = MaterialTheme.typography.labelLarge)
+        BarIcon(HelmIcons.Close, stringResource(R.string.walk_cancel), true, onClick = cancel)
+    }
+}
+
+@Composable
+private fun FullscreenPreview(image: ImageBitmap, label: String, dismiss: () -> Unit) {
+    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offset by remember { mutableStateOf(Offset.Zero) }
+        Box(Modifier.fillMaxSize().background(HelmColors.Bg)
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    scale = (scale * zoom).coerceIn(1f, 6f)
+                    offset = if (scale == 1f) Offset.Zero else offset + pan
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = {
+                    scale = if (scale > 1f) 1f else 2.5f
+                    offset = Offset.Zero
+                })
+            }) {
+            Image(image, label, Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offset.x
+                translationY = offset.y
+            }, contentScale = ContentScale.Fit)
+            HelmIconButton(HelmIcons.Close, stringResource(R.string.walk_cancel), dismiss,
+                Modifier.align(Alignment.TopEnd).padding(HelmSpacing.Md), style = CircleStyle.Surface)
+        }
+    }
 }

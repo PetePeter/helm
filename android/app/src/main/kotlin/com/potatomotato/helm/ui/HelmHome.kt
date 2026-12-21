@@ -504,7 +504,10 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 WalkthroughScreen(review, client.walkthrough, { planId ->
                     homeState.openWalkthroughId = null
                     homeState.openPlan(planId)
-                }) { homeState.openWalkthroughId = null }
+                },
+                    // One call at a time, same rule as the chat composer: call the presenting session.
+                    onCall = if (liveCall == null) ({ phoneActions.chat.onCall(review.sessionId) }) else null,
+                ) { homeState.openWalkthroughId = null }
                 return@BoxWithConstraints
             }
             val layout = LayoutChooser.forWidth(maxWidth.value.toInt())

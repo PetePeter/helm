@@ -115,18 +115,6 @@ internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClien
 }
 
 @Composable
-internal fun InkActions(view: Walkthrough, client: WalkthroughClient, failure: (Boolean) -> Unit, raise: () -> Unit) {
-    val frame = view.frame ?: return
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
-        GhostButton(stringResource(R.string.walk_undo), { failure(!client.command(view, "undo")) },
-            Modifier.weight(1f), frame.frozen && frame.strokes.isNotEmpty(), compact = true)
-        GhostButton(stringResource(R.string.walk_clear), { failure(!client.command(view, "clear")) },
-            Modifier.weight(1f), compact = true)
-        GhostButton(stringResource(R.string.walk_issue), raise, Modifier.weight(1f), compact = true)
-    }
-}
-
-@Composable
 internal fun IssueEditor(view: Walkthrough, detail: String, change: (String) -> Unit,
                          submit: (String) -> Unit, cancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HelmSpacing.Md),

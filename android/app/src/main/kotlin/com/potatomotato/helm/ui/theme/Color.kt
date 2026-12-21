@@ -72,6 +72,9 @@ object HelmColors {
     /** Destructive actions — "Close session", "Reject". */
     val Danger = Color(0xFFF87171)
 
+    /** Positive verdict (walkthrough pass) — the counterpart to Danger. */
+    val Success = Color(0xFF4ADE80)
+
     /** Quota window hues (desktop --quota-5h / --quota-week): never [Accent] (context) nor amber/red (warnings). */
     val Quota5h = Color(0xFFFF6EC7)
     val QuotaWeek = Color(0xFF6C8CFF)

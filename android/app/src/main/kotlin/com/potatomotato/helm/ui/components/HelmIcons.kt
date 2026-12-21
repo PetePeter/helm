@@ -50,6 +50,16 @@ object HelmIcons {
     val Clock = icon("Clock", "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 7v5l3 2")
     val Snowflake = icon("Snowflake", "M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M9 4l3 2 3-2M9 20l3-2 3 2")
     val Spark = icon("Spark", "M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z")
+    val ChevronLeft = icon("ChevronLeft", "M15 6l-6 6 6 6")
+    val ChevronRight = icon("ChevronRight", "M9 6l6 6-6 6")
+    val Pause = icon("Pause", "M9 6v12M15 6v12")
+    val Play = icon("Play", "M8 5l11 7-11 7z")
+    val Check = icon("Check", "M5 12l5 5 9-10")
+    val More = icon("More", "M5 12h.01M12 12h.01M19 12h.01")
+    val Undo = icon("Undo", "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3")
+    val Speaker = icon("Speaker", "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6")
+    val SkipForward = icon("SkipForward", "M5 6l7 6-7 6M13 6l7 6-7 6")
+    val Split = icon("Split", "M4 5h16v14H4zM12 5v14")
 
     private fun icon(name: String, pathData: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
