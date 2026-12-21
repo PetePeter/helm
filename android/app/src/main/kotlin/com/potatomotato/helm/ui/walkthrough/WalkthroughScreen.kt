@@ -47,8 +47,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.potatomotato.helm.R
 import com.potatomotato.helm.link.WalkthroughClient
 import com.potatomotato.helm.ui.chat.Composer
@@ -59,6 +57,7 @@ import com.potatomotato.helm.ui.components.HelmChip
 import com.potatomotato.helm.ui.components.HelmIconButton
 import com.potatomotato.helm.ui.components.HelmIcons
 import com.potatomotato.helm.ui.components.MarkdownText
+import com.potatomotato.helm.ui.theme.FullscreenDialog
 import com.potatomotato.helm.ui.theme.HelmColors
 import com.potatomotato.helm.ui.theme.HelmSize
 import com.potatomotato.helm.ui.theme.HelmSpacing
@@ -449,12 +448,9 @@ private fun FullscreenPreview(
     raise: () -> Unit,
     dismiss: () -> Unit,
 ) {
-    // Own the insets: otherwise the bottom-right buttons can land under the system bars.
-    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(HelmColors.Bg).safeDrawingPadding()) {
-            key(view.walkthroughId, view.stepId) {
-                Preview(view, client, bitmap, Modifier.fillMaxSize(), true, dismiss, failure, raise)
-            }
+    FullscreenDialog(dismiss) {
+        key(view.walkthroughId, view.stepId) {
+            Preview(view, client, bitmap, Modifier.fillMaxSize(), true, dismiss, failure, raise)
         }
     }
 }
