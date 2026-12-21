@@ -721,6 +721,7 @@
     <string name="walk_outcome">Agent: %1$s</string>
     <string name="walk_done">Done</string>
     <string name="walk_fullscreen">Fullscreen</string>
+    <string name="walk_exit_fullscreen">Exit fullscreen</string>
     <string name="walk_waiting">Presenter is waiting on your case</string>
     <string name="walk_queued">Case queued</string>
 </resources>

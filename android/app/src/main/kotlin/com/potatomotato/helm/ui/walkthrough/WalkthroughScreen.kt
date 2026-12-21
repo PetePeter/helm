@@ -134,8 +134,8 @@ internal fun WalkthroughScreen(
                 verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
                 Text(view.label.ifBlank { view.title }, color = HelmColors.Txt, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                key(view.walkthroughId, view.stepId, view.frame?.id, view.image) {
-                    Preview(view, client, bitmap, Modifier.weight(1f), { fullscreen = true },
+                key(view.walkthroughId, view.stepId) {
+                    Preview(view, client, bitmap, Modifier.weight(1f), false, { fullscreen = true },
                         { failed = it }, { issue = "" })
                 }
                 val text = listOf(view.description, view.caption, view.note).filter { it.isNotBlank() }
@@ -314,13 +314,17 @@ private fun rememberWalkBitmap(encoded: String?): ImageBitmap? {
 /**
  * Fills the space it is given. The pencil (or long-press) starts drawing on an
  * inkable frame, or opens the "just try this" editor when there is no frame;
- * while drawing only the Undo / Done / ✕ pill shows. Inline, tap and the expand
- * button open fullscreen ([expand]); fullscreen passes null.
+ * while drawing the Undo / Done / ✕ pill joins it. The pencil and the size toggle
+ * keep one place, bottom-right, inline and [fullscreen] alike; [resize] switches
+ * between the two, and inline a tap does too.
  *
  * Pinch-zoom and pan work in both modes: two fingers always transform, one
  * finger draws (or pans when zoomed and not drawing). The transform is a
  * graphicsLayer on the fitted rectangle and the gesture is read in the parent's
  * coordinates, so InkPad's local coordinates stay in source-pixel space.
+ *
+ * Key it on the step alone: Helm renames an HTML/MD snapshot on its first stroke,
+ * and that must not put the pen away or reset the zoom.
  */
 @Composable
 private fun Preview(
@@ -328,7 +332,8 @@ private fun Preview(
     client: WalkthroughClient,
     bitmap: ImageBitmap?,
     modifier: Modifier,
-    expand: (() -> Unit)?,
+    fullscreen: Boolean,
+    resize: () -> Unit,
     failure: (Boolean) -> Unit,
     raise: () -> Unit,
 ) {
@@ -383,10 +388,10 @@ private fun Preview(
             Image(image, view.label, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
             val frame = view.frame
             if (drawing && frame != null) InkPad(view, frame, client, failure)
-            else Box(Modifier.fillMaxSize().pointerInput(frame?.id, expand) {
+            else Box(Modifier.fillMaxSize().pointerInput(frame?.id, fullscreen) {
                 detectTapGestures(
-                    onTap = { expand?.invoke() },
-                    onDoubleTap = if (expand == null) ({ scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero }) else null,
+                    onTap = { if (!fullscreen) resize() },
+                    onDoubleTap = if (fullscreen) ({ scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero }) else null,
                     onLongPress = { if (frame != null) drawing = true else raise() },
                 )
             })
@@ -397,11 +402,14 @@ private fun Preview(
                 failure(!client.command(view, "clear"))
                 drawing = false
             }, modifier = Modifier.align(Alignment.TopCenter).padding(top = HelmSpacing.Sm))
-        } else Column(Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Xs),
-            verticalArrangement = Arrangement.spacedBy(HelmSpacing.Xs)) {
-            HelmIconButton(HelmIcons.Pencil, stringResource(R.string.walk_ink),
-                { if (view.frame != null) drawing = true else raise() }, style = CircleStyle.Surface)
-            if (expand != null) HelmIconButton(HelmIcons.Expand, stringResource(R.string.walk_fullscreen), expand,
+        }
+        Column(Modifier.align(Alignment.BottomEnd).padding(HelmSpacing.Sm),
+            verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+            HelmIconButton(HelmIcons.Pencil, stringResource(R.string.walk_ink), {
+                if (view.frame == null) raise() else drawing = !drawing
+            }, style = if (drawing) CircleStyle.Accent else CircleStyle.Surface)
+            HelmIconButton(if (fullscreen) HelmIcons.Collapse else HelmIcons.Expand,
+                stringResource(if (fullscreen) R.string.walk_exit_fullscreen else R.string.walk_fullscreen), resize,
                 style = CircleStyle.Surface)
         }
     }
@@ -441,13 +449,12 @@ private fun FullscreenPreview(
     raise: () -> Unit,
     dismiss: () -> Unit,
 ) {
-    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(HelmColors.Bg)) {
-            key(view.walkthroughId, view.stepId, view.frame?.id, view.image) {
-                Preview(view, client, bitmap, Modifier.fillMaxSize(), null, failure, raise)
+    // Own the insets: otherwise the bottom-right buttons can land under the system bars.
+    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(HelmColors.Bg).safeDrawingPadding()) {
+            key(view.walkthroughId, view.stepId) {
+                Preview(view, client, bitmap, Modifier.fillMaxSize(), true, dismiss, failure, raise)
             }
-            HelmIconButton(HelmIcons.Collapse, stringResource(R.string.walk_cancel), dismiss,
-                Modifier.align(Alignment.TopEnd).padding(HelmSpacing.Md), style = CircleStyle.Surface)
         }
     }
 }

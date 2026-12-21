@@ -37,9 +37,11 @@ class WalkthroughClient(private val send: (ByteArray) -> Boolean) {
     internal fun stroke(view: Walkthrough, batch: InkBatch): Boolean {
         val current = state.value ?: return false
         val frame = view.frame ?: return false
-        // A mirrored batch updates the view while the finger is still down.
+        // A mirrored batch updates the view while the finger is still down. The first one on an
+        // HTML/MD snapshot (addressed by its step id) also renames the frame; Helm maps the old id.
+        val sameFrame = frame.id == view.stepId || frame.id == current.frame?.id
         if (negotiatedProtocol() < 6 || view.walkthroughId != current.walkthroughId ||
-            view.stepId != current.stepId || frame.id != current.frame?.id ||
+            view.stepId != current.stepId || !sameFrame ||
             batch.points.size !in 1..MAX_INK_BATCH_POINTS) return false
         val points = JSONArray()
         batch.points.forEach { points.put(JSONObject().put("x", it.x).put("y", it.y)) }

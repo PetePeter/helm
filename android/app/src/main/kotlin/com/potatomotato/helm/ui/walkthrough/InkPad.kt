@@ -43,25 +43,26 @@ internal fun InkPad(view: Walkthrough, frame: InkFrame, client: WalkthroughClien
     val label = stringResource(R.string.walk_ink)
     val color = remember(frame.color) { Color(android.graphics.Color.parseColor(frame.color)) }
     Canvas(Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = label }
-        .pointerInput(frame.id) {
+        .pointerInput(view.stepId) {
             coroutineScope {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
                     val current = latest.value
+                    val target = current.frame ?: return@awaitEachGesture
                     if (current.status == "running") failure(!client.command(current, "pause"))
                     val gesture = InkGesture()
                     var failed = false
                     fun flush() {
                         while (!failed) {
                             val batch = gesture.flush() ?: break
-                            failed = !client.stroke(view, batch)
+                            failed = !client.stroke(current, batch)
                             failure(failed)
                         }
                     }
                     fun add(p: Offset) {
                         if (draft.size >= 5000) return
-                        val point = frame.point(p.x, p.y, size.width, size.height)
+                        val point = target.point(p.x, p.y, size.width, size.height)
                         if (point != draft.lastOrNull()) {
                             draft.add(point)
                             gesture.add(point)

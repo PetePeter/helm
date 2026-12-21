@@ -139,6 +139,19 @@ class WalkthroughClientTest {
         assertFalse(client.command(view, "verdict", "evidence"))
     }
 
+    @Test fun strokeSurvivesHelmRenamingTheSnapshotItStartedOn() {
+        client.negotiatedProtocol = { 6 }
+        fun framed(id: String) = view.copy(frame = view.frame!!.copy(id = id))
+        val snapshot = framed("a") // An HTML/MD preview is addressed by its step id.
+        client.receive(snapshot)
+        assertTrue(client.stroke(snapshot, InkBatch("s", 0, listOf(InkPoint(1f, 2f)))))
+        client.receive(framed("adopted"))
+        assertTrue(client.stroke(snapshot, InkBatch("s", 1, listOf(InkPoint(3f, 4f)))))
+        assertEquals("a", sent.last().getString("frameId"))
+        // A real frame that was swapped out must still refuse the old ink.
+        assertFalse(client.stroke(framed("f"), InkBatch("t", 0, listOf(InkPoint(1f, 2f)))))
+    }
+
     @Test fun decodesUndoRefusalForTheCurrentFrame() {
         val refusal = MobileEnvelope.decode("""{
             "v":1,"t":"walkthrough_state","walkthroughId":"w","sessionId":"s","stepId":"a",
