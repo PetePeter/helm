@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
+import { build } from 'esbuild';
 
 const root = resolve(__dirname, '../..');
 const imports = (file: string) =>
@@ -23,6 +24,69 @@ describe('sandbox bootstrap ordering', () => {
       for (const specifier of imports(file)) {
         expect(specifier, `${file} -> ${specifier}`).not.toMatch(forbidden);
       }
+    }
+  });
+
+  it('keeps the runtime in a deferred chunk in the built main bundle', async () => {
+    const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const buildCommand = packageJson.scripts['build:electron'] ?? '';
+    const chunkNames = buildCommand.match(/--chunk-names=([^\s]+)/)?.[1];
+    expect(chunkNames).toBe('[name]-[hash]');
+    const result = await build({
+      entryPoints: [resolve(root, 'src/electron/main.ts')],
+      bundle: true,
+      platform: 'node',
+      packages: 'external',
+      format: 'esm',
+      splitting: true,
+      outdir: resolve(root, 'dist-electron'),
+      entryNames: '[name]',
+      chunkNames,
+      metafile: true,
+      write: false,
+    });
+    const mainBundle = result.outputFiles.find(file => basename(file.path) === 'main.js');
+    expect(mainBundle).toBeDefined();
+    expect(mainBundle!.text).toMatch(/import\(["']\.\/main-app-[^"']+\.js["']\)/);
+    expect(mainBundle!.text).not.toContain('registerIPCHandlers');
+    expect(mainBundle!.text).not.toContain('new ConfigLoader');
+    const runtimeChunk = result.outputFiles.find(file => basename(file.path).startsWith('main-app-'));
+    expect(runtimeChunk).toBeDefined();
+    expect(dirname(runtimeChunk!.path)).toBe(dirname(mainBundle!.path));
+
+    const outputs = Object.entries(result.metafile.outputs);
+    const mainOutput = outputs.find(([path]) => basename(path) === 'main.js');
+    expect(mainOutput).toBeDefined();
+    const outputByAbsolutePath = new Map(outputs.map(([path, metadata]) => [resolve(root, path), metadata]));
+    const staticOutputPaths = new Set<string>();
+    const pending = [resolve(root, mainOutput![0])];
+    while (pending.length > 0) {
+      const current = pending.pop()!;
+      if (staticOutputPaths.has(current)) continue;
+      staticOutputPaths.add(current);
+      const metadata = outputByAbsolutePath.get(current);
+      expect(metadata, `built output ${basename(current)} is listed`).toBeDefined();
+      for (const imported of metadata!.imports) {
+        if (imported.external) continue;
+        const dependency = resolve(root, imported.path);
+        expect(outputByAbsolutePath.has(dependency), `${basename(current)} -> ${imported.path}`).toBe(true);
+        if (imported.kind !== 'dynamic-import') pending.push(dependency);
+      }
+    }
+    const staticInputs = [...staticOutputPaths].flatMap(path => {
+      const output = outputByAbsolutePath.get(path);
+      return Object.keys(output?.inputs ?? {}).map(input => input.replace(/\\/g, '/'));
+    });
+    for (const deferredInput of [
+      'src/config/loader.ts',
+      'src/session/plan-manager.ts',
+      'src/session/persistence-paths.ts',
+      'src/session/global-persistence-paths.mjs',
+      'src/electron/ipc/handlers.ts',
+    ]) {
+      expect(staticInputs.some(input => input.endsWith(deferredInput))).toBe(false);
     }
   });
 });

@@ -19,6 +19,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { getActiveSandbox } from './sandbox-state.js';
+import { resolveConfiguredHomeDirectory } from './helm-home-directory.js';
 
 export const APP_NAME = 'Helm';
 
@@ -47,7 +48,7 @@ export function defaultAppDataBase(
   // sandbox cannot write to the real app-data dir however a caller got its path.
   const sandbox = getActiveSandbox();
   if (sandbox) return sandbox.appDataBase;
-  const home = env.HOME || env.USERPROFILE || '.';
+  const home = resolveConfiguredHomeDirectory(env) || '.';
   switch (platform) {
     case 'win32':
       return env.APPDATA || path.join(home, 'AppData', 'Roaming');
@@ -79,7 +80,7 @@ export function getUserDataDir(appData?: string): string {
  * Returns the list of subdirs that were migrated (empty when nothing to do).
  */
 export function migrateLegacyUserDataIfNeeded(appData?: string): string[] {
-  const legacyBase = process.env.HOME || process.env.USERPROFILE;
+  const legacyBase = resolveConfiguredHomeDirectory();
   if (!legacyBase) return [];
 
   const legacyDir = path.join(legacyBase, APP_NAME);

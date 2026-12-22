@@ -135,7 +135,7 @@ describe('preload API boundary contract', () => {
   it('keeps legacy window.gamepadCli references confined to documented compatibility files', () => {
     expect(collectLegacyWindowReferences()).toEqual([
       path.resolve(__dirname, '../renderer/ipc/clients.ts').replace(/\\/g, '/'),
-      path.resolve(__dirname, '../src/electron/main.ts').replace(/\\/g, '/'),
+      path.resolve(__dirname, '../src/electron/main-app.ts').replace(/\\/g, '/'),
       path.resolve(__dirname, '../src/electron/preload-api-contract.ts').replace(/\\/g, '/'),
     ]);
   });

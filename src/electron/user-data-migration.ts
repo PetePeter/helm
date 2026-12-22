@@ -4,7 +4,7 @@
  * Only runs in packaged builds (app.isPackaged). Old folder is preserved for rollback.
  */
 
-import { existsSync, mkdirSync, cpSync, readdirSync, statSync } from 'fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { logger } from '../utils/logger.js';
 
@@ -17,15 +17,32 @@ export function migrateUserDataFolder(appDataDir: string, isPackaged: boolean): 
   const oldDir = join(appDataDir, OLD_APP_NAME);
   const newDir = join(appDataDir, NEW_APP_NAME);
 
-  if (!existsSync(oldDir) || existsSync(newDir)) return;
+  if (!existsSync(oldDir)) return;
+  if (hasEntry(join(newDir, 'config')) || hasEntry(join(newDir, 'profiles'))) return;
 
-  logger.info(`[Migration] Migrating user data: ${oldDir} → ${newDir}`);
   mkdirSync(newDir, { recursive: true });
 
   try {
-    cpSync(oldDir, newDir, { recursive: true });
-    logger.info('[Migration] User data migration complete');
+    const copied: string[] = [];
+    for (const name of readdirSync(oldDir)) {
+      const from = join(oldDir, name);
+      const to = join(newDir, name);
+      if (existsSync(to)) continue;
+      cpSync(from, to, { recursive: true, errorOnExist: true, force: false });
+      copied.push(name);
+    }
+    if (copied.length) logger.info(`[Migration] Copied legacy user-data entries: ${copied.join(', ')}`);
   } catch (err) {
     logger.error(`[Migration] Failed to migrate user data: ${err}`);
+  }
+}
+
+function hasEntry(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
   }
 }
