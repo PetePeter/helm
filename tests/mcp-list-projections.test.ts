@@ -53,13 +53,12 @@ describe('MCP list projections', () => {
     expect(item).not.toHaveProperty('content');
   });
 
-  it('sequence_list drops mission and shared memory but keeps member ids the phone lanes use', async () => {
+  it('sequence_list drops mission but keeps member ids the phone lanes use', async () => {
     const item = await first({
-      listPlanSequences: () => [{ id: 's1', title: 'Lane', missionStatement: 'm', sharedMemory: 'x', memberPlanIds: ['a'], memberHumanIds: ['P-1'] }],
+      listPlanSequences: () => [{ id: 's1', title: 'Lane', missionStatement: 'm', memberPlanIds: ['a'], memberHumanIds: ['P-1'] }],
     }, 'sequence_list');
     expect(item).toMatchObject({ id: 's1', title: 'Lane', memberPlanIds: ['a'], memberHumanIds: ['P-1'] });
     expect(item).not.toHaveProperty('missionStatement');
-    expect(item).not.toHaveProperty('sharedMemory');
   });
 
   it('project_list drops directories but keeps the hidden-picker flag for phone filtering', async () => {

@@ -33,6 +33,12 @@ function isPlanSequence(value: unknown): value is PlanSequence {
     && isNumber(value.updatedAt);
 }
 
+// Retire only the old notes field, preserving unknown fields from other versions.
+export function withoutSequenceMemory(sequence: PlanSequence): PlanSequence {
+  const { sharedMemory: _memory, ...rest } = sequence as PlanSequence & Record<string, unknown>;
+  return rest;
+}
+
 function isDirectoryPlan(value: unknown): value is DirectoryPlan {
   if (!isRecord(value)) return false;
   return isString(value.dirPath) && Array.isArray(value.items) && Array.isArray(value.dependencies);
@@ -59,7 +65,7 @@ export function loadPlans(plansFile?: string): Record<string, DirectoryPlan> {
       if (!isDirectoryPlan(plan)) continue;
       const items = plan.items.filter(isPlanItem).map(withoutRetiredPlanFlags);
       const dependencies = plan.dependencies.filter(isPlanDependency);
-      const sequences = Array.isArray(plan.sequences) ? plan.sequences.filter(isPlanSequence) : undefined;
+      const sequences = Array.isArray(plan.sequences) ? plan.sequences.filter(isPlanSequence).map(withoutSequenceMemory) : undefined;
       result[dirPath] = { ...plan, items, dependencies, ...(sequences ? { sequences } : {}) };
     }
     return result;
@@ -211,7 +217,7 @@ export function loadPlanSequences(sequencesFile?: string): PlanSequence[] {
     if (!existsSync(sequencesFile)) return [];
     const raw = JSON.parse(readFileSync(sequencesFile, 'utf8')) as unknown;
     if (!isRecord(raw) || !Array.isArray(raw.sequences)) return [];
-    return raw.sequences.filter(isPlanSequence);
+    return raw.sequences.filter(isPlanSequence).map(withoutSequenceMemory);
   } catch (err) {
     logger.error(`Failed to load plan sequences: ${err}`);
     return [];

@@ -14,6 +14,9 @@ describe('MCP tool definitions (P-0343)', () => {
 
   it('sequence_memory_append is absent from tool list', () => {
     expect(names).not.toContain('sequence_memory_append');
+    for (const tool of MCP_TOOLS.filter(t => t.name.startsWith('sequence_'))) {
+      expect(tool.inputSchema.properties).not.toHaveProperty('sharedMemory');
+    }
   });
 
   it('context_update includes expectedUpdatedAt in schema', () => {

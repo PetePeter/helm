@@ -16,9 +16,6 @@ import org.json.JSONObject
  * [openMemberHumanIds] carry the same member ids filtered to plans not marked
  * done. The open lists are nullable because older desktops omit them; an empty
  * list means the desktop answered that there are no open plans.
- *
- * [sharedMemory] is the desktop's own legacy field. It is carried because it is
- * still answered and still readable; nothing here writes it.
  */
 data class HelmPlanSequence(
     val id: String,
@@ -26,7 +23,6 @@ data class HelmPlanSequence(
     val dirPath: String,
     val title: String,
     val missionStatement: String,
-    val sharedMemory: String,
     val order: Int,
     val contextIds: List<String> = emptyList(),
     val memberPlanIds: List<String> = emptyList(),
@@ -233,7 +229,6 @@ class SequenceRepository {
             dirPath = entry.opt("dirPath") as? String ?: "",
             title = entry.opt("title") as? String ?: id,
             missionStatement = entry.opt("missionStatement") as? String ?: "",
-            sharedMemory = entry.opt("sharedMemory") as? String ?: "",
             // Order drives the board's lane order; an absent one sorts first,
             // which is what the desktop's own default (0) does.
             order = (entry.opt("order") as? Number)?.toInt() ?: 0,

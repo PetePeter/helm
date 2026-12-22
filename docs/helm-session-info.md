@@ -4,7 +4,7 @@
 
 The `session_info` MCP tool is an **autocall endpoint** that provides AI agents with session context, MCP connectivity information. Call this tool on session startup to prime the state machine.
 
-It is also the main place Helm teaches agents about durable memory: prefer `context_*` tools for notes that should survive this session, and treat sequence `sharedMemory` as legacy coordination text rather than the default place to accumulate new knowledge.
+It is also the main place Helm teaches agents about durable memory: prefer `context_*` tools for notes that should survive this session.
 
 ## Tool Definition
 
@@ -143,7 +143,7 @@ When an agent discovers follow-up work that should survive the current session, 
 
 When a user mentions `P-0035` or another `P-00xx` value, treat it as a Helm plan reference. MCP plan tools that accept a plan id also accept these human-readable IDs; use `plans_summary` when you need to map the `P-00xx` value to the canonical UUID, title, status, or dependency context.
 
-### 6. Plan Attachments and Sequence Memory
+### 6. Plan Attachments and Sequences
 
 #### Plan Attachments
 
@@ -175,48 +175,14 @@ await mcp.callTool('plan_attachment_add', {
 });
 ```
 
-#### Sequence Memory (Shared State for Plan Groups)
+#### Plan sequences
 
-A sequence is a first-class shared-memory store that groups related plans into a coordinated swimlane. Plans can optionally join a sequence to track common progress, decisions, or accumulated context.
+A sequence groups plans in an ordered lane with a title and mission statement.
 
-**Key points:**
-- A plan may include `sequenceId` (returned by `plan_get`), but the full sequence and its shared memory are NOT inlined.
-- Call `plan_sequence_list` with `planId` to discover the sequence and see member plans, mission statement, and shared memory.
-- `memberPlanIds` / `memberHumanIds` include all members. `openMemberPlanIds` / `openMemberHumanIds` exclude plans with status `done`; an empty open array means there are no open plans. If an older desktop omits both open arrays, use the all-member arrays.
-- Shared memory is common state that all member plans can read and append to.
-
-**Workflow for reading:**
-```javascript
-const plan = await mcp.callTool('plan_get', { id: 'P-0042' });
-if (plan.sequenceId) {
-  const sequences = await mcp.callTool('plan_sequence_list', { planId: 'P-0042' });
-  const sequence = sequences[0]; // The sequence this plan belongs to
-  console.log('Shared Memory:', sequence.sharedMemory);
-  // All member arrays include done plans; open member arrays omit them.
-  console.log('Member Plans:', sequence.memberHumanIds);
-  console.log('Open Member Plans:', sequence.openMemberHumanIds ?? sequence.openMemberPlanIds ?? sequence.memberHumanIds);
-}
-```
-
-**Workflow for writing shared memory atomically:**
-When multiple agents may write concurrently, use `expectedUpdatedAt` from the last read to prevent overwrites:
-```javascript
-const sequences = await mcp.callTool('plan_sequence_list', { planId: 'P-0042' });
-const sequence = sequences[0];
-
-// Later, when writing:
-const updated = await mcp.callTool('plan_sequence_memory_append', {
-  id: sequence.id,
-  text: 'Agent A completed the initial research phase.',
-  expectedUpdatedAt: sequence.updatedAt  // Mutex: fails if another agent wrote first
-});
-
-// If mutex fails, re-read and retry:
-// 1. Refetch the sequence with plan_sequence_list
-// 2. Append with the new expectedUpdatedAt
-```
-
-Alternatively, use `plan_sequence_update` for full edits or to change mission and title.
+- Read `sequenceId` from `plan_get` and pass it as `id` to `sequence_get` for the mission and membership.
+- Use `sequence_list` with `dirPath` or `planId` to list lanes without mission statements. With `planId`, look for `selectedForPlan`.
+- `memberPlanIds` and `memberHumanIds` include all members. The corresponding `openMemberPlanIds` and `openMemberHumanIds` exclude done plans. Empty open arrays mean no plans remain open. If an older desktop omits both open arrays, use the all-member arrays.
+- To edit the title, mission or order, pass the latest `updatedAt` as `expectedUpdatedAt` to `sequence_update`. On conflict, read the sequence again and reconcile the changes before retrying.
 
 ## Environment Variables (at Session Spawn)
 

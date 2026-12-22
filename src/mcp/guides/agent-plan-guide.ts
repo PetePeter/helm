@@ -40,15 +40,15 @@ step_4 = "When the phase changes, re-check the effective context list and fetch 
 [durable_context_guide]
 rule_1 = "Use project_list to find the projectId, then use context_list, context_get, context_create, and context_update for durable project-level memory."
 rule_2 = "Link durable context to the relevant plan or sequence when it concerns a concrete task."
-rule_3 = "Prefer context nodes over sequence sharedMemory for new long-lived notes, decisions, and collected evidence."
+rule_3 = "Prefer context nodes for new long-lived notes, decisions, and collected evidence."
 
 [plan_attachment_guide]
 rule_1 = "Use plan_attachment_add with a local filePath to attach durable supporting artifacts such as screenshots, JSON payloads, logs, or generated reports. The caller owns the source file; Helm reads/copies it and never deletes or modifies it."
 rule_2 = "Use plan_attachment_list for metadata first, then plan_attachment_get only when you need the actual file content. Read the returned tempPath and delete it promptly; Helm only reaps stale temp files as a backstop."
 
-[sequence_memory_guide]
-rule_1 = "Sequences are primarily epic/coordination lanes. Treat sequence sharedMemory as legacy coordination text."
-rule_2 = "When editing existing sequence sharedMemory, re-read first and pass expectedUpdatedAt to avoid overwriting another agent."
+[sequence_guide]
+rule_1 = "Sequences group related plans into lanes."
+rule_2 = "When editing a sequence, re-read first and pass expectedUpdatedAt to avoid overwriting another agent."
 rule_3 = "For new durable memory, store it as context and associate it with the relevant plan or sequence."
 
 [completion_notes]

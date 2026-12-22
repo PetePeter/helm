@@ -17,7 +17,7 @@ When completing a plan, `plan_complete` documentation should summarize implement
 After completion, inspect `followUpPlans` for each direct follow-up's ID, title and status.
 The next session receives handover notes through `plan_get` or `session_plan_claim`.
 
-Prefer `context_*` tools for durable memory that should survive across sessions. Sequences are primarily coordination lanes; their `sharedMemory` field is legacy and should be maintained only when updating existing sequence notes. For new durable notes, decisions, and collected evidence, create context and associate it with the relevant plan or sequence.
+Prefer `context_*` tools for durable memory that should survive across sessions. Sequences group related plans into lanes. For new durable notes, decisions, and collected evidence, create context and associate it with the relevant plan or sequence.
 
 ## Recycle-bin search and restore
 

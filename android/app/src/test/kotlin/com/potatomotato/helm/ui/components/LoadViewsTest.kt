@@ -71,7 +71,6 @@ class LoadViewsTest {
         dirPath = dirPath,
         title = "A lane",
         missionStatement = "",
-        sharedMemory = "",
         order = 0,
     )
 

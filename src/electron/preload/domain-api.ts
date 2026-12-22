@@ -1115,13 +1115,13 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('plan:sequence-list', dirPath),
 
   /** Create a plan sequence */
-  planSequenceCreate: (dirPath: string, title: string, missionStatement = '', sharedMemory = '') =>
-    ipcRenderer.invoke('plan:sequence-create', dirPath, title, missionStatement, sharedMemory),
+  planSequenceCreate: (dirPath: string, title: string, missionStatement = '') =>
+    ipcRenderer.invoke('plan:sequence-create', dirPath, title, missionStatement),
 
   /** Update a plan sequence */
   planSequenceUpdate: (
     id: string,
-    updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number },
+    updates: { title?: string; missionStatement?: string; order?: number },
   ) => ipcRenderer.invoke('plan:sequence-update', id, updates),
 
   /** Delete a plan sequence */

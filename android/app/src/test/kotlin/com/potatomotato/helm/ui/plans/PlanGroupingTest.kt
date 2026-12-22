@@ -248,7 +248,6 @@ class PlanGroupingTest {
             dirPath = "/work",
             title = title,
             missionStatement = "",
-            sharedMemory = "",
             order = order,
         )
 }

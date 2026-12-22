@@ -27,6 +27,12 @@ vi.mock('../src/utils/logger.js', () => ({
 
 import { vi } from 'vitest';
 
+import { loadPlans, savePlans, loadPlanSequences, savePlanSequences } from '../src/session/plan-persistence.js';
+import { PlanManager } from '../src/session/plan-manager.js';
+import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
+import { HelmPlanSequenceService } from '../src/mcp/services/helm-plan-sequence-service.js';
+import { ConfigLoader } from '../src/config/loader.js';
+
 function makePlanItem(overrides: Partial<PlanItem> = {}): PlanItem {
   return {
     id: 'a1b2c3d4-1234-5678-90ab-cdef12345678',
@@ -53,6 +59,49 @@ describe('plan file persistence (real I/O)', () => {
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const lane = {
+    id: 'lane', dirPath: '/repo', title: 'Release', missionStatement: 'Ship',
+    order: 3, createdAt: 1, updatedAt: 2, extra: { keep: true },
+  };
+  const legacy = { ...lane, sharedMemory: 'retired' };
+  const directory = { dirPath: lane.dirPath, items: [], dependencies: [], sequences: [legacy] };
+
+  it('drops only retired sequence notes on a sequence file round trip', () => {
+    const file = path.join(tmpDir, 'sequences.json');
+    fs.writeFileSync(file, JSON.stringify({ sequences: [legacy] }));
+    savePlanSequences(loadPlanSequences(file), file);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).sequences).toEqual([lane]);
+  });
+
+  it('preserves unknown sequence fields in the combined plans file', () => {
+    const file = path.join(tmpDir, 'plans.yaml');
+    savePlans({ '/repo': directory }, file);
+    const plans = loadPlans(file);
+    expect(plans['/repo'].sequences).toEqual([lane]);
+    savePlans(plans, file);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('sharedMemory');
+    expect(loadPlans(file)['/repo'].sequences).toEqual([lane]);
+  });
+
+  it('cleans older imports on disk and protects mission edits against stale writes', () => {
+    const paths = getProfilePersistencePaths(tmpDir);
+    const manager = new PlanManager(undefined, paths);
+    const member = makePlanItem({ dirPath: lane.dirPath, sequenceId: lane.id });
+    manager.importAll({ '/repo': { ...directory, items: [member] } });
+    const exported = manager.exportAll()['/repo'];
+    expect(exported.sequences).toEqual([lane]);
+    expect(exported.items[0].sequenceId).toBe(lane.id);
+    expect(JSON.parse(fs.readFileSync(paths.planSequencesFile, 'utf8')).sequences).toEqual([lane]);
+    const service = new HelmPlanSequenceService(manager, new ConfigLoader(tmpDir));
+    service.updatePlanSequence(lane.id, { missionStatement: 'Publish', expectedUpdatedAt: 2 });
+    expect(() => service.updatePlanSequence(lane.id, { missionStatement: 'Stale', expectedUpdatedAt: 2 }))
+      .toThrow(/updated concurrently.*Re-read.*before updating/);
+    const reloaded = new PlanManager(undefined, paths);
+    expect(reloaded.getSequence(lane.id)).toEqual({
+      ...lane, missionStatement: 'Publish', updatedAt: expect.any(Number),
+    });
   });
 
   // ─── encodeFilename / decodeFilename ────────────────────────────────────

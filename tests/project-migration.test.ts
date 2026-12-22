@@ -48,7 +48,6 @@ describe('migrateProjects', () => {
       dirPath: dirB,
       title: 'Mission',
       missionStatement: '',
-      sharedMemory: '',
       order: 0,
       createdAt: 1,
       updatedAt: 1,

@@ -28,7 +28,6 @@ class SequenceRepositoryTest {
         val first = ready.sequences.first()
         assertEquals("Mobile transport", first.title)
         assertEquals("Get the phone talking", first.missionStatement)
-        assertEquals("legacy notes", first.sharedMemory)
         assertEquals(2, first.order)
         assertEquals(listOf("c1"), first.contextIds)
         assertEquals(listOf("p1", "p2"), first.memberPlanIds)
@@ -108,7 +107,7 @@ class SequenceRepositoryTest {
                 "seq1",
                 parse(
                     """{"id":"seq1","projectId":"proj1","dirPath":"/work","title":"Mobile transport",""" +
-                        """"missionStatement":"Get the phone talking","sharedMemory":"legacy notes","order":2,""" +
+                        """"missionStatement":"Get the phone talking","order":2,""" +
                         """"memberPlanIds":["p1"],"createdAt":10,"updatedAt":20}""",
                 ),
             ),
@@ -178,6 +177,6 @@ class SequenceRepositoryTest {
             """"contextIds":["c1"],"memberPlanIds":["p1","p2"],"memberHumanIds":["P-0007","P-0008"],""" +
             """"openMemberPlanIds":["p2"],"openMemberHumanIds":["P-0008"],""" +
             """"createdAt":10,"updatedAt":20},""" +
-            """{"id":"seq2","dirPath":"/work","title":"Cleanup","missionStatement":"","sharedMemory":"",""" +
+            """{"id":"seq2","dirPath":"/work","title":"Cleanup","missionStatement":"",""" +
             """"order":3,"memberPlanIds":[],"memberHumanIds":[],"createdAt":11,"updatedAt":21}]"""
 }

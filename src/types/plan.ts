@@ -131,8 +131,6 @@ export interface PlanSequence {
   title: string;
   /** Stable mission statement for the sequence. */
   missionStatement: string;
-  /** Shared notes/memory available to all member plans. */
-  sharedMemory: string;
   /** Display order among sequences in the same directory. */
   order: number;
   /** Computed IDs of bound context nodes when returned by services/UI. */

@@ -10,8 +10,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  createSequence: [title: string, missionStatement: string, sharedMemory: string];
-  updateSequence: [id: string, updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number }];
+  createSequence: [title: string, missionStatement: string];
+  updateSequence: [id: string, updates: { title?: string; missionStatement?: string; order?: number }];
   deleteSequence: [id: string];
   deleteSequenceWithPlans: [id: string];
 }>();
@@ -19,7 +19,7 @@ const emit = defineEmits<{
 const modalVisible = ref(false);
 const modalMode = ref<'create' | 'edit'>('create');
 const deleteConfirm = ref(false);
-const draft = reactive({ id: '', title: '', missionStatement: '', sharedMemory: '' });
+const draft = reactive({ id: '', title: '', missionStatement: '' });
 const modalRef = ref<HTMLDivElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -87,7 +87,6 @@ function openCreate(): void {
   draft.id = '';
   draft.title = '';
   draft.missionStatement = '';
-  draft.sharedMemory = '';
   deleteConfirm.value = false;
   modalMode.value = 'create';
   modalVisible.value = true;
@@ -100,7 +99,6 @@ function openEdit(sequence?: PlanSequence): void {
   draft.id = seq.id;
   draft.title = seq.title;
   draft.missionStatement = seq.missionStatement ?? '';
-  draft.sharedMemory = seq.sharedMemory ?? '';
   deleteConfirm.value = false;
   modalMode.value = 'edit';
   modalVisible.value = true;
@@ -113,12 +111,11 @@ onBeforeUnmount(stopObserving);
 
 function onSave(): void {
   if (modalMode.value === 'create') {
-    emit('createSequence', draft.title, draft.missionStatement, draft.sharedMemory);
+    emit('createSequence', draft.title, draft.missionStatement);
   } else {
     emit('updateSequence', draft.id, {
       title: draft.title,
       missionStatement: draft.missionStatement,
-      sharedMemory: draft.sharedMemory,
     });
   }
   modalVisible.value = false;
@@ -171,15 +168,6 @@ defineExpose({ openCreate, openEdit });
               class="plan-sequence-modal__textarea"
               placeholder="What is this sequence working toward?"
               rows="3"
-            />
-          </label>
-
-          <label class="plan-sequence-modal__field plan-sequence-modal__field--memory">
-            <span>Memory</span>
-            <textarea
-              v-model="draft.sharedMemory"
-              class="plan-sequence-modal__textarea"
-              placeholder="Legacy coordination notes for plans in this sequence..."
             />
           </label>
         </div>
@@ -244,7 +232,7 @@ defineExpose({ openCreate, openEdit });
   gap: 12px;
 }
 
-.plan-sequence-modal__field--memory {
+.plan-sequence-modal__field--mission {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
@@ -252,7 +240,7 @@ defineExpose({ openCreate, openEdit });
   flex-direction: column;
 }
 
-.plan-sequence-modal__field--memory .plan-sequence-modal__textarea {
+.plan-sequence-modal__field--mission .plan-sequence-modal__textarea {
   flex: 1 1 auto;
   min-height: 0;
   resize: none;

@@ -220,14 +220,14 @@ export function setupPlanHandlers(
 
   ipcMain.handle(
     'plan:sequence-create',
-    (_event, dirPath: string, title: string, missionStatement = '', sharedMemory = '') => {
-      return planManager.createSequence(dirPath, title, missionStatement, sharedMemory);
+    (_event, dirPath: string, title: string, missionStatement = '') => {
+      return planManager.createSequence(dirPath, title, missionStatement);
     },
   );
 
   ipcMain.handle(
     'plan:sequence-update',
-    (_event, id: string, updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number }) => {
+    (_event, id: string, updates: { title?: string; missionStatement?: string; order?: number }) => {
       return planManager.updateSequence(id, updates);
     },
   );

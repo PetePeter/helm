@@ -572,7 +572,6 @@ export async function callMcpTool(
           dirPath: asString(args.dirPath, 'dirPath is required'),
           title: asString(args.title, 'title is required'),
           ...(typeof args.missionStatement === 'string' ? { missionStatement: args.missionStatement } : {}),
-          ...(typeof args.sharedMemory === 'string' ? { sharedMemory: args.sharedMemory } : {}),
         });
       case 'sequence_update':
         return service.updatePlanSequence(
@@ -580,7 +579,6 @@ export async function callMcpTool(
           {
             ...(typeof args.title === 'string' ? { title: args.title } : {}),
             ...(typeof args.missionStatement === 'string' ? { missionStatement: args.missionStatement } : {}),
-            ...(typeof args.sharedMemory === 'string' ? { sharedMemory: args.sharedMemory } : {}),
             ...(typeof args.order === 'number' ? { order: args.order } : {}),
             ...(typeof args.expectedUpdatedAt === 'number' ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
           },

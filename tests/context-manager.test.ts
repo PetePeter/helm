@@ -27,11 +27,11 @@ describe('ContextManager', () => {
           dirPath: '/proj',
           items: [],
           dependencies: [],
-          sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/proj', title: 'Seq', missionStatement: '', sharedMemory: '', order: 0, createdAt: 1, updatedAt: 1 }],
+          sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/proj', title: 'Seq', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }],
         },
       })),
       getSequence: vi.fn((id: string) => id === 'seq-1'
-        ? { id: 'seq-1', projectId: 'project-1', dirPath: '/proj', title: 'Seq', missionStatement: '', sharedMemory: '', order: 0, createdAt: 1, updatedAt: 1 }
+        ? { id: 'seq-1', projectId: 'project-1', dirPath: '/proj', title: 'Seq', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }
         : null),
       getItem: vi.fn((id: string) => id === 'plan-1'
         ? { id: 'plan-1', projectId: 'project-1', dirPath: '/proj', title: 'Plan', description: '', status: 'planning', createdAt: 1, updatedAt: 1 }

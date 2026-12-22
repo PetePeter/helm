@@ -23,7 +23,7 @@ import { rolePickerWarning } from '../../../renderer/components/settings/tools/e
 const plan = (id: string, sequenceId: string | undefined, status: PlanItem['status'] = 'planning'): PlanItem =>
   ({ id, humanId: `P-${id}`, dirPath: 'X:/repo', title: `title-${id}`, description: '', status, sequenceId, createdAt: 1, updatedAt: 1 });
 const seq = (id: string, order: number): PlanSequence =>
-  ({ id, dirPath: 'X:/repo', title: `seq-${id}`, missionStatement: '', sharedMemory: '', order, createdAt: 1, updatedAt: 1 });
+  ({ id, dirPath: 'X:/repo', title: `seq-${id}`, missionStatement: '', order, createdAt: 1, updatedAt: 1 });
 
 /** The plan store behind the board: two sequences, plus a queued plan nobody holds yet. */
 let PLANS: PlanItem[];

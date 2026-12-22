@@ -197,7 +197,7 @@ describe('PlanManager', () => {
       } as any;
       const withProjects = new PlanManager(projectStore);
 
-      const sequence = withProjects.createSequence('/d', 'Mission', 'Ship the thing', 'Remember constraints');
+      const sequence = withProjects.createSequence('/d', 'Mission', 'Ship the thing');
 
       expect(sequence.projectId).toBe('project-1');
       expect(projectStore.resolveForPath).toHaveBeenCalledWith('/d');
@@ -205,7 +205,7 @@ describe('PlanManager', () => {
 
     it('creates sequences and assigns plans in the same directory', () => {
       const item = pm.create('/d', 'Step', 'Do it');
-      const sequence = pm.createSequence('/d', 'Mission', 'Ship the thing', 'Remember constraints');
+      const sequence = pm.createSequence('/d', 'Mission', 'Ship the thing');
 
       const assigned = pm.assignSequence(item.id, sequence.id);
 
@@ -213,7 +213,6 @@ describe('PlanManager', () => {
         dirPath: '/d',
         title: 'Mission',
         missionStatement: 'Ship the thing',
-        sharedMemory: 'Remember constraints',
       });
       expect(assigned?.sequenceId).toBe(sequence.id);
       expect(pm.getSequencesForDirectory('/d')).toEqual([sequence]);

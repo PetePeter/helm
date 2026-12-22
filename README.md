@@ -347,7 +347,7 @@ Create contexts from the planner's split add button. Use the context editor to s
 
 ### Plan Sequences
 
-Group related plans into sequences with shared memory. Sequences render as labeled lanes in the planner canvas with distinct bounding boxes.
+Group related plans into sequences with a mission statement. Sequences render as labeled lanes in the planner canvas with distinct bounding boxes.
 
 ### Incoming Plan Import
 
@@ -419,7 +419,7 @@ Settings → MCP Server provides ready-to-use setup instructions for configuring
 - **AIAGENT state** — Sessions declare their work phase (planning/implementing/completed/idle) visible in the Helm UI
 - **Plan coordination** — Create, link, and complete plan items from any session with dependency-aware DAG validation
 - **Plan attachments** — Attach files (text, JSON, images) to plan items for cross-session reference
-- **Plan sequences** — Group related plans into swimlanes with shared memory for coordinated multi-step work
+- **Plan sequences** — Group related plans into swimlanes with a common mission for coordinated multi-step work
 
 ### Documentation
 

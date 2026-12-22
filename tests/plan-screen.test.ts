@@ -417,7 +417,6 @@ describe('plan screen bridge', () => {
       dirPath: '/test/dir',
       title: 'Mission',
       missionStatement: 'Keep the goal visible',
-      sharedMemory: 'Shared notes',
       order: 0,
       createdAt: 1,
       updatedAt: 1,
@@ -607,7 +606,7 @@ describe('plan screen bridge', () => {
 
   it('routes sequence deletes through the confirmation bridge', async () => {
     const mod = await getModule();
-    const sequence = { id: 'seq-1', title: 'Release Train', missionStatement: '', sharedMemory: '', planIds: [] };
+    const sequence = { id: 'seq-1', title: 'Release Train', missionStatement: '', planIds: [] };
     mockPlanList.mockResolvedValue([planItem('a')]);
     mockPlanDeps.mockResolvedValue([]);
     mockPlanSequenceList.mockResolvedValue([sequence]);
@@ -630,7 +629,7 @@ describe('plan screen bridge', () => {
 
   it('routes sequence with plans deletes through the confirmation bridge', async () => {
     const mod = await getModule();
-    const sequence = { id: 'seq-1', title: 'Release Train', missionStatement: '', sharedMemory: '', planIds: ['a'] };
+    const sequence = { id: 'seq-1', title: 'Release Train', missionStatement: '', planIds: ['a'] };
     mockPlanList.mockResolvedValue([planItem('a')]);
     mockPlanDeps.mockResolvedValue([]);
     mockPlanSequenceList.mockResolvedValue([sequence]);
@@ -676,7 +675,6 @@ describe('plan screen bridge', () => {
       dirPath: '/test/dir',
       title: 'Mission',
       missionStatement: '',
-      sharedMemory: '',
       order: 0,
       createdAt: 1,
       updatedAt: 1,

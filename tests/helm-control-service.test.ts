@@ -313,7 +313,7 @@ describe('HelmControlService.sendTextToSession', () => {
 });
 
 describe('HelmControlService plan sequences', () => {
-  it('returns sequence membership and shared memory for a plan', () => {
+  it('returns sequence membership and mission for a plan', () => {
     const { service, planManager } = makeService();
     const plan = {
       id: 'plan-1',
@@ -332,7 +332,6 @@ describe('HelmControlService plan sequences', () => {
       dirPath: '/work',
       title: 'Sequence',
       missionStatement: 'Mission',
-      sharedMemory: 'Shared notes',
       order: 0,
       createdAt: 1,
       updatedAt: 2,
@@ -346,7 +345,6 @@ describe('HelmControlService plan sequences', () => {
     expect(service.listPlanSequences({ planRef: 'P-0001' })).toEqual([
       expect.objectContaining({
         id: 'seq-1',
-        sharedMemory: 'Shared notes',
         memberPlanIds: ['plan-1', 'plan-2'],
         memberHumanIds: ['P-0001', 'P-0002'],
         openMemberPlanIds: ['plan-1'],
@@ -383,7 +381,7 @@ describe('HelmControlService effective plan context', () => {
     (planManager.getItem as ReturnType<typeof vi.fn>).mockReturnValue(plan);
     (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
     (planManager as any).getSequence = vi.fn((id: string) => id === 'seq-1'
-      ? { id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', sharedMemory: '', order: 0, createdAt: 1, updatedAt: 1 }
+      ? { id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }
       : null);
     (planManager.getForDirectory as ReturnType<typeof vi.fn>).mockReturnValue([plan]);
     (planManager.exportAll as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -391,7 +389,7 @@ describe('HelmControlService effective plan context', () => {
         dirPath: '/work',
         items: [plan],
         dependencies: [],
-        sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', sharedMemory: '', order: 0, createdAt: 1, updatedAt: 1 }],
+        sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }],
       },
     });
     const contextManager = (service as any).contextManager;
@@ -437,9 +435,9 @@ describe('HelmControlService directory validation', () => {
 
   it('createPlanSequence accepts configured dirPath', () => {
     const { service, planManager } = makeService();
-    (planManager as any).createSequence = vi.fn(() => ({ id: 's1', dirPath: '/work', title: 'Seq', missionStatement: '', sharedMemory: '', order: 0 }));
+    (planManager as any).createSequence = vi.fn(() => ({ id: 's1', dirPath: '/work', title: 'Seq', missionStatement: '', order: 0 }));
     expect(() => service.createPlanSequence({ dirPath: '/work', title: 'Seq' })).not.toThrow();
-    expect((planManager as any).createSequence).toHaveBeenCalledWith('/work', 'Seq', '', '');
+    expect((planManager as any).createSequence).toHaveBeenCalledWith('/work', 'Seq', '');
   });
 });
 
@@ -1136,7 +1134,7 @@ describe('HelmControlService.getPlan', () => {
     (planManager.getItem as ReturnType<typeof vi.fn>).mockReturnValue(plan);
     (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
     (planManager as any).getSequence = vi.fn((id: string) => id === 'seq-1'
-      ? { id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', sharedMemory: '', order: 0, createdAt: 1, updatedAt: 1 }
+      ? { id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }
       : null);
     (planManager.getForDirectory as ReturnType<typeof vi.fn>).mockReturnValue([plan]);
     (planManager.exportAll as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -1144,7 +1142,7 @@ describe('HelmControlService.getPlan', () => {
         dirPath: '/work',
         items: [plan],
         dependencies: [],
-        sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', sharedMemory: '', order: 0, createdAt: 1, updatedAt: 1 }],
+        sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }],
       },
     });
 

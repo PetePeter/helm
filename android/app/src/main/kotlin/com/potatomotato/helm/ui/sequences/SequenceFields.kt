@@ -27,7 +27,6 @@ object SequenceFields {
     fun of(sequence: HelmPlanSequence): List<DetailField> = listOfNotNull(
         field(DetailLabel.Order, sequence.order.toString()),
         field(DetailLabel.Mission, sequence.missionStatement),
-        field(DetailLabel.SharedMemory, sequence.sharedMemory),
         field(DetailLabel.Members, members(sequence)),
         field(DetailLabel.Contexts, sequence.contextIds.joinToString(SEPARATOR)),
         field(DetailLabel.Directory, sequence.dirPath),

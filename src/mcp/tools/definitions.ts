@@ -407,7 +407,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_list',
     title: 'List Sequences',
-    description: 'List sequence coordination lanes for a directory, or for a specific plan by UUID/P-id, without missionStatement or sharedMemory (read them with sequence_get; sharedMemory is legacy common memory for member plans); prefer context_* tools for new durable memory and use expectedUpdatedAt on writes to avoid concurrent overwrite.',
+    description: 'List sequence coordination lanes for a directory, or for a specific plan by UUID/P-id, without missionStatement (read it with sequence_get); prefer context_* tools for new durable memory and use expectedUpdatedAt on writes to avoid concurrent overwrite.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -420,7 +420,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_get',
     title: 'Get Sequence',
-    description: 'Get one sequence coordination lane by ID, including its legacy sharedMemory.',
+    description: 'Get one sequence coordination lane by ID, including its mission statement.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -433,14 +433,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_create',
     title: 'Create Sequence',
-    description: 'Create a first-class sequence coordination lane in a directory. Plans can be assigned to it with sequence_assign; prefer context_* tools over sharedMemory for new durable notes.',
+    description: 'Create a first-class sequence coordination lane in a directory. Plans can be assigned to it with sequence_assign; prefer context_* tools for new durable notes.',
     inputSchema: {
       type: 'object',
       properties: {
         dirPath: { type: 'string' },
         title: { type: 'string' },
         missionStatement: { type: 'string' },
-        sharedMemory: { type: 'string' },
       },
       required: ['dirPath', 'title'],
       additionalProperties: false,
@@ -449,14 +448,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_update',
     title: 'Update Sequence',
-    description: 'Update sequence title, mission, sharedMemory, or order. sharedMemory is a legacy coordination field; prefer context_* tools for new durable memory. Pass expectedUpdatedAt from sequence_list/get-style responses for mutex-style protection against concurrent LLM writes.',
+    description: 'Update sequence title, mission, or order. Prefer context_* tools for new durable memory. Pass expectedUpdatedAt from sequence_list/get-style responses for mutex-style protection against concurrent LLM writes.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string' },
         title: { type: 'string' },
         missionStatement: { type: 'string' },
-        sharedMemory: { type: 'string' },
         order: { type: 'number' },
         expectedUpdatedAt: { type: 'number' },
       },
@@ -467,7 +465,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_delete',
     title: 'Delete Sequence',
-    description: 'Delete a sequence/shared-memory store and clear sequence membership from its member plans.',
+    description: 'Delete a sequence and clear sequence membership from its member plans.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },

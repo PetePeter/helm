@@ -16,7 +16,7 @@ function plan(id: string, extra: Partial<PlanItem> = {}): PlanItem {
 }
 
 function sequence(id: string, order: number): PlanSequence {
-  return { id, dirPath: 'X:/repo', title: `seq-${id}`, missionStatement: '', sharedMemory: '', order, createdAt: 1, updatedAt: 1 };
+  return { id, dirPath: 'X:/repo', title: `seq-${id}`, missionStatement: '', order, createdAt: 1, updatedAt: 1 };
 }
 
 const worker = (planId: string, id = `w-${planId}`) => member(id, 'worker', [], { planId });

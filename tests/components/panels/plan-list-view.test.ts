@@ -7,7 +7,7 @@ import type { PlanItem, PlanSequence } from '../../../src/types/plan.js';
 
 const plan = (id: string, status: PlanItem['status'], sequenceId?: string): PlanItem =>
   ({ id, humanId: `P-${id}`, dirPath: 'd', title: `Plan ${id}`, description: '', status, sequenceId, createdAt: 0, updatedAt: 0 } as PlanItem);
-const sequences: PlanSequence[] = [{ id: 'S1', dirPath: 'd', title: 'List view', missionStatement: 'Ship it', sharedMemory: '', order: 0, createdAt: 0, updatedAt: 0 }];
+const sequences: PlanSequence[] = [{ id: 'S1', dirPath: 'd', title: 'List view', missionStatement: 'Ship it', order: 0, createdAt: 0, updatedAt: 0 }];
 const items = [plan('a', 'done', 'S1'), plan('b', 'coding', 'S1'), plan('c', 'ready')];
 const deps = [{ fromId: 'a', toId: 'b' }, { fromId: 'b', toId: 'c' }];
 

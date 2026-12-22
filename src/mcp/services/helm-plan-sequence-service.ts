@@ -12,8 +12,7 @@ export type PlanSequenceMemberFields = {
 };
 
 /**
- * Plan sequence (shared-memory store) operations: list, create, update,
- * memory append, delete, and plan-to-sequence assignment.
+ * Manage sequences and plan membership.
  */
 export class HelmPlanSequenceService {
   constructor(
@@ -63,15 +62,15 @@ export class HelmPlanSequenceService {
     };
   }
 
-  createPlanSequence(input: { dirPath: string; title: string; missionStatement?: string; sharedMemory?: string }): { id: string } {
+  createPlanSequence(input: { dirPath: string; title: string; missionStatement?: string }): { id: string } {
     const normalizedDir = this.requireWorkingDirectory(input.dirPath).path;
-    const seq = this.planManager.createSequence(normalizedDir, input.title, input.missionStatement ?? '', input.sharedMemory ?? '');
+    const seq = this.planManager.createSequence(normalizedDir, input.title, input.missionStatement ?? '');
     return { id: seq.id };
   }
 
   updatePlanSequence(
     id: string,
-    updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number; expectedUpdatedAt?: number },
+    updates: { title?: string; missionStatement?: string; order?: number; expectedUpdatedAt?: number },
   ): { ok: true; updatedAt: number } {
     const sequence = this.planManager.getSequence(id);
     if (!sequence) {
@@ -117,7 +116,7 @@ export class HelmPlanSequenceService {
   private assertSequenceMutex(sequence: PlanSequence, expectedUpdatedAt?: number): void {
     if (expectedUpdatedAt === undefined) return;
     if (sequence.updatedAt !== expectedUpdatedAt) {
-      throw new Error(`Sequence ${sequence.id} was updated concurrently. Expected updatedAt=${expectedUpdatedAt}, current updatedAt=${sequence.updatedAt}. Re-read it before writing sharedMemory.`);
+      throw new Error(`Sequence ${sequence.id} was updated concurrently. Expected updatedAt=${expectedUpdatedAt}, current updatedAt=${sequence.updatedAt}. Re-read it before updating.`);
     }
   }
 

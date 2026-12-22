@@ -19,7 +19,7 @@ import {
 } from './persistence.js';
 import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSize, PlanSequence, PlanTask, PlanTransition } from '../types/plan.js';
 import { isStartable, PLAN_STATUSES, SETTABLE_PLAN_STATUSES } from '../types/plan.js';
-import { withoutRetiredPlanFlags } from './plan-persistence.js';
+import { withoutRetiredPlanFlags, withoutSequenceMemory } from './plan-persistence.js';
 import { mergePlanTask } from './operator-tasks.js';
 import type { ProjectStore } from './project-store.js';
 import type { ProfilePersistencePaths } from './persistence-paths.js';
@@ -221,7 +221,7 @@ export class PlanManager extends EventEmitter {
   }
 
   /** Create a first-class sequence/swimlane for a directory. */
-  createSequence(dirPath: string, title: string, missionStatement = '', sharedMemory = ''): PlanSequence {
+  createSequence(dirPath: string, title: string, missionStatement = ''): PlanSequence {
     const now = Date.now();
     const existing = this.getSequencesForDirectory(dirPath);
     const sequence: PlanSequence = {
@@ -230,7 +230,6 @@ export class PlanManager extends EventEmitter {
       dirPath,
       title,
       missionStatement,
-      sharedMemory,
       order: existing.length,
       createdAt: now,
       updatedAt: now,
@@ -259,16 +258,15 @@ export class PlanManager extends EventEmitter {
     return this.sequences.get(id) ?? null;
   }
 
-  /** Update sequence display text and shared memory. */
+  /** Update sequence display text and order. */
   updateSequence(
     id: string,
-    updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number },
+    updates: { title?: string; missionStatement?: string; order?: number },
   ): PlanSequence | null {
     const sequence = this.sequences.get(id);
     if (!sequence) return null;
     if (updates.title !== undefined) sequence.title = updates.title;
     if (updates.missionStatement !== undefined) sequence.missionStatement = updates.missionStatement;
-    if (updates.sharedMemory !== undefined) sequence.sharedMemory = updates.sharedMemory;
     if (updates.order !== undefined) sequence.order = updates.order;
     sequence.updatedAt = Date.now();
     savePlanSequences([...this.sequences.values()], this.paths?.planSequencesFile);
@@ -815,7 +813,7 @@ export class PlanManager extends EventEmitter {
       const sequenceIds = new Set((plan.sequences ?? []).map(sequence => sequence.id));
       for (const sequence of plan.sequences ?? []) {
         this.ensureSequenceProject(sequence);
-        this.sequences.set(sequence.id, { ...sequence, dirPath: sequence.dirPath || plan.dirPath });
+        this.sequences.set(sequence.id, { ...withoutSequenceMemory(sequence), dirPath: sequence.dirPath || plan.dirPath });
       }
       for (const item of plan.items) {
         this.ensurePlanMetadata(item);

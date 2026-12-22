@@ -102,9 +102,9 @@ const emit = defineEmits<{
   openPlanExternal: [];
   cleanup: [];
   popOut: [];
-  createSequence: [title: string, missionStatement: string, sharedMemory: string];
+  createSequence: [title: string, missionStatement: string];
   assignSequence: [planId: string, sequenceId: string | null];
-  updateSequence: [id: string, updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number }];
+  updateSequence: [id: string, updates: { title?: string; missionStatement?: string; order?: number }];
   deleteSequence: [id: string];
   deleteSequenceWithPlans: [id: string];
   nodeClick: [id: string, event?: MouseEvent];
@@ -1111,7 +1111,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
       ref="seqPanelRef"
       :sequences="sequences"
       :selected-item="selectedItem"
-      @create-sequence="(t, m, s) => emit('createSequence', t, m, s)"
+      @create-sequence="(title, mission) => emit('createSequence', title, mission)"
       @update-sequence="(id, u) => emit('updateSequence', id, u)"
       @delete-sequence="(id) => emit('deleteSequence', id)"
       @delete-sequence-with-plans="(id) => emit('deleteSequenceWithPlans', id)"

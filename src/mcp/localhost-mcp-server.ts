@@ -574,7 +574,7 @@ function getToolReminder(name: string): string {
     return 'Reminder: notify_user with concrete test steps, then check followUpPlans for any newly ready plans.';
   }
   if (name === 'sequence_list' || name === 'sequence_update') {
-    return 'Reminder: sequence.sharedMemory is shared by every plan in that sequence. Re-read the sequence and pass expectedUpdatedAt when updating or appending to avoid overwriting another LLM.';
+    return 'Reminder: read the latest sequence with sequence_get and pass its updatedAt as expectedUpdatedAt when editing.';
   }
   return '';
 }

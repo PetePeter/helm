@@ -13,7 +13,6 @@ class SequenceFieldsTest {
 
     private fun lane(
         missionStatement: String = "",
-        sharedMemory: String = "",
         order: Int = 0,
         contextIds: List<String> = emptyList(),
         memberPlanIds: List<String> = emptyList(),
@@ -27,7 +26,6 @@ class SequenceFieldsTest {
         dirPath = dirPath,
         title = "A lane",
         missionStatement = missionStatement,
-        sharedMemory = sharedMemory,
         order = order,
         contextIds = contextIds,
         memberPlanIds = memberPlanIds,
@@ -48,10 +46,10 @@ class SequenceFieldsTest {
     }
 
     @Test
-    fun `an empty mission and an empty shared memory say nothing`() {
+    fun `an empty mission says nothing`() {
         assertEquals(
             listOf(DetailLabel.Order, DetailLabel.Directory),
-            labels(lane(missionStatement = "  ", sharedMemory = "")),
+            labels(lane(missionStatement = "  ")),
         )
     }
 
@@ -120,7 +118,6 @@ class SequenceFieldsTest {
     fun `the full lane reads in its intended order`() {
         val sequence = lane(
             missionStatement = "Ship the transport",
-            sharedMemory = "LAN preempts BLE",
             order = 2,
             contextIds = listOf("ctx-1"),
             memberHumanIds = listOf("P-0041"),
@@ -130,7 +127,6 @@ class SequenceFieldsTest {
             listOf(
                 DetailLabel.Order,
                 DetailLabel.Mission,
-                DetailLabel.SharedMemory,
                 DetailLabel.Members,
                 DetailLabel.Contexts,
                 DetailLabel.Directory,

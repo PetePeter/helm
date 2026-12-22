@@ -19,8 +19,8 @@ const omitAll = <T extends object>(keys: readonly string[]) => (items: readonly 
 export const projectPlanList = omitAll(['description', 'completionNotes']);
 /** Body via context_get; x/y stay for the phone's graph. */
 export const projectContextList = omitAll(['content']);
-/** Mission and shared memory via sequence_get; member ids stay for the phone's lanes. */
-export const projectSequenceList = omitAll(['missionStatement', 'sharedMemory']);
+/** Mission via sequence_get; member ids stay for the phone's lanes. */
+export const projectSequenceList = omitAll(['missionStatement']);
 /** Folders via project_dir_list. */
 export const projectProjectList = omitAll(['directories']);
 /** Which source registered a folder is never needed to pick one. */

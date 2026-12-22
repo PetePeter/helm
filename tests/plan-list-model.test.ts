@@ -7,7 +7,7 @@ import {
 const plan = (id: string, status: PlanItem['status'], sequenceId?: string): PlanItem =>
   ({ id, dirPath: 'd', title: id, description: '', status, sequenceId, createdAt: 0, updatedAt: 0 } as PlanItem);
 const seq = (id: string, order: number): PlanSequence =>
-  ({ id, dirPath: 'd', title: `Seq ${id}`, missionStatement: '', sharedMemory: '', order, createdAt: 0, updatedAt: 0 });
+  ({ id, dirPath: 'd', title: `Seq ${id}`, missionStatement: '', order, createdAt: 0, updatedAt: 0 });
 
 // a → b → c (all in S1), b → x (x in S2), y unsequenced
 const items = [plan('a', 'done', 'S1'), plan('b', 'coding', 'S1'), plan('c', 'planning', 'S1'), plan('x', 'ready', 'S2'), plan('y', 'ready')];

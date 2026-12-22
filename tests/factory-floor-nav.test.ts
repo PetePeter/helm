@@ -8,7 +8,7 @@ function plan(planId: string, extra: Partial<PlanItem> = {}): PlanItem {
   return { id: planId, dirPath: 'X:/repo', title: `t-${planId}`, description: '', status: 'planning', createdAt: 1, updatedAt: 1, ...extra };
 }
 const sequence = (seqId: string, order: number): PlanSequence =>
-  ({ id: seqId, dirPath: 'X:/repo', title: `seq-${seqId}`, missionStatement: '', sharedMemory: '', order, createdAt: 1, updatedAt: 1 });
+  ({ id: seqId, dirPath: 'X:/repo', title: `seq-${seqId}`, missionStatement: '', order, createdAt: 1, updatedAt: 1 });
 const worker = (planId: string) => member(`w-${planId}`, 'worker', [], { planId });
 const reviewer = (planId: string) => member(`r-${planId}`, 'reviewer', [], { planId });
 

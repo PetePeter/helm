@@ -1099,14 +1099,13 @@ export function onPlanCleanup(): void {
   void handleCleanup();
 }
 
-export async function onPlanCreateSequence(title: string, missionStatement: string, sharedMemory: string): Promise<void> {
+export async function onPlanCreateSequence(title: string, missionStatement: string): Promise<void> {
   const selected = getSelectedItem();
   if (!selected) return;
   const sequence = await plansClient.planSequenceCreate?.(
     planScreenState.currentDir,
     title || 'New Sequence',
     missionStatement,
-    sharedMemory,
   );
   if (sequence?.id) {
     await plansClient.planSequenceAssign?.(selected.id, sequence.id);
@@ -1121,7 +1120,7 @@ export async function onPlanAssignSequence(planId: string, sequenceId: string | 
 
 export async function onPlanUpdateSequence(
   id: string,
-  updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number },
+  updates: { title?: string; missionStatement?: string; order?: number },
 ): Promise<void> {
   await plansClient.planSequenceUpdate?.(id, updates);
   await refreshCanvas();

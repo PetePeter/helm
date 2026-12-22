@@ -1092,7 +1092,6 @@ describe('PlanScreen', () => {
         id: 'seq-1',
         title: 'Auth Sequence',
         missionStatement: '',
-        sharedMemory: '',
         contextIds: ['ctx-1'],
         order: 0,
         createdAt: 1,
@@ -1257,13 +1256,16 @@ describe('SequencePanel', () => {
   });
 
   it('shows edit modal with populated fields', async () => {
-    const seq = { id: 's1', title: 'Alpha', missionStatement: 'Do stuff', sharedMemory: 'Notes', order: 0 };
+    const seq = { id: 's1', title: 'Alpha', missionStatement: 'Do stuff', order: 0 };
     wrapper = mount(SequencePanel, { props: { sequences: [seq], selectedItem: null }, attachTo: document.body });
     (wrapper.vm as any).openEdit(seq);
     await flushPromises();
     expect(document.querySelector('.plan-sequence-modal__header')?.textContent).toContain('Edit Sequence');
     const input = document.querySelector('.plan-sequence-modal__input') as HTMLInputElement;
     expect(input?.value).toBe('Alpha');
+    const fields = document.querySelectorAll<HTMLTextAreaElement>('.plan-sequence-modal textarea');
+    expect(fields).toHaveLength(1);
+    expect(fields[0].value).toBe('Do stuff');
   });
 
   it('emits createSequence on save in create mode', async () => {
@@ -1278,7 +1280,7 @@ describe('SequencePanel', () => {
       .find((button) => button.textContent?.trim() === 'Create')!
       .click();
     await flushPromises();
-    expect(wrapper.emitted('createSequence')).toBeTruthy();
+    expect(wrapper.emitted('createSequence')).toEqual([['My Seq', '']]);
   });
 
   it('structural: __body and __actions are siblings inside the modal', async () => {

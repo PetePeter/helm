@@ -25,7 +25,6 @@ const sequence: PlanSequence = {
   dirPath: item.dirPath,
   title: 'Sequence A',
   missionStatement: 'Mission',
-  sharedMemory: 'Memory',
   order: 0,
   createdAt: 1,
   updatedAt: 1,

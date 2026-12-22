@@ -1633,13 +1633,13 @@ export class HelmControlService extends EventEmitter {
     return this.planSequenceService.getPlanSequence(id);
   }
 
-  createPlanSequence(input: { dirPath: string; title: string; missionStatement?: string; sharedMemory?: string }): { id: string } {
+  createPlanSequence(input: { dirPath: string; title: string; missionStatement?: string }): { id: string } {
     return this.planSequenceService.createPlanSequence(input);
   }
 
   updatePlanSequence(
     id: string,
-    updates: { title?: string; missionStatement?: string; sharedMemory?: string; order?: number; expectedUpdatedAt?: number },
+    updates: { title?: string; missionStatement?: string; order?: number; expectedUpdatedAt?: number },
   ): { ok: true; updatedAt: number } {
     return this.planSequenceService.updatePlanSequence(id, updates);
   }

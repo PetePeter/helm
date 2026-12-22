@@ -41,7 +41,6 @@ enum class DetailLabel {
     Directory,
     Order,
     Mission,
-    SharedMemory,
     Members,
     Contexts,
 }
@@ -106,7 +105,6 @@ private val DetailLabel.isProse: Boolean
         DetailLabel.StateNote,
         DetailLabel.CompletionNotes,
         DetailLabel.Mission,
-        DetailLabel.SharedMemory,
         -> true
 
         DetailLabel.PlanId,
@@ -130,7 +128,6 @@ private val DetailLabel.labelRes: Int
         DetailLabel.Directory -> R.string.detail_label_directory
         DetailLabel.Order -> R.string.detail_label_order
         DetailLabel.Mission -> R.string.detail_label_mission
-        DetailLabel.SharedMemory -> R.string.detail_label_shared_memory
         DetailLabel.Members -> R.string.detail_label_members
         DetailLabel.Contexts -> R.string.detail_label_contexts
     }

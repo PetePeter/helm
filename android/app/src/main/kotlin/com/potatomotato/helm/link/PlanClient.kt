@@ -193,7 +193,7 @@ class PlanClient internal constructor(
         return write(PlanWriteKind.CreateSequence, HelmClient.METHOD_SEQUENCE_CREATE, params) { refreshLanes(dirPath) }
     }
 
-    /** Title and mission only; sharedMemory is legacy and order belongs to the desktop canvas. */
+    /** Title and mission only; order belongs to the desktop canvas. */
     fun updateSequence(dirPath: String, sequenceId: String, title: String, missionStatement: String): Boolean =
         write(
             PlanWriteKind.UpdateSequence,
