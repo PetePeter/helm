@@ -48,6 +48,23 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `extra boolean fields from an older desktop leave plan lists and details unchanged`() {
+        val row = """{"id":"p1","title":"First","status":"ready"}"""
+        val legacy = """{"id":"p1","title":"First","status":"ready","retiredOption":true,"otherOption":false}"""
+
+        fun load(first: String): Pair<List<HelmPlanSummary>, HelmPlan> {
+            assertTrue(repo.listArrived("/work", parse("""[$first,{"id":"p2","title":"Second"}]""")))
+            val plans = (repo.list.value as PlanList.Ready).plans
+            assertEquals(listOf("p1", "p2"), plans.map { it.id })
+            repo.detailRequested("p1")
+            assertTrue(repo.detailArrived("p1", parse(first)))
+            return plans to (repo.detail.value as PlanDetail.Ready).plan
+        }
+
+        assertEquals(load(row), load(legacy))
+    }
+
+    @Test
     fun `an operator task row carries its builder, watched plan, waiting-on and next check`() {
         repo.listArrived(
             "/op",
@@ -188,7 +205,6 @@ class PlanRepositoryTest {
         assertEquals("Do the thing.", plan.description)
         assertEquals(PlanStatus.Review, plan.status)
         assertEquals("waiting on review", plan.stateInfo)
-        assertEquals(true, plan.autoImplement)
         assertEquals("s3", plan.sessionId)
         assertEquals(1_700L, plan.stateUpdatedAtEpochMs)
     }
@@ -324,5 +340,5 @@ class PlanRepositoryTest {
     private fun detailJson(): String =
         """{"id":"p1","humanId":"P-0007","projectId":"proj1","dirPath":"/work","title":"Wire the board",""" +
             """"description":"Do the thing.","status":"review","stateInfo":"waiting on review",""" +
-            """"autoImplement":true,"sessionId":"s3","createdAt":100,"stateUpdatedAt":1700,"updatedAt":200}"""
+            """"sessionId":"s3","createdAt":100,"stateUpdatedAt":1700,"updatedAt":200}"""
 }

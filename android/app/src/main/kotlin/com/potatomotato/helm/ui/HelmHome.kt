@@ -315,8 +315,8 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     }
     // Plan/sequence writes (P-0812). Each needs the board's directory so the
     // client can re-pull it on success; with no directory there is no board.
-    val createPlan: (String, String, String?, Boolean) -> Unit = { title, description, type, autoImplement ->
-        planDirPath?.let { dir -> client.plans.createPlan(dir, title, description, type, autoImplement) }
+    val createPlan: (String, String, String?) -> Unit = { title, description, type ->
+        planDirPath?.let { dir -> client.plans.createPlan(dir, title, description, type) }
     }
     val refreshContextNodes: () -> Unit = {
         contextProjectId?.let { id -> client.plans.refreshContexts(id) }

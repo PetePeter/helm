@@ -178,7 +178,7 @@ internal data class PhoneActionContext(
     val taskLinks: TaskLinks,
     val spawnForPlan: (HelmPlanSummary) -> Unit,
     val refreshPlanBoard: () -> Unit,
-    val createPlan: (String, String, String?, Boolean) -> Unit,
+    val createPlan: (String, String, String?) -> Unit,
     val refreshContextNodes: () -> Unit,
     val toggleLane: (String) -> Unit,
     val exportLogs: () -> Unit,
@@ -524,7 +524,7 @@ internal data class PhoneRootActions(
     val onRefreshPlanBoard: () -> Unit,
     val taskLinks: com.potatomotato.helm.ui.plans.TaskLinks,
     val onDismissPlanWrite: () -> Unit,
-    val onCreatePlan: (String, String, String?, Boolean) -> Unit,
+    val onCreatePlan: (String, String, String?) -> Unit,
     val onToggleLane: (String) -> Unit,
     val onAskTime: (TimeAsk) -> Unit,
     val onFetchTime: (TimeAsk) -> Unit,
@@ -583,7 +583,7 @@ internal data class PhoneSessionActions(
     val onSpawnForPlan: (HelmPlanSummary) -> Unit,
     val onRefreshPlanBoard: () -> Unit,
     val onDismissPlanWrite: () -> Unit,
-    val onCreatePlan: (String, String, String?, Boolean) -> Unit,
+    val onCreatePlan: (String, String, String?) -> Unit,
     /** Sequence-syntax input from the Terminal tab, for the open session. */
     val onTerminalInput: (String) -> Unit,
 )

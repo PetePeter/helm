@@ -33,8 +33,8 @@ class HelmClientPlanWritesTest {
     @Test
     fun `each write names its desktop tool with exactly the args that tool takes`() {
         val cases = listOf(
-            Triple({ client.plans.createPlan("/w", " T ", "D", "bug", true) }, "plan_create",
-                mapOf("dirPath" to "/w", "title" to "T", "description" to "D", "type" to "bug", "autoImplement" to true)),
+            Triple({ client.plans.createPlan("/w", " T ", "D", "bug") }, "plan_create",
+                mapOf("dirPath" to "/w", "title" to "T", "description" to "D", "type" to "bug")),
             Triple({ client.plans.updatePlan("/w", "p1", "T", "D") }, "plan_update",
                 mapOf("uuid" to "p1", "title" to "T", "description" to "D")),
             Triple({ client.plans.setPlanState("/w", "p1", PlanStatus.Ready) }, "plan_set_state",
@@ -64,10 +64,10 @@ class HelmClientPlanWritesTest {
 
     @Test
     fun `a plan with no type omits it rather than sending an empty string`() {
-        client.plans.createPlan("/w", "T", "", null, false)
+        client.plans.createPlan("/w", "T", "", null)
 
         val params = lastRecord().getJSONObject("params")
-        assertEquals(setOf("dirPath", "title", "description", "autoImplement"), params.keySet())
+        assertEquals(setOf("dirPath", "title", "description"), params.keySet())
     }
 
     @Test

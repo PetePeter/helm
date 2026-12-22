@@ -3,16 +3,14 @@ package com.potatomotato.helm.ui.plans
 import com.potatomotato.helm.data.HelmPlan
 import com.potatomotato.helm.data.PlanStatus
 import com.potatomotato.helm.ui.components.DetailLabel
-import com.potatomotato.helm.ui.components.DetailValue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
  * What the plan detail LEAVES OUT, which is the part with decisions in it.
  *
- * A plan mid-flight has no completion notes and an older plan has no
- * `autoImplement` answer at all; rendering every field unconditionally buries
- * the one or two that carry something under a column of empty labels.
+ * A plan in progress has no completion notes. Omit empty fields so the
+ * reader can find the ones that carry information.
  */
 class PlanFieldsTest {
 
@@ -22,8 +20,6 @@ class PlanFieldsTest {
         stateInfo: String? = null,
         completionNotes: String? = null,
         type: String? = null,
-        autoImplement: Boolean? = null,
-        completionRecap: Boolean? = null,
         dirPath: String = "X:/work/alpha",
     ) = HelmPlan(
         id = "uuid",
@@ -36,8 +32,6 @@ class PlanFieldsTest {
         stateInfo = stateInfo,
         completionNotes = completionNotes,
         type = type,
-        autoImplement = autoImplement,
-        completionRecap = completionRecap,
         sequenceId = null,
         sessionId = null,
         createdAtEpochMs = 0L,
@@ -86,24 +80,10 @@ class PlanFieldsTest {
     }
 
     @Test
-    fun `a flag the desktop never answered is omitted, and false is not absent`() {
-        assertEquals(
-            listOf(DetailLabel.PlanId, DetailLabel.Description, DetailLabel.Directory),
-            labels(plan(autoImplement = null, completionRecap = null)),
-        )
-
-        val answered = PlanFields.of(plan(autoImplement = false, completionRecap = true))
-        assertEquals(
-            listOf(DetailValue.Flag(false), DetailValue.Flag(true)),
-            answered.filter { it.value is DetailValue.Flag }.map { it.value },
-        )
-    }
-
-    @Test
     fun `prose is trimmed, because the wire carries the author's stray newlines`() {
         val field = PlanFields.of(plan(description = "  Do the thing\n")).first { it.label == DetailLabel.Description }
 
-        assertEquals(DetailValue.Text("Do the thing"), field.value)
+        assertEquals("Do the thing", field.value)
     }
 
     @Test

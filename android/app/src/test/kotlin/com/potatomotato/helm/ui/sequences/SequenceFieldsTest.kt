@@ -2,7 +2,6 @@ package com.potatomotato.helm.ui.sequences
 
 import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.ui.components.DetailLabel
-import com.potatomotato.helm.ui.components.DetailValue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -45,7 +44,7 @@ class SequenceFieldsTest {
     @Test
     fun `order zero is the first lane, not a missing order`() {
         assertEquals(listOf(DetailLabel.Order, DetailLabel.Directory), labels(lane(order = 0)))
-        assertEquals(DetailValue.Text("0"), value(lane(order = 0), DetailLabel.Order))
+        assertEquals("0", value(lane(order = 0), DetailLabel.Order))
     }
 
     @Test
@@ -63,14 +62,14 @@ class SequenceFieldsTest {
             memberHumanIds = listOf("P-0041", "P-0042"),
         )
 
-        assertEquals(DetailValue.Text("P-0041, P-0042"), value(sequence, DetailLabel.Members))
+        assertEquals("P-0041, P-0042", value(sequence, DetailLabel.Members))
     }
 
     @Test
     fun `without human ids the internal ids are better than nothing`() {
         val sequence = lane(memberPlanIds = listOf("uuid-1"))
 
-        assertEquals(DetailValue.Text("uuid-1"), value(sequence, DetailLabel.Members))
+        assertEquals("uuid-1", value(sequence, DetailLabel.Members))
     }
 
     @Test
@@ -82,7 +81,7 @@ class SequenceFieldsTest {
             openMemberHumanIds = listOf("P-open"),
         )
 
-        assertEquals(DetailValue.Text("P-open"), value(sequence, DetailLabel.Members))
+        assertEquals("P-open", value(sequence, DetailLabel.Members))
     }
 
     @Test
@@ -105,7 +104,7 @@ class SequenceFieldsTest {
             openMemberPlanIds = listOf("uuid-open"),
         )
 
-        assertEquals(DetailValue.Text("uuid-open"), value(sequence, DetailLabel.Members))
+        assertEquals("uuid-open", value(sequence, DetailLabel.Members))
     }
 
     @Test

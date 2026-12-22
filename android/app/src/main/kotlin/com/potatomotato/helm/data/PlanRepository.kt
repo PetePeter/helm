@@ -109,8 +109,6 @@ data class HelmPlan(
     val completionNotes: String?,
     val type: String?,
     val size: String? = null,
-    val autoImplement: Boolean?,
-    val completionRecap: Boolean?,
     val sequenceId: String?,
     val sessionId: String?,
     val createdAtEpochMs: Long,
@@ -431,8 +429,6 @@ class PlanRepository {
             completionNotes = entry.opt("completionNotes") as? String,
             type = entry.opt("type") as? String,
             size = entry.opt("size") as? String,
-            autoImplement = entry.opt("autoImplement") as? Boolean,
-            completionRecap = entry.opt("completionRecap") as? Boolean,
             sequenceId = entry.opt("sequenceId") as? String,
             sessionId = entry.opt("sessionId") as? String,
             // org.json hands back Integer or Long by magnitude; both are the number.

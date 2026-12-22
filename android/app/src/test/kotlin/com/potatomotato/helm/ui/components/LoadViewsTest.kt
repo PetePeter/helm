@@ -58,8 +58,6 @@ class LoadViewsTest {
         stateInfo = null,
         completionNotes = null,
         type = null,
-        autoImplement = null,
-        completionRecap = null,
         sequenceId = null,
         sessionId = null,
         createdAtEpochMs = 0L,

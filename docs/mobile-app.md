@@ -258,7 +258,7 @@ The Plans tab and the in-session Plans tab (sequence lanes, + Sequence and Clear
 `plan_summary`, `plan_get`, `plan_context_list`, `sequence_list` and
 `sequence_get`, and since P-0812 also write:
 
-- **Plans board** — *New plan* (title, description, type, autoImplement) → `plan_create`.
+- **Plans board** — *New plan* (title, description, type) → `plan_create`.
 - **Plan detail** — edit title/description (`plan_update`); state moves that the
   desktop accepts (`plan_set_state` to planning/ready, `plan_complete` only from
   coding/review and only with ≥10 chars of documentation the phone prompts for,

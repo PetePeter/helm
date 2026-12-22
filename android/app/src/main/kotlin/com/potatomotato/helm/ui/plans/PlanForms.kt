@@ -51,16 +51,15 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
 /** The plan types `plan_create` accepts; null is "no type", which the client omits from the wire. */
 private val PLAN_TYPES = listOf(null, "bug", "feature", "research")
 
-/** New plan: title, description, type and autoImplement — the plan_create fields worth a phone. */
+/** Create a plan with a title, description and optional type. */
 @Composable
 fun NewPlanDialog(
-    onCreate: (title: String, description: String, type: String?, autoImplement: Boolean) -> Unit,
+    onCreate: (title: String, description: String, type: String?) -> Unit,
     onCancel: () -> Unit,
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
-    var autoImplement by rememberSaveable { mutableStateOf(false) }
     ScrimDialog(title = stringResource(R.string.plan_new_title), onDismiss = onCancel) {
         FormField(stringResource(R.string.plan_field_title), title, { title = it })
         FormField(stringResource(R.string.plan_field_description), description, { description = it }, singleLine = false)
@@ -73,15 +72,10 @@ fun NewPlanDialog(
                 )
             }
         }
-        Choice(
-            text = stringResource(R.string.plan_field_auto_implement),
-            selected = autoImplement,
-            onClick = { autoImplement = !autoImplement },
-        )
         ConfirmAction(
             text = stringResource(R.string.plan_new_confirm),
             enabled = PlanStateActions.canSaveTitle(title),
-            onClick = { onCreate(title, description, type, autoImplement) },
+            onClick = { onCreate(title, description, type) },
         )
         GhostButton(text = stringResource(R.string.plan_form_cancel), onClick = onCancel)
     }

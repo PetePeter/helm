@@ -122,10 +122,9 @@ class PlanClient internal constructor(
     // oversized reply that once broke the link.
 
     /** A new plan in [dirPath]. `type` is omitted when unset — the desktop treats it as optional. */
-    fun createPlan(dirPath: String, title: String, description: String, type: String?, autoImplement: Boolean): Boolean {
+    fun createPlan(dirPath: String, title: String, description: String, type: String?): Boolean {
         val params = linkedMapOf<String, Any>("dirPath" to dirPath, "title" to title.trim(), "description" to description)
         if (!type.isNullOrBlank()) params["type"] = type
-        params["autoImplement"] = autoImplement
         return write(PlanWriteKind.CreatePlan, HelmClient.METHOD_PLAN_CREATE, params) { refreshBoard(dirPath) }
     }
 

@@ -38,8 +38,6 @@ enum class DetailLabel {
     CompletionNotes,
     Type,
     Size,
-    AutoImplement,
-    CompletionRecap,
     Directory,
     Order,
     Mission,
@@ -48,34 +46,18 @@ enum class DetailLabel {
     Contexts,
 }
 
-/**
- * One field's value.
- *
- * A boolean is NOT pre-rendered as "Yes"/"No" by the pure builder — that would
- * be an untranslated literal smuggled out of a unit-testable function and onto
- * the screen. It stays a boolean until the composable can reach the resources.
- */
-sealed interface DetailValue {
-    data class Text(val text: String) : DetailValue
-    data class Flag(val on: Boolean) : DetailValue
-}
-
 /** One labelled fact of a detail screen, in the order the screen shows it. */
-data class DetailField(val label: DetailLabel, val value: DetailValue)
+data class DetailField(val label: DetailLabel, val value: String)
 
 /**
  * A field, when there is anything to say.
  *
- * Blank prose and absent flags are OMITTED rather than shown empty: a detail
+ * Blank prose is omitted rather than shown empty: a detail
  * screen listing "Completion notes: " for every unfinished plan is noise that
  * makes the fields that DO carry something harder to find.
  */
 internal fun field(label: DetailLabel, text: String?): DetailField? =
-    text?.takeIf { it.isNotBlank() }?.let { DetailField(label, DetailValue.Text(it.trim())) }
-
-/** A flag, when the desktop actually answered one. */
-internal fun flag(label: DetailLabel, on: Boolean?): DetailField? =
-    on?.let { DetailField(label, DetailValue.Flag(it)) }
+    text?.takeIf { it.isNotBlank() }?.let { DetailField(label, it.trim()) }
 
 /** The eyebrow label and body of one field, drawn the way every detail draws it. */
 @Composable
@@ -90,25 +72,15 @@ fun DetailFieldBlock(field: DetailField, modifier: Modifier = Modifier) {
             color = HelmColors.Faint,
             style = MaterialTheme.typography.labelSmall,
         )
-        when (val value = field.value) {
-            // Prose is AUTHORED, usually by an agent, and arrives written as
-            // markdown — shown raw it reads as "## Problem Statement" and
-            // "**bold**". It goes through the app's one contained renderer (see
-            // MarkdownRender), never a second one, per invariant 9.
-            is DetailValue.Text -> if (field.label.isProse) {
-                MarkdownText(value.text, modifier = Modifier.padding(top = HelmSpacing.Xs))
-            } else {
-                FieldText(value.text)
-            }
-
-            is DetailValue.Flag -> FieldText(
-                stringResource(if (value.on) R.string.detail_flag_yes else R.string.detail_flag_no),
-            )
+        if (field.label.isProse) {
+            MarkdownText(field.value, modifier = Modifier.padding(top = HelmSpacing.Xs))
+        } else {
+            FieldText(field.value)
         }
     }
 }
 
-/** A field value that is a fact, not prose: an id, a path, a type, a yes/no. */
+/** A field value that is a fact, not prose: an id, a path or a type. */
 @Composable
 private fun FieldText(text: String) {
     Text(
@@ -140,8 +112,6 @@ private val DetailLabel.isProse: Boolean
         DetailLabel.PlanId,
         DetailLabel.Type,
         DetailLabel.Size,
-        DetailLabel.AutoImplement,
-        DetailLabel.CompletionRecap,
         DetailLabel.Directory,
         DetailLabel.Order,
         DetailLabel.Members,
@@ -157,8 +127,6 @@ private val DetailLabel.labelRes: Int
         DetailLabel.CompletionNotes -> R.string.detail_label_completion_notes
         DetailLabel.Type -> R.string.detail_label_type
         DetailLabel.Size -> R.string.detail_label_size
-        DetailLabel.AutoImplement -> R.string.detail_label_auto_implement
-        DetailLabel.CompletionRecap -> R.string.detail_label_completion_recap
         DetailLabel.Directory -> R.string.detail_label_directory
         DetailLabel.Order -> R.string.detail_label_order
         DetailLabel.Mission -> R.string.detail_label_mission

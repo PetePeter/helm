@@ -96,7 +96,7 @@ fun PlanList(
     onRefresh: () -> Unit,
     write: PlanWrite,
     onDismissWrite: () -> Unit,
-    onCreate: (title: String, description: String, type: String?, autoImplement: Boolean) -> Unit,
+    onCreate: (title: String, description: String, type: String?) -> Unit,
     lanes: LaneTools,
     cleanup: CleanupState,
     modifier: Modifier = Modifier,
@@ -142,9 +142,9 @@ fun PlanList(
         }
         if (creating) {
             NewPlanDialog(
-                onCreate = { title, description, type, autoImplement ->
+                onCreate = { title, description, type ->
                     creating = false
-                    onCreate(title, description, type, autoImplement)
+                    onCreate(title, description, type)
                 },
                 onCancel = { creating = false },
             )
