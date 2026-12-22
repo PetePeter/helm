@@ -36,6 +36,16 @@ class SequenceRepositoryTest {
     }
 
     @Test
+    fun `an archived sequence leaves the active lane cache`() {
+        assertTrue(repo.listArrived("/work", parse("""[{"id":"s1"},{"id":"s2"}]""")))
+
+        repo.sequenceDeleted("s1")
+
+        assertEquals(listOf("s2"), repo.cachedSequences("/work").map { it.id })
+        assertEquals(listOf("s2"), (repo.list.value as SequenceList.Ready).sequences.map { it.id })
+    }
+
+    @Test
     fun `a lane answered without member ids is still a lane`() {
         repo.listArrived("/work", parse("""[{"id":"seq1","dirPath":"/work","title":"Lane"}]"""))
 

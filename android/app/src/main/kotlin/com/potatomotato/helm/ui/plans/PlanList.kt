@@ -354,7 +354,7 @@ private fun LaneHeader(
                 color = HelmColors.Faint,
                 style = MaterialTheme.typography.labelMedium,
             )
-            // Opens the lane's detail (mission, edit, delete) — the old Sequences tab's row.
+            // Opens the lane's detail (mission, edit, archive) — the old Sequences tab's row.
             onEdit?.let {
                 Text(
                     text = stringResource(R.string.plans_lane_edit_glyph),

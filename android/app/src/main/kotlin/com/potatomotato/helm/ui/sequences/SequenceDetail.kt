@@ -59,7 +59,7 @@ fun SequenceDetail(
         Column(modifier = Modifier.fillMaxSize()) {
             PlanWriteLine(write, onDismissWrite)
             if (shown != null) {
-                // Edit and delete sit above the body so they are reachable
+                // Edit and archive sit above the body so they are reachable
                 // without scrolling past a long mission or member list.
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = HelmSpacing.Gutter),
@@ -72,7 +72,7 @@ fun SequenceDetail(
                     )
                     GlyphButton(
                         icon = HelmIcons.Trash,
-                        description = stringResource(R.string.sequence_delete_action),
+                        description = stringResource(R.string.sequence_archive_action),
                         onClick = { deleting = true },
                     )
                 }
@@ -90,10 +90,11 @@ fun SequenceDetail(
         }
         if (shown != null && deleting) {
             ConfirmDelete(
-                // Deleting a lane does not delete its plans — they fall back to
+                // Archiving a sequence does not archive its plans — they fall back to
                 // ungrouped — and the confirm says so, because that is the
                 // question a user actually has before tapping.
-                message = stringResource(R.string.sequence_confirm_delete, shown.title),
+                message = stringResource(R.string.sequence_confirm_archive, shown.title),
+                confirmText = stringResource(R.string.sequence_confirm_archive_yes),
                 onConfirm = { deleting = false; onDelete() },
                 onCancel = { deleting = false },
             )

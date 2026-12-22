@@ -47,6 +47,16 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `an archived plan leaves the active board cache`() {
+        assertTrue(repo.listArrived("/work", parse("""[{"id":"p1"},{"id":"p2"}]""")))
+
+        repo.planDeleted("p1")
+
+        assertEquals(listOf("p2"), repo.cachedPlans("/work").map { it.id })
+        assertEquals(listOf("p2"), (repo.list.value as PlanList.Ready).plans.map { it.id })
+    }
+
+    @Test
     fun `extra boolean fields from an older desktop leave plan lists and details unchanged`() {
         val row = """{"id":"p1","title":"First","status":"ready"}"""
         val legacy = """{"id":"p1","title":"First","status":"ready","retiredOption":true,"otherOption":false}"""

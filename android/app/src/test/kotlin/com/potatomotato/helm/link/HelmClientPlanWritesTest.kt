@@ -39,6 +39,7 @@ class HelmClientPlanWritesTest {
                 mapOf("uuid" to "p1", "title" to "T", "description" to "D")),
             Triple({ client.plans.setPlanState("/w", "p1", PlanStatus.Ready) }, "plan_set_state",
                 mapOf("uuid" to "p1", "status" to "ready")),
+            Triple({ client.plans.rejectPlanSuggestion("/w", "p1") }, "plan_reject_suggestion", mapOf("uuid" to "p1")),
             Triple({ client.plans.completePlan("/w", "p1", "Did the thing well") }, "plan_complete",
                 mapOf("uuid" to "p1", "documentation" to "Did the thing well")),
             Triple({ client.plans.reopenPlan("/w", "p1") }, "plan_reopen", mapOf("uuid" to "p1")),
@@ -107,7 +108,7 @@ class HelmClientPlanWritesTest {
     }
 
     @Test
-    fun `a confirmed delete purges the row before the refresh lands`() {
+    fun `a confirmed plan archive removes the row before the refresh lands`() {
         client.plans.refreshPlans("/w")
         client.onInbound(resultFor(lastRecord().getString("id"), """[{"id":"p1"},{"id":"p2"}]"""))
         client.plans.readPlan("p1")
@@ -122,7 +123,7 @@ class HelmClientPlanWritesTest {
     }
 
     @Test
-    fun `a confirmed sequence delete purges the lane`() {
+    fun `a confirmed sequence archive removes the lane`() {
         client.plans.refreshSequences("/w")
         client.onInbound(resultFor(lastRecord().getString("id"), """[{"id":"s1"},{"id":"s2"}]"""))
         client.plans.deleteSequence("/w", "s1")
@@ -131,6 +132,45 @@ class HelmClientPlanWritesTest {
 
         assertEquals(listOf("s2"), client.plans.sequences.cachedSequences("/w").map { it.id })
         assertTrue(client.plans.sequences.list.value is SequenceList.Refreshing)
+    }
+
+    @Test
+    fun `retry after a lost rejection reply archives the plan when no new archive is made`() {
+        client.plans.refreshPlans("/w")
+        client.onInbound(resultFor(lastRecord().getString("id"), """[{"id":"p1"},{"id":"p2"}]"""))
+
+        client.plans.rejectPlanSuggestion("/w", "p1")
+        val firstAttempt = lastRecord()
+        assertEquals("plan_reject_suggestion", firstAttempt.getString("method"))
+        assertEquals(listOf("p1", "p2"), client.plans.state.cachedPlans("/w").map { it.id })
+
+        sent.clear()
+        client.plans.rejectPlanSuggestion("/w", "p1")
+        val retry = lastRecord()
+        assertEquals("plan_reject_suggestion", retry.getString("method"))
+        assertEquals(listOf("p1", "p2"), client.plans.state.cachedPlans("/w").map { it.id })
+        client.onInbound(resultFor(retry.getString("id"), """{"ok":true,"deleted":false}"""))
+
+        assertEquals(PlanWriteKind.RejectSuggestion, (client.plans.writes.state.value as PlanWrite.Done).kind)
+        assertEquals(listOf("p2"), client.plans.state.cachedPlans("/w").map { it.id })
+    }
+
+    @Test
+    fun `a rejected suggestion error leaves the plan cached`() {
+        client.plans.refreshPlans("/w")
+        client.onInbound(resultFor(lastRecord().getString("id"), """[{"id":"p1"},{"id":"p2"}]"""))
+
+        client.plans.rejectPlanSuggestion("/w", "p1")
+        val reject = lastRecord()
+        sent.clear()
+        client.onInbound(errorFor(reject.getString("id"), "Tool not permitted"))
+
+        val failed = client.plans.writes.state.value as PlanWrite.Failed
+        assertEquals(PlanWriteKind.RejectSuggestion, failed.kind)
+        assertEquals("Tool not permitted", failed.message)
+        assertEquals(listOf("p1", "p2"), client.plans.state.cachedPlans("/w").map { it.id })
+        assertEquals(listOf("p1", "p2"), (client.plans.state.list.value as PlanList.Ready).plans.map { it.id })
+        assertTrue("a failed rejection must not re-pull the board", sent.isEmpty())
     }
 
     @Test

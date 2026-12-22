@@ -263,16 +263,18 @@ also write:
   desktop accepts (`plan_set_state` to planning/ready, `plan_complete` only from
   coding/review and only with ≥10 chars of documentation the phone prompts for,
   `plan_reopen` from done); move to a sequence or ungrouped (`sequence_assign`);
-  delete with a confirm (`plan_delete`).
-- **Sequences** — create, edit title/mission, delete with a confirm
-  (`sequence_create` / `_update` / `_delete`), plus the desktop's cleanup:
-  `plan_cleanup_counts` is shown first, and a confirmed *Clear unused* runs
+  archive with a confirm (`plan_delete`); archived plans remain openable by P-number in the Archive in Helm on the computer.
+- **Sequences** — create, edit title/mission, archive with a confirm
+  (`sequence_create` / `_update` / `_delete`) and remain in the Archive in Helm
+  on the computer. The desktop's cleanup uses `plan_cleanup_counts` first, and
+  a confirmed *Clear unused* runs
   `plan_clear_completed` then `sequence_clear_empty` — the same order and logic
   as the desktop planner (shared `src/session/plan-cleanup.ts`).
 
 Writes never parse their answer into a cache: success re-pulls the small
-summary/list answers, a confirmed delete purges its row at once, and a failed
-write only sets the write line (`PlanWrites`) — every cache stays as it was.
+summary/list answers, a confirmed archive removes its row from active lists at
+once, and a failed write only sets the write line (`PlanWrites`) — every cache
+stays as it was.
 `plan_list` (the full-record list whose 419 KB reply once broke the link) is
 still never called.
 

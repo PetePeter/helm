@@ -105,7 +105,8 @@ private fun PlanDialogs(dialog: PlanDialog?, plan: HelmPlan, actions: PlanDetail
             onCancel = close,
         )
         PlanDialog.Delete -> ConfirmDelete(
-            message = stringResource(R.string.plan_confirm_delete, plan.title),
+            message = stringResource(R.string.plan_confirm_archive, plan.title),
+            confirmText = stringResource(R.string.plan_confirm_archive_yes),
             onConfirm = { close(); actions.onDelete() },
             onCancel = close,
         )
@@ -186,7 +187,7 @@ private fun PlanActionRow(status: PlanStatus, actions: PlanDetailActions, onDial
         if (status != PlanStatus.Suggested) {
             GlyphButton(
                 icon = HelmIcons.Trash,
-                description = stringResource(R.string.plan_action_delete),
+                description = stringResource(R.string.plan_action_archive),
                 onClick = { onDialog(PlanDialog.Delete) },
             )
         }

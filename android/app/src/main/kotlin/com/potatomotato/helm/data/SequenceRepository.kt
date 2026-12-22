@@ -57,7 +57,7 @@ data class CleanupCounts(
     val donePlans: Int,
     val emptySequences: Int,
 ) {
-    /** Nothing for "Clear unused" to do — the button greys rather than asking to delete zero things. */
+    /** Nothing for "Clear unused" to do — the button greys rather than archiving zero things. */
     val nothingToClear: Boolean get() = donePlans == 0 && emptySequences == 0
 }
 
@@ -173,10 +173,7 @@ class SequenceRepository {
         _detail.value = SequenceDetail.Failed(sequenceId, message)
     }
 
-    /**
-     * A `sequence_delete` the desktop confirmed: purge now rather than show a
-     * deleted lane until the refresh lands. Never called for a failed delete.
-     */
+    /** Remove a confirmed archived sequence from active caches before refresh. */
     fun sequenceDeleted(sequenceId: String) {
         for (dirPath in listCache.keys.toList()) {
             listCache[dirPath] = listCache.getValue(dirPath).filter { it.id != sequenceId }

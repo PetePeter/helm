@@ -201,11 +201,11 @@ private fun writeLabel(kind: PlanWriteKind): String = stringResource(
         PlanWriteKind.RejectSuggestion -> R.string.plan_write_reject_suggestion
         PlanWriteKind.Complete -> R.string.plan_write_complete
         PlanWriteKind.Reopen -> R.string.plan_write_reopen
-        PlanWriteKind.DeletePlan -> R.string.plan_write_delete_plan
+        PlanWriteKind.DeletePlan -> R.string.plan_write_archive_plan
         PlanWriteKind.AssignSequence -> R.string.plan_write_assign
         PlanWriteKind.CreateSequence -> R.string.plan_write_create_sequence
         PlanWriteKind.UpdateSequence -> R.string.plan_write_update_sequence
-        PlanWriteKind.DeleteSequence -> R.string.plan_write_delete_sequence
+        PlanWriteKind.DeleteSequence -> R.string.plan_write_archive_sequence
         PlanWriteKind.ClearUnused -> R.string.plan_write_clear_unused
     },
 )

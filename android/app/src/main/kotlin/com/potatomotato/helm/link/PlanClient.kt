@@ -151,7 +151,7 @@ class PlanClient internal constructor(
             refreshPlanAndBoard(dirPath, planId)
         }
 
-    /** One plan. The screen confirms first; success purges it at once rather than waiting for the list. */
+    /** One plan. The screen confirms first; success removes it from the active board before refresh. */
     fun deletePlan(dirPath: String, planId: String): Boolean =
         write(PlanWriteKind.DeletePlan, HelmClient.METHOD_PLAN_DELETE, linkedMapOf("uuid" to planId)) {
             state.planDeleted(planId)

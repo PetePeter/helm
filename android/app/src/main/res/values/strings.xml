@@ -175,7 +175,7 @@
     <string name="plan_status_unknown">Unknown</string>
     <string name="plan_accept_suggestion">Accept suggestion</string>
     <string name="plan_reject_suggestion">Reject suggestion</string>
-    <string name="plan_reject_confirmation">Reject “%1$s” and mark its linked idea as rejected?</string>
+    <string name="plan_reject_confirmation">Reject “%1$s” and mark its linked idea as rejected? The plan will be archived.</string>
     <string name="plan_reject_confirm_yes">Reject</string>
 
     <string name="sequences_loading">Reading sequences…</string>
@@ -591,10 +591,11 @@
     <string name="plan_complete_confirm">Mark done</string>
     <string name="plan_assign_title">Move to sequence</string>
     <string name="plan_action_edit">Edit plan</string>
-    <string name="plan_action_delete">Delete plan</string>
+    <string name="plan_action_archive">Archive plan</string>
     <string name="plan_action_reopen">Reopen</string>
     <string name="plan_move_to">→ %1$s</string>
-    <string name="plan_confirm_delete">Delete plan “%1$s”? This cannot be undone.</string>
+    <string name="plan_confirm_archive">Archive plan “%1$s”? It can still be opened by its P-number in the Archive in Helm on the computer.</string>
+    <string name="plan_confirm_archive_yes">Archive it</string>
     <string name="plan_write_in_flight">Sending to Helm…</string>
     <string name="plan_write_done">%1$s — done</string>
     <string name="plan_write_failed">%1$s failed: %2$s</string>
@@ -605,19 +606,20 @@
     <string name="plan_write_reject_suggestion">Reject suggestion</string>
     <string name="plan_write_complete">Mark done</string>
     <string name="plan_write_reopen">Reopen</string>
-    <string name="plan_write_delete_plan">Delete plan</string>
+    <string name="plan_write_archive_plan">Archive plan</string>
     <string name="plan_write_assign">Move to sequence</string>
     <string name="plan_write_create_sequence">Create sequence</string>
     <string name="plan_write_update_sequence">Edit sequence</string>
-    <string name="plan_write_delete_sequence">Delete sequence</string>
-    <string name="plan_write_clear_unused">Clear unused</string>
+    <string name="plan_write_archive_sequence">Archive sequence</string>
+    <string name="plan_write_clear_unused">Archive unused</string>
     <string name="sequence_new_title">New sequence</string>
     <string name="sequence_edit_title">Edit sequence</string>
     <string name="sequence_field_mission">Mission</string>
-    <string name="sequence_delete_action">Delete sequence</string>
-    <string name="sequence_confirm_delete">Delete sequence “%1$s”? Its plans stay, ungrouped.</string>
+    <string name="sequence_archive_action">Archive sequence</string>
+    <string name="sequence_confirm_archive">Archive sequence “%1$s”? It remains in the Archive in Helm on the computer; its plans stay ungrouped.</string>
+    <string name="sequence_confirm_archive_yes">Archive it</string>
     <string name="sequence_clear_action">Clear unused</string>
-    <string name="sequence_clear_confirm">Delete %1$d done plans and %2$d empty sequences? This cannot be undone.</string>
+    <string name="sequence_clear_confirm">Archive %1$d finished plans and %2$d empty sequences? They remain in the Archive in Helm on the computer.</string>
     <string name="plans_blocked">blocked</string>
     <string name="plans_claimed">claimed</string>
 

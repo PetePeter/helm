@@ -279,13 +279,7 @@ class PlanRepository {
         _detail.value = PlanDetail.Failed(planId, message)
     }
 
-    /**
-     * A `plan_delete` the desktop confirmed. This is the one write that purges
-     * WITHOUT waiting for an omitting list answer: the desktop has said the plan
-     * is gone, which is the same evidence an omission is, and the board would
-     * otherwise show a deleted row until the refresh lands. Only called on
-     * success — a failed delete leaves every cache as it was.
-     */
+    /** Remove a confirmed archive from active caches before the refresh lands. */
     fun planDeleted(planId: String) {
         for (dirPath in listCache.keys.toList()) {
             listCache[dirPath] = listCache.getValue(dirPath).filter { it.id != planId }
