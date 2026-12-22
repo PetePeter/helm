@@ -113,7 +113,7 @@ export class HelmPlanService {
     throw new Error(`Plan not found: ${humanId}`);
   }
 
-  getPlan(id: string): (Omit<PlanItem, 'sequenceId'> & {
+  getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
     sequenceContextMetadata?: SequenceContextMetadata[];
@@ -126,6 +126,7 @@ export class HelmPlanService {
       : [];
     return {
       ...planWithoutSequence,
+      ...this.planManager.getHandovers(plan.id),
       hasAttachments: this.attachmentManager.list(plan.id).length > 0,
       ...(sequenceId ? { sequenceId } : {}),
       ...(sequenceContextMetadata.length > 0 ? { sequenceContextMetadata } : {}),

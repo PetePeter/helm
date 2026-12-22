@@ -73,6 +73,7 @@ export interface FactoryMergeStep {
 }
 
 export interface FactoryMergeResult {
+  handoverMissing?: true;
   /** False only when the merge itself did not land (a conflict); the cleanup steps report separately. */
   ok: boolean;
   merged: boolean;
@@ -699,7 +700,7 @@ export class HelmFactoryService {
    * repository's mutex, and every step after the merge is idempotent: a retry of a merge whose
    * cleanup failed finds the branch already merged and finishes the cleanup.
    */
-  async merge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
+  async merge(callerSessionId: string | undefined, sessionRef: string, handover?: string): Promise<FactoryMergeResult> {
     const caller = callerSessionId ? this.deps.sessionManager.getSession(callerSessionId) : null;
     if (!caller) throw new Error('factory_merge must be called from a session: only the parent of the session being merged may call it');
     const child = this.findSession(sessionRef);
@@ -722,10 +723,11 @@ export class HelmFactoryService {
     if (!childDir || !recorded) throw new Error(`Session "${child.name}" has no recorded branch of its own to merge, so Helm will not guess one from its checkout.`);
     const home = this.branchHome(caller, factory, projectDir);
     await this.waitForIdle(caller, child, 'factory_merge');
-    return this.inRepo(projectDir, () => this.mergeLocked({ caller, child, factory, projectId: project.id, projectDir, childDir, recorded, home }));
+    return this.inRepo(projectDir, () => this.mergeLocked({ caller, child, factory, projectId: project.id, projectDir, childDir, recorded, home, handover: handover?.trim() }));
   }
 
   private async mergeLocked(input: {
+    handover?: string;
     caller: SessionInfo; child: SessionInfo; factory: Factory; projectId: string; projectDir: string; childDir: string; recorded: string; home: BranchHome;
   }): Promise<FactoryMergeResult> {
     const { caller, factory, projectId, projectDir, childDir, recorded, home } = input;
@@ -808,17 +810,26 @@ export class HelmFactoryService {
     this.countUatLanding(factory, child.currentPlanId, commit);
     steps.push(...await this.finishCleanup({ projectId, projectDir, dir: childDir, branch: recorded, into: home.branch, session: child }));
     if (child.currentPlanId) {
-      const planId = child.currentPlanId;
-      steps.push(await attempt('complete plan', async () => {
-        const item = this.deps.planManager.getItem(planId);
-        if (item?.status === 'done') return `${item.humanId ?? planId} was already done`;
-        const done = this.deps.planManager.completeItem(planId, `Merged ${recorded} into ${home.branch} by factory_merge${commit ? ` (${commit.slice(0, 8)})` : ''}.`);
-        if (!done) throw new Error('the plan is not in a state that can be completed');
-        return done.humanId ?? planId;
-      }));
+      const sha = commit || child.factoryMergedSha;
+      const line = `Merged ${recorded} into ${home.branch} by factory_merge${sha ? ` (${sha.slice(0, 8)})` : ''}.`;
+      steps.push(await this.finishPlan(child.currentPlanId, line, input.handover));
     }
     logger.info(`[Factory] ${factory.name}: merged ${recorded} into ${home.branch} (caller ${caller.name})`);
-    return { ok: true, merged: true, steps };
+    return { ok: true, merged: true, steps, ...(!input.handover ? { handoverMissing: true as const } : {}) };
+  }
+
+  private finishPlan(planId: string, line: string, handover = ''): Promise<FactoryMergeStep> {
+    return attempt('complete plan', async () => {
+      const plans = this.deps.planManager;
+      const item = plans.getItem(planId);
+      if (item?.status === 'done') {
+        plans.appendCompletionNotes(planId, line, handover);
+        return `${item.humanId ?? planId} was already done`;
+      }
+      const done = plans.completeItem(planId, handover ? `${line}\n\n${handover}` : line);
+      if (!done) throw new Error('the plan is not in a state that can be completed');
+      return done.humanId ?? planId;
+    });
   }
 
   /** One commit on the target branch for the whole of a worker's branch, which must already contain the target: conflicts are met and resolved in the branch, never here. */

@@ -67,6 +67,32 @@ describe('archive instead of destroy (P-2600)', () => {
     expect(after.getForDirectory(dirPath).map(i => i.id)).toEqual([open.id]);
   });
 
+  it('preserves the completion time, notes and bindings across retries and reload until the last follow-up finishes', () => {
+    const { planManager: pm, contextManager, reload } = setup();
+    const source = pm.create(dirPath, 'Source', '');
+    const first = pm.create(dirPath, 'First', '');
+    const last = pm.create(dirPath, 'Last', '');
+    for (const follow of [first, last]) pm.addDependency(source.id, follow.id);
+    const context = contextManager.create(projectId, { title: 'Keep' });
+    contextManager.bind(context.id, 'plan', source.id);
+    for (const plan of [source, first]) {
+      pm.setState(plan.id, 'coding');
+      pm.completeItem(plan.id, 'Initial notes');
+    }
+    const completedAt = source.stateUpdatedAt;
+    for (let i = 0; i < 2; i++) pm.appendCompletionNotes(source.id, 'Merge line', 'A\n\nB');
+    expect(clearCompletedPlans(pm, contextManager, dirPath)).toBe(1);
+    expect(contextManager.getBindingsForContext(context.id)).toHaveLength(1);
+    const after = reload();
+    expect(after.planManager.getHandovers(last.id)).toMatchObject({
+      handovers: [{ completedAt, notes: 'Initial notes\n\nMerge line\n\nA\n\nB' }],
+    });
+    after.planManager.setState(last.id, 'coding');
+    after.planManager.completeItem(last.id, 'Last finished');
+    expect(clearCompletedPlans(after.planManager, after.contextManager, dirPath)).toBe(2);
+    expect(after.contextManager.getBindingsForContext(context.id)).toHaveLength(0);
+  });
+
   it('never reuses an archived P-number, even after reload', () => {
     const { planManager, reload } = setup();
     const done = donePlan(planManager, 'Done');
@@ -76,7 +102,7 @@ describe('archive instead of destroy (P-2600)', () => {
     expect(Number(fresh.humanId!.slice(2))).toBeGreaterThan(Number(done.humanId!.slice(2)));
   });
 
-  it('archiving a done plan keeps its dependents blocked by its own unfinished blockers', () => {
+  it('retains a needed done plan until explicit deletion rewires its unfinished blockers', () => {
     const { planManager } = setup();
     const parent = planManager.create(dirPath, 'Parent', '');
     const middle = planManager.create(dirPath, 'Middle', '');
@@ -88,6 +114,9 @@ describe('archive instead of destroy (P-2600)', () => {
 
     clearCompletedPlans(planManager, undefined, dirPath);
 
+    expect(middle.archivedAt).toBeUndefined();
+    expect(planManager.exportDirectory(dirPath)!.dependencies).toHaveLength(2);
+    planManager.delete(middle.id);
     expect(planManager.getStartableForDirectory(dirPath).map(i => i.id)).toEqual([parent.id]);
     expect(planManager.exportDirectory(dirPath)!.dependencies).toEqual([{ fromId: parent.id, toId: child.id }]);
   });

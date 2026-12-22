@@ -679,7 +679,7 @@ export class HelmSessionService {
     };
   }
 
-  claimSessionPlan(sessionRef: string, planId: string): { ok: true } {
+  claimSessionPlan(sessionRef: string, planId: string) {
     return this.planService.claimPlan(sessionRef, planId);
   }
 

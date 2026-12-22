@@ -7,7 +7,7 @@ import { assertBodyReadable } from '../session/artifact-lazy-version.js';
 import { expireAfterMs } from '../session/prompt-staleness.js';
 import type { ChatTurnUsage } from '../session/chat/chat-bridge.js';
 import { EventEmitter } from 'node:events';
-import { getPlanCleanupCounts, clearCompletedPlans, clearEmptySequences, clearUnreferencedContexts, type PlanCleanupCounts } from '../session/plan-cleanup.js';
+import { getPlanCleanupCounts, clearCompletedWithCounts, clearEmptySequences, clearUnreferencedContexts, type PlanCleanupCounts } from '../session/plan-cleanup.js';
 import type { ConfigLoader } from '../config/loader.js';
 import type { PlanManager } from '../session/plan-manager.js';
 import type { SessionManager } from '../session/manager.js';
@@ -1544,7 +1544,7 @@ export class HelmControlService extends EventEmitter {
     );
   }
 
-  getPlan(id: string): (Omit<PlanItem, 'sequenceId'> & {
+  getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
     sequenceContextMetadata?: Array<{
@@ -1660,8 +1660,8 @@ export class HelmControlService extends EventEmitter {
   }
 
   /** Small `{ archived }` reply on purpose: large MCP replies have broken the phone link. Clears archive (P-2600). */
-  clearCompletedPlans(dirPath: string): { archived: number } {
-    return { archived: clearCompletedPlans(this.planManager, this.contextManager, dirPath) };
+  clearCompletedPlans(dirPath: string) {
+    return clearCompletedWithCounts(this.planManager, this.contextManager, dirPath);
   }
 
   clearEmptySequences(dirPath: string): { archived: number } {
@@ -2295,8 +2295,8 @@ export class HelmControlService extends EventEmitter {
     return this.factoryService.sync(callerSessionId, sessionRef);
   }
 
-  factoryMerge(callerSessionId: string | undefined, sessionRef: string): Promise<FactoryMergeResult> {
-    return this.factoryService.merge(callerSessionId, sessionRef);
+  factoryMerge(callerSessionId: string | undefined, sessionRef: string, handover?: string): Promise<FactoryMergeResult> {
+    return this.factoryService.merge(callerSessionId, sessionRef, handover);
   }
 
   /** The factory manager's retry of a failed push. */

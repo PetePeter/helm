@@ -1313,7 +1313,11 @@ export async function callMcpTool(
       case 'factory_attach':
         return service.factoryAttach(authContext.sessionId, asString(args.sessionId, 'sessionId is required'), asString(args.factoryId, 'factoryId is required'));
       case 'factory_merge':
-        return service.factoryMerge(requireCallerSession(authContext, 'factory_merge'), asString(args.sessionId ?? args.name, 'sessionId is required'));
+        return service.factoryMerge(
+          requireCallerSession(authContext, 'factory_merge'),
+          asString(args.sessionId ?? args.name, 'sessionId is required'),
+          typeof args.handover === 'string' ? args.handover : undefined,
+        );
       case 'factory_push':
         return service.factoryPush(requireCallerSession(authContext, 'factory_push'));
       case 'factory_cleanup':

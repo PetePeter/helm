@@ -27,6 +27,11 @@ function input(roleId: string, patch: Partial<RoleContextInput> = {}, sessionPat
 }
 
 describe('renderRoleStart', () => {
+  it.each(['factory-manager', 'sequence-manager', 'worker'])('guides %s on concise handovers', id => {
+    const text = renderRoleStart(input(id));
+    for (const heading of ['What changed', 'What we learned', 'Dead ends', 'Untested']) expect(text).toContain(heading);
+  });
+
   it('tells a worker its role, parent, branch, plan, target branch, who to message and how to finish', () => {
     const text = renderRoleStart(input('worker', { plan: { humanId: 'P-1870', title: 'Tab focus' } }, { factoryBranch: 'P-1870-tab-focus', workingDir: '/wt/P-1870-tab-focus' }));
     expect(text).toContain(role('worker').brief);

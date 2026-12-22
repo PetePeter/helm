@@ -28,7 +28,7 @@ export function getPlanCleanupCounts(
   const contexts = projectId && contextManager ? contextManager.listForProject(projectId) : [];
   const bindingsOf = (id: string) => contextManager?.getBindingsForContext(id) ?? [];
   return {
-    donePlans: planManager.getForDirectory(dirPath).filter(i => i.status === 'done').length,
+    donePlans: planManager.completedCleanup(dirPath).eligible.length,
     emptySequences: emptySequenceIds.size,
     unreferencedContexts: contexts.filter(c => bindingsOf(c.id).length === 0).length,
     unusedContexts: contexts.filter(c => bindingsOf(c.id).every(
@@ -46,9 +46,17 @@ export function clearCompletedPlans(
   contextManager: ContextManager | undefined,
   dirPath: string,
 ): number {
-  const archived = planManager.archiveCompletedForDirectory(dirPath);
+  return clearCompletedWithCounts(planManager, contextManager, dirPath).archived;
+}
+
+export function clearCompletedWithCounts(
+  planManager: PlanManager,
+  contextManager: ContextManager | undefined,
+  dirPath: string,
+) {
+  const { archived, kept } = planManager.archiveCompletedWithCounts(dirPath);
   for (const item of archived) contextManager?.removeBindingsForTarget('plan', item.id);
-  return archived.length;
+  return { archived: archived.length, kept };
 }
 
 /** Archives plan-less sequences and releases their context bindings. Returns the count archived. */

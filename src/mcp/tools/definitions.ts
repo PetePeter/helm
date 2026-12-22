@@ -3,6 +3,7 @@ import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
 import { IDEA_STAGES, MEMORY_DREAM_MAX_CANDIDATES, MEMORY_DREAM_MIN_CANDIDATES, MEMORY_KINDS } from '../../types/memory.js';
 
+const HANDOVER_HINT = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
 const PLAN_SIZE_HINT = PLAN_SIZES.map((size) => `${size} ${PLAN_SIZE_EFFORT[size]}`).join(', ');
 
 export const REQUIRED_PLAN_DESCRIPTION_SECTIONS = [
@@ -219,7 +220,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_get',
     title: 'Get Plan',
-    description: 'Get a single plan item by UUID. Before implementation, use this with plan_context_list to inspect the plan and effective context refs; fetch full context just-in-time with context_get only when it is relevant to the current phase. To convert a P-00xx human-readable ID to UUID, use plan_get_id first.',
+    description: 'Get a single plan item by UUID, including available handovers from direct finished prerequisites. Before implementation, use this with plan_context_list to inspect the plan and effective context refs; fetch full context just-in-time with context_get only when it is relevant to the current phase. To convert a P-00xx human-readable ID to UUID, use plan_get_id first.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -351,7 +352,7 @@ export const MCP_TOOLS: McpTool[] = [
       type: 'object',
       properties: {
         uuid: { type: 'string' },
-        documentation: { type: 'string', description: 'Documentation of what was accomplished (minimum 10 characters)' },
+        documentation: { type: 'string', description: 'Documentation of what was accomplished (minimum 10 characters). ' + HANDOVER_HINT },
       },
       required: ['uuid', 'documentation'],
       additionalProperties: false,
@@ -495,7 +496,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_cleanup_counts',
     title: 'Plan Cleanup Counts',
-    description: 'Count what a directory cleanup would remove: donePlans, emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced archives). Read-only.',
+    description: 'Count what a directory cleanup would remove: donePlans (eligible for archive), emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced archives). Read-only.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -506,7 +507,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_clear_completed',
     title: 'Clear Completed Plans',
-    description: 'Archive every done plan in the directory (not deleted: keeps its P-number and attachments; releases its context bindings). Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. First step of "Clear unused", before sequence_clear_empty. Returns { archived }.',
+    description: 'Archive done plans except those with unfinished direct follow-ups (not deleted: keeps its P-number and attachments; releases its context bindings). Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. First step of "Clear unused", before sequence_clear_empty. Returns { archived, kept }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -1257,7 +1258,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_plan_claim',
     title: 'Claim Plan',
-    description: 'Claim a plan for this session: records plan.sessionId, auto-transitions ready→coding, and shows the plan badge on the session row. planId accepts UUID or P-00xx human-readable ID. WHEN: call this before beginning implementation of any plan so Helm assigns ownership and shows the badge; also call it when intentionally switching to a different plan item.',
+    description: 'Claim a plan for this session: records plan.sessionId, auto-transitions ready→coding, shows the plan badge on the session row and returns available prerequisite handovers. planId accepts UUID or P-00xx human-readable ID. WHEN: call this before beginning implementation of any plan so Helm assigns ownership and shows the badge; also call it when intentionally switching to a different plan item.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2241,7 +2242,10 @@ export const MCP_TOOLS: McpTool[] = [
     description: 'Land a worker you spawned: its whole branch becomes ONE commit on the factory\'s target branch (in the main checkout), then Helm removes its worktree, deletes its branch, closes it and completes its plan. Refused while the branch is behind the target: have the worker call factory_sync and re-run its tests, then merge again. A sequence manager has nothing to merge. (A sequence from before the trunk model still merges through its S-* branch; a conflict there changes nothing and returns the files.) Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
     inputSchema: {
       type: 'object',
-      properties: { sessionId: { type: 'string', description: 'The child session (id or name).' } },
+      properties: {
+        sessionId: { type: 'string', description: 'The child session (id or name).' },
+        handover: { type: 'string', description: 'Optional notes for follow-up plans. ' + HANDOVER_HINT },
+      },
       required: ['sessionId'],
       additionalProperties: false,
     },

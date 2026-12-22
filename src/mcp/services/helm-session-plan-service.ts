@@ -15,7 +15,7 @@ export class HelmSessionPlanService {
     private readonly configLoader: ConfigLoader,
   ) {}
 
-  claimPlan(sessionRef: string, planId: string): { ok: true } {
+  claimPlan(sessionRef: string, planId: string) {
     logger.info(`[MCP:Service] claimPlan session=${sessionRef} plan=${planId}`);
     const session = this.findSession(sessionRef);
     if (!session) {
@@ -42,7 +42,7 @@ export class HelmSessionPlanService {
       throw new Error(`Plan ${planId} is not claimable`);
     }
     this.sessionManager.updateSession(session.id, { currentPlanId: plan.id });
-    return { ok: true };
+    return { ok: true as const, ...this.planManager.getHandovers(plan.id) };
   }
 
   /** Plans belong to a project, so any of its directories (e.g. a worktree) may claim them. */

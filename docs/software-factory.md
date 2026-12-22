@@ -420,7 +420,13 @@ flowchart LR
 
 ## Merging and the close gate
 
-`factory_merge {sessionId}` is callable only by the session that spawned the target
+Workers send their manager a short handover covering **What changed**, **What we learned**,
+**Dead ends** (what they do and do not rule out), and **Untested**. Managers pass this
+text in the optional `handover` field. Helm saves it alongside the merge line for direct
+follow-ups. Without text the merge can still land, the merge line remains available,
+and the result includes `handoverMissing: true`.
+
+`factory_merge {sessionId, handover?}` is callable only by the session that spawned the target
 (its `createdBySessionId`). It lands the branch Helm **recorded** for the child
 (`factoryBranch`) on the target branch, in the main checkout, then closes the child, removes its worktree and branch,
 and completes a worker's plan. Each step is reported. Preconditions fail loudly before
@@ -467,7 +473,8 @@ manager has no branch: the refusal names `factory_remove_sequence` or `session_c
   untracked and ignored leftovers go with it; the `remove worktree` step lists what was dropped
   (first 20 paths, then "and N more"). Otherwise the removal is plain, and git refuses it over work.
 - **Plan already done**: a worker that marked its own plan done is fine; the `complete plan` step
-  reports it was already done.
+  reports it was already done. Helm preserves the original notes and completion time and
+  appends the merge line and handover once, even on a retry.
 - **Retry**: every step after the merge is idempotent. If a call died after the merge landed, the
   next `factory_merge` finds the branch already landed and finishes the cleanup.
 - **Merge log**: what `factory_merge` did is recorded on the factory (`merges`, the

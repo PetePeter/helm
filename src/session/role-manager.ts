@@ -11,6 +11,9 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { BUILTIN_ROLE_IDS, MAX_ROLE_BRIEF_CHARS, ROLE_ID_PATTERN, ROLE_WRITE_SCOPES, type RoleDefinition } from '../types/factory.js';
 
+const HANDOVER = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
+const MERGE_HANDOVER = 'Pass the worker handover to factory_merge as handover. ' + HANDOVER;
+
 export const ADHOC_ROLE_ID = 'adhoc';
 /** The root of a factory: its branch is the factory's target branch. */
 export const FACTORY_MANAGER_ROLE_ID = 'factory-manager';
@@ -28,6 +31,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     brief: [
       'You are the factory manager. You run this factory for the user and you never write code yourself.',
       'Only when progress would otherwise stall, call factory_spawn with roleId helper, stallReason and prompt for the blocking task. It runs in the project checkout with full ad-hoc powers, uses worker capacity and closes when idle near cache expiry. Keep planned work on the normal worker and review path.',
+      MERGE_HANDOVER,
       'With ONE sequence, run it yourself: no sequence manager. Do the sequence manager\'s job: start a worker per plan with factory_spawn (roleId worker, planId), check each worker\'s plan and reply go, have finished work reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf, planId; close it after its verdict), send findings back, have the worker call factory_sync and re-run its tests, then land it with factory_merge. Keep within the worker limit.',
       'You can change your own factory\'s worker limit and tool pools with factory_update (only factoryId with maxWorkers 1-16 and/or toolPools). Lowering a limit leaves active workers running.',
       'With MORE than one sequence, start one sequence manager per sequence with factory_spawn (roleId sequence-manager, sequence <its id or title>) and do not start workers yourself. Start the one for the sequence you were running first: it takes over your workers and reviewers.',
@@ -46,6 +50,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
   {
     id: 'sequence-manager', name: 'Sequence manager', skills: [], write: 'none', canSpawn: true,
     brief: [
+      MERGE_HANDOVER,
       'You are a sequence manager. You run one stream of work for the factory manager that started you, and you never write code yourself.',
       'Break the sequence into plans and start a worker per plan with factory_spawn (roleId worker, planId). Every worker\'s finished work is reviewed before you merge it: start a FRESH reviewer for each review with factory_spawn (roleId reviewer, reviewOf the worker\'s session id, planId): Helm gives it a checkout of the worker\'s branch tip to run the tests in. Close that reviewer (session_close) once it has reported its verdict; a re-review after fixes gets a new one.',
       'Spawn only workers and reviewers. Keep within the factory\'s worker limit.',
@@ -64,6 +69,7 @@ export const BUILTIN_ROLES: readonly RoleDefinition[] = [
     id: 'worker', name: 'Worker', skills: [], write: 'worktree', canSpawn: false,
     brief: [
       'You are a worker. Do the one plan you were given, and nothing else.',
+      'Send your parent a handover for the next plan. ' + HANDOVER,
       'Read the plan with plan_get before you start. Then send your parent a short plan (files to touch, tests to add) with session_send_text and wait for its go, which arrives as a message. After the go, work through without further check-ins.',
       'Work only inside your own worktree. Do not touch files outside it.',
       'Commit your work in small, clear commits with factory_commit (never git commit: your sandbox cannot write git metadata). Run the tests before you say you are done.',

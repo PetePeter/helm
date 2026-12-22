@@ -22,6 +22,8 @@ describe('factory_merge: a worker into its sequence manager', () => {
     const result = await merge(sm.sessionId, worker.sessionId);
 
     expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ handoverMissing: true });
+    expect(h.planManager.getItem(plan.id)?.completionNotes).toContain('by factory_merge');
     expect(result.steps.map(s => [s.step, s.ok])).toEqual([
       ['merge', true], ['push', true], ['close session', true], ['remove worktree', true], ['delete branch', true], ['reconcile', true], ['complete plan', true],
     ]);
@@ -70,6 +72,19 @@ describe('factory_merge: a worker into its sequence manager', () => {
     expect(removed).toContain('scratch.txt');
     expect(existsSync(dir)).toBe(false);
     expect(await branchExists(h.workDir, worker.worktree!.branch)).toBe(false);
+  });
+
+  it.each([undefined, 'worker finished it', 'worker finished it\n\nLearned this'])('preserves handover once with previous notes %s', async previous => {
+    const { h, plan, sm, worker } = await team();
+    if (previous) expect(h.planManager.completeItem(plan.id, previous)).toBeTruthy();
+    const result = await callMcpTool({ service: h.service } as McpToolDispatcherDeps, 'factory_merge',
+      { sessionId: worker.sessionId, handover: ' Learned this ' }, { sessionId: sm.sessionId });
+    expect(result).toMatchObject({ merged: true });
+    expect(result).not.toHaveProperty('handoverMissing');
+    const notes = h.planManager.getItem(plan.id)?.completionNotes;
+    expect(notes).toContain('by factory_merge');
+    if (previous) expect(notes).toContain('worker finished it');
+    expect(notes?.match(/Learned this/g)).toHaveLength(1);
   });
 
   it('treats a plan the worker already marked done as completed (UAT U8)', async () => {

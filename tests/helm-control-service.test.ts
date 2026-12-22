@@ -59,6 +59,7 @@ function makeService(schedulerManager?: { createTask: ReturnType<typeof vi.fn> }
       return item ? { status: 'found' as const, item } : { status: 'missing' as const };
     }),
     setState: vi.fn(),
+    getHandovers: () => ({}),
     claimPlan: vi.fn(() => true),
   };
   const configLoader = {

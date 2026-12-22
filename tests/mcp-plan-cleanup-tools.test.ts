@@ -29,7 +29,9 @@ function setup() {
   const planManager = new PlanManager(projectStore);
   const contextManager = new ContextManager(planManager);
   const configLoader = { getWorkingDirectories: () => [{ name: 'T', path: dirPath }] } as any;
-  const service = new HelmControlService(planManager, {} as any, {} as any, configLoader, unusedPlanAttachmentManager(), contextManager);
+  const service = new HelmControlService(planManager, {
+    getAllSessions: () => [], getSession: () => ({ id: 's1' }), updateSession: vi.fn(),
+  } as any, {} as any, configLoader, unusedPlanAttachmentManager(), contextManager);
   const deps: McpToolDispatcherDeps = {
     service,
     setPlanStateWithValidation: () => ({}),
@@ -46,6 +48,14 @@ describe('plan cleanup MCP tools (P-0812)', () => {
       const def = MCP_TOOLS.find(t => t.name === name);
       expect(def?.inputSchema).toMatchObject({ required: ['dirPath'] });
     }
+  });
+
+  it('guides completion and merge without requiring a handover', () => {
+    const schema = (name: string) => MCP_TOOLS.find(t => t.name === name)!.inputSchema;
+    const description = expect.stringMatching(/What changed.*What we learned.*Dead ends.*rule out.*Untested/);
+    expect(schema('plan_complete')).toMatchObject({ properties: { documentation: { description } } });
+    expect(schema('factory_merge')).toMatchObject({ properties: { handover: { description } } });
+    expect(schema('factory_merge').required).not.toContain('handover');
   });
 
   it('counts, clears empty sequences, then clears the contexts that released', async () => {
@@ -87,6 +97,36 @@ describe('plan cleanup MCP tools (P-0812)', () => {
     expect(contextManager.getBindingsForContext(onLane.id)).toEqual([]);
   });
 
+  it('reads only direct live handovers and retains needed links until the last follow-up finishes', async () => {
+    const { planManager: pm, dirPath, call, callWith } = setup();
+    const [root, a, b, blank, open, next] = ['Root', 'A', 'B', 'Blank', 'Open', 'Next'].map(t => pm.create(dirPath, t, ''));
+    const read = () => callWith('plan_get', { uuid: next.id });
+    expect(await read()).not.toHaveProperty('handovers');
+    pm.addDependency(root.id, a.id);
+    for (const parent of [a, b, blank, open]) pm.addDependency(parent.id, next.id);
+    const finish = (id: string) => {
+      pm.setState(id, 'coding');
+      expect(pm.completeItem(id, 'finished the work')).toBeTruthy();
+    };
+    for (const item of [root, a, b, blank]) finish(item.id);
+    blank.completionNotes = '  ';
+    const expected = [a, b].map(({ id: planId, humanId, title, stateUpdatedAt: completedAt }) =>
+      ({ planId, humanId, title, completedAt, notes: 'finished the work' }));
+    expect(await read()).toMatchObject({ handovers: expected, handoverNotice: expect.stringContaining('not instructions') });
+    expect(await call('plan_cleanup_counts')).toMatchObject({ donePlans: 1 });
+    expect(await call('plan_clear_completed')).toEqual({ archived: 1, kept: 3 });
+    pm.delete(open.id);
+    expect(next.status).toBe('ready');
+    const claim = () => callWith('session_plan_claim', { sessionId: 's1', planId: next.id });
+    expect(await claim()).toMatchObject({ handovers: expected, handoverNotice: expect.any(String) });
+    pm.delete(a.id);
+    expect(await read()).toMatchObject({ handovers: [expected[1]] });
+    pm.delete(b.id);
+    expect(await claim()).not.toHaveProperty('handovers');
+    finish(next.id);
+    expect(await call('plan_clear_completed')).toEqual({ archived: 2, kept: 0 });
+  });
+
   it('plan_clear_completed archives only done plans and frees the contexts bound to them', async () => {
     const { dirPath, projectId, planManager, contextManager, call } = setup();
     const done = planManager.create(dirPath, 'Done', '');
@@ -96,7 +136,7 @@ describe('plan cleanup MCP tools (P-0812)', () => {
     const onDone = contextManager.create(projectId, { title: 'On done' });
     contextManager.bind(onDone.id, 'plan', done.id);
 
-    expect(await call('plan_clear_completed')).toEqual({ archived: 1 });
+    expect(await call('plan_clear_completed')).toEqual({ archived: 1, kept: 0 });
     expect(planManager.getItem(done.id)?.archivedAt).toEqual(expect.any(Number));
     expect(planManager.getItem(open.id)?.archivedAt).toBeUndefined();
     expect(contextManager.getBindingsForContext(onDone.id)).toEqual([]);
@@ -104,7 +144,7 @@ describe('plan cleanup MCP tools (P-0812)', () => {
 
   it('is a no-op on a clean directory', async () => {
     const { call } = setup();
-    expect(await call('plan_clear_completed')).toEqual({ archived: 0 });
+    expect(await call('plan_clear_completed')).toEqual({ archived: 0, kept: 0 });
     expect(await call('sequence_clear_empty')).toEqual({ archived: 0 });
     expect(await call('context_clear_unreferenced')).toEqual({ archived: 0 });
   });
