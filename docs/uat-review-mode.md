@@ -8,7 +8,7 @@ Agents can load the built-in [Walkthrough presenter guide](../src/mcp/guides/wal
 
 Give each step a short title in `label`. Write 1–3 sentences in `description` (Markdown, up to 2,000 characters) explaining how you got here, what is visible and what to check. Older steps use `path` and `intent` together. The step list and status dropdown show the outcome. A useful failure note says “$8 shown after adding $2 delivery, expected $10”.
 
-Choose **Frame** for a large image with the record underneath, **Slides** for evidence beside the explanation, or **Sidebar** to keep the steps and issues visible. The [original layouts](mockups/uat-review-mode/) remain visual references.
+Choose **Frame** for a large image with the record underneath, **Slides** for evidence beside the explanation, or **Sidebar** to keep the steps and issues visible. The [original layouts](mockups/uat-review-mode/) remain visual references. The layout switcher stays pinned at the top of the pane. After a run ends it changes only your view.
 
 Use the progress strip or Alt+Left / Alt+Right to revisit a published step. The banner shows the presenter’s live position. Alt+End returns there. Select a frame when the step has several. Reply in the presenting session’s terminal or Helm chat. Typing leaves a paused walkthrough paused.
 
@@ -48,13 +48,13 @@ Keep the returned `stepId`. Use either `contentPath` or inline `content` on a ca
 
 Choose **Pass** or **Fail** from the status pill on a step, including a step you revisit. Reset restores the agent outcome. A reviewer verdict takes precedence in progress, recap and export. Both values remain visible. The presenter receives a `verdict` event with the step ID. Only the reviewer can change it. A verdict does not complete a pending case.
 
-Use **Pen** or **Box** on a frame. For a document, choose **Draw** to capture a frame first. Starting a stroke requests **Pause**. Choose **Raise issue** with or without ink and describe the problem. Helm derives a title from the comment and saves a copy of the marked frame with a linked bug plan.
+Click the **pencil** on the preview to draw with **Pen** or **Box**. On a document, the first stroke captures it as a frame. **Done** opens **Raise issue**, **Cancel** discards your marks and the pencil puts the tools away without discarding them. Starting a stroke requests **Pause**. Choose **Raise issue** with or without ink and describe the problem. Helm derives a title from the comment and saves a copy of the marked frame with a linked bug plan.
 
 - **Fix now (wait)** holds progress until the presenter fixes and re-demonstrates the case.
 - **Add to queue** leaves the case for later. Resume when ready if drawing paused the presentation.
 - **Just try this** queues a check without creating a bug. Use it for exploratory requests, including steps without a frame.
 
-**Clear doodles** removes your own marks and preserves filed attachments. Click a plan number in the pane or recap to open the plan. The chip shows its current status. An available factory can take ready work through normal intake. A **no factory** status still leaves the plan available.
+**Clear** in the drawing tools removes your own marks and preserves filed attachments. Click a plan number in the pane or recap to open the plan. The chip shows its current status. An available factory can take ready work through normal intake. A **no factory** status still leaves the plan available.
 
 Read comments, strokes and flattened images with `walkthrough_annotations_get`. Avoid filing a second copy of a reviewer’s plan. For a separate agent finding use `walkthrough_issue_file` with the step ID, title, detail and optionally a frame ID from that step.
 

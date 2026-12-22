@@ -6,7 +6,7 @@ import { provide, computed, onUnmounted, ref, watch } from 'vue';
 import { useAppStore } from '../../stores/app.js';
 import { useWalkthroughStore } from '../../stores/walkthrough.js';
 import { walkthroughClient } from '../../ipc/clients.js';
-import { issueLabel, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
+import { issueLabel, MAX_ISSUE_TITLE_LENGTH, WALKTHROUGH_COMMENT_LIMIT, waitingForCase, recapRows, type CaseMode, type InkStroke, type WalkthroughLayout } from '../../../src/types/walkthrough.js';
 import { stepRows } from './walkthrough/step-rows.js';
 import SlideLayout from './walkthrough/SlideLayout.vue';
 import SidebarLayout from './walkthrough/SidebarLayout.vue';
@@ -40,6 +40,20 @@ function showDialog(el: unknown) {
   if (el instanceof HTMLDialogElement && !el.open) el.showModal?.();
 }
 const issueDetail = ref<string | null>(null);
+const drawing = ref(false);
+const tool = ref<InkStroke['tool']>('pen');
+const documentLoaded = ref(false);
+const canDraw = computed(() => !ended.value && !!(step.value?.frameAttachmentId || (step.value?.content && documentLoaded.value)));
+// Keyed on the step, not its frame: capturing a document gives it a frame mid-drawing.
+watch(() => [record.value?.id, step.value?.id, canDraw.value].join('/'), () => { drawing.value = false; });
+function finishDrawing() {
+  drawing.value = false;
+  issueDetail.value = '';
+}
+async function cancelDrawing() {
+  drawing.value = false;
+  await clearInk();
+}
 const chips = useChipBarStore();
 function openIssue(planId: string) {
   if (record.value) void chips.openPlan(planId, record.value.sessionId);
@@ -195,9 +209,13 @@ onUnmounted(registerKeyHandler({
 const layouts = { frame: 'div', slides: SlideLayout, sidebar: SidebarLayout };
 const pendingLayout = ref<WalkthroughLayout>();
 const layoutError = ref('');
+// An ended record is read-only, so changing its layout is a choice for this view alone.
+const endedLayout = ref<WalkthroughLayout>();
+const layout = computed(() => (ended.value && endedLayout.value) || record.value?.layout || 'frame');
 
 watch(() => record.value?.id, () => {
   pendingLayout.value = undefined;
+  endedLayout.value = undefined;
   layoutError.value = '';
 });
 
@@ -205,12 +223,16 @@ async function changeLayout(event: Event) {
   const active = record.value;
   if (!active) return;
   const select = event.target as HTMLSelectElement;
-  const layout = select.value as WalkthroughLayout;
+  const next = select.value as WalkthroughLayout;
+  if (ended.value) {
+    endedLayout.value = next;
+    return;
+  }
   // The store receives the published record, including any concurrent step updates.
-  pendingLayout.value = layout;
+  pendingLayout.value = next;
   layoutError.value = '';
   try {
-    await walkthroughClient.walkthroughSetLayout(active.sessionId, active.id, layout);
+    await walkthroughClient.walkthroughSetLayout(active.sessionId, active.id, next);
   } catch (error) {
     console.error('Walkthrough layout failed', error);
     if (record.value?.id === active.id) layoutError.value = 'Could not save the layout. Try again.';
@@ -280,10 +302,17 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
     <span v-if="windowError" role="alert">{{ windowError }}</span>
   </section>
   <section v-else class="walkthrough" aria-label="Walkthrough">
-    <header v-if="record">
-      <strong>{{ record.title }}</strong>
+    <div v-if="record" class="title-row">
+      <strong :title="record.title">{{ record.title }}</strong>
       <button v-if="props.detached" @click="redock">Re-dock</button>
       <button v-else @click="showWindow">Snap out</button>
+      <select aria-label="Layout" :value="pendingLayout ?? layout" :disabled="!!pendingLayout" @change="changeLayout">
+        <option value="frame">Frame</option>
+        <option value="slides">Slides</option>
+        <option value="sidebar">Sidebar</option>
+      </select>
+    </div>
+    <header v-if="record">
       <span v-if="windowError" role="alert">{{ windowError }}</span>
       <span class="source">{{ record.source }}</span>
       <span>Step {{ step?.index ?? 0 }} / {{ record.steps.length }}</span>
@@ -303,11 +332,6 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
           {{ number }} · {{ item.caseMode }} · {{ item.seeding ? 'seeding' : 'ready' }}
         </button>
         <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
-        <select aria-label="Layout" :value="pendingLayout ?? record.layout" :disabled="!!pendingLayout" @change="changeLayout">
-          <option value="frame">Frame</option>
-          <option value="slides">Slides</option>
-          <option value="sidebar">Sidebar</option>
-        </select>
         <span v-if="layoutError" role="alert">{{ layoutError }}</span>
       </template>
       <section v-if="recaps.length" class="recap" aria-label="Recap">
@@ -347,7 +371,6 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
       <div v-if="!ended" class="review-actions">
         <button :disabled="!step.frameAttachmentId" @click="issueDetail = ''">Raise issue</button>
         <button v-if="!step.frameAttachmentId" @click="issueDetail = ''">Just try this</button>
-        <button :disabled="!step.frameAttachmentId" @click="clearInk">Clear doodles</button>
         <span role="status">{{ issueResult }}</span>
         <dialog v-if="issueDetail !== null" :ref="showDialog" @cancel.prevent="!sendingIssue && (issueDetail = null)">
           <strong>{{ step.frameAttachmentId ? 'Raise issue' : 'Just try this' }}</strong>
@@ -360,8 +383,8 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
           <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
         </dialog>
       </div>
-      <component :is="layouts[record.layout]" :class="{ frame: record.layout === 'frame' }"
-                 v-bind="record.layout === 'frame' ? {} : { step, steps: record.steps, ...(record.layout === 'sidebar' ? { issues: record.issues } : {}) }" @jump="seek" @open-issue="openIssue">
+      <component :is="layouts[layout]" :class="{ frame: layout === 'frame' }"
+                 v-bind="layout === 'frame' ? {} : { step, steps: record.steps, ...(layout === 'sidebar' ? { issues: record.issues } : {}) }" @jump="seek" @open-issue="openIssue">
         <div class="stage" :class="{ comparison: before }">
           <template v-if="before">
             <strong>Before</strong>
@@ -369,15 +392,19 @@ const { image: beforeImage, frameMessage: beforeMessage } = useFrame(() => befor
             <img v-if="beforeImage" :src="beforeImage" :alt="before.label + ' before'">
             <span v-else>{{ beforeMessage }}</span>
           </template>
-          <StepContent :key="step.id + ended" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step">
-            <InkOverlay v-if="image" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />
+          <StepContent :key="step.id + ended" v-model:tool="tool" :drawing="drawing" :content="step.content" :has-frame="!!step.frameAttachmentId" :record="record" :step="step"
+                       @done="finishDrawing" @cancel="cancelDrawing" @clear="clearInk" @loaded="documentLoaded = $event">
+            <InkOverlay v-if="image" v-model:tool="tool" :drawing="drawing" @done="finishDrawing" @cancel="cancelDrawing" @clear="clearInk" :key="step.id + step.frameAttachmentId" :image="image" :record="record" :step="step" @error="image = ''; frameMessage = 'Could not display this frame.'" />
             <span v-else>{{ frameMessage }}</span>
           </StepContent>
+          <!-- Hidden until a document is captured, or it would be part of the capture. -->
+          <button v-if="canDraw && (!drawing || step.frameAttachmentId)" class="pencil" :aria-pressed="drawing"
+                  aria-label="Draw" title="Draw" @click="drawing = !drawing">✎</button>
         </div>
-        <StepCard v-if="record.layout === 'frame'" :step="step" />
+        <StepCard v-if="layout === 'frame'" :step="step" />
       </component>
     </div>
-    <div v-if="record?.layout !== 'sidebar' && stepIssues.length" class="captions" aria-live="polite">
+    <div v-if="layout !== 'sidebar' && stepIssues.length" class="captions" aria-live="polite">
       <button v-for="issue in stepIssues" :key="issue.planId" @click="openIssue(issue.planId)">
         {{ issueLabel(issue) }}
       </button>
@@ -404,7 +431,8 @@ dialog textarea { display: block; width: 100%; min-height: 6em; margin-block: 10
 .walkthrough {
   container-type: inline-size;
   display: grid;
-  grid-template-rows: auto minmax(100px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(100px, 1fr);
   height: 100%;
   overflow: auto;
   background: var(--bg-primary);
@@ -421,7 +449,7 @@ dialog textarea { display: block; width: 100%; min-height: 6em; margin-block: 10
 .captions { white-space: pre-wrap; line-height: 1.5; }
 .question { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--bg-secondary); }
 .question button { border-radius: 1.5em; padding: .4em 1em; cursor: pointer; }
-header {
+header, .title-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -429,6 +457,24 @@ header {
   background: var(--bg-secondary);
   font-size: clamp(16px, 1.6cqw, 23px);
 }
+/* Outside the header so it stays put while the rest of the pane scrolls. */
+.title-row { position: sticky; top: 0; z-index: 1; padding-bottom: 0; }
+.title-row strong { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-row > button, .title-row > select { flex: none; }
+.pencil {
+  position: absolute;
+  right: 1.5cqw;
+  bottom: 1.5cqw;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 18px;
+  cursor: pointer;
+}
+.pencil[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
 header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 .navigation, .seek-banner {
   display: flex;
@@ -464,7 +510,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--border); }
 strong { flex: 1 1 12em; }
 header select { max-width: min(100%, 18em); }
 header span { white-space: nowrap; }
-.recap button, header > button, .question button, select {
+.recap button, header > button, .title-row > button, .question button, select {
   min-width: 0;
   background: var(--bg-tertiary);
   color: inherit;
@@ -473,13 +519,14 @@ header span { white-space: nowrap; }
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.empty { grid-row: 2; }
+.empty { grid-row: 3; }
 .frame {
   display: grid;
   grid-template-rows: minmax(100px, 1fr) auto;
   overflow: auto;
 }
 .stage {
+  position: relative;
   min-height: 0;
   display: grid;
   place-items: center;

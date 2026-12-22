@@ -104,6 +104,8 @@ it('follows published frames, captions and outcome changes without a separate fe
     setPointerCapture: vi.fn(),
     getContext: () => ctx,
   });
+  expect(pane.find('[aria-label="Box"]').exists()).toBe(false);
+  await pane.get('[aria-label="Draw"]').trigger('click');
   await pane.get('[aria-label="Box"]').trigger('click');
   let finishPause!: () => void;
   const interject = vi.mocked(walkthroughClient.walkthroughInterject);
@@ -139,6 +141,7 @@ it('follows published frames, captions and outcome changes without a separate fe
   await flushPromises();
   expect(pane.find('img').exists()).toBe(true);
   expect(pane.find('[aria-label="Pen"]').exists()).toBe(false);
+  expect(pane.find('[aria-label="Draw"]').exists()).toBe(false);
   expect(pane.find('select[aria-label="Frame"]').exists()).toBe(false);
   store.bySession.set('s', record);
   await flushPromises();
@@ -202,6 +205,12 @@ it('saves the layout for the active walkthrough and keeps a sidebar jump local',
   expect(log).toHaveBeenCalled();
   log.mockRestore();
   expect(pane.text()).toContain('Step 2 / 2');
+  vi.mocked(walkthroughClient.walkthroughSetLayout).mockClear();
+  store.bySession.set('s', { ...record, id: 'next', layout: 'frame', status: 'ended' });
+  await flushPromises();
+  await pane.get('select[aria-label="Layout"]').setValue('sidebar');
+  expect(pane.find('.sidebar-layout').exists()).toBe(true);
+  expect(walkthroughClient.walkthroughSetLayout).not.toHaveBeenCalled();
   pane.unmount();
 });
 
@@ -225,11 +234,15 @@ it.each(['frame', 'slides', 'sidebar'] as const)('contains design steps in %s', 
   store.bySession.set('s', { ...record, status: 'ended' });
   await flushPromises();
   await pane.get('iframe').trigger('load');
-  expect(pane.find('[aria-label="Draw on content"]').exists()).toBe(false);
+  expect(pane.find('[aria-label="Draw"]').exists()).toBe(false);
   store.bySession.set('s', record);
   await flushPromises();
+  // Nothing to capture yet, and entering draw mode here would hide the pencil with no toolbar.
+  expect(pane.find('[aria-label="Draw"]').exists()).toBe(false);
   await pane.get('iframe').trigger('load');
-  await pane.get('button[aria-label="Draw on content"]').trigger('click');
+  await pane.get('[aria-label="Draw"]').trigger('click');
+  // The floating pencil would otherwise be baked into the captured frame.
+  expect(pane.find('[aria-label="Draw"]').exists()).toBe(false);
   const surface = pane.get('canvas').element;
   const ctx = { beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), clearRect: vi.fn() };
   Object.assign(surface, {
@@ -249,6 +262,14 @@ it.each(['frame', 'slides', 'sidebar'] as const)('contains design steps in %s', 
   await flushPromises();
   expect(walkthroughClient.walkthroughInk).toHaveBeenLastCalledWith('s', 'w', 'one', 'snap',
     { tool: 'pen', points: [{ x: 20, y: 40 }, { x: 30, y: 60 }, { x: 40, y: 80 }] }, expect.any(String));
+  const captured = { ...record, frozen: true, steps: [{ ...record.steps[0], frameAttachmentId: 'snap' }] };
+  store.bySession.set('s', captured);
+  await flushPromises();
+  expect(pane.find('.tools [aria-label="Pen"]').exists()).toBe(true);
+  expect(pane.get('img').attributes('src')).toContain('data:image');
+  await pane.findAll('.tools button').find(b => b.text() === 'Done')!.trigger('click');
+  expect(pane.find('.tools').exists()).toBe(false);
+  expect(pane.get('dialog').text()).toContain('Raise issue');
   store.bySession.set('s', { ...record, steps: [{ ...record.steps[0], frameAttachmentId: 'pic',
     content: { format: 'html', body: '<b id="untrusted">Mock</b>' } }] });
   await flushPromises();
@@ -258,6 +279,9 @@ it.each(['frame', 'slides', 'sidebar'] as const)('contains design steps in %s', 
   expect(pane.get('img').attributes('src')).toContain('data:image');
   await pane.get('button[aria-label="Show content"]').trigger('click');
   expect(pane.get('iframe').isVisible()).toBe(true);
+  await pane.get('[aria-label="Draw"]').trigger('click');
+  expect(pane.get('iframe').element.style.display).toBe('none');
+  expect(pane.find('.tools [aria-label="Pen"]').exists()).toBe(true);
   pane.unmount();
 });
 
@@ -326,7 +350,7 @@ it('routes only focused Alt navigation and preserves control focus and native sh
     await store.load('s');
     await flushPromises();
     expect(pane.find('input').exists()).toBe(false);
-    expect(pane.find('select').exists()).toBe(false);
+    expect(pane.findAll('select').map(s => s.attributes('aria-label'))).toEqual(['Layout']);
     expect(pane.find('[aria-label="Pause"]').exists()).toBe(false);
     await expect(store.interject('s', 'pause')).rejects.toThrow(/unavailable/);
     for (const [key, index] of [['ArrowLeft', 1], ['ArrowRight', 2], ['ArrowLeft', 1], ['End', 2]] as const) {
@@ -456,7 +480,8 @@ it('derives an issue title and shows the sidebar link even if notification fails
   await button('Fix now (wait)').trigger('click');
   await flushPromises();
   expect(walkthroughClient.walkthroughFileIssue).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'Empty list', 'Empty list', 'wait');
-  await button('Clear doodles').trigger('click');
+  await pane.get('[aria-label="Draw"]').trigger('click');
+  await button('Clear').trigger('click');
   expect(walkthroughClient.walkthroughInk).toHaveBeenCalledWith('s', 'w', 'one', 'f', 'clear');
   expect(pane.text()).toContain('Issue filed, but presenter notification failed.');
   store.bySession.set('s', { ...record, frozen: false, issues: [

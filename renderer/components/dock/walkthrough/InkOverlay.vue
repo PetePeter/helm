@@ -5,12 +5,14 @@ import type { InkStroke, Walkthrough, WalkthroughStep } from '../../../../src/ty
 import { walkthroughClient } from '../../../ipc/clients.js';
 import { framePoint } from './ink.js';
 
-const props = defineProps<{ record: Walkthrough; step: WalkthroughStep; image?: string }>();
-const emit = defineEmits<{ error: []; captured: [message: string]; cancel: [] }>();
+const props = defineProps<{ record: Walkthrough; step: WalkthroughStep; image?: string; drawing?: boolean }>();
+const emit = defineEmits<{ error: []; captured: [message: string]; done: []; cancel: []; clear: [] }>();
 const canvas = ref<HTMLCanvasElement>();
 const size = ref<{ width: number; height: number }>();
-const tool = ref<InkStroke['tool']>('pen');
+const tool = defineModel<InkStroke['tool']>('tool', { default: 'pen' });
 const error = ref('');
+const active = computed(() => !!props.drawing && props.record.status !== 'ended');
+const ownInk = computed(() => !!annotation.value?.strokes.some(stroke => !stroke.author));
 const annotation = computed(() => props.record.annotations?.find(a =>
   a.stepId === props.step.id && a.frameAttachmentId === props.step.frameAttachmentId));
 const { sessionId, id } = props.record;
@@ -68,7 +70,7 @@ function failed(reason: unknown) {
   return false;
 }
 function start(event: PointerEvent) {
-  if (props.record.status === 'ended' || event.button !== 0 || draft || capturing.value) return;
+  if (!active.value || event.button !== 0 || draft || capturing.value) return;
   if ((annotation.value?.strokes.length ?? 0) >= MAX_INK_STROKES) {
     error.value = 'Drawing limit reached. Undo a stroke to continue.';
     return;
@@ -155,12 +157,14 @@ async function undo() {
 </script>
 
 <template>
-  <div class="drawing" :class="{ capture: !image, readonly: record.status === 'ended' }">
-    <div v-if="record.status !== 'ended'" class="tools">
+  <div class="drawing" :class="{ capture: !image, readonly: !active }">
+    <div v-if="active" class="tools">
       <button aria-label="Pen" :aria-pressed="tool === 'pen'" @click="tool = 'pen'">Pen</button>
       <button aria-label="Box" :aria-pressed="tool === 'box'" @click="tool = 'box'">Box</button>
-      <button v-if="image" :disabled="!annotation?.strokes.some(stroke => !stroke.author)" @click="undo">Undo</button>
-      <button v-else :disabled="capturing" @click="emit('cancel')">Cancel</button>
+      <button :disabled="!ownInk" @click="undo">Undo</button>
+      <button :disabled="!ownInk" @click="emit('clear')">Clear</button>
+      <button :disabled="!image" title="Finish and describe the issue" @click="emit('done')">Done</button>
+      <button :disabled="capturing" title="Discard your marks" @click="emit('cancel')">Cancel</button>
       <strong v-if="record.frozen && image">FROZEN · annotating</strong>
       <span v-if="error" role="alert">{{ error }}</span>
     </div>
