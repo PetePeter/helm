@@ -11,8 +11,7 @@ import org.junit.Test
  * The shapes asserted here are the desktop's own tool results delivered raw over
  * the phone's `dispatchForPeer` path: `plan_summary` answers a JSON ARRAY of
  * compact board rows (no descriptions — that is the whole point of it),
- * `plan_get` answers ONE plan in full, and `plan_context_list` answers an array
- * of `{id, type, source}` refs.
+ * `plan_get` answers ONE plan in full.
  *
  * The scope keying is the point of most of these: two plan surfaces can be live
  * at once — a top-level board and an in-session view of one directory — and an
@@ -176,19 +175,15 @@ class PlanRepositoryTest {
 
     @Test
     fun `a plan the fresh answer omits leaves the detail cache`() {
-        // The board listed p1, the reader opened it, and its refs came with it —
-        // which is the only way a detail cache entry comes to exist.
+        // The board listed p1, then the reader opened its detail.
         repo.listArrived("/work", parse("""[{"id":"p1","title":"X"},{"id":"p2","title":"Y"}]"""))
         repo.detailArrived("p1", parse("""{"id":"p1","title":"X","dirPath":"/work"}"""))
-        repo.contextRefsArrived("p1", parse("""[{"id":"c1","type":"Coding","source":"plan"}]"""))
 
         // The desktop no longer lists p1 for /work: it is gone.
         repo.listArrived("/work", parse("""[{"id":"p2","title":"Y"}]"""))
 
         repo.detailRequested("p1")
         assertEquals(PlanDetail.Loading("p1"), repo.detail.value)
-        repo.contextRefsRequested("p1")
-        assertEquals(PlanContextRefs.Loading("p1"), repo.contextRefs.value)
     }
 
     // ------------------------------------------------------------------- detail
@@ -238,46 +233,6 @@ class PlanRepositoryTest {
         assertEquals("Plan not found: p1", (repo.detail.value as PlanDetail.Failed).message)
     }
 
-    // ------------------------------------------------------------ context refs
-
-    @Test
-    fun `plan context refs land with the source that explains where each came from`() {
-        repo.contextRefsRequested("p1")
-
-        assertTrue(
-            repo.contextRefsArrived(
-                "p1",
-                parse("""[{"id":"c1","type":"Coding","source":"plan"},{"id":"c2","type":"Testing","source":"both"}]"""),
-            ),
-        )
-
-        val refs = (repo.contextRefs.value as PlanContextRefs.Ready).refs
-        assertEquals(
-            listOf(
-                HelmPlanContextRef("c1", "Coding", "plan"),
-                HelmPlanContextRef("c2", "Testing", "both"),
-            ),
-            refs,
-        )
-    }
-
-    @Test
-    fun `a refs answer for a superseded plan is dropped`() {
-        repo.contextRefsRequested("p2")
-
-        repo.contextRefsArrived("p1", parse("""[{"id":"c1","type":"Coding","source":"plan"}]"""))
-
-        assertEquals(PlanContextRefs.Loading("p2"), repo.contextRefs.value)
-    }
-
-    @Test
-    fun `a refs failure is state the screen can read`() {
-        repo.contextRefsRequested("p1")
-        repo.contextRefsFailed("p1", "Tool not permitted")
-
-        assertEquals("Tool not permitted", (repo.contextRefs.value as PlanContextRefs.Failed).message)
-    }
-
     /**
      * REGRESSION — the stale-answer guard used to read the ask off the CURRENT
      * STATE, and a settled state carries no ask. So the slow first directory's
@@ -309,20 +264,6 @@ class PlanRepositoryTest {
         repo.detailArrived("p1", parse("""{"id":"p1","dirPath":"/work","title":"First"}"""))
 
         assertEquals("p2", (repo.detail.value as PlanDetail.Ready).plan.id)
-    }
-
-    /** And on the refs machine, whose Ready carried the plan id but not the ask. */
-    @Test
-    fun `a refs answer for a superseded plan never lands after the newer one settled`() {
-        repo.contextRefsRequested("p1")
-        repo.contextRefsRequested("p2")
-
-        repo.contextRefsArrived("p2", parse("""[{"id":"c2","type":"Testing","source":"plan"}]"""))
-        repo.contextRefsArrived("p1", parse("""[{"id":"c1","type":"Coding","source":"plan"}]"""))
-
-        val ready = repo.contextRefs.value as PlanContextRefs.Ready
-        assertEquals("p2", ready.planId)
-        assertEquals(listOf("c2"), ready.refs.map { it.id })
     }
 
     /** The wire's answer as the envelope delivers it: PARSED, not text. */

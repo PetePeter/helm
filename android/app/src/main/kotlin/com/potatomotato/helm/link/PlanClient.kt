@@ -1,6 +1,5 @@
 package com.potatomotato.helm.link
 
-import com.potatomotato.helm.data.ContextRepository
 import com.potatomotato.helm.data.PlanRepository
 import com.potatomotato.helm.data.PlanStatus
 import com.potatomotato.helm.data.PlanWriteKind
@@ -14,7 +13,6 @@ class PlanClient internal constructor(
     val state: PlanRepository,
     val sequences: SequenceRepository,
     val writes: PlanWrites,
-    val contexts: ContextRepository,
 ) {
     /**
      * The plans of one directory as BOARD ROWS — `plan_summary`, never the
@@ -56,25 +54,6 @@ class PlanClient internal constructor(
                         state.detailFailed(planId, HelmClient.UNREADABLE_PLAN)
                     }
                 is HelmClient.Outcome.Failed -> state.detailFailed(planId, outcome.message)
-            }
-        }
-    }
-
-    /**
-     * One plan's effective context refs — its own bindings merged with those
-     * inherited from its sequence. Refs only: the bodies are a `context_get`
-     * away, fetched when the reader opens one, which is why this answer stays
-     * small enough to pull on every visit.
-     */
-    fun refreshPlanContexts(planId: String): Boolean {
-        state.contextRefsRequested(planId)
-        return core.call(HelmClient.METHOD_PLAN_CONTEXT_LIST, linkedMapOf("planId" to planId)) { outcome ->
-            when (outcome) {
-                is HelmClient.Outcome.Ok ->
-                    if (!state.contextRefsArrived(planId, outcome.result)) {
-                        state.contextRefsFailed(planId, HelmClient.UNREADABLE_PLAN_CONTEXTS)
-                    }
-                is HelmClient.Outcome.Failed -> state.contextRefsFailed(planId, outcome.message)
             }
         }
     }
@@ -228,15 +207,17 @@ class PlanClient internal constructor(
 
     /**
      * The desktop's "Clear unused", in the desktop's ORDER: done plans, then
-     * empty sequences — deleting either releases context bindings, which is
-     * what makes those contexts unreferenced — then unreferenced contexts.
-     * Each step only runs if the one before succeeded; any failure is the one
-     * verdict the user reads.
+     * empty sequences. Each step only runs if the one before succeeded; any
+     * failure is the one verdict the user reads.
      */
     fun clearUnused(dirPath: String): Boolean {
         writes.started(PlanWriteKind.ClearUnused)
         return clearStep(HelmClient.METHOD_PLAN_CLEAR_COMPLETED, dirPath) {
-            clearStep(HelmClient.METHOD_SEQUENCE_CLEAR_EMPTY, dirPath) { clearUnreferencedContexts(dirPath) }
+            clearStep(HelmClient.METHOD_SEQUENCE_CLEAR_EMPTY, dirPath) {
+                writes.succeeded(PlanWriteKind.ClearUnused)
+                refreshBoard(dirPath)
+                refreshCleanupCounts(dirPath)
+            }
         }
     }
 
@@ -248,18 +229,6 @@ class PlanClient internal constructor(
                 is HelmClient.Outcome.Ok -> next()
             }
         }
-
-    /** The last [clearUnused] step; only ever run after the plans and sequences are gone. */
-    private fun clearUnreferencedContexts(dirPath: String) {
-        refreshSequences(dirPath)
-        core.call(HelmClient.METHOD_CONTEXT_CLEAR_UNREFERENCED, linkedMapOf("dirPath" to dirPath)) { outcome ->
-            when (outcome) {
-                is HelmClient.Outcome.Ok -> writes.succeeded(PlanWriteKind.ClearUnused)
-                is HelmClient.Outcome.Failed -> writes.failed(PlanWriteKind.ClearUnused, outcome.message)
-            }
-            refreshCleanupCounts(dirPath)
-        }
-    }
 
     /** One write: raise in-flight, send, and on the verdict either refresh or record the failure. */
     private fun write(
@@ -296,35 +265,4 @@ class PlanClient internal constructor(
         refreshCleanupCounts(dirPath)
     }
 
-    /** The context nodes of one project, bodies included — the desktop's list carries them. */
-    fun refreshContexts(projectId: String): Boolean {
-        contexts.listRequested(projectId)
-        return core.call(HelmClient.METHOD_CONTEXT_LIST, linkedMapOf("projectId" to projectId)) { outcome ->
-            when (outcome) {
-                is HelmClient.Outcome.Ok ->
-                    if (!contexts.listArrived(projectId, outcome.result)) {
-                        contexts.listFailed(projectId, HelmClient.UNREADABLE_CONTEXTS)
-                    }
-                is HelmClient.Outcome.Failed -> contexts.listFailed(projectId, outcome.message)
-            }
-        }
-    }
-
-    /**
-     * One context node in full. Asked for even though the list carries content,
-     * because a ref from `plan_context_list` names a node the project list may
-     * not have been pulled for — a ref is an id, not a row.
-     */
-    fun readContext(contextId: String): Boolean {
-        contexts.detailRequested(contextId)
-        return core.call(HelmClient.METHOD_CONTEXT_GET, linkedMapOf("id" to contextId)) { outcome ->
-            when (outcome) {
-                is HelmClient.Outcome.Ok ->
-                    if (!contexts.detailArrived(contextId, outcome.result)) {
-                        contexts.detailFailed(contextId, HelmClient.UNREADABLE_CONTEXT)
-                    }
-                is HelmClient.Outcome.Failed -> contexts.detailFailed(contextId, outcome.message)
-            }
-        }
-    }
 }

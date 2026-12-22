@@ -22,18 +22,14 @@ import com.potatomotato.helm.data.AttachmentUploadState
 import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.HelmArtifactAttachment
 import com.potatomotato.helm.data.CleanupState
-import com.potatomotato.helm.data.ContextDetail
 import com.potatomotato.helm.data.ContextHistory
-import com.potatomotato.helm.data.ContextList
 import com.potatomotato.helm.data.HelmArtifact
 import com.potatomotato.helm.data.HelmCli
-import com.potatomotato.helm.data.HelmContext
 import com.potatomotato.helm.data.HelmDirectory
 import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.HelmPlanSummary
 import com.potatomotato.helm.data.HelmProject
 import com.potatomotato.helm.data.HelmSession
-import com.potatomotato.helm.data.PlanContextRefs
 import com.potatomotato.helm.data.PlanDetail
 import com.potatomotato.helm.data.PlanList
 import com.potatomotato.helm.data.PlanWrite
@@ -99,16 +95,12 @@ internal data class PhoneScaffoldState(
     val projectsState: ProjectList,
     val project: HelmProject?,
     val planDirPath: String?,
-    val contextProjectId: String?,
     val planListState: PlanList,
     val planDetailState: PlanDetail,
-    val planContextsState: PlanContextRefs,
     val sequenceListState: SequenceList,
     val sequenceDetailState: SequenceDetail,
     val planWriteState: PlanWrite,
     val cleanupState: CleanupState,
-    val contextListState: ContextList,
-    val contextDetailState: ContextDetail,
     val timeState: TimeState,
     val userTasks: com.potatomotato.helm.link.UserTaskClient,
     val timeAsk: TimeAsk,
@@ -179,7 +171,6 @@ internal data class PhoneActionContext(
     val spawnForPlan: (HelmPlanSummary) -> Unit,
     val refreshPlanBoard: () -> Unit,
     val createPlan: (String, String, String?) -> Unit,
-    val refreshContextNodes: () -> Unit,
     val toggleLane: (String) -> Unit,
     val exportLogs: () -> Unit,
     val toThread: () -> Unit,
@@ -249,8 +240,6 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             ),
             onAskTime = input.setTimeAsk,
             onFetchTime = { client.workspace.refreshTime(it) },
-            onOpenContext = { home.openContext(it.id) },
-            onRefreshContexts = input.refreshContextNodes,
         ),
         destination = PhoneDestinationActions(
             onBackToThread = input.toThread,
@@ -281,7 +270,6 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             onRefreshPlan = {
                 home.openPlanId?.let { planId ->
                     client.plans.readPlan(planId)
-                    client.plans.refreshPlanContexts(planId)
                 }
             },
             planDetailActions = planDetailActions(
@@ -302,7 +290,6 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
                 val id = home.openSequenceId
                 if (planDir != null && id != null) client.plans.deleteSequence(planDir, id)
             },
-            onRefreshContext = { home.openContextId?.let { client.plans.readContext(it) } },
             onLeaveEditor = {
                 // Back undoes the edit without a wire call: create returns to
                 // the list, while revise returns to the artifact being revised.
@@ -528,8 +515,6 @@ internal data class PhoneRootActions(
     val onToggleLane: (String) -> Unit,
     val onAskTime: (TimeAsk) -> Unit,
     val onFetchTime: (TimeAsk) -> Unit,
-    val onOpenContext: (HelmContext) -> Unit,
-    val onRefreshContexts: () -> Unit,
 )
 
 internal data class PhoneDestinationActions(
@@ -550,7 +535,6 @@ internal data class PhoneDestinationActions(
     val onDismissPlanWrite: () -> Unit,
     val onEditSequence: (String, String) -> Unit,
     val onDeleteSequence: () -> Unit,
-    val onRefreshContext: () -> Unit,
     val onLeaveEditor: () -> Unit,
     val onAttachCamera: () -> Unit,
     val onAttachGallery: () -> Unit,

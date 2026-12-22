@@ -4,7 +4,6 @@ import com.potatomotato.helm.data.HelmPlanSummary
 import com.potatomotato.helm.data.PlanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -38,11 +37,13 @@ class PlanSpawnTest {
     @Test
     fun `the prompt reads the plan and replies on chat without claiming it`() {
         val prompt = PlanSpawn.of(plan("P-0007"), "/r").prompt
-        assertTrue(prompt.contains("uuid-1"))
-        assertTrue(prompt.contains("plan_get"))
-        assertTrue(prompt.contains("plan_context_list"))
-        assertTrue(prompt.contains("chat_send"))
-        assertTrue(prompt.contains("Do not call session_plan_claim"))
+        assertEquals(
+            "The user started this session from the Helm phone app for plan P-0007 (uuid uuid-1). " +
+                "Call plan_get for it. Do not call session_plan_claim, do not change the plan, and do not " +
+                "start implementing. Reply with chat_send: a short confirmation of what the plan asks " +
+                "for, then wait for the user's next instruction.",
+            prompt,
+        )
     }
 
     /** The prompt travels as sequence syntax; a stray brace would become a key. */

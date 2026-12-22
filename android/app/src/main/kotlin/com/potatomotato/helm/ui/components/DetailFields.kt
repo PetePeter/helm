@@ -42,7 +42,6 @@ enum class DetailLabel {
     Order,
     Mission,
     Members,
-    Contexts,
 }
 
 /** One labelled fact of a detail screen, in the order the screen shows it. */
@@ -113,7 +112,6 @@ private val DetailLabel.isProse: Boolean
         DetailLabel.Directory,
         DetailLabel.Order,
         DetailLabel.Members,
-        DetailLabel.Contexts,
         -> false
     }
 
@@ -129,12 +127,10 @@ private val DetailLabel.labelRes: Int
         DetailLabel.Order -> R.string.detail_label_order
         DetailLabel.Mission -> R.string.detail_label_mission
         DetailLabel.Members -> R.string.detail_label_members
-        DetailLabel.Contexts -> R.string.detail_label_contexts
     }
 
 /**
- * A small outlined chip — a plan's status, a context node's permission, the
- * startable marker.
+ * A small outlined chip for plan state and startability.
  *
  * Outline and not a fill, for the reason the version chips and the tab underline
  * give: on true black a filled chip reads as a raised surface, and elevation

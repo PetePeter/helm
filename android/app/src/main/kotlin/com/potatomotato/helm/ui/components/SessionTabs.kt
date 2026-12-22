@@ -52,9 +52,9 @@ private val SessionTab.labelRes: Int
 /**
  * The places the app's ROOT has, as opposed to the places one session has.
  *
- * Sessions is first and is what the app opens on: the plan board and the context
- * browser are things you go and look at, while a session is the thing you came
- * to use. There is no Sequences entry here — a sequence with no plans beside it
+ * Sessions is first and is what the app opens on: the plan board is a place you
+ * go and look at, while a session is the thing you came to use. There is no
+ * Sequences entry here — a sequence with no plans beside it
  * is a lane header with nothing in it, and the board already draws the lanes.
  *
  * The switch between them lives in the root app bar's context-label menu, not a
@@ -62,7 +62,7 @@ private val SessionTab.labelRes: Int
  * where you are.
  */
 /** Menu order: the operator first — it is where the user talks to Helm itself. */
-enum class HomeTab { Helm, Sessions, Factory, Tasks, Plans, Contexts, Time }
+enum class HomeTab { Helm, Sessions, Factory, Tasks, Plans, Time }
 
 internal val HomeTab.labelRes: Int
     get() = when (this) {
@@ -70,7 +70,6 @@ internal val HomeTab.labelRes: Int
         HomeTab.Sessions -> R.string.home_tab_sessions
         HomeTab.Factory -> R.string.home_tab_factory
         HomeTab.Plans -> R.string.home_tab_plans
-        HomeTab.Contexts -> R.string.home_tab_contexts
         HomeTab.Time -> R.string.home_tab_statistics
         HomeTab.Tasks -> R.string.home_tab_tasks
     }
@@ -86,7 +85,6 @@ internal val HomeTab.glyphRes: Int
         HomeTab.Sessions -> R.string.context_glyph_sessions
         HomeTab.Factory -> R.string.context_glyph_factory
         HomeTab.Plans -> R.string.context_glyph_plans
-        HomeTab.Contexts -> R.string.context_glyph_contexts
         HomeTab.Time -> R.string.context_glyph_statistics
         HomeTab.Tasks -> R.string.context_glyph_tasks
     }

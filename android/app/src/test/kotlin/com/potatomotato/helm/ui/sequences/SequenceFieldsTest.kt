@@ -14,7 +14,6 @@ class SequenceFieldsTest {
     private fun lane(
         missionStatement: String = "",
         order: Int = 0,
-        contextIds: List<String> = emptyList(),
         memberPlanIds: List<String> = emptyList(),
         memberHumanIds: List<String> = emptyList(),
         openMemberPlanIds: List<String>? = null,
@@ -27,7 +26,6 @@ class SequenceFieldsTest {
         title = "A lane",
         missionStatement = missionStatement,
         order = order,
-        contextIds = contextIds,
         memberPlanIds = memberPlanIds,
         memberHumanIds = memberHumanIds,
         openMemberPlanIds = openMemberPlanIds,
@@ -119,7 +117,6 @@ class SequenceFieldsTest {
         val sequence = lane(
             missionStatement = "Ship the transport",
             order = 2,
-            contextIds = listOf("ctx-1"),
             memberHumanIds = listOf("P-0041"),
         )
 
@@ -128,7 +125,6 @@ class SequenceFieldsTest {
                 DetailLabel.Order,
                 DetailLabel.Mission,
                 DetailLabel.Members,
-                DetailLabel.Contexts,
                 DetailLabel.Directory,
             ),
             labels(sequence),

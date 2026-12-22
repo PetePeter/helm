@@ -1,8 +1,6 @@
 package com.potatomotato.helm.ui
 
-import com.potatomotato.helm.data.ContextPermission
 import com.potatomotato.helm.data.HelmArtifact
-import com.potatomotato.helm.data.HelmContext
 import com.potatomotato.helm.data.HelmPlanSummary
 import com.potatomotato.helm.data.PlanStatus
 import org.junit.Assert.assertEquals
@@ -34,14 +32,6 @@ class ReferencesTest {
         assertEquals(
             "[helm artifact art-123]",
             HelmReferences.artifact(HelmArtifact(id = "art-123", title = "Report", kind = "md", versionCount = 1, createdAtEpochMs = 0, updatedAtEpochMs = 0)),
-        )
-    }
-
-    @Test
-    fun `a context copies its id`() {
-        assertEquals(
-            "[helm context ctx-9]",
-            HelmReferences.context(HelmContext(id = "ctx-9", projectId = "p1", title = "Notes", type = "Testing", permission = ContextPermission.Readonly, content = "", x = null, y = null, createdAtEpochMs = 0, updatedAtEpochMs = 0)),
         )
     }
 

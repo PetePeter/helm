@@ -1,15 +1,9 @@
 package com.potatomotato.helm.ui.components
 
-import com.potatomotato.helm.data.ContextDetail
-import com.potatomotato.helm.data.ContextList
-import com.potatomotato.helm.data.ContextPermission
-import com.potatomotato.helm.data.HelmContext
 import com.potatomotato.helm.data.HelmPlan
 import com.potatomotato.helm.data.HelmPlanSummary
-import com.potatomotato.helm.data.HelmPlanContextRef
 import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.HelmProject
-import com.potatomotato.helm.data.PlanContextRefs
 import com.potatomotato.helm.data.PlanDetail
 import com.potatomotato.helm.data.PlanList
 import com.potatomotato.helm.data.PlanStatus
@@ -74,19 +68,6 @@ class LoadViewsTest {
         order = 0,
     )
 
-    private fun node(id: String, projectId: String) = HelmContext(
-        id = id,
-        projectId = projectId,
-        title = "A node",
-        type = "Coding",
-        permission = ContextPermission.Readonly,
-        content = "body",
-        x = null,
-        y = null,
-        createdAtEpochMs = 0L,
-        updatedAtEpochMs = 0L,
-    )
-
     @Test
     fun `a settled list for the asked-for directory is ready and not refreshing`() {
         val view = LoadViews.plans(PlanList.Ready(here, listOf(row("a"))), here)
@@ -135,9 +116,6 @@ class LoadViewsTest {
         assertEquals(LoadView.Loading, LoadViews.sequences(SequenceList.Idle, here))
         assertEquals(LoadView.Loading, LoadViews.plan(PlanDetail.Idle, "a"))
         assertEquals(LoadView.Loading, LoadViews.sequence(SequenceDetail.Idle, "a"))
-        assertEquals(LoadView.Loading, LoadViews.context(ContextDetail.Idle, "a"))
-        assertEquals(LoadView.Loading, LoadViews.contexts(ContextList.Idle, "proj"))
-        assertEquals(LoadView.Loading, LoadViews.planContexts(PlanContextRefs.Idle, "a"))
         assertEquals(LoadView.Loading, LoadViews.projects(ProjectList.Idle))
     }
 
@@ -147,15 +125,6 @@ class LoadViewsTest {
 
         assertEquals(LoadView.Ready(plan("a"), refreshing = false), LoadViews.plan(settled, "a"))
         assertEquals(LoadView.Loading, LoadViews.plan(settled, "b"))
-    }
-
-    @Test
-    fun `a plan's context refs belong only to the plan that asked for them`() {
-        val refs = listOf(HelmPlanContextRef("ctx", "Coding", "sequence"))
-        val settled = PlanContextRefs.Ready("a", refs)
-
-        assertEquals(LoadView.Ready(refs, refreshing = false), LoadViews.planContexts(settled, "a"))
-        assertEquals(LoadView.Loading, LoadViews.planContexts(settled, "b"))
     }
 
     @Test
@@ -172,22 +141,6 @@ class LoadViewsTest {
 
         assertEquals(LoadView.Ready(lane("l"), refreshing = false), LoadViews.sequence(settled, "l"))
         assertEquals(LoadView.Loading, LoadViews.sequence(settled, "other"))
-    }
-
-    @Test
-    fun `context nodes are keyed on the project, not the directory`() {
-        val settled = ContextList.Ready("proj", listOf(node("n", "proj")))
-
-        assertEquals(LoadView.Ready(listOf(node("n", "proj")), refreshing = false), LoadViews.contexts(settled, "proj"))
-        assertEquals(LoadView.Loading, LoadViews.contexts(settled, "other"))
-    }
-
-    @Test
-    fun `a settled context body is keyed on the node actually open`() {
-        val settled = ContextDetail.Ready(node("n", "proj"))
-
-        assertEquals(LoadView.Ready(node("n", "proj"), refreshing = false), LoadViews.context(settled, "n"))
-        assertEquals(LoadView.Loading, LoadViews.context(settled, "other"))
     }
 
     @Test

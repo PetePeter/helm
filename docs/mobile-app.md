@@ -160,13 +160,13 @@ removes.
   Each utterance is a gated `session_send_text`; replies in the target's thread
   are spoken back. Audio stays on the phone — speech in and out is on-device.
   See [voice-operator.md](voice-operator.md).
-- **Links** — a URL in agent-written text (chat, a context body, plan prose, an
+- **Links** — a URL in agent-written text (chat, plan prose, an
   artifact) is tappable and opens in the system resolver. `LinkRules` is the one
   allow-list — `http`/`https` only — so a `javascript:`, `intent:`, `file:` or
   `data:` target renders as plain, unstyled text and is never handed on. That is
   invariant 9 on the phone: the content may offer an address, never an action.
 - **Copy references** — the ⧉ button copies a reference that names its own kind:
-  `[helm plan P-0007]`, `[helm context ctx-9]`, `[helm artifact art-123]`. A bare
+  `[helm plan P-0007]`, `[helm artifact art-123]`. A bare
   id pasted into a session says nothing about which tool should resolve it.
 - **Snapshot** — recent terminal output for a session, read on request.
 - **Spawn** — start a new session. The CLI choices come from `tool_list` (the
@@ -255,8 +255,8 @@ interaction, the mockup wins.
 ## Plans and sequences — reading and writing (P-0812)
 
 The Plans tab and the in-session Plans tab (sequence lanes, + Sequence and Clear unused live on both boards) read through
-`plan_summary`, `plan_get`, `plan_context_list`, `sequence_list` and
-`sequence_get`, and since P-0812 also write:
+`plan_summary`, `plan_get`, `sequence_list` and `sequence_get`, and since P-0812
+also write:
 
 - **Plans board** — *New plan* (title, description, type) → `plan_create`.
 - **Plan detail** — edit title/description (`plan_update`); state moves that the
@@ -267,8 +267,8 @@ The Plans tab and the in-session Plans tab (sequence lanes, + Sequence and Clear
 - **Sequences** — create, edit title/mission, delete with a confirm
   (`sequence_create` / `_update` / `_delete`), plus the desktop's cleanup:
   `plan_cleanup_counts` is shown first, and a confirmed *Clear unused* runs
-  `plan_clear_completed`, `sequence_clear_empty`, then `context_clear_unreferenced` — the same order and
-  logic as the desktop planner (shared `src/session/plan-cleanup.ts`).
+  `plan_clear_completed` then `sequence_clear_empty` — the same order and logic
+  as the desktop planner (shared `src/session/plan-cleanup.ts`).
 
 Writes never parse their answer into a cache: success re-pulls the small
 summary/list answers, a confirmed delete purges its row at once, and a failed

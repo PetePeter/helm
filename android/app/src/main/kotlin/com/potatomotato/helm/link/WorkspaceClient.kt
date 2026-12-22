@@ -3,8 +3,8 @@ package com.potatomotato.helm.link
 import com.potatomotato.helm.data.TimeAsk
 import com.potatomotato.helm.data.TimeRepository
 import com.potatomotato.helm.data.CapabilityCache
-import com.potatomotato.helm.data.ContextRepository
 import com.potatomotato.helm.data.ControlRepository
+import com.potatomotato.helm.data.ProjectRepository
 import kotlin.coroutines.resume
 
 
@@ -13,7 +13,7 @@ class WorkspaceClient internal constructor(
     val capabilities: CapabilityCache,
     val control: ControlRepository,
     val time: TimeRepository,
-    private val contexts: ContextRepository,
+    val projects: ProjectRepository,
 ) {
     /**
      * Ask the gate what this device may do. The answer drives the greying on the
@@ -96,18 +96,17 @@ class WorkspaceClient internal constructor(
 
     /**
      * The projects Helm tracks. A BARE call — `project_list` takes no arguments —
-     * and the prerequisite for every context ask, since a context node is
-     * addressed by its project.
+     * and the shared source for project scoped screens.
      */
     fun refreshProjects(): Boolean {
-        contexts.projectsRequested()
+        projects.projectsRequested()
         return core.call(HelmClient.METHOD_PROJECT_LIST) { outcome ->
             when (outcome) {
                 is HelmClient.Outcome.Ok ->
-                    if (!contexts.projectsArrived(outcome.result)) {
-                        contexts.projectsFailed(HelmClient.UNREADABLE_PROJECTS)
+                    if (!projects.projectsArrived(outcome.result)) {
+                        projects.projectsFailed(HelmClient.UNREADABLE_PROJECTS)
                     }
-                is HelmClient.Outcome.Failed -> contexts.projectsFailed(outcome.message)
+                is HelmClient.Outcome.Failed -> projects.projectsFailed(outcome.message)
             }
         }
     }

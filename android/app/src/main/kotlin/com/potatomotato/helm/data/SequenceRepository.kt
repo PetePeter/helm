@@ -24,7 +24,6 @@ data class HelmPlanSequence(
     val title: String,
     val missionStatement: String,
     val order: Int,
-    val contextIds: List<String> = emptyList(),
     val memberPlanIds: List<String> = emptyList(),
     val memberHumanIds: List<String> = emptyList(),
     val openMemberPlanIds: List<String>? = null,
@@ -53,16 +52,13 @@ sealed interface SequenceDetail {
     data class Failed(val sequenceId: String, val message: String) : SequenceDetail
 }
 
-/** What a directory cleanup would remove, as `plan_cleanup_counts` answers it. */
+/** The completed plans and empty sequences available to clear in one directory. */
 data class CleanupCounts(
     val donePlans: Int,
     val emptySequences: Int,
-    val unreferencedContexts: Int,
-    /** What "Clear unused" deletes: unreferenced contexts plus those bound only to empty sequences. */
-    val unusedContexts: Int,
 ) {
     /** Nothing for "Clear unused" to do — the button greys rather than asking to delete zero things. */
-    val nothingToClear: Boolean get() = donePlans == 0 && emptySequences == 0 && unusedContexts == 0
+    val nothingToClear: Boolean get() = donePlans == 0 && emptySequences == 0
 }
 
 /** The cleanup counts of one directory. */
@@ -209,8 +205,6 @@ class SequenceRepository {
             CleanupCounts(
                 donePlans = count("donePlans"),
                 emptySequences = count("emptySequences"),
-                unreferencedContexts = count("unreferencedContexts"),
-                unusedContexts = count("unusedContexts"),
             ),
         )
         return true
@@ -232,7 +226,6 @@ class SequenceRepository {
             // Order drives the board's lane order; an absent one sorts first,
             // which is what the desktop's own default (0) does.
             order = (entry.opt("order") as? Number)?.toInt() ?: 0,
-            contextIds = strings(entry.opt("contextIds")),
             memberPlanIds = strings(entry.opt("memberPlanIds")),
             memberHumanIds = strings(entry.opt("memberHumanIds")),
             openMemberPlanIds = optionalStrings(entry.opt("openMemberPlanIds")),

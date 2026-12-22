@@ -1,7 +1,6 @@
 package com.potatomotato.helm.ui
 
 import com.potatomotato.helm.data.HelmArtifact
-import com.potatomotato.helm.data.HelmContext
 import com.potatomotato.helm.data.HelmPlanSummary
 
 /**
@@ -25,9 +24,6 @@ object HelmReferences {
 
     /** The stable reference for an artifact. */
     fun artifact(artifact: HelmArtifact): String = reference("artifact", artifact.id)
-
-    /** The stable reference for a context node. */
-    fun context(context: HelmContext): String = reference("context", context.id)
 
     private fun reference(kind: String, id: String): String = "[helm $kind $id]"
 }

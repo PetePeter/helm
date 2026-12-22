@@ -20,7 +20,7 @@ import com.potatomotato.helm.ui.theme.HelmSize
 import com.potatomotato.helm.ui.theme.HelmSpacing
 
 /**
- * One tappable list row — the skeleton the plan board, the context list and the
+ * One tappable list row — the skeleton the plan board and the
  * artifact list had each drawn by hand, three times, with the artifacts copy
  * quietly missing the touch target and the inter-glyph spacing the other two
  * had. Shared so a fourth list cannot reintroduce the drift, and so the copy

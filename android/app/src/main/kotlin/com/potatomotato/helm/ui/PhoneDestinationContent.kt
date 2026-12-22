@@ -18,7 +18,6 @@ import com.potatomotato.helm.ui.artifacts.ArtifactDetailScreen
 import com.potatomotato.helm.ui.artifacts.ArtifactEditorScreen
 import com.potatomotato.helm.ui.components.HelmAppBar
 import com.potatomotato.helm.ui.components.detailTitle
-import com.potatomotato.helm.ui.contexts.ContextDetail
 import com.potatomotato.helm.ui.control.SnapshotScreen
 import com.potatomotato.helm.ui.control.SpawnScreen
 import com.potatomotato.helm.ui.pairing.AwaitingDesktopScreen
@@ -30,7 +29,7 @@ internal enum class PhoneScaffoldSurface { Root, Session, FullScreen }
 /** Root destinations stay reachable without a session; session routes wait for their row. */
 internal fun phoneScaffoldSurface(destination: Destination, hasOpenSession: Boolean): PhoneScaffoldSurface = when {
     destination == Destination.Desktops || destination == Destination.Pairing || destination == Destination.Spawn ||
-        destination == Destination.PlanDetail || destination == Destination.SequenceDetail || destination == Destination.ContextDetail ->
+        destination == Destination.PlanDetail || destination == Destination.SequenceDetail ->
         PhoneScaffoldSurface.FullScreen
     !hasOpenSession -> PhoneScaffoldSurface.Root
     destination == Destination.Snapshot || destination == Destination.ArtifactDetail || destination == Destination.ArtifactEditor ->
@@ -91,7 +90,7 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
             )
         }
 
-        // Plan, sequence and context details are reachable from root tabs and
+        // Plan and sequence details are reachable from root tabs and
         // from a session's Plans tab; Back returns to that thread surface. Their
         // link badge matters while they wait on a desktop answer, especially if
         // the link drops while the user stays on the detail screen.
@@ -106,7 +105,6 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                 )
                 com.potatomotato.helm.ui.plans.PlanDetail(
                     plan = plan,
-                    contexts = LoadViews.planContexts(state.planContextsState, home.openPlanId),
                     actions = action.planDetailActions,
                     onRefresh = action.onRefreshPlan,
                     modifier = Modifier.weight(1f),
@@ -130,23 +128,6 @@ internal fun PhoneDestinationContent(state: PhoneScaffoldState, actions: PhoneSc
                     onDismissWrite = action.onDismissPlanWrite,
                     onEdit = action.onEditSequence,
                     onDelete = action.onDeleteSequence,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        Destination.ContextDetail -> {
-            BackHandler(onBack = action.onBackToThread)
-            val context = LoadViews.context(state.contextDetailState, home.openContextId)
-            Column(modifier = Modifier.fillMaxSize()) {
-                HelmAppBar(
-                    title = detailTitle(context, stringResource(R.string.context_detail_title)) { it.title },
-                    linkState = state.linkState,
-                    onBack = action.onBackToThread,
-                )
-                ContextDetail(
-                    context = context,
-                    onRefresh = action.onRefreshContext,
                     modifier = Modifier.weight(1f),
                 )
             }

@@ -134,7 +134,7 @@ fun PlanList(
         val counts = (cleanup as? CleanupState.Ready)?.counts
         if (confirmingClear && counts != null) {
             ConfirmDelete(
-                message = stringResource(R.string.sequence_clear_confirm, counts.donePlans, counts.emptySequences, counts.unusedContexts),
+                message = stringResource(R.string.sequence_clear_confirm, counts.donePlans, counts.emptySequences),
                 confirmText = stringResource(R.string.sequence_clear_action),
                 onConfirm = { confirmingClear = false; lanes.onClearUnused() },
                 onCancel = { confirmingClear = false },

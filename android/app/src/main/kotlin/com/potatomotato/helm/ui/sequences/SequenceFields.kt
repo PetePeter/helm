@@ -28,7 +28,6 @@ object SequenceFields {
         field(DetailLabel.Order, sequence.order.toString()),
         field(DetailLabel.Mission, sequence.missionStatement),
         field(DetailLabel.Members, members(sequence)),
-        field(DetailLabel.Contexts, sequence.contextIds.joinToString(SEPARATOR)),
         field(DetailLabel.Directory, sequence.dirPath),
     )
 

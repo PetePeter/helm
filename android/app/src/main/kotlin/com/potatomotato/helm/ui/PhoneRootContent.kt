@@ -21,7 +21,6 @@ import com.potatomotato.helm.ui.operator.OperatorSection
 import com.potatomotato.helm.ui.plans.PlanList
 import com.potatomotato.helm.ui.components.glyphRes
 import com.potatomotato.helm.ui.components.labelRes
-import com.potatomotato.helm.ui.contexts.ContextList
 import com.potatomotato.helm.ui.time.TimeScreen
 import com.potatomotato.helm.ui.factory.FactoryPage
 import com.potatomotato.helm.ui.factory.FactoryScreen
@@ -32,9 +31,7 @@ import androidx.compose.ui.res.stringResource
  * project picker, and then the surface itself.
  *
  * ONE OWNER FOR BOTH, for the reason [SessionTabScaffold] is one owner: the
- * Plans and Contexts surfaces must not drift into two different ways of saying
- * which project you are looking at, and switching between them must re-lay-out
- * only the body.
+ * The Plans surface keeps the project picker and plan board together.
  *
  * A surface with NO project yet renders [noProjectText] instead of its body. Not
  * an empty list — "no plans" and "you have not said which plans" are different
@@ -65,8 +62,8 @@ internal fun ProjectScoped(
 @Composable
 internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldActions) {
     // One bar's context label selects one of the three root surfaces. Every
-    // root tab shares the scaffold's exit question: Plans and Contexts stay on
-    // their tabs instead of bouncing to Sessions, so there is one exit affordance.
+    // root tab shares the scaffold's exit question: Plans stay on their tab
+    // instead of bouncing to Sessions, so there is one exit affordance.
     Column(modifier = Modifier.fillMaxSize()) {
         HomeAppBar(
             linkState = state.linkState,
@@ -161,19 +158,6 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     onFetch = actions.root.onFetchTime,
                 )
 
-                HomeTab.Contexts -> ProjectScoped(
-                    projects = LoadViews.projects(state.projectsState),
-                    project = state.project,
-                    onSelectProject = actions.root.onSelectProject,
-                    onRetryProjects = actions.root.onRetryProjects,
-                    noProjectText = stringResource(R.string.contexts_no_project),
-                ) {
-                    ContextList(
-                        contexts = LoadViews.contexts(state.contextListState, state.contextProjectId),
-                        onOpen = actions.root.onOpenContext,
-                        onRefresh = actions.root.onRefreshContexts,
-                    )
-                }
             }
         }
     }

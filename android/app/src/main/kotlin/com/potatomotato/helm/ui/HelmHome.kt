@@ -122,14 +122,11 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val desktops by HelmPairing.desktops.collectAsState()
     val planListState by client.plans.state.list.collectAsState()
     val planDetailState by client.plans.state.detail.collectAsState()
-    val planContextsState by client.plans.state.contextRefs.collectAsState()
     val sequenceListState by client.plans.sequences.list.collectAsState()
     val sequenceDetailState by client.plans.sequences.detail.collectAsState()
     val planWriteState by client.plans.writes.state.collectAsState()
     val cleanupState by client.plans.sequences.cleanup.collectAsState()
-    val projectsState by client.plans.contexts.projects.collectAsState()
-    val contextListState by client.plans.contexts.list.collectAsState()
-    val contextDetailState by client.plans.contexts.detail.collectAsState()
+    val projectsState by client.workspace.projects.projects.collectAsState()
     val timeState by client.workspace.time.state.collectAsState()
     // The Time tab's ask. Not saveable (a data class); losing the page on a
     // rotation only means landing back on this week's totals.
@@ -207,7 +204,6 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     // CHOICE is still what is remembered; this is only the default.
     val project = listedProjects.firstOrNull { it.id == homeState.chosenProjectId } ?: listedProjects.firstOrNull()
     val planDirPath = PlanScope.resolve(open?.projectPath, project?.canonicalPath)
-    val contextProjectId = project?.id
 
     // A downloaded artifact's bytes are not a save until they are on disk. The
     // device sink is the only Android-typed step in the artifacts slice; it
@@ -318,10 +314,6 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val createPlan: (String, String, String?) -> Unit = { title, description, type ->
         planDirPath?.let { dir -> client.plans.createPlan(dir, title, description, type) }
     }
-    val refreshContextNodes: () -> Unit = {
-        contextProjectId?.let { id -> client.plans.refreshContexts(id) }
-        Unit
-    }
     val listedArtifacts = when (val listed = artifactList) {
         is ArtifactList.Ready -> listed.artifacts
         is ArtifactList.Refreshing -> listed.cached
@@ -375,7 +367,6 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             liveCall = liveCall,
             projects = projectsState,
             planDirPath = planDirPath,
-            contextProjectId = contextProjectId,
             edit = edit,
             shareState = shareState,
             chatAttachSession = chatAttachSessionState,
@@ -418,16 +409,12 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             projectsState = projectsState,
             project = project,
             planDirPath = planDirPath,
-            contextProjectId = contextProjectId,
             planListState = planListState,
             planDetailState = planDetailState,
-            planContextsState = planContextsState,
             sequenceListState = sequenceListState,
             sequenceDetailState = sequenceDetailState,
             planWriteState = planWriteState,
             cleanupState = cleanupState,
-            contextListState = contextListState,
-            contextDetailState = contextDetailState,
             timeState = timeState,
             userTasks = client.userTasks,
             timeAsk = timeAsk,
@@ -478,7 +465,6 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                 spawnForPlan = spawnForPlan,
                 refreshPlanBoard = refreshPlanBoard,
                 createPlan = createPlan,
-                refreshContextNodes = refreshContextNodes,
                 toggleLane = toggleLane,
                 exportLogs = exportLogs,
                 toThread = toThread,

@@ -29,9 +29,8 @@ import com.potatomotato.helm.ui.theme.HelmSpacing
  * is six chances to forget the retry, or to blank a list the user was reading.
  * This is that `when`, and the screens above it render only their rows.
  *
- * [isEmpty] rather than requiring a collection: a DETAIL surface is "empty" on
- * different grounds than a list (a context node with no body), and both want the
- * same centred sentence.
+ * [isEmpty] rather than requiring a collection: a detail surface can be empty
+ * for different reasons than a list, and both want the same centred sentence.
  */
 @Composable
 fun <T> LoadBody(

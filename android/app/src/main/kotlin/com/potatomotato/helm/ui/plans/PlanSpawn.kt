@@ -23,8 +23,7 @@ data class PlanSpawn(val dirPath: String, val name: String, val prompt: String) 
                 dirPath = dirPath,
                 name = listOfNotNull(humanId, plan.title.trim().ifEmpty { null }).joinToString(" "),
                 prompt = "The user started this session from the Helm phone app for plan $reference. " +
-                    "Call plan_get for it, then plan_context_list, and context_get only the context bodies " +
-                    "that matter to it. Do not call session_plan_claim, do not change the plan, and do not " +
+                    "Call plan_get for it. Do not call session_plan_claim, do not change the plan, and do not " +
                     "start implementing. Reply with chat_send: a short confirmation of what the plan asks " +
                     "for, then wait for the user's next instruction.",
             )

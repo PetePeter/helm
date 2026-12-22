@@ -1,14 +1,9 @@
 package com.potatomotato.helm.ui.components
 
-import com.potatomotato.helm.data.ContextDetail
-import com.potatomotato.helm.data.ContextList
-import com.potatomotato.helm.data.HelmContext
 import com.potatomotato.helm.data.HelmPlan
 import com.potatomotato.helm.data.HelmPlanSummary
-import com.potatomotato.helm.data.HelmPlanContextRef
 import com.potatomotato.helm.data.HelmPlanSequence
 import com.potatomotato.helm.data.HelmProject
-import com.potatomotato.helm.data.PlanContextRefs
 import com.potatomotato.helm.data.PlanDetail
 import com.potatomotato.helm.data.PlanList
 import com.potatomotato.helm.data.ProjectList
@@ -79,18 +74,6 @@ object LoadViews {
         is PlanDetail.Failed -> scoped(state.planId, planId) { LoadView.Failed(state.message) }
     }
 
-    /** One plan's effective context refs, keyed on the plan actually open. */
-    fun planContexts(
-        state: PlanContextRefs,
-        planId: String?,
-    ): LoadView<List<HelmPlanContextRef>> = when (state) {
-        PlanContextRefs.Idle -> LoadView.Loading
-        is PlanContextRefs.Loading -> LoadView.Loading
-        is PlanContextRefs.Refreshing -> scoped(state.planId, planId) { LoadView.Ready(state.cached, true) }
-        is PlanContextRefs.Ready -> scoped(state.planId, planId) { LoadView.Ready(state.refs, false) }
-        is PlanContextRefs.Failed -> scoped(state.planId, planId) { LoadView.Failed(state.message) }
-    }
-
     /** A directory's sequence lanes, keyed on the directory being shown. */
     fun sequences(state: SequenceList, dirPath: String?): LoadView<List<HelmPlanSequence>> = when (state) {
         SequenceList.Idle -> LoadView.Loading
@@ -116,24 +99,6 @@ object LoadViews {
         is ProjectList.Refreshing -> LoadView.Ready(state.cached, true)
         is ProjectList.Ready -> LoadView.Ready(state.projects, false)
         is ProjectList.Failed -> LoadView.Failed(state.message)
-    }
-
-    /** A project's context nodes, keyed on the project being shown. */
-    fun contexts(state: ContextList, projectId: String?): LoadView<List<HelmContext>> = when (state) {
-        ContextList.Idle -> LoadView.Loading
-        is ContextList.Loading -> LoadView.Loading
-        is ContextList.Refreshing -> scoped(state.projectId, projectId) { LoadView.Ready(state.cached, true) }
-        is ContextList.Ready -> scoped(state.projectId, projectId) { LoadView.Ready(state.contexts, false) }
-        is ContextList.Failed -> scoped(state.projectId, projectId) { LoadView.Failed(state.message) }
-    }
-
-    /** One context node read in full, keyed on the node actually open. */
-    fun context(state: ContextDetail, contextId: String?): LoadView<HelmContext> = when (state) {
-        ContextDetail.Idle -> LoadView.Loading
-        is ContextDetail.Loading -> LoadView.Loading
-        is ContextDetail.Refreshing -> scoped(state.contextId, contextId) { LoadView.Ready(state.cached, true) }
-        is ContextDetail.Ready -> scoped(state.context.id, contextId) { LoadView.Ready(state.context, false) }
-        is ContextDetail.Failed -> scoped(state.contextId, contextId) { LoadView.Failed(state.message) }
     }
 
     /** The Statistics screen's answer, keyed on view, period, anchor and project. */

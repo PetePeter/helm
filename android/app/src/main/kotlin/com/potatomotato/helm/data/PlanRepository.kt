@@ -117,19 +117,6 @@ data class HelmPlan(
 )
 
 /**
- * One effective context reference of a plan, as `plan_context_list` answers it:
- * the plan's own bindings merged with those inherited from its sequence, with
- * [source] (`plan`, `sequence` or `both`) saying which. The CONTENT is not here
- * — that is a `context_get` away, fetched just-in-time, which is the whole
- * point of the refs being a separate and much smaller answer.
- */
-data class HelmPlanContextRef(
-    val id: String,
-    val type: String,
-    val source: String,
-)
-
-/**
  * The state of one directory's plan list.
  *
  * [Refreshing] is what a re-visit looks like when the directory has been listed
@@ -154,15 +141,6 @@ sealed interface PlanDetail {
     data class Refreshing(val planId: String, val cached: HelmPlan) : PlanDetail
     data class Ready(val plan: HelmPlan) : PlanDetail
     data class Failed(val planId: String, val message: String) : PlanDetail
-}
-
-/** The state of one plan's effective context refs. */
-sealed interface PlanContextRefs {
-    data object Idle : PlanContextRefs
-    data class Loading(val planId: String) : PlanContextRefs
-    data class Refreshing(val planId: String, val cached: List<HelmPlanContextRef>) : PlanContextRefs
-    data class Ready(val planId: String, val refs: List<HelmPlanContextRef>) : PlanContextRefs
-    data class Failed(val planId: String, val message: String) : PlanContextRefs
 }
 
 /**
@@ -197,17 +175,11 @@ class PlanRepository {
     private val _detail = MutableStateFlow<PlanDetail>(PlanDetail.Idle)
     val detail: StateFlow<PlanDetail> = _detail.asStateFlow()
 
-    private val _contextRefs = MutableStateFlow<PlanContextRefs>(PlanContextRefs.Idle)
-    val contextRefs: StateFlow<PlanContextRefs> = _contextRefs.asStateFlow()
-
     /** Last parsed list answer per directory — what a re-visit shows while it refreshes. */
     private val listCache = HashMap<String, List<HelmPlanSummary>>()
 
     /** Last parsed plan per id — what re-opening a plan shows while it refreshes. */
     private val detailCache = HashMap<String, HelmPlan>()
-
-    /** Last parsed context refs per plan id. */
-    private val refsCache = HashMap<String, List<HelmPlanContextRef>>()
 
     // THE ASK, REMEMBERED — not read back off the current state.
     //
@@ -223,7 +195,6 @@ class PlanRepository {
     // answer is as good as none.
     private var askedListDirPath: String? = null
     private var askedDetailPlanId: String? = null
-    private var askedRefsPlanId: String? = null
 
     /** The cached plans of a directory, when it has been listed before; empty otherwise. */
     fun cachedPlans(dirPath: String): List<HelmPlanSummary> = listCache[dirPath].orEmpty()
@@ -254,7 +225,7 @@ class PlanRepository {
 
         val parsed = parseSummaries(result) ?: return false
         // A plan the directory no longer names is a plan that is gone, which is
-        // the one fact that outranks a cached detail or its context refs. WHICH
+        // the one fact that outranks a cached detail. WHICH
         // plans the directory used to name comes from the outgoing cache rather
         // than from a `dirPath` on the row: the summary answer does not carry
         // one, and a plan can only have been listed here if it was in this
@@ -264,7 +235,6 @@ class PlanRepository {
         // Replacement IS the purge: what the fresh answer omits leaves the cache.
         listCache[dirPath] = parsed
         detailCache.keys.removeAll(leaving)
-        refsCache.keys.removeAll(leaving)
         _list.value = PlanList.Ready(dirPath, parsed)
         return true
     }
@@ -309,45 +279,6 @@ class PlanRepository {
         _detail.value = PlanDetail.Failed(planId, message)
     }
 
-    /** An ask for one plan's effective context refs. */
-    fun contextRefsRequested(planId: String) {
-        askedRefsPlanId = planId
-        val cached = refsCache[planId]
-        _contextRefs.value = if (cached != null) {
-            PlanContextRefs.Refreshing(planId, cached)
-        } else {
-            PlanContextRefs.Loading(planId)
-        }
-    }
-
-    /** Take a `plan_context_list` result — a JSON array of `{id, type, source}`. */
-    fun contextRefsArrived(planId: String, result: Any?): Boolean {
-        val asked = askedRefsPlanId
-        if (asked != null && asked != planId) return true
-
-        val array = result as? JSONArray ?: run {
-            WireShape.undecodable<Unit>("a plan_context_list result", "a JSON array", result)
-            return false
-        }
-        val parsed = (0 until array.length()).mapNotNull { index ->
-            val ref = array.optJSONObject(index)
-            val id = ref?.opt("id") as? String ?: return@mapNotNull null
-            HelmPlanContextRef(
-                id = id,
-                type = ref.opt("type") as? String ?: "",
-                source = ref.opt("source") as? String ?: "",
-            )
-        }
-        refsCache[planId] = parsed
-        _contextRefs.value = PlanContextRefs.Ready(planId, parsed)
-        return true
-    }
-
-    /** Record why the refs are missing. The message is what the user reads. */
-    fun contextRefsFailed(planId: String, message: String) {
-        _contextRefs.value = PlanContextRefs.Failed(planId, message)
-    }
-
     /**
      * A `plan_delete` the desktop confirmed. This is the one write that purges
      * WITHOUT waiting for an omitting list answer: the desktop has said the plan
@@ -360,7 +291,6 @@ class PlanRepository {
             listCache[dirPath] = listCache.getValue(dirPath).filter { it.id != planId }
         }
         detailCache.remove(planId)
-        refsCache.remove(planId)
         _list.value = when (val current = _list.value) {
             is PlanList.Ready -> current.copy(plans = current.plans.filter { it.id != planId })
             is PlanList.Refreshing -> current.copy(cached = current.cached.filter { it.id != planId })

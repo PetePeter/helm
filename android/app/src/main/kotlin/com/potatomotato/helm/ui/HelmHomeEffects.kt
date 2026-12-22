@@ -63,7 +63,6 @@ internal data class HelmHomeEffectState(
     val liveCall: VoiceCallService.Call?,
     val projects: ProjectList,
     val planDirPath: String?,
-    val contextProjectId: String?,
     val edit: ArtifactEdit?,
     val shareState: ShareState,
     val chatAttachSession: MutableState<HelmSession?>,
@@ -169,17 +168,16 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
     // link comes up; keying on failure itself would retry forever after each failure.
     LaunchedEffect(home.homeTab, home.selectedSessionId, state.linkState) {
         val unasked = state.projects is ProjectList.Idle || state.projects is ProjectList.Failed
-        if (home.selectedSessionId == null && (home.homeTab == HomeTab.Plans || home.homeTab == HomeTab.Contexts || home.homeTab == HomeTab.Tasks) && unasked) {
+        if (home.selectedSessionId == null && (home.homeTab == HomeTab.Plans || home.homeTab == HomeTab.Tasks) && unasked) {
             client.workspace.refreshProjects()
         }
     }
-    // Plan, sequence and context surfaces pull on arrival, never as streams or
+    // Plan and sequence surfaces pull on arrival, never as streams or
     // stale-cache reads. Tab, project or session changes each count as arrival.
-    LaunchedEffect(home.destination, home.sessionTab, home.homeTab, home.selectedSessionId, state.planDirPath, state.contextProjectId) {
+    LaunchedEffect(home.destination, home.sessionTab, home.homeTab, home.selectedSessionId, state.planDirPath) {
         if (home.destination != Destination.Thread) return@LaunchedEffect
         val inSession = home.selectedSessionId != null
         val showingPlans = if (inSession) home.sessionTab == SessionTab.Plans else home.homeTab == HomeTab.Plans
-        val showingContexts = !inSession && home.homeTab == HomeTab.Contexts
         if (showingPlans && state.planDirPath != null) {
             // Two asks answer two things: rows and the lanes they group into.
             // The rows already carry the frontier edges, so there is no third ask.
@@ -187,22 +185,16 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
             client.plans.refreshSequences(state.planDirPath)
             client.plans.refreshCleanupCounts(state.planDirPath)
         }
-        if (showingContexts && state.contextProjectId != null) client.plans.refreshContexts(state.contextProjectId)
     }
     LaunchedEffect(home.destination, home.openPlanId) {
         val planId = home.openPlanId
         if (home.destination == Destination.PlanDetail && planId != null) {
             client.plans.readPlan(planId)
-            client.plans.refreshPlanContexts(planId)
         }
     }
     LaunchedEffect(home.destination, home.openSequenceId) {
         val sequenceId = home.openSequenceId
         if (home.destination == Destination.SequenceDetail && sequenceId != null) client.plans.readSequence(sequenceId)
-    }
-    LaunchedEffect(home.destination, home.openContextId) {
-        val contextId = home.openContextId
-        if (home.destination == Destination.ContextDetail && contextId != null) client.plans.readContext(contextId)
     }
 
     // Ask when a control surface needs permissions, and forget them with the

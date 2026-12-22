@@ -9,9 +9,6 @@ import com.potatomotato.helm.data.ArtifactIntent
 import com.potatomotato.helm.data.ArtifactLanding
 import com.potatomotato.helm.data.ArtifactSave
 import com.potatomotato.helm.data.Capabilities
-import com.potatomotato.helm.data.ContextDetail
-import com.potatomotato.helm.data.ContextList
-import com.potatomotato.helm.data.ContextPermission
 import com.potatomotato.helm.data.Delivery
 import com.potatomotato.helm.data.HelmCli
 import com.potatomotato.helm.data.ATTACHMENT_SLICE_BYTES_BLE
@@ -21,7 +18,6 @@ import com.potatomotato.helm.data.PullState
 import com.potatomotato.helm.data.artifactAttachmentKey
 import com.potatomotato.helm.save.SavedFile
 import com.potatomotato.helm.data.HelmProject
-import com.potatomotato.helm.data.PlanContextRefs
 import com.potatomotato.helm.data.PlanDetail
 import com.potatomotato.helm.data.PlanList
 import com.potatomotato.helm.data.PlanStatus
@@ -1762,7 +1758,7 @@ class HelmClientTest {
         assertEquals("# Report", refreshing.cached.content)
     }
 
-    // ------------------------------------------------- plans, sequences, contexts
+    // -------------------------------------------------------- plans and sequences
 
     /**
      * THE REGRESSION. The board once asked `plan_list filter=all`, which answers
@@ -1854,29 +1850,6 @@ class HelmClientTest {
     }
 
     @Test
-    fun `a plan's effective context refs are asked for by planId`() {
-        client.plans.refreshPlanContexts("p1")
-
-        val record = JSONObject(String(sent.single(), Charsets.UTF_8))
-        assertEquals("plan_context_list", record.getString("method"))
-        assertEquals(setOf("planId"), record.getJSONObject("params").keySet().toSet())
-        assertEquals("p1", record.getJSONObject("params").getString("planId"))
-
-        client.onInbound(resultFor(lastCallId(), """[{"id":"c1","type":"Coding","source":"both"}]"""))
-        val ready = client.plans.state.contextRefs.value as PlanContextRefs.Ready
-        assertEquals("both", ready.refs.single().source)
-    }
-
-    @Test
-    fun `a refused plan context list is state on the screen`() {
-        client.plans.refreshPlanContexts("p1")
-
-        client.onInbound(errorFor(lastCallId(), "Tool not permitted"))
-
-        assertEquals("Tool not permitted", (client.plans.state.contextRefs.value as PlanContextRefs.Failed).message)
-    }
-
-    @Test
     fun `sequences are asked for by directory, never one call per plan`() {
         client.plans.refreshSequences("/work")
 
@@ -1938,7 +1911,7 @@ class HelmClientTest {
 
         assertEquals(
             listOf(HelmProject("proj1", "Helm", "/h")),
-            (client.plans.contexts.projects.value as ProjectList.Ready).projects,
+            (client.workspace.projects.projects.value as ProjectList.Ready).projects,
         )
     }
 
@@ -1948,7 +1921,7 @@ class HelmClientTest {
 
         client.onInbound(errorFor(lastCallId(), "Tool not permitted"))
 
-        assertEquals("Tool not permitted", (client.plans.contexts.projects.value as ProjectList.Failed).message)
+        assertEquals("Tool not permitted", (client.workspace.projects.projects.value as ProjectList.Failed).message)
     }
 
     @Test
@@ -2008,76 +1981,24 @@ class HelmClientTest {
         )
     }
 
-    @Test
-    fun `context nodes are asked for by projectId`() {
-        client.plans.refreshContexts("proj1")
-
-        val record = JSONObject(String(sent.single(), Charsets.UTF_8))
-        assertEquals("context_list", record.getString("method"))
-        assertEquals(setOf("projectId"), record.getJSONObject("params").keySet().toSet())
-
-        client.onInbound(
-            resultFor(
-                lastCallId(),
-                """[{"id":"c1","projectId":"proj1","title":"Notes","permission":"writable","content":"body"}]""",
-            ),
-        )
-
-        val ready = client.plans.contexts.list.value as ContextList.Ready
-        assertEquals(ContextPermission.Writable, ready.contexts.single().permission)
-    }
-
-    @Test
-    fun `a failed context list is state on the screen`() {
-        client.plans.refreshContexts("proj1")
-
-        client.onInbound(errorFor(lastCallId(), "Tool not permitted"))
-
-        assertEquals("Tool not permitted", (client.plans.contexts.list.value as ContextList.Failed).message)
-    }
-
-    @Test
-    fun `one context node is asked for by id and lands with its body`() {
-        client.plans.readContext("c1")
-
-        val record = JSONObject(String(sent.single(), Charsets.UTF_8))
-        assertEquals("context_get", record.getString("method"))
-        assertEquals(setOf("id"), record.getJSONObject("params").keySet().toSet())
-
-        client.onInbound(
-            resultFor(lastCallId(), """{"id":"c1","projectId":"proj1","title":"Notes","content":"Run it."}"""),
-        )
-        assertEquals("Run it.", (client.plans.contexts.detail.value as ContextDetail.Ready).context.content)
-    }
-
-    @Test
-    fun `a refused context read is state on the screen`() {
-        client.plans.readContext("c1")
-
-        client.onInbound(errorFor(lastCallId(), "Tool not permitted"))
-
-        assertEquals("Tool not permitted", (client.plans.contexts.detail.value as ContextDetail.Failed).message)
-    }
-
     /**
-     * The correlation is what keeps three read surfaces apart. A plan answer and
-     * a context answer are the same `result` record shape; only the pending id
-     * says which repository is waiting for it.
+     * A plan answer and a sequence answer are the same `result` record shape;
+     * only the pending id says which repository is waiting for it.
      */
     @Test
-    fun `an error routes to the surface that asked, and leaves the others alone`() {
-        client.plans.refreshPlans("/work")
-        val plansCall = lastCallId()
-        client.plans.refreshContexts("proj1")
-        val contextsCall = lastCallId()
+    fun `an error routes to the sequence surface and leaves the plan alone`() {
+        client.plans.readPlan("p1")
+        val planCall = lastCallId()
+        client.plans.readSequence("s1")
+        val sequenceCall = lastCallId()
 
-        client.onInbound(errorFor(contextsCall, "Tool not permitted"))
+        client.onInbound(errorFor(sequenceCall, "Tool not permitted"))
 
-        assertTrue(client.plans.contexts.list.value is ContextList.Failed)
-        assertTrue(client.plans.state.list.value is PlanList.Loading)
+        assertTrue(client.plans.sequences.detail.value is SequenceDetail.Failed)
+        assertTrue(client.plans.state.detail.value is PlanDetail.Loading)
 
-        client.onInbound(resultFor(plansCall, """[{"id":"p1","title":"Wire it"}]"""))
-        assertTrue(client.plans.state.list.value is PlanList.Ready)
+        client.onInbound(resultFor(planCall, """{"id":"p1","title":"Wire it"}"""))
+        assertTrue(client.plans.state.detail.value is PlanDetail.Ready)
     }
 
     /** Helm's side of the wire, built with the same codec the desktop is pinned to. */

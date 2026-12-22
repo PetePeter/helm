@@ -17,7 +17,7 @@ import com.potatomotato.helm.ui.sessions.SessionRows
  *
  * [Thread] is not chat alone: it is the session's TAB surface (chat or artifact
  * list, see [SessionTab]), which is why artifact detail and editor return to it.
- * Plans, sequences and contexts also sit beside [Spawn] and [Desktops]: they
+ * Plans and sequences also sit beside [Spawn] and [Desktops]: they
  * are reachable from root tabs without a session, and back returns to [Thread].
  */
 internal enum class Destination {
@@ -31,7 +31,6 @@ internal enum class Destination {
     Pairing,
     PlanDetail,
     SequenceDetail,
-    ContextDetail,
 }
 
 /**
@@ -99,7 +98,6 @@ internal class HelmHomeState {
     /** The session-list filter; HelmHome seeds it from the device store on first composition. */
     var sessionListFilter by mutableStateOf(SessionListFilter.All)
     var openSequenceId by mutableStateOf<String?>(null)
-    var openContextId by mutableStateOf<String?>(null)
 
     // Swipe animation coordination and the exit question intentionally do not
     // survive recreation, matching their former remember-backed ownership.
@@ -306,11 +304,6 @@ internal class HelmHomeState {
         destination = Destination.SequenceDetail
     }
 
-    fun openContext(contextId: String) {
-        openContextId = contextId
-        destination = Destination.ContextDetail
-    }
-
     fun selectArtifact(artifactId: String) {
         openArtifactId = artifactId
         destination = Destination.ArtifactDetail
@@ -340,7 +333,8 @@ internal class HelmHomeState {
                     if (it.planSpawn == null) "0" else "1",
                     it.planSpawn?.dirPath.orEmpty(), it.planSpawn?.name.orEmpty(), it.planSpawn?.prompt.orEmpty(),
                     it.collapsedLanes.sorted().joinToString("\u0000"),
-                    it.openSequenceId.orEmpty(), it.openContextId.orEmpty(),
+                    // Keep this retired slot so later values stay compatible with saved state.
+                    it.openSequenceId.orEmpty(), "",
                     it.collapsedSessionGroups.sorted().joinToString("\u0000"), it.sessionListFilter.name,
                     it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
                     it.factoryReturn?.homeTab?.name.orEmpty(), it.openWalkthroughId.orEmpty(),
@@ -349,24 +343,27 @@ internal class HelmHomeState {
             restore = { saved ->
                 HelmHomeState().apply {
                     selectedSessionId = saved[0].ifEmpty { null }
-                    destination = Destination.valueOf(saved[1])
+                    destination = Destination.entries.firstOrNull { it.name == saved[1] } ?: Destination.Thread
                     sessionTab = SessionTab.entries.firstOrNull { it.name == saved[2] } ?: SessionTab.Plans
                     openArtifactId = saved[3].ifEmpty { null }
                     editingArtifactId = saved[4].ifEmpty { null }
                     editingShown = if (saved[5] == "1") saved[6] else null
-                    homeTab = HomeTab.valueOf(saved[7])
-                    tabTrail = saved[8].split(',').filter(String::isNotEmpty).map(HomeTab::valueOf)
+                    homeTab = HomeTab.entries.firstOrNull { it.name == saved[7] } ?: HomeTab.Sessions
+                    tabTrail = saved[8].split(',').mapNotNull { name ->
+                        HomeTab.entries.firstOrNull { it.name == name }
+                    }
                     chosenProjectId = saved[9].ifEmpty { null }
                     openPlanId = saved[10].ifEmpty { null }
                     planSpawn = if (saved[11] == "1") PlanSpawn(saved[12], saved[13], saved[14]) else null
                     collapsedLanes = saved[15].split('\u0000').filter(String::isNotEmpty).toSet()
                     openSequenceId = saved[16].ifEmpty { null }
-                    openContextId = saved[17].ifEmpty { null }
                     collapsedSessionGroups = saved[18].split('\u0000').filter(String::isNotEmpty).toSet()
                     sessionListFilter = SessionListFilter.entries.firstOrNull { it.name == saved[19] } ?: SessionListFilter.All
                     openWalkthroughId = saved.getOrNull(23)?.ifEmpty { null }
                     factoryReturn = saved[20].ifEmpty { null }?.let { id ->
-                        FactoryReturn(id, SessionTab.valueOf(saved[21]), HomeTab.valueOf(saved[22]))
+                        val returnTab = SessionTab.entries.firstOrNull { it.name == saved[21] } ?: SessionTab.Plans
+                        val returnHome = HomeTab.entries.firstOrNull { it.name == saved[22] } ?: HomeTab.Sessions
+                        FactoryReturn(id, returnTab, returnHome)
                     }
                 }
             },

@@ -5,6 +5,7 @@ import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.ui.components.HomeTab
 import com.potatomotato.helm.ui.components.SessionTab
 import com.potatomotato.helm.ui.plans.PlanSpawn
+import com.potatomotato.helm.ui.sessions.SessionListFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -257,7 +258,6 @@ class HelmHomeStateTest {
             Destination.Spawn,
             Destination.PlanDetail,
             Destination.SequenceDetail,
-            Destination.ContextDetail,
         ).forEach { destination ->
             assertEquals(PhoneScaffoldSurface.FullScreen, phoneScaffoldSurface(destination, hasOpenSession = false))
         }
@@ -347,14 +347,13 @@ class HelmHomeStateTest {
             openArtifactId = "artifact"
             editingArtifactId = "revision"
             editingShown = null
-            homeTab = HomeTab.Contexts
+            homeTab = HomeTab.Plans
             tabTrail = listOf(HomeTab.Sessions, HomeTab.Plans)
             chosenProjectId = "project"
             openPlanId = "plan"
             planSpawn = PlanSpawn("/project", "Planned spawn", "Start with this context")
             collapsedLanes = setOf("lane-z", "lane-a")
             openSequenceId = "sequence"
-            openContextId = "context"
             sessionSwipeDirection = -1
             sessionSwipeTargetId = "swipe"
             edgeBounceDirection = 1
@@ -371,14 +370,13 @@ class HelmHomeStateTest {
         assertEquals("tour", restored.openWalkthroughId)
         assertEquals("revision", restored.editingArtifactId)
         assertNull(restored.editingShown)
-        assertEquals(HomeTab.Contexts, restored.homeTab)
+        assertEquals(HomeTab.Plans, restored.homeTab)
         assertEquals(listOf(HomeTab.Sessions, HomeTab.Plans), restored.tabTrail)
         assertEquals("project", restored.chosenProjectId)
         assertEquals("plan", restored.openPlanId)
         assertEquals(PlanSpawn("/project", "Planned spawn", "Start with this context"), restored.planSpawn)
         assertEquals(setOf("lane-a", "lane-z"), restored.collapsedLanes)
         assertEquals("sequence", restored.openSequenceId)
-        assertEquals("context", restored.openContextId)
 
         assertEquals(0, restored.sessionSwipeDirection)
         assertNull(restored.sessionSwipeTargetId)
@@ -400,8 +398,91 @@ class HelmHomeStateTest {
         assertNull(nullBody.openPlanId)
         assertNull(nullBody.planSpawn)
         assertNull(nullBody.openSequenceId)
-        assertNull(nullBody.openContextId)
         assertEquals("", emptyBody.editingShown)
+    }
+
+    @Test
+    fun `Saver falls back from removed route names and keeps remaining saved state`() {
+        val state = HelmHomeState().apply {
+            selectedSessionId = "session"
+            sessionTab = SessionTab.Artifacts
+            chosenProjectId = "project"
+            openPlanId = "plan"
+            openWalkthroughId = "walkthrough"
+            tabTrail = listOf(HomeTab.Sessions, HomeTab.Plans)
+            chooseSessionTab(SessionTab.Factory)
+            navigateTo(Destination.PlanDetail)
+        }
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any): Boolean = true
+        }
+        val saved = (HelmHomeState.Saver.run { scope.save(state) } as List<String>).toMutableList().apply {
+            this[1] = "RemovedDestination"
+            this[7] = "RemovedHome"
+            this[8] = "Sessions,RemovedHome,Plans"
+            this[22] = "RemovedHome"
+        }
+
+        val restored = HelmHomeState.Saver.restore(saved)!!
+
+        assertEquals(Destination.Thread, restored.destination)
+        assertEquals(HomeTab.Sessions, restored.homeTab)
+        assertEquals(listOf(HomeTab.Sessions, HomeTab.Plans), restored.tabTrail)
+        assertEquals(SessionTab.Artifacts, restored.sessionTab)
+        assertEquals("project", restored.chosenProjectId)
+        assertEquals("plan", restored.openPlanId)
+        assertEquals("walkthrough", restored.openWalkthroughId)
+        assertEquals("session", restored.factoryFocusSessionId)
+    }
+
+    @Test
+    fun `Saver falls back from stored context routes through the real Saver`() {
+        val state = HelmHomeState().apply {
+            selectedSessionId = "session"
+            sessionTab = SessionTab.Artifacts
+            openArtifactId = "artifact"
+            editingArtifactId = "revision"
+            editingShown = "draft body"
+            openWalkthroughId = "tour"
+            homeTab = HomeTab.Plans
+            sessionListFilter = SessionListFilter.Factory
+            chosenProjectId = "project"
+            openPlanId = "plan"
+            planSpawn = PlanSpawn("/project", "Planned spawn", "Keep this prompt")
+            collapsedLanes = setOf("lane-b", "lane-a")
+            openSequenceId = "sequence"
+            collapsedSessionGroups = setOf("group-b", "group-a")
+            tabTrail = listOf(HomeTab.Sessions, HomeTab.Plans)
+            navigateTo(Destination.PlanDetail)
+        }
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any): Boolean = true
+        }
+        val saved = (HelmHomeState.Saver.run { scope.save(state) } as List<String>).toMutableList().apply {
+            this[1] = "ContextDetail"
+            this[7] = "Contexts"
+            this[8] = "Sessions,Contexts,Plans"
+            this[17] = "retired-context-id"
+        }
+
+        val restored = HelmHomeState.Saver.restore(saved)!!
+
+        assertEquals(Destination.Thread, restored.destination)
+        assertEquals(HomeTab.Sessions, restored.homeTab)
+        assertEquals(listOf(HomeTab.Sessions, HomeTab.Plans), restored.tabTrail)
+        assertEquals("session", restored.selectedSessionId)
+        assertEquals(SessionTab.Artifacts, restored.sessionTab)
+        assertEquals("artifact", restored.openArtifactId)
+        assertEquals("revision", restored.editingArtifactId)
+        assertEquals("draft body", restored.editingShown)
+        assertEquals("tour", restored.openWalkthroughId)
+        assertEquals("project", restored.chosenProjectId)
+        assertEquals("plan", restored.openPlanId)
+        assertEquals(PlanSpawn("/project", "Planned spawn", "Keep this prompt"), restored.planSpawn)
+        assertEquals(setOf("lane-a", "lane-b"), restored.collapsedLanes)
+        assertEquals("sequence", restored.openSequenceId)
+        assertEquals(setOf("group-a", "group-b"), restored.collapsedSessionGroups)
+        assertEquals(SessionListFilter.Factory, restored.sessionListFilter)
     }
 
     @Test
@@ -442,7 +523,6 @@ class HelmHomeStateTest {
         planSpawn = PlanSpawn("/before", "Before", "Keep this")
         collapsedLanes = setOf("lane-before")
         openSequenceId = "sequence-before"
-        openContextId = "context-before"
         sessionSwipeDirection = -1
         sessionSwipeTargetId = "swipe-before"
         edgeBounceDirection = 1
@@ -464,7 +544,6 @@ class HelmHomeStateTest {
         planSpawn = planSpawn,
         collapsedLanes = collapsedLanes,
         openSequenceId = openSequenceId,
-        openContextId = openContextId,
         sessionSwipeDirection = sessionSwipeDirection,
         sessionSwipeTargetId = sessionSwipeTargetId,
         edgeBounceDirection = edgeBounceDirection,
@@ -486,7 +565,6 @@ class HelmHomeStateTest {
         val planSpawn: PlanSpawn?,
         val collapsedLanes: Set<String>,
         val openSequenceId: String?,
-        val openContextId: String?,
         val sessionSwipeDirection: Int,
         val sessionSwipeTargetId: String?,
         val edgeBounceDirection: Int,

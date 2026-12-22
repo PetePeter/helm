@@ -134,7 +134,7 @@ class HelmClientPlanWritesTest {
     }
 
     @Test
-    fun `clear unused runs done plans, then empty sequences, then unreferenced contexts`() {
+    fun `clear unused removes done plans and empty sequences`() {
         client.plans.clearUnused("/w")
         val first = lastRecord()
         assertEquals("plan_clear_completed", first.getString("method"))
@@ -146,24 +146,19 @@ class HelmClientPlanWritesTest {
         sent.clear()
         client.onInbound(resultFor(second.getString("id"), """{"deleted":1}"""))
 
-        val third = sent.map { JSONObject(String(it, Charsets.UTF_8)) }.single { it.getString("method") == "context_clear_unreferenced" }
-        assertEquals("/w", third.getJSONObject("params").getString("dirPath"))
-        assertTrue(client.plans.writes.state.value is PlanWrite.InFlight)
-
-        client.onInbound(resultFor(third.getString("id"), """{"deleted":2}"""))
-
+        assertEquals(listOf("plan_summary", "sequence_list", "plan_cleanup_counts"), sent.map(::methodOf))
         assertEquals(PlanWriteKind.ClearUnused, (client.plans.writes.state.value as PlanWrite.Done).kind)
     }
 
     @Test
-    fun `clear unused stops at a failed first step and never clears contexts`() {
+    fun `clear unused stops at a failed first step`() {
         client.plans.clearUnused("/w")
         val first = lastRecord().getString("id")
         sent.clear()
 
         client.onInbound(errorFor(first, "desktop busy"))
 
-        assertTrue(sent.none { methodOf(it) == "sequence_clear_empty" || methodOf(it) == "context_clear_unreferenced" })
+        assertTrue(sent.none { methodOf(it) == "sequence_clear_empty" })
         assertEquals("desktop busy", (client.plans.writes.state.value as PlanWrite.Failed).message)
     }
 
@@ -174,20 +169,21 @@ class HelmClientPlanWritesTest {
         client.onInbound(
             resultFor(
                 lastRecord().getString("id"),
-                """{"donePlans":3,"emptySequences":2,"unreferencedContexts":1,"unusedContexts":4}""",
+                """{"donePlans":3,"emptySequences":2}""",
             ),
         )
 
         val counts = (client.plans.sequences.cleanup.value as CleanupState.Ready).counts
         assertEquals(2, counts.emptySequences)
-        assertEquals(4, counts.unusedContexts)
         assertEquals(3, counts.donePlans)
+        assertFalse(counts.nothingToClear)
     }
 
     @Test
     fun `done plans alone are something to clear`() {
-        assertFalse(CleanupCounts(donePlans = 1, emptySequences = 0, unreferencedContexts = 0, unusedContexts = 0).nothingToClear)
-        assertTrue(CleanupCounts(donePlans = 0, emptySequences = 0, unreferencedContexts = 3, unusedContexts = 0).nothingToClear)
+        assertFalse(CleanupCounts(donePlans = 1, emptySequences = 0).nothingToClear)
+        assertFalse(CleanupCounts(donePlans = 0, emptySequences = 3).nothingToClear)
+        assertTrue(CleanupCounts(donePlans = 0, emptySequences = 0).nothingToClear)
     }
 
     @Test

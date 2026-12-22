@@ -6,10 +6,10 @@ import com.potatomotato.helm.data.ArtifactUploads
 import com.potatomotato.helm.data.TimeRepository
 import com.potatomotato.helm.data.CapabilityCache
 import com.potatomotato.helm.data.ChatRepository
-import com.potatomotato.helm.data.ContextRepository
 import com.potatomotato.helm.data.ControlRepository
 import com.potatomotato.helm.data.PlanRepository
 import com.potatomotato.helm.data.PlanWrites
+import com.potatomotato.helm.data.ProjectRepository
 import com.potatomotato.helm.data.SequenceRepository
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.SessionRepository
@@ -78,7 +78,7 @@ class HelmClient(
     sequences: SequenceRepository = SequenceRepository(),
     factories: com.potatomotato.helm.data.FactoryRepository = com.potatomotato.helm.data.FactoryRepository(),
     planWrites: PlanWrites = PlanWrites(),
-    contexts: ContextRepository = ContextRepository(),
+    projects: ProjectRepository = ProjectRepository(),
     time: TimeRepository = TimeRepository(),
     userTasks: com.potatomotato.helm.data.UserTaskRepository = com.potatomotato.helm.data.UserTaskRepository(),
     alerts: AlertRouter = AlertRouter(),
@@ -88,8 +88,8 @@ class HelmClient(
     val sessions = SessionClient(this, sessions, chats, alerts, control, factories)
     val walkthrough = WalkthroughClient(send)
     val artifacts = ArtifactClient(this, artifacts, uploads, shares, control, chats)
-    val plans = PlanClient(this, plans, sequences, planWrites, contexts)
-    val workspace = WorkspaceClient(this, capabilities, control, time, contexts)
+    val plans = PlanClient(this, plans, sequences, planWrites)
+    val workspace = WorkspaceClient(this, capabilities, control, time, projects)
     val userTasks = UserTaskClient(this, userTasks)
 
     /**
@@ -517,7 +517,6 @@ class HelmClient(
          */
         internal const val FILTER_ACTIVE = "active"
         internal const val METHOD_PLAN_GET = "plan_get"
-        internal const val METHOD_PLAN_CONTEXT_LIST = "plan_context_list"
         internal const val METHOD_SEQUENCE_LIST = "sequence_list"
         internal const val METHOD_SEQUENCE_GET = "sequence_get"
         internal const val METHOD_PLAN_CREATE = "plan_create"
@@ -535,10 +534,7 @@ class HelmClient(
         internal const val METHOD_PLAN_CLEANUP_COUNTS = "plan_cleanup_counts"
         internal const val METHOD_PLAN_CLEAR_COMPLETED = "plan_clear_completed"
         internal const val METHOD_SEQUENCE_CLEAR_EMPTY = "sequence_clear_empty"
-        internal const val METHOD_CONTEXT_CLEAR_UNREFERENCED = "context_clear_unreferenced"
         internal const val UNREADABLE_CLEANUP = "Helm answered with cleanup counts this app could not read"
-        internal const val METHOD_CONTEXT_LIST = "context_list"
-        internal const val METHOD_CONTEXT_GET = "context_get"
         internal const val METHOD_PROJECT_LIST = "project_list"
 
         /** The ONLY kind the session-addressed create accepts; the desktop maps it to 'markdown'. */
@@ -563,13 +559,9 @@ class HelmClient(
         /** Same failure, for each planning surface — an unreadable answer is not an empty one. */
         internal const val UNREADABLE_PLANS = "Helm answered with a plan list this app could not read"
         internal const val UNREADABLE_PLAN = "Helm answered with a plan this app could not read"
-        internal const val UNREADABLE_PLAN_CONTEXTS =
-            "Helm answered with a plan's context list this app could not read"
         internal const val UNREADABLE_SEQUENCES = "Helm answered with a sequence list this app could not read"
         internal const val UNREADABLE_SEQUENCE = "Helm answered with a sequence this app could not read"
         internal const val UNREADABLE_TIME = "Helm answered with a timesheet this app could not read"
-        internal const val UNREADABLE_CONTEXTS = "Helm answered with a context list this app could not read"
-        internal const val UNREADABLE_CONTEXT = "Helm answered with a context this app could not read"
         internal const val UNREADABLE_PROJECTS = "Helm answered with a project list this app could not read"
 
         /** Cleaned server-side; the phone has no ANSI parser and must not grow one. */
