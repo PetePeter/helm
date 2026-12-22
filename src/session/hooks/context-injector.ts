@@ -48,6 +48,10 @@ import { renderSessionTodoContext } from '../todo-context.js';
 import { cleanText } from '../transcript-strip.js';
 import type { SessionTodo } from '../../types/todo.js';
 
+import type { PlanManager } from '../plan-manager.js';
+
+type PlanHandovers = ReturnType<PlanManager['getHandovers']>;
+
 /** A claimed plan reduced to what a nudge names. */
 export interface ClaimedPlanSummary {
   humanId?: string;
@@ -61,6 +65,7 @@ export const RING_ME_PREFIX = '[RING-ME]';
 export interface ContextInjectorDeps {
   /** Session lookup; null means the hook was uncorrelated — never nudge it. */
   getSession(helmSessionId: string): SessionInfo | null;
+  getPlanHandovers?(sessionId: string): PlanHandovers;
   /** The session's claimed plan, when one is claimed and not done. */
   getClaimedPlan(sessionId: string): ClaimedPlanSummary | null;
   /** Startable (unclaimed, unblocked) plans in a directory. */
@@ -283,6 +288,7 @@ export class ContextInjector {
         ),
       );
     }
+    const afterPlan = parts.filter(Boolean).length;
     // Open tasks lead: the total cap drops trailing sources first, and a
     // dropped task is an ask the operator silently stops chasing.
     const tasks = session.role === 'operator' ? this.deps.getOpenTasks?.(session.id) ?? [] : [];
@@ -322,16 +328,26 @@ export class ContextInjector {
       else parts.push(truncate(persistentContext, SOURCE_CAP_CHARS));
     }
     const kept = parts.filter(Boolean);
-    if (kept.length === 0) return null;
-
     // Manifestos (explicitly opted-in persistent context) and the role block: reserve
     // space for them plus the ordinary allowance for other context sources.
     const protectedLength = (manifestoContext ? persistentContext?.length ?? 0 : 0) + roleText.length;
-    const context = capJoined(kept, protectedLength + TOTAL_CAP_CHARS);
+    // Select exactly the same prefix before spending the separate handover budget.
+    const selected = cappedParts(kept, protectedLength + TOTAL_CAP_CHARS);
+    if (this.deps.getPlanHandovers && this.enabled(session, 'planHandovers')) {
+      let notes = '';
+      try {
+        notes = formatPlanHandovers(this.deps.getPlanHandovers(session.id), this.overrides(session));
+      } catch (error) {
+        logger.warn('[HookInject] Could not load plan handovers', { sessionId: session.id, error });
+      }
+      if (notes) selected.splice(afterPlan + (manifestoContext ? 1 : 0), 0, notes);
+    }
+    if (!selected.length) return null;
+    const context = selected.join('\n');
     if (handoverText) this.deps.onHandoverInjected?.(session.id);
     logger.info(
       `[HookInject] SessionStart session=${session.id} (${session.name}): ` +
-        `${parts.length} source(s), ${context.length} chars`,
+        `${selected.length} source(s), ${context.length} chars`,
     );
     return { statusCode: 200, body: encodeAdditionalContext(event, context) };
   }
@@ -626,15 +642,63 @@ export class ContextInjector {
 
 /** Join parts and cut the whole payload deterministically — never mid-line. */
 function capJoined(parts: string[], cap: number): string {
-  const joined = parts.join('\n');
-  if (joined.length <= cap) return joined;
-  // Drop whole parts from the end until the remainder fits, then truncate
-  // what is left. Deterministic: first parts win, lines are never half-cut.
-  let kept = parts[0];
-  for (let i = 1; i < parts.length; i++) {
-    const next = kept + '\n' + parts[i];
-    if (next.length > cap) break;
-    kept = next;
+  return cappedParts(parts, cap).join('\n');
+}
+
+function cappedParts(parts: string[], cap: number): string[] {
+  if (!parts.length) return [];
+  const kept = [truncate(parts[0], cap)];
+  let length = kept[0].length;
+  for (const part of parts.slice(1)) {
+    length += 1 + part.length;
+    if (length > cap) break;
+    kept.push(part);
   }
-  return truncate(kept, cap);
+  return kept;
+}
+
+const PLAN_HANDOVER_CAP = 1500;
+
+function formatPlanHandovers({ handovers, handoverNotice }: PlanHandovers, overrides: HookInjectionOverrides): string {
+  if (!handovers?.length) return '';
+  // Reserve the wrapper before allocating notes. Never truncate the assembled warning or pointers.
+  const template = renderHookInjection('planHandovers', { content: '{{content}}' }, overrides);
+  if (!template.trim()) return '';
+  const [before, after, duplicate] = template.split('{{content}}');
+  let prefix = before;
+  let suffix = after ?? '';
+  if (after === undefined) prefix += '\n';
+  const available = PLAN_HANDOVER_CAP - handoverNotice.length;
+  // Choose visible sources first. A wrapper may use spare space but cannot displace one.
+  const rows = [];
+  let spare = available;
+  for (const { humanId, title, notes } of handovers) {
+    const label = '\n' + truncate(humanId ?? title, 40) + ': ';
+    const quoted = notes.replace(/\r\n|[\r\n\u2028\u2029]/g, '\n> ');
+    const reserve = Math.min(120, label.length + quoted.length);
+    if (reserve > spare) break;
+    rows.push({ label, notes: quoted, reserve });
+    spare -= reserve;
+  }
+  let more = '';
+  while (rows.length < handovers.length) {
+    more = '\n' + (handovers.length - rows.length) + ' more (see plan_get)';
+    if (more.length <= spare) break;
+    spare += rows.pop()!.reserve;
+  }
+  spare -= more.length;
+  if (duplicate !== undefined || prefix.length + suffix.length > spare) {
+    prefix = suffix = '';
+  }
+  const budget = available - prefix.length - suffix.length;
+  let remaining = budget - more.length - rows.reduce((sum, row) => sum + row.label.length, 0);
+  // Allocate shortest first so unused shares flow to longer notes. Render in dependency order.
+  const cut = '… [cut, see plan_get]';
+  [...rows].sort((a, b) => a.notes.length - b.notes.length).forEach((row, i) => {
+    const share = Math.floor(remaining / (rows.length - i));
+    if (row.notes.length > share) row.notes = row.notes.slice(0, share - cut.length) + cut;
+    remaining -= row.notes.length;
+  });
+  const content = handoverNotice + rows.map(row => row.label + row.notes).join('') + more;
+  return prefix + content + suffix;
 }

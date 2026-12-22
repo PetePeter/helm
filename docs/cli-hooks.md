@@ -332,8 +332,26 @@ nothing) is the common case by design:
   Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
   of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local
   models, cmd) still rely on `initialPrompt`, which stays available per CLI. A factory role gets only the mechanical `initialPrompt` items: slash commands and bare key or wait tokens. Free text is *interactive only* by default and skipped. The **Interactive only** toggle on each item row overrides that guess and is stored as `interactiveOnly` only when it differs from it (`initial-prompt-audience.ts`). The **+ Helm session init** item is marked for all roles. `renameCommand` is always sent. Nothing is preloaded
-  wholesale; each source is capped at 800 chars, the whole payload at 2500,
-  and whole parts are dropped from the end before anything is cut mid-line.
+  wholesale. Ordinary context gets 2,500 characters (usually 800 per source,
+  instructions up to 2,500), plus manifesto and role space. After dropping
+  trailing parts to fit, Helm inserts **Plan handovers** at the working plan
+  position even if **Working plan** is off. Up to 1,500 extra characters
+  plus a newline cover the template, notice and live dependency notes.
+  Short notes leave room for longer ones. Use `plan_get` for cut or omitted notes.
+  Injector tests check reply bodies. The following limits and events come
+  from CLI documentation, without live CLI verification.
+  - [Claude Code](https://code.claude.com/docs/en/hooks) and
+    [Codex](https://developers.openai.com/codex/hooks/) report startup,
+    resume, clear, compact and fork. Above 10,000 characters Claude saves
+    the text to a file and shows its path and up to 2,000 leading characters.
+    A long manifesto plus notes can cross this limit. Codex defaults to
+    about 2,500 tokens per handler (`additionalContextLimit`), saving excess
+    output to a file with a head-and-tail preview and path.
+  - [Copilot](https://docs.github.com/en/copilot/reference/hooks-configuration)
+    lists startup, resume and new only. No clear or post-compaction delivery
+    is documented. Flat `additionalContext` contributions that would exceed
+    10 MiB combined are dropped with a warning.
+  - Helm API-tool sessions emit no synthetic SessionStart and miss these notes.
 - **UserPromptSubmit** — for a prompt carrying a `[HELM_MSG]` envelope, the
   inter-session or remote chat rules as additionalContext
   instead of prepended prompt text (dual-path, below); the hint-only

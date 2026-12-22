@@ -800,6 +800,11 @@ export function registerIPCHandlers(
       const plan = owner?.planManager.claimedPlanFor(sessionId);
       return plan ? { humanId: plan.humanId, title: plan.title, status: plan.status } : null;
     },
+    getPlanHandovers: (sessionId) => {
+      const manager = registry.findSessionOwner(sessionId)?.planManager;
+      const plan = manager?.claimedPlanFor(sessionId) ?? manager?.claimedItemFor(sessionId);
+      return manager && plan ? manager.getHandovers(plan.id) : {};
+    },
     getStartablePlans: (dirPath, sessionId) => {
       const owner = sessionId ? registry.findSessionOwner(sessionId) : undefined;
       return owner?.planManager.getStartableForDirectory(dirPath).map((plan) => ({

@@ -173,6 +173,7 @@ vi.mock('../src/session/plan-manager.js', () => ({
   PlanManager: vi.fn(function (this: any) {
     this.on = vi.fn();
     this.claimedPlanFor = vi.fn().mockReturnValue(null);
+    this.claimedItemFor = vi.fn().mockReturnValue(null);
   }),
 }));
 

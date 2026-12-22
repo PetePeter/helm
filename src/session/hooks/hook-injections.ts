@@ -40,6 +40,13 @@ export const HOOK_INJECTION_DEFINITIONS = [
       'Working plan: {{humanId}} "{{title}}" ({{status}}). Complete it with plan_complete when done; session_plan_claim to put it down or take another.',
   },
   {
+    id: 'planHandovers',
+    label: 'Plan handovers',
+    group: 'Session start',
+    description: 'Notes from completed dependencies. Include {{content}} once. Oversized wrappers fall back to the notes alone.',
+    defaultTemplate: '{{content}}',
+  },
+  {
     id: 'openTasks',
     label: 'Open tasks',
     group: 'Session start',
