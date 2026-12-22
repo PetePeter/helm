@@ -82,7 +82,6 @@ function makeService(schedulerManager?: { createTask: ReturnType<typeof vi.fn> }
     ptyManager as unknown as import('../src/session/pty-manager.js').PtyManager,
     configLoader as unknown as import('../src/config/loader.js').ConfigLoader,
     unusedPlanAttachmentManager(),
-    undefined,
     schedulerManager as unknown as import('../src/session/scheduled-task-manager.js').ScheduledTaskManager | undefined,
   );
 
@@ -361,58 +360,6 @@ describe('HelmControlService plan sequences', () => {
     }));
   });
 
-});
-
-describe('HelmControlService effective plan context', () => {
-  it('lists deduped effective context refs for a plan with source metadata', () => {
-    const { service, planManager } = makeService();
-    const plan = {
-      id: 'plan-1',
-      humanId: 'P-0001',
-      dirPath: '/work',
-      title: 'Plan',
-      description: 'Body',
-      status: 'ready',
-      sequenceId: 'seq-1',
-      projectId: 'project-1',
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    (planManager.getItem as ReturnType<typeof vi.fn>).mockReturnValue(plan);
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    (planManager as any).getSequence = vi.fn((id: string) => id === 'seq-1'
-      ? { id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }
-      : null);
-    (planManager.getForDirectory as ReturnType<typeof vi.fn>).mockReturnValue([plan]);
-    (planManager.exportAll as ReturnType<typeof vi.fn>).mockReturnValue({
-      '/work': {
-        dirPath: '/work',
-        items: [plan],
-        dependencies: [],
-        sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }],
-      },
-    });
-    const contextManager = (service as any).contextManager;
-    contextManager.create('project-1', { title: 'Plan only', type: 'Coding' });
-    contextManager.create('project-1', { title: 'Sequence only', type: 'Testing' });
-    contextManager.create('project-1', { title: 'Shared', type: 'Review' });
-    const contexts = contextManager.listForProject('project-1');
-    const planOnly = contexts.find((ctx: any) => ctx.title === 'Plan only');
-    const seqOnly = contexts.find((ctx: any) => ctx.title === 'Sequence only');
-    const shared = contexts.find((ctx: any) => ctx.title === 'Shared');
-    contextManager.bind(planOnly.id, 'plan', 'plan-1');
-    contextManager.bind(seqOnly.id, 'sequence', 'seq-1');
-    contextManager.bind(shared.id, 'plan', 'plan-1');
-    contextManager.bind(shared.id, 'sequence', 'seq-1');
-
-    const result = service.listPlanContexts('P-0001');
-
-    expect(result).toEqual([
-      expect.objectContaining({ id: planOnly.id, type: 'Coding', source: 'plan' }),
-      expect.objectContaining({ id: shared.id, type: 'Review', source: 'both' }),
-      expect.objectContaining({ id: seqOnly.id, type: 'Testing', source: 'sequence' }),
-    ]);
-  });
 });
 
 describe('HelmControlService directory validation', () => {
@@ -840,7 +787,6 @@ describe('HelmControlService.getSessionInfo', () => {
       configLoader as unknown as import('../src/config/loader.js').ConfigLoader,
       unusedPlanAttachmentManager(),
       undefined,
-      undefined,
       projectStore as any,
       skillManager,
       skillAnalyticsManager,
@@ -1117,48 +1063,6 @@ describe('HelmControlService.getPlan', () => {
     expect(Object.prototype.hasOwnProperty.call(result, 'sequence')).toBe(false);
   });
 
-  it('includes lightweight context metadata when the plan has bound or inherited contexts', () => {
-    const { service, planManager } = makeService();
-    const plan = {
-      id: 'plan-1',
-      humanId: 'P-0001',
-      dirPath: '/work',
-      title: 'Task',
-      description: 'Desc',
-      status: 'ready',
-      sequenceId: 'seq-1',
-      projectId: 'project-1',
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    (planManager.getItem as ReturnType<typeof vi.fn>).mockReturnValue(plan);
-    (planManager.resolveItemRef as ReturnType<typeof vi.fn>).mockReturnValue({ status: 'found', item: plan });
-    (planManager as any).getSequence = vi.fn((id: string) => id === 'seq-1'
-      ? { id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }
-      : null);
-    (planManager.getForDirectory as ReturnType<typeof vi.fn>).mockReturnValue([plan]);
-    (planManager.exportAll as ReturnType<typeof vi.fn>).mockReturnValue({
-      '/work': {
-        dirPath: '/work',
-        items: [plan],
-        dependencies: [],
-        sequences: [{ id: 'seq-1', projectId: 'project-1', dirPath: '/work', title: 'Sequence', missionStatement: '', order: 0, createdAt: 1, updatedAt: 1 }],
-      },
-    });
-
-    const contextManager = (service as any).contextManager;
-    const seqContext = contextManager.create('project-1', { title: 'Testing Strategy', type: 'Testing', permission: 'readonly' });
-    const planContext = contextManager.create('project-1', { title: 'Draft', type: 'Coding', permission: 'writable' });
-    contextManager.bind(seqContext.id, 'sequence', 'seq-1');
-    contextManager.bind(planContext.id, 'plan', 'plan-1');
-
-    const result = service.getPlan('P-0001') as any;
-
-    expect(result.sequenceContextMetadata).toEqual([
-      { id: planContext.id, title: 'Draft', type: 'Coding', permission: 'writable' },
-      { id: seqContext.id, title: 'Testing Strategy', type: 'Testing', permission: 'readonly' },
-    ]);
-  });
 });
 
 describe('HelmControlService.readSessionTerminal', () => {

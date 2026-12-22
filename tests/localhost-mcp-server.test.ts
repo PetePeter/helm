@@ -59,9 +59,7 @@ function makeService(): HelmControlService {
       description: 'Desc',
       status: 'ready',
       sequenceId: 'seq-1',
-      sequenceContextMetadata: [{ id: 'ctx-1', title: 'Testing Strategy', type: 'Testing', permission: 'readonly' }],
     })),
-    listPlanContexts: vi.fn((_planId: string) => [{ id: 'ctx-1', type: 'Testing', source: 'both' }]),
     getPlanSequence: vi.fn((id: string) => ({ id, dirPath: '/proj', title: 'Sequence', missionStatement: 'Mission', order: 0, createdAt: 1, updatedAt: 1, memberPlanIds: ['p1'], memberHumanIds: ['P-0001'] })),
     createPlan: vi.fn((dirPath: string, title: string, description: string, type?: string) => ({ id: 'created', dirPath, title, description, status: 'ready', ...(type ? { type } : {}) })),
     updatePlan: vi.fn((id: string, updates: { title?: string; description?: string; type?: string | null }) => ({ id, dirPath: '/proj', title: updates.title ?? 'Task', description: updates.description ?? 'Desc', status: 'ready', ...(updates.type ? { type: updates.type } : {}) })),
@@ -70,15 +68,6 @@ function makeService(): HelmControlService {
     setPlanState: vi.fn((id: string, status: string) => ({ id, dirPath: '/proj', title: 'Task', description: 'Desc', status })),
     linkPlans: vi.fn(),
     unlinkPlans: vi.fn(),
-    listContexts: vi.fn((projectId: string) => [{ id: 'ctx-1', projectId, title: 'Testing Strategy', type: 'Testing', permission: 'readonly', content: 'Use vitest', x: null, y: null, createdAt: 1, updatedAt: 1, sequenceIds: ['seq-1'], planIds: ['p1'] }]),
-    getContext: vi.fn((id: string) => ({ id, projectId: 'proj-1', title: 'Testing Strategy', type: 'Testing', permission: 'readonly', content: 'Use vitest', x: null, y: null, createdAt: 1, updatedAt: 1, sequenceIds: ['seq-1'], planIds: ['p1'] })),
-    createContext: vi.fn((input: Record<string, unknown>) => ({ id: 'ctx-1', createdAt: 1, updatedAt: 1, x: null, y: null, content: '', type: 'Knowledge', permission: 'readonly', ...input })),
-    updateContext: vi.fn((id: string, updates: Record<string, unknown>) => ({ id, projectId: 'proj-1', title: 'Updated Context', type: 'Knowledge', permission: 'readonly', content: '', x: null, y: null, createdAt: 1, updatedAt: 2, ...updates })),
-    deleteContext: vi.fn(() => true),
-    appendContext: vi.fn((id: string, text: string) => ({ id, projectId: 'proj-1', title: 'Running Notes', type: 'Knowledge', permission: 'writable', content: `Before\n\n${text}`, x: null, y: null, createdAt: 1, updatedAt: 2 })),
-    setContextPosition: vi.fn((id: string, x: number | null, y: number | null) => ({ id, projectId: 'proj-1', title: 'Visual Anchor', type: 'Knowledge', permission: 'readonly', content: '', x, y, createdAt: 1, updatedAt: 2 })),
-    bindContext: vi.fn(() => true),
-    unbindContext: vi.fn(() => true),
     listPlanAttachments: vi.fn(() => [{ id: 'a1', planId: 'p1', filename: 'note.txt', sizeBytes: 5, relativePath: 'p1/a1.txt', createdAt: 1, updatedAt: 1 }]),
     addPlanAttachment: vi.fn((planId: string, input: { filePath: string; contentType?: string }) => {
       const filename = input.filePath.split('/').pop() ?? input.filePath.split('\\').pop() ?? 'file';
@@ -293,8 +282,6 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     expect(toolsJson.result.tools.some((tool: { name: string }) => tool.name === 'restart_helm')).toBe(false);
     const skillsUpdateTool = toolsJson.result.tools.find((tool: { name: string }) => tool.name === 'skill_update');
     const skillsDeleteTool = toolsJson.result.tools.find((tool: { name: string }) => tool.name === 'skill_delete');
-    const contextBindTool = toolsJson.result.tools.find((tool: { name: string }) => tool.name === 'context_bind');
-    const contextUnbindTool = toolsJson.result.tools.find((tool: { name: string }) => tool.name === 'context_unbind');
     expect(planCreateTool.description).toContain('Problem Statement');
     expect(planCreateTool.description).toContain('Acceptance Criteria');
     expect(planCreateTool.description).toContain('QUESTION:');
@@ -336,8 +323,6 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     expect(skillsUpdateTool!.inputSchema.properties.projectIds).toEqual({ type: 'array', items: { type: 'string' } });
     expect(skillsDeleteTool!.description).toContain('Delete');
     expect(skillsDeleteTool!.inputSchema.required).toEqual(['id']);
-    expect(contextBindTool!.description).toContain('plan or sequence');
-    expect(contextUnbindTool!.description).toContain('without deleting');
   });
 
   it('lists phone chat and call tools and delivers chat when only mobile is registered', async () => {
@@ -699,116 +684,6 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     });
     const json = await response.json();
     expect(json.error.message).toContain('either id or type');
-  });
-
-  it('dispatches context tools through the MCP surface', async () => {
-    const service = makeService();
-    const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-    servers.push(server);
-    await server.start();
-    const port = server.getAddress()!.port;
-
-    const listResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 34,
-      method: 'tools/call',
-      params: {
-        name: 'context_list',
-        arguments: { projectId: 'proj-1' },
-      },
-    });
-    const listJson = await listResponse.json();
-    expect((service.listContexts as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('proj-1');
-    expect(toolPayload(listJson).items[0].id).toBe('ctx-1');
-
-    const createResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 35,
-      method: 'tools/call',
-      params: {
-        name: 'context_create',
-        arguments: { projectId: 'proj-1', title: 'Testing Strategy', permission: 'readonly' },
-      },
-    });
-    const createJson = await createResponse.json();
-    expect((service.createContext as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith({
-      projectId: 'proj-1',
-      title: 'Testing Strategy',
-      permission: 'readonly',
-    });
-    expect(toolPayload(createJson).title).toBe('Testing Strategy');
-
-    const bindResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 38,
-      method: 'tools/call',
-      params: {
-        name: 'context_bind',
-        arguments: { id: 'ctx-1', targetType: 'sequence', targetId: 'seq-1' },
-      },
-    });
-    const bindJson = await bindResponse.json();
-    expect((service.bindContext as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('ctx-1', 'sequence', 'seq-1');
-    expect(toolPayload(bindJson).bound).toBe(true);
-
-    const unbindResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 39,
-      method: 'tools/call',
-      params: {
-        name: 'context_unbind',
-        arguments: { id: 'ctx-1', targetType: 'sequence', targetId: 'seq-1' },
-      },
-    });
-    const unbindJson = await unbindResponse.json();
-    expect((service.unbindContext as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('ctx-1', 'sequence', 'seq-1');
-    expect(toolPayload(unbindJson).unbound).toBe(true);
-  });
-
-  it('dispatches effective plan context listing through the MCP surface', async () => {
-    const service = makeService();
-    const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-    servers.push(server);
-    await server.start();
-    const port = server.getAddress()!.port;
-
-    const response = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 36,
-      method: 'tools/call',
-      params: {
-        name: 'plan_context_list',
-        arguments: { planId: 'P-0001' },
-      },
-    });
-    const json = await response.json();
-    expect((service.listPlanContexts as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('P-0001');
-    expect(toolPayload(json).items).toEqual([{ id: 'ctx-1', type: 'Testing', source: 'both' }]);
-  });
-
-  it('plan_get includes lightweight context metadata in its structured response', async () => {
-    const service = makeService();
-    const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-    servers.push(server);
-    await server.start();
-    const port = server.getAddress()!.port;
-
-    const response = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 37,
-      method: 'tools/call',
-      params: {
-        name: 'plan_get',
-        arguments: { uuid: 'P-0001' },
-      },
-    });
-    const json = await response.json();
-
-    expect((service.getPlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('P-0001');
-    expect(toolPayload(json).sequenceId).toBe('seq-1');
-    expect(toolPayload(json).sequenceContextMetadata).toEqual([
-      { id: 'ctx-1', title: 'Testing Strategy', type: 'Testing', permission: 'readonly' },
-    ]);
   });
 
   it('plan_get_id converts humanId to uuid format', async () => {

@@ -170,5 +170,5 @@ functions, so it has no direct dependency on `PtyManager` or
   a fixed settle delay after a *reset*, not held across a compaction.
 - **Pattern matcher schedules** — reactive to CLI *output text*; a handover is
   armed by an explicit tool call and triggered by silence.
-- **Memory / context nodes** — durable and project-scoped. A handover is
+- **Memory** — durable and project-scoped. A handover is
   session-scoped and lives for minutes.

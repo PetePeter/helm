@@ -220,7 +220,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_get',
     title: 'Get Plan',
-    description: 'Get a single plan item by UUID, including available handovers from direct finished prerequisites. Before implementation, use this with plan_context_list to inspect the plan and effective context refs; fetch full context just-in-time with context_get only when it is relevant to the current phase. To convert a P-00xx human-readable ID to UUID, use plan_get_id first.',
+    description: 'Get a single plan item by UUID, including available handovers from direct finished prerequisites. Before implementation, use this to inspect the plan. To convert a P-00xx human-readable ID to UUID, use plan_get_id first.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -366,17 +366,6 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
-    name: 'plan_context_list',
-    title: 'List Effective Plan Context',
-    description: 'List the effective context refs for one plan by UUID or P-00xx human-readable ID. This merges direct plan context plus inherited parent-sequence context into one deduped set, with source telling you whether each context comes from the plan, the sequence, or both. Use this before implementing a plan, then call context_get just-in-time only for contexts relevant to the current phase; defer unrelated context such as testing notes until that phase.',
-    inputSchema: {
-      type: 'object',
-      properties: { planId: { type: 'string' } },
-      required: ['planId'],
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'plan_nextplan_link',
     title: 'Link Next Plan',
     description: 'Link one plan item as a prerequisite for another by UUID. A plan can have many outgoing links (to many next plans) and many incoming links (from many previous plans). The source plan must complete before the target plan can start. Use this for blocking questions by linking the separate QUESTION plan to the original blocked plan. Use plan_get_id to convert P-00xx format to UUID.',
@@ -407,7 +396,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_list',
     title: 'List Sequences',
-    description: 'List sequence coordination lanes for a directory, or for a specific plan by UUID/P-id, without missionStatement (read it with sequence_get); prefer context_* tools for new durable memory and use expectedUpdatedAt on writes to avoid concurrent overwrite.',
+    description: 'List sequence coordination lanes for a directory, or for a specific plan by UUID/P-id, without missionStatement (read it with sequence_get); use expectedUpdatedAt on writes to avoid concurrent overwrite.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -433,7 +422,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_create',
     title: 'Create Sequence',
-    description: 'Create a first-class sequence coordination lane in a directory. Plans can be assigned to it with sequence_assign; prefer context_* tools for new durable notes.',
+    description: 'Create a first-class sequence coordination lane in a directory. Plans can be assigned to it with sequence_assign.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -448,7 +437,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_update',
     title: 'Update Sequence',
-    description: 'Update sequence title, mission, or order. Prefer context_* tools for new durable memory. Pass expectedUpdatedAt from sequence_list/get-style responses for mutex-style protection against concurrent LLM writes.',
+    description: 'Update sequence title, mission, or order. Pass expectedUpdatedAt from sequence_list/get-style responses for mutex-style protection against concurrent LLM writes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -490,7 +479,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_cleanup_counts',
     title: 'Plan Cleanup Counts',
-    description: 'Count what a directory cleanup would remove: donePlans (eligible for archive), emptySequences (no member plans), unreferencedContexts (no bindings), and unusedContexts (unreferenced or bound only to empty sequences — what sequence_clear_empty followed by context_clear_unreferenced archives). Read-only.',
+    description: 'Count what a directory cleanup would remove: donePlans (eligible for archive) and emptySequences (no member plans). Read-only.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -501,7 +490,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_clear_completed',
     title: 'Clear Completed Plans',
-    description: 'Archive done plans except those with unfinished direct follow-ups (not deleted: keeps its P-number and attachments; releases its context bindings). Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. First step of "Clear unused", before sequence_clear_empty. Returns { archived, kept }.',
+    description: 'Archive done plans except those with unfinished direct follow-ups (not deleted: keeps its P-number and attachments). Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. First step of "Clear unused", before sequence_clear_empty. Returns { archived, kept }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
@@ -512,145 +501,11 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'sequence_clear_empty',
     title: 'Clear Empty Sequences',
-    description: 'Archive every sequence in the directory that has no live member plans, releasing its context bindings. Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. Run before context_clear_unreferenced to also archive contexts bound only to those sequences. Returns { archived }.',
+    description: 'Archive every sequence in the directory that has no live member plans. Archived items leave plan lists, sequences and dependency logic but stay findable by id / P-number. Returns { archived }.',
     inputSchema: {
       type: 'object',
       properties: { dirPath: { type: 'string' } },
       required: ['dirPath'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_clear_unreferenced',
-    title: 'Clear Unreferenced Contexts',
-    description: 'Archive every context node in the directory project that has no plan or sequence bindings. Archived contexts leave context_list but stay readable via context_get. Returns { archived }.',
-    inputSchema: {
-      type: 'object',
-      properties: { dirPath: { type: 'string' } },
-      required: ['dirPath'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_list',
-    title: 'List Context Nodes',
-    description: 'List project-level context nodes without their bodies (read one with context_get). Use project_list first when you need the projectId for a directory or repo.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string' },
-      },
-      required: ['projectId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_create',
-    title: 'Create Context Node',
-    description: 'Create a project-level context node. Context nodes can later be associated with plans or sequences, while agents retrieve the full content through context_get only when needed.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string' },
-        title: { type: 'string' },
-        type: { type: 'string' },
-        permission: { type: 'string', enum: ['readonly', 'writable'] },
-        content: { type: 'string' },
-        x: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-        y: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-      },
-      required: ['projectId', 'title'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_update',
-    title: 'Update Context Node',
-    description: 'Update a context node by ID. This can change the title, free-text type, permission mode, content, or stored position. Pass expectedUpdatedAt from the last read to enforce mutex-safe writes and reject stale updates.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        title: { type: 'string' },
-        type: { type: 'string' },
-        permission: { type: 'string', enum: ['readonly', 'writable'] },
-        content: { type: 'string' },
-        x: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-        y: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-        expectedUpdatedAt: { type: 'number' },
-      },
-      required: ['id'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_delete',
-    title: 'Delete Context Node',
-    description: 'Delete a context node by ID and remove all of its plan and sequence bindings.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-      },
-      required: ['id'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_get',
-    title: 'Get Context Node',
-    description: 'Fetch a context node by ID, including full content. Use this after inspecting plan_context_list or context_list.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-      },
-      required: ['id'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_set_position',
-    title: 'Set Context Position',
-    description: 'Persist the X/Y canvas position for a context node so user-placed context cards stay where they were dragged.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        x: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-        y: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-      },
-      required: ['id', 'x', 'y'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_bind',
-    title: 'Bind Context Node',
-    description: 'Associate an existing context node with a plan or sequence in the same directory so it appears in effective plan/sequence context lists.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        targetType: { type: 'string', enum: ['sequence', 'plan'] },
-        targetId: { type: 'string' },
-      },
-      required: ['id', 'targetType', 'targetId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'context_unbind',
-    title: 'Unbind Context Node',
-    description: 'Remove one plan or sequence association from an existing context node without deleting the context itself.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        targetType: { type: 'string', enum: ['sequence', 'plan'] },
-        targetId: { type: 'string' },
-      },
-      required: ['id', 'targetType', 'targetId'],
       additionalProperties: false,
     },
   },
@@ -723,7 +578,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'project_create',
     title: 'Create Project',
-    description: 'Register a new project (working directory) so it becomes a valid target for plan_create, sequence_create, and context_create. The directory must exist on disk and must not already be registered (as a canonical or alternate path). Changes are persisted immediately. Note: the running app loads projects once at startup — a helm_restart may be required before the new directory is accepted by other tools.',
+    description: 'Register a new project (working directory) so it becomes a valid target for plan_create and sequence_create. The directory must exist on disk and must not already be registered (as a canonical or alternate path). Changes are persisted immediately. Note: the running app loads projects once at startup — a helm_restart may be required before the new directory is accepted by other tools.',
     inputSchema: {
       type: 'object',
       properties: {

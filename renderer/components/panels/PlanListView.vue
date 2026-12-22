@@ -7,7 +7,6 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../../src/types/plan.js';
-import type { ContextBindingTargetType, ContextNode } from '../../../src/types/context.js';
 import PlanListRow from './PlanListRow.vue';
 import { usePanelResize } from '../../composables/usePanelResize.js';
 import { getPlanStatusColor } from '../../state-colors.js';
@@ -24,7 +23,6 @@ const props = defineProps<{
   sequences: PlanSequence[];
   visibleIds: ReadonlySet<string>;
   selectedId: string | null;
-  contexts?: Array<ContextNode & { sequenceIds?: string[]; planIds?: string[] }>;
 }>();
 
 // Linking without drag (the canvas drags), so it also works from the gamepad.
@@ -33,9 +31,6 @@ const emit = defineEmits<{
   editNode: [id: string];
   assignSequence: [planId: string, sequenceId: string | null];
   editSequence: [sequenceId: string];
-  contextBind: [contextId: string, targetType: ContextBindingTargetType, targetId: string];
-  contextUnbind: [contextId: string, targetType: ContextBindingTargetType, targetId: string];
-  contextEdit: [contextId: string];
 }>();
 
 const STATUS_LABEL: Record<string, string> = {
@@ -128,19 +123,6 @@ const { splitterRef: graphSplitterRef, panelRef: graphPaneRef } = usePanelResize
   storageKey: 'plan-list:graph-width', fromRight: true, minWidth: 220,
 });
 
-/** What the side pane manages: the selected sequence, else the selected plan. */
-const bindTarget = computed<{ type: ContextBindingTargetType; id: string } | null>(() =>
-  selectedSequence.value ? { type: 'sequence', id: selectedSequence.value.id }
-    : props.selectedId ? { type: 'plan', id: props.selectedId } : null);
-const isBound = (ctx: { planIds?: string[]; sequenceIds?: string[] }, t: { type: ContextBindingTargetType; id: string }) =>
-  (t.type === 'plan' ? ctx.planIds : ctx.sequenceIds)?.includes(t.id) ?? false;
-const boundContexts = computed(() => bindTarget.value ? (props.contexts ?? []).filter(c => isBound(c, bindTarget.value!)) : []);
-const unboundContexts = computed(() => bindTarget.value ? (props.contexts ?? []).filter(c => !isBound(c, bindTarget.value!)) : []);
-function onBind(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  if (select.value && bindTarget.value) emit('contextBind', select.value, bindTarget.value.type, bindTarget.value.id);
-  select.value = '';
-}
 function onMoveToSequence(event: Event): void {
   if (props.selectedId) emit('assignSequence', props.selectedId, (event.target as HTMLSelectElement).value || null);
 }
@@ -220,9 +202,9 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
         <p v-if="visibleIds.size === 0" class="pl-empty">No plans match the filters.</p>
       </div>
 
-      <div v-if="planListState.graph || bindTarget" ref="graphSplitterRef" class="panel-splitter pl-splitter" role="separator" aria-orientation="vertical" title="Drag to resize" />
-      <aside v-if="planListState.graph || bindTarget" ref="graphPaneRef" class="pl-graph" aria-label="Focus graph">
-        <template v-if="focus || bindTarget">
+      <div v-if="planListState.graph || selectedSequence || focusedPlan" ref="graphSplitterRef" class="panel-splitter pl-splitter" role="separator" aria-orientation="vertical" title="Drag to resize" />
+      <aside v-if="planListState.graph || selectedSequence || focusedPlan" ref="graphPaneRef" class="pl-graph" aria-label="Focus graph">
+        <template v-if="focus || selectedSequence || focusedPlan">
           <h3 v-if="selectedSequence" class="pl-graph__title" :style="{ color: selectedSequence.color }">{{ selectedSequence.title }}</h3>
           <h3 v-else class="pl-graph__title">{{ focusedPlan?.humanId }} chain</h3>
           <p v-if="focus" class="pl-graph__hint">{{ focusIds!.size }} of {{ items.length }} plans · click a node to refocus</p>
@@ -250,7 +232,7 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
             <p>Waits on: {{ (graph.after.get(focusedPlan.id) ?? []).map(labelOf).join(', ') || 'nothing' }} · Unblocks: {{ (graph.before.get(focusedPlan.id) ?? []).map(labelOf).join(', ') || 'nothing' }}</p>
           </div>
           <p v-else-if="selectedSequence" class="pl-graph__hint">{{ selectedSequence.missionStatement }}</p>
-          <div v-if="bindTarget" class="pl-manage">
+          <div v-if="focusedPlan || selectedSequence" class="pl-manage">
             <label v-if="focusedPlan && !selectedSequence" class="pl-manage__row">
               <span>Sequence</span>
               <select class="app-select app-select--secondary focusable" :value="focusedPlan.sequenceId ?? ''" aria-label="Move to sequence" @change="onMoveToSequence">
@@ -258,16 +240,6 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
                 <option v-for="seq in graph.sequences.values()" :key="seq.id" :value="seq.id">{{ seq.title }}</option>
               </select>
             </label>
-            <div class="pl-manage__row"><span>Contexts</span><span v-if="!boundContexts.length" class="pl-graph__hint">none bound</span></div>
-            <div v-for="ctx in boundContexts" :key="ctx.id" class="pl-ctx">
-              <button class="pl-ctx__title focusable" title="Edit context" @click="emit('contextEdit', ctx.id)">{{ ctx.title }}</button>
-              <span class="pl-graph__hint">{{ ctx.type }} · {{ ctx.permission }}</span>
-              <button class="pl-chip focusable" @click="emit('contextUnbind', ctx.id, bindTarget.type, bindTarget.id)">Unbind</button>
-            </div>
-            <select v-if="unboundContexts.length" class="app-select app-select--secondary focusable" aria-label="Bind a context" value="" @change="onBind">
-              <option value="" disabled>Bind a context…</option>
-              <option v-for="ctx in unboundContexts" :key="ctx.id" :value="ctx.id">{{ ctx.title }}</option>
-            </select>
           </div>
         </template>
         <p v-else class="pl-graph__hint">Select a plan or a sequence header to see its chain.</p>
@@ -307,9 +279,6 @@ const focusedPlan = computed(() => props.selectedId ? graph.value.byId.get(props
 .pl-pill { font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid; flex: none; white-space: nowrap; }
 .pl-manage { margin-top: var(--spacing-sm); display: flex; flex-direction: column; gap: var(--spacing-xs); font-size: var(--font-size-sm); }
 .pl-manage__row { display: flex; align-items: center; gap: var(--spacing-sm); color: var(--text-secondary); }
-.pl-ctx { display: flex; align-items: center; gap: var(--spacing-sm); }
-.pl-ctx__title { background: none; border: 0; color: var(--text-primary); cursor: pointer; padding: 0; text-align: left; flex: 1; }
-.pl-ctx__title:hover { color: var(--accent); }
 .pl-empty { color: var(--text-secondary); padding: var(--spacing-md); }
 .pl-graph__title { margin: 0; font-size: var(--font-size-md, 14px); }
 .pl-graph__hint { color: var(--text-secondary); font-size: var(--font-size-sm); margin: 4px 0 var(--spacing-sm); }

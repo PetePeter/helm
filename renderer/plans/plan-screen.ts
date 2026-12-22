@@ -1,6 +1,5 @@
 import { reactive, watch } from 'vue';
 import { isSettablePlanStatus, type PlanDependency, type PlanItem, type PlanSequence, type PlanStatus, type PlanType, type PlanSize } from '../../src/types/plan.js';
-import type { ContextBindingTargetType, ContextNode } from '../../src/types/context.js';
 import type { LayoutNode, LayoutResult } from './plan-layout.js';
 import { computeLayout } from './plan-layout.js';
 import { deliverPromptSequence } from '../sequence-delivery.js';
@@ -17,7 +16,6 @@ import { currentWindowIdentity, windowIdentityKey } from '../window-identity.js'
 import { pathsMatch } from '../session-groups.js';
 import {
   attachmentsClient,
-  contextsClient,
   dialogClient,
   eventsClient,
   incomingClient,
@@ -80,13 +78,10 @@ export const planScreenState = reactive({
   items: [] as PlanItem[],
   deps: [] as PlanDependency[],
   sequences: [] as PlanSequence[],
-  contexts: [] as Array<ContextNode & { sequenceIds?: string[]; planIds?: string[] }>,
   layout: { nodes: [], width: 0, height: 0 } as LayoutResult,
   selectedId: null as string | null,
-  selectedContextId: null as string | null,
   selectedIds: new Set<string>(),
   editingId: null as string | null,
-  editingContextId: null as string | null,
   notice: '',
   relatedFocusRootId: null as string | null,
   relatedFocusIds: new Set<string>(),
@@ -118,7 +113,6 @@ interface WindowCallbacks {
   planEditorOpener: ((sessionId: string, plan: PlanItem, callbacks: PlanEditorCallbacks) => void) | null;
   itemEditorCloser: (() => void) | null;
   itemEditorVisibilityChecker: (() => boolean) | null;
-  contextEditorOpener: ((context: { id: string; title: string; type: string; permission: 'readonly' | 'writable'; content: string; planIds?: string[]; sequenceIds?: string[] }, callbacks: { onSave: (updates: { title: string; content: string; type: string; permission: 'readonly' | 'writable' }) => void; onDelete: () => void; onUnbind?: (targetType: ContextBindingTargetType, targetId: string) => void; onClose?: () => void }) => void) | null;
   planChangesChecker: (() => boolean) | null;
 }
 
@@ -133,7 +127,6 @@ function getWindowCallbacks(): WindowCallbacks {
       planEditorOpener: null,
       itemEditorCloser: null,
       itemEditorVisibilityChecker: null,
-      contextEditorOpener: null,
       planChangesChecker: null,
     });
   }
@@ -160,7 +153,6 @@ export function setPlanEditorOpener(fn: WindowCallbacks['planEditorOpener']) { g
 export function setItemEditorCloser(fn: WindowCallbacks['itemEditorCloser']) { getWindowCallbacks().itemEditorCloser = fn; }
 export function setItemEditorVisibilityChecker(fn: WindowCallbacks['itemEditorVisibilityChecker']) { getWindowCallbacks().itemEditorVisibilityChecker = fn; }
 export function setPlanChangesChecker(fn: WindowCallbacks['planChangesChecker']) { getWindowCallbacks().planChangesChecker = fn; }
-export function setPlanScreenContextEditorOpener(fn: WindowCallbacks['contextEditorOpener']) { getWindowCallbacks().contextEditorOpener = fn; }
 
 function getLayoutNodes(): LayoutNode[] {
   return planScreenState.layout.nodes;
@@ -177,12 +169,6 @@ function getNavigableLayoutNodes(): LayoutNode[] {
 function getSelectedItem(): PlanItem | null {
   return planScreenState.selectedId
     ? planScreenState.items.find((item) => item.id === planScreenState.selectedId) ?? null
-    : null;
-}
-
-function getSelectedContext(): (ContextNode & { sequenceIds?: string[]; planIds?: string[] }) | null {
-  return planScreenState.selectedContextId
-    ? planScreenState.contexts.find((context) => context.id === planScreenState.selectedContextId) ?? null
     : null;
 }
 
@@ -284,7 +270,6 @@ function setPlanData(
   items: PlanItem[],
   deps: PlanDependency[],
   sequences: PlanSequence[] = [],
-  contexts: Array<ContextNode & { sequenceIds?: string[]; planIds?: string[] }> = [],
   options?: SetPlanDataOptions,
 ): void {
   if (!options?.preserveTransientFocus) {
@@ -293,7 +278,6 @@ function setPlanData(
   planScreenState.items = items;
   planScreenState.deps = deps;
   planScreenState.sequences = sequences;
-  planScreenState.contexts = contexts;
   refreshRelatedFocus();
   const filteredItems = getFilteredItems();
   const filteredDeps = getFilteredDeps(deps);
@@ -322,18 +306,14 @@ function syncSelection(): void {
     planScreenState.selectedId = null;
     planScreenState.editingId = null;
   }
-  if (planScreenState.selectedContextId && !planScreenState.contexts.some((context) => context.id === planScreenState.selectedContextId)) {
-    planScreenState.selectedContextId = null;
-  }
 }
 
 async function loadPlanData(dirPath: string, options?: SetPlanDataOptions): Promise<void> {
   const loadToken = ++latestPlanDataLoadToken;
-  const [items, deps, sequences, contexts] = await Promise.all([
+  const [items, deps, sequences] = await Promise.all([
     plansClient.planList(dirPath),
     plansClient.planDeps(dirPath),
     plansClient.planSequenceList?.(dirPath) ?? Promise.resolve([]),
-    contextsClient.planContextList?.(dirPath) ?? Promise.resolve([]),
   ]);
   if (loadToken !== latestPlanDataLoadToken) return;
 
@@ -348,7 +328,7 @@ async function loadPlanData(dirPath: string, options?: SetPlanDataOptions): Prom
 
   planScreenState.attachmentHasAny = attachmentHasAny;
   planScreenState.taskNextChecks = taskNextChecks;
-  setPlanData(items, deps, sequences, contexts, options);
+  setPlanData(items, deps, sequences, options);
 
   syncSelection();
   if (!planScreenState.selectedId && planScreenState.layout.nodes.length > 0) {
@@ -396,17 +376,8 @@ export async function openPlanRef(ref: string): Promise<void> {
 function selectNodeById(id: string | null): void {
   planScreenState.selectedIds.clear();
   planScreenState.selectedId = id;
-  planScreenState.selectedContextId = null;
   if (id === null) {
     planScreenState.editingId = null;
-  }
-}
-
-function selectContextById(id: string | null): void {
-  planScreenState.selectedIds.clear();
-  planScreenState.selectedContextId = id;
-  if (id) {
-    planScreenState.selectedId = null;
   }
 }
 
@@ -457,17 +428,6 @@ function openNodeCompletionEditor(item: PlanItem): void {
   });
 }
 
-function openContextNodeEditor(context: ContextNode & { sequenceIds?: string[]; planIds?: string[] }): void {
-  planScreenState.selectedContextId = context.id;
-  planScreenState.editingContextId = context.id;
-  getWindowCallbacks().contextEditorOpener?.(context, {
-    onSave: (updates) => void onPlanContextSave(context.id, updates),
-    onDelete: () => void onPlanContextDelete(context.id),
-    onUnbind: (targetType, targetId) => void onPlanContextUnbind(context.id, targetType, targetId),
-    onClose: () => { planScreenState.editingContextId = null; },
-  });
-}
-
 function requestDelete(id: string): void {
   const item = planScreenState.items.find((entry) => entry.id === id);
   if (!item) return;
@@ -498,17 +458,6 @@ function requestSequenceDelete(id: string, options?: { includePlans?: boolean })
   });
 }
 
-function requestContextDelete(id: string): void {
-  const context = planScreenState.contexts.find((entry) => entry.id === id);
-  if (!context) return;
-  showPlanDeleteConfirm(context.title, () => {
-    void performContextDelete(id);
-  }, {
-    itemKind: 'context',
-    title: 'Delete Context',
-  });
-}
-
 function closePlannerOverlay(): void {
   overlayMounted = false;
   planScreenState.visible = dockPaneMounted;
@@ -518,13 +467,10 @@ function closePlannerOverlay(): void {
   planScreenState.items = [];
   planScreenState.deps = [];
   planScreenState.sequences = [];
-  planScreenState.contexts = [];
   planScreenState.layout = { nodes: [], width: 0, height: 0 };
   planScreenState.selectedId = null;
-  planScreenState.selectedContextId = null;
   planScreenState.selectedIds.clear();
   planScreenState.editingId = null;
-  planScreenState.editingContextId = null;
   planScreenState.relatedFocusRootId = null;
   planScreenState.relatedFocusIds = new Set();
   setRelatedTransientIds([]);
@@ -537,15 +483,12 @@ function clearPlanDataForSession(): void {
   planScreenState.items = [];
   planScreenState.deps = [];
   planScreenState.sequences = [];
-  planScreenState.contexts = [];
   planScreenState.attachmentHasAny = {};
   planScreenState.taskNextChecks = {};
   planScreenState.layout = { nodes: [], width: 0, height: 0 };
   planScreenState.selectedId = null;
-  planScreenState.selectedContextId = null;
   planScreenState.selectedIds.clear();
   planScreenState.editingId = null;
-  planScreenState.editingContextId = null;
   planScreenState.relatedFocusRootId = null;
   planScreenState.relatedFocusIds = new Set();
   setRelatedTransientIds([]);
@@ -559,16 +502,10 @@ function clearPlanDataForSession(): void {
  */
 function planScreenKeyHandler(ctx: KeyContext): boolean {
   if (ctx.key === 'Escape') {
-    if (planScreenState.editingId || planScreenState.editingContextId) {
+    if (planScreenState.editingId) {
       getWindowCallbacks().itemEditorCloser?.();
       planScreenState.selectedId = null;
-      planScreenState.selectedContextId = null;
       planScreenState.editingId = null;
-      planScreenState.editingContextId = null;
-      return true;
-    }
-    if (planScreenState.selectedContextId) {
-      planScreenState.selectedContextId = null;
       return true;
     }
     if (planScreenState.selectedId) {
@@ -598,11 +535,6 @@ function planScreenKeyHandler(ctx: KeyContext): boolean {
 
   if (ctx.key === 'Delete' && planScreenState.selectedId) {
     requestDelete(planScreenState.selectedId);
-    return true;
-  }
-
-  if (ctx.key === 'Delete' && planScreenState.selectedContextId) {
-    requestContextDelete(planScreenState.selectedContextId);
     return true;
   }
 
@@ -661,7 +593,6 @@ export async function bindPlanScreenToDir(dirPath: string | null): Promise<void>
   clearPlanDataForSession();
   planScreenState.currentDir = dirPath;
   planScreenState.editingId = null;
-  planScreenState.editingContextId = null;
   hidePlanDeleteConfirm();
   getWindowCallbacks().itemEditorCloser?.();
   await loadPlanData(dirPath);
@@ -700,10 +631,6 @@ export function getCurrentPlanDirPath(): string | null {
 
 export function getSelectedPlanId(): string | null {
   return planScreenState.selectedId;
-}
-
-export function getSelectedContextId(): string | null {
-  return planScreenState.selectedContextId;
 }
 
 export function handlePlanScreenDpad(dir: string): boolean {
@@ -762,11 +689,6 @@ export function handlePlanScreenAction(button: string): boolean {
     return button === 'A' || button === 'X' || button === 'Y';
   }
   if (button === 'A') {
-    if (planScreenState.selectedContextId) {
-      const ctx = planScreenState.contexts.find((c) => c.id === planScreenState.selectedContextId);
-      if (ctx) openContextNodeEditor(ctx);
-      return true;
-    }
     if (planScreenState.selectedId) {
       const item = getSelectedItem();
       if (item) openNodeEditor(item);
@@ -779,9 +701,7 @@ export function handlePlanScreenAction(button: string): boolean {
   }
 
   if (button === 'X') {
-    if (planScreenState.selectedContextId) {
-      requestContextDelete(planScreenState.selectedContextId);
-    } else if (planScreenState.selectedId) {
+    if (planScreenState.selectedId) {
       requestDelete(planScreenState.selectedId);
     }
     return true;
@@ -893,32 +813,13 @@ async function handleApplyFromCanvas(item: PlanItem): Promise<void> {
   }
 }
 
-async function handleAddNode(options?: { fromShortcut?: boolean; kind?: 'plan' | 'context' }): Promise<void> {
+async function handleAddNode(options?: { fromShortcut?: boolean }): Promise<void> {
   if (planScreenState.editingId && options?.fromShortcut) {
     showBriefNotice('Finish or cancel current edits before creating a new plan');
     return;
   }
 
   try {
-    if (options?.kind === 'context') {
-      const created = await contextsClient.planContextCreate?.(planScreenState.currentDir, {
-        title: 'New Context',
-        type: 'Knowledge',
-        permission: 'readonly',
-        content: '',
-        x: null,
-        y: null,
-      });
-      const createdId = created && typeof created === 'object' && 'id' in created ? String(created.id) : null;
-      await refreshCanvas({ preserveTransientFocus: true });
-      if (createdId) {
-        selectContextById(createdId);
-        const createdCtx = planScreenState.contexts.find((c) => c.id === createdId);
-        if (createdCtx) openContextNodeEditor(createdCtx);
-      }
-      return;
-    }
-
     const created = await plansClient.planCreate(planScreenState.currentDir, 'New Plan', '');
     const createdId = created && typeof created === 'object' && 'id' in created ? String(created.id) : null;
     if (createdId && planScreenState.relatedFocusRootId) {
@@ -983,9 +884,7 @@ async function handleExportDirectory(): Promise<void> {
 }
 
 /**
- * One-click "Clear unused": archives completed plans, then empty sequences, then
- * unreferenced contexts (P-2600). The order matters — archiving a sequence releases its
- * context bindings, which is what makes those contexts unreferenced.
+ * One-click "Clear unused": archives completed plans, then empty sequences.
  */
 async function handleCleanup(): Promise<void> {
   const dirPath = planScreenState.currentDir;
@@ -994,7 +893,6 @@ async function handleCleanup(): Promise<void> {
     const lines = [
       { count: counts.donePlans, noun: 'completed plan' },
       { count: counts.emptySequences, noun: 'empty sequence' },
-      { count: counts.unusedContexts, noun: 'unreferenced context' },
     ].filter((line) => line.count > 0);
     if (lines.length === 0) {
       showBriefNotice('Nothing to clear');
@@ -1008,7 +906,6 @@ async function handleCleanup(): Promise<void> {
     setBulkCleanupCallback(async () => {
       await plansClient.planClearCompleted(dirPath);
       await plansClient.planClearEmptySequences(dirPath);
-      await plansClient.planClearUnreferencedContexts(dirPath);
       await refreshCanvas();
     });
   } catch (err) {
@@ -1056,10 +953,6 @@ export function onPlanNodeComplete(id: string): void {
 
 export function onPlanAddNode(): Promise<void> {
   return handleAddNode();
-}
-
-export function onPlanAddContext(): Promise<void> {
-  return handleAddNode({ kind: 'context' });
 }
 
 export function onPlanAddDependency(fromId: string, toId: string): Promise<void> {
@@ -1141,69 +1034,6 @@ export async function onPlanDeleteSequenceWithPlans(id: string): Promise<void> {
 
 async function performSequenceDeleteWithPlans(id: string): Promise<void> {
   await plansClient.planSequenceDeleteWithPlans?.(id);
-  await refreshCanvas();
-}
-
-export function onPlanContextClick(id: string): void {
-  selectContextById(id);
-}
-
-export function onPlanContextEdit(id: string): void {
-  const context = planScreenState.contexts.find((c) => c.id === id);
-  if (!context) return;
-  openContextNodeEditor(context);
-}
-
-export async function onPlanContextMove(id: string, x: number | null, y: number | null): Promise<void> {
-  await contextsClient.planContextSetPosition?.(id, x, y);
-  await refreshCanvas();
-}
-
-export async function onPlanContextBind(id: string, sequenceId: string): Promise<void> {
-  await contextsClient.planContextBind?.(id, 'sequence', sequenceId);
-  await refreshCanvas();
-}
-
-export async function onPlanContextBindTarget(id: string, targetType: ContextBindingTargetType, targetId: string): Promise<void> {
-  await contextsClient.planContextBind?.(id, targetType, targetId);
-  await refreshCanvas();
-}
-
-export async function onPlanContextUnbind(id: string, targetType: ContextBindingTargetType, targetId: string): Promise<void> {
-  await contextsClient.planContextUnbind?.(id, targetType, targetId);
-  await refreshCanvas();
-}
-
-export function onPlanContextSelectPlan(planId: string): void {
-  selectNodeById(planId);
-}
-
-export async function onPlanContextSave(
-  id: string,
-  updates: { title?: string; type?: string; permission?: 'readonly' | 'writable'; content?: string },
-  pendingUnbinds: Array<{ targetType: ContextBindingTargetType; targetId: string }> = [],
-): Promise<void> {
-  await contextsClient.planContextUpdate?.(id, updates);
-  for (const entry of pendingUnbinds) {
-    await contextsClient.planContextUnbind?.(id, entry.targetType, entry.targetId);
-  }
-  await refreshCanvas();
-  selectContextById(id);
-}
-
-export async function onPlanContextDelete(id: string): Promise<void> {
-  requestContextDelete(id);
-}
-
-async function performContextDelete(id: string): Promise<void> {
-  const deleted = await contextsClient.planContextDelete?.(id);
-  if (!deleted) {
-    showBriefNotice('Could not delete context');
-    return;
-  }
-  if (planScreenState.selectedContextId === id) {
-    planScreenState.selectedContextId = null;
-  }
   await refreshCanvas();
 }
 

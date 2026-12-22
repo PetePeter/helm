@@ -28,6 +28,7 @@ import { MobileDeviceStore } from '../src/mobile/mobile-device-store.js';
 import { PeerRateLimiter } from '../src/mcp/peer/rate-limiter.js';
 import { isMobileSessionId, deviceIdFromMobileSessionId } from '../src/mobile/mobile-identity.js';
 import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
+import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import type { AuthContext } from '../src/mcp/tools/types.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -366,6 +367,26 @@ describe('MobileGate — uniform denials', () => {
 });
 
 describe('MobileGate — permitted-tool discovery', () => {
+  it('returns an ordinary error when an older phone calls a removed, saved tool', async () => {
+    const { gate, deviceId } = build(['context_get', 'session_list'], {
+      dispatchImpl: (method, params, ctx) => callMcpTool(
+        {} as Parameters<typeof callMcpTool>[0],
+        method,
+        params as Record<string, unknown>,
+        ctx,
+      ),
+    });
+    const result = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as {
+      tools: Array<{ name: string }>;
+    };
+
+    expect(result.tools.map(tool => tool.name)).toEqual(['session_list']);
+    await expect(gate.handle(deviceId, 'context_get', { id: 'legacy' })).rejects.toMatchObject({
+      code: -32000,
+      message: 'Unknown tool: context_get',
+    });
+  });
+
   it('discovers and dispatches the keep-warm tool when a phone is allowed to use it', async () => {
     const { gate, deviceId, calls } = build(['session_set_keep_warm']);
     const result = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as {

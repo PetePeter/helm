@@ -1,6 +1,6 @@
 /**
  * Tool definition surface tests (P-0343).
- * Verifies append tools are absent and context_update has expectedUpdatedAt.
+ * Verifies retired append tools are absent from the supported tool surface.
  */
 import { describe, it, expect } from 'vitest';
 import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
@@ -8,8 +8,13 @@ import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 const names = MCP_TOOLS.map((t) => t.name);
 
 describe('MCP tool definitions (P-0343)', () => {
-  it('context_append is absent from tool list', () => {
-    expect(names).not.toContain('context_append');
+  it('does not publish retired context node tools', () => {
+    for (const name of [
+      'context_create', 'context_get', 'context_list', 'context_update', 'context_delete',
+      'context_append', 'context_set_position', 'context_bind', 'context_unbind', 'plan_context_list',
+    ]) {
+      expect(names).not.toContain(name);
+    }
   });
 
   it('sequence_memory_append is absent from tool list', () => {
@@ -17,18 +22,6 @@ describe('MCP tool definitions (P-0343)', () => {
     for (const tool of MCP_TOOLS.filter(t => t.name.startsWith('sequence_'))) {
       expect(tool.inputSchema.properties).not.toHaveProperty('sharedMemory');
     }
-  });
-
-  it('context_update includes expectedUpdatedAt in schema', () => {
-    const def = MCP_TOOLS.find((t) => t.name === 'context_update');
-    expect(def).toBeDefined();
-    expect(def!.inputSchema.properties).toHaveProperty('expectedUpdatedAt');
-  });
-
-  it('context_update expectedUpdatedAt is not required', () => {
-    const def = MCP_TOOLS.find((t) => t.name === 'context_update');
-    const required: string[] = def!.inputSchema.required ?? [];
-    expect(required).not.toContain('expectedUpdatedAt');
   });
 
   it('documents checking a new session after spawn', () => {

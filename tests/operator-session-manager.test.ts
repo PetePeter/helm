@@ -246,7 +246,7 @@ describe('operator guide', () => {
   it('lists the read-only lookups, including tool_list for CLI types', () => {
     for (const tool of [
       'plan_list', 'plan_get', 'plan_summary', 'sequence_list', 'sequence_get',
-      'session_list', 'session_get', 'context_list', 'context_get', 'scheduler_list',
+      'session_list', 'session_get', 'scheduler_list',
       'memory_search', 'memory_get', 'skill_list', 'directory_list', 'project_list', 'tool_list',
     ]) {
       expect(guide).toContain(tool);

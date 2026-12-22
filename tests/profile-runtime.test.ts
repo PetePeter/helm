@@ -122,8 +122,6 @@ describe('ProfileRuntime', () => {
     };
     runtimeA.sessionManager.addSession(sessionA);
     const planA = runtimeA.planManager.create(projectA.canonicalPath, 'A plan', 'isolated');
-    const contextA = runtimeA.contextManager.create(projectA.id, { title: 'A context', content: 'private' });
-    runtimeA.contextManager.bind(contextA.id, 'plan', planA.id);
     runtimeA.scheduledTaskManager.createTask({
       title: 'A task', planIds: [planA.id], initialPrompt: 'run', cliType: 'test',
       scheduledTime: new Date(Date.now() + 120_000), dirPath: projectA.canonicalPath,
@@ -159,7 +157,6 @@ describe('ProfileRuntime', () => {
     expect(runtimeB.sessionManager.getAllSessions().map(session => session.id)).toEqual(['session-b']);
     expect(runtimeB.planManager.getForDirectory(projectB.canonicalPath)).toEqual([planB]);
     expect(runtimeB.planManager.getForDirectory(projectA.canonicalPath)).toEqual([]);
-    expect(runtimeB.contextManager.listForProject(projectA.id)).toEqual([]);
     expect(runtimeB.scheduledTaskManager.listTasks()).toEqual([]);
     expect(runtimeB.scheduledTaskHistoryManager.list()).toEqual([]);
     expect(runtimeB.messManager.check('session-b').new).toBe(0);

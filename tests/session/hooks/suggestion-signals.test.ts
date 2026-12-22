@@ -7,8 +7,8 @@
  *   score. A suggestion→fetch→weight→suggestion loop must never be able to
  *   promote an irrelevant item over the line; see docs/cli-hooks.md, G5.
  * - Adjacency evidence: memory_graph edges to a passer, plus workspace
- *   membership (a memory whose plan is the session's claimed plan, a sequence
- *   sibling, or shares a bound context node). Bounded per anchor and overall.
+ *   membership (a memory whose plan is the session's claimed plan or a
+ *   sequence sibling). Bounded per anchor and overall.
  * - Weights are configuration: an override must visibly change the ordering.
  * - With every signal at zero the output equals bare BM25 exactly — that is
  *   the fresh-install guarantee.

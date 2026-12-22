@@ -73,7 +73,6 @@ describe('preload API boundary contract', () => {
       'tools',
       'projects',
       'plans',
-      'contexts',
       'memory',
       'attachments',
       'incoming',

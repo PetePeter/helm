@@ -29,14 +29,6 @@ const mockPlanReadFile = vi.fn();
 const mockPlanClearCompleted = vi.fn();
 const mockPlanCleanupCounts = vi.fn();
 const mockPlanClearEmptySequences = vi.fn();
-const mockPlanClearUnreferencedContexts = vi.fn();
-const mockPlanContextList = vi.fn();
-const mockPlanContextCreate = vi.fn();
-const mockPlanContextUpdate = vi.fn();
-const mockPlanContextDelete = vi.fn();
-const mockPlanContextBind = vi.fn();
-const mockPlanContextUnbind = vi.fn();
-const mockPlanContextSetPosition = vi.fn();
 const mockWriteTempContent = vi.fn();
 const mockDialogShowSaveFile = vi.fn();
 const mockDialogShowOpenFile = vi.fn();
@@ -158,14 +150,6 @@ describe('plan screen bridge', () => {
     mockPlanClearCompleted.mockReset();
     mockPlanCleanupCounts.mockReset();
     mockPlanClearEmptySequences.mockReset();
-    mockPlanClearUnreferencedContexts.mockReset();
-    mockPlanContextList.mockReset();
-    mockPlanContextCreate.mockReset();
-    mockPlanContextUpdate.mockReset();
-    mockPlanContextDelete.mockReset();
-    mockPlanContextBind.mockReset();
-    mockPlanContextUnbind.mockReset();
-    mockPlanContextSetPosition.mockReset();
     mockWriteTempContent.mockReset();
     mockDialogShowSaveFile.mockReset();
     mockDialogShowOpenFile.mockReset();
@@ -174,7 +158,6 @@ describe('plan screen bridge', () => {
     mockHidePlanDeleteConfirm.mockReset();
     mockComputeLayout.mockReset();
     mockPlanSequenceList.mockResolvedValue([]);
-    mockPlanContextList.mockResolvedValue([]);
 
     (window as any).gamepadCli = {
       planList: mockPlanList,
@@ -200,14 +183,6 @@ describe('plan screen bridge', () => {
       planClearCompleted: mockPlanClearCompleted,
       planCleanupCounts: mockPlanCleanupCounts,
       planClearEmptySequences: mockPlanClearEmptySequences,
-      planClearUnreferencedContexts: mockPlanClearUnreferencedContexts,
-      planContextList: mockPlanContextList,
-      planContextCreate: mockPlanContextCreate,
-      planContextUpdate: mockPlanContextUpdate,
-      planContextDelete: mockPlanContextDelete,
-      planContextBind: mockPlanContextBind,
-      planContextUnbind: mockPlanContextUnbind,
-      planContextSetPosition: mockPlanContextSetPosition,
       planAttachmentHasAny: vi.fn().mockResolvedValue({}),
       writeTempContent: mockWriteTempContent,
       dialogShowSaveFile: mockDialogShowSaveFile,
@@ -441,169 +416,6 @@ describe('plan screen bridge', () => {
     expect(mockPlanSequenceUpdate).toHaveBeenCalledWith('seq-1', { title: 'Updated Mission' });
   });
 
-  it('selects a related plan when a context chip targets it', async () => {
-    const mod = await getModule();
-    const items = [planItem('a', 'Plan A'), planItem('b', 'Plan B')];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a', 'b']));
-    mockPlanContextList.mockResolvedValue([
-      {
-        id: 'ctx-1',
-        dirPath: '/test/dir',
-        title: 'Testing Strategy',
-        type: 'Knowledge',
-        permission: 'readonly',
-        content: '',
-        x: null,
-        y: null,
-        createdAt: 1,
-        updatedAt: 1,
-        sequenceIds: [],
-        planIds: ['b'],
-      },
-    ]);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanContextClick('ctx-1');
-    mod.onPlanContextSelectPlan('b');
-
-    expect(mod.getSelectedPlanId()).toBe('b');
-    expect(mod.getSelectedContextId()).toBeNull();
-  });
-
-  it('saves context edits through the planner bridge and keeps the context selected', async () => {
-    const mod = await getModule();
-    const initialContext = {
-      id: 'ctx-1',
-      dirPath: '/test/dir',
-      title: 'Testing Strategy',
-      type: 'Knowledge',
-      permission: 'readonly',
-      content: 'Before',
-      x: null,
-      y: null,
-      createdAt: 1,
-      updatedAt: 1,
-      sequenceIds: [],
-      planIds: [],
-    };
-    const updatedContext = {
-      ...initialContext,
-      title: 'Updated Strategy',
-      content: 'After',
-      updatedAt: 2,
-    };
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanContextList
-      .mockResolvedValueOnce([initialContext])
-      .mockResolvedValueOnce([updatedContext]);
-    mockPlanContextUpdate.mockResolvedValue(updatedContext);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanContextClick('ctx-1');
-    await mod.onPlanContextSave('ctx-1', {
-      title: 'Updated Strategy',
-      content: 'After',
-    });
-
-    expect(mockPlanContextUpdate).toHaveBeenCalledWith('ctx-1', {
-      title: 'Updated Strategy',
-      content: 'After',
-    });
-    expect(mod.getSelectedContextId()).toBe('ctx-1');
-    expect(mod.planScreenState.contexts[0]).toEqual(updatedContext);
-  });
-
-  it('applies pending context unbinds only when context edits are saved', async () => {
-    const mod = await getModule();
-    const initialContext = {
-      id: 'ctx-1',
-      dirPath: '/test/dir',
-      title: 'Testing Strategy',
-      type: 'Knowledge',
-      permission: 'readonly',
-      content: 'Before',
-      x: null,
-      y: null,
-      createdAt: 1,
-      updatedAt: 1,
-      sequenceIds: ['seq-1'],
-      planIds: ['a'],
-    };
-    const updatedContext = {
-      ...initialContext,
-      title: 'Updated Strategy',
-      sequenceIds: [],
-      planIds: [],
-      updatedAt: 2,
-    };
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanContextList
-      .mockResolvedValueOnce([initialContext])
-      .mockResolvedValueOnce([updatedContext]);
-    mockPlanContextUpdate.mockResolvedValue(updatedContext);
-    mockPlanContextUnbind.mockResolvedValue(true);
-
-    await mod.showPlanScreen('/test/dir');
-    expect(mockPlanContextUnbind).not.toHaveBeenCalled();
-
-    await mod.onPlanContextSave('ctx-1', { title: 'Updated Strategy' }, [
-      { targetType: 'plan', targetId: 'a' },
-      { targetType: 'sequence', targetId: 'seq-1' },
-    ]);
-
-    expect(mockPlanContextUpdate).toHaveBeenCalledWith('ctx-1', { title: 'Updated Strategy' });
-    expect(mockPlanContextUnbind).toHaveBeenCalledWith('ctx-1', 'plan', 'a');
-    expect(mockPlanContextUnbind).toHaveBeenCalledWith('ctx-1', 'sequence', 'seq-1');
-    expect(mod.planScreenState.contexts[0]).toEqual(updatedContext);
-  });
-
-  it('routes context deletes through the confirmation bridge and clears the selection after confirm', async () => {
-    const mod = await getModule();
-    const context = {
-      id: 'ctx-1',
-      dirPath: '/test/dir',
-      title: 'Testing Strategy',
-      type: 'Knowledge',
-      permission: 'readonly',
-      content: 'Before',
-      x: null,
-      y: null,
-      createdAt: 1,
-      updatedAt: 1,
-      sequenceIds: [],
-      planIds: [],
-    };
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanContextList
-      .mockResolvedValueOnce([context])
-      .mockResolvedValueOnce([]);
-    mockPlanContextDelete.mockResolvedValue(true);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanContextClick('ctx-1');
-    await mod.onPlanContextDelete('ctx-1');
-
-    expect(mockPlanContextDelete).not.toHaveBeenCalled();
-    expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith(
-      'Testing Strategy',
-      expect.any(Function),
-      expect.objectContaining({ itemKind: 'context', title: 'Delete Context' }),
-    );
-    await mockShowPlanDeleteConfirm.mock.calls[0][1]();
-    await flushAsyncHandlers();
-    expect(mockPlanContextDelete).toHaveBeenCalledWith('ctx-1');
-    expect(mod.getSelectedContextId()).toBeNull();
-    expect(mod.planScreenState.contexts).toEqual([]);
-  });
-
   it('routes sequence deletes through the confirmation bridge', async () => {
     const mod = await getModule();
     const sequence = { id: 'seq-1', title: 'Release Train', missionStatement: '', planIds: [] };
@@ -650,90 +462,6 @@ describe('plan screen bridge', () => {
     expect(mockPlanSequenceDeleteWithPlans).toHaveBeenCalledWith('seq-1');
   });
 
-  it('refreshes bound context metadata after a planner-side bind', async () => {
-    const mod = await getModule();
-    const contextBefore = {
-      id: 'ctx-1',
-      dirPath: '/test/dir',
-      title: 'Testing Strategy',
-      type: 'Knowledge',
-      permission: 'readonly',
-      content: 'Before',
-      x: null,
-      y: null,
-      createdAt: 1,
-      updatedAt: 1,
-      sequenceIds: [],
-      planIds: [],
-    };
-    const contextAfter = {
-      ...contextBefore,
-      sequenceIds: ['seq-1'],
-    };
-    const sequence = {
-      id: 'seq-1',
-      dirPath: '/test/dir',
-      title: 'Mission',
-      missionStatement: '',
-      order: 0,
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockPlanSequenceList.mockResolvedValue([sequence]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanContextList
-      .mockResolvedValueOnce([contextBefore])
-      .mockResolvedValueOnce([contextAfter]);
-    mockPlanContextBind.mockResolvedValue(true);
-
-    await mod.showPlanScreen('/test/dir');
-    await mod.onPlanContextBind('ctx-1', 'seq-1');
-
-    expect(mockPlanContextBind).toHaveBeenCalledWith('ctx-1', 'sequence', 'seq-1');
-    expect(mod.planScreenState.contexts[0]?.sequenceIds).toEqual(['seq-1']);
-  });
-
-  it('creates a context with no bindings via onPlanAddContext', async () => {
-    const mod = await getModule();
-    const createdContext = {
-      id: 'ctx-new',
-      dirPath: '/test/dir',
-      title: 'New Context',
-      type: 'Knowledge',
-      permission: 'readonly' as const,
-      content: '',
-      x: null,
-      y: null,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      sequenceIds: [],
-      planIds: [],
-    };
-    mockPlanList.mockResolvedValue([]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockPlanSequenceList.mockResolvedValue([]);
-    mockPlanContextList
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([createdContext]);
-    mockPlanContextCreate.mockResolvedValue(createdContext);
-    mockComputeLayout.mockReturnValue({ nodes: [], width: 0, height: 0 });
-
-    await mod.showPlanScreen('/test/dir');
-    await mod.onPlanAddContext();
-
-    expect(mockPlanContextCreate).toHaveBeenCalledWith('/test/dir', {
-      title: 'New Context',
-      type: 'Knowledge',
-      permission: 'readonly',
-      content: '',
-      x: null,
-      y: null,
-    });
-    expect(mod.getSelectedContextId()).toBe('ctx-new');
-  });
-
   it('ignores stale planner reloads that resolve after a newer one', async () => {
     const mod = await getModule();
     // Local stand-in for Promise.withResolvers, which requires Node 22+;
@@ -762,7 +490,6 @@ describe('plan screen bridge', () => {
       .mockReturnValueOnce(firstDeps.promise)
       .mockReturnValueOnce(secondDeps.promise);
     mockPlanSequenceList.mockResolvedValue([]);
-    mockPlanContextList.mockResolvedValue([]);
 
     const refreshOne = mod.refreshCanvasIfVisible();
     const refreshTwo = mod.refreshCanvasIfVisible();
@@ -1360,7 +1087,7 @@ describe('plan screen bridge', () => {
   });
 
   describe('bulk cleanup (P-0805)', () => {
-    const counts = { donePlans: 2, emptySequences: 1, unreferencedContexts: 0, unusedContexts: 3 };
+    const counts = { donePlans: 2, emptySequences: 1 };
 
     async function openScreen() {
       const mod = await getModule();
@@ -1385,40 +1112,37 @@ describe('plan screen bridge', () => {
         lines: [
           { count: 2, noun: 'completed plan' },
           { count: 1, noun: 'empty sequence' },
-          { count: 3, noun: 'unreferenced context' },
         ],
       });
       expect(mockPlanClearCompleted).not.toHaveBeenCalled();
       expect(mockPlanClearEmptySequences).not.toHaveBeenCalled();
-      expect(mockPlanClearUnreferencedContexts).not.toHaveBeenCalled();
     });
 
-    it('on confirm, clears completed plans, then sequences, then contexts', async () => {
+    it('on confirm, clears completed plans and then sequences', async () => {
       const mod = await openScreen();
       const order: string[] = [];
       mockPlanClearCompleted.mockImplementation(async () => { order.push('plans'); return 2; });
       mockPlanClearEmptySequences.mockImplementation(async () => { order.push('sequences'); return 1; });
-      mockPlanClearUnreferencedContexts.mockImplementation(async () => { order.push('contexts'); return 3; });
       mod.onPlanCleanup();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       await cleanupCallback!();
 
-      expect(order).toEqual(['plans', 'sequences', 'contexts']);
+      expect(order).toEqual(['plans', 'sequences']);
     });
 
     it('omits zero-count lines from the preview', async () => {
       const mod = await openScreen();
-      mockPlanCleanupCounts.mockResolvedValue({ donePlans: 0, emptySequences: 0, unreferencedContexts: 0, unusedContexts: 3 });
+      mockPlanCleanupCounts.mockResolvedValue({ donePlans: 0, emptySequences: 0 });
       mod.onPlanCleanup();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      expect(bulkCleanup.lines).toEqual([{ count: 3, noun: 'unreferenced context' }]);
+      expect(bulkCleanup.lines).toEqual([]);
     });
 
     it('shows a notice instead of a dialog when there is nothing to clear', async () => {
       const mod = await openScreen();
-      mockPlanCleanupCounts.mockResolvedValue({ donePlans: 0, emptySequences: 0, unreferencedContexts: 0, unusedContexts: 0 });
+      mockPlanCleanupCounts.mockResolvedValue({ donePlans: 0, emptySequences: 0 });
       mod.onPlanCleanup();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1459,7 +1183,6 @@ describe('plan screen keyboard shortcuts', () => {
     (window as any).gamepadCli = {
       planList: vi.fn().mockResolvedValue([]),
       planDeps: vi.fn().mockResolvedValue([]),
-      planContextList: vi.fn().mockResolvedValue([]),
       planSequenceList: vi.fn().mockResolvedValue([]),
       configGetPlanFilters: vi.fn().mockResolvedValue({
         types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },

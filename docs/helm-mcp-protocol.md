@@ -17,7 +17,7 @@ When completing a plan, `plan_complete` documentation should summarize implement
 After completion, inspect `followUpPlans` for each direct follow-up's ID, title and status.
 The next session receives handover notes through `plan_get` or `session_plan_claim`.
 
-Prefer `context_*` tools for durable memory that should survive across sessions. Sequences group related plans into lanes. For new durable notes, decisions, and collected evidence, create context and associate it with the relevant plan or sequence.
+Sequences group related plans into lanes. Use each sequence's mission statement for shared intent and its membership to inspect related plans.
 
 ## Recycle-bin search and restore
 

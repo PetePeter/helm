@@ -996,9 +996,8 @@ export class PlanManager extends EventEmitter {
 
   /**
    * A project's directory is a property of the project record, NOT something inferred from
-   * whatever plans happen to exist. Deriving it by scanning plans/sequences meant a registered
-   * project with no plans yet resolved to null, which blocked context_create on every new
-   * project (chicken-and-egg: contexts needed a plan to exist first).
+   * whatever plans happen to exist. A registered project with no plans must still resolve to its
+   * canonical directory.
    */
   getDirectoryForProject(projectId: string): string | null {
     return this.projectStore?.getById(projectId)?.canonicalPath ?? null;

@@ -67,7 +67,6 @@ export function createProfileRuntimeMcpServiceSet(
     options.ptyManager,
     runtime.configLoader,
     runtime.planAttachmentManager,
-    runtime.contextManager,
     runtime.scheduledTaskManager,
     runtime.projectStore,
     runtime.skillManager,

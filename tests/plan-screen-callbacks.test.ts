@@ -29,13 +29,6 @@ const mockPlanExportDirectory = vi.fn();
 const mockPlanWriteFile = vi.fn();
 const mockPlanReadFile = vi.fn();
 const mockPlanClearCompleted = vi.fn();
-const mockPlanContextList = vi.fn();
-const mockPlanContextCreate = vi.fn();
-const mockPlanContextUpdate = vi.fn();
-const mockPlanContextDelete = vi.fn();
-const mockPlanContextBind = vi.fn();
-const mockPlanContextUnbind = vi.fn();
-const mockPlanContextSetPosition = vi.fn();
 const mockWriteTempContent = vi.fn();
 const mockDialogShowSaveFile = vi.fn();
 const mockDialogShowOpenFile = vi.fn();
@@ -127,13 +120,6 @@ describe('plan screen window-keyed callbacks', () => {
     mockPlanWriteFile.mockReset();
     mockPlanReadFile.mockReset();
     mockPlanClearCompleted.mockReset();
-    mockPlanContextList.mockReset();
-    mockPlanContextCreate.mockReset();
-    mockPlanContextUpdate.mockReset();
-    mockPlanContextDelete.mockReset();
-    mockPlanContextBind.mockReset();
-    mockPlanContextUnbind.mockReset();
-    mockPlanContextSetPosition.mockReset();
     mockWriteTempContent.mockReset();
     mockDialogShowSaveFile.mockReset();
     mockDialogShowOpenFile.mockReset();
@@ -142,7 +128,6 @@ describe('plan screen window-keyed callbacks', () => {
     mockHidePlanDeleteConfirm.mockReset();
     mockComputeLayout.mockReset();
     mockPlanSequenceList.mockResolvedValue([]);
-    mockPlanContextList.mockResolvedValue([]);
 
     (window as any).gamepadCli = {
       planList: mockPlanList,
@@ -165,13 +150,6 @@ describe('plan screen window-keyed callbacks', () => {
       planWriteFile: mockPlanWriteFile,
       planReadFile: mockPlanReadFile,
       planClearCompleted: mockPlanClearCompleted,
-      planContextList: mockPlanContextList,
-      planContextCreate: mockPlanContextCreate,
-      planContextUpdate: mockPlanContextUpdate,
-      planContextDelete: mockPlanContextDelete,
-      planContextBind: mockPlanContextBind,
-      planContextUnbind: mockPlanContextUnbind,
-      planContextSetPosition: mockPlanContextSetPosition,
       planAttachmentHasAny: vi.fn().mockResolvedValue({}),
       writeTempContent: mockWriteTempContent,
       dialogShowSaveFile: mockDialogShowSaveFile,

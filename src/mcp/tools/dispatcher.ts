@@ -22,7 +22,6 @@ import {
   asArtifactKind,
   asArtifactIntent,
   asBoolean,
-  asContextBindingTargetType,
   asMdArtifactKind,
   asOptionalArtifactVersion,
   asOptionalByteCount,
@@ -51,7 +50,6 @@ import {
 import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT, type IdeaStage, type MemoryKind } from '../../types/memory.js';
 import { compactNeighbours } from '../../session/memory-graph.js';
 import {
-  projectContextList,
   projectDirectoryList,
   projectPlanList,
   projectProjectList,
@@ -538,8 +536,6 @@ export async function callMcpTool(
           asString(args.uuid, 'uuid is required'),
           asString(args.documentation, 'documentation is required (minimum 10 characters)'),
         );
-      case 'plan_context_list':
-        return service.listPlanContexts(asString(args.planId, 'planId is required'));
       case 'plan_reopen':
         return requireResult(
           service.reopenPlan(asString(args.uuid, 'uuid is required')),
@@ -601,73 +597,6 @@ export async function callMcpTool(
         return service.clearCompletedPlans(asString(args.dirPath, 'dirPath is required'));
       case 'sequence_clear_empty':
         return service.clearEmptySequences(asString(args.dirPath, 'dirPath is required'));
-      case 'context_clear_unreferenced':
-        return service.clearUnreferencedContexts(asString(args.dirPath, 'dirPath is required'));
-      case 'context_list':
-        return projectContextList(service.listContexts(asString(args.projectId, 'projectId is required')));
-      case 'context_create':
-        return service.createContext({
-          projectId: asString(args.projectId, 'projectId is required'),
-          title: asString(args.title, 'title is required'),
-          ...(typeof args.type === 'string' ? { type: args.type } : {}),
-          ...(args.permission === 'readonly' || args.permission === 'writable' ? { permission: args.permission } : {}),
-          ...(typeof args.content === 'string' ? { content: args.content } : {}),
-          ...(typeof args.x === 'number' || args.x === null ? { x: args.x as number | null } : {}),
-          ...(typeof args.y === 'number' || args.y === null ? { y: args.y as number | null } : {}),
-        });
-      case 'context_update':
-        return service.updateContext(
-          asString(args.id, 'id is required'),
-          {
-            ...(typeof args.title === 'string' ? { title: args.title } : {}),
-            ...(typeof args.type === 'string' ? { type: args.type } : {}),
-            ...(args.permission === 'readonly' || args.permission === 'writable' ? { permission: args.permission } : {}),
-            ...(typeof args.content === 'string' ? { content: args.content } : {}),
-            ...(typeof args.x === 'number' || args.x === null ? { x: args.x as number | null } : {}),
-            ...(typeof args.y === 'number' || args.y === null ? { y: args.y as number | null } : {}),
-          },
-          typeof args.expectedUpdatedAt === 'number' ? args.expectedUpdatedAt : undefined,
-        );
-      case 'context_delete':
-        return {
-          deleted: requireBooleanResult(
-            service.deleteContext(asString(args.id, 'id is required')),
-            `Context not found: ${asString(args.id, 'id is required')}`,
-          ),
-        };
-      case 'context_get':
-        return requireResult(
-          service.getContext(asString(args.id, 'id is required')),
-          `Context not found: ${asString(args.id, 'id is required')}`,
-        );
-      case 'context_set_position':
-        return service.setContextPosition(
-          asString(args.id, 'id is required'),
-          typeof args.x === 'number' || args.x === null ? args.x as number | null : null,
-          typeof args.y === 'number' || args.y === null ? args.y as number | null : null,
-        );
-      case 'context_bind':
-        return {
-          bound: requireBooleanResult(
-            service.bindContext(
-              asString(args.id, 'id is required'),
-              asContextBindingTargetType(args.targetType),
-              asString(args.targetId, 'targetId is required'),
-            ),
-            `Context could not be bound to ${asString(args.targetId, 'targetId is required')}`,
-          ),
-        };
-      case 'context_unbind':
-        return {
-          unbound: requireBooleanResult(
-            service.unbindContext(
-              asString(args.id, 'id is required'),
-              asContextBindingTargetType(args.targetType),
-              asString(args.targetId, 'targetId is required'),
-            ),
-            `Context binding not found for ${asString(args.targetId, 'targetId is required')}`,
-          ),
-        };
       case 'plan_attachment_list':
         return service.listPlanAttachments(asString(args.planId, 'planId is required'));
       case 'plan_attachment_add':

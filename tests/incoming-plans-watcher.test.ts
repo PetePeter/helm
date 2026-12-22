@@ -60,10 +60,6 @@ vi.mock('../src/session/persistence.js', () => ({
   cleanupOrphanDependencies: vi.fn(() => ({ removed: 0, deps: [] })),
   loadPlanSequences: vi.fn(() => []),
   savePlanSequences: vi.fn(),
-  loadPlanContexts: vi.fn(() => []),
-  savePlanContexts: vi.fn(),
-  loadPlanContextBindings: vi.fn(() => []),
-  savePlanContextBindings: vi.fn(),
 }));
 
 import { IncomingPlansWatcher } from '../src/session/incoming-plans-watcher.js';
@@ -274,6 +270,21 @@ describe('IncomingPlansWatcher', () => {
       // (PlanManager.importItem always sets status='ready'; watcher passes item as-is)
       expect(passedItem.status).toBe('coding'); // watcher passes raw status; manager normalises
       expect(onImported).toHaveBeenCalled();
+    });
+
+    it('imports legacy context-bearing files and ignores context data', () => {
+      mockReadFileSync.mockReturnValue(makeValidJson({
+        contexts: [{ id: 'retired-context', content: 'ignored' }],
+        bindings: [{ contextId: 'retired-context', targetId: 'plan-abc-123' }],
+      }));
+      watcher.start();
+
+      getAddCallback()('/config/plans/incoming/legacy-plan.json');
+
+      const imported = planManager.getItem('plan-abc-123') as unknown as Record<string, unknown>;
+      expect(imported).not.toBeNull();
+      expect(imported).not.toHaveProperty('contexts');
+      expect(imported).not.toHaveProperty('bindings');
     });
 
     it('validates a linked idea and forces the imported plan to suggested', () => {

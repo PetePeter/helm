@@ -1026,7 +1026,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   planList: (dirPath: string): Promise<PlanItem[]> =>
     ipcRenderer.invoke('plan:list', dirPath),
 
-  /** Archived plans, sequences and contexts for a directory's project (read-only, newest first) */
+  /** Archived plans and sequences for a directory's project (read-only, newest first) */
   planArchiveList: (dirPath: string): Promise<ArchiveRow[]> =>
     ipcRenderer.invoke('plan:archive-list', dirPath),
 
@@ -1045,12 +1045,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Archive all completed (done) plan items for a directory (P-2600) */
   planClearCompleted: (dirPath: string): Promise<number> =>
     ipcRenderer.invoke('plan:clearCompleted', dirPath),
-  planCleanupCounts: (dirPath: string): Promise<{ donePlans: number; emptySequences: number; unreferencedContexts: number; unusedContexts: number }> =>
+  planCleanupCounts: (dirPath: string): Promise<{ donePlans: number; emptySequences: number }> =>
     ipcRenderer.invoke('plan:cleanup-counts', dirPath),
   planClearEmptySequences: (dirPath: string): Promise<number> =>
     ipcRenderer.invoke('plan:clear-empty-sequences', dirPath),
-  planClearUnreferencedContexts: (dirPath: string): Promise<number> =>
-    ipcRenderer.invoke('plan:clear-unreferenced-contexts', dirPath),
 
   /** Add a dependency edge (fromId must finish before toId can start) */
   planAddDep: (fromId: string, toId: string) =>
@@ -1132,42 +1130,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Delete a sequence and hard-delete all its member plan items */
   planSequenceDeleteWithPlans: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('plan:sequence-delete-with-plans', id),
-
-  /** List context nodes for a directory */
-  planContextList: (dirPath: string) =>
-    ipcRenderer.invoke('plan:context-list', dirPath),
-
-  /** Create a context node */
-  planContextCreate: (
-    dirPath: string,
-    input: { title: string; type?: string; permission?: 'readonly' | 'writable'; content?: string; x?: number | null; y?: number | null },
-  ) => ipcRenderer.invoke('plan:context-create', dirPath, input),
-
-  /** Update a context node */
-  planContextUpdate: (
-    id: string,
-    updates: { title?: string; type?: string; permission?: 'readonly' | 'writable'; content?: string; x?: number | null; y?: number | null },
-  ) => ipcRenderer.invoke('plan:context-update', id, updates),
-
-  /** Delete a context node */
-  planContextDelete: (id: string): Promise<boolean> =>
-    ipcRenderer.invoke('plan:context-delete', id),
-
-  /** Get one context node */
-  planContextGet: (id: string) =>
-    ipcRenderer.invoke('plan:context-get', id),
-
-  /** Persist the X/Y position of a context node */
-  planContextSetPosition: (id: string, x: number | null, y: number | null) =>
-    ipcRenderer.invoke('plan:context-set-position', id, x, y),
-
-  /** Bind a context node to a sequence or plan */
-  planContextBind: (id: string, targetType: 'sequence' | 'plan', targetId: string): Promise<boolean> =>
-    ipcRenderer.invoke('plan:context-bind', id, targetType, targetId),
-
-  /** Unbind a context node from a sequence or plan */
-  planContextUnbind: (id: string, targetType: 'sequence' | 'plan', targetId: string): Promise<boolean> =>
-    ipcRenderer.invoke('plan:context-unbind', id, targetType, targetId),
 
   /** List files attached to a plan */
   planAttachmentList: (planId: string) =>

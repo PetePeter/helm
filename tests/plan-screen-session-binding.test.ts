@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const planList = vi.fn();
 const planDeps = vi.fn();
 const planSequenceList = vi.fn();
-const planContextList = vi.fn();
 const planAttachmentHasAny = vi.fn();
 const fakeState = {
   activeSessionId: 'session-a',
@@ -62,14 +61,12 @@ beforeEach(() => {
   planList.mockReset();
   planDeps.mockReset().mockResolvedValue([]);
   planSequenceList.mockReset().mockResolvedValue([]);
-  planContextList.mockReset().mockResolvedValue([]);
   planAttachmentHasAny.mockReset().mockResolvedValue({});
   (window as any).helmPlatform = 'win32';
   (window as any).gamepadCli = {
     planList,
     planDeps,
     planSequenceList,
-    planContextList,
     planAttachmentHasAny,
     configGetPlanFilters: vi.fn().mockResolvedValue({}),
     configSetPlanFilters: vi.fn().mockResolvedValue(undefined),

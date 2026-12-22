@@ -118,7 +118,7 @@ function createService(
 ) {
   const service = new HelmControlService(
     runtime.planManager, runtime.sessionManager, pty, runtime.configLoader,
-    runtime.planAttachmentManager, runtime.contextManager, runtime.scheduledTaskManager,
+    runtime.planAttachmentManager, runtime.scheduledTaskManager,
     runtime.projectStore, runtime.skillManager, runtime.skillAnalyticsManager,
   );
   service.setArtifactManager(runtime.artifactManager, runtime.artifactAttachmentManager);

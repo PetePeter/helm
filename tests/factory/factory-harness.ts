@@ -121,7 +121,7 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   };
   const service = new HelmControlService(
     planManager, sessionManager as never, ptyManager as never, configLoader as never,
-    unusedPlanAttachmentManager(), undefined, undefined, projectStore,
+    unusedPlanAttachmentManager(), undefined, projectStore,
   );
   services.push(service);
   service.setRoleManager(roles);

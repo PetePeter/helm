@@ -3,9 +3,8 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlanManager } from '../src/session/plan-manager.js';
-import { ContextManager } from '../src/session/context-manager.js';
 import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
-import { clearCompletedPlans, clearEmptySequences, clearUnreferencedContexts } from '../src/session/plan-cleanup.js';
+import { clearCompletedPlans, clearEmptySequences } from '../src/session/plan-cleanup.js';
 import { buildArchiveList, filterArchive, type ArchiveRow } from '../src/session/archive-list.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -25,33 +24,30 @@ function setup() {
   const paths = getProfilePersistencePaths(mkdtempSync(join(tmpdir(), 'p2601-')));
   mkdirSync(paths.plansDir, { recursive: true });
   const planManager = new PlanManager(projectStore, paths);
-  return { planManager, contextManager: new ContextManager(planManager, paths) };
+  return planManager;
 }
 
-function archiveOf(planManager: PlanManager, contextManager: ContextManager, dirPath: string): ArchiveRow[] {
+function archiveOf(planManager: PlanManager, dirPath: string): ArchiveRow[] {
   const { plans, sequences } = planManager.getArchivedForDirectory(dirPath);
-  return buildArchiveList(plans, sequences, contextManager.listArchivedForProject(projects[dirPath]));
+  return buildArchiveList(plans, sequences);
 }
 
 describe('archive listing (P-2601)', () => {
-  it('lists the project\'s archived plans, sequences and contexts with bodies, never live items or other projects', () => {
-    const { planManager, contextManager } = setup();
+  it('lists archived plans and sequences with bodies, never live items or other directories', () => {
+    const planManager = setup();
     for (const dir of ['/arch-a', '/arch-b']) {
       const done = planManager.create(dir, `Done ${dir}`, 'the plan body');
       planManager.setState(done.id, 'coding');
       planManager.completeItem(done.id, 'finished the work');
       planManager.createSequence(dir, `Lane ${dir}`, 'the mission');
-      contextManager.create(projects[dir], { title: `Ctx ${dir}`, content: 'the context' });
-      clearCompletedPlans(planManager, contextManager, dir);
-      clearEmptySequences(planManager, contextManager, dir);
-      clearUnreferencedContexts(planManager, contextManager, dir);
+      clearCompletedPlans(planManager, dir);
+      clearEmptySequences(planManager, dir);
     }
     planManager.create('/arch-a', 'Still live', '');
 
-    const rows = archiveOf(planManager, contextManager, '/arch-a');
+    const rows = archiveOf(planManager, '/arch-a');
 
     expect(rows.map((r) => [r.kind, r.title, r.body]).sort()).toEqual([
-      ['context', 'Ctx /arch-a', 'the context'],
       ['plan', 'Done /arch-a', 'the plan body'],
       ['sequence', 'Lane /arch-a', 'the mission'],
     ]);
@@ -60,18 +56,17 @@ describe('archive listing (P-2601)', () => {
   });
 
   it('is empty when nothing is archived', () => {
-    const { planManager, contextManager } = setup();
+    const planManager = setup();
     planManager.create('/arch-a', 'Live', '');
-    expect(archiveOf(planManager, contextManager, '/arch-a')).toEqual([]);
+    expect(archiveOf(planManager, '/arch-a')).toEqual([]);
   });
 
   it('sorts newest archive first', () => {
     const rows = buildArchiveList(
       [{ id: 'p1', title: 'Old', description: '', archivedAt: 100 } as any, { id: 'p2', title: 'Live', description: '' } as any],
       [{ id: 's1', title: 'New', missionStatement: '', archivedAt: 300 } as any],
-      [{ id: 'c1', title: 'Mid', content: '', archivedAt: 200 } as any],
     );
-    expect(rows.map((r) => r.id)).toEqual(['s1', 'c1', 'p1']);
+    expect(rows.map((r) => r.id)).toEqual(['s1', 'p1']);
   });
 });
 
@@ -79,7 +74,6 @@ describe('filterArchive', () => {
   const rows: ArchiveRow[] = [
     { kind: 'plan', id: '1', humanId: 'P-2600', title: 'Archive actions', body: '', archivedAt: 3 },
     { kind: 'plan', id: '2', humanId: 'P-26', title: 'Small one', body: '', archivedAt: 2 },
-    { kind: 'context', id: '3', title: 'P-2600 notes', body: '', archivedAt: 1 },
   ];
   const ids = (q: string) => filterArchive(rows, q).map((r) => r.id);
 
@@ -90,11 +84,11 @@ describe('filterArchive', () => {
   });
 
   it('a P-number also finds titles that mention it', () => {
-    expect(ids('P-2600')).toEqual(['1', '3']);
+    expect(ids('P-2600')).toEqual(['1']);
   });
 
   it('matches titles case-insensitively; blank query keeps everything', () => {
     expect(ids('archive')).toEqual(['1']);
-    expect(ids('  ')).toEqual(['1', '2', '3']);
+    expect(ids('  ')).toEqual(['1', '2']);
   });
 });

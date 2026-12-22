@@ -648,7 +648,7 @@ flowchart LR
     P[prompt] --> B["BM25 base<br/>threshold = BM25's job"]
     B -->|"passers only"| S{G5 boosts}
     G1["memory_graph edges<br/>to passers"] --> S
-    G2["workspace: claimed plan,<br/>sequence siblings, plans sharing<br/>a bound context node"] --> S
+    G2["workspace: claimed plan,<br/>sequence siblings"] --> S
     S1["scope: project-scoped<br/>skill over global"] --> S
     S2["recency: age decay<br/>over the window"] --> S
     S3["usage: fetched-after-suggested<br/>co-occurrence weights"] --> S
@@ -657,7 +657,7 @@ flowchart LR
 
 | Signal | Evidence | Default | Configuration |
 |--------|----------|---------|---------------|
-| adjacency | memory_graph edge to a passer; workspace membership (a memory whose `planId` is the claimed plan, a sequence sibling, or a plan sharing a context node bound to that plan/sequence) | +1.0 per anchor, cap 2.0 | `suggestionScoring.adjacencyPerAnchor` / `adjacencyMax` |
+| adjacency | memory_graph edge to a passer; workspace membership (a memory whose `planId` is the claimed plan or a sequence sibling) | +1.0 per anchor, cap 2.0 | `suggestionScoring.adjacencyPerAnchor` / `adjacencyMax` |
 | scope | project-scoped (`allProjects: false`) skill over an equal global one; memories are pre-filtered to the project, so the signal is not theirs | +0.75 | `suggestionScoring.scope` |
 | recency | linear age decay of a memory's `createdAt` to 0 over the window | 0.75 max over 30 days | `suggestionScoring.recencyMax` / `recencyWindowDays` |
 | usage | co-occurrence counts between the item and the prompt's usable terms | +1.0 per count, cap 2.0 | `suggestionScoring.usagePerCooccurrence` / `usageMax` |

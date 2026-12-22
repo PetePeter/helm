@@ -7,7 +7,6 @@ import type { ConfigLoader } from '../config/loader.js';
 import type { ArtifactAttachmentManager } from './artifact-attachment-manager.js';
 import type { ArtifactManager } from './artifact-manager.js';
 import type { ArtifactTempRegistry } from './artifact-temp-registry.js';
-import type { ContextManager } from './context-manager.js';
 import type { DraftManager } from './draft-manager.js';
 import type { EtaTracker } from './eta-tracker.js';
 import type { MemoryAttachmentManager } from './memory-attachment-manager.js';
@@ -39,7 +38,6 @@ export interface ProfileRuntime {
   readonly projectStore: ProjectStore;
   readonly sessionManager: SessionManager;
   readonly planManager: PlanManager;
-  readonly contextManager: ContextManager;
   readonly scheduledTaskManager: ScheduledTaskManager;
   readonly scheduledTaskHistoryManager: ScheduledTaskHistoryManager;
   readonly mqttTriggerManager: MqttTriggerManager;

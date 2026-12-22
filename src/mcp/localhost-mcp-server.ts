@@ -2,7 +2,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { McpConfig } from '../config/loader.js';
-import type { ContextBindingTargetType } from '../types/context.js';
 import { logger } from '../utils/logger.js';
 import { HelmControlService } from './helm-control-service.js';
 import { parseSessionAuthToken } from './session-auth.js';
@@ -14,7 +13,6 @@ import {
   asRecord,
   asPlanStatus,
   asPlanTypeOrNull,
-  asContextBindingTargetType,
   requireResult,
   requireBooleanResult,
   normalizeStructuredContent,

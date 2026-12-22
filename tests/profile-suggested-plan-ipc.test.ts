@@ -107,7 +107,6 @@ function suggested(runtime: ReturnType<typeof createHarness>['runtimeOne'], appD
 function registerUsingCurrentSuggestedService(harness: ReturnType<typeof createHarness>): void {
   setupPlanHandlers(
     harness.runtimeView.runtime.planManager,
-    harness.runtimeView.runtime.contextManager,
     undefined,
     undefined,
     undefined,

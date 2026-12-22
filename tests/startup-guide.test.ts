@@ -8,9 +8,9 @@ describe('buildStartupGuide', () => {
     expect(buildStartupGuide().length).toBeGreaterThan(0);
   });
 
-  it('returns exactly 8 newline-separated rules', () => {
+  it('returns exactly 7 newline-separated rules', () => {
     const lines = buildStartupGuide().trim().split('\n').filter(l => l.trim().length > 0);
-    expect(lines).toHaveLength(8);
+    expect(lines).toHaveLength(7);
   });
 
   it('contains no JSON structural syntax', () => {

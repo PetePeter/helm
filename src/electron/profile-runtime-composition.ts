@@ -567,13 +567,6 @@ export class ProfileRuntimeComposition {
             if (item.sequenceId === claimed.sequenceId) ids.add(item.id);
           }
         }
-        const boundContexts = [
-          ...runtime.contextManager.getContextsForPlan(claimed.id),
-          ...(claimed.sequenceId ? runtime.contextManager.getContextsForSequence(claimed.sequenceId) : []),
-        ];
-        for (const context of boundContexts) {
-          for (const planId of runtime.contextManager.getPlanIdsForContext(context.id)) ids.add(planId);
-        }
         return ids;
       },
       usageBoost: (key, terms, projectId) => usage.boostFor(key, terms, projectId),

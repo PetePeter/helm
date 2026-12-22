@@ -23,10 +23,6 @@ vi.mock('../src/session/persistence.js', () => ({
   cleanupOrphanDependencies: vi.fn(() => ({ removed: 0, deps: [] })),
   loadPlanSequences: vi.fn(() => []),
   savePlanSequences: vi.fn(),
-  loadPlanContexts: vi.fn(() => []),
-  savePlanContexts: vi.fn(),
-  loadPlanContextBindings: vi.fn(() => []),
-  savePlanContextBindings: vi.fn(),
   loadProjectRecords: vi.fn(() => []),
   saveProjectRecords: vi.fn(),
 }));
@@ -633,7 +629,7 @@ describe('PlanManager', () => {
 
   describe('getDirectoryForProject', () => {
     // Regression: the directory used to be inferred by scanning plans/sequences, so a registered
-    // project with no plans yet resolved to null and context_create could never succeed on it.
+    // project with no plans yet resolved to null.
     it('resolves a registered project with no plans to its canonical path', () => {
       const projectStore = new ProjectStore();
       const project = projectStore.resolveForPath('/projects/fresh');

@@ -1,20 +1,19 @@
 /**
- * Archive listing: archived plans, sequences and contexts flattened into one
+ * Archive listing: archived plans and sequences flattened into one
  * read-only row list (newest archive first) plus the search the Archive view
  * applies. Pure — main builds the rows, the renderer filters them.
  */
-import type { ContextNode } from '../types/context.js';
 import type { PlanItem, PlanSequence } from '../types/plan.js';
 
-export type ArchiveKind = 'plan' | 'sequence' | 'context';
+export type ArchiveKind = 'plan' | 'sequence';
 
 export interface ArchiveRow {
   kind: ArchiveKind;
   id: string;
-  /** P-number for plans; absent for sequences and contexts. */
+  /** P-number for plans; absent for sequences. */
   humanId?: string;
   title: string;
-  /** Description (plan), mission statement (sequence) or content (context). */
+  /** Description for a plan or mission statement for a sequence. */
   body: string;
   archivedAt: number;
 }
@@ -22,7 +21,6 @@ export interface ArchiveRow {
 export function buildArchiveList(
   plans: readonly PlanItem[],
   sequences: readonly PlanSequence[],
-  contexts: readonly ContextNode[],
 ): ArchiveRow[] {
   const rows: ArchiveRow[] = [];
   for (const p of plans) {
@@ -30,9 +28,6 @@ export function buildArchiveList(
   }
   for (const s of sequences) {
     if (s.archivedAt) rows.push({ kind: 'sequence', id: s.id, title: s.title, body: s.missionStatement, archivedAt: s.archivedAt });
-  }
-  for (const c of contexts) {
-    if (c.archivedAt) rows.push({ kind: 'context', id: c.id, title: c.title, body: c.content, archivedAt: c.archivedAt });
   }
   return rows.sort((a, b) => b.archivedAt - a.archivedAt || a.title.localeCompare(b.title));
 }

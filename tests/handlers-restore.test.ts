@@ -194,10 +194,6 @@ vi.mock('../src/session/persistence.js', () => ({
   loadDrafts: vi.fn().mockReturnValue([]),
   saveDrafts: vi.fn(),
   loadScheduledTasks: vi.fn().mockReturnValue([]),
-  loadPlanContexts: vi.fn(() => []),
-  savePlanContexts: vi.fn(),
-  loadPlanContextBindings: vi.fn(() => []),
-  savePlanContextBindings: vi.fn(),
   loadProjectRecords: vi.fn(() => []),
 }));
 
@@ -301,7 +297,7 @@ describe('registerIPCHandlers restore wiring', () => {
     registerIPCHandlers(undefined, new ConfigLoader() as any);
 
     const setupArgs = (setupPlanHandlers as any).mock.calls.at(-1);
-    expect(typeof setupArgs[5]).toBe('function');
+    expect(typeof setupArgs[4]).toBe('function');
   });
 
 });

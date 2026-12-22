@@ -5,8 +5,6 @@ import type { ConfigLoader } from '../../config/loader.js';
 import type { ProjectStore } from '../../session/project-store.js';
 import type { PlanManager, PlanRefResolution } from '../../session/plan-manager.js';
 import type { PlanAttachmentManager } from '../../session/plan-attachment-manager.js';
-import type { ContextManager } from '../../session/context-manager.js';
-import type { SequenceContextMetadata } from '../../types/context.js';
 import { filterPlanItems, type PlanFilter, type PlanItem, type SettablePlanStatus, type PlanTask, type PlanType, type PlanSize } from '../../types/plan.js';
 import { taskCardOf } from '../../session/operator-tasks.js';
 import type { SuggestedPlanService } from '../../session/suggested-plan-service.js';
@@ -30,7 +28,6 @@ export class HelmPlanService {
     private readonly planManager: PlanManager,
     private readonly configLoader: ConfigLoader,
     private readonly attachmentManager: PlanAttachmentManager,
-    private readonly contextManager?: ContextManager,
     private readonly projectStore?: ProjectStore,
   ) {}
 
@@ -116,20 +113,15 @@ export class HelmPlanService {
   getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
-    sequenceContextMetadata?: SequenceContextMetadata[];
   }) | null {
     const plan = this.resolvePlanRef(id, 'Plan')?.item ?? null;
     if (!plan) return null;
     const { sequenceId, ...planWithoutSequence } = plan;
-    const sequenceContextMetadata = this.contextManager
-      ? this.contextManager.getContextMetadataForPlanWithSequence(plan.id, sequenceId)
-      : [];
     return {
       ...planWithoutSequence,
       ...this.planManager.getHandovers(plan.id),
       hasAttachments: this.attachmentManager.list(plan.id).length > 0,
       ...(sequenceId ? { sequenceId } : {}),
-      ...(sequenceContextMetadata.length > 0 ? { sequenceContextMetadata } : {}),
     };
   }
 
@@ -174,7 +166,6 @@ export class HelmPlanService {
     const result = this.suggestedPlanService.reject(plan?.item.id ?? id);
     if (plan && result.deleted) {
       this.attachmentManager.deletePlanAttachments(plan.item.id);
-      this.contextManager?.removeBindingsForTarget('plan', plan.item.id);
     }
     return result;
   }
@@ -207,9 +198,6 @@ export class HelmPlanService {
     const deleted = this.planManager.delete(plan.item.id);
     if (deleted) {
       this.attachmentManager.deletePlanAttachments(plan.item.id);
-      // Same as the desktop's plan:delete: a stale binding would keep its
-      // context counted as used, so cleanup could never clear it.
-      this.contextManager?.removeBindingsForTarget('plan', plan.item.id);
     }
     return deleted;
   }

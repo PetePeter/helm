@@ -40,7 +40,6 @@ export function getSessionInfo(
     knowledge_model: {
       plan: 'What work needs doing? Scope: project or directory. Lifetime: until done.',
       sequence: 'How do I perform this repeated action? Scope: project. Lifetime: permanent.',
-      context: 'What does this task need to know? Scope: project, bound to a plan or sequence. Lifetime: permanent.',
       memory: 'What have we learned about this project? Scope: project. Lifetime: until forgotten by dreaming.',
     },
   };

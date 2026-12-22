@@ -4,7 +4,6 @@
 
 The `session_info` MCP tool is an **autocall endpoint** that provides AI agents with session context, MCP connectivity information. Call this tool on session startup to prime the state machine.
 
-It is also the main place Helm teaches agents about durable memory: prefer `context_*` tools for notes that should survive this session.
 
 ## Tool Definition
 

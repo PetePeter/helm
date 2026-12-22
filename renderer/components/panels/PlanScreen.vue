@@ -5,11 +5,9 @@ import { computed, reactive, ref, watch, onUnmounted } from 'vue';
 import { getDisplayTitle } from '../../types.js';
 import { formatDate } from '../../utils/date-format.js';
 import type { PlanDependency, PlanItem, PlanSequence } from '../../../src/types/plan.js';
-import type { ContextBindingTargetType, ContextNode } from '../../../src/types/context.js';
 import type { LayoutResult } from '../../plans/plan-layout.js';
 import type { TriState } from '../../plans/plan-screen.js';
 import PanelHeader from '../common/PanelHeader.vue';
-import Badge from '../common/Badge.vue';
 import FilterChip from '../common/FilterChip.vue';
 import EmptyState from '../common/EmptyState.vue';
 import SplitActionButton from '../buttons/SplitActionButton.vue';
@@ -32,8 +30,6 @@ const CONNECTOR_R = 6;
 const CONNECTOR_SNAP_TOLERANCE_PX = 16;
 const EMPTY_SEQ_W = 260;
 const EMPTY_SEQ_H = 80;
-const CONTEXT_W = 230;
-const CONTEXT_H = 130;
 
 function filterState(value: unknown): TriState {
   if (value === true || value === 'yes') return 'yes';
@@ -47,10 +43,8 @@ const props = withDefaults(defineProps<{
   items: PlanItem[];
   deps: PlanDependency[];
   sequences?: PlanSequence[];
-  contexts?: Array<ContextNode & { sequenceIds?: string[]; planIds?: string[] }>;
   layout: LayoutResult;
   selectedId: string | null;
-  selectedContextId?: string | null;
   selectedIds?: Set<string>;
   notice?: string;
   relatedFocusRootId?: string | null;
@@ -76,8 +70,6 @@ const props = withDefaults(defineProps<{
 }>(), {
   sequences: () => [],
   directories: () => [],
-  contexts: () => [],
-  selectedContextId: null,
   selectedIds: () => new Set<string>(),
   relatedFocusRootId: null,
   relatedFocusIds: () => new Set<string>(),
@@ -97,7 +89,6 @@ const emit = defineEmits<{
   close: [];
   switchDir: [dirPath: string];
   addNode: [];
-  addContext: [];
   exportDir: [];
   openPlanExternal: [];
   cleanup: [];
@@ -108,14 +99,6 @@ const emit = defineEmits<{
   deleteSequence: [id: string];
   deleteSequenceWithPlans: [id: string];
   nodeClick: [id: string, event?: MouseEvent];
-  contextClick: [id: string];
-  contextMove: [id: string, x: number | null, y: number | null];
-  contextBind: [id: string, sequenceId: string];
-  contextBindTarget: [id: string, targetType: ContextBindingTargetType, targetId: string];
-  contextUnbind: [id: string, targetType: ContextBindingTargetType, targetId: string];
-  contextSelectPlan: [planId: string];
-  contextDelete: [id: string];
-  contextEdit: [id: string];
   editNode: [id: string];
   applyNode: [id: string];
   completeNode: [id: string];
@@ -193,25 +176,6 @@ function scheduleViewportSave(): void {
 }
 const dragState = ref<{ fromId: string; x: number; y: number } | null>(null);
 const seqDragState = ref<{ ids: string[]; x: number; y: number; hoveredSeqId: string | null } | null>(null);
-const contextDragState = ref<{
-  id: string;
-  x: number;
-  y: number;
-  hoveredSeqId: string | null;
-  hoveredPlanId: string | null;
-  offsetX: number;
-  offsetY: number;
-  startX: number;
-  startY: number;
-  moved: boolean;
-} | null>(null);
-const contextLinkState = ref<{
-  id: string;
-  x: number;
-  y: number;
-  hoveredSeqId: string | null;
-  hoveredPlanId: string | null;
-} | null>(null);
 
 
 const nodeMap = computed(() => {
@@ -232,36 +196,6 @@ const positionedItems = computed(() =>
 const selectedItem = computed(() =>
   props.selectedId ? props.items.find((item) => item.id === props.selectedId) ?? null : null,
 );
-
-const positionedContexts = computed(() =>
-  (props.contexts ?? []).map((context, index) => ({
-    ...context,
-    x: context.x ?? 40 + (index % 3) * (CONTEXT_W + 24),
-    y: context.y ?? Math.max(props.layout.height, 600) + 120 + Math.floor(index / 3) * (CONTEXT_H + 20),
-  })),
-);
-
-const contextCountByPlanId = computed(() => {
-  const counts = new Map<string, number>();
-  for (const ctx of props.contexts) {
-    for (const planId of (ctx.planIds ?? [])) {
-      counts.set(planId, (counts.get(planId) ?? 0) + 1);
-    }
-  }
-  return counts;
-});
-
-const contextsBySequenceId = computed(() => {
-  const map = new Map<string, Array<ContextNode & { sequenceIds?: string[]; planIds?: string[] }>>();
-  for (const context of props.contexts) {
-    for (const sequenceId of (context.sequenceIds ?? [])) {
-      const existing = map.get(sequenceId) ?? [];
-      existing.push(context);
-      map.set(sequenceId, existing);
-    }
-  }
-  return map;
-});
 
 const sequenceBoxes = computed(() => {
   const populated: { sequence: PlanSequence; x: number; y: number; width: number; height: number; isEmpty: false }[] = [];
@@ -297,10 +231,6 @@ const canvasBounds = computed(() => {
     width = Math.max(width, box.x + box.width + 40);
     height = Math.max(height, box.y + box.height + 40);
   }
-  for (const context of positionedContexts.value) {
-    width = Math.max(width, context.x + CONTEXT_W + 40);
-    height = Math.max(height, context.y + CONTEXT_H + 40);
-  }
   return { width, height };
 });
 
@@ -332,14 +262,6 @@ const dragPath = computed(() => {
   return `M ${x1} ${y1} L ${x2} ${y2}`;
 });
 
-const contextLinkPath = computed(() => {
-  if (!contextLinkState.value) return '';
-  const context = positionedContexts.value.find((entry) => entry.id === contextLinkState.value?.id);
-  if (!context) return '';
-  const x1 = context.x + CONTEXT_W;
-  const y1 = context.y + CONTEXT_H / 2;
-  return `M ${x1} ${y1} L ${contextLinkState.value.x} ${contextLinkState.value.y}`;
-});
 
 // Set the view on open / directory change only — never on content or pane
 // size changes, which would rescale the plan under the user.
@@ -463,29 +385,6 @@ function onCanvasMouseMove(e: MouseEvent): void {
     };
     return;
   }
-  if (contextDragState.value) {
-    const pt = svgPoint(e.clientX, e.clientY);
-    const moved = contextDragState.value.moved
-      || Math.hypot(pt.x - contextDragState.value.startX, pt.y - contextDragState.value.startY) > 3;
-    contextDragState.value = {
-      ...contextDragState.value,
-      x: pt.x - contextDragState.value.offsetX,
-      y: pt.y - contextDragState.value.offsetY,
-      moved,
-    };
-    return;
-  }
-  if (contextLinkState.value) {
-    const pt = svgPoint(e.clientX, e.clientY);
-    contextLinkState.value = {
-      ...contextLinkState.value,
-      x: pt.x,
-      y: pt.y,
-      hoveredSeqId: findSeqBoxAtPoint(pt.x, pt.y),
-      hoveredPlanId: findPlanAtPoint(pt.x, pt.y),
-    };
-    return;
-  }
   if (seqDragState.value) {
     const pt = svgPoint(e.clientX, e.clientY);
     seqDragState.value = {
@@ -522,20 +421,6 @@ function onCanvasMouseUp(e: MouseEvent): void {
       }
     }
     seqDragState.value = null;
-  }
-  if (contextDragState.value) {
-    if (contextDragState.value.moved) {
-      emit('contextMove', contextDragState.value.id, contextDragState.value.x, contextDragState.value.y);
-    }
-    contextDragState.value = null;
-  }
-  if (contextLinkState.value) {
-    if (contextLinkState.value.hoveredPlanId) {
-      emit('contextBindTarget', contextLinkState.value.id, 'plan', contextLinkState.value.hoveredPlanId);
-    } else if (contextLinkState.value.hoveredSeqId) {
-      emit('contextBind', contextLinkState.value.id, contextLinkState.value.hoveredSeqId);
-    }
-    contextLinkState.value = null;
   }
   isPanning.value = false;
 }
@@ -579,54 +464,10 @@ function onNodeBodyMouseDown(id: string, e: MouseEvent): void {
   seqDragState.value = { ids, x: pt.x, y: pt.y, hoveredSeqId: null };
 }
 
-function onContextMouseDown(id: string, e: MouseEvent): void {
-  if ((e.target as Element).closest('.plan-context-card__connector')) return;
-  e.stopPropagation();
-  focusPlanScreen();
-  emit('contextClick', id);
-  const pt = svgPoint(e.clientX, e.clientY);
-  const context = positionedContexts.value.find((entry) => entry.id === id);
-  if (!context || !trackGesture(e)) return;
-  contextDragState.value = {
-    id,
-    x: context.x,
-    y: context.y,
-    hoveredSeqId: null,
-    hoveredPlanId: null,
-    offsetX: pt.x - context.x,
-    offsetY: pt.y - context.y,
-    startX: pt.x,
-    startY: pt.y,
-    moved: false,
-  };
-}
-
-function startContextLink(id: string, e: MouseEvent): void {
-  e.stopPropagation();
-  focusPlanScreen();
-  emit('contextClick', id);
-  if (!trackGesture(e)) return;
-  contextLinkState.value = {
-    id,
-    ...svgPoint(e.clientX, e.clientY),
-    hoveredSeqId: null,
-    hoveredPlanId: null,
-  };
-}
-
 function findSeqBoxAtPoint(x: number, y: number): string | null {
   for (const box of sequenceBoxes.value) {
     if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
       return box.sequence.id;
-    }
-  }
-  return null;
-}
-
-function findPlanAtPoint(x: number, y: number): string | null {
-  for (const item of positionedItems.value) {
-    if (x >= item.x && x <= item.x + NODE_W && y >= item.y && y <= item.y + NODE_H) {
-      return item.id;
     }
   }
   return null;
@@ -639,30 +480,12 @@ function unlinkFromSequence(id: string, e: MouseEvent): void {
 
 const ADD_ITEMS = [
   { value: 'plan', label: 'Add Plan' },
-  { value: 'context', label: 'Add Context' },
   { value: 'sequence', label: 'Add Sequence' },
 ] as const satisfies readonly { value: string; label: string }[];
 
-function handleAddSelection(value: 'plan' | 'context' | 'sequence'): void {
+function handleAddSelection(value: 'plan' | 'sequence'): void {
   if (value === 'plan') emit('addNode');
-  else if (value === 'context') emit('addContext');
   else seqPanelRef.value?.openCreate();
-}
-
-function sequenceContextTitle(sequenceId: string): string {
-  const contexts = contextsBySequenceId.value.get(sequenceId) ?? [];
-  if (contexts.length === 0) return '';
-  return contexts.map((context) => `${context.title} (${context.type})`).join('\n');
-}
-
-function onSequenceContextClick(sequenceId: string): void {
-  const context = contextsBySequenceId.value.get(sequenceId)?.[0];
-  if (context) emit('contextClick', context.id);
-}
-
-function deleteContext(): void {
-  if (!props.selectedContextId) return;
-  emit('contextDelete', props.selectedContextId);
 }
 
 function focusPlanScreen(): void {
@@ -678,12 +501,6 @@ function shouldIgnoreDeleteKey(): boolean {
 function onPlanKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Delete' && event.key !== 'Del') return;
   if (shouldIgnoreDeleteKey()) return;
-
-  if (props.selectedContextId) {
-    event.preventDefault();
-    emit('contextDelete', props.selectedContextId);
-    return;
-  }
 
   if (props.selectedIds.size > 1) return;
   const selectedPlanId = props.selectedIds.size === 1 ? [...props.selectedIds][0] : props.selectedId;
@@ -755,7 +572,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
           <button class="plan-header__btn plan-header__btn--secondary" @click="emit('exportDir')">⬆ Export Dir</button>
           <button
             class="plan-header__btn plan-header__btn--secondary"
-            title="Archive completed plans, empty sequences, then contexts with no plan or sequence"
+            title="Archive completed plans and empty sequences"
             @click="emit('cleanup')"
           >Clear unused</button>
           <span v-if="notice" class="plan-notice plan-notice--visible">{{ notice }}</span>
@@ -803,13 +620,9 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
       :visible-ids="visiblePlanIds"
       :selected-id="selectedId"
       @node-click="(id) => emit('nodeClick', id)"
-      :contexts="contexts"
       @edit-node="(id) => emit('editNode', id)"
       @assign-sequence="(planId, seqId) => emit('assignSequence', planId, seqId)"
       @edit-sequence="(seqId) => seqPanelRef?.openEdit(sequences.find((s) => s.id === seqId))"
-      @context-bind="(id, type, target) => emit('contextBindTarget', id, type, target)"
-      @context-unbind="(id, type, target) => emit('contextUnbind', id, type, target)"
-      @context-edit="(id) => emit('contextEdit', id)"
       @keydown="onPlanKeydown"
     />
     <PlanArchiveView v-if="isArchiveView" :dir-path="dirPath" />
@@ -838,7 +651,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
           class="plan-sequence-lane"
           :class="{
             'plan-sequence-lane--empty': box.isEmpty,
-            'plan-sequence-lane--drop-target': seqDragState?.hoveredSeqId === box.sequence.id || contextLinkState?.hoveredSeqId === box.sequence.id,
+            'plan-sequence-lane--drop-target': seqDragState?.hoveredSeqId === box.sequence.id,
           }"
           :transform="`translate(${box.x}, ${box.y})`"
         >
@@ -854,13 +667,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
               class="plan-sequence-lane__title"
             >
               {{ box.sequence.title }}
-              <button
-                v-if="box.sequence.contextIds?.length"
-                type="button"
-                class="plan-sequence-lane__context-dot"
-                :title="sequenceContextTitle(box.sequence.id)"
-                @click.stop="onSequenceContextClick(box.sequence.id)"
-              >{{ box.sequence.contextIds.length }}</button>
             </div>
           </foreignObject>
           <g
@@ -912,15 +718,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
           stroke-dasharray="6 3"
         />
 
-        <path
-          v-if="contextLinkPath"
-          class="plan-drag-line plan-drag-line--context"
-          :d="contextLinkPath"
-          fill="none"
-          stroke="var(--status-blocked)"
-          stroke-width="2"
-          stroke-dasharray="6 3"
-        />
 
         <g
           v-for="item in positionedItems"
@@ -930,7 +727,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
             'plan-node--selected': item.id === selectedId,
             'plan-node--multiselected': selectedIds.has(item.id) && item.id !== selectedId,
             'plan-node--done': item.status === 'done',
-            'plan-node--drop-target': contextLinkState?.hoveredPlanId === item.id,
             'plan-node--related-background': isRelatedBackground(item.id),
             'plan-node--related-transient': relatedTransientIds.has(item.id),
           }"
@@ -963,7 +759,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
               {{ item.humanId || 'Plan' }} · <template v-if="item.size">{{ item.size }} · </template>{{ item.status }} · C {{ formatDate(item.createdAt) }} · S {{ formatDate(item.stateUpdatedAt || item.updatedAt) }}
             </div>
           </foreignObject>
-          <foreignObject x="8" y="42" width="184" :height="item.stateInfo || contextCountByPlanId.get(item.id) ? 24 : 34">
+          <foreignObject x="8" y="42" width="184" :height="item.stateInfo ? 24 : 34">
             <div v-if="item.task" xmlns="http://www.w3.org/1999/xhtml" class="plan-node__task">
               <div class="plan-node__task-line">
                 <template v-if="taskCardOf(item).builder">
@@ -991,12 +787,11 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
             </div>
             <div v-else xmlns="http://www.w3.org/1999/xhtml" class="plan-node__desc">{{ item.description }}</div>
           </foreignObject>
-          <foreignObject v-if="item.stateInfo || contextCountByPlanId.get(item.id) || attachmentHasAny?.[item.id]" x="8" y="78" width="184" height="18">
+          <foreignObject v-if="item.stateInfo || attachmentHasAny?.[item.id]" x="8" y="78" width="184" height="18">
             <div xmlns="http://www.w3.org/1999/xhtml" class="plan-node__bottom-row">
               <div v-if="item.stateInfo" class="plan-node__state-info">{{ item.stateInfo }}</div>
               <div class="plan-node__bottom-badges">
                 <span v-if="attachmentHasAny?.[item.id]" class="plan-node__attachment-badge">📎</span>
-                <Badge v-if="contextCountByPlanId.get(item.id)" class="plan-context-count" tone="warn">{{ contextCountByPlanId.get(item.id) }}</Badge>
               </div>
             </div>
           </foreignObject>
@@ -1030,43 +825,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
             stroke="var(--text-dim)"
             stroke-width="1"
             @mousedown.stop="startDragConnection(item.id, $event)"
-          />
-        </g>
-
-        <g
-          v-for="context in positionedContexts"
-          :key="context.id"
-          class="plan-context-card"
-          :class="{ 'plan-context-card--selected': context.id === selectedContextId }"
-          :transform="`translate(${contextDragState?.id === context.id ? contextDragState.x : context.x}, ${contextDragState?.id === context.id ? contextDragState.y : context.y})`"
-          @dblclick.stop="emit('contextEdit', context.id)"
-          @mousedown="onContextMouseDown(context.id, $event)"
-        >
-          <rect :width="CONTEXT_W" :height="CONTEXT_H" rx="12" ry="12" />
-          <foreignObject x="12" y="10" :width="CONTEXT_W - 24" height="22">
-            <div xmlns="http://www.w3.org/1999/xhtml" class="plan-context-card__title">{{ context.title }}</div>
-          </foreignObject>
-          <foreignObject x="12" y="34" :width="CONTEXT_W - 24" height="18">
-            <div xmlns="http://www.w3.org/1999/xhtml" class="plan-context-card__meta">
-              <span>{{ context.type }}</span>
-              <span class="plan-context-card__permission">{{ context.permission }}</span>
-            </div>
-          </foreignObject>
-          <foreignObject x="12" y="56" :width="CONTEXT_W - 24" height="48">
-            <div xmlns="http://www.w3.org/1999/xhtml" class="plan-context-card__content">{{ context.content }}</div>
-          </foreignObject>
-          <foreignObject x="12" y="108" :width="CONTEXT_W - 24" height="16">
-            <div xmlns="http://www.w3.org/1999/xhtml" class="plan-context-card__bound">
-              Bound to {{ (context.sequenceIds?.length ?? 0) + (context.planIds?.length ?? 0) }}
-              target<span v-if="((context.sequenceIds?.length ?? 0) + (context.planIds?.length ?? 0)) !== 1">s</span>
-            </div>
-          </foreignObject>
-          <circle
-            class="plan-context-card__connector"
-            :cx="CONTEXT_W"
-            :cy="CONTEXT_H / 2"
-            :r="CONNECTOR_R"
-            @mousedown.stop="startContextLink(context.id, $event)"
           />
         </g>
 
@@ -1513,20 +1271,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
   flex-shrink: 0;
   margin-left: auto;
 }
-.plan-context-count.badge--warn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--status-blocked) 18%, transparent);
-  color: var(--status-blocked);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-}
 .plan-seq-edit-btn {
   cursor: pointer;
 }
@@ -1575,88 +1319,10 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
 .plan-sequence-lane__title:hover {
   color: var(--accent);
 }
-.plan-sequence-lane__context-dot {
-  border: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  margin-left: 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--status-blocked) 18%, transparent);
-  color: var(--status-blocked);
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 700;
-}
-.plan-sequence-lane__context-dot:hover,
-.plan-sequence-lane__context-dot:focus-visible {
-  background: color-mix(in srgb, var(--status-blocked) 32%, transparent);
-  color: var(--text-primary);
-  outline: 1px solid color-mix(in srgb, var(--status-blocked) 70%, transparent);
-}
 .plan-unlinked-label {
   fill: var(--text-dim);
   font-size: 13px;
   font-weight: 600;
   user-select: none;
-}
-.plan-context-card {
-  cursor: grab;
-}
-.plan-context-card rect {
-  fill: color-mix(in srgb, var(--status-blocked) 8%, transparent);
-  stroke: color-mix(in srgb, var(--status-blocked) 72%, transparent);
-  stroke-width: 1.5;
-}
-.plan-context-card--selected rect {
-  stroke: var(--status-blocked);
-  stroke-width: 2.5;
-}
-.plan-context-card__title {
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.plan-context-card__meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-.plan-context-card__permission {
-  color: var(--status-blocked);
-  font-size: 10px;
-  text-transform: uppercase;
-}
-.plan-context-card__content {
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 14px;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  word-break: break-word;
-}
-.plan-context-card__bound {
-  color: var(--text-dim);
-  font-size: 10px;
-}
-.plan-context-card__connector {
-  fill: var(--bg-primary);
-  stroke: var(--status-blocked);
-  stroke-width: 1.5;
-  cursor: crosshair;
-}
-.plan-context-card__connector:hover {
-  fill: var(--status-blocked);
-  stroke: var(--text-primary);
 }
 </style>

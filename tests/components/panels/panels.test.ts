@@ -86,6 +86,38 @@ describe('TerminalPane', () => {
 // ItemEditor
 // ---------------------------------------------------------------------------
 describe('ItemEditor', () => {
+  it('renders plan fields outside native template elements', async () => {
+    (window as any).gamepadCli = { planAttachmentList: vi.fn().mockResolvedValue([]) };
+    const w = mount(ItemEditor, {
+      attachTo: document.body,
+      props: {
+        visible: true,
+        mode: 'plan',
+        sessionId: 'sess-1',
+        planId: 'plan-1',
+        initialLabel: 'Plan task',
+        initialText: 'Need details',
+        planStatus: 'coding',
+        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
+      },
+    });
+    await flushPromises();
+
+    for (const selector of [
+      '.item-editor-type-select',
+      '.item-editor-status-select',
+      '.item-editor-plan-info',
+      '.item-editor-blocker-select',
+      '.item-editor-attachments',
+    ]) {
+      const field = w.find(selector);
+      expect(field.exists(), `${selector} should render`).toBe(true);
+      expect((field.element as HTMLElement).closest('template'), `${selector} should not be inside a template`).toBeNull();
+    }
+
+    w.unmount();
+  });
+
   it('shows plan state controls and emits plan save', async () => {
     const w = mount(ItemEditor, {
       props: {
@@ -330,7 +362,6 @@ describe('ItemEditor', () => {
       attachTo: document.body,
       props: {
         visible: true,
-        mode: 'draft',
         sessionId: 'sess-1',
         initialLabel: 'Draft',
         initialText: 'Body',
@@ -340,276 +371,8 @@ describe('ItemEditor', () => {
     await Promise.resolve();
     expect(document.activeElement).toBe(w.find('.item-editor-label').element);
     expect(vm.handleButton('DPadDown')).toBe(true);
-    expect(document.activeElement).toBe(w.find('.item-editor-content').element);
-    w.unmount();
-  });
-
-  // --- Context mode ---
-  it('renders context mode with type and permission fields', () => {
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'API Notes',
-        initialText: 'Use v2 endpoints',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    expect(w.find('.item-editor-title').text()).toContain('Context');
-    expect((w.find('.item-editor-label').element as HTMLInputElement).value).toBe('API Notes');
-    expect(w.find('.item-editor-type-select').exists()).toBe(true);
-    expect(w.find('.item-editor-status-select').exists()).toBe(false);
-  });
-
-  it('hides plan-only fields in context mode', () => {
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'writable',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    expect(w.find('.item-editor-status-select').exists()).toBe(false);
-    expect(w.find('.item-editor-plan-info').exists()).toBe(false);
-    expect(w.find('.item-editor-plan-checkbox').exists()).toBe(false);
-    expect(w.find('.item-editor-attachments').exists()).toBe(false);
-    expect(w.find('.item-editor__completion-notes').exists()).toBe(false);
-  });
-
-  it('hides Done and Apply buttons in context mode', () => {
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onDone: vi.fn(), onApply: vi.fn() },
-      },
-    });
-    const labels = w.findAll('.item-editor-actions button').map((btn) => btn.text());
-    expect(labels).not.toContain('✓ Done');
-    expect(labels).not.toContain('Apply');
-    expect(labels).not.toContain('↻ Apply Again');
-    expect(labels).toContain('Save');
-    expect(labels).toContain('Delete');
-  });
-
-  it('emits context-save with correct payload on save', async () => {
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content body',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    await w.find('.item-editor-label').setValue('New Title');
-    await w.find('.item-editor-content').setValue('New content');
-    await w.find('.item-editor-save').trigger('click');
-    expect(w.emitted('context-save')).toEqual([[
-      { title: 'New Title', content: 'New content', type: 'Knowledge', permission: 'readonly' },
-    ]]);
-    expect(w.emitted('close')).toHaveLength(1);
-  });
-
-  it('emits context-delete on delete button click', async () => {
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    const deleteBtn = w.findAll('.item-editor-actions button').find((btn) => btn.text() === 'Delete');
-    expect(deleteBtn).toBeTruthy();
-    await deleteBtn!.trigger('click');
-    expect(w.emitted('context-delete')).toHaveLength(1);
-  });
-
-  it('auto-saves via contextCallbacks after 500ms debounce', async () => {
-    const onSave = vi.fn();
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave, onDelete: vi.fn() },
-      },
-    });
-    await w.find('.item-editor-label').setValue('Changed');
-    expect(onSave).not.toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(onSave).toHaveBeenCalledWith({
-      title: 'Changed', content: 'Content', type: 'Knowledge', permission: 'readonly',
-    });
-  });
-
-  it('shows unsaved/saving/saved status indicator for context mode', async () => {
-    const onSave = vi.fn().mockImplementation(() => Promise.resolve());
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave, onDelete: vi.fn() },
-      },
-    });
-    await w.find('.item-editor-label').setValue('Changed');
-    expect(w.find('.plan-save-status--unsaved').exists()).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(w.find('.plan-save-status--saved').exists()).toBe(true);
-  });
-
-  it('cycles focus through context fields with gamepad-style input', async () => {
-    const w = mount(ItemEditor, {
-      attachTo: document.body,
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    const vm = w.vm as any;
-    await Promise.resolve();
-    expect(document.activeElement).toBe(w.find('.item-editor-label').element);
-    expect(vm.handleButton('DPadDown')).toBe(true);
     expect(document.activeElement).toBe(w.find('.item-editor-type-select').element);
     w.unmount();
-  });
-
-  // --- Context bound-to chips ---
-  it('renders bound-to chips for context mode', () => {
-    const onUnbind = vi.fn();
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'API Notes',
-        initialText: 'Use v2',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onUnbind },
-        contextBoundPlans: [{ id: 'p1', humanId: 'P-0001', title: 'Fix auth', status: 'ready' }],
-        contextBoundSequences: [{ id: 's1', title: 'Auth epic' }],
-      },
-    });
-    const chips = w.findAll('.context-bound-badge');
-    expect(chips).toHaveLength(2);
-    expect(chips[0].text()).toContain('🔵');
-    expect(chips[0].text()).toContain('P-0001');
-    expect(chips[0].text()).toContain('Fix auth');
-    expect(chips[0].classes()).toContain('plan-chip--ready');
-    expect(chips[0].classes()).toContain('plan-chip--compact');
-    expect(chips[0].attributes('role')).toBeUndefined();
-    expect(chips[0].attributes('tabindex')).toBeUndefined();
-    expect(chips[1].text()).toContain('Auth epic');
-  });
-
-  it('hides bound-to section when no bindings exist', () => {
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
-      },
-    });
-    expect(w.find('.context-bound-list').exists()).toBe(false);
-  });
-
-  it('calls context unbind callback when unbind button clicked', async () => {
-    const onUnbind = vi.fn();
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onUnbind },
-        contextBoundPlans: [{ id: 'p1', title: 'Fix auth', status: 'ready' }],
-      },
-    });
-    const removeBtn = w.findAll('.context-bound-badge-remove')[0];
-    await removeBtn.trigger('click');
-    expect(onUnbind).toHaveBeenCalledWith('plan', 'p1');
-  });
-
-  it('treats pending context unbinds as unsaved changes', async () => {
-    const onSave = vi.fn();
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true,
-        mode: 'context',
-        sessionId: '',
-        contextId: 'ctx-1',
-        initialLabel: 'Title',
-        initialText: 'Content',
-        contextType: 'Knowledge',
-        contextPermission: 'readonly',
-        contextCallbacks: { onSave, onDelete: vi.fn() },
-        contextPendingUnbindCount: 0,
-      },
-    });
-    const vm = w.vm as any;
-    expect(vm.hasUnsavedChanges()).toBe(false);
-
-    await w.setProps({ contextPendingUnbindCount: 1 });
-
-    expect(vm.hasUnsavedChanges()).toBe(true);
-    await w.findAll('.item-editor-actions button').find((button) => button.text() === 'Save')!.trigger('click');
-    expect(w.emitted('context-save')).toEqual([[{ title: 'Title', content: 'Content', type: 'Knowledge', permission: 'readonly' }]]);
   });
 
   // --- PromptTextarea maxHeightPx prop (P-0318) ---
@@ -790,24 +553,10 @@ describe('ItemEditor', () => {
     expect(options).toEqual(['', 'p3']);
     await w.find('.item-editor-blocker-select').setValue('p3');
     expect(api.planAddDep).toHaveBeenCalledWith('p3', 'plan-1');
-    await w.find('.item-editor-blockers .context-bound-badge-remove').trigger('click');
+    await w.find('.item-editor-blockers .plan-blocker-badge-remove').trigger('click');
     expect(api.planRemoveDep).toHaveBeenCalledWith('p2', 'plan-1');
   });
 
-  it('binds a context to a picked plan or sequence', async () => {
-    const onBind = vi.fn();
-    const w = mount(ItemEditor, {
-      props: {
-        visible: true, mode: 'context', sessionId: '', contextId: 'ctx-1', initialLabel: 'T', initialText: 'C',
-        contextCallbacks: { onSave: vi.fn(), onDelete: vi.fn(), onBind },
-        contextBindTargets: { plans: [{ id: 'p9', title: 'Nine', status: 'ready' }], sequences: [{ id: 's9', title: 'Seq' }] },
-      },
-    });
-    await w.find('.item-editor-bind-select').setValue('sequence:s9');
-    expect(onBind).toHaveBeenCalledWith('sequence', 's9');
-    await w.find('.item-editor-bind-select').setValue('plan:p9');
-    expect(onBind).toHaveBeenCalledWith('plan', 'p9');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -977,80 +726,7 @@ describe('PlanScreen', () => {
     expect(w.emitted('popOut')).toHaveLength(1);
   });
 
-  // --- Context card behavior ---
-  const contextProps = {
-    visible: true,
-    dirPath: '/home/project',
-    items: [],
-    deps: [],
-    layout: { nodes: [], width: 0, height: 0 },
-    selectedId: null as string | null,
-    selectedContextId: null as string | null,
-    notice: '',
-    contexts: [
-      { id: 'ctx-1', title: 'API Notes', type: 'Knowledge', permission: 'readonly' as const, content: 'Use v2', sequenceIds: [], planIds: [] },
-    ],
-    sequences: [],
-    filters: {
-      types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
-      statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either' },
-      hasAttachment: { yes: 'either', no: 'either' },
-    },
-  };
-
-  it('emits contextEdit on context card double-click', async () => {
-    const w = mount(PlanScreen, { props: contextProps });
-    await w.find('.plan-context-card').trigger('dblclick');
-    expect(w.emitted('contextEdit')).toEqual([['ctx-1']]);
-  });
-
-  it('selects a context on press without moving it', async () => {
-    const w = mount(PlanScreen, { props: contextProps });
-    await w.find('.plan-context-card').trigger('mousedown', { clientX: 40, clientY: 720 });
-    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 40, clientY: 720 }));
-    await w.vm.$nextTick();
-    expect(w.emitted('contextClick')).toEqual([['ctx-1']]);
-    expect(w.emitted('contextMove')).toBeUndefined();
-  });
-
-  it('does not show inspector panel when a context is selected', () => {
-    const w = mount(PlanScreen, { props: { ...contextProps, selectedContextId: 'ctx-1' } });
-    expect(w.find('.plan-inspector').exists()).toBe(false);
-  });
-
-  it('emits contextDelete on Delete for a selected context', async () => {
-    const w = mount(PlanScreen, { props: { ...contextProps, selectedContextId: 'ctx-1' } });
-    await w.find('.plan-canvas').trigger('keydown', { key: 'Delete' });
-    expect(w.emitted('contextDelete')).toEqual([['ctx-1']]);
-  });
-
-  it('links a context to a plan from the context connector without moving the card', async () => {
-    const w = mount(PlanScreen, {
-      props: {
-        ...contextProps,
-        items: [{ ...makeItems()[0], id: 'plan-1', title: 'Target', dirPath: '/home/project' }],
-        layout: { nodes: [{ id: 'plan-1', x: 320, y: 120, layer: 0, order: 0 }], width: 560, height: 300 },
-      },
-    });
-    Object.defineProperty(w.find('.plan-canvas').element, 'getBoundingClientRect', {
-      value: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }),
-    });
-    await w.find('.plan-context-card__connector').trigger('mousedown', { clientX: 270, clientY: 785 });
-    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 340, clientY: 140 }));
-    await w.vm.$nextTick();
-    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 340, clientY: 140 }));
-    await w.vm.$nextTick();
-    expect(w.emitted('contextBindTarget')).toEqual([['ctx-1', 'plan', 'plan-1']]);
-    expect(w.emitted('contextMove')).toBeUndefined();
-  });
-
-  it('focuses the canvas when a selected context is pressed', async () => {
-    const w = mount(PlanScreen, { props: { ...contextProps, selectedContextId: 'ctx-1' }, attachTo: document.body });
-    await w.find('.plan-context-card').trigger('mousedown');
-    expect(document.activeElement).toBe(w.find('.plan-canvas').element);
-    w.unmount();
-  });
-
+  // --- Delete key behavior ---
   it('ignores Delete from editable elements', async () => {
     const w = mount(PlanScreen, { props: { ...baseProps, selectedId: 'n1' }, attachTo: document.body });
     const input = document.createElement('input');
@@ -1064,95 +740,6 @@ describe('PlanScreen', () => {
     w.unmount();
   });
 
-  it('renders context cards on the canvas', () => {
-    const w = mount(PlanScreen, { props: contextProps });
-    expect(w.findAll('.plan-context-card')).toHaveLength(1);
-  });
-
-  it('renders orphan context card with zero bindings and shows bound count', () => {
-    const w = mount(PlanScreen, {
-      props: {
-        ...contextProps,
-        contexts: [
-          { id: 'ctx-orphan', title: 'Free Note', type: 'Knowledge', permission: 'readonly' as const, content: 'Standalone note', sequenceIds: [], planIds: [] },
-        ],
-      },
-    });
-    const card = w.find('.plan-context-card');
-    expect(card.exists()).toBe(true);
-    expect(card.text()).toContain('Free Note');
-    expect(card.text()).toContain('Standalone note');
-    expect(card.text()).toContain('Bound to 0 targets');
-  });
-
-  it('selects a sequence-bound context from the sequence context indicator', async () => {
-    const propsWithSequenceContext = {
-      ...contextProps,
-      sequences: [{
-        id: 'seq-1',
-        title: 'Auth Sequence',
-        missionStatement: '',
-        contextIds: ['ctx-1'],
-        order: 0,
-        createdAt: 1,
-        updatedAt: 1,
-      }],
-      contexts: [
-        { id: 'ctx-1', title: 'API Notes', type: 'Knowledge', permission: 'readonly' as const, content: 'Use v2', sequenceIds: ['seq-1'], planIds: [] },
-      ],
-    };
-    const w = mount(PlanScreen, { props: propsWithSequenceContext });
-    const dot = w.find('.plan-sequence-lane__context-dot');
-
-    expect(dot.exists()).toBe(true);
-    expect(dot.text()).toBe('1');
-    expect(dot.attributes('title')).toContain('API Notes (Knowledge)');
-
-    await dot.trigger('click');
-
-    expect(w.emitted('contextClick')).toEqual([['ctx-1']]);
-  });
-
-  // --- Plan node context count badge ---
-  it('shows context count badge on plan node when contexts are bound to it', () => {
-    const propsWithContexts = {
-      ...contextProps,
-      items: [{ id: 'n1', title: 'Task', description: 'Desc', status: 'ready' as const }],
-      contexts: [
-        { id: 'ctx-1', title: 'Notes', type: 'Knowledge', permission: 'readonly' as const, content: '...', sequenceIds: [], planIds: ['n1'] },
-      ],
-      layout: { nodes: [{ id: 'n1', x: 60, y: 60, layer: 0, order: 0 }], width: 320, height: 220 },
-    };
-    const w = mount(PlanScreen, { props: propsWithContexts });
-    expect(w.find('.plan-node').find('.plan-context-count').exists()).toBe(true);
-    expect(w.find('.plan-node').find('.plan-node__bottom-row').exists()).toBe(true);
-    expect(w.find('.plan-context-count').text()).toBe('1');
-    expect(w.find('.plan-context-count').classes()).toContain('plan-context-count');
-  });
-
-  it('shows the context badge in the plan node bottom row', () => {
-    const propsWithBadges = {
-      ...contextProps,
-      items: [{ id: 'n1', title: 'Task', description: 'Desc', status: 'ready' as const }],
-      contexts: [
-        { id: 'ctx-1', title: 'Notes', type: 'Knowledge', permission: 'readonly' as const, content: '...', sequenceIds: [], planIds: ['n1'] },
-      ],
-      layout: { nodes: [{ id: 'n1', x: 60, y: 60, layer: 0, order: 0 }], width: 320, height: 220 },
-    };
-    const w = mount(PlanScreen, { props: propsWithBadges });
-    const bottomRow = w.find('.plan-node__bottom-row');
-    expect(bottomRow.find('.plan-context-count').text()).toBe('1');
-  });
-
-  it('hides context count badge on plan node when no contexts are bound', () => {
-    const propsNoBindings = {
-      ...contextProps,
-      items: [{ id: 'n1', title: 'Task', description: 'Desc', status: 'ready' as const }],
-      layout: { nodes: [{ id: 'n1', x: 60, y: 60, layer: 0, order: 0 }], width: 320, height: 220 },
-    };
-    const w = mount(PlanScreen, { props: propsNoBindings });
-    expect(w.find('.plan-node').find('.plan-context-count').exists()).toBe(false);
-  });
 });
 
 // ---------------------------------------------------------------------------

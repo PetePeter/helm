@@ -5,7 +5,6 @@ import { getProfilePersistencePaths } from '../session/persistence-paths.js';
 import { ProjectStore } from '../session/project-store.js';
 import { SessionManager } from '../session/manager.js';
 import { PlanManager } from '../session/plan-manager.js';
-import { ContextManager } from '../session/context-manager.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
 import { ArtifactTempRegistry, attachSessionTempCleanup } from '../session/artifact-temp-registry.js';
@@ -118,7 +117,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     isDreamSession: id => scheduledTaskManager?.isDreamSession(id) ?? false,
     resolveSessionMission: id => sessionManager.getSession(id)?.mission?.text ?? null,
   });
-  const contextManager = new ContextManager(planManager, paths);
   const skillManager = new SkillManager(paths.skillsFile);
   const skillAnalyticsManager = new SkillAnalyticsManager(paths.skillAnalyticsFile);
   const scheduledTaskHistoryManager = new ScheduledTaskHistoryManager(Date.now, paths.scheduledTaskHistoryFile);
@@ -248,7 +246,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     projectStore,
     sessionManager,
     planManager,
-    contextManager,
     scheduledTaskManager,
     scheduledTaskHistoryManager,
     mqttTriggerManager,

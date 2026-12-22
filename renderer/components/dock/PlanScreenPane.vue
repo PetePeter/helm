@@ -12,19 +12,10 @@ import PlanScreen from '../panels/PlanScreen.vue';
 import { useNavigationStore } from '../../stores/navigation.js';
 import { useAppStore } from '../../stores/app.js';
 import {
-  onPlanAddContext,
   onPlanAddDependency,
   onPlanAddNode,
   onPlanAssignSequence,
   onPlanCleanup,
-  onPlanContextBind,
-  onPlanContextBindTarget,
-  onPlanContextClick,
-  onPlanContextDelete,
-  onPlanContextEdit,
-  onPlanContextMove,
-  onPlanContextSelectPlan,
-  onPlanContextUnbind,
   onPlanCreateSequence,
   onPlanDeleteSequence,
   onPlanDeleteSequenceWithPlans,
@@ -89,10 +80,8 @@ const timeActivity = useTimeActivity(() => (planScreenState.currentDir ? { dirPa
     :items="planScreenState.items"
     :deps="planScreenState.deps"
     :sequences="planScreenState.sequences"
-    :contexts="planScreenState.contexts"
     :layout="planScreenState.layout"
     :selected-id="planScreenState.selectedId"
-    :selected-context-id="planScreenState.selectedContextId"
     :selected-ids="planScreenState.selectedIds"
     :notice="planScreenState.notice"
     :related-focus-root-id="planScreenState.relatedFocusRootId"
@@ -110,7 +99,6 @@ const timeActivity = useTimeActivity(() => (planScreenState.currentDir ? { dirPa
     @close="navStore.closePlan()"
     @pop-out="planWorkspace.onPlanPopOut()"
     @add-node="onPlanAddNode()"
-    @add-context="onPlanAddContext()"
     @export-dir="onPlanExportDirectory()"
     @open-plan-external="onPlanOpenExternal()"
     @cleanup="onPlanCleanup()"
@@ -120,14 +108,6 @@ const timeActivity = useTimeActivity(() => (planScreenState.currentDir ? { dirPa
     @delete-sequence="onPlanDeleteSequence"
     @delete-sequence-with-plans="onPlanDeleteSequenceWithPlans"
     @node-click="onPlanNodeClick"
-    @context-click="onPlanContextClick"
-    @context-move="onPlanContextMove"
-    @context-bind="onPlanContextBind"
-    @context-bind-target="onPlanContextBindTarget"
-    @context-unbind="onPlanContextUnbind"
-    @context-select-plan="onPlanContextSelectPlan"
-    @context-edit="onPlanContextEdit"
-    @context-delete="onPlanContextDelete"
     @edit-node="onPlanNodeEdit"
     @apply-node="onPlanNodeApply"
     @complete-node="onPlanNodeComplete"

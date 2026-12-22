@@ -21,7 +21,7 @@ function setup() {
   const skillManager = new SkillManager(join(directory, 'skills.yaml'));
   return new HelmControlService(
     {} as never, {} as never, {} as never, {} as never,
-    unusedPlanAttachmentManager(), undefined, undefined, undefined, skillManager,
+    unusedPlanAttachmentManager(), undefined, undefined, skillManager,
   );
 }
 

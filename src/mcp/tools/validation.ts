@@ -1,4 +1,3 @@
-import type { ContextBindingTargetType } from '../../types/context.js';
 import { PLAN_SIZES, SETTABLE_PLAN_STATUSES, isPlanSize, type PlanSize, type SettablePlanStatus } from '../../types/plan.js';
 import type { ArtifactIntent, ArtifactKind } from '../../types/artifact.js';
 import { validateGraphDepth } from '../../session/memory-graph.js';
@@ -107,13 +106,6 @@ export function asPlanFilter(value: unknown, fallback: 'all' | 'active' | 'start
   throw new Error('filter must be one of all, active, or startable');
 }
 
-
-export function asContextBindingTargetType(value: unknown): ContextBindingTargetType {
-  if (value === 'sequence' || value === 'plan') {
-    return value;
-  }
-  throw new Error('targetType must be one of sequence or plan');
-}
 
 
 

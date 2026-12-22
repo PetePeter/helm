@@ -13,18 +13,9 @@ import {
   watchTaskTimers,
   openPlanRef,
   onPlanAddDependency,
-  onPlanAddContext,
   onPlanAddNode,
   onPlanAssignSequence,
   onPlanCleanup,
-  onPlanContextBind,
-  onPlanContextBindTarget,
-  onPlanContextClick,
-  onPlanContextDelete,
-  onPlanContextMove,
-  onPlanContextSave,
-  onPlanContextSelectPlan,
-  onPlanContextUnbind,
   onPlanCreateSequence,
   onPlanDeleteSequence,
   onPlanDeleteSequenceWithPlans,
@@ -47,8 +38,6 @@ import {
   setItemEditorCloser,
   setItemEditorVisibilityChecker,
   setPlanChangesChecker,
-  setPlanScreenContextEditorOpener,
-  onPlanContextEdit,
 } from '../plans/plan-screen.js';
 import { useAppStore } from '../stores/app.js';
 import { loadStoredSessions } from '../session-store.js';
@@ -58,7 +47,6 @@ const appStore = useAppStore();
 
 const {
   itemEditorVisible,
-  itemEditorMode,
   itemEditorSessionId,
   itemEditorLabel,
   itemEditorText,
@@ -72,27 +60,15 @@ const {
   itemEditorPlanStateUpdatedAt,
   itemEditorPlanCallbacks,
   itemEditorCompletionNotes,
-  itemEditorContextId,
-  itemEditorContextType,
-  itemEditorContextPermission,
-  itemEditorContextCallbacks,
-  itemEditorContextBoundPlans,
-  itemEditorContextBoundSequences,
-  itemEditorPendingContextUnbinds,
   itemEditorRef,
   openPlanEditor,
-  openContextEditor,
   closeItemEditor,
-  saveContextEditor,
   onPlanSave,
   onPlanApply,
   onPlanDone,
   onPlanDelete,
-  onContextDelete,
   hasUnsavedChanges,
-} = useItemEditor({
-  saveContext: (id, updates, pendingUnbinds) => onPlanContextSave(id, updates, pendingUnbinds),
-});
+} = useItemEditor();
 
 let offPlanChanged: (() => void) | null = null;
 let offSessionUpdated: (() => void) | null = null;
@@ -111,7 +87,6 @@ async function closeWindow(): Promise<void> {
 onMounted(async () => {
   document.title = `${props.dirPath} - Plans`;
   setPlanEditorOpener(openPlanEditor);
-  setPlanScreenContextEditorOpener(openContextEditor);
   setItemEditorCloser(closeItemEditor);
   setItemEditorVisibilityChecker(() => itemEditorVisible.value);
   setPlanChangesChecker(hasUnsavedChanges);
@@ -151,7 +126,6 @@ onUnmounted(() => {
       v-if="itemEditorVisible"
       ref="itemEditorRef"
       :visible="itemEditorVisible"
-      :mode="itemEditorMode"
       :session-id="itemEditorSessionId"
       :initial-label="itemEditorLabel"
       :initial-text="itemEditorText"
@@ -165,20 +139,11 @@ onUnmounted(() => {
       :plan-state-updated-at="itemEditorPlanStateUpdatedAt"
       :plan-callbacks="itemEditorPlanCallbacks"
       :completion-notes="itemEditorCompletionNotes"
-      :context-id="itemEditorContextId"
-      :context-type="itemEditorContextType"
-      :context-permission="itemEditorContextPermission"
-      :context-callbacks="itemEditorContextCallbacks"
-      :context-bound-plans="itemEditorContextBoundPlans"
-      :context-bound-sequences="itemEditorContextBoundSequences"
-      :context-pending-unbind-count="itemEditorPendingContextUnbinds.length"
       @close="closeItemEditor"
       @plan-save="onPlanSave"
       @plan-apply="onPlanApply"
       @plan-done="onPlanDone"
       @plan-delete="onPlanDelete"
-      @context-save="(u) => itemEditorContextId && saveContextEditor(itemEditorContextId, u)"
-      @context-delete="onContextDelete"
     />
     <PlanScreen
       :visible="true"
@@ -186,10 +151,8 @@ onUnmounted(() => {
       :items="planScreenState.items"
       :deps="planScreenState.deps"
       :sequences="planScreenState.sequences"
-      :contexts="planScreenState.contexts"
       :layout="planScreenState.layout"
       :selected-id="planScreenState.selectedId"
-      :selected-context-id="planScreenState.selectedContextId"
       :selected-ids="planScreenState.selectedIds"
       :notice="planScreenState.notice"
       :related-focus-root-id="planScreenState.relatedFocusRootId"
@@ -205,7 +168,6 @@ onUnmounted(() => {
       :can-pop-out="false"
       @close="closeWindow()"
       @add-node="onPlanAddNode()"
-      @add-context="onPlanAddContext()"
       @export-dir="onPlanExportDirectory()"
       @open-plan-external="onPlanOpenExternal()"
       @cleanup="onPlanCleanup()"
@@ -215,14 +177,6 @@ onUnmounted(() => {
       @delete-sequence="onPlanDeleteSequence"
       @delete-sequence-with-plans="onPlanDeleteSequenceWithPlans"
       @node-click="onPlanNodeClick"
-      @context-click="onPlanContextClick"
-      @context-move="onPlanContextMove"
-      @context-bind="onPlanContextBind"
-      @context-bind-target="onPlanContextBindTarget"
-      @context-unbind="onPlanContextUnbind"
-      @context-select-plan="onPlanContextSelectPlan"
-      @context-edit="onPlanContextEdit"
-      @context-delete="onPlanContextDelete"
       @edit-node="onPlanNodeEdit"
       @apply-node="onPlanNodeApply"
       @complete-node="onPlanNodeComplete"

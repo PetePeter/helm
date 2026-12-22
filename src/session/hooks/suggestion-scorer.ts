@@ -2,7 +2,7 @@
  * SuggestionScorer — the hint-only suggester used by UserPromptSubmit and SubagentStart.
  *
  * DESIGN (decided; do not re-derive — see plans P-0785/P-0786 and the
- * "scoring is on demand" context node):
+ * "scoring is on demand" decision):
  * - POINTERS ONLY. The whole payload is `possibly related: skill/x (Name),
  *   memory/y` — id is the address, name is the label (G7: a bare UUID forces
  *   a fetch to judge relevance, the exact cost pointers exist to avoid).
@@ -272,10 +272,8 @@ export interface SuggestionSignalDeps {
   /** memory_graph edges (memory↔memory links). */
   getMemoryEdges(): ReadonlyArray<{ fromId: string; toId: string }>;
   /**
-   * Plan ids adjacent to the session's current work: the claimed plan, its
-   * sequence siblings, and plans sharing a context node bound to that plan
-   * or its sequence. Context nodes have no direct edges to candidates, so
-   * they contribute through the plans they are bound to.
+   * Plan ids adjacent to the session's current work: the claimed plan and its
+   * sequence siblings.
    */
   getWorkspacePlanIds(sessionId: string): ReadonlySet<string>;
   /** Co-occurrence weight of an item for the prompt's terms (usage feedback). */

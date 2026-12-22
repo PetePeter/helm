@@ -33,7 +33,6 @@ export const userTasksClient = domainClient('userTasks');
 export const timeClient = domainClient('time');
 export const skillsClient = domainClient('skills');
 export const plansClient = domainClient('plans');
-export const contextsClient = domainClient('contexts');
 export const memoryClient = domainClient('memory');
 export const attachmentsClient = domainClient('attachments');
 export const incomingClient = domainClient('incoming');

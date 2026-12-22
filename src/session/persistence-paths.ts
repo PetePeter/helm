@@ -10,8 +10,6 @@ export interface ProfilePersistencePaths {
   planDependenciesFile: string;
   planSequencesFile: string;
   projectsFile: string;
-  planContextsFile: string;
-  planContextBindingsFile: string;
   scheduledTasksFile: string;
   mqttTriggersFile: string;
   rolesFile: string;
@@ -71,8 +69,6 @@ export function getProfilePersistencePaths(configDir: string): ProfilePersistenc
     planDependenciesFile: join(configDir, 'plan-dependencies.json'),
     planSequencesFile: join(configDir, 'plan-sequences.json'),
     projectsFile: join(configDir, 'projects.json'),
-    planContextsFile: join(configDir, 'plan-contexts.json'),
-    planContextBindingsFile: join(configDir, 'plan-context-bindings.json'),
     scheduledTasksFile: join(configDir, 'scheduled-tasks.yaml'),
     mqttTriggersFile: join(configDir, 'mqtt-triggers.yaml'),
     rolesFile: join(configDir, 'roles.yaml'),

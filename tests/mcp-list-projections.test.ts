@@ -45,14 +45,6 @@ describe('MCP list projections', () => {
     expect(item).not.toHaveProperty('completionNotes');
   });
 
-  it('context_list drops bodies but keeps canvas position for the phone graph', async () => {
-    const item = await first({
-      listContexts: () => [{ id: 'c1', title: 'T', type: 'note', permission: 'readonly', content: 'body', x: 1, y: 2, planIds: [], sequenceIds: [] }],
-    }, 'context_list', { projectId: 'pr' });
-    expect(item).toMatchObject({ id: 'c1', title: 'T', x: 1, y: 2 });
-    expect(item).not.toHaveProperty('content');
-  });
-
   it('sequence_list drops mission but keeps member ids the phone lanes use', async () => {
     const item = await first({
       listPlanSequences: () => [{ id: 's1', title: 'Lane', missionStatement: 'm', memberPlanIds: ['a'], memberHumanIds: ['P-1'] }],

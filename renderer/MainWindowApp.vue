@@ -25,7 +25,7 @@ import { selectSessionFromDock } from './dock-session-navigation.js';
 import { registerKeyHandler } from './keyboard/router.js';
 import { installDockKeyRouter } from './keyboard/install.js';
 import { useTerminalKeys } from './composables/useTerminalKeys.js';
-import { bindPlanScreenToDir, onPlanContextSave, setPlanDock } from './plans/plan-screen.js';
+import { bindPlanScreenToDir, setPlanDock } from './plans/plan-screen.js';
 import { getActiveSessionDir } from './stores/app.js';
 import { useToast } from './composables/useToast.js';
 import { useSettingsController } from './composables/useSettingsController.js';
@@ -68,7 +68,6 @@ import {
   setItemEditorCloser as setPlanScreenItemEditorCloser,
   setItemEditorVisibilityChecker as setPlanScreenItemEditorVisibilityChecker,
   setPlanChangesChecker as setPlanScreenPlanChangesChecker,
-  setPlanScreenContextEditorOpener,
 } from './plans/plan-screen.js';
 import { deliverBulkText } from './paste-handler.js';
 import type { ContextMenuAction } from '../src/types/context-menu.js';
@@ -327,7 +326,6 @@ const onWindowFocusClearFlash = (): void => {
 
 const {
   itemEditorVisible,
-  itemEditorMode,
   itemEditorSessionId,
   itemEditorLabel,
   itemEditorText,
@@ -341,30 +339,17 @@ const {
   itemEditorPlanStateUpdatedAt,
   itemEditorPlanCallbacks,
   itemEditorCompletionNotes,
-  itemEditorContextId,
-  itemEditorContextType,
-  itemEditorContextPermission,
-  itemEditorContextCallbacks,
-  itemEditorContextBoundPlans,
-  itemEditorContextBoundSequences,
-  itemEditorContextBindTargets,
-  itemEditorPendingContextUnbinds,
   itemEditorRef,
   openPlanEditor,
-  openContextEditor,
   closeItemEditor,
-  saveContextEditor,
   onItemEditorClose,
   onPlanSave,
   onPlanApply,
   onPlanDone,
   onPlanDelete,
-  onContextDelete,
   hasUnsavedChanges,
   handleButton: handleItemEditorButton,
-} = useItemEditor({
-  saveContext: (id, updates, pendingUnbinds) => onPlanContextSave(id, updates, pendingUnbinds),
-});
+} = useItemEditor();
 let unsubContextMenuAction: (() => void) | null = null;
 let unsubLlmNotify: (() => void) | null = null;
 let unsubFlashAttention: (() => void) | null = null;
@@ -1075,7 +1060,6 @@ onMounted(async () => {
     setChipBarPlanEditorOpener(openPlanEditor);
 
     setPlanScreenPlanEditorOpener(openPlanEditor);
-    setPlanScreenContextEditorOpener(openContextEditor);
     setPlanScreenItemEditorCloser(closeItemEditor);
     setPlanScreenItemEditorVisibilityChecker(() => itemEditorVisible.value);
     setPlanScreenPlanChangesChecker(hasUnsavedChanges);
@@ -1151,7 +1135,6 @@ onUnmounted(() => {
           v-if="itemEditorVisible"
           ref="itemEditorRef"
           :visible="itemEditorVisible"
-          :mode="itemEditorMode"
           :session-id="itemEditorSessionId"
           :initial-label="itemEditorLabel"
           :initial-text="itemEditorText"
@@ -1165,21 +1148,11 @@ onUnmounted(() => {
           :plan-state-updated-at="itemEditorPlanStateUpdatedAt"
           :plan-callbacks="itemEditorPlanCallbacks"
           :completion-notes="itemEditorCompletionNotes"
-          :context-id="itemEditorContextId"
-          :context-type="itemEditorContextType"
-          :context-permission="itemEditorContextPermission"
-          :context-callbacks="itemEditorContextCallbacks"
-          :context-bound-plans="itemEditorContextBoundPlans"
-          :context-bound-sequences="itemEditorContextBoundSequences"
-          :context-bind-targets="itemEditorContextBindTargets"
-          :context-pending-unbind-count="itemEditorPendingContextUnbinds.length"
           @close="onItemEditorClose"
           @plan-save="onPlanSave"
           @plan-apply="onPlanApply"
           @plan-done="onPlanDone"
           @plan-delete="onPlanDelete"
-          @context-save="(u) => itemEditorContextId && saveContextEditor(itemEditorContextId, u)"
-          @context-delete="onContextDelete"
         />
         <DockWorkspace
           :layout="dockWorkspace.layout.value"

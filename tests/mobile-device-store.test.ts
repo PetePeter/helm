@@ -165,6 +165,22 @@ describe('MobileDeviceStore', () => {
     expect(restored?.userProfileId).toBe('2');
   });
 
+  it('keeps saved grants for removed tools while loading the remaining permissions', () => {
+    const original = makeStore();
+    const device = original.add({
+      machineId: 'phone-machine-1',
+      name: 'Pixel 8',
+      pskRef: 'mobile-phone-machine-1',
+      allow: ['context_get', 'session_list'],
+    });
+    const reloaded = makeStore();
+    reloaded.importAll(sanitizeMobileDevices(original.exportAll(), clock));
+
+    expect(reloaded.get(device.id)?.allow).toEqual(['context_get', 'session_list']);
+    expect(reloaded.isToolAllowed(device.id, 'session_list')).toBe(true);
+    expect(reloaded.isToolAllowed(device.id, 'context_get')).toBe(true);
+  });
+
   it('never writes secret material into the registry snapshot', () => {
     const store = makeStore();
     addPixel(store);

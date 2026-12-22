@@ -9,7 +9,6 @@ import { PlanAttachmentManager } from '../src/session/plan-attachment-manager.js
 import { PlanManager } from '../src/session/plan-manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
 import { SuggestedPlanService } from '../src/session/suggested-plan-service.js';
-import { ContextManager } from '../src/session/context-manager.js';
 import { HelmPlanService } from '../src/mcp/services/helm-plan-service.js';
 import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { asPlanStatus } from '../src/mcp/tools/validation.js';
@@ -60,7 +59,6 @@ describe('suggested plan MCP surface', () => {
       plans,
       config,
       new PlanAttachmentManager(plans, join(root, 'config')),
-      new ContextManager(plans),
       projects,
     );
     service.setSuggestedPlanService(new SuggestedPlanService(plans, memories));

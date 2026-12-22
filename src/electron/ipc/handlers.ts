@@ -223,7 +223,6 @@ export function registerIPCHandlers(
     projectStore,
     sessionManager,
     planManager,
-    contextManager,
     artifactAttachmentManager,
     artifactManager,
     artifactTempRegistry,
@@ -258,7 +257,7 @@ export function registerIPCHandlers(
 
   helmControlService = new HelmControlService(
     adminRuntime.planManager, adminRuntime.sessionManager, ptyManager, adminRuntime.configLoader,
-    adminRuntime.planAttachmentManager, adminRuntime.contextManager, adminRuntime.scheduledTaskManager,
+    adminRuntime.planAttachmentManager, adminRuntime.scheduledTaskManager,
     adminRuntime.projectStore, adminRuntime.skillManager, adminRuntime.skillAnalyticsManager,
   );
   profileComposition.bindQuickCompactHandler(adminRuntime.userProfileId, async (sessionId, prompt) => {
@@ -560,9 +559,9 @@ export function registerIPCHandlers(
   } catch (error) {
     logger.error(`[IPC] Operator ensure failed: ${error}`);
   }
-  setupProjectHandlers(projectStore, planManager, contextManager, windowManager, activeRuntime.planAttachmentManager);
+  setupProjectHandlers(projectStore, planManager, windowManager, activeRuntime.planAttachmentManager);
   setupSkillHandlers(skillManager, skillAnalyticsManager);
-  setupPlanHandlers(planManager, contextManager, windowManager, incomingWatcher, dirname, () => activeHelmControlService.getSuggestedPlanService(), activeRuntime.planAttachmentManager);
+  setupPlanHandlers(planManager, windowManager, incomingWatcher, dirname, () => activeHelmControlService.getSuggestedPlanService(), activeRuntime.planAttachmentManager);
   setupScheduledTaskHandlers(scheduledTaskManager, scheduledTaskHistoryManager, windowManager);
   setupMqttHandlers(mqttTriggerManager, windowManager);
   setupFactoryHandlers({

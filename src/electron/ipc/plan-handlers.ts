@@ -4,9 +4,8 @@ import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PlanManager } from '../../session/plan-manager.js';
 import type { IncomingPlansWatcher } from '../../session/incoming-plans-watcher.js';
-import type { ContextManager } from '../../session/context-manager.js';
 import type { PlanAttachmentManager } from '../../session/plan-attachment-manager.js';
-import { getPlanCleanupCounts, clearCompletedPlans, clearEmptySequences, clearUnreferencedContexts } from '../../session/plan-cleanup.js';
+import { getPlanCleanupCounts, clearCompletedPlans, clearEmptySequences } from '../../session/plan-cleanup.js';
 import { logger } from '../../utils/logger.js';
 import { buildArchiveList } from '../../session/archive-list.js';
 import { isPlanSize, type PlanItem, type PlanDependency, type PlanSize } from '../../types/plan.js';
@@ -20,7 +19,6 @@ import { getDisplayTitle } from '../../types/plan.js';
 
 export function setupPlanHandlers(
   planManager: PlanManager,
-  contextManager?: ContextManager,
   windowManagerOrWatcher?: WindowManager | IncomingPlansWatcher,
   incomingWatcherArg?: IncomingPlansWatcher,
   moduleDirname?: string,
@@ -59,15 +57,6 @@ export function setupPlanHandlers(
       if (!win.isDestroyed()) win.webContents.send('plan:created', dirPath);
     }
   });
-  contextManager?.on('context:changed', (projectId: string) => {
-    const dirPath = planManager.getDirectoryForProject(projectId) ?? projectId;
-    for (const win of getTargetWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('plan:changed', dirPath);
-      }
-    }
-  });
-
   // Forward incoming-watcher events to all windows
   if (incomingWatcher) {
     incomingWatcher.on('incoming-imported', (event) => {
@@ -100,9 +89,7 @@ export function setupPlanHandlers(
   ipcMain.handle('plan:archive-list', (_event, dirPath: string) => {
     try {
       const { plans, sequences } = planManager.getArchivedForDirectory(dirPath);
-      const projectId = planManager.getProjectIdForDirectory(dirPath);
-      const contexts = projectId ? contextManager?.listArchivedForProject(projectId) ?? [] : [];
-      const rows = buildArchiveList(plans, sequences, contexts);
+      const rows = buildArchiveList(plans, sequences);
       logger.info(`[Plan] archive-list ${dirPath}: ${rows.length} items`);
       return rows;
     } catch (err) {
@@ -131,23 +118,19 @@ export function setupPlanHandlers(
     }
     if (result) {
       attachmentManager?.deletePlanAttachments(id);
-      contextManager?.removeBindingsForTarget('plan', id);
     }
     return result;
   });
 
   ipcMain.handle('plan:clearCompleted', (_event, dirPath: string) =>
-    clearCompletedPlans(planManager, contextManager, dirPath));
+    clearCompletedPlans(planManager, dirPath));
 
   // Bulk cleanup (P-0805) — logic shared with the MCP tools in plan-cleanup.ts.
   ipcMain.handle('plan:cleanup-counts', (_event, dirPath: string) =>
-    getPlanCleanupCounts(planManager, contextManager, dirPath));
+    getPlanCleanupCounts(planManager, dirPath));
 
   ipcMain.handle('plan:clear-empty-sequences', (_event, dirPath: string) =>
-    clearEmptySequences(planManager, contextManager, dirPath));
-
-  ipcMain.handle('plan:clear-unreferenced-contexts', (_event, dirPath: string) =>
-    clearUnreferencedContexts(planManager, contextManager, dirPath));
+    clearEmptySequences(planManager, dirPath));
 
   ipcMain.handle('plan:addDep', (_event, fromId: string, toId: string) => {
     return planManager.addDependency(fromId, toId);
@@ -182,7 +165,6 @@ export function setupPlanHandlers(
       const result = requireSuggestedPlanService().reject(id);
       if (result.deleted) {
         attachmentManager?.deletePlanAttachments(id);
-        contextManager?.removeBindingsForTarget('plan', id);
       }
       return result;
     });
@@ -212,10 +194,7 @@ export function setupPlanHandlers(
   });
 
   ipcMain.handle('plan:sequence-list', (_event, dirPath: string) => {
-    return planManager.getSequencesForDirectory(dirPath).map((sequence) => ({
-      ...sequence,
-      ...(contextManager ? { contextIds: contextManager.getContextsForSequence(sequence.id).map((context) => context.id) } : {}),
-    }));
+    return planManager.getSequencesForDirectory(dirPath);
   });
 
   ipcMain.handle(
@@ -233,22 +212,11 @@ export function setupPlanHandlers(
   );
 
   ipcMain.handle('plan:sequence-delete', (_event, id: string) => {
-    const result = planManager.deleteSequence(id);
-    if (result) contextManager?.removeBindingsForTarget('sequence', id);
-    return result;
+    return planManager.deleteSequence(id);
   });
 
   ipcMain.handle('plan:sequence-delete-with-plans', (_event, id: string) => {
-    const sequence = planManager.getSequence(id);
-    const memberPlanIds = sequence
-      ? planManager.getForDirectory(sequence.dirPath).filter((p) => p.sequenceId === id).map((p) => p.id)
-      : [];
-    const result = planManager.deleteSequenceWithPlans(id);
-    if (result) {
-      contextManager?.removeBindingsForTarget('sequence', id);
-      for (const planId of memberPlanIds) contextManager?.removeBindingsForTarget('plan', planId);
-    }
-    return result;
+    return planManager.deleteSequenceWithPlans(id);
   });
 
   ipcMain.handle('plan:sequence-assign', (_event, planId: string, sequenceId: string | null) => {
@@ -257,60 +225,6 @@ export function setupPlanHandlers(
 
   ipcMain.handle('plan:bulkAssignSequence', (_event, planIds: string[], sequenceId: string | null) => {
     return planManager.bulkAssignSequence(planIds, sequenceId);
-  });
-
-  ipcMain.handle('plan:context-list', (_event, dirPath: string) => {
-    const projectId = planManager.getProjectIdForDirectory(dirPath);
-    if (!projectId) return [];
-    return contextManager?.listForProject(projectId).map((context) => ({
-      ...context,
-      sequenceIds: contextManager.getSequenceIdsForContext(context.id),
-      planIds: contextManager.getPlanIdsForContext(context.id),
-    })) ?? [];
-  });
-
-  ipcMain.handle(
-    'plan:context-create',
-    (_event, dirPath: string, input: { title: string; type?: string; permission?: 'readonly' | 'writable'; content?: string; x?: number | null; y?: number | null }) => {
-      const projectId = planManager.getProjectIdForDirectory(dirPath);
-      return projectId ? contextManager?.create(projectId, input) ?? null : null;
-    },
-  );
-
-  ipcMain.handle(
-    'plan:context-update',
-    (_event, id: string, updates: { title?: string; type?: string; permission?: 'readonly' | 'writable'; content?: string; x?: number | null; y?: number | null }) =>
-      contextManager?.update(id, updates) ?? null,
-  );
-
-  ipcMain.handle('plan:context-delete', (_event, id: string) => {
-    return contextManager?.delete(id) ?? false;
-  });
-
-  ipcMain.handle('plan:context-get', (_event, id: string) => {
-    const context = contextManager?.get(id) ?? null;
-    if (!context || !contextManager) return null;
-    return {
-      ...context,
-      sequenceIds: contextManager.getSequenceIdsForContext(id),
-      planIds: contextManager.getPlanIdsForContext(id),
-    };
-  });
-
-  ipcMain.handle('plan:context-set-position', (_event, id: string, x: number | null, y: number | null) => {
-    return contextManager?.setPosition(id, x, y) ?? null;
-  });
-
-  ipcMain.handle('plan:context-bind', (_event, id: string, targetTypeOrTargetId: string, maybeTargetId?: string) => {
-    const targetType = maybeTargetId ? targetTypeOrTargetId as 'sequence' | 'plan' : 'sequence';
-    const targetId = maybeTargetId ?? targetTypeOrTargetId;
-    return contextManager?.bind(id, targetType, targetId) ?? false;
-  });
-
-  ipcMain.handle('plan:context-unbind', (_event, id: string, targetTypeOrTargetId: string, maybeTargetId?: string) => {
-    const targetType = maybeTargetId ? targetTypeOrTargetId as 'sequence' | 'plan' : 'sequence';
-    const targetId = maybeTargetId ?? targetTypeOrTargetId;
-    return contextManager?.unbind(id, targetType, targetId) ?? false;
   });
 
   ipcMain.handle('plan:attachment-list', (_event, planId: string) => {

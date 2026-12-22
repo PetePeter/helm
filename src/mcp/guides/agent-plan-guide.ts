@@ -31,16 +31,9 @@ sections = "${REQUIRED_PLAN_DESCRIPTION_SECTIONS.join(', ')}"
 step_1 = "Title starts with \\"QUESTION:\\". First lines contain the concrete question."
 step_2 = "Call plan_nextplan_link from question plan to blocked plan."
 
-[implementation_context_workflow]
-step_1 = "Before claiming or implementing a plan, call plan_get and plan_context_list."
-step_2 = "Use context_get just-in-time: read only the context relevant to the current phase."
-step_3 = "If a listed context looks unrelated to the current phase, leave it unread."
-step_4 = "When the phase changes, re-check the effective context list and fetch any newly relevant context."
-
-[durable_context_guide]
-rule_1 = "Use project_list to find the projectId, then use context_list, context_get, context_create, and context_update for durable project-level memory."
-rule_2 = "Link durable context to the relevant plan or sequence when it concerns a concrete task."
-rule_3 = "Prefer context nodes for new long-lived notes, decisions, and collected evidence."
+[implementation_workflow]
+step_1 = "Before claiming or implementing a plan, call plan_get."
+step_2 = "Use the sequence mission as the shared objective and sequence membership to understand related work."
 
 [plan_attachment_guide]
 rule_1 = "Use plan_attachment_add with a local filePath to attach durable supporting artifacts such as screenshots, JSON payloads, logs, or generated reports. The caller owns the source file; Helm reads/copies it and never deletes or modifies it."
@@ -49,7 +42,6 @@ rule_2 = "Use plan_attachment_list for metadata first, then plan_attachment_get 
 [sequence_guide]
 rule_1 = "Sequences group related plans into lanes."
 rule_2 = "When editing a sequence, re-read first and pass expectedUpdatedAt to avoid overwriting another agent."
-rule_3 = "For new durable memory, store it as context and associate it with the relevant plan or sequence."
 
 [completion_notes]
 note = "Document changed behavior, files, tests, and remaining risk. Make notes useful without chat history."

@@ -119,7 +119,6 @@ beforeEach(() => {
     planList: vi.fn().mockResolvedValue([]),
     planDeps: vi.fn().mockResolvedValue([]),
     planSequenceList: vi.fn().mockResolvedValue([]),
-    planContextList: vi.fn().mockResolvedValue([]),
     planAttachmentHasAny: vi.fn().mockResolvedValue({}),
     configGetPlanFilters: vi.fn().mockResolvedValue({}),
     configSetPlanFilters: vi.fn().mockResolvedValue(undefined),

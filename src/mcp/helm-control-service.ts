@@ -7,7 +7,7 @@ import { assertBodyReadable } from '../session/artifact-lazy-version.js';
 import { expireAfterMs } from '../session/prompt-staleness.js';
 import type { ChatTurnUsage } from '../session/chat/chat-bridge.js';
 import { EventEmitter } from 'node:events';
-import { getPlanCleanupCounts, clearCompletedWithCounts, clearEmptySequences, clearUnreferencedContexts, type PlanCleanupCounts } from '../session/plan-cleanup.js';
+import { getPlanCleanupCounts, clearCompletedWithCounts, clearEmptySequences, type PlanCleanupCounts } from '../session/plan-cleanup.js';
 import type { ConfigLoader } from '../config/loader.js';
 import type { PlanManager } from '../session/plan-manager.js';
 import type { SessionManager } from '../session/manager.js';
@@ -29,7 +29,6 @@ import { HelmSessionService } from './services/helm-session-service.js';
 import { HelmPlanService } from './services/helm-plan-service.js';
 import { HelmPlanSequenceService, type PlanSequenceMemberFields } from './services/helm-plan-sequence-service.js';
 import { HelmPlanAttachmentService } from './services/helm-plan-attachment-service.js';
-import { HelmContextService } from './services/helm-context-service.js';
 import { HelmChatService } from './services/helm-chat-service.js';
 import { HelmSchedulerService } from './services/helm-scheduler-service.js';
 import { attachFactoryWorkerChecks } from '../session/factory-worker-check.js';
@@ -60,11 +59,9 @@ import type { ScheduledTaskManager } from '../session/scheduled-task-manager.js'
 import { scheduledSessionIds } from '../session/scheduled-task-indicator.js';
 import type { RingRetry } from '../session/ring-retry.js';
 import type { CreateScheduledTaskParams, ScheduledTask, UpdateScheduledTaskParams } from '../types/scheduled-task.js';
-import type { ContextBindingTargetType, ContextNode, ContextPermission, PlanContextRef } from '../types/context.js';
 import type { ApiSessionContextSize, SessionContextSize } from '../session/context-size.js';
 import { isValidContextLimits, type ContextLevel, type ContextLimits } from '../session/context-limits.js';
 import type { Skill, SkillCreateInput, SkillReview, SkillSummary, SkillUpdateInput } from '../types/skill.js';
-import { ContextManager } from '../session/context-manager.js';
 import { SkillManager } from '../session/skill-manager.js';
 import { SkillAnalyticsManager } from '../session/skill-analytics-manager.js';
 import { getSessionInfo } from './guides/session-info-guide.js';
@@ -351,7 +348,6 @@ export interface SessionInfoResponse {
   knowledge_model: {
     plan: string;
     sequence: string;
-    context: string;
     memory: string;
   };
 }
@@ -402,7 +398,6 @@ export class HelmControlService extends EventEmitter {
   readonly sessionChangeFeed = new SessionChangeFeed();
   private readonly planService: HelmPlanService;
   private readonly planSequenceService: HelmPlanSequenceService;
-  private readonly contextService: HelmContextService;
   private readonly planAttachmentService: HelmPlanAttachmentService;
   private readonly chatService: HelmChatService;
   private phoneRinger: ((sessionId: string, reason: string) => boolean) | null = null;
@@ -458,7 +453,6 @@ export class HelmControlService extends EventEmitter {
     private readonly ptyManager: PtyManager,
     private readonly configLoader: ConfigLoader,
     private readonly attachmentManager: PlanAttachmentManager,
-    private readonly contextManager: ContextManager = new ContextManager(planManager),
     schedulerManager?: ScheduledTaskManager,
     private readonly projectStore?: ProjectStore,
     skillManager?: SkillManager,
@@ -589,9 +583,8 @@ export class HelmControlService extends EventEmitter {
     });
     this.sessionService.setCloseGate(session => this.factoryService.refuseClose(session));
     (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.refuseClose(session));
-    this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, this.contextManager, projectStore);
+    this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, projectStore);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
-    this.contextService = new HelmContextService(this.contextManager, planManager, configLoader);
     this.planAttachmentService = new HelmPlanAttachmentService(planManager, attachmentManager);
     this.chatService = new HelmChatService(configLoader, sessionManager);
     if (schedulerManager) {
@@ -1547,12 +1540,6 @@ export class HelmControlService extends EventEmitter {
   getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
-    sequenceContextMetadata?: Array<{
-      id: string;
-      title: string;
-      type: string;
-      permission: ContextPermission;
-    }>;
   }) | null {
     return this.planService.getPlan(id);
   }
@@ -1646,96 +1633,25 @@ export class HelmControlService extends EventEmitter {
 
 
   deletePlanSequence(id: string): boolean {
-    const deleted = this.planSequenceService.deletePlanSequence(id);
-    // Same as the desktop's plan:sequence-delete: drop the lane's bindings.
-    if (deleted) this.contextManager.removeBindingsForTarget('sequence', id);
-    return deleted;
+    return this.planSequenceService.deletePlanSequence(id);
   }
 
   /** Cleanup counts for a directory — same numbers the desktop cleanup dialog shows. */
   getPlanCleanupCounts(dirPath: string): PlanCleanupCounts {
-    return getPlanCleanupCounts(this.planManager, this.contextManager, dirPath);
+    return getPlanCleanupCounts(this.planManager, dirPath);
   }
 
   /** Small `{ archived }` reply on purpose: large MCP replies have broken the phone link. Clears archive (P-2600). */
   clearCompletedPlans(dirPath: string) {
-    return clearCompletedWithCounts(this.planManager, this.contextManager, dirPath);
+    return clearCompletedWithCounts(this.planManager, dirPath);
   }
 
   clearEmptySequences(dirPath: string): { archived: number } {
-    return { archived: clearEmptySequences(this.planManager, this.contextManager, dirPath) };
-  }
-
-  clearUnreferencedContexts(dirPath: string): { archived: number } {
-    return { archived: clearUnreferencedContexts(this.planManager, this.contextManager, dirPath) };
+    return { archived: clearEmptySequences(this.planManager, dirPath) };
   }
 
   assignPlanSequence(planRef: string, sequenceId: string | null): { ok: true } {
     return this.planSequenceService.assignPlanSequence(planRef, sequenceId);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Context nodes
-  // ---------------------------------------------------------------------------
-
-  listContexts(projectId: string): Array<ContextNode & { sequenceIds: string[]; planIds: string[] }> {
-    return this.contextService.listContexts(projectId);
-  }
-
-  getContext(id: string): (ContextNode & { sequenceIds: string[]; planIds: string[] }) | null {
-    return this.contextService.getContext(id);
-  }
-
-  createContext(input: {
-    projectId: string;
-    title: string;
-    type?: string;
-    permission?: ContextPermission;
-    content?: string;
-    x?: number | null;
-    y?: number | null;
-  }): { id: string } {
-    return this.contextService.createContext(input);
-  }
-
-  getProjectIdForDirectory(dirPath: string): string {
-    return this.contextService.getProjectIdForDirectory(dirPath);
-  }
-
-  updateContext(
-    id: string,
-    updates: {
-      title?: string;
-      type?: string;
-      permission?: ContextPermission;
-      content?: string;
-      x?: number | null;
-      y?: number | null;
-    },
-    expectedUpdatedAt?: number,
-  ): { ok: true; updatedAt: number } {
-    return this.contextService.updateContext(id, updates, expectedUpdatedAt);
-  }
-
-  deleteContext(id: string): boolean {
-    return this.contextService.deleteContext(id);
-  }
-
-
-  setContextPosition(id: string, x: number | null, y: number | null): { ok: true } {
-    return this.contextService.setContextPosition(id, x, y);
-  }
-
-  bindContext(id: string, targetType: ContextBindingTargetType, targetId: string): boolean {
-    return this.contextService.bindContext(id, targetType, targetId);
-  }
-
-  unbindContext(id: string, targetType: ContextBindingTargetType, targetId: string): boolean {
-    return this.contextService.unbindContext(id, targetType, targetId);
-  }
-
-  listPlanContexts(planRef: string): PlanContextRef[] {
-    return this.contextService.listPlanContexts(planRef);
   }
 
   // ---------------------------------------------------------------------------
