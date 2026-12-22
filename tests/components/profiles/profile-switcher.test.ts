@@ -72,7 +72,6 @@ describe('ProfileSwitcher', () => {
 
     const router = useInputRouter({
       settingsVisible: ref(false),
-      activeView: ref('terminal'),
       bindingEditorVisible: ref(false),
       itemEditorVisible: ref(false),
       itemEditorRef: ref(null),

@@ -11,7 +11,6 @@ import { hidePlanDeleteConfirm, showPlanDeleteConfirm } from '../stores/modal-br
 import { bulkCleanup, setBulkCleanupCallback } from '../stores/modal-bridge.js';
 import { state } from '../state.js';
 import { getActiveSessionDir } from '../stores/app.js';
-import { registerView, showView, currentView, type ViewMountContext } from '../main-view/main-view-manager.js';
 import { registerKeyHandler, type KeyContext } from '../keyboard/router.js';
 import { PANE_PLAN_SCREEN } from '../dock-types.js';
 import { currentWindowIdentity, windowIdentityKey } from '../window-identity.js';
@@ -332,7 +331,7 @@ function syncSelection(): void {
   }
 }
 
-async function loadPlanData(dirPath: string, context?: ViewMountContext, options?: SetPlanDataOptions): Promise<void> {
+async function loadPlanData(dirPath: string, options?: SetPlanDataOptions): Promise<void> {
   const loadToken = ++latestPlanDataLoadToken;
   const [items, deps, sequences, contexts] = await Promise.all([
     plansClient.planList(dirPath),
@@ -340,16 +339,16 @@ async function loadPlanData(dirPath: string, context?: ViewMountContext, options
     plansClient.planSequenceList?.(dirPath) ?? Promise.resolve([]),
     contextsClient.planContextList?.(dirPath) ?? Promise.resolve([]),
   ]);
-  if ((context && !context.isActive()) || loadToken !== latestPlanDataLoadToken) return;
+  if (loadToken !== latestPlanDataLoadToken) return;
 
   // Fetch attachments before setPlanData to avoid a second layout pass
   const attachmentHasAny = items.length > 0
     ? await attachmentsClient.planAttachmentHasAny(items.map((item) => item.id))
     : {};
-  if ((context && !context.isActive()) || loadToken !== latestPlanDataLoadToken) return;
+  if (loadToken !== latestPlanDataLoadToken) return;
 
   const taskNextChecks = await loadTaskNextChecks(items);
-  if ((context && !context.isActive()) || loadToken !== latestPlanDataLoadToken) return;
+  if (loadToken !== latestPlanDataLoadToken) return;
 
   planScreenState.attachmentHasAny = attachmentHasAny;
   planScreenState.taskNextChecks = taskNextChecks;
@@ -623,12 +622,39 @@ registerKeyHandler({
   handle: planScreenKeyHandler,
 });
 
+/** How a window with a dock brings its Plans pane forward and leaves it again. */
+export interface PlanDock {
+  open(): void;
+  leave(): void;
+}
+
+/** Null in the pop-out window, where the canvas is the whole window. */
+let planDock: PlanDock | null = null;
+
+export function setPlanDock(next: PlanDock | null): void {
+  planDock = next;
+}
+
+async function loadPersistedFilters(): Promise<void> {
+  await persistedPlanFilters.ready;
+  planScreenState.filters = persistedPlanFilters.value.value;
+}
+
+/** Bring the planner forward on one directory. */
 export async function showPlanScreen(dirPath: string): Promise<void> {
-  await showView('plan', { dir: dirPath });
+  if (planDock) planDock.open();
+  else {
+    overlayMounted = true;
+    planScreenState.visible = true;
+  }
+  hidePlanDeleteConfirm();
+  getWindowCallbacks().itemEditorCloser?.();
+  await loadPersistedFilters();
+  await bindPlanScreenToDir(dirPath || null);
 }
 
 /** Bind the singleton canvas to one directory, regardless of how it is rendered. */
-export async function bindPlanScreenToDir(dirPath: string | null, context?: ViewMountContext): Promise<void> {
+export async function bindPlanScreenToDir(dirPath: string | null): Promise<void> {
   if (!dirPath) {
     ++latestPlanDataLoadToken;
     clearPlanDataForSession();
@@ -642,49 +668,30 @@ export async function bindPlanScreenToDir(dirPath: string | null, context?: View
   planScreenState.editingContextId = null;
   hidePlanDeleteConfirm();
   getWindowCallbacks().itemEditorCloser?.();
-  await loadPlanData(dirPath, context);
+  await loadPlanData(dirPath);
 }
 
 /** Tell the bridge whether the dock owns a rendered plan canvas. */
 export function setPlanScreenPaneMounted(mounted: boolean): void {
   dockPaneMounted = mounted;
   planScreenState.visible = dockPaneMounted || overlayMounted;
+  if (mounted) void loadPersistedFilters();
   if (!mounted && !overlayMounted) {
     ++latestPlanDataLoadToken;
     closePlannerOverlay();
   }
 }
 
-async function mountPlanScreen(params?: unknown, context?: ViewMountContext): Promise<void> {
-  const requestedDir = (params as { dir?: string } | undefined)?.dir ?? getActiveSessionDir() ?? '';
-  overlayMounted = true;
-  planScreenState.visible = true;
-  hidePlanDeleteConfirm();
+export function hidePlanScreen(): void {
+  planDock?.leave();
   getWindowCallbacks().itemEditorCloser?.();
-  await persistedPlanFilters.ready;
-  planScreenState.filters = persistedPlanFilters.value.value;
-  await bindPlanScreenToDir(requestedDir || null, context);
-  if (context && !context.isActive()) return;
-}
-
-function unmountPlanScreen(): void {
-  getWindowCallbacks().itemEditorCloser?.();
-  ++latestPlanDataLoadToken;
+  // A docked canvas stays live beside the terminal, so its load must finish.
+  if (!dockPaneMounted) ++latestPlanDataLoadToken;
   closePlannerOverlay();
   if (fitActiveCallback) {
     requestAnimationFrame(fitActiveCallback);
   }
   closeCallback?.();
-}
-
-registerView('plan', { mount: mountPlanScreen, unmount: unmountPlanScreen });
-
-export function hidePlanScreen(): void {
-  if (currentView() === 'plan') {
-    void showView('terminal');
-    return;
-  }
-  unmountPlanScreen();
 }
 
 export function isPlanScreenVisible(): boolean {
@@ -958,7 +965,7 @@ async function handleAddDep(fromId: string, toId: string): Promise<void> {
 
 async function refreshCanvas(options?: RefreshCanvasOptions): Promise<void> {
   if (!planScreenState.currentDir) return;
-  await loadPlanData(planScreenState.currentDir, undefined, options);
+  await loadPlanData(planScreenState.currentDir, options);
 }
 
 export async function refreshCanvasIfVisible(): Promise<void> {

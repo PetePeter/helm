@@ -66,7 +66,6 @@ function createRouter(overrides: Partial<Parameters<typeof useInputRouter>[0]> =
   };
   const deps = {
     settingsVisible: ref(false),
-    activeView: ref<'terminal' | 'plan'>('terminal'),
     bindingEditorVisible: ref(false),
     itemEditorVisible: ref(false),
     itemEditorRef: ref<{ handleButton?: (button: string) => void } | null>(null),
@@ -93,7 +92,7 @@ describe('useInputRouter', () => {
 
   it('routes modal stack input before app-level policy', () => {
     mocks.modalStack.handleInput.mockReturnValue(true);
-    const { router, navStore } = createRouter({ activeView: ref('plan') });
+    const { router, navStore } = createRouter({ focusedPaneId: ref('plan-screen') });
 
     router.handleButton('B');
 
@@ -105,7 +104,7 @@ describe('useInputRouter', () => {
   it('routes settings buttons before plan, session, and terminal fallbacks', () => {
     const { router, deps, navStore } = createRouter({
       settingsVisible: ref(true),
-      activeView: ref('plan'),
+      focusedPaneId: ref('plan-screen'),
     });
 
     router.handleButton('B');
@@ -131,7 +130,7 @@ describe('useInputRouter', () => {
   });
 
   it('routes plan buttons before session navigation and terminal bindings', () => {
-    const { router, navStore } = createRouter({ activeView: ref('plan') });
+    const { router, navStore } = createRouter({ focusedPaneId: ref('plan-screen') });
 
     router.handleButton('B');
 
@@ -141,24 +140,12 @@ describe('useInputRouter', () => {
   });
 
   it('routes plan D-pad directly to the plan screen handler', () => {
-    const { router } = createRouter({ activeView: ref('plan') });
+    const { router } = createRouter({ focusedPaneId: ref('plan-screen') });
 
     router.handleButton('DPadDown');
 
     expect(mocks.handlePlanScreenDpad).toHaveBeenCalledWith('down');
     expect(mocks.handleSessionsScreenButton).not.toHaveBeenCalled();
-    expect(mocks.processConfigBinding).not.toHaveBeenCalled();
-  });
-
-  it('uses session routing as the only app-level fallback after plan actions decline', () => {
-    mocks.handlePlanScreenAction.mockReturnValue(false);
-    mocks.handleSessionsScreenButton.mockReturnValue(true);
-    const { router } = createRouter({ activeView: ref('plan') });
-
-    router.handleButton('Y');
-
-    expect(mocks.handlePlanScreenAction).toHaveBeenCalledWith('Y');
-    expect(mocks.handleSessionsScreenButton).toHaveBeenCalledWith('Y');
     expect(mocks.processConfigBinding).not.toHaveBeenCalled();
   });
 

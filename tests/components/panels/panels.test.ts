@@ -26,7 +26,6 @@ import TerminalPane from '../../../renderer/components/panels/TerminalPane.vue';
 import ItemEditor from '../../../renderer/components/panels/ItemEditor.vue';
 import PromptTextarea from '../../../renderer/components/common/PromptTextarea.vue';
 import PlanScreen from '../../../renderer/components/panels/PlanScreen.vue';
-import MainView from '../../../renderer/components/panels/MainView.vue';
 import ChipBar from '../../../renderer/components/chips/ChipBar.vue';
 import SequencePanel from '../../../renderer/components/panels/SequencePanel.vue';
 
@@ -1158,52 +1157,6 @@ describe('PlanScreen', () => {
     };
     const w = mount(PlanScreen, { props: propsNoBindings });
     expect(w.find('.plan-node').find('.plan-context-count').exists()).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// MainView
-// ---------------------------------------------------------------------------
-describe('MainView', () => {
-  it('shows terminal slot when active view is terminal', () => {
-    const w = mount(MainView, {
-      props: { activeView: 'terminal' as const },
-      slots: { terminal: '<div class="test-terminal">T</div>' },
-    });
-    expect(w.find('.test-terminal').isVisible()).toBe(true);
-  });
-
-  it('does not render plan slot when terminal is active (v-if)', () => {
-    const w = mount(MainView, {
-      props: { activeView: 'terminal' as const },
-      slots: {
-        terminal: '<div class="test-terminal">T</div>',
-        plan: '<div class="test-plan">P</div>',
-      },
-    });
-    expect(w.find('.main-view-plan').exists()).toBe(false);
-  });
-
-  it('renders plan slot when active view is plan', () => {
-    const w = mount(MainView, {
-      props: { activeView: 'plan' as const },
-      slots: { plan: '<div class="test-plan">P</div>' },
-    });
-    expect(w.find('.test-plan').exists()).toBe(true);
-  });
-
-  it('exposes showTerminal method that emits', () => {
-    const w = mount(MainView, { props: { activeView: 'plan' as const } });
-    const vm = w.vm as any;
-    vm.showTerminal();
-    expect(w.emitted('update:activeView')).toEqual([['terminal']]);
-  });
-
-  it('exposes showPlan method', () => {
-    const w = mount(MainView, { props: { activeView: 'terminal' as const } });
-    const vm = w.vm as any;
-    vm.showPlan();
-    expect(w.emitted('update:activeView')).toEqual([['plan']]);
   });
 });
 

@@ -25,7 +25,6 @@ import {
 import { resolveSessionPreviewLines, resolveSessionPreviewMinWidth, type SessionPreviewLines } from '../session-preview-lines.js';
 import { useRuntimeGroups } from '../composables/useRuntimeGroups.js';
 import { useNavigationStore } from '../stores/navigation.js';
-import { isPlanScreenVisible, hidePlanScreen } from '../plans/plan-screen.js';
 import { loadStoredSessions } from '../session-store.js';
 
 // Sub-module imports — circular at module level, safe because all usages are in function bodies.
@@ -419,8 +418,6 @@ export function syncSessionHighlight(sessionId: string): void {
     const result = useNavigationStore().activateSession(sessionId);
     if (result.kind === 'unavailable') return;
     useNavigationStore().syncSidebarToSession(sessionId);
-    // Selecting a session is mutually exclusive with the planner screen.
-    if (isPlanScreenVisible()) hidePlanScreen();
     updateSessionsFocus();
   }
 }

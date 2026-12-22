@@ -16,7 +16,6 @@ import { isAnyBridgeModalVisible } from '../stores/modal-bridge.js';
 import type { PaneId } from '../dock-types.js';
 import { getPanePadHandler } from '../input/pane-pad-handlers.js';
 
-type MainViewState = 'terminal' | 'plan';
 
 interface ButtonTarget {
   handleButton?: (button: string) => boolean | void;
@@ -30,7 +29,6 @@ interface NavigationController {
 
 export interface InputRouterDeps {
   settingsVisible: Ref<boolean>;
-  activeView: Ref<MainViewState>;
   bindingEditorVisible: Ref<boolean>;
   itemEditorVisible: Ref<boolean>;
   itemEditorRef: Ref<ButtonTarget | null>;
@@ -131,7 +129,7 @@ export function useInputRouter(deps: InputRouterDeps) {
     const focusedPane = deps.focusedPaneId?.value;
     const routeByFocus = focusedPane !== undefined && focusedPane !== null;
 
-    if ((routeByFocus ? focusedPane === 'plan-screen' : deps.activeView.value === 'plan')) {
+    if (focusedPane === 'plan-screen') {
       const dir = toDirection(button);
       if (dir) { handlePlanScreenDpad(dir); return; }
       if (button === 'B' && planListState.view === 'archive' && collapseArchiveRow()) return;

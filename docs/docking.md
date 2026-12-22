@@ -154,18 +154,22 @@ peer's Sessions pane stores its id in `closed`; reconnecting does not reopen it,
 and the main View menu can restore it. The peer registry re-adds a pane only
 when that peer is still paired and Fleet is enabled.
 
-## Workspace shortcuts and view lifecycle
+## Workspace shortcuts and pane activation
 
-The dock owns pane selection. Two panes — **Terminal** and **Plans** — also
-represent a *view mode* and therefore pass through the navigation store's
-mount/unmount lifecycle, whichever way they are selected (tab, rail, View menu,
-shortcut). `renderer/composables/useDockViewRouting.ts` is the single place that
-maps between the two, so the dock mirrors `main-view-manager` instead of
-becoming a second routing path. Selecting Terminal closes the active plan
-lifecycle before focusing the terminal.
+The dock layout is the only authority for what is on screen. Terminal, Chat and
+Plans are ordinary panes: they can share a tab group, or sit in separate docks
+and show at the same time. There is no "main view" that is either Terminal or
+Plans; that model used to pull Terminal in front of Chat whenever a session
+switch "closed" Plans, so do not reintroduce it.
 
-Every other pane is a tool pane over existing state. Focusing a tool pane is a
-focus move and nothing else: a view transition started from `focusin` would
+`renderer/composables/useDockViewRouting.ts` brings a pane forward, whichever way
+it was asked for (tab, rail, View menu, shortcut). Code outside the shell opens
+the planner with `showPlanScreen(dir)`, which reaches the dock through
+`setPlanDock`; the planner pop-out window has no dock and shows the canvas
+directly. The planner's Back goes to the Terminal or Chat already showing, else
+to the Terminal tab. The Plans pane follows the active session's directory.
+
+Focusing a pane is a focus move and nothing else, so a `focusin` can never
 cancel the click that is about to select a session.
 
 Panes can declare a `Ctrl+Shift+<letter>` shortcut on their
@@ -245,16 +249,23 @@ does not satisfy the schema.
 
 The main workspace stores an envelope with the validated layout and a
 `sessionTabs` map (`session id → active pane ids`). The loader still accepts the
-older bare layout value. On a session change, the shell snapshots every group's
-active pane for the previous session, then applies the next session's snapshot
-where those panes currently live. Missing or closed panes are skipped; a
-session without a snapshot leaves the layout as it is. The snapshot update and
-layout change share one persistence write. While a session is active, its
-snapshot also follows every tab change, so a restart never restores a stale
-choice. This is the only per-session view memory (Chat vs Terminal included);
-do not add a second one, because the two overwrite each other during a switch.
-After loading app data, the active session's snapshot is restored so tab
-selection survives restart.
+older bare layout value.
+
+A snapshot records what the user picked, and nothing else:
+
+- **Written** when the user changes tabs or layout while the session is active
+  (`applyChoice`), so a restart never restores a stale choice.
+- **Only read** on a session switch. Passing through a session saves nothing.
+- **Untouched** when a pane registers itself (`applyKeepingTabs`): every group
+  keeps the tab it shows.
+
+Missing or closed panes in a snapshot are skipped. A session with no snapshot
+opens on its default pane (`defaultPaneFor`): Chat for factory managers, Terminal
+for everything else; its other groups stay as they are. When a switch hides the
+focused tab, focus moves to the tab that replaced it. The shell follows
+`activeSessionId` synchronously, so "open this session's Chat" is recorded for
+that session and not for the one being left. This is the only per-session view
+memory; do not add a second one, because the two overwrite each other.
 
 Snapshots are pruned only for session ids present in the previous observed list
 and absent from the new list. This diff-based cleanup leaves saved snapshots
@@ -265,10 +276,11 @@ sequenceDiagram
     participant Shell as MainWindowApp
     participant Dock as useDockWorkspace
     participant Store as dock-persistence
-    Shell->>Dock: switchSessionTabs(previous, next)
-    Dock->>Dock: remember activeTabs(layout) for previous
-    Dock->>Dock: apply next snapshot when present
-    Dock->>Store: save layout and sessionTabs once when changed
+    Shell->>Dock: activate(pane) — the user picks a tab
+    Dock->>Store: save layout and this session's tabs
+    Shell->>Dock: switchSessionTabs(next)
+    Dock->>Dock: apply next's tabs, else its default pane
+    Dock->>Store: save layout when it changed
 ```
 
 A namespaced pane id whose descriptor has not registered yet keeps its saved

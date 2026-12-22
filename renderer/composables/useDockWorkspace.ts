@@ -80,8 +80,8 @@ export interface DockWorkspace {
   dockToEdge: (paneId: PaneId, side: DockSide) => void;
   reorder: (paneId: PaneId, index: number) => void;
   activate: (paneId: PaneId) => void;
-  /** Save the previous session's selected tabs, then apply the next snapshot if present. */
-  switchSessionTabs: (previousSessionId: string | null, nextSessionId: string | null) => void;
+  /** Show a session's remembered tabs, or its default pane when it has none. */
+  switchSessionTabs: (sessionId: string | null) => void;
   /** Remove snapshots only for IDs observed before and now absent from the session list. */
   pruneSessionTabs: (previousSessionIds: readonly string[], currentSessionIds: readonly string[]) => void;
   setMode: (paneId: PaneId, mode: DockMode) => void;
@@ -115,6 +115,8 @@ export interface DockWorkspacePersistence {
 
 export interface DockWorkspaceOptions {
   persistence?: DockWorkspacePersistence;
+  /** The pane a session opens on until the user picks one for it. Default: Terminal. */
+  defaultPaneFor?: (sessionId: string) => PaneId;
 }
 
 export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWorkspaceOptions = {}): DockWorkspace {
@@ -135,7 +137,7 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
   const focusRequestId = ref(0);
   const focusedItemIds = ref<Partial<Record<PaneId, string>>>({});
   let persistedLoaded = false;
-  /** The session whose tab choices are on screen; its snapshot follows every change. */
+  /** The session whose tabs are on screen; the user's tab choices are recorded against it. */
   let currentSessionId: string | null = null;
   // Reveal is session state, not layout: an opened autohide dock re-collapses on
   // the next launch, so it is deliberately outside the persisted tree.
@@ -173,8 +175,6 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
 
   function apply(next: DockWorkspaceLayout, shouldPersist = true): void {
     layoutState.value = next;
-    // Remembered now, not on leaving: a restart would otherwise bring back stale tabs.
-    if (currentSessionId) rememberSessionTabs(currentSessionId, next);
     // A pane that left the tree (or slipped behind a collapsed rail) must hand
     // focus back rather than strand gamepad input on something unreachable.
     revealedPanes.value = revealedPanes.value.filter(paneId => !!findPaneGroup(next.root, paneId));
@@ -185,30 +185,43 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     if (shouldPersist) persist(next);
   }
 
-  /** Record the layout's active tabs for a session; false when already recorded. */
-  function rememberSessionTabs(sessionId: string, source: DockWorkspaceLayout): boolean {
-    const snapshot = activeTabs(source);
-    const existing = sessionTabsState.value[sessionId];
-    if (existing?.length === snapshot.length
-      && existing.every((paneId, index) => paneId === snapshot[index])) return false;
-    sessionTabsState.value = { ...sessionTabsState.value, [sessionId]: snapshot };
-    return true;
+  /** Apply a change the user made: the tabs now showing become the session's own. */
+  function applyChoice(next: DockWorkspaceLayout): void {
+    if (currentSessionId) rememberSessionTabs(currentSessionId, next);
+    apply(next);
   }
 
-  function switchSessionTabs(previousSessionId: string | null, nextSessionId: string | null): void {
-    if (!persistedLoaded) return;
-    if (previousSessionId === nextSessionId) return;
+  /** Apply a change nobody picked (a pane registering): every group keeps the tab it shows. */
+  function applyKeepingTabs(next: DockWorkspaceLayout): void {
+    apply(applyActiveTabs(next, activeTabs(layoutState.value)));
+  }
 
-    const currentLayout = layoutState.value;
-    const snapshotsChanged = !!previousSessionId && rememberSessionTabs(previousSessionId, currentLayout);
-    currentSessionId = nextSessionId;
+  function rememberSessionTabs(sessionId: string, source: DockWorkspaceLayout): void {
+    sessionTabsState.value = { ...sessionTabsState.value, [sessionId]: activeTabs(source) };
+  }
 
-    const nextSnapshot = nextSessionId ? sessionTabsState.value[nextSessionId] : undefined;
-    const nextLayout = nextSnapshot ? applyActiveTabs(currentLayout, nextSnapshot) : currentLayout;
-    if (!snapshotsChanged && nextLayout === currentLayout) return;
+  /**
+   * Show the session's own tabs. Only reads the memory: a session the user has
+   * never set opens on its default pane, and passing through it records nothing.
+   */
+  function switchSessionTabs(sessionId: string | null): void {
+    if (!persistedLoaded || sessionId === currentSessionId) return;
+    currentSessionId = sessionId;
+    if (!sessionId) return;
 
-    if (nextLayout !== currentLayout) apply(nextLayout, false);
-    persist(nextLayout);
+    const current = layoutState.value;
+    const next = applyActiveTabs(current,
+      sessionTabsState.value[sessionId] ?? [options.defaultPaneFor?.(sessionId) ?? PANE_TERMINAL]);
+    if (next === current) return;
+
+    // Focus follows the tab that replaced the focused one, never a hidden pane.
+    const focused = focusedPaneId.value;
+    const wasShowing = focused !== null && isVisible(focused);
+    apply(next);
+    if (focused && wasShowing && !isVisible(focused)) {
+      focusedPaneId.value = findPaneGroup(next.root, focused)?.activeTab ?? focused;
+      focusRequestId.value++;
+    }
   }
 
   function pruneSessionTabs(previousSessionIds: readonly string[], currentSessionIds: readonly string[]): void {
@@ -259,7 +272,10 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
 
   /** Explicitly opening a pane (tap, shortcut, view routing) restores its collapsed group. */
   function activate(paneId: PaneId): void {
-    apply(setGroupCollapsed(setActiveTab(layoutState.value, paneId), paneId, false));
+    const group = findPaneGroup(layoutState.value.root, paneId);
+    // Already showing: DOM focus lands here constantly and is not a choice.
+    if (group?.activeTab === paneId && !group.collapsed) return;
+    applyChoice(setGroupCollapsed(setActiveTab(layoutState.value, paneId), paneId, false));
   }
 
   function focusPane(paneId: PaneId, focusedItemId?: string): void {
@@ -318,11 +334,11 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     getFocusedItemId,
     setFocusedItemId,
     cycleFocus,
-    move: (paneId, target) => apply(movePane(layoutState.value, paneId, target)),
-    dockToEdge: (paneId, side) => apply(dockPaneToEdge(layoutState.value, paneId, side)),
+    move: (paneId, target) => applyChoice(movePane(layoutState.value, paneId, target)),
+    dockToEdge: (paneId, side) => applyChoice(dockPaneToEdge(layoutState.value, paneId, side)),
     reorder: (paneId, index) => {
       if (canReorderTab(layoutState.value, paneId, index)) {
-        apply(reorderTab(layoutState.value, paneId, index));
+        applyChoice(reorderTab(layoutState.value, paneId, index));
       }
     },
     activate,
@@ -331,10 +347,10 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
     setMode: (paneId, mode) => apply(setDockMode(layoutState.value, paneId, mode)),
     setCollapsed: (paneId, collapsed) => apply(setGroupCollapsed(layoutState.value, paneId, collapsed)),
     isCollapsed: (paneId) => !!findPaneGroup(layoutState.value.root, paneId)?.collapsed,
-    close: (paneId) => apply(closePane(layoutState.value, paneId)),
+    close: (paneId) => applyChoice(closePane(layoutState.value, paneId)),
     ensurePane: (paneId) => {
       if (findPaneGroup(layoutState.value.root, paneId) || layoutState.value.closed.includes(paneId)) return;
-      apply(ensurePaneInLayout(layoutState.value, paneId));
+      applyKeepingTabs(ensurePaneInLayout(layoutState.value, paneId));
     },
     forgetPane: (paneId) => {
       if (!findPaneGroup(layoutState.value.root, paneId) && !layoutState.value.closed.includes(paneId)) return;
@@ -346,13 +362,13 @@ export function useDockWorkspace(initial?: DockWorkspaceLayout, options: DockWor
         .some(id => !registered.has(id));
       if (containsUnregistered) apply(prunePanesInLayout(layoutState.value, registered));
     },
-    restore: (paneId, target) => apply(restorePane(layoutState.value, paneId, target)),
+    restore: (paneId, target) => applyChoice(restorePane(layoutState.value, paneId, target)),
     reset: () => {
       let next = resetLayout();
       for (const descriptor of listDockPanes()) {
         if (descriptor.dynamic) next = ensurePaneInLayout(next, descriptor.id);
       }
-      apply(next);
+      applyChoice(next);
     },
     resize: (path, sizes) => apply(resizeSplit(layoutState.value, path, sizes)),
     load: (raw) => {

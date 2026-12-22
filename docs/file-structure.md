@@ -190,7 +190,6 @@ renderer/
 │       ├── TerminalPane.vue    # xterm.js lifecycle wrapper
 │       ├── PlanScreen.vue      # Planner: header, list/canvas toggle, SVG DAG canvas + editor
 │       ├── PlanListView.vue    # Planner list view: Outline/Status rows, sequence boxes, chain highlight, focus graph
-│       ├── MainView.vue        # Right panel view switcher
 │       └── ChipBar.vue         # Plan chips + chip-bar action strip (chips/ChipBar.vue; mounted via chips/TerminalChips.vue inside the terminal pane)
 ├── stores/
 │   ├── index.ts                # Barrel export of all Pinia stores

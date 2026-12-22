@@ -60,7 +60,8 @@ const directories = computed(() => buildPlannerDirectories(
 
 onMounted(() => {
   setPlanScreenPaneMounted(true);
-  void bindPlanScreenToDir(appStore.activeSessionDir);
+  // A pane reopened for a specific directory already has it bound.
+  if (!planScreenState.currentDir) void bindPlanScreenToDir(appStore.activeSessionDir);
 });
 
 // Watch the resolved directory, not the session id: on rehydrate the id is

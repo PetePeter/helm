@@ -1404,7 +1404,6 @@ describe('Sessions Screen', () => {
 
       const router = useInputRouter({
         settingsVisible: ref(false),
-        activeView: ref<'terminal' | 'plan'>('terminal'),
         bindingEditorVisible: ref(false),
         itemEditorVisible: ref(false),
         itemEditorRef: ref(null) as never,

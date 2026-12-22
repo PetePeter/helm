@@ -25,6 +25,7 @@ import { describeEta } from '../../session-eta.js';
 import ElapsedClock from './ElapsedClock.vue';
 import EtaTimer from './EtaTimer.vue';
 import FactoryRoleTag from '../factory/FactoryRoleTag.vue';
+import SessionMetaText from './SessionMetaText.vue';
 import type { FactoryRowMeta } from '../../factory/factory-list.js';
 import { sessionsState } from '../../stores/sessions-screen.js';
 import { VALID_SESSION_STATES } from '../../../src/types/session.js';
@@ -721,7 +722,7 @@ function onCardClick(e: MouseEvent): void {
           :title="stateFlag"
           :aria-label="stateFlag"
         >{{ stateIcon }}</span>
-        <span class="session-meta" :title="metaText || undefined">{{ metaText || '\u00a0' }}</span>
+        <SessionMetaText :text="metaText" />
         <!-- Selected row only: what did not fit on line 1, at line 2's end so the row keeps its height. -->
         <div v-if="showExtras" class="session-extras">
           <SessionRowChips
@@ -1163,21 +1164,6 @@ function onCardClick(e: MouseEvent): void {
   min-width: 0;
 }
 .session-state-flag { flex: 0 0 auto; font-size: var(--font-size-sm); cursor: help; }
-/* Wraps so the whole mission reads; capped at three lines with an ellipsis (full text on hover) — never a marquee. */
-.session-card .session-meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-}
-
 /* ── Selected-row extras, trailing line 2 ─────────────────── */
 
 .session-extras {

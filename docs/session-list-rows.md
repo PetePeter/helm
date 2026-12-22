@@ -10,7 +10,7 @@ The rules below keep the row to two lines; nothing was deleted, only moved.
 graph TB
   subgraph Row
     L1["Line 1: dot, name, at most 2 chips, one status icon, ETA or age"]
-    L2["Line 2: mission, else terminal title (one line, ellipsis); selected row ends it with the +N chips, working plan, prompt timer"]
+    L2["Line 2: mission, else terminal title (up to three lines, then ellipsis); selected row ends it with the +N chips, working plan, prompt timer"]
   end
   H["Hover / keyboard / gamepad focus: state, 🔗, 📝, ⋮, ✕"] -.floats over line 1.-> L1
   T["Row tooltip: state, every status, folded chips, plan, timers"] -.hover.-> Row
@@ -42,8 +42,9 @@ graph TB
   state dropdown and an open session menu all pin them visible. The gamepad
   columns are unchanged: 1 state, 2 kebab, 3 close. ✕ stays disabled on a
   locked session.
-- **Line 2 is one clipped line.** Mission when set, else the CLI's terminal
-  title, with the full text as tooltip. It does not scroll: a marquee on every
+- **Line 2 wraps to at most three lines.** Mission when set, else the CLI's terminal
+  title, with the full text as tooltip (`SessionMetaText.vue`, shared with the
+  Factory pane's member rows). It does not scroll: a marquee on every
   row of a list makes the whole list restless. A non-idle session state shows
   as a small flag at the start of the line, so sorting by state stays legible.
   The terminal title is tracked by main from PTY output (`SessionInfo.title`),

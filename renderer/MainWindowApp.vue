@@ -25,9 +25,8 @@ import { selectSessionFromDock } from './dock-session-navigation.js';
 import { registerKeyHandler } from './keyboard/router.js';
 import { installDockKeyRouter } from './keyboard/install.js';
 import { useTerminalKeys } from './composables/useTerminalKeys.js';
-import { onPlanContextSave } from './plans/plan-screen.js';
+import { bindPlanScreenToDir, onPlanContextSave, setPlanDock } from './plans/plan-screen.js';
 import { getActiveSessionDir } from './stores/app.js';
-import { onViewChange, type MainView as ViewName } from './main-view/main-view-manager.js';
 import { useToast } from './composables/useToast.js';
 import { useSettingsController } from './composables/useSettingsController.js';
 import { useVoiceSettingsController } from './composables/useVoiceSettingsController.js';
@@ -133,7 +132,7 @@ const appStore = useAppStore();
 const state = appStore.state;
 import { useChipBarStore } from './stores/chip-bar.js';
 import { useNavigationStore } from './stores/navigation.js';
-import { useSessionsScreenStore } from './stores/sessions-screen.js';
+import { primaryViewFor, useSessionsScreenStore } from './stores/sessions-screen.js';
 import { useFactories } from './stores/factories.js';
 import { claimedFactorySessionIds } from './factory/factory-list.js';
 import { slotToIndex } from './composables/useNumberAccelerator.js';
@@ -160,7 +159,6 @@ import type { DockMode, DockSide, DropTarget, PaneId } from './dock-types.js';
 // Reactive view state
 // ============================================================================
 
-const activeView = ref<'terminal' | 'plan'>('terminal');
 const settingsVisible = ref(false);
 const profileSwitcherRef = ref<{ open: () => void } | null>(null);
 const terminalContainerRef = ref<HTMLElement | null>(null);
@@ -184,6 +182,8 @@ const dockWorkspace = useDockWorkspace(undefined, {
     save: (layout) => configClient.configSetWorkspaceLayout(layout),
     viewportWidth: () => window.innerWidth,
   },
+  // Factory managers are talked to in Chat; every other session works in its terminal.
+  defaultPaneFor: (sessionId) => (primaryViewFor(sessionId) === 'chat' ? PANE_CHAT : PANE_TERMINAL),
 });
 const dockViewMenuOpen = ref(false);
 
@@ -220,24 +220,18 @@ watch(terminalContainerRef, (container) => {
 
 const dockViewItems = computed(() => listRegisteredPanes(dockWorkspace.layout.value));
 
-// Dock ↔ view-mode reconciliation. Tool panes are not part of it: focusing one
-// must not start a view transition.
 const {
   activateDockPane,
   closeDockPane,
-  onDockFocusPane,
+  leavePlans,
   onDockAutohideClose,
-  syncViewFromDockLayout,
-  fallbackToOpenView,
-  invalidateActivations,
-  paneForView,
 } = createDockViewRouting({
-  activeView,
   dock: dockWorkspace,
-  navStore,
   artifacts: artifactViewer,
-  getActiveSessionDir,
+  bindPlansToActiveSession: () => { void bindPlanScreenToDir(getActiveSessionDir() ?? null); },
 });
+setPlanDock({ open: () => activateDockPane(PANE_PLAN_SCREEN), leave: leavePlans });
+onUnmounted(() => setPlanDock(null));
 
 function onDockViewToggle(paneId: PaneId): void {
   dockViewMenuOpen.value = false;
@@ -246,10 +240,7 @@ function onDockViewToggle(paneId: PaneId): void {
 }
 
 function onDockLayoutReset(): void {
-  invalidateActivations();
   dockWorkspace.reset();
-  if (activeView.value === 'plan') void navStore.closePlan();
-  activeView.value = 'terminal';
   dockViewMenuOpen.value = false;
 }
 
@@ -312,25 +303,6 @@ function onDockPaneEdge(paneId: PaneId, side: DockSide): void {
     // Docking the last remaining pane to an edge is rejected by the model.
   }
 }
-
-// main-view-manager stays the view transition authority; the dock mirrors it.
-// Reconciling here — rather than a second routing path — is what lets a normal
-// openPlan() bring back a view pane the user closed to the View menu, instead
-// of transitioning into a pane that is not in the tree.
-watch(() => activeView.value, (view) => {
-  const paneId = paneForView(view);
-  if (!paneId) return;
-  if (!dockWorkspace.isOpen(paneId)) {
-    try {
-      dockWorkspace.restore(paneId);
-    } catch {
-      // Only an already-docked pane can throw here; nothing left to reconcile.
-      return;
-    }
-  }
-  if (!dockWorkspace.isVisible(paneId)) dockWorkspace.activate(paneId);
-  dockWorkspace.focusPane(paneId);
-});
 
 // A call started from any binding must be visible and hang-up-able: bring the
 // Sessions pane (which hosts the pinned Helm section) back if it was closed or
@@ -578,8 +550,13 @@ watch(() => state.activeSessionId, id => {
   if (id) void walkthrough.load(id).catch(error => console.warn('Cannot load walkthrough', error));
 }, { immediate: true });
 
+// Synchronous, so a pane opened in the same tick as the selection ("open this
+// session's Chat") is recorded for the new session, not the one being left.
+watch(() => state.activeSessionId, (next) => {
+  dockWorkspace.switchSessionTabs(next ?? null);
+}, { flush: 'sync' });
+
 watch(() => state.activeSessionId, (next, prev) => {
-  if (prev !== next) dockWorkspace.switchSessionTabs(prev ?? null, next ?? null);
   if (!next) return;
   // Focusing a session clears any flash-attention pulse on it.
   flashAttention.clear(next);
@@ -596,7 +573,6 @@ watch(() => state.sessions.map(session => session.id), (next, previous) => {
 
 const { handleButton, handleRelease, handleModalKeyboardBridge } = useInputRouter({
   settingsVisible,
-  activeView,
   bindingEditorVisible,
   itemEditorVisible,
   itemEditorRef,
@@ -983,10 +959,8 @@ let stopWatchingProjects: (() => void) | null = null;
 onMounted(async () => {
   stopNewItemPulses = startNewItemPulses();
   stopWatchingProjects = watchProjects();
-  const dockLoad = await dockWorkspace.loadPersisted();
-  dockWorkspace.switchSessionTabs(null, state.activeSessionId ?? null);
-  if (dockLoad.source === 'persisted') syncViewFromDockLayout();
-  else fallbackToOpenView();
+  await dockWorkspace.loadPersisted();
+  dockWorkspace.switchSessionTabs(state.activeSessionId ?? null);
 
   recycleBin.ensureSubscribed();
   runtimeGroups.ensureSubscribed();
@@ -1041,7 +1015,6 @@ onMounted(async () => {
       handleRelease,
       onTerminalSwitch(sessionId) {
         void navStore.reconcileTerminalSwitch(sessionId ?? null);
-        if (sessionId && !dockWorkspace.isVisible(PANE_CHAT)) activeView.value = 'terminal';
       },
       onTerminalEmpty() {
         void navStore.reconcileTerminalSwitch(null);
@@ -1093,10 +1066,6 @@ onMounted(async () => {
           );
         })
       : null;
-
-    onViewChange((view: ViewName) => {
-      activeView.value = view;
-    });
 
     // Wire draft/plan editor callbacks
     setPlanEditorCompatibilityOpener(openPlanEditor);
@@ -1221,7 +1190,7 @@ onUnmounted(() => {
           :focused-pane-id="dockWorkspace.focusedPaneId.value"
           :focus-request-id="dockWorkspace.focusRequestId.value"
           :revealed-pane-ids="dockWorkspace.revealedPanes.value"
-          @focus-pane="onDockFocusPane"
+          @focus-pane="dockWorkspace.focusPane"
           @activate-pane="onDockActivatePane"
           @close-pane="onDockClosePane"
           @resize-split="onDockResize"

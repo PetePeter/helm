@@ -29,11 +29,6 @@ vi.mock('../renderer/stores/modal-bridge.js', () => ({
   showPlanDeleteConfirm: vi.fn(),
   setBulkCleanupCallback: vi.fn(),
 }));
-vi.mock('../renderer/main-view/main-view-manager.js', () => ({
-  currentView: () => 'terminal',
-  registerView: vi.fn(),
-  showView: vi.fn(),
-}));
 const registeredKeyHandlers = vi.hoisted(() => [] as Array<{
   claims?: (ctx: any) => boolean;
   handle: (ctx: any) => boolean;

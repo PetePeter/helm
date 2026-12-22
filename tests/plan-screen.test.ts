@@ -46,9 +46,6 @@ const mockHidePlanDeleteConfirm = vi.fn();
 const mockComputeLayout = vi.fn();
 const bulkCleanup = { title: '', lines: [] as { count: number; noun: string }[], dirName: '', visible: false };
 let cleanupCallback: (() => Promise<void>) | null = null;
-let registeredMount: ((params?: unknown, context?: { isActive: () => boolean }) => Promise<void>) | null = null;
-let registeredUnmount: (() => void) | null = null;
-let currentViewName = 'terminal';
 
 // Spread the real module: a bare stub breaks any transitive import that needs
 // another Vue export (modal-bridge pulls in composables that call `ref`).
@@ -85,23 +82,6 @@ vi.mock('../renderer/state.js', () => ({
     ],
   },
 }));
-
-vi.mock('../renderer/main-view/main-view-manager.js', () => ({
-  registerView: (_name: string, handlers: { mount: typeof registeredMount; unmount: typeof registeredUnmount }) => {
-    registeredMount = handlers.mount;
-    registeredUnmount = handlers.unmount;
-  },
-  showView: async (name: string, params?: unknown) => {
-    currentViewName = name;
-    if (name === 'plan') {
-      await registeredMount?.(params, { isActive: () => true });
-    } else {
-      registeredUnmount?.();
-    }
-  },
-  currentView: () => currentViewName,
-}));
-
 
 function fakeLayout(ids: string[]) {
   return {
@@ -149,9 +129,6 @@ afterEach(() => {
 describe('plan screen bridge', () => {
   beforeEach(() => {
     vi.resetModules();
-    currentViewName = 'terminal';
-    registeredMount = null;
-    registeredUnmount = null;
     bulkCleanup.title = '';
     bulkCleanup.lines = [];
     bulkCleanup.dirName = '';

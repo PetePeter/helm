@@ -3,6 +3,7 @@ import { useDockWorkspace } from '../../renderer/composables/useDockWorkspace';
 import { activeTabs, createDefaultLayout, listPanes } from '../../renderer/dock-layout';
 import { edgeDockLayout } from '../helpers/dock-fixtures';
 import {
+  dockPaneRegistry,
   PANE_ARTIFACTS,
   PANE_CHAT,
   PANE_DRAFT,
@@ -255,49 +256,128 @@ describe('useDockWorkspace', () => {
     });
 
     await ws.loadPersisted();
-    ws.switchSessionTabs(null, 'sessionA');
+    ws.switchSessionTabs('sessionA');
     await new Promise(resolve => setTimeout(resolve, 0));
     writes.length = 0;
 
-    ws.switchSessionTabs('sessionA', 'sessionB');
+    ws.switchSessionTabs('sessionB');
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(activeTabs(ws.layout.value)).toEqual([PANE_SESSIONS, PANE_ARTIFACTS, PANE_DRAFT]);
     expect(writes).toHaveLength(1);
-    expect(writes[0].sessionTabs.sessionA).toEqual([PANE_SESSIONS, PANE_CHAT, PANE_TODOS]);
+    expect(writes[0].sessionTabs).toEqual(saved.sessionTabs);
 
     writes.length = 0;
-    ws.switchSessionTabs('sessionB', 'sessionA');
+    ws.switchSessionTabs('sessionA');
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(activeTabs(ws.layout.value)).toEqual([PANE_SESSIONS, PANE_CHAT, PANE_TODOS]);
     expect(writes).toHaveLength(1);
   });
 
-  // Regression: a second view memory ran before the snapshot, so sessions swapped Chat and Terminal.
-  it('keeps each session on the view it was left on, and a new session on what is showing', async () => {
-    let stored: unknown;
-    const persistence = { load: () => stored, save: (snapshot: unknown) => { stored = clone(snapshot); } };
-    const ws = useDockWorkspace(undefined, { persistence });
-    await ws.loadPersisted();
-    ws.switchSessionTabs(null, 'sessionA');
-    ws.activate(PANE_CHAT);
-    ws.switchSessionTabs('sessionA', 'sessionB');
-    expect(ws.isVisible(PANE_CHAT)).toBe(true);
-    ws.activate(PANE_TERMINAL);
+  describe('per-session tabs', () => {
+    const MANAGER = 'manager';
 
-    for (let round = 0; round < 3; round++) {
-      ws.switchSessionTabs('sessionB', 'sessionA');
-      expect(ws.isVisible(PANE_CHAT)).toBe(true);
-      ws.switchSessionTabs('sessionA', 'sessionB');
-      expect(ws.isVisible(PANE_TERMINAL)).toBe(true);
+    async function workspace() {
+      let stored: unknown;
+      const options = {
+        persistence: { load: () => stored, save: (snapshot: unknown) => { stored = clone(snapshot); } },
+        defaultPaneFor: (id: string) => (id === MANAGER ? PANE_CHAT : PANE_TERMINAL),
+      };
+      const ws = useDockWorkspace(undefined, options);
+      await ws.loadPersisted();
+      return {
+        ws,
+        saved: async () => {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          return stored as { sessionTabs: Record<string, string[]> };
+        },
+        restart: async () => {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          const next = useDockWorkspace(undefined, options);
+          await next.loadPersisted();
+          return next;
+        },
+      };
     }
 
-    // A tab changed on the active session survives a restart without leaving it first.
-    ws.activate(PANE_CHAT);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const restarted = useDockWorkspace(undefined, { persistence });
-    await restarted.loadPersisted();
-    restarted.switchSessionTabs(null, 'sessionB');
-    expect(restarted.isVisible(PANE_CHAT)).toBe(true);
+    it('keeps each session on the tab picked for it, across switches and a restart', async () => {
+      const { ws, restart } = await workspace();
+      ws.switchSessionTabs('A');
+      ws.activate(PANE_CHAT);
+      ws.switchSessionTabs('B');
+      ws.activate(PANE_PLAN_SCREEN);
+
+      for (let round = 0; round < 3; round++) {
+        ws.switchSessionTabs('A');
+        expect(ws.isVisible(PANE_CHAT)).toBe(true);
+        ws.switchSessionTabs('B');
+        expect(ws.isVisible(PANE_PLAN_SCREEN)).toBe(true);
+      }
+
+      const restarted = await restart();
+      restarted.switchSessionTabs('A');
+      expect(restarted.isVisible(PANE_CHAT)).toBe(true);
+    });
+
+    it('opens a never-set session on its default pane, whatever was showing', async () => {
+      const { ws } = await workspace();
+      ws.switchSessionTabs('A');
+      ws.activate(PANE_CHAT);
+      ws.switchSessionTabs('new');
+      expect(ws.isVisible(PANE_TERMINAL)).toBe(true);
+      ws.switchSessionTabs(MANAGER);
+      expect(ws.isVisible(PANE_CHAT)).toBe(true);
+      ws.switchSessionTabs('new');
+      expect(ws.isVisible(PANE_TERMINAL)).toBe(true);
+    });
+
+    it('saves nothing for a session only passed through, even when focus lands in its pane', async () => {
+      const { ws, saved } = await workspace();
+      ws.switchSessionTabs('A');
+      ws.activate(PANE_CHAT);
+      ws.switchSessionTabs(MANAGER);
+      ws.focusPane(PANE_CHAT);
+      ws.switchSessionTabs('A');
+
+      expect(Object.keys((await saved()).sessionTabs)).toEqual(['A']);
+    });
+
+    it('leaves Plans in its own dock while Chat and Terminal follow the session', async () => {
+      const { ws } = await workspace();
+      ws.dockToEdge(PANE_PLAN_SCREEN, 'right');
+      ws.switchSessionTabs('A');
+      ws.activate(PANE_CHAT);
+      ws.switchSessionTabs('B');
+      ws.activate(PANE_TERMINAL);
+
+      ws.focusPane(PANE_PLAN_SCREEN);
+      ws.switchSessionTabs('A');
+      expect(ws.isVisible(PANE_CHAT)).toBe(true);
+      expect(ws.isVisible(PANE_PLAN_SCREEN)).toBe(true);
+      expect(ws.focusedPaneId.value).toBe(PANE_PLAN_SCREEN);
+    });
+
+    it('moves focus off a tab the switch hid', async () => {
+      const { ws } = await workspace();
+      ws.switchSessionTabs('A');
+      ws.focusPane(PANE_PLAN_SCREEN);
+      ws.switchSessionTabs('B');
+      expect(ws.focusedPaneId.value).toBe(PANE_TERMINAL);
+    });
+
+    it('keeps the tab in front when a dynamic pane registers beside it', async () => {
+      const id = 'test:dynamic';
+      dockPaneRegistry.register({ id, kind: 'tool', title: 'Test', icon: 'x', closable: true, home: 'center', dynamic: true });
+      try {
+        const { ws } = await workspace();
+        ws.switchSessionTabs('A');
+        ws.activate(PANE_CHAT);
+        ws.ensurePane(id);
+        expect(ws.paneOrder.value).toContain(id);
+        expect(ws.isVisible(PANE_CHAT)).toBe(true);
+      } finally {
+        dockPaneRegistry.unregister(id);
+      }
+    });
   });
 
   it('ignores session changes until the persisted dock state has loaded', async () => {
@@ -319,7 +399,7 @@ describe('useDockWorkspace', () => {
     });
 
     const loading = ws.loadPersisted();
-    ws.switchSessionTabs('sessionA', 'sessionB');
+    ws.switchSessionTabs('sessionB');
     ws.pruneSessionTabs(['sessionA'], []);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(writes).toHaveLength(0);
@@ -328,7 +408,7 @@ describe('useDockWorkspace', () => {
     await loading;
     expect(ws.layout.value).toEqual(saved.layout);
 
-    ws.switchSessionTabs(null, 'sessionB');
+    ws.switchSessionTabs('sessionB');
     expect(activeTabs(ws.layout.value)).toEqual([PANE_SESSIONS, PANE_SCHEDULER, PANE_TERMINAL, PANE_DRAFT]);
   });
 
@@ -345,8 +425,8 @@ describe('useDockWorkspace', () => {
 
     await ws.loadPersisted();
     const before = ws.layout.value;
-    ws.switchSessionTabs('sessionA', 'sessionC');
-    ws.switchSessionTabs('sessionA', 'sessionB');
+    ws.switchSessionTabs('sessionC');
+    ws.switchSessionTabs('sessionB');
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(ws.layout.value).toBe(before);

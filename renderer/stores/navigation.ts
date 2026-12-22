@@ -3,7 +3,6 @@ import { appClient, attachmentsClient, configClient, contextsClient, deliveryCli
  * Navigation store — centralized view routing + sidebar focus.
  *
  * Single write authority for:
- *   - Panel view (terminal / plan) — mirrors main-view-manager
  *   - Active session ID — via stores/app.ts `setActiveSessionId`
  *   - Sidebar focus (identity-based — survives navList rebuilds)
  *   - Overlay lifecycle (open/close plan, settings)
@@ -11,9 +10,7 @@ import { appClient, attachmentsClient, configClient, contextsClient, deliveryCli
  * Existing reactive singletons (state.ts, sessions-state.ts) remain the
  * read path for components. The store writes to them; no competing refs.
  *
- * main-view-manager.ts remains the DOM transition engine — this store
- * delegates view transitions to showView() and mirrors the result via
- * onViewChange().
+ * What is on screen belongs to the dock workspace, never to this store.
  */
 
 import { defineStore } from 'pinia';
@@ -22,12 +19,7 @@ import { state } from '../state.js';
 import { setActiveSessionId } from './app.js';
 import { sessionsState } from '../screens/sessions-state.js';
 import { hideItemEditor } from './item-editor-registry.js';
-import {
-  showView,
-  onViewChange,
-  currentView,
-  type MainView,
-} from '../main-view/main-view-manager.js';
+import { hidePlanScreen, showPlanScreen } from '../plans/plan-screen.js';
 import { findNavIndexBySessionId } from '../session-groups.js';
 import { getTerminalManager } from '../runtime/terminal-provider.js';
 import { useChipBarStore } from './chip-bar.js';
@@ -40,11 +32,6 @@ export type ActivationResult =
   | { kind: 'failed'; sessionId: string; error: unknown };
 
 export const useNavigationStore = defineStore('navigation', () => {
-  // ── Panel view (mirrors main-view-manager) ───────────────────────────
-  // Not a competing ref — updated exclusively via onViewChange listener.
-  const _panelView = ref<MainView>(currentView());
-  const panelView = computed(() => _panelView.value);
-
   // ── Overlay restore context ──────────────────────────────────────────
   // Saved on plan open, consumed on plan close.
   const _savedFocusItem = ref<{ id: string; type: string } | null>(null);
@@ -56,16 +43,11 @@ export const useNavigationStore = defineStore('navigation', () => {
 
   // ── Initialization ───────────────────────────────────────────────────
   let initialized = false;
-  let unsubViewChange: (() => void) | null = null;
   let navigationRequestId = 0;
 
   function init(): void {
     if (initialized) return;
     initialized = true;
-
-    unsubViewChange = onViewChange((view: MainView) => {
-      _panelView.value = view;
-    });
 
     // Seed identity from current sidebar focus
     const navItem = sessionsState.navList[sessionsState.sessionsFocusIndex];
@@ -138,33 +120,26 @@ export const useNavigationStore = defineStore('navigation', () => {
   }
 
   /**
-   * Full UX transition — dismiss overlays, switch terminal, sync sidebar,
-   * hide draft/editor, clear chip bar.
+   * Full UX transition — switch terminal, sync sidebar, hide draft/editor,
+   * clear chip bar. Which pane shows is the dock's per-session memory, not ours.
    *
    * Use for: sidebar session click, notification click.
    */
   async function navigateToSession(sessionId: string): Promise<ActivationResult> {
     const requestId = ++navigationRequestId;
     const isLatestRequest = () => requestId === navigationRequestId;
-    const cv = currentView();
 
     // Always clear restore context — we're navigating to a concrete session.
     _savedFocusItem.value = null;
 
-    // 1. Dismiss overlays (skip their restore — we're going somewhere new)
-    if (cv === 'plan') {
-      await showView('terminal');
-    }
-    if (!isLatestRequest()) return { kind: 'failed', sessionId, error: 'stale request' };
-
-    // 2. Clean up editor/chip bar
+    // 1. Clean up editor/chip bar
     const chipBarMod = await import('../stores/chip-bar.js');
     if (!isLatestRequest()) return { kind: 'failed', sessionId, error: 'stale request' };
     const chipBarStore = chipBarMod.useChipBarStore();
     hideItemEditor();
     chipBarStore.clear();
 
-    // 3. A session in a grid is picked here on purpose: bring its terminal back
+    // 2. A session in a grid is picked here on purpose: bring its terminal back
     // to the big main terminal (its grid keeps a placeholder tile). The grid
     // announces the move before it answers, so the return is already tracked.
     if (state.gridSessions.has(sessionId)) {
@@ -172,7 +147,7 @@ export const useNavigationStore = defineStore('navigation', () => {
       if (!isLatestRequest()) return { kind: 'failed', sessionId, error: 'stale request' };
     }
 
-    // 4. Materialise terminal on-demand for remote-spawned sessions that
+    // 3. Materialise terminal on-demand for remote-spawned sessions that
     // exist in managedSessions but have no xterm.js view yet, then switch.
     const tm = getTerminalManager();
     if (tm) {
@@ -233,11 +208,11 @@ export const useNavigationStore = defineStore('navigation', () => {
       _savedFocusItem.value = focusedNavItem.value ? { ...focusedNavItem.value } : null;
     }
 
-    await showView('plan', { dir: dirPath });
+    await showPlanScreen(dirPath);
   }
 
   /**
-   * Close plan and return to the terminal without changing session selection.
+   * Leave the planner without changing session selection.
    * Plan has no selection restore logic; only the sidebar focus identity is
    * retained for the dock navigation cursor.
    */
@@ -246,7 +221,7 @@ export const useNavigationStore = defineStore('navigation', () => {
     const savedFocus = _savedFocusItem.value;
     _savedFocusItem.value = null;
 
-    await showView('terminal');
+    hidePlanScreen();
 
     // Restore sidebar focus
     if (savedFocus) {
@@ -327,12 +302,7 @@ export const useNavigationStore = defineStore('navigation', () => {
 
   /** Test-only — dispose listeners and reset state. */
   function __dispose(): void {
-    if (unsubViewChange) {
-      unsubViewChange();
-      unsubViewChange = null;
-    }
     initialized = false;
-    _panelView.value = 'terminal';
     _savedFocusItem.value = null;
     focusedNavItem.value = null;
     focusColumn.value = 0;
@@ -347,7 +317,6 @@ export const useNavigationStore = defineStore('navigation', () => {
 
   return {
     // State (readonly)
-    panelView,
     focusedNavItem,
     focusColumn,
 

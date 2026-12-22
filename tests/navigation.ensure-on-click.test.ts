@@ -10,20 +10,6 @@ import { setActivePinia, createPinia } from 'pinia';
 
 // ── Mocks ──────────────────────────────────────────────────────────────
 
-let viewChangeListeners: Array<(view: string) => void> = [];
-let currentMvmView = 'terminal';
-
-vi.mock('../renderer/main-view/main-view-manager.js', () => ({
-  showView: vi.fn(async (view: string) => {
-    currentMvmView = view;
-    for (const cb of viewChangeListeners) cb(view);
-  }),
-  onViewChange: vi.fn((cb: (view: string) => void) => {
-    viewChangeListeners.push(cb);
-    return () => { viewChangeListeners = viewChangeListeners.filter(l => l !== cb); };
-  }),
-  currentView: vi.fn(() => currentMvmView),
-}));
 
 // Terminal manager mock — starts with no terminals; ensureTerminal populates the set.
 const adoptedSessions = new Set<string>();
@@ -78,6 +64,7 @@ vi.mock('../renderer/stores/chip-bar.js', () => ({
 
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   hidePlanScreen: vi.fn(),
+  showPlanScreen: vi.fn(async () => {}),
   isPlanScreenVisible: vi.fn(() => false),
   handlePlanScreenDpad: vi.fn(),
   handlePlanScreenAction: vi.fn(() => false),
@@ -123,8 +110,6 @@ describe('navigateToSession — ensureTerminal on-demand', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia());
-    currentMvmView = 'terminal';
-    viewChangeListeners = [];
     adoptedSessions.clear();
     resetSingletons();
     vi.clearAllMocks();

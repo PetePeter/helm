@@ -4,7 +4,6 @@
  * Navigation store — unit tests.
  *
  * Tests cover:
- *   - panelView mirrors main-view-manager via onViewChange
  *   - Identity-based focus resolution + navList rebuild survival
  *   - navigateToSession — full UX transition
  *   - activateSession — thin preview
@@ -12,29 +11,12 @@
  *   - Edge cases (missing session, empty navList, double-close)
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi, type MockedFunction } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { reactive } from 'vue';
 
 // ── Mocks ──────────────────────────────────────────────────────────────
 
-// main-view-manager — the DOM transition engine
-let viewChangeListeners: Array<(view: string) => void> = [];
-let currentMvmView = 'terminal';
-
-vi.mock('../renderer/main-view/main-view-manager.js', () => ({
-  showView: vi.fn(async (view: string, _params?: unknown) => {
-    currentMvmView = view;
-    for (const cb of viewChangeListeners) cb(view);
-  }),
-  onViewChange: vi.fn((cb: (view: string) => void) => {
-    viewChangeListeners.push(cb);
-    return () => {
-      viewChangeListeners = viewChangeListeners.filter(l => l !== cb);
-    };
-  }),
-  currentView: vi.fn(() => currentMvmView),
-}));
 
 // terminal provider
 const mockTm = {
@@ -87,6 +69,7 @@ vi.mock('../renderer/stores/chip-bar.js', () => ({
 
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   hidePlanScreen: vi.fn(),
+  showPlanScreen: vi.fn(async () => {}),
   isPlanScreenVisible: vi.fn(() => false),
   handlePlanScreenDpad: vi.fn(),
   handlePlanScreenAction: vi.fn(() => false),
@@ -110,7 +93,7 @@ import { trackReturn } from '../renderer/grid/grid-return.js';
 import { useNavigationStore } from '../renderer/stores/navigation.js';
 import { state } from '../renderer/state.js';
 import { sessionsState } from '../renderer/screens/sessions-state.js';
-import { showView, currentView } from '../renderer/main-view/main-view-manager.js';
+import { hidePlanScreen, showPlanScreen } from '../renderer/plans/plan-screen.js';
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -162,8 +145,6 @@ describe('useNavigationStore', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia());
-    currentMvmView = 'terminal';
-    viewChangeListeners = [];
     resetSingletons();
     vi.clearAllMocks();
     mockTm.hasTerminal.mockReturnValue(true);
@@ -179,21 +160,10 @@ describe('useNavigationStore', () => {
   });
 
   // ──────────────────────────────────────────────────────────────────────
-  // Initialization + panelView mirroring
+  // Initialization
   // ──────────────────────────────────────────────────────────────────────
 
   describe('init', () => {
-    it('registers onViewChange listener', () => {
-      store.init();
-      expect(viewChangeListeners).toHaveLength(1);
-    });
-
-    it('is idempotent — second call does nothing', () => {
-      store.init();
-      store.init();
-      expect(viewChangeListeners).toHaveLength(1);
-    });
-
     it('seeds focusedNavItem from current sessionsState', () => {
       buildNavList(
         { type: 'group-header', id: '/projects' },
@@ -211,26 +181,6 @@ describe('useNavigationStore', () => {
     it('leaves focusedNavItem null when navList is empty', () => {
       store.init();
       expect(store.focusedNavItem).toBeNull();
-    });
-  });
-
-  describe('panelView', () => {
-    it('defaults to terminal', () => {
-      expect(store.panelView).toBe('terminal');
-    });
-
-    it('updates when onViewChange fires', () => {
-      store.init();
-      // Simulate main-view-manager changing view
-      viewChangeListeners[0]('plan');
-      expect(store.panelView).toBe('plan');
-    });
-
-    it('does not update after dispose', () => {
-      store.init();
-      store.__dispose();
-      viewChangeListeners = []; // listener was removed by dispose
-      expect(store.panelView).toBe('terminal');
     });
   });
 
@@ -374,17 +324,15 @@ describe('useNavigationStore', () => {
       expect(mockTm.switchTo).not.toHaveBeenCalled();
     });
 
-    it('dismisses plan when plan is open', async () => {
-      currentMvmView = 'plan';
-
+    // Regression: closing Plans here pulled Terminal in front of a session left on Chat.
+    it('leaves the planner alone — what shows belongs to the dock', async () => {
       await store.navigateToSession('sess-1');
 
-      expect(showView).toHaveBeenCalledWith('terminal');
+      expect(hidePlanScreen).not.toHaveBeenCalled();
       expect(mockTm.switchTo).toHaveBeenCalledWith('sess-1');
     });
 
     it('clears restore context when dismissing plan', async () => {
-      currentMvmView = 'plan';
       store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
       await store.openPlan('/projects');
 
@@ -497,21 +445,19 @@ describe('useNavigationStore', () => {
       expect(ctx.savedFocusItem).toEqual({ id: 'sess-1', type: 'session-card' });
     });
 
-    it('delegates to showView with plan params', async () => {
+    it('shows the planner on the requested directory', async () => {
       await store.openPlan('/projects');
 
-      expect(showView).toHaveBeenCalledWith('plan', { dir: '/projects' });
+      expect(showPlanScreen).toHaveBeenCalledWith('/projects');
     });
 
   });
 
   describe('closePlan', () => {
-    it('transitions to terminal view', async () => {
-      currentMvmView = 'plan';
-
+    it('leaves the planner', async () => {
       await store.closePlan();
 
-      expect(showView).toHaveBeenCalledWith('terminal');
+      expect(hidePlanScreen).toHaveBeenCalled();
     });
 
     it('does not switch terminals or rewrite the active session', async () => {
@@ -715,19 +661,11 @@ describe('useNavigationStore', () => {
 
       store.__dispose();
 
-      expect(store.panelView).toBe('terminal');
       expect(store.focusedNavItem).toBeNull();
       expect(store.focusColumn).toBe(0);
       expect(store.__getRestoreContext()).toEqual({
         savedFocusItem: null,
       });
-    });
-
-    it('allows re-initialization after dispose', () => {
-      store.init();
-      store.__dispose();
-      store.init();
-      expect(viewChangeListeners).toHaveLength(1);
     });
   });
 
@@ -747,16 +685,13 @@ describe('useNavigationStore', () => {
       sessionsState.sessionsFocusIndex = navIndex('session-card', 'sess-1');
 
       await store.openPlan('/projects');
-      expect(store.panelView).toBe('plan');
 
       state.activeSessionId = 'sess-2';
 
-      (showView as MockedFunction<typeof showView>).mockClear();
       mockTm.switchTo.mockClear();
 
       await store.closePlan();
 
-      expect(showView).toHaveBeenCalledWith('terminal');
       expect(mockTm.switchTo).not.toHaveBeenCalled();
       expect(state.activeSessionId).toBe('sess-2');
       expect(store.focusedNavItem).toEqual({ id: 'sess-1', type: 'session-card' });
@@ -839,17 +774,6 @@ describe('useNavigationStore', () => {
       expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-2');
     });
 
-    it('double close is safe — closePlan when already on terminal', async () => {
-      store.init();
-      // currentView is already 'terminal' (default)
-      expect(store.panelView).toBe('terminal');
-
-      // Should not throw
-      await store.closePlan();
-
-      expect(showView).toHaveBeenCalledWith('terminal');
-    });
-
     it('rapid D-pad switching convergence', () => {
       store.init();
       buildNavList(
@@ -865,112 +789,5 @@ describe('useNavigationStore', () => {
       expect(state.activeSessionId).toBe('sess-3');
       expect(mockTm.switchTo).toHaveBeenCalledTimes(3);
     });
-  });
-});
-
-// ── Dock view routing ─────────────────────────────────────────────────
-
-import { ref } from 'vue';
-import { createDockViewRouting } from '../renderer/composables/useDockViewRouting.js';
-import { PANE_SESSIONS, PANE_TERMINAL, type PaneId } from '../renderer/dock-types.js';
-
-/** A fake dock workspace: real bookkeeping, no tree, no DOM. */
-function makeFakeDock() {
-  const open = new Set<PaneId>([PANE_TERMINAL, PANE_SESSIONS]);
-  const calls: string[] = [];
-  return {
-    calls,
-    isOpen: (id: PaneId) => open.has(id),
-    isVisible: () => true,
-    restore: (id: PaneId) => { open.add(id); calls.push(`restore:${id}`); },
-    reveal: (id: PaneId) => { calls.push(`reveal:${id}`); },
-    unreveal: (id: PaneId) => { calls.push(`unreveal:${id}`); },
-    activate: (id: PaneId) => { calls.push(`activate:${id}`); },
-    focusPane: (id: PaneId) => { calls.push(`focus:${id}`); },
-    close: (id: PaneId) => { open.delete(id); calls.push(`close:${id}`); },
-  };
-}
-
-describe('dock view routing — tool panes start no view transition', () => {
-  let store: ReturnType<typeof useNavigationStore>;
-  let dock: ReturnType<typeof makeFakeDock>;
-  let activeView: ReturnType<typeof ref<'terminal' | 'plan'>>;
-  let routing: ReturnType<typeof createDockViewRouting>;
-
-  beforeEach(() => {
-    setActivePinia(createPinia());
-    currentMvmView = 'terminal';
-    viewChangeListeners = [];
-    resetSingletons();
-    vi.clearAllMocks();
-    mockTm.hasTerminal.mockReturnValue(true);
-    (window as any).gamepadCli = { sessionSetActive: mockSessionSetActive };
-    store = useNavigationStore();
-    store.init();
-    buildNavList(
-      { type: 'group-header', id: '/proj' },
-      { type: 'session-card', id: 'sess-1' },
-      { type: 'session-card', id: 'sess-2' },
-    );
-    dock = makeFakeDock();
-    activeView = ref<'terminal' | 'plan'>('terminal');
-    routing = createDockViewRouting({
-      activeView: activeView as any,
-      dock,
-      navStore: store,
-      artifacts: { showPanel: vi.fn(), hidePanel: vi.fn() },
-      getActiveSessionDir: () => null,
-    });
-  });
-
-  afterEach(() => {
-    store.__dispose();
-  });
-
-  it('focusing a tool pane while the terminal view is active starts no view transition', async () => {
-    await store.navigateToSession('sess-1');
-    vi.mocked(showView).mockClear();
-
-    routing.onDockFocusPane(PANE_SESSIONS, 'session:sess-2');
-    await Promise.resolve();
-
-    expect(showView).not.toHaveBeenCalled();
-    expect(currentView()).toBe('terminal');
-    expect(dock.calls).toEqual(['focus:sessions']);
-  });
-
-  it('does not invalidate a navigation that is already in flight', async () => {
-    await store.navigateToSession('sess-1');
-
-    // mousedown focuses the pane while the click's navigation is still running.
-    const pending = store.navigateToSession('sess-2');
-    routing.onDockFocusPane(PANE_SESSIONS, 'session:sess-2');
-
-    await expect(pending).resolves.toEqual({ kind: 'local-terminal', sessionId: 'sess-2' });
-  });
-
-  it('selects the second desk after the first — the click path stays live', async () => {
-    const first = await store.navigateToSession('sess-1');
-    expect(first).toEqual({ kind: 'local-terminal', sessionId: 'sess-1' });
-
-    // Click on the second desk: focusin (mousedown) then the select handler.
-    routing.onDockFocusPane(PANE_SESSIONS, 'session:sess-2');
-    const second = await store.navigateToSession('sess-2');
-
-    expect(second).toEqual({ kind: 'local-terminal', sessionId: 'sess-2' });
-    expect(mockTm.switchTo).toHaveBeenLastCalledWith('sess-2');
-    expect(state.activeSessionId).toBe('sess-2');
-  });
-
-  it('closing a tool pane runs no view lifecycle', async () => {
-    await routing.closeDockPane(PANE_SESSIONS);
-    expect(showView).not.toHaveBeenCalled();
-    expect(activeView.value).toBe('terminal');
-    expect(dock.calls).toEqual(['close:sessions']);
-  });
-
-  it('still routes the panes that do represent a view', () => {
-    expect(routing.viewForPane(PANE_TERMINAL)).toBe('terminal');
-    expect(routing.viewForPane(PANE_SESSIONS)).toBeUndefined();
   });
 });

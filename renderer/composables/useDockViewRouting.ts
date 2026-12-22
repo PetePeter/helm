@@ -1,23 +1,14 @@
 /**
- * Dock ↔ view-mode reconciliation for the main shell.
+ * Pane activation for the main shell.
  *
- * main-view-manager stays the view transition authority; the dock mirrors it.
- * Reconciling here — rather than a second routing path — is what lets a normal
- * openPlan() brings back a view pane the user closed to the View
- * menu, instead of transitioning into a pane that is not in the tree.
+ * The dock layout is the only authority for what is on screen. Terminal, Chat
+ * and Plans are ordinary panes: they can share a tab group or sit in docks of
+ * their own at the same time, so there is no "main view" to transition.
  *
- * Only panes that *represent* a view mode take part. Tool panes (Sessions,
- * Artifacts, …) are pure projections of existing state: focusing one
- * must never start a view transition, because a transition cancels whatever
- * navigation the same click is about to perform.
- *
- * Extracted from `MainWindowApp.vue` so the reconciliation is testable against
- * the real navigation store instead of a mounted shell.
+ * Extracted from `MainWindowApp.vue` so it is testable without a mounted shell.
  */
 
-import type { Ref } from 'vue';
-import type { MainView as ViewName } from '../main-view/main-view-manager.js';
-import { PANE_ARTIFACTS, PANE_PLAN_SCREEN, PANE_TERMINAL, type PaneId } from '../dock-types.js';
+import { PANE_ARTIFACTS, PANE_CHAT, PANE_PLAN_SCREEN, PANE_TERMINAL, type PaneId } from '../dock-types.js';
 
 /** The dock workspace surface this module drives. */
 export interface DockViewRoutingWorkspace {
@@ -31,76 +22,20 @@ export interface DockViewRoutingWorkspace {
   close(paneId: PaneId): void;
 }
 
-/** The navigation-store slice used for view-mode lifecycles. */
-export interface DockViewRoutingNavigation {
-  openPlan(dirPath: string): Promise<void> | void;
-  closePlan(): Promise<void> | void;
-}
-
 export interface DockViewRoutingDeps {
-  activeView: Ref<ViewName>;
   dock: DockViewRoutingWorkspace;
-  navStore: DockViewRoutingNavigation;
   /** Artifacts keeps its content/session state across show and hide. */
   artifacts: { showPanel(): void; hidePanel(): void };
-  getActiveSessionDir: () => string | null | undefined;
+  /** Point the planner canvas at the selected session's directory. */
+  bindPlansToActiveSession: () => void;
 }
-
-/**
- * Panes that represent a view mode.
- *
- * Only the terminal and plan canvas have independent view lifecycles.
- */
-const VIEW_PANES: ReadonlyArray<readonly [ViewName, PaneId]> = [
-  ['terminal', PANE_TERMINAL],
-  ['plan', PANE_PLAN_SCREEN],
-];
-
-const PANE_BY_VIEW = new Map<ViewName, PaneId>(VIEW_PANES.map(([view, pane]) => [view, pane]));
-const VIEW_BY_PANE = new Map<PaneId, ViewName>(VIEW_PANES.map(([view, pane]) => [pane, view]));
-
-/** The pane that represents a view mode, if any. */
-export function paneForView(view: ViewName): PaneId | undefined {
-  return PANE_BY_VIEW.get(view);
-}
-
-/** The view mode a pane represents, if any. Tool panes answer `undefined`. */
-export function viewForPane(paneId: PaneId): ViewName | undefined {
-  return VIEW_BY_PANE.get(paneId);
-}
-
-/** View panes in deterministic order, for "which view is on screen" questions. */
-const VIEW_PANE_IDS: readonly PaneId[] = VIEW_PANES.map(([, pane]) => pane);
 
 export function createDockViewRouting(deps: DockViewRoutingDeps) {
-  const { activeView, dock, navStore, artifacts } = deps;
+  const { dock, artifacts } = deps;
 
-  // Guards the async tail of `activateDockPane`: a newer activation must win.
-  let dockNavigationRequest = 0;
-
-  /** Adopt the view whose pane the restored layout actually shows. */
-  function syncViewFromDockLayout(): void {
-    const activePane = VIEW_PANE_IDS.find(paneId => dock.isOpen(paneId) && dock.isVisible(paneId));
-    const view = activePane ? viewForPane(activePane) : undefined;
-    if (view) activeView.value = view;
-  }
-
-  /** Leave a view whose pane the user closed, for one that is still docked. */
-  function fallbackToOpenView(): void {
-    const currentPane = paneForView(activeView.value);
-    if (currentPane && dock.isOpen(currentPane)) return;
-    const fallback = VIEW_PANE_IDS.find(paneId => dock.isOpen(paneId));
-    const view = fallback ? viewForPane(fallback) : undefined;
-    if (view) activeView.value = view;
-  }
-
-  /**
-   * Select a pane through one shell-owned path. View panes must pass through the
-   * navigation store so their mount/unmount lifecycle initializes data; tool
-   * panes only need dock activation/focus.
-   */
-  async function activateDockPane(paneId: PaneId, reveal = false, focusedItemId?: string): Promise<void> {
-    const requestId = ++dockNavigationRequest;
+  /** Bring a pane forward and focus it, restoring it if the user closed it. */
+  function activateDockPane(paneId: PaneId, reveal = false, focusedItemId?: string): void {
+    const wasVisible = dock.isOpen(paneId) && dock.isVisible(paneId);
     try {
       if (!dock.isOpen(paneId)) dock.restore(paneId);
       if (reveal) dock.reveal(paneId);
@@ -108,53 +43,25 @@ export function createDockViewRouting(deps: DockViewRoutingDeps) {
     } catch {
       return;
     }
-
-    if (paneId === PANE_PLAN_SCREEN) {
-      const dirPath = deps.getActiveSessionDir();
-      if (dirPath) await navStore.openPlan(dirPath);
-    } else if (paneId === PANE_TERMINAL) {
-      if (activeView.value === 'plan') await navStore.closePlan();
-    } else if (paneId === PANE_ARTIFACTS) {
-      artifacts.showPanel();
-    }
-
-    if (requestId !== dockNavigationRequest) return;
+    // Coming back to Plans starts at the session's own directory; a canvas
+    // already on screen keeps the one the user switched it to.
+    if (paneId === PANE_PLAN_SCREEN && !wasVisible) deps.bindPlansToActiveSession();
+    if (paneId === PANE_ARTIFACTS) artifacts.showPanel();
     dock.focusPane(paneId, focusedItemId);
   }
 
-  async function closeDockPane(paneId: PaneId): Promise<void> {
-    const view = viewForPane(paneId);
-    const wasActiveView = view === activeView.value;
-
-    if (wasActiveView && view === 'plan') await navStore.closePlan();
-
+  function closeDockPane(paneId: PaneId): void {
     try {
       dock.close(paneId);
     } catch {
       return;
     }
-
     if (paneId === PANE_ARTIFACTS) artifacts.hidePanel();
-
-    if (wasActiveView && view === 'terminal') {
-      const fallback = dock.isOpen(PANE_PLAN_SCREEN) ? PANE_PLAN_SCREEN : undefined;
-      if (fallback) void activateDockPane(fallback);
-      else fallbackToOpenView();
-    }
   }
 
-  /**
-   * DOM focus reached a pane. A view pane that is not the active view needs the
-   * full activation path; everything else is a focus move and nothing more —
-   * notably not a view transition that would cancel the click in flight.
-   */
-  function onDockFocusPane(paneId: PaneId, focusedItemId?: string): void {
-    const view = viewForPane(paneId);
-    if (view && view !== activeView.value) {
-      void activateDockPane(paneId, false, focusedItemId);
-      return;
-    }
-    dock.focusPane(paneId, focusedItemId);
+  /** "Back" in the planner: to the conversation already showing beside it, else the terminal. */
+  function leavePlans(): void {
+    activateDockPane([PANE_TERMINAL, PANE_CHAT].find(paneId => dock.isVisible(paneId)) ?? PANE_TERMINAL);
   }
 
   function onDockAutohideClose(paneId: PaneId): void {
@@ -162,20 +69,5 @@ export function createDockViewRouting(deps: DockViewRoutingDeps) {
     if (paneId === PANE_ARTIFACTS) artifacts.hidePanel();
   }
 
-  /** Invalidate any in-flight activation — used when the layout is reset. */
-  function invalidateActivations(): void {
-    dockNavigationRequest++;
-  }
-
-  return {
-    activateDockPane,
-    closeDockPane,
-    onDockFocusPane,
-    onDockAutohideClose,
-    syncViewFromDockLayout,
-    fallbackToOpenView,
-    invalidateActivations,
-    paneForView,
-    viewForPane,
-  };
+  return { activateDockPane, closeDockPane, leavePlans, onDockAutohideClose };
 }

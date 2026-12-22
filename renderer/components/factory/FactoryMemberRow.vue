@@ -7,6 +7,7 @@
  */
 import { computed, ref } from 'vue';
 import ContextRing from '../sidebar/ContextRing.vue';
+import SessionMetaText from '../sidebar/SessionMetaText.vue';
 import FactoryRoleTag from './FactoryRoleTag.vue';
 import { memberPrimaryView } from '../../factory/factory-roles.js';
 import { floorFocusId } from '../../factory/factory-floor-nav.js';
@@ -145,7 +146,7 @@ function openMenu(event: MouseEvent): void {
         >⋮</button>
       </div>
     </div>
-    <div v-if="view.mission" class="factory-row__mission" :title="view.mission">{{ view.mission }}</div>
+    <SessionMetaText v-if="view.mission" class="factory-row__mission" :text="view.mission" />
   </div>
 </template>
 
@@ -233,10 +234,5 @@ button.factory-row__twisty:focus-visible { outline: none; box-shadow: var(--focu
 
 .factory-row__mission {
   margin: 1px 0 0 22px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
 }
 </style>
