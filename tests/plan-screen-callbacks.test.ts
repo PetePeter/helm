@@ -231,7 +231,7 @@ describe('plan screen window-keyed callbacks', () => {
     const mod = await getModule();
     const opener = vi.fn();
     mod.setPlanEditorOpener(opener);
-    mockPlanList.mockResolvedValue([planItem('s1', 'Review idea', 'suggested')]);
+    mockPlanList.mockResolvedValue([{ ...planItem('s1', 'Review idea', 'suggested'), humanId: 'P-9013' }]);
     mockPlanDeps.mockResolvedValue([]);
     mockComputeLayout.mockReturnValue(fakeLayout(['s1']));
 
@@ -244,6 +244,7 @@ describe('plan screen window-keyed callbacks', () => {
     callbacks.onReject?.();
     expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith('Review idea', expect.any(Function), expect.objectContaining({
       title: 'Reject Suggested Plan',
+      message: 'Reject "Review idea" and archive it? It can still be opened by its P-number (P-9013) in the Archive.',
       confirmLabel: 'Reject',
     }));
     expect(mockPlanRejectSuggestion).not.toHaveBeenCalled();

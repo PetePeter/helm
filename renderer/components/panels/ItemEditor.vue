@@ -471,7 +471,7 @@ defineExpose({ handleButton, hasUnsavedChanges: getHasUnsavedChanges });
       </div>
     </div>
     <div class="item-editor-footer item-editor-actions">
-      <AppButton variant="danger" size="sm" v-if="!showSuggestionActions" @click="onDelete">Delete</AppButton>
+      <AppButton variant="danger" size="sm" v-if="!showSuggestionActions" @click="onDelete">Archive</AppButton>
       <AppButton variant="secondary" size="sm" v-if="planHumanId" :title="`Copy reference ${planHumanId}`" @click="copyPlanRef(planHumanId, label)">⧉ Copy ref</AppButton>
       <span class="item-editor-footer__spacer" />
       <AppButton variant="secondary" size="sm" @click="onCancel">Cancel</AppButton>

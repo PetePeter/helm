@@ -148,7 +148,7 @@ EventEmitter in `src/session/plan-manager.ts`. Stores items in a `Map<string, Pl
 |--------|-------------|
 | `create(dirPath, title, description)` | Create new item. No-dep items become `ready`. |
 | `update(id, { title?, description? })` | Update title and/or description. |
-| `delete(id)` | Delete item + all its edges. Recomputes ready state. |
+| `delete(id)` | Archive an item and rewire its dependency edges. Recomputes ready state. |
 | `getItem(id)` | Get a single item by ID. |
 | `getForDirectory(dirPath)` | Get all items for a directory. |
 | `getStartableForDirectory(dirPath)` | Legacy IPC name for ready items in a directory. |
@@ -281,7 +281,7 @@ Sequences have no stored colour. All of them use the one neutral `PLAN_SEQUENCE_
 
 The header's **Clear unused** button archives stale records in the current project in one click, always behind a confirmation that lists what will go (completed plans and empty sequences; zero counts are omitted):
 
-- **Archive, not delete (P-2600, P-3003):** Clear and normal plan/sequence delete get an `archivedAt` stamp. Archived records leave every planner list, cleanup counts and the dependency graph (an archived plan's blockers are rewired to its dependents), but stay reachable by id and P-number (`plan_get`, `plan_get_id`) and are read-only. Plan P-numbers are never reused. Archived plans keep their attachments. Each batch is logged with its count and ids. History is the point: what P-number X was is never lost.
+- **Archive, not delete (P-2600, P-3003):** Clear unused and the plan/sequence Archive actions set an `archivedAt` stamp. Archived records leave every planner list, cleanup counts and the dependency graph (an archived plan's blockers are rewired to its dependents), but stay reachable by id and P-number (`plan_get`, `plan_get_id`) and are read-only. Plan P-numbers are never reused. Archived plans keep their attachments. Each batch is logged with its count and ids. History is the point: what P-number X was is never lost.
 - **Order:** completed plans, then empty sequences. A sequence whose only members are archived plans counts as empty.
 
 ### Handovers to follow-up plans
@@ -298,12 +298,12 @@ Empty notes, unfinished plans and indirect ancestors are omitted. With no notes,
 
 Clear completed keeps a finished plan while any direct follow-up
 is unfinished. The preview counts only eligible plans. `plan_clear_completed` reports
-`archived` and `kept`. Explicit deletion still removes a plan. Earlier archives already
-lost their links, so they cannot supply handovers.
+`archived` and `kept`. Earlier archives already lost their links, so they cannot supply
+handovers.
 
 ### Archive view (P-2601)
 
-The planner's third view toggle, **🗄 Archive**, is a read-only list of everything the Clear actions archived for the current directory's project (scoped like the plan list): plans and sequences, newest archive first, each with its kind, P-number (plans) and archive date (yyyy/mm/dd).
+The planner's third view toggle, **🗄 Archive**, is a read-only list of everything the Clear and Archive actions archived for the current directory's project (scoped like the plan list): plans and sequences, newest archive first, each with its kind, P-number (plans) and archive date (yyyy/mm/dd). Plan Archive confirmations say that the plan remains openable by its P-number; sequence confirmations say it remains available in the Archive. Rejected suggestions have a **Rejected** marker and show their reason when one was provided.
 
 - **Search** by title, or by P-number (`P-2600`, `p2600`, `2600`) — a number matches whole P-numbers only, so `P-26` never finds P-2600.
 - **Expand** a row (click, A or Enter) to read its description, mission or context body; the same key or B (Esc) collapses it. There are no edit controls; X and Y do nothing here. B on a collapsed row closes the planner, as elsewhere.
@@ -346,7 +346,7 @@ Dependency arrows use quadratic bezier curves:
 
 ## Editor Panel
 
-`renderer/components/panels/ItemEditor.vue` is the one editor for plans and contexts. The session plan chip under a terminal, the planner list, the canvas and **+ Add** all open it, so a change here reaches every entry point. It is a large centred overlay (about 1100 × 760, capped to the window): fields on the left, and the body, the plan's Description or the context's Content, filling the full height on the right. The body is where the writing happens, so it gets the space. The header holds only the title, save status and ✕; the actions sit in a footer, Delete and Copy ref apart on the left, Cancel, the status actions and Save (last) on the right.
+`renderer/components/panels/ItemEditor.vue` is the one editor for plans and contexts. The session plan chip under a terminal, the planner list, the canvas and **+ Add** all open it, so a change here reaches every entry point. It is a large centred overlay (about 1100 × 760, capped to the window): fields on the left, and the body, the plan's Description or the context's Content, filling the full height on the right. The body is where the writing happens, so it gets the space. The header holds only the title, save status and ✕; plan Archive and Copy ref sit apart on the left, Cancel, the status actions and Save (last) on the right.
 
 | Field | Behaviour |
 |-------|-----------|
@@ -415,6 +415,6 @@ Plans are folder-level data (not per-profile) — switching profiles does not af
 | `plan-manager.test.ts` | 42 | PlanManager CRUD, DAG validation, cycle prevention, ready-state computation |
 | `plan-handlers.test.ts` | 23 | IPC handler wiring, auto-save, channel responses |
 | `plan-layout.test.ts` | 17 | Topological sort, layer assignment, barycenter ordering, coordinate assignment |
-| `plan-screen.test.ts` | 33 | Canvas rendering, pan/zoom, node selection, add/delete, editor integration |
+| `plan-screen.test.ts` | 52 | Canvas rendering, pan/zoom, node selection, add/archive, editor integration |
 | `plan-chips.test.ts` | 11 | Badge rendering, chip rendering, click handlers |
 | `plan-navigation.test.ts` | 4 | Navigation integration (B button exits, plan screen priority) |

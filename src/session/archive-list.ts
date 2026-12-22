@@ -16,6 +16,10 @@ export interface ArchiveRow {
   /** Description for a plan or mission statement for a sequence. */
   body: string;
   archivedAt: number;
+  /** Present only when a suggested plan was rejected before archiving. */
+  rejectedAt?: number;
+  /** Optional trimmed reason supplied when the suggestion was rejected. */
+  rejectionReason?: string;
 }
 
 export function buildArchiveList(
@@ -24,7 +28,20 @@ export function buildArchiveList(
 ): ArchiveRow[] {
   const rows: ArchiveRow[] = [];
   for (const p of plans) {
-    if (p.archivedAt) rows.push({ kind: 'plan', id: p.id, humanId: p.humanId, title: p.title, body: p.description, archivedAt: p.archivedAt });
+    if (p.archivedAt) {
+      rows.push({
+        kind: 'plan',
+        id: p.id,
+        humanId: p.humanId,
+        title: p.title,
+        body: p.description,
+        archivedAt: p.archivedAt,
+        ...(p.rejectedAt ? {
+          rejectedAt: p.rejectedAt,
+          ...(p.rejectionReason ? { rejectionReason: p.rejectionReason } : {}),
+        } : {}),
+      });
+    }
   }
   for (const s of sequences) {
     if (s.archivedAt) rows.push({ kind: 'sequence', id: s.id, title: s.title, body: s.missionStatement, archivedAt: s.archivedAt });

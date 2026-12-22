@@ -432,7 +432,12 @@ describe('plan screen bridge', () => {
     expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith(
       'Release Train',
       expect.any(Function),
-      expect.objectContaining({ itemKind: 'sequence', title: 'Delete Sequence' }),
+      expect.objectContaining({
+        itemKind: 'sequence',
+        title: 'Archive Sequence',
+        message: 'Archive sequence "Release Train"? It will remain available in the Archive.',
+        confirmLabel: 'Archive',
+      }),
     );
     await mockShowPlanDeleteConfirm.mock.calls[0][1]();
     await flushAsyncHandlers();
@@ -455,7 +460,12 @@ describe('plan screen bridge', () => {
     expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith(
       'Release Train',
       expect.any(Function),
-      expect.objectContaining({ itemKind: 'sequence and all contained plans', title: 'Delete Sequence + Plans' }),
+      expect.objectContaining({
+        itemKind: 'sequence and all contained plans',
+        title: 'Archive Sequence + Plans',
+        message: 'Archive sequence "Release Train" and all its plans? They will remain available in the Archive.',
+        confirmLabel: 'Archive All',
+      }),
     );
     await mockShowPlanDeleteConfirm.mock.calls[0][1]();
     await flushAsyncHandlers();
@@ -989,9 +999,9 @@ describe('plan screen bridge', () => {
     expect(mockPlanComplete).not.toHaveBeenCalled();
   });
 
-  it('routes delete requests through the confirmation bridge', async () => {
+  it('routes archive requests through the confirmation bridge and archives through planDelete', async () => {
     const mod = await getModule();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 };
+    const item = { ...planItem('a', 'A'), humanId: 'P-9011' };
     mockPlanList.mockResolvedValue([item]);
     mockPlanDeps.mockResolvedValue([]);
     mockComputeLayout.mockReturnValue(fakeLayout(['a']));
@@ -1000,10 +1010,33 @@ describe('plan screen bridge', () => {
     await mod.showPlanScreen('/test/dir');
     mod.handlePlanScreenAction('X');
 
-    expect(mockShowPlanDeleteConfirm).toHaveBeenCalled();
+    expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith('A', expect.any(Function), expect.objectContaining({
+      title: 'Archive Plan',
+      message: 'Archive "A"? It can still be opened by its P-number (P-9011) in the Archive.',
+      confirmLabel: 'Archive',
+    }));
     const confirmCallback = mockShowPlanDeleteConfirm.mock.calls[0][1];
     await confirmCallback();
     expect(mockPlanDelete).toHaveBeenCalledWith('a');
+  });
+
+  it('routes canvas delete events through the archive confirmation and planDelete', async () => {
+    const mod = await getModule();
+    mockPlanList.mockResolvedValue([{ ...planItem('canvas-plan', 'Canvas plan'), humanId: 'P-9012' }]);
+    mockPlanDeps.mockResolvedValue([]);
+    mockComputeLayout.mockReturnValue(fakeLayout(['canvas-plan']));
+    mockPlanDelete.mockResolvedValue(undefined);
+
+    await mod.showPlanScreen('/test/dir');
+    mod.onPlanNodeDelete('canvas-plan');
+
+    expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith('Canvas plan', expect.any(Function), expect.objectContaining({
+      title: 'Archive Plan',
+      message: 'Archive "Canvas plan"? It can still be opened by its P-number (P-9012) in the Archive.',
+      confirmLabel: 'Archive',
+    }));
+    await mockShowPlanDeleteConfirm.mock.calls[0][1]();
+    expect(mockPlanDelete).toHaveBeenCalledWith('canvas-plan');
   });
 
   it('adds and removes dependencies through the bridge actions', async () => {

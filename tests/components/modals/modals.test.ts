@@ -243,7 +243,8 @@ describe('PlanDeleteConfirmModal.vue', () => {
 
   it('renders title text', () => {
     const w = factory();
-    expect(w.text()).toContain('Delete Plan Item');
+    expect(w.text()).toContain('Archive Plan Item');
+    expect(w.text()).toContain('Archive');
     expect(w.text()).toContain('Fix auth bug');
     w.unmount();
   });
@@ -262,11 +263,11 @@ describe('PlanDeleteConfirmModal.vue', () => {
     w.unmount();
   });
 
-  it('Delete button emits confirm', async () => {
+  it('Archive button emits confirm', async () => {
     const w = factory();
-    const delBtn = w.findAll('button').find(b => b.text() === 'Delete')!;
-    expect(delBtn.attributes('tabindex')).toBe('-1');
-    await delBtn.trigger('click');
+    const archiveBtn = w.findAll('button').find(b => b.text() === 'Archive')!;
+    expect(archiveBtn.attributes('tabindex')).toBe('-1');
+    await archiveBtn.trigger('click');
     expect(w.emitted('confirm')).toHaveLength(1);
     w.unmount();
   });

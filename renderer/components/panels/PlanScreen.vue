@@ -844,14 +844,14 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
       <span>← fold / → unfold</span>
       <span>A edit</span>
       <span>Y add</span>
-      <span>X delete</span>
+      <span>X archive</span>
       <span>Double click edit</span>
       <span>Click a sequence header to focus it</span>
     </div>
     <div v-else class="plan-controls-hint">
       <span>Y add</span>
       <span>A edit</span>
-      <span>X delete</span>
+      <span>X archive</span>
       <span>B back or deselect</span>
       <span>Double click edit</span>
       <span>Drag node to sequence</span>

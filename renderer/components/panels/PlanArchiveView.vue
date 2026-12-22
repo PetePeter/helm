@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Read-only Archive view: plans, sequences and contexts a Clear action
- * archived for this directory's project. Search by P-number or title; select
- * a row (click / A / Enter) to show its body, B or the same key collapses it.
+ * Read-only Archive view: plans and sequences archived for this directory's
+ * project. Search by P-number or title; select a row (click / A / Enter) to
+ * show its body, B or the same key collapses it.
  */
 import { nextTick, onMounted, onUnmounted, watch } from 'vue';
 import { formatDate } from '../../utils/date-format.js';
@@ -72,8 +72,10 @@ function onKeydown(event: KeyboardEvent): void {
           <span class="pa-kind">{{ KIND_LABEL[row.kind] }}</span>
           <span class="pa-id">{{ row.humanId ?? '' }}</span>
           <span class="pa-title">{{ row.title }}</span>
+          <span v-if="row.rejectedAt" class="pa-rejected">Rejected</span>
           <span class="pa-date" title="Archived">{{ formatDate(row.archivedAt) }}</span>
         </div>
+        <div v-if="row.rejectedAt && row.rejectionReason" class="pa-rejection-reason">Reason: {{ row.rejectionReason }}</div>
         <pre v-if="row.id === archiveState.expandedId" class="pa-body" @click.stop>{{ row.body || '(empty)' }}</pre>
       </li>
     </ul>
@@ -95,6 +97,11 @@ function onKeydown(event: KeyboardEvent): void {
 .pa-row:hover { background: var(--bg-hover); }
 .pa-row--selected { background: var(--accent-tint); box-shadow: var(--focus-ring); }
 .pa-row__head { display: flex; align-items: center; gap: var(--spacing-sm); padding: 5px var(--spacing-sm); }
+.pa-rejected { flex: none; color: var(--text-secondary); font-size: var(--font-size-xs); }
+.pa-rejection-reason {
+  padding: 0 var(--spacing-sm) var(--spacing-sm); color: var(--text-secondary); font-size: var(--font-size-xs);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .pa-kind {
   flex: none; width: 72px; text-align: center; font-size: var(--font-size-xs); padding: 1px 6px; border-radius: var(--radius-sm);
   background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-secondary);

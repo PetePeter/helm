@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Plan delete confirmation modal.
+ * Plan archive confirmation modal. Legacy component and IPC names stay stable.
  *
- * Confirms deletion of a plan item. Two buttons: Cancel / Delete.
+ * Confirms archiving a plan item. Two buttons: Cancel / Archive.
  * Gamepad D-pad any direction toggles selection, A confirms, B cancels.
  */
 import { computed, ref } from 'vue';
@@ -29,7 +29,7 @@ const selectedIndex = ref(0);
 const dialog = ref<InstanceType<typeof ConfirmDialog> | null>(null);
 const buttons = computed(() => [
   { id: 'cancel', label: 'Cancel' },
-  { id: 'delete', label: props.confirmLabel ?? 'Delete', variant: 'danger' },
+  { id: 'delete', label: props.confirmLabel ?? 'Archive', variant: 'danger' },
 ] as const);
 
 function handleButton(button: string): boolean {
@@ -49,8 +49,8 @@ defineExpose({ handleButton, selectedIndex });
     ref="dialog"
     :visible="visible"
     :modal-id="MODAL_ID"
-    :title="title ?? 'Delete Plan Item'"
-    :ariaLabel="`${title ?? 'Delete Plan Item'} confirmation`"
+    :title="title ?? 'Archive Plan Item'"
+    :ariaLabel="`${title ?? 'Archive Plan Item'} confirmation`"
     :buttons="buttons"
     v-model:selected-index="selectedIndex"
     cancel-action-id="cancel"
@@ -60,7 +60,7 @@ defineExpose({ handleButton, selectedIndex });
   >
     <div id="planDeleteConfirmBody">
       <div v-if="message">{{ message }}</div>
-      <div v-else>Delete {{ itemKind ?? 'plan item' }} <strong>{{ planTitle }}</strong>?</div>
+      <div v-else>Archive {{ itemKind ?? 'plan item' }} <strong>{{ planTitle }}</strong>? It can still be opened by its P-number in the Archive.</div>
     </div>
   </ConfirmDialog>
 </template>

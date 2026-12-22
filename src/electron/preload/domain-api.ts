@@ -1038,7 +1038,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: 'S' | 'M' | 'L' | 'XL' }) =>
     ipcRenderer.invoke('plan:update', id, updates),
 
-  /** Delete a plan item */
+  /** Archive a plan item */
   planDelete: (id: string) =>
     ipcRenderer.invoke('plan:delete', id),
 
@@ -1115,7 +1115,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     updates: { title?: string; missionStatement?: string; order?: number },
   ) => ipcRenderer.invoke('plan:sequence-update', id, updates),
 
-  /** Delete a plan sequence */
+  /** Archive a plan sequence */
   planSequenceDelete: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('plan:sequence-delete', id),
 
@@ -1127,7 +1127,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   planBulkAssignSequence: (planIds: string[], sequenceId: string | null) =>
     ipcRenderer.invoke('plan:bulkAssignSequence', planIds, sequenceId),
 
-  /** Delete a sequence and hard-delete all its member plan items */
+  /** Archive a sequence and all its member plan items */
   planSequenceDeleteWithPlans: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('plan:sequence-delete-with-plans', id),
 

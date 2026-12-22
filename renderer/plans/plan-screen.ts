@@ -433,6 +433,11 @@ function requestDelete(id: string): void {
   if (!item) return;
   showPlanDeleteConfirm(item.title, () => {
     void handleDelete(id);
+  }, {
+    itemKind: 'plan',
+    title: 'Archive Plan',
+    message: `Archive "${item.title}"? It can still be opened by its P-number (${item.humanId}) in the Archive.`,
+    confirmLabel: 'Archive',
   });
 }
 
@@ -444,9 +449,9 @@ function requestSequenceDelete(id: string, options?: { includePlans?: boolean })
       void performSequenceDeleteWithPlans(id);
     }, {
       itemKind: 'sequence and all contained plans',
-      title: 'Delete Sequence + Plans',
-      message: `Delete sequence "${sequence.title}" and every plan inside it?`,
-      confirmLabel: 'Delete All',
+      title: 'Archive Sequence + Plans',
+      message: `Archive sequence "${sequence.title}" and all its plans? They will remain available in the Archive.`,
+      confirmLabel: 'Archive All',
     });
     return;
   }
@@ -454,7 +459,9 @@ function requestSequenceDelete(id: string, options?: { includePlans?: boolean })
     void performSequenceDelete(id);
   }, {
     itemKind: 'sequence',
-    title: 'Delete Sequence',
+    title: 'Archive Sequence',
+    message: `Archive sequence "${sequence.title}"? It will remain available in the Archive.`,
+    confirmLabel: 'Archive',
   });
 }
 
@@ -757,7 +764,7 @@ async function handleRejectSuggestion(id: string): Promise<void> {
     planScreenState.editingId = null;
     await refreshCanvas();
   } catch (err) {
-    console.error('[PlanScreen] Reject suggestion failed:', err);
+    console.error('[PlanScreen] Reject and archive suggestion failed:', err);
   }
 }
 
@@ -767,7 +774,7 @@ function requestRejectSuggestion(item: PlanItem): void {
   }, {
     itemKind: 'suggested plan',
     title: 'Reject Suggested Plan',
-    message: `Reject "${item.title}"? The linked idea will be marked rejected.`,
+    message: `Reject "${item.title}" and archive it? It can still be opened by its P-number (${item.humanId}) in the Archive.`,
     confirmLabel: 'Reject',
   });
 }
@@ -780,7 +787,7 @@ async function handleDelete(id: string): Promise<void> {
     getWindowCallbacks().itemEditorCloser?.();
     await refreshCanvas();
   } catch (err) {
-    console.error('[PlanScreen] Delete failed:', err);
+    console.error('[PlanScreen] Archive failed:', err);
   }
 }
 

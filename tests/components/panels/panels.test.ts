@@ -145,6 +145,26 @@ describe('ItemEditor', () => {
     ]]);
   });
 
+  it('labels the plan action Archive and emits the existing delete event', async () => {
+    const w = mount(ItemEditor, {
+      props: {
+        visible: true,
+        mode: 'plan',
+        sessionId: 'sess-1',
+        initialLabel: 'Plan task',
+        initialText: 'Need details',
+        planStatus: 'coding',
+        planCallbacks: { onSave: vi.fn(), onDelete: vi.fn() },
+      },
+    });
+
+    const archiveButton = w.findAll('.item-editor-actions button').find((button) => button.text() === 'Archive');
+    expect(archiveButton).toBeDefined();
+    await archiveButton!.trigger('click');
+    expect(w.emitted('plan-delete')).toHaveLength(1);
+    w.unmount();
+  });
+
   describe('Escape', () => {
     const mountPlan = (onSave = vi.fn()) => mount(ItemEditor, {
       attachTo: document.body,
@@ -624,6 +644,12 @@ describe('PlanScreen', () => {
     expect(nodes).toHaveLength(3);
   });
 
+  it('labels the keyboard and gamepad X action as Archive', () => {
+    const w = mount(PlanScreen, { props: baseProps });
+    expect(w.find('.plan-controls-hint').text()).toContain('X archive');
+    expect(w.find('.plan-controls-hint').text()).not.toContain('X delete');
+  });
+
   it('shows node titles', () => {
     const w = mount(PlanScreen, { props: baseProps });
     const titles = w.findAll('.plan-node__title');
@@ -853,6 +879,27 @@ describe('SequencePanel', () => {
     const fields = document.querySelectorAll<HTMLTextAreaElement>('.plan-sequence-modal textarea');
     expect(fields).toHaveLength(1);
     expect(fields[0].value).toBe('Do stuff');
+  });
+
+  it('labels sequence archive actions and confirms archiving with its plans', async () => {
+    const seq = { id: 's1', title: 'Alpha', missionStatement: 'Do stuff', order: 0 };
+    wrapper = mount(SequencePanel, {
+      props: { sequences: [seq], selectedItem: null },
+      attachTo: document.body,
+    });
+    (wrapper.vm as any).openEdit(seq);
+    await flushPromises();
+
+    const actionButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.plan-sequence-modal__actions button'));
+    expect(actionButtons().map((button) => button.textContent?.trim())).toContain('Archive');
+    const archiveWithPlans = actionButtons().find((button) => button.textContent?.trim() === 'Archive + Plans')!;
+    await archiveWithPlans.click();
+    expect(actionButtons().map((button) => button.textContent?.trim())).toContain('Confirm Archive All');
+    const confirm = actionButtons().find((button) => button.textContent?.trim() === 'Confirm Archive All')!;
+    await confirm.click();
+    await flushPromises();
+
+    expect(wrapper.emitted('deleteSequenceWithPlans')).toEqual([['s1']]);
   });
 
   it('emits createSequence on save in create mode', async () => {

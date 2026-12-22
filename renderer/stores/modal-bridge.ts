@@ -155,9 +155,9 @@ export const planDeleteConfirm = reactive({
   visible: false,
   planTitle: '',
   itemKind: 'plan item',
-  title: 'Delete Plan Item',
+  title: 'Archive Plan Item',
   message: '',
-  confirmLabel: 'Delete',
+  confirmLabel: 'Archive',
 });
 
 let _planDeleteOnConfirm: (() => void) | null = null;
@@ -172,9 +172,9 @@ export function showPlanDeleteConfirm(
   planDeleteConfirm.visible = true;
   planDeleteConfirm.planTitle = planTitle;
   planDeleteConfirm.itemKind = options.itemKind ?? 'plan item';
-  planDeleteConfirm.title = options.title ?? 'Delete Plan Item';
+  planDeleteConfirm.title = options.title ?? 'Archive Plan Item';
   planDeleteConfirm.message = options.message ?? '';
-  planDeleteConfirm.confirmLabel = options.confirmLabel ?? 'Delete';
+  planDeleteConfirm.confirmLabel = options.confirmLabel ?? 'Archive';
   setPlanDeleteCallback(onConfirm);
 }
 
@@ -182,9 +182,9 @@ export function hidePlanDeleteConfirm(): void {
   planDeleteConfirm.visible = false;
   planDeleteConfirm.planTitle = '';
   planDeleteConfirm.itemKind = 'plan item';
-  planDeleteConfirm.title = 'Delete Plan Item';
+  planDeleteConfirm.title = 'Archive Plan Item';
   planDeleteConfirm.message = '';
-  planDeleteConfirm.confirmLabel = 'Delete';
+  planDeleteConfirm.confirmLabel = 'Archive';
   setPlanDeleteCallback(null);
 }
 

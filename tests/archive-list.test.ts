@@ -68,6 +68,33 @@ describe('archive listing (P-2601)', () => {
     );
     expect(rows.map((r) => r.id)).toEqual(['s1', 'p1']);
   });
+
+  it('carries rejection marker and reason only for rejected archived plans', () => {
+    const rows = buildArchiveList([
+      {
+        id: 'rejected-with-reason', title: 'Rejected with reason', description: '', archivedAt: 300,
+        rejectedAt: 250, rejectionReason: 'Needs another review',
+      } as any,
+      {
+        id: 'rejected-without-reason', title: 'Rejected without reason', description: '', archivedAt: 200,
+        rejectedAt: 190,
+      } as any,
+      {
+        id: 'ordinary-archive', title: 'Ordinary archive', description: '', archivedAt: 100,
+        rejectionReason: 'not a rejection',
+      } as any,
+    ], []);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+
+    expect(byId.get('rejected-with-reason')).toMatchObject({
+      rejectedAt: 250,
+      rejectionReason: 'Needs another review',
+    });
+    expect(byId.get('rejected-without-reason')).toMatchObject({ rejectedAt: 190 });
+    expect(byId.get('rejected-without-reason')).not.toHaveProperty('rejectionReason');
+    expect(byId.get('ordinary-archive')).not.toHaveProperty('rejectedAt');
+    expect(byId.get('ordinary-archive')).not.toHaveProperty('rejectionReason');
+  });
 });
 
 describe('filterArchive', () => {

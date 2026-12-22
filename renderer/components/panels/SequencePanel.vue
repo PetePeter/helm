@@ -181,13 +181,13 @@ defineExpose({ openCreate, openEdit });
             size="sm"
             :variant="deleteConfirm ? 'danger' : 'secondary'"
             @click="onDelete"
-          >{{ deleteConfirm ? 'Confirm Delete' : 'Delete' }}</AppButton>
+          >{{ deleteConfirm ? 'Confirm Archive' : 'Archive' }}</AppButton>
           <AppButton
             v-if="modalMode === 'edit'"
             size="sm"
             :variant="deleteConfirm ? 'danger' : 'secondary'"
             @click="onDeleteWithPlans"
-          >{{ deleteConfirm ? 'Confirm Delete All' : 'Delete + Plans' }}</AppButton>
+          >{{ deleteConfirm ? 'Confirm Archive All' : 'Archive + Plans' }}</AppButton>
           <AppButton variant="secondary" size="sm" @click="modalVisible = false">Cancel</AppButton>
         </div>
       </div>

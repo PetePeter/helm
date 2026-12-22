@@ -91,7 +91,7 @@ describe('Chip-bar action store behavior', () => {
     expect(executeSequenceForSession).toHaveBeenCalledWith('session-1', 'cd C:\\myproject{enter}');
   });
 
-  it('openPlan shows the plan editor with current callbacks', async () => {
+  it('chip-bar plan editor archives through the existing planDelete IPC callback', async () => {
     const store = useChipBarStore();
     window.gamepadCli.planGetAllDoingForDir.mockResolvedValue([
       { id: 'plan-1', title: 'Fix API', status: 'coding', sessionId: 'session-1' },
@@ -115,5 +115,8 @@ describe('Chip-bar action store behavior', () => {
         onDelete: expect.any(Function),
       }),
     );
+    const callbacks = mockShowPlanInEditor.mock.calls[0][2] as { onDelete: () => Promise<void> };
+    await callbacks.onDelete();
+    expect(window.gamepadCli.planDelete).toHaveBeenCalledWith('plan-1');
   });
 });
