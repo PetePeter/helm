@@ -1,6 +1,6 @@
 # CLI Hooks
 
-**Status: G1 (transport + installer), G2 (PreToolUse deny policy), G3 (reported truth: activity, stalls, plan progress, PreCompact snapshot), G4 (context injection, nudges, hint-only suggester, dual-path rules delivery), G5 (ranking signals), G9 (reminder delivery) and context-pressure alerts with editable hook injections shipped. G8 (loop driving, below) shipped after being deliberately dropped from G4 — revived only once its exit condition became a fact Helm already records.**
+**Status: G1 (transport + installer), G2 (PreToolUse deny policy), G3 (reported truth: activity, stalls, plan progress, PreCompact snapshot), G4 (context injection, nudges, hint-only suggester, dual-path rules delivery), G5 (ranking signals), G9 (reminder delivery) and context-pressure alerts with editable hook injections shipped.**
 
 Helm installs lifecycle hooks into each CLI's own user-level config, once per
 CLI, system-wide. When a hooked event fires inside a Helm-spawned session, the
@@ -380,13 +380,10 @@ nothing) is the common case by design:
   `session_plan_claim`). Stop is also Helm's "turn ended" signal: the
   activity dot leaves green, which drives phone "Finished" alerts
   and operator builder checks — the agent never announces it is done.
-  The second Stop always passes; the cap is 1 by decision and not
-  configurable. `StopFailure` is never blocked or retried — a red alert may
-  accompany the event without changing that decision. G8's loop decision
-  (below) runs BEFORE this nudge on the same event; exactly one block is
-  ever emitted per Stop. Two overrides silence every Stop block: a pending
+  The plan nudge fires once per session. `StopFailure` is never blocked or retried.
+  A red alert may accompany that event. Stop blocks are suppressed by a pending
   compact (the turn must end so `/clear` lands — Quick Compact sends an even
-  Esc burst first to unwedge the composer), and a breaker of 10 blocks per
+  Esc burst first to unwedge the composer) or by a breaker of 10 blocks per
   session within 2 minutes (a CLI that keeps re-stopping is not listening).
   Open todos add their own reminder to the same block: it lists them and asks
   the LLM to finish, mark done or delete them. It fires once per open list
@@ -458,9 +455,8 @@ that helps one model (e.g. the TODO or ETA nudge) is noise for another.
 One chokepoint: `withDisabledHookInjections()` blanks disabled ids in the
 session's overrides, so every renderer yields `''` and the injector drops empty
 parts — a response with nothing left stays silent. Stop is the exception that
-is checked up front: a disabled Stop nudge must not block, and a disabled
-`loopStopBlock` must not even consult the loop driver (`stopBlock` advances its
-state). Read live per hook call — no reinstall. `closeSaveMemories` is not in
+is checked up front. A disabled nudge cannot block Stop. Changes take effect
+on the next hook call. `closeSaveMemories` is not in
 the table: it is a PTY prompt with its own *Save memories on close* toggle.
 
 The encoders (`src/session/hooks/hook-encoder.ts`) matter: Claude and Codex
@@ -551,12 +547,6 @@ UserPromptSubmit (claude, codex) AND the block reads back
 today". Every failure answers false: a disk error can degrade to the old
 behaviour, never break delivery. Sessions without hooks see zero change, and
 both paths coexist because the check is read live per recipient.
-
-**Loop driving (Stop + block restarting the turn) was deliberately dropped**
-from G4 — remote control of the agent loop with a credit card attached is not
-shipped, not built, and its guards (max auto-continues, visible counter, kill
-switches) were never implemented. If it ever lands, it inherits the
-StopFailure-never-retried rule above.
 
 ## Reminder delivery (G9) — the inventory, and a visible mode per reminder
 
@@ -704,100 +694,6 @@ identify, failed fetches — records nothing.
 - Fresh install: no history → every usage boost is 0, no links means no
   adjacency, and all-zero signals produce output **identical to bare G4** —
   pinned by a whole-layer regression test, not just a unit.
-
-## Loop driving (G8) — Stop-block continuation gated on `autoImplement`
-
-The Stop hook can decline to end a turn: reply `{"decision":"block",
-"reason":...}` and the CLI starts another turn with the reason as its prompt.
-That is remote control of the agent loop without touching the PTY — and, left
-ungated, an infinite loop with a credit card. G8
-(`src/session/hooks/loop-driver.ts`) ships it only because the exit condition
-turned out to be a question Helm already answers.
-
-**Loop driving never decides for itself.** It reads three facts that already
-exist, recorded before the loop started:
-
-1. **`autoImplement` on a follow-up plan is the go/no-go.** Its existing
-   meaning — "this ready follow-up may be picked up automatically once its
-   prerequisite completes" — is already consent, per plan, in the DAG.
-   Unticked means the loop stops there. There is NO other consent surface:
-   **ticking auto is consent to unattended continuation** of the chain.
-   (G10 removed the brief per-session `session_set_loop_driving` opt-in —
-   it was a second place to say yes, and therefore a second place to
-   forget.)
-2. **`followUpPlans`, already returned by `plan_complete`, is the what-next.**
-   `plan_complete` reports the completion (and its follow-ups) to the
-   `LoopDriver`; Stop asks the DAG rather than guessing. An empty list is a
-   natural terminator. Eligibility is re-read LIVE at Stop time — still
-   `ready` (precursors done), still `autoImplement`, and not claimed by
-   anyone (another session claiming the follow-up kills the chain).
-3. **`completionRecap` is a QUALITY gate, never a continuation gate.**
-
-### Two separate gates on the same Stop event
-
-"Is this finished properly" and "should we keep going" feel similar and must
-not be merged — conflate them and the loop argues with itself about whether
-it is done:
-
-| | CONTINUATION | VERIFICATION |
-|---|---|---|
-| gated on | `autoImplement` (follow-up) + global kill switch | `completionRecap` (completed plan) |
-| may repeat | yes, to the cap (default 5) | no — capped at 1, not configurable |
-| default | on unless the kill switch is set | always on (works with the kill switch off) |
-| asks | "start P-xxxx" | "confirm what you verified" |
-
-Continuation is checked FIRST. Exactly one block is ever emitted per Stop
-event — never two stacked. The G4 one-shot Stop nudge still runs after both,
-untouched, and independently.
-
-```mermaid
-flowchart TD
-    S[Stop fires] --> L{completion recorded<br/>by plan_complete?}
-    L -->|no| N[allow the stop]
-    L -->|yes| O{global kill switch on?<br/>(hooks.loopDriving.enabled)}
-    O -->|no| R{completionRecap set<br/>and not yet asked?}
-    O -->|yes| F{follow-up live: ready,<br/>autoImplement, unclaimed?}
-    F -->|no| R
-    F -->|yes| P{progress since last Stop?<br/>edit / commit / completion}
-    P -->|no| N2[allow the stop — spinning is the failure]
-    P -->|yes| C{under the cap?}
-    C -->|no| FL[allow + flash the user once]
-    C -->|yes| B[block: start P-xxxx]
-    R -->|yes| RB[block ONCE: do your recap]
-    R -->|no| N
-```
-
-### Hard stops — all of them required
-
-- **Cap**: consecutive auto-continues, default 5 (`hooks.loopDriving.
-  maxAutoContinues` in settings.yaml). At the cap the stop is allowed and the
-  user is flashed once — even with work still outstanding.
-- **Never auto-continue on `StopFailure`.** The turn died on an API error;
-  retrying a usage-limit stall in a loop is the worst case this feature can
-  produce. `StopFailure` also resets the loop state outright.
-- **No measurable progress since the last Stop → stop.** Progress ticks are
-  edit-shaped tools, `git commit` commands, and plan completions. Spinning
-  is the real failure; stopping early is not.
-- **A genuine user prompt ends the chain.** The user typing is the strongest
-  signal they have taken the wheel — the recorded completion is cleared, not
-  just the counter. The chain re-arms naturally on the next `plan_complete`.
-  (Our own block reason coming back as a prompt is consumed, not counted.)
-- **Visible counter.** `SessionInfo.loopContinues` (ephemeral) drives a 🔁
-  badge on the session row — an active loop must never be invisible.
-- **One consent surface, one brake.** `autoImplement` on the plan is the
-  ONLY opt-in — ticking it means consenting to unattended continuation of
-  the chain. The global kill switch (`hooks.loopDriving.enabled: false` in
-  settings.yaml) is the ONLY opt-out: it outranks every ticked box and is
-  read live mid-loop. (G10 removed the per-session opt-in; a stale
-  `loopDriving` key in a pre-G10 sessions.yaml is silently dropped on load.)
-- The verification block never counts toward the continuation cap, and vice
-  versa; the recap is also skipped on the Stop the cap itself ends.
-
-> **Sweep your plans before relying on this.** `autoImplement` predates
-> auto-continuation, and it may already be ticked on plans whose authors did
-> not mean "chain into this unattended". Review ticked boxes on existing
-> plans and untick any that should not continue — Helm will not do that for
-> you.
 
 ## Config locations (user-level, install once)
 
@@ -970,7 +866,6 @@ that value.
 | `src/session/hooks/hook-policy.ts` | PURE `(event, session, rules) -> allow / deny+reason`; fail open on everything unexpected |
 | `src/session/hooks/context-injector.ts` | SessionStart and prompt context, amber/red pressure alerts, nudges, one-shot Stop block |
 | `src/session/hooks/hook-injections.ts` | Shipped editable hook-injection templates and placeholder renderer |
-| `src/session/hooks/loop-driver.ts` | G8: Stop-block continuation (autoImplement-gated, live follow-up reads, hard stops) + the one-shot completionRecap verification block |
 | `src/session/hooks/suggestion-scorer.ts` | G4 hint-only suggester: BM25, tuples only, caps + once-per-item ledger |
 | `src/session/hooks/suggestion-candidates.ts` | The suggester's candidate list: project skills and memories, plus the asking session's own bound memories |
 | `src/session/hooks/hook-encoder.ts` | per-CLI additionalContext nesting and the stop-block form |

@@ -36,10 +36,6 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
       const chatBindings = serializeChatBindings(s);
       return chatBindings ? { chatBindings } : {};
     })(),
-    // G10: no loop-driving session consent is persisted — autoImplement on
-    // the plan is the only switch — and the ephemeral loopContinues counter
-    // is deliberately not here either (invariant 6: persistence is an
-    // explicit allow-list).
     ...(s.createdAt != null ? { createdAt: s.createdAt } : {}),
     ...(s.lastActiveAt != null ? { lastActiveAt: s.lastActiveAt } : {}),
     ...(s.createdByPeerId ? { createdByPeerId: s.createdByPeerId } : {}),
@@ -189,9 +185,6 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
         if (session.roleEnforcement !== undefined && session.roleEnforcement !== 'partial' && session.roleEnforcement !== 'none') {
           delete session.roleEnforcement;
         }
-        // G10 removed SessionInfo.loopDriving (the per-session loop-driving
-        // opt-in). A stale key in pre-G10 sessions.yaml is not an error — the
-        // value is silently dropped: consent lives on the plan's autoImplement.
         if ('loopDriving' in session) {
           delete (session as Record<string, unknown>).loopDriving;
         }

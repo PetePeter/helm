@@ -32,7 +32,6 @@ import { deliverPromptSequenceToSession } from '../session/sequence-delivery.js'
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
 import type { HookEvent } from '../session/hooks/hook-normaliser.js';
 import { HookTracker } from '../session/hooks/hook-tracker.js';
-import { LoopDriver } from '../session/hooks/loop-driver.js';
 import { Bm25SuggestionScorer, BoostedSuggestionScorer, SuggestionService } from '../session/hooks/suggestion-scorer.js';
 import { createSuggestionCandidateSource } from '../session/hooks/suggestion-candidates.js';
 import { SuggestionUsageStore } from '../session/hooks/suggestion-usage-store.js';
@@ -81,7 +80,6 @@ export class ProfileRuntimeComposition {
   readonly suggestionUsageByProfile = new Map<string, SuggestionUsageStore>();
   readonly suggestionServices = new Map<string, SuggestionService>();
   readonly hookTrackers = new Map<string, HookTracker>();
-  readonly loopDrivers = new Map<string, LoopDriver>();
   readonly handoverDeliveries = new Map<string, HandoverDelivery>();
   readonly chatServices = new Map<string, HelmChatService>();
   readonly contextUsageTrackers = new Map<string, SessionContextUsageTracker>();
@@ -410,16 +408,6 @@ export class ProfileRuntimeComposition {
       });
       tracker.watch(hookReceiver);
       this.hookTrackers.set(userProfileId, tracker);
-
-      const driver = new LoopDriver({
-        getSession: sessionId => runtime.sessionManager.getSession(sessionId),
-        getPlan: planId => runtime.planManager.getItem(planId),
-        updateSession: (sessionId, updates) => runtime.sessionManager.updateSession(sessionId, updates),
-        flashAttention: sessionId => notificationManager.flashAttention(sessionId),
-        getLoopConfig: () => runtime.configLoader.getLoopDrivingConfig(),
-      });
-      driver.watch(hookReceiver);
-      this.loopDrivers.set(userProfileId, driver);
       this.deliveryServices.get(userProfileId)?.setCompactSnapshot(sessionId =>
         this.hookTrackers.get(userProfileId)?.snapshot(sessionId, 'quick compact'));
     }
@@ -603,7 +591,6 @@ export class ProfileRuntimeComposition {
     for (const cleanups of this.sessionListenerCleanup.values()) for (const cleanup of cleanups) cleanup();
     this.sessionListenerCleanup.clear();
     for (const tracker of this.hookTrackers.values()) tracker.dispose();
-    for (const driver of this.loopDrivers.values()) driver.dispose();
     for (const tracker of this.contextUsageTrackers.values()) tracker.stop();
     for (const tracker of this.quotaUsageTrackers.values()) tracker.stop();
     for (const ledger of this.quotaLedgers.values()) ledger.flush();
@@ -629,7 +616,6 @@ export class ProfileRuntimeComposition {
     this.sessionListenerCleanup.delete(userProfileId);
     this.sessionRemovedProfiles.delete(userProfileId);
     this.hookTrackers.get(userProfileId)?.dispose();
-    this.loopDrivers.get(userProfileId)?.dispose();
     this.contextUsageTrackers.get(userProfileId)?.stop();
     this.quotaUsageTrackers.get(userProfileId)?.stop();
     this.quotaLedgers.get(userProfileId)?.flush();
@@ -640,7 +626,6 @@ export class ProfileRuntimeComposition {
     const runtime = this.registry.getRequiredRuntime(userProfileId);
     runtime.dispose();
     this.hookTrackers.delete(userProfileId);
-    this.loopDrivers.delete(userProfileId);
     this.contextUsageTrackers.delete(userProfileId);
     this.quotaUsageTrackers.delete(userProfileId);
     this.quotaLedgers.delete(userProfileId);

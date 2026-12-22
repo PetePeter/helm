@@ -57,7 +57,7 @@ export function loadPlans(plansFile?: string): Record<string, DirectoryPlan> {
     const result: Record<string, DirectoryPlan> = {};
     for (const [dirPath, plan] of Object.entries(parsed.plans)) {
       if (!isDirectoryPlan(plan)) continue;
-      const items = plan.items.filter(isPlanItem);
+      const items = plan.items.filter(isPlanItem).map(withoutRetiredPlanFlags);
       const dependencies = plan.dependencies.filter(isPlanDependency);
       const sequences = Array.isArray(plan.sequences) ? plan.sequences.filter(isPlanSequence) : undefined;
       result[dirPath] = { ...plan, items, dependencies, ...(sequences ? { sequences } : {}) };
@@ -92,6 +92,12 @@ export function savePlanFile(item: PlanItem, plansDir?: string): void {
   }
 }
 
+/** Retire only the old switches. Preserve fields introduced by other versions. */
+export function withoutRetiredPlanFlags(item: PlanItem): PlanItem {
+  const { autoImplement: _auto, completionRecap: _recap, ...rest } = item as PlanItem & Record<string, unknown>;
+  return rest;
+}
+
 export function loadPlanFile(filename: string, plansDir?: string): PlanItem | null {
   if (!plansDir) return null;
   try {
@@ -100,7 +106,7 @@ export function loadPlanFile(filename: string, plansDir?: string): PlanItem | nu
     const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
     if (!isRecord(raw)) return null;
     const { _fileVersion: _v, ...item } = raw;
-    return isPlanItem(item) ? item : null;
+    return isPlanItem(item) ? withoutRetiredPlanFlags(item) : null;
   } catch (err) {
     logger.error(`Failed to load plan file ${filename}: ${err}`);
     return null;

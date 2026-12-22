@@ -78,33 +78,15 @@ describe('suggested plan MCP surface', () => {
       completePlanWithValidation: () => undefined,
     };
 
-    const regular = await callMcpTool(deps, 'plan_create', {
-      dirPath,
-      title: 'Regular plan',
-      description: 'Created without the recap flag.',
-      completionRecap: true,
-    }, {}) as { id: string };
-    const regularView = await callMcpTool(deps, 'plan_get', { uuid: regular.id }, {}) as { completionRecap?: boolean };
-    expect(regularView.completionRecap).toBe(true);
-
-    const defaultPlan = await callMcpTool(deps, 'plan_create', {
-      dirPath,
-      title: 'Default plan',
-      description: 'Keeps the existing default.',
-    }, {}) as { id: string };
-    expect(plans.getItem(defaultPlan.id)?.completionRecap).toBeUndefined();
-
     const accepted = await callMcpTool(deps, 'plan_create', {
       dirPath,
       title: 'Implement idea',
       description: 'Build it.',
       status: 'suggested',
       sourceIdeaId: idea.id,
-      completionRecap: true,
+      size: 'L',
     }, {}) as { id: string; humanId: string };
-    expect(plans.getItem(accepted.id)).toMatchObject({ status: 'suggested', sourceIdeaId: idea.id });
-    const suggestedView = await callMcpTool(deps, 'plan_get', { uuid: accepted.id }, {}) as { completionRecap?: boolean };
-    expect(suggestedView.completionRecap).toBe(true);
+    expect(plans.getItem(accepted.id)).toMatchObject({ status: 'suggested', sourceIdeaId: idea.id, size: 'L' });
     expect(await callMcpTool(deps, 'plan_accept_suggestion', { uuid: accepted.humanId }, {})).toEqual({ ok: true });
     expect(plans.getItem(accepted.id)?.status).toBe('ready');
     expect(memories.getRecord(idea.id)?.ideaStage).toBe('accepted');

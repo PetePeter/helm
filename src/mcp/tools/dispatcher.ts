@@ -338,8 +338,6 @@ export interface McpToolDispatcherDeps {
     stateInfo?: string,
   ) => unknown;
   completePlanWithValidation: (id: string, documentation: string) => unknown;
-  /** Optional hook called after plan_get succeeds; used to record a read for the recap gate. */
-  onPlanRead?: (planId: string) => void;
   /** G5 usage feedback: a skill/memory was actually FETCHED by this session. */
   onItemFetched?: (sessionId: string, type: 'skill' | 'memory', id: string) => void;
   /** Resolve caller-owned services once, before tool and batch dispatch. */
@@ -487,13 +485,7 @@ export async function callMcpTool(
       }
       case 'plan_get': {
         const planId = asString(args.uuid, 'uuid is required');
-        const plan = requireResult(
-          service.getPlan(planId),
-          `Plan not found: ${planId}`,
-        );
-        // Record the read for the completion recap gate (resolves using canonical UUID)
-        deps.onPlanRead?.(plan.id);
-        return plan;
+        return requireResult(service.getPlan(planId), `Plan not found: ${planId}`);
       }
       case 'plan_get_id':
         return service.getPlanIdMapping(asString(args.humanId, 'humanId is required'));
@@ -509,10 +501,8 @@ export async function callMcpTool(
           asString(args.title, 'title is required'),
           asString(args.description, 'description is required'),
           typeof args.type === 'string' ? (args.type as 'bug' | 'feature' | 'research') : undefined,
-          typeof args.autoImplement === 'boolean' ? args.autoImplement : undefined,
           args.status === 'suggested' ? 'suggested' : undefined,
           sourceIdeaId,
-          typeof args.completionRecap === 'boolean' ? args.completionRecap : undefined,
           args.size === undefined ? undefined : asPlanSizeOrNull(args.size) ?? undefined,
         );
       case 'plan_update':
@@ -522,8 +512,6 @@ export async function callMcpTool(
             ...(typeof args.description === 'string' ? { description: args.description } : {}),
             ...(Object.prototype.hasOwnProperty.call(args, 'type') ? { type: asPlanTypeOrNull(args.type) } : {}),
             ...(Object.prototype.hasOwnProperty.call(args, 'size') ? { size: asPlanSizeOrNull(args.size) } : {}),
-            ...(typeof args.autoImplement === 'boolean' ? { autoImplement: args.autoImplement } : {}),
-            ...(typeof args.completionRecap === 'boolean' ? { completionRecap: args.completionRecap } : {}),
             ...(Object.prototype.hasOwnProperty.call(args, 'task') ? { task: parsePlanTask(args.task) } : {}),
           }),
           `Plan not found: ${asString(args.uuid, 'uuid is required')}`,

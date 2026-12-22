@@ -36,10 +36,10 @@ export function rowStatusIcons(input: RowStatusInput): { primary: StatusIcon | n
   return { primary: all[0] ?? null, all };
 }
 
-export type RowChipKey = 'notifications' | 'unread' | 'scheduled' | 'todos' | 'subagents' | 'loop' | 'artifacts';
+export type RowChipKey = 'notifications' | 'unread' | 'scheduled' | 'todos' | 'subagents' | 'artifacts';
 
 /** Priority order: what wants the user's attention first, bookkeeping last. */
-const ROW_CHIP_ORDER: readonly RowChipKey[] = ['notifications', 'unread', 'scheduled', 'todos', 'subagents', 'loop', 'artifacts'];
+const ROW_CHIP_ORDER: readonly RowChipKey[] = ['notifications', 'unread', 'scheduled', 'todos', 'subagents', 'artifacts'];
 
 /** Chips on line 1, the "+N" summary included. */
 export const ROW_CHIP_MAX = 2;

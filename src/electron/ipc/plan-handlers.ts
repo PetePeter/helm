@@ -111,11 +111,11 @@ export function setupPlanHandlers(
     }
   });
 
-  ipcMain.handle('plan:create', (_event, dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research', autoImplement?: boolean, completionRecap?: boolean) => {
-    return planManager.createWithType(dirPath, title, description, type, autoImplement, completionRecap);
+  ipcMain.handle('plan:create', (_event, dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research') => {
+    return planManager.createWithType(dirPath, title, description, type);
   });
 
-  ipcMain.handle('plan:update', (_event, id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }) => {
+  ipcMain.handle('plan:update', (_event, id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: PlanSize }) => {
     // The renderer may only send a valid size or clear it (undefined).
     if (updates.size !== undefined && !isPlanSize(updates.size)) delete updates.size;
     return planManager.updateWithType(id, updates);

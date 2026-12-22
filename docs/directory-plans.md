@@ -98,7 +98,6 @@ interface PlanItem {
   stateInfo?: string;   // Required context for blocked/question states
   completionNotes?: string;
   size?: PlanSize;      // T-shirt effort: 'S' | 'M' | 'L' | 'XL'
-  autoImplement?: boolean;
   sequenceId?: string;
   createdAt: number;    // Creation timestamp
   updatedAt: number;    // Last update timestamp
@@ -353,7 +352,6 @@ Dependency arrows use quadratic bezier curves:
 | Title, Type, Status, State info | Autosaved (500 ms debounce); Esc or a backdrop click saves and closes. Blocked/Done require State info. |
 | Sequence | Moves the plan into a sequence or out of all of them. Applies immediately (`planSequenceAssign`). |
 | Blocked by | Chips for the plans this one waits on (× removes the dependency) and a picker to add one (`planAddDep` / `planRemoveDep`). The picker leaves out the plan itself, current blockers and anything downstream, so it cannot form a cycle. |
-| Auto-implement, Completion recap | Checkboxes, autosaved. |
 | Completion notes, Attachments | Shown for done plans / saved plans. |
 | Context: Type, Permission | Autosaved. |
 | Context: Bound to | Chips with × (unbinds on save) and a **Bind to…** picker over the planner's unbound plans and sequences, which binds immediately. |

@@ -20,7 +20,6 @@ function baseProps(session: Record<string, unknown>) {
     artifactCount: 0,
     workingPlanLabel: '',
     workingPlanTooltip: '',
-    loopContinues: 0,
     pendingSubagents: 0,
     isActive: false,
     isFocused: false,

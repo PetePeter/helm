@@ -244,7 +244,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_create',
     title: 'Create Plan',
-    description: `Create a plan item in a directory when follow-up work, later cleanup, or a blocking question should survive the current session. Optionally set type to "bug", "feature", or "research"; set size to the t-shirt effort estimate (${PLAN_SIZE_HINT}); and set autoImplement=true when this ready follow-up may be picked up automatically after its prerequisite is completed. Set completionRecap=true to require the existing read-verification recap gate when completing the plan; omitting it preserves the default. To place work in the Suggestions queue, set status="suggested" and optionally sourceIdeaId to an idea memory at stage growing or suggested. The service advances a linked growing idea after plan creation and returns an existing live suggestion on retry. The description should include these sections: ${REQUIRED_PLAN_DESCRIPTION_SECTIONS.join(', ')}. For blocking questions, create a separate plan titled "QUESTION: ..." and link it to the original blocked plan with plan_nextplan_link so the question must be resolved first. Ordinary plans start in "planning" status and are recomputed to ready when unblocked. When you begin working on a ready plan, call session_plan_claim with your sessionId and the planId to claim it.`,
+    description: `Create a plan item in a directory when follow-up work, later cleanup, or a blocking question should survive the current session. Optionally set type to "bug", "feature", or "research"; set size to the t-shirt effort estimate (${PLAN_SIZE_HINT}). To place work in the Suggestions queue, set status="suggested" and optionally sourceIdeaId to an idea memory at stage growing or suggested. The service advances a linked growing idea after plan creation and returns an existing live suggestion on retry. The description should include these sections: ${REQUIRED_PLAN_DESCRIPTION_SECTIONS.join(', ')}. For blocking questions, create a separate plan titled "QUESTION: ..." and link it to the original blocked plan with plan_nextplan_link so the question must be resolved first. Ordinary plans start in "planning" status and are recomputed to ready when unblocked. When you begin working on a ready plan, call session_plan_claim with your sessionId and the planId to claim it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -253,8 +253,6 @@ export const MCP_TOOLS: McpTool[] = [
         description: { type: 'string' },
         type: { type: 'string', enum: ['bug', 'feature', 'research'] },
         size: { type: 'string', enum: [...PLAN_SIZES] },
-        autoImplement: { type: 'boolean' },
-        completionRecap: { type: 'boolean' },
         status: { type: 'string', enum: ['suggested'] },
         sourceIdeaId: { type: 'string' },
       },
@@ -265,7 +263,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_update',
     title: 'Update Plan',
-    description: `Update a plan item title, description, type, auto-implement flag, and/or completion recap flag by UUID. Set type to "bug", "feature", or "research"; pass null to clear the type. Set size to the t-shirt effort estimate (${PLAN_SIZE_HINT}); pass null to clear it. Set autoImplement true or false to control whether a ready follow-up plan may be picked up automatically after its prerequisite is completed. Set completionRecap true or false to control whether plan_complete runs the read-verification recap gate. Set task to mark an operator task (builderSessionId, watchPlanId, waitingOn); null clears it. Use plan_get_id to convert P-00xx format to UUID.`,
+    description: `Update a plan item title, description, type or size by UUID. Set type to "bug", "feature", or "research"; pass null to clear the type. Set size to the t-shirt effort estimate (${PLAN_SIZE_HINT}); pass null to clear it. Set task to mark an operator task (builderSessionId, watchPlanId, waitingOn); null clears it. Use plan_get_id to convert P-00xx format to UUID.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -274,8 +272,6 @@ export const MCP_TOOLS: McpTool[] = [
         description: { type: 'string' },
         type: { anyOf: [{ type: 'string', enum: ['bug', 'feature', 'research'] }, { type: 'null' }] },
         size: { anyOf: [{ type: 'string', enum: [...PLAN_SIZES] }, { type: 'null' }] },
-        autoImplement: { type: 'boolean' },
-        completionRecap: { type: 'boolean' },
         task: {
           description: 'Operator task block: what this in-flight ask follows. null clears it.',
           anyOf: [

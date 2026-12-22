@@ -56,7 +56,6 @@ import {
   type ReminderDeliveryMode,
   type ReminderId,
 } from '../session/reminder-delivery.js';
-import { DEFAULT_MAX_AUTO_CONTINUES, type LoopConfig } from '../session/hooks/loop-driver.js';
 import { BUILT_IN_STARTUP_PROMPTS } from './startup-prompt-rules.js';
 import {
   isHookInjectionId,
@@ -356,7 +355,6 @@ const DEFAULT_PLAN_FILTERS: PlanFilterConfig = {
   types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
   statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either', suggested: 'either' },
   hasAttachment: { yes: 'either', no: 'either' },
-  auto: 'either',
 };
 
 export interface VoiceConfig {
@@ -473,15 +471,6 @@ export interface SettingsConfig {
   autoMemory?: Partial<AutoMemorySettings>;
   /** Dreaming: the global dream prompt override. Absent means the shipped prompt. */
   dreaming?: Partial<DreamingSettings>;
-  /**
-   * G8 loop driving (docs/cli-hooks.md, G8): the global kill switch and the
-   * consecutive auto-continue cap. Absent means allowed at the shipped cap —
-   * the only opt-in is autoImplement on the plan (G10), so this switch is
-   * opt-OUT, the emergency brake.
-   */
-  hooks?: {
-    loopDriving?: { enabled?: boolean; maxAutoContinues?: number };
-  };
   /** Pre-rename key, read-only migration input for `fleet`. Never written. */
   federation?: FleetConfig;
 }
@@ -1126,7 +1115,6 @@ export class ConfigLoader {
         ...DEFAULT_PLAN_FILTERS.hasAttachment,
         ...(saved?.hasAttachment ?? {}),
       },
-      auto: saved?.auto ?? DEFAULT_PLAN_FILTERS.auto,
     };
   }
 
@@ -1146,7 +1134,6 @@ export class ConfigLoader {
         ...current.hasAttachment,
         ...(filters.hasAttachment ?? {}),
       },
-      auto: filters.auto ?? current.auto,
     };
     this.saveSettings();
   }
@@ -1304,30 +1291,6 @@ export class ConfigLoader {
     this.ensureLoaded();
     delete this.settings!.hookInjections;
     this.saveSettings();
-  }
-
-  /**
-   * G8 loop driving (docs/cli-hooks.md, G8): the global kill switch and the
-   * consecutive auto-continue cap. Malformed values degrade to the shipped
-   * defaults — a junk cap can never silently uncap the loop. `enabled`
-   * defaults true: the only opt-in is autoImplement on the plan (G10), so
-   * this switch is opt-OUT, matching how the rest of the hard stops read.
-   */
-  getLoopDrivingConfig(): LoopConfig {
-    const raw = this.settings?.hooks?.loopDriving;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      return { enabled: true, maxAutoContinues: DEFAULT_MAX_AUTO_CONTINUES };
-    }
-    const section = raw as Record<string, unknown>;
-    const maxRaw = section.maxAutoContinues;
-    const maxAutoContinues =
-      typeof maxRaw === 'number' && Number.isInteger(maxRaw) && maxRaw > 0
-        ? maxRaw
-        : DEFAULT_MAX_AUTO_CONTINUES;
-    return {
-      enabled: section.enabled !== false,
-      maxAutoContinues,
-    };
   }
 
   /**

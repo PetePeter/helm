@@ -590,7 +590,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   // Pipeline Queue
   // ========================================================================
 
-  /** Enqueue a session for auto-implementation */
+  /** Enqueue a session in the pipeline */
   pipelineEnqueue: (sessionId: string) => ipcRenderer.invoke('pipeline:enqueue', sessionId),
 
   /** Remove a session from the waiting queue */
@@ -1038,11 +1038,11 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     ipcRenderer.invoke('plan:archive-list', dirPath),
 
   /** Create a new plan item */
-  planCreate: (dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research', autoImplement?: boolean) =>
-    ipcRenderer.invoke('plan:create', dirPath, title, description, type, autoImplement),
+  planCreate: (dirPath: string, title: string, description: string, type?: 'bug' | 'feature' | 'research') =>
+    ipcRenderer.invoke('plan:create', dirPath, title, description, type),
 
   /** Update a plan item's title, description, and/or type */
-  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: 'S' | 'M' | 'L' | 'XL'; autoImplement?: boolean; completionRecap?: boolean }) =>
+  planUpdate: (id: string, updates: { title?: string; description?: string; type?: 'bug' | 'feature' | 'research'; size?: 'S' | 'M' | 'L' | 'XL' }) =>
     ipcRenderer.invoke('plan:update', id, updates),
 
   /** Delete a plan item */

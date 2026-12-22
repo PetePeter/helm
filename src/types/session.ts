@@ -161,12 +161,6 @@ export interface SessionInfo {
    *  happened while you were away is still visible; unlike a silent terminal,
    *  this is fact, not a guess from timing. */
   hookStall?: { at: number; reason: string };
-  /** Consecutive G8 auto-continues issued. Session-row visibility for an
-   *  in-progress loop — an active loop must never be invisible. Ephemeral:
-   *  NOT persisted; cleared when a Stop is finally allowed. (G10 removed the
-   *  per-session loopDriving opt-in — autoImplement on the plan is the only
-   *  consent.) */
-  loopContinues?: number;
   /** The session's TL;DR — what it is meant to be doing. Set by the user (UI)
    *  or the AI (MCP session_mission_set); current value only, no history.
    *  Persists across restarts and recycle-bin restore. See docs/mission-statement.md. */

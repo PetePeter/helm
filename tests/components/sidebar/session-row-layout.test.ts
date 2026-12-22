@@ -24,7 +24,6 @@ function cardProps(extra: Record<string, unknown> = {}) {
     sessionState: 'idle',
     activityLevel: 'idle',
     unreadChatCount: 0,
-    loopContinues: 0,
     pendingSubagents: 0,
     artifactCount: 0,
     workingPlanLabel: '',

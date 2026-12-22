@@ -37,7 +37,6 @@ import {
   onPlanNodeEdit,
   onPlanRemoveDependency,
   onPlanUpdateSequence,
-  toggleAutoFilter,
   toggleHasAttachmentFilter,
   toggleRelatedFocus,
   toggleStatusFilter,
@@ -68,8 +67,6 @@ const {
   itemEditorPlanStateInfo,
   itemEditorPlanType,
   itemEditorPlanSize,
-  itemEditorPlanAutoImplement,
-  itemEditorPlanCompletionRecap,
   itemEditorPlanHumanId,
   itemEditorPlanCreatedAt,
   itemEditorPlanStateUpdatedAt,
@@ -163,8 +160,6 @@ onUnmounted(() => {
       :plan-state-info="itemEditorPlanStateInfo"
       :plan-type="itemEditorPlanType"
       :plan-size="itemEditorPlanSize"
-      :plan-auto-implement="itemEditorPlanAutoImplement"
-      :plan-completion-recap="itemEditorPlanCompletionRecap"
       :plan-human-id="itemEditorPlanHumanId"
       :plan-created-at="itemEditorPlanCreatedAt"
       :plan-state-updated-at="itemEditorPlanStateUpdatedAt"
@@ -238,7 +233,6 @@ onUnmounted(() => {
       @toggle-type-filter="toggleTypeFilter"
       @toggle-status-filter="toggleStatusFilter"
       @toggle-has-attachment-filter="toggleHasAttachmentFilter"
-      @toggle-auto-filter="toggleAutoFilter"
       @reset-filters="resetFilters()"
       @set-text-filter="setTextFilter"
     />

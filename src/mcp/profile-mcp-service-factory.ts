@@ -2,7 +2,6 @@ import { escalationOf, resolveRoleContext, roleSourcesOf } from '../session/hook
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { AuthContext } from './tools/types.js';
 import { HelmControlService } from './helm-control-service.js';
-import type { LoopDriver } from '../session/hooks/loop-driver.js';
 import type { ProfileMcpRouter } from './profile-mcp-router.js';
 import type { ProfileRuntimeComposition } from '../electron/profile-runtime-composition.js';
 import type { PtyManager } from '../session/pty-manager.js';
@@ -23,7 +22,6 @@ export interface ProfileMcpServiceSet {
   userProfileId: string;
   service: HelmControlService;
   uploads?: MobileArtifactUploadService;
-  loopDriver?: Pick<LoopDriver, 'noteCompletion'>;
   dispose?: () => void;
   setPeerLinkManager?: (manager: PeerLinkManager | null) => void;
   remoteService?: RemoteService;
@@ -122,7 +120,6 @@ export function createProfileRuntimeMcpServiceSet(
     service,
     uploads,
     remoteService,
-    loopDriver: options.composition.loopDrivers.get(runtime.userProfileId),
     setPeerLinkManager: manager => {
       service.setPeerLinkManager(manager);
       remoteService.setLinks(manager);

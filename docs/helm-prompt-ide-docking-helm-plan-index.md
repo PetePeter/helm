@@ -9,7 +9,7 @@ Created 2026-08-27 for the Visual Studio-like prompt-IDE docking E2E.
 - Project: `X:\\coding\\gamepad-cli-hub`
 - Context: `d2d2f093-6e88-4c32-bb17-9eba9300b5b3` (bound to the sequence)
 
-All plans are `autoImplement=false`. No production code was changed while creating this plan graph.
+No production code was changed while creating this plan graph.
 
 ## Plans
 

@@ -80,10 +80,6 @@ export interface PlanItem {
   type?: PlanType;
   /** T-shirt effort estimate (see PLAN_SIZE_EFFORT). */
   size?: PlanSize;
-  /** When true, unlocked follow-up work can be continued automatically after completion. */
-  autoImplement?: boolean;
-  /** When true, plan_complete runs a three-tier read gate before allowing completion. */
-  completionRecap?: boolean;
   /** Optional first-class sequence/swimlane membership. */
   sequenceId?: string;
   /** Present when this plan is an operator task (see src/session/operator-tasks.ts). */

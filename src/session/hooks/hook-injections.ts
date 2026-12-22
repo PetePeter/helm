@@ -194,14 +194,6 @@ export const HOOK_INJECTION_DEFINITIONS = [
       'Startable plan here: {{humanId}} "{{title}}" — claim it with session_plan_claim if you want the work.',
   },
   {
-    id: 'loopStopBlock',
-    label: 'Loop stop prompt',
-    group: 'Stop',
-    description:
-      'The continuation or verification prompt produced by plan loop driving. Use {{content}} to include it.',
-    defaultTemplate: '{{content}}',
-  },
-  {
     id: 'stopPlanNudge',
     label: 'Open plan stop nudge',
     group: 'Stop',

@@ -19,10 +19,8 @@ import {
   requireBooleanResult,
   normalizeStructuredContent,
 } from './tools/validation.js';
-import { PlanReadTracker } from '../session/plan-read-tracker.js';
 import type { PtyManager } from '../session/pty-manager.js';
 import type { HookReceiver } from '../session/hooks/hook-receiver.js';
-import type { LoopDriver } from '../session/hooks/loop-driver.js';
 import type { ProfileMcpServiceSet } from './profile-mcp-service-factory.js';
 import type { McpToolDispatcherDeps } from './tools/dispatcher.js';
 import { parseClaudeStatuslineUsage, type ClaudeStatuslineUsage } from '../session/claude-statusline-usage.js';
@@ -108,15 +106,11 @@ export class LocalhostMcpServer {
   private port: number;
   private token: string;
   private enabled: boolean;
-  private readonly planReadTracker = new PlanReadTracker();
   private readonly onItemFetched?: (sessionId: string, type: 'skill' | 'memory', id: string) => void;
   private readonly onClaudeStatuslineUsage?: LocalhostMcpServerOptions['onClaudeStatuslineUsage'];
   private readonly resolveCallerServices?: LocalhostMcpServerOptions['resolveCallerServices'];
   private ptyManager?: PtyManager;
   private hookReceiver?: HookReceiver;
-  /** G8 loop driving — late-bound like the receiver: the LoopDriver needs
-   *  managers constructed after this server. Null until then, and in tests. */
-  private loopDriver?: Pick<LoopDriver, 'noteCompletion'>;
 
   constructor(
     private readonly service: HelmControlService,
@@ -138,11 +132,6 @@ export class LocalhostMcpServer {
 
   isEnabled(): boolean {
     return this.enabled && this.token.trim().length > 0;
-  }
-
-  /** Bind the G8 loop driver (see the field note). Fail-open when absent. */
-  setLoopDriver(loopDriver: Pick<LoopDriver, 'noteCompletion'>): void {
-    this.loopDriver = loopDriver;
   }
 
   async start(retry: McpStartRetryOptions = {}): Promise<boolean> {
@@ -438,7 +427,6 @@ export class LocalhostMcpServer {
   private dispatcherDeps(
     authContext: AuthContext,
     service = this.service,
-    callerLoopDriver = this.loopDriver,
     includeResolver = true,
     userProfileId?: string,
   ): McpToolDispatcherDeps {
@@ -447,15 +435,12 @@ export class LocalhostMcpServer {
       service,
       setPlanStateWithValidation: (id, status, stateInfo) => service.setPlanState(id, status, stateInfo),
       completePlanWithValidation: (id, documentation) =>
-        this.completePlanWithValidation(authContext, service, callerLoopDriver, id, documentation),
-      onPlanRead: planId => {
-        if (authContext.sessionId) this.planReadTracker.recordRead(planId, authContext.sessionId);
-      },
+        this.completePlanWithValidation(authContext, service, id, documentation),
       onItemFetched: (sessionId, type, id) => this.onItemFetched?.(sessionId, type, id),
       ...(includeResolver && this.resolveCallerServices ? {
         resolveForCaller: caller => {
           const set = this.resolveCallerServices!(caller);
-          return this.dispatcherDeps(caller, set.service, set.loopDriver, false, set.userProfileId);
+          return this.dispatcherDeps(caller, set.service, false, set.userProfileId);
         },
       } : {}),
     };
@@ -464,7 +449,6 @@ export class LocalhostMcpServer {
   private completePlanWithValidation(
     authContext: AuthContext,
     service: HelmControlService,
-    callerLoopDriver: Pick<LoopDriver, 'noteCompletion'> | undefined,
     id: string,
     documentation: string,
   ): unknown {
@@ -472,25 +456,6 @@ export class LocalhostMcpServer {
       throw new Error('documentation must be at least 10 characters');
     }
     const current = requireResult(service.getPlan(id), `Plan not found: ${id}`);
-
-    // Completion recap gate — runs when plan has completionRecap: true
-    if (current.completionRecap) {
-      const callingSessionId = authContext.sessionId;
-      if (callingSessionId) {
-        const readRecord = this.planReadTracker.getRead(id, callingSessionId);
-        const now = Date.now();
-        const humanId = current.humanId ?? id;
-
-        if (!readRecord) {
-          throw new Error(`Plan completion blocked — ${humanId}: call plan_get to read the plan, verify criteria, then call plan_complete again.`);
-        }
-
-        if (this.planReadTracker.isStale(readRecord, now)) {
-          const minutesAgo = Math.floor((now - readRecord.readAt) / 60_000);
-          throw new Error(`Plan completion blocked — ${humanId}: read is ${minutesAgo} min old (limit 3 min). Re-read with plan_get, verify criteria, then call plan_complete again.`);
-        }
-      }
-    }
 
     const completed = requireResult(
       service.completePlan(id, documentation),
@@ -506,27 +471,7 @@ export class LocalhostMcpServer {
         humanId: item.humanId ?? item.id,
         title: item.title,
         status: item.status,
-        autoImplement: Boolean(item.autoImplement),
       }));
-    const autoFollowUpPlans = followUpPlans.filter((item) => item.autoImplement && item.status === 'ready');
-
-    // G8: the completion is the loop's re-arm signal — what Stop reads to
-    // decide go vs stop. Fail-open: a missing driver or unidentifiable
-    // caller just means no loop driving for this completion.
-    if (authContext.sessionId) {
-      try {
-        (callerLoopDriver ?? this.loopDriver)?.noteCompletion(authContext.sessionId, {
-          planId: completed.id,
-          humanId: completed.humanId,
-          title: completed.title,
-          completionRecap: current.completionRecap === true,
-          followUps: followUpPlans.map((item) => ({ id: item.id, humanId: item.humanId, title: item.title })),
-        });
-      } catch (error) {
-        logger.warn(`[MCP] Loop completion note failed open: ${String(error)}`);
-      }
-    }
-
     if (authContext.sessionId) {
       try {
         service.notifyUser(authContext.sessionId, `Plan completed — ${completed.title}`, documentation);

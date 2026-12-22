@@ -88,7 +88,7 @@
 | [fleet.md](fleet.md) | Cross-machine peer MCP proxy — TLS-WS transport, PSK + TOFU pinning, SAS pairing, InboundCallGate |
 | [remote.md](remote.md) | Remote — a fleet peer's session as a local row you drive directly; adopted `PtyProcess`, attach-as-grant, notifications, `peer_attach` |
 | [mqtt-triggers.md](mqtt-triggers.md) | MQTT triggers — broker topic filter → prompt in an existing/spawned/reused session, pinned vs bound (respawn) bindings, topic discovery, rate limit, literal quoted payloads, `mqtt_rule_*`, `mqtt_discover` |
-| [cli-hooks.md](cli-hooks.md) | CLI hooks — /hooks + installer (per login folder for second accounts), activity/context alerts, editable hook injections, per-CLI context limits, ranking, reminders, gated loop driver |
+| [cli-hooks.md](cli-hooks.md) | CLI hooks — /hooks + installer (per login folder for second accounts), activity/context alerts, editable hook injections, per-CLI context limits, ranking, reminders |
 | [helm-mcp-protocol.md](helm-mcp-protocol.md) | Helm MCP wire protocol |
 | [helm-mcp-client-guide.md](helm-mcp-client-guide.md) | Guide for AI clients using the Helm MCP tools |
 | [helm-session-info.md](helm-session-info.md) | `session_info` surface |

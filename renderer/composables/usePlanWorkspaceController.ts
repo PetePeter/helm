@@ -3,7 +3,6 @@ import {
   planScreenState,
   resetFilters,
   setTextFilter,
-  toggleAutoFilter,
   toggleHasAttachmentFilter,
   toggleRelatedFocus,
   toggleStatusFilter,
@@ -39,10 +38,6 @@ export function usePlanWorkspaceController() {
     toggleHasAttachmentFilter(value);
   }
 
-  function onToggleAutoFilter(): void {
-    toggleAutoFilter();
-  }
-
   function onToggleRelatedFocus(): void {
     toggleRelatedFocus();
   }
@@ -54,7 +49,6 @@ export function usePlanWorkspaceController() {
     onResetFilters,
     onSetTextFilter,
     onToggleHasAttachmentFilter,
-    onToggleAutoFilter,
     onToggleRelatedFocus,
   };
 }

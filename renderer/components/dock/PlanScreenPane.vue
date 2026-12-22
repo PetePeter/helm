@@ -140,7 +140,6 @@ const timeActivity = useTimeActivity(() => (planScreenState.currentDir ? { dirPa
     @reset-filters="planWorkspace.onResetFilters"
     @set-text-filter="planWorkspace.onSetTextFilter"
     @toggle-has-attachment-filter="planWorkspace.onToggleHasAttachmentFilter"
-    @toggle-auto-filter="planWorkspace.onToggleAutoFilter"
   />
   </div>
 </template>

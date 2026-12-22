@@ -1566,13 +1566,11 @@ export class HelmControlService extends EventEmitter {
     title: string,
     description: string,
     type?: PlanType,
-    autoImplement?: boolean,
     status?: 'suggested',
     sourceIdeaId?: string,
-    completionRecap?: boolean,
     size?: PlanSize,
   ): { id: string; humanId: string } {
-    return this.planService.createPlan(dirPath, title, description, type, autoImplement, status, sourceIdeaId, completionRecap, size);
+    return this.planService.createPlan(dirPath, title, description, type, status, sourceIdeaId, size);
   }
 
   acceptSuggestedPlan(id: string): { ok: true } {
@@ -1583,7 +1581,7 @@ export class HelmControlService extends EventEmitter {
     return this.planService.rejectSuggestedPlan(id);
   }
 
-  updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null }): { ok: true; updatedAt: number } {
+  updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; task?: PlanTask | null }): { ok: true; updatedAt: number } {
     return this.planService.updatePlan(id, updates);
   }
 

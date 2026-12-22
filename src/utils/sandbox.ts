@@ -229,7 +229,6 @@ export const SEED_ALLOWED_SETTINGS_KEYS = [
   'hookInjections',
   'autoMemory',
   'dreaming',
-  'hooks', // loop-driving switches
 ] as const;
 
 /**

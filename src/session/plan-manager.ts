@@ -19,6 +19,7 @@ import {
 } from './persistence.js';
 import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSize, PlanSequence, PlanTask, PlanTransition } from '../types/plan.js';
 import { isStartable, PLAN_STATUSES, SETTABLE_PLAN_STATUSES } from '../types/plan.js';
+import { withoutRetiredPlanFlags } from './plan-persistence.js';
 import { mergePlanTask } from './operator-tasks.js';
 import type { ProjectStore } from './project-store.js';
 import type { ProfilePersistencePaths } from './persistence-paths.js';
@@ -132,8 +133,8 @@ export class PlanManager extends EventEmitter {
   }
 
   /** Create a new plan item with optional type. New items start as 'planning', transition to 'ready' when deps satisfied. */
-  createWithType(dirPath: string, title: string, description: string, type?: PlanType, autoImplement?: boolean, completionRecap?: boolean, size?: PlanSize): PlanItem {
-    return this.createItem(dirPath, title, description, { type, autoImplement, completionRecap, size });
+  createWithType(dirPath: string, title: string, description: string, type?: PlanType, size?: PlanSize): PlanItem {
+    return this.createItem(dirPath, title, description, { type, size });
   }
 
   /** Create a suggestion that remains outside the normal planning frontier until accepted. */
@@ -143,8 +144,6 @@ export class PlanManager extends EventEmitter {
     description: string,
     sourceIdeaId?: string,
     type?: PlanType,
-    autoImplement?: boolean,
-    completionRecap?: boolean,
     size?: PlanSize,
   ): PlanItem {
     return this.createItem(dirPath, title, description, {
@@ -152,8 +151,6 @@ export class PlanManager extends EventEmitter {
       sourceIdeaId,
       type,
       size,
-      autoImplement,
-      completionRecap,
     });
   }
 
@@ -161,7 +158,7 @@ export class PlanManager extends EventEmitter {
     dirPath: string,
     title: string,
     description: string,
-    options: { status?: 'planning' | 'suggested'; sourceIdeaId?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean },
+    options: { status?: 'planning' | 'suggested'; sourceIdeaId?: string; type?: PlanType; size?: PlanSize },
   ): PlanItem {
     const now = Date.now();
     const item: PlanItem = {
@@ -175,8 +172,6 @@ export class PlanManager extends EventEmitter {
       ...(options.sourceIdeaId ? { sourceIdeaId: options.sourceIdeaId } : {}),
       type: options.type,
       ...(options.size ? { size: options.size } : {}),
-      autoImplement: options.autoImplement ? true : undefined,
-      completionRecap: options.completionRecap ? true : undefined,
       createdAt: now,
       stateUpdatedAt: now,
       updatedAt: now,
@@ -202,7 +197,7 @@ export class PlanManager extends EventEmitter {
   }
 
   /** Update an existing plan item's title, description, and/or type. */
-  updateWithType(id: string, updates: { title?: string; description?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null }): PlanItem | null {
+  updateWithType(id: string, updates: { title?: string; description?: string; type?: PlanType; size?: PlanSize; task?: PlanTask | null }): PlanItem | null {
     const item = this.items.get(id);
     if (!item || item.archivedAt) return null;
 
@@ -214,12 +209,6 @@ export class PlanManager extends EventEmitter {
     if (Object.prototype.hasOwnProperty.call(updates, 'size')) {
       if (updates.size) item.size = updates.size;
       else delete item.size;
-    }
-    if (Object.prototype.hasOwnProperty.call(updates, 'autoImplement')) {
-      item.autoImplement = updates.autoImplement ? true : undefined;
-    }
-    if (Object.prototype.hasOwnProperty.call(updates, 'completionRecap')) {
-      item.completionRecap = updates.completionRecap ? true : undefined;
     }
     if (updates.task === null) delete item.task;
     else if (updates.task) item.task = mergePlanTask(item.task, updates.task);
@@ -830,7 +819,7 @@ export class PlanManager extends EventEmitter {
       }
       for (const item of plan.items) {
         this.ensurePlanMetadata(item);
-        this.items.set(item.id, { ...item, sequenceId: item.sequenceId && sequenceIds.has(item.sequenceId) ? item.sequenceId : undefined });
+        this.items.set(item.id, { ...withoutRetiredPlanFlags(item), sequenceId: item.sequenceId && sequenceIds.has(item.sequenceId) ? item.sequenceId : undefined });
       }
       this.dependencies.push(...plan.dependencies);
     }
@@ -866,7 +855,7 @@ export class PlanManager extends EventEmitter {
     const migratedStatus = this.migrateOldStatus(item.status, item.stateInfo);
 
     const imported: PlanItem = {
-      ...item,
+      ...withoutRetiredPlanFlags(item),
       humanId: item.humanId,
       title: uniqueTitle,
       status: migratedStatus.status,

@@ -23,7 +23,6 @@ function mountCard(session: Record<string, unknown> = {}, isFocused = false, foc
       sessionState: 'idle',
       activityLevel: 'idle',
       unreadChatCount: 0,
-      loopContinues: 0,
       pendingSubagents: 0,
       artifactCount: 0,
       workingPlanLabel: '',

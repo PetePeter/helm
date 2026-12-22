@@ -56,9 +56,7 @@ import { CooperativeSlicer, readFileChunks, stripTranscriptChunks } from '../tra
 import { promptSubmitSignal, type PromptSubmitSignal } from '../prompt-submit-signal.js';
 import { logger } from '../../utils/logger.js';
 
-/** Tools whose use means files are actually being changed (not just read).
- *  Shared with loop-driver.ts: G8's no-progress Stop reads the same notion
- *  of "an edit happened" the plan tracker advances on. */
+/** Tools whose use means files are actually being changed (not just read). */
 export const EDIT_TOOL_PATTERN = /(edit|write|apply.?patch|create_file|str_replace)/i;
 
 /** toolInput keys whose string values are touched file paths. */

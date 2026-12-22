@@ -90,7 +90,6 @@ import { WindowManager } from '../window-manager.js';
 import { HelmControlService } from '../../mcp/helm-control-service.js';
 import { LocalhostMcpServer } from '../../mcp/localhost-mcp-server.js';
 import { ProfileMcpRouter } from '../../mcp/profile-mcp-router.js';
-import { getAdminLoopDriver } from '../../mcp/admin-loop-routing.js';
 import { ProfileMcpServiceFactory, createProfileRemoteService, createProfileRuntimeMcpServiceSet } from '../../mcp/profile-mcp-service-factory.js';
 import { InboundCallGate } from '../../mcp/peer/inbound-call-gate.js';
 import { peerIdFromProxySessionId } from '../../mcp/peer/proxy-identity.js';
@@ -784,15 +783,6 @@ export function registerIPCHandlers(
     return owner ? hookTrackers.get(owner.userProfileId)?.snapshot(sessionId, 'quick compact') : undefined;
   });
 
-  // G8 loop driving: the Stop-hook continuation brain. Fed by the same hook
-  // stream (progress ticks, user turns, StopFailure) and by plan_complete's
-  // completion notice (bound to the MCP server below — it is constructed
-  // earlier than the managers this needs, hence the late binding). G10:
-  // autoImplement on a plan is the only consent; the global
-  // hooks.loopDriving.enabled kill switch (read live) is the only opt-out.
-  const loopDrivers = profileComposition.loopDrivers;
-  const loopDriver = getAdminLoopDriver(loopDrivers, adminRuntime.userProfileId);
-  localhostMcpServer.setLoopDriver(loopDriver);
 
   // G4: the injection brain, bound to the receiver built above. SILENT for a
   // session without hook events — nothing here runs, so behaviour is exactly
@@ -861,7 +851,6 @@ export function registerIPCHandlers(
     getHookInjectionOverrides: () => configLoader.getHookInjectionOverrides(),
     getDisabledHookInjections: (session) =>
       registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],
-    loop: session => loopDrivers.get(session.userProfileId ?? '1'),
   });
   hookReceiver.setResponder(async event => {
     const owner = event.helmSessionId ? registry.findSessionOwner(event.helmSessionId) : undefined;
@@ -877,7 +866,6 @@ export function registerIPCHandlers(
       contextInjector.forgetSession(sessionId);
       suggestionServices.get(runtime.userProfileId)?.forgetSession(sessionId);
       suggestionUsageByProfile.get(runtime.userProfileId)?.forgetSession(sessionId);
-      loopDrivers.get(runtime.userProfileId)?.forgetSession(sessionId);
       profileComposition.getCliAutoMemory(runtime.userProfileId)?.forget(sessionId);
     },
     closeComfyUiSession: sessionId => getComfyUiSessionHost().closeSession(sessionId),
@@ -1172,7 +1160,7 @@ export function registerIPCHandlers(
     },
     onProfileRemoved: id => recycleBinPurgeMaintenance.remove(id),
     router: profileMcpRouter,
-    baseServices: { userProfileId: adminRuntime.userProfileId, service: helmControlService, loopDriver, uploads: artifactUploadService, remoteService },
+    baseServices: { userProfileId: adminRuntime.userProfileId, service: helmControlService, uploads: artifactUploadService, remoteService },
     createServices: runtime => createProfileRuntimeMcpServiceSet(runtime, {
       composition: profileComposition,
       restoreRecycleBinEntry,

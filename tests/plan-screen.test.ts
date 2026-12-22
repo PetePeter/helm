@@ -216,7 +216,6 @@ describe('plan screen bridge', () => {
         types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
         statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either' },
         hasAttachment: { yes: 'either', no: 'either' },
-        auto: 'either',
       }),
       configSetPlanFilters: vi.fn().mockResolvedValue(undefined),
     };
@@ -837,7 +836,6 @@ describe('plan screen bridge', () => {
       types: { bug: 'either', feature: 'no', research: 'either', untyped: 'either' },
       statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'no' },
       hasAttachment: { yes: 'either', no: 'yes' },
-      auto: 'either',
     });
     const configSetPlanFilters = vi.fn().mockResolvedValue(undefined);
     (window as any).gamepadCli.configGetPlanFilters = configGetPlanFilters;
@@ -900,32 +898,29 @@ describe('plan screen bridge', () => {
     expect(configSetPlanFilters.mock.calls.at(-1)?.[0].statuses.done).toBe('yes');
   });
 
-  it('cycles auto filters through yes, no, and either', async () => {
+  it('ignores a retired saved Auto filter while applying type, status and attachment choices', async () => {
+    const filters = {
+      types: { bug: 'yes', feature: 'no', research: 'either', untyped: 'either' },
+      statuses: { planning: 'yes', ready: 'no', coding: 'either', review: 'either', blocked: 'either', done: 'either', suggested: 'either' },
+      hasAttachment: { yes: 'no', no: 'yes' },
+    };
+    (window as any).gamepadCli.configGetPlanFilters = vi.fn().mockResolvedValue({ ...filters, auto: 'yes' });
     const mod = await getModule();
-    const auto = { ...planItem('auto'), autoImplement: true };
-    const manual = planItem('manual');
-    mockPlanList.mockResolvedValue([auto, manual]);
+    await flushAsyncHandlers();
+    mockPlanList.mockResolvedValue([
+      { ...planItem('visible'), type: 'bug' },
+      { ...planItem('wrong-type'), type: 'feature' },
+      { ...planItem('wrong-status'), type: 'bug', status: 'ready' },
+    ]);
     mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockImplementation((layoutItems: Array<{ id: string }>) => fakeLayout(layoutItems.map((item) => item.id)));
-
+    mockComputeLayout.mockImplementation((items: Array<{ id: string }>) => fakeLayout(items.map(item => item.id)));
     await mod.showPlanScreen('/test/dir');
-    expect(mod.planScreenState.layout.nodes.map((node) => node.id)).toEqual(['auto', 'manual']);
-
-    mod.toggleAutoFilter();
-    expect(mod.planScreenState.filters.auto).toBe('yes');
-    expect(mod.planScreenState.layout.nodes.map((node) => node.id)).toEqual(['auto']);
-
-    mod.toggleAutoFilter();
-    expect(mod.planScreenState.filters.auto).toBe('no');
-    expect(mod.planScreenState.layout.nodes.map((node) => node.id)).toEqual(['manual']);
-
-    mod.toggleAutoFilter();
-    expect(mod.planScreenState.filters.auto).toBe('either');
-    expect(mod.planScreenState.layout.nodes.map((node) => node.id)).toEqual(['auto', 'manual']);
+    expect(mod.planScreenState.layout.nodes.map(node => node.id)).toEqual(['visible']);
+    expect(mod.planScreenState.filters).toEqual(filters);
   });
 
   describe('text filter', () => {
-    async function showWith(items: Array<ReturnType<typeof planItem> & { humanId?: string; type?: string; autoImplement?: boolean }>, deps: Array<{ fromId: string; toId: string }> = []) {
+    async function showWith(items: Array<ReturnType<typeof planItem> & { humanId?: string; type?: string }>, deps: Array<{ fromId: string; toId: string }> = []) {
       const mod = await getModule();
       mockPlanList.mockResolvedValue(items);
       mockPlanDeps.mockResolvedValue(deps);
@@ -960,12 +955,12 @@ describe('plan screen bridge', () => {
 
     it('combines with chip filters', async () => {
       const mod = await showWith([
-        { ...planItem('a', 'auth one'), autoImplement: true },
+        { ...planItem('a', 'auth one'), type: 'bug' },
         planItem('b', 'auth two'),
-        { ...planItem('c', 'other'), autoImplement: true },
+        { ...planItem('c', 'other'), type: 'bug' },
       ]);
       mod.setTextFilter('auth');
-      mod.toggleAutoFilter();
+      mod.toggleTypeFilter('bug');
       expect(shownIds(mod)).toEqual(['a']);
       mod.resetFilters();
     });
@@ -1001,13 +996,11 @@ describe('plan screen bridge', () => {
         types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
         statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'no' },
         hasAttachment: { yes: 'either', no: 'either' },
-        auto: 'either',
       })
       .mockResolvedValueOnce({
         types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
         statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'no' },
         hasAttachment: { yes: 'either', no: 'either' },
-        auto: 'either',
       });
     (window as any).gamepadCli.configGetPlanFilters = configGetPlanFilters;
     const mod = await getModule();
@@ -1029,7 +1022,6 @@ describe('plan screen bridge', () => {
       types: { bug: 'no', feature: 'yes', research: 'no', untyped: 'either' },
       statuses: { planning: 'no', ready: 'yes', coding: 'no', review: 'yes', blocked: 'no', done: 'no', suggested: 'either' },
       hasAttachment: { yes: 'yes', no: 'no' },
-      auto: 'yes',
     };
     const configGetPlanFilters = vi.fn().mockResolvedValue(customFilters);
     const configSetPlanFilters = vi.fn().mockResolvedValue(undefined);
@@ -1047,7 +1039,6 @@ describe('plan screen bridge', () => {
     expect(mod.planScreenState.filters.types).toEqual(customFilters.types);
     expect(mod.planScreenState.filters.statuses).toEqual(customFilters.statuses);
     expect(mod.planScreenState.filters.hasAttachment).toEqual(customFilters.hasAttachment);
-    expect(mod.planScreenState.filters.auto).toBe('yes');
   });
 
   it('coerces old boolean filter preferences to either', async () => {
@@ -1069,7 +1060,6 @@ describe('plan screen bridge', () => {
     expect(mod.planScreenState.filters.types).toEqual({ bug: 'either', feature: 'either', research: 'either', untyped: 'either' });
     expect(mod.planScreenState.filters.statuses).toEqual({ planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either', suggested: 'either' });
     expect(mod.planScreenState.filters.hasAttachment).toEqual({ yes: 'either', no: 'either' });
-    expect(mod.planScreenState.filters.auto).toBe('either');
   });
 
   it('keeps the registered preference live across planner remounts', async () => {
@@ -1077,7 +1067,6 @@ describe('plan screen bridge', () => {
       types: { bug: 'no', feature: 'no', research: 'no', untyped: 'no' },
       statuses: { planning: 'yes', ready: 'no', coding: 'no', review: 'no', blocked: 'no', done: 'no', suggested: 'either' },
       hasAttachment: { yes: 'no', no: 'yes' },
-      auto: 'no',
     };
     const configGetPlanFilters = vi.fn().mockResolvedValue(secondLoadFilters);
     (window as any).gamepadCli.configGetPlanFilters = configGetPlanFilters;
@@ -1096,7 +1085,6 @@ describe('plan screen bridge', () => {
     expect(mod.planScreenState.filters.types).toEqual(secondLoadFilters.types);
     expect(mod.planScreenState.filters.statuses).toEqual(secondLoadFilters.statuses);
     expect(mod.planScreenState.filters.hasAttachment).toEqual(secondLoadFilters.hasAttachment);
-    expect(mod.planScreenState.filters.auto).toBe('no');
   });
 
   it('saves plan edits through the editor callback', async () => {
@@ -1479,7 +1467,6 @@ describe('plan screen keyboard shortcuts', () => {
         types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
         statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either' },
         hasAttachment: { yes: 'either', no: 'either' },
-        auto: 'either',
       }),
     };
   });

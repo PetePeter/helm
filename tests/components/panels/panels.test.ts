@@ -109,8 +109,6 @@ describe('ItemEditor', () => {
         status: 'blocked',
         stateInfo: 'Waiting on API key',
         type: undefined,
-        autoImplement: false,
-        completionRecap: false,
       },
     ]]);
   });
@@ -997,7 +995,6 @@ describe('PlanScreen', () => {
       types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
       statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either' },
       hasAttachment: { yes: 'either', no: 'either' },
-      auto: 'either',
     },
   };
 
@@ -1134,10 +1131,10 @@ describe('PlanScreen', () => {
     expect(w.find('.plan-context-count').classes()).toContain('plan-context-count');
   });
 
-  it('shows auto and context badges together in the plan node bottom row', () => {
+  it('shows the context badge in the plan node bottom row', () => {
     const propsWithBadges = {
       ...contextProps,
-      items: [{ id: 'n1', title: 'Task', description: 'Desc', status: 'ready' as const, autoImplement: true }],
+      items: [{ id: 'n1', title: 'Task', description: 'Desc', status: 'ready' as const }],
       contexts: [
         { id: 'ctx-1', title: 'Notes', type: 'Knowledge', permission: 'readonly' as const, content: '...', sequenceIds: [], planIds: ['n1'] },
       ],
@@ -1145,7 +1142,6 @@ describe('PlanScreen', () => {
     };
     const w = mount(PlanScreen, { props: propsWithBadges });
     const bottomRow = w.find('.plan-node__bottom-row');
-    expect(bottomRow.find('.plan-node__auto-badge').text()).toBe('Auto');
     expect(bottomRow.find('.plan-context-count').text()).toBe('1');
   });
 

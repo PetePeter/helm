@@ -39,7 +39,6 @@ import {
   type ReminderDeliveryMode,
   type ReminderId,
 } from '../reminder-delivery.js';
-import type { LoopDriver } from './loop-driver.js';
 import { logger } from '../../utils/logger.js';
 import { appendManifestoContext, formatManifestoContext } from '../artifact-context.js';
 import type { ManifestoSnapshot } from '../artifact-manager.js';
@@ -116,13 +115,6 @@ export interface ContextInjectorDeps {
   getRoleContext?(session: SessionInfo): RoleContextInput | null;
   /** Injection ids the session's CLI type has switched off (cli-types.yaml disabledHookInjections). */
   getDisabledHookInjections?(session: SessionInfo): readonly string[];
-  /**
-   * G8 loop driving: continuation (autoImplement-gated) and verification
-   * (completionRecap-gated) on the same Stop event. Checked BEFORE the
-   * one-shot nudge; exactly one block is ever emitted per Stop. Absent in
-   * pre-G8 wiring — the Stop path is then byte-identical to before.
-   */
-  loop?: Pick<LoopDriver, 'stopBlock'> | ((session: SessionInfo) => Pick<LoopDriver, 'stopBlock'> | undefined);
 }
 
 /** One hook reply: 200 with a body the CLI reads, or null (send nothing). */
@@ -602,19 +594,9 @@ export class ContextInjector {
   }
 
   private stopBlock(event: HookEvent, session: SessionInfo): InjectorResponse {
-    // G8 FIRST: continuation into an auto-implement follow-up, then the
-    // one-shot recap verification. Exactly one block per Stop event — when
-    // the loop speaks, the nudge below stays silent (and its ledger intact).
-    // A disabled loop block must not even consult the driver: stopBlock advances its state.
-    const loop = typeof this.deps.loop === 'function' ? this.deps.loop(session) : this.deps.loop;
-    const loopBlock = this.enabled(session, 'loopStopBlock') ? loop?.stopBlock(session) : null;
-    if (loopBlock) {
-      return { statusCode: 200, body: encodeStopBlock(event, this.injection(session, 'loopStopBlock', { content: loopBlock })) };
-    }
-
     const plan = this.deps.getClaimedPlan(session.id);
     // The plan nudge fires once per session (the second Stop always passes);
-    // the todo reminder once per user turn.
+    // the todo reminder once per distinct open list.
     const nudge = plan && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
     const allOpen = this.enabled(session, 'stopTodosNudge')
       ? (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open')

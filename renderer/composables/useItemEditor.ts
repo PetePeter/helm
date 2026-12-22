@@ -26,8 +26,6 @@ export function useItemEditor(deps: ItemEditorDeps) {
   const itemEditorPlanStateInfo = ref('');
   const itemEditorPlanType = ref<PlanType | undefined>(undefined);
   const itemEditorPlanSize = ref<PlanSize | undefined>(undefined);
-  const itemEditorPlanAutoImplement = ref(false);
-  const itemEditorPlanCompletionRecap = ref(false);
   const itemEditorPlanHumanId = ref('');
   const itemEditorPlanCreatedAt = ref<number | null>(null);
   const itemEditorPlanStateUpdatedAt = ref<number | null>(null);
@@ -44,7 +42,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
 
   function openPlanEditor(
     sessionId: string,
-    plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean; humanId?: string; createdAt?: number; stateUpdatedAt?: number; completionNotes?: string },
+    plan: { id: string; title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; humanId?: string; createdAt?: number; stateUpdatedAt?: number; completionNotes?: string },
     callbacks: PlanCallbacks,
   ): void {
     itemEditorMode.value = 'plan';
@@ -54,8 +52,6 @@ export function useItemEditor(deps: ItemEditorDeps) {
     itemEditorPlanStateInfo.value = plan.stateInfo ?? '';
     itemEditorPlanType.value = plan.type;
     itemEditorPlanSize.value = plan.size;
-    itemEditorPlanAutoImplement.value = Boolean(plan.autoImplement);
-    itemEditorPlanCompletionRecap.value = Boolean(plan.completionRecap);
     itemEditorPlanHumanId.value = plan.humanId ?? '';
     itemEditorPlanCreatedAt.value = plan.createdAt ?? null;
     itemEditorPlanStateUpdatedAt.value = plan.stateUpdatedAt ?? plan.createdAt ?? null;
@@ -167,7 +163,7 @@ export function useItemEditor(deps: ItemEditorDeps) {
     closeItemEditor();
   }
 
-  async function onPlanSave(updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }): Promise<void> {
+  async function onPlanSave(updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize }): Promise<void> {
     await itemEditorPlanCallbacks.value?.onSave?.(updates);
   }
 
@@ -210,8 +206,6 @@ export function useItemEditor(deps: ItemEditorDeps) {
     itemEditorPlanStateInfo,
     itemEditorPlanType,
     itemEditorPlanSize,
-    itemEditorPlanAutoImplement,
-    itemEditorPlanCompletionRecap,
     itemEditorPlanHumanId,
     itemEditorPlanCreatedAt,
     itemEditorPlanStateUpdatedAt,

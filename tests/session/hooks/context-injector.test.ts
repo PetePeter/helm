@@ -636,41 +636,10 @@ describe('Stop — the one-shot nudge', () => {
   });
 });
 
-describe('Stop — G8 loop driving, stacked on the same event', () => {
-  it('emits the loop block as the ONE Stop reply when the decider blocks', async () => {
-    let blocksLeft = 1;
-    const decider = {
-      stopBlock: () => (blocksLeft-- > 0 ? 'Continue the plan chain: P-0002 "Follow up" is ready.' : null),
-    };
-    const { injector } = makeInjector({
-      loop: decider,
-      // The nudge would ALSO fire here — exactly one block means it must not.
-      getClaimedPlan: () => ({ humanId: 'P-0785', title: 'Hook G4', status: 'coding' }),
-    });
-    const result = await injector.respond(hookEvent({ event: 'Stop' }));
-    expect(result!.body).toEqual({
-      decision: 'block',
-      reason: expect.stringContaining('P-0002'),
-    });
-    // Exactly one block per Stop EVENT: the next Stop gets the nudge (its
-    // ledger was not consumed by the loop block), not a stacked second block.
-    const second = await injector.respond(hookEvent({ event: 'Stop' }));
-    expect((second!.body as { reason: string }).reason).toContain('still claimed and open');
-  });
-
-  it('falls through to the one-shot nudge when the decider allows', async () => {
-    const decider = { stopBlock: () => null };
-    const { injector } = makeInjector({
-      loop: decider,
-      getClaimedPlan: () => ({ humanId: 'P-0785', title: 'Hook G4', status: 'coding' }),
-    });
-    const result = await injector.respond(hookEvent({ event: 'Stop' }));
-    expect((result!.body as { reason: string }).reason).toContain('still claimed and open');
-  });
-
-  it('a pending compact silences the loop too — the turn must end so /clear lands', async () => {
+describe('Stop safeguards', () => {
+  it('a pending compact silences plan reminders — the turn must end so /clear lands', async () => {
     const { injector } = makeInjector(
-      { loop: { stopBlock: () => 'continue' } },
+      { getClaimedPlan: () => ({ humanId: 'P-1', title: 'Open', status: 'coding' }) },
       { compactRequestedAt: Date.now() },
     );
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
@@ -679,7 +648,10 @@ describe('Stop — G8 loop driving, stacked on the same event', () => {
   it('breaker: after 10 blocks in 2 minutes the Stop passes, and re-arms once the window clears', async () => {
     vi.useFakeTimers({ now: 1_000 });
     try {
-      const { injector } = makeInjector({ loop: { stopBlock: () => 'continue' } });
+      let id = 0;
+      const { injector } = makeInjector({
+        getTodos: () => [{ id: String(++id), text: 'Next task', status: 'open', createdAt: 1 }],
+      });
       for (let i = 0; i < 10; i++) {
         expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
       }
@@ -691,21 +663,11 @@ describe('Stop — G8 loop driving, stacked on the same event', () => {
     }
   });
 
-  it('NEVER asks the loop decider on StopFailure — the worst thing G8 could do is retry a stall', async () => {
-    const decider = { stopBlock: () => 'continue forever' };
-    const { injector } = makeInjector({ loop: decider });
-    expect(await injector.respond(hookEvent({ event: 'StopFailure' }))).toBeNull();
-  });
-
-  it('a missing loop dep is today\'s behaviour — byte-identical Stop path', async () => {
+  it('never blocks StopFailure even with an open plan', async () => {
     const { injector } = makeInjector({
-      getClaimedPlan: () => ({ humanId: 'P-0785', title: 'Hook G4', status: 'coding' }),
+      getClaimedPlan: () => ({ humanId: 'P-1', title: 'Open', status: 'coding' }),
     });
-    const result = await injector.respond(hookEvent({ event: 'Stop' }));
-    expect(result!.body).toEqual({
-      decision: 'block',
-      reason: expect.stringContaining('P-0785 "Hook G4" still claimed and open'),
-    });
+    expect(await injector.respond(hookEvent({ event: 'StopFailure' }))).toBeNull();
   });
 });
 
@@ -1071,15 +1033,6 @@ describe('per-CLI disabled hook injections', () => {
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
-  it('never asks the loop driver when its Stop block is disabled', async () => {
-    const stopBlock = vi.fn(() => 'Continue the plan chain');
-    const { injector } = makeInjector({
-      loop: { stopBlock },
-      getDisabledHookInjections: () => ['loopStopBlock'],
-    });
-    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
-    expect(stopBlock).not.toHaveBeenCalled();
-  });
 
   it('ignores unknown ids', async () => {
     const { injector } = makeInjector({ getTodos: () => [], getDisabledHookInjections: () => ['bogus'] });

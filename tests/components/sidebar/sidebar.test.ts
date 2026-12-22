@@ -36,7 +36,6 @@ function makeCardProps(overrides: Record<string, any> = {}) {
     artifactCount: 0,
     unreadChatCount: 0,
     todos: [],
-    loopContinues: 0,
     pendingSubagents: 0,
     workingPlanLabel: '',
     workingPlanTooltip: '',

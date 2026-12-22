@@ -234,8 +234,6 @@ describe('persistence', () => {
 
       const [, content] = (fs.writeFileSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
-      // Consent lives on the plan (autoImplement); the session record carries
-      // neither the removed opt-in nor the ephemeral counter.
       expect(parsed.sessions[0]).not.toHaveProperty('loopDriving');
       expect(parsed.sessions[0]).not.toHaveProperty('loopContinues');
     });

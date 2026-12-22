@@ -180,7 +180,6 @@ describe('plan screen window-keyed callbacks', () => {
         types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
         statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either' },
         hasAttachment: { yes: 'either', no: 'either' },
-        auto: 'either',
       }),
       configSetPlanFilters: vi.fn().mockResolvedValue(undefined),
     };

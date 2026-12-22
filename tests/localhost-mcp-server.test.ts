@@ -3,7 +3,6 @@ import { Agent, createServer as createHttpServer, request as httpRequest } from 
 import type { AddressInfo } from 'node:net';
 import { HelmControlService } from '../src/mcp/helm-control-service.js';
 import { LocalhostMcpServer } from '../src/mcp/localhost-mcp-server.js';
-import { getAdminLoopDriver } from '../src/mcp/admin-loop-routing.js';
 import { mintSessionAuthToken } from '../src/mcp/session-auth.js';
 import { HelmChatService } from '../src/mcp/services/helm-chat-service.js';
 import { ChatBroker } from '../src/session/chat/chat-broker.js';
@@ -65,7 +64,7 @@ function makeService(): HelmControlService {
     listPlanContexts: vi.fn((_planId: string) => [{ id: 'ctx-1', type: 'Testing', source: 'both' }]),
     getPlanSequence: vi.fn((id: string) => ({ id, dirPath: '/proj', title: 'Sequence', missionStatement: 'Mission', sharedMemory: 'Shared', order: 0, createdAt: 1, updatedAt: 1, memberPlanIds: ['p1'], memberHumanIds: ['P-0001'] })),
     createPlan: vi.fn((dirPath: string, title: string, description: string, type?: string) => ({ id: 'created', dirPath, title, description, status: 'ready', ...(type ? { type } : {}) })),
-    updatePlan: vi.fn((id: string, updates: { title?: string; description?: string; type?: string | null; autoImplement?: boolean; completionRecap?: boolean }) => ({ id, dirPath: '/proj', title: updates.title ?? 'Task', description: updates.description ?? 'Desc', status: 'ready', ...(updates.type ? { type: updates.type } : {}), ...(updates.autoImplement !== undefined ? { autoImplement: updates.autoImplement } : {}), ...(updates.completionRecap !== undefined ? { completionRecap: updates.completionRecap } : {}) })),
+    updatePlan: vi.fn((id: string, updates: { title?: string; description?: string; type?: string | null }) => ({ id, dirPath: '/proj', title: updates.title ?? 'Task', description: updates.description ?? 'Desc', status: 'ready', ...(updates.type ? { type: updates.type } : {}) })),
     deletePlan: vi.fn(() => true),
     completePlan: vi.fn((id: string, _notes?: string) => ({ id, dirPath: '/proj', title: 'Task', description: 'Desc', status: 'done' })),
     setPlanState: vi.fn((id: string, status: string) => ({ id, dirPath: '/proj', title: 'Task', description: 'Desc', status })),
@@ -895,31 +894,6 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     });
   });
 
-  it('no longer exposes session_set_loop_driving — autoImplement is the only consent (G10)', async () => {
-    const service = makeService();
-    const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-    servers.push(server);
-    await server.start();
-    const port = server.getAddress()!.port;
-
-    const toolsResponse = await rpc(port, 'secret-token', { jsonrpc: '2.0', id: 55, method: 'tools/list', params: {} });
-    const toolNames = (await toolsResponse.json()).result.tools.map((tool: { name: string }) => tool.name);
-    expect(toolNames).not.toContain('session_set_loop_driving');
-
-    const response = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 56,
-      method: 'tools/call',
-      params: {
-        name: 'session_set_loop_driving',
-        arguments: { sessionId: 's1', enabled: true },
-      },
-    });
-    const json = await response.json();
-
-    expect(json.error).toBeDefined();
-    expect(json.error.message).toContain('Unknown tool');
-  });
 
   it('adds ownership reminders to plan_create and plan_set_state text without changing structured content', async () => {
     const service = makeService();
@@ -990,7 +964,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     });
     const createJson = await createResponse.json();
     expect((service.createPlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
-      '/proj', 'Task', 'Desc', 'bug', undefined, undefined, undefined, undefined, undefined,
+      '/proj', 'Task', 'Desc', 'bug', undefined, undefined, undefined,
     );
     expect(toolPayload(createJson).type).toBe('bug');
 
@@ -1006,69 +980,6 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     const updateJson = await updateResponse.json();
     expect((service.updatePlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('p1', { type: 'research' });
     expect(toolPayload(updateJson).type).toBe('research');
-  });
-
-  it('advertises and sets autoImplement through plan_update MCP calls', async () => {
-    const service = makeService();
-    const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-    servers.push(server);
-    await server.start();
-    const port = server.getAddress()!.port;
-
-    const toolsResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 401,
-      method: 'tools/list',
-    });
-    const toolsJson = await toolsResponse.json();
-    const planUpdate = toolsJson.result.tools.find((tool: { name: string }) => tool.name === 'plan_update');
-    expect(planUpdate.description).toContain('auto-implement');
-    expect(planUpdate.description).toContain('autoImplement true or false');
-
-    const updateResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 402,
-      method: 'tools/call',
-      params: {
-        name: 'plan_update',
-        arguments: { uuid: 'p1', autoImplement: true },
-      },
-    });
-    const updateJson = await updateResponse.json();
-    expect((service.updatePlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('p1', { autoImplement: true });
-    expect(toolPayload(updateJson).autoImplement).toBe(true);
-  });
-
-  it('advertises and sets completionRecap through plan_update MCP calls', async () => {
-    const service = makeService();
-    const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-    servers.push(server);
-    await server.start();
-    const port = server.getAddress()!.port;
-
-    const toolsResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 403,
-      method: 'tools/list',
-    });
-    const toolsJson = await toolsResponse.json();
-    const planUpdate = toolsJson.result.tools.find((tool: { name: string }) => tool.name === 'plan_update');
-    expect(planUpdate.description).toContain('completion recap');
-    expect(planUpdate.description).toContain('completionRecap true or false');
-    expect(planUpdate.inputSchema.properties.completionRecap).toEqual({ type: 'boolean' });
-
-    const updateResponse = await rpc(port, 'secret-token', {
-      jsonrpc: '2.0',
-      id: 404,
-      method: 'tools/call',
-      params: {
-        name: 'plan_update',
-        arguments: { uuid: 'p1', completionRecap: true },
-      },
-    });
-    const updateJson = await updateResponse.json();
-    expect((service.updatePlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('p1', { completionRecap: true });
-    expect(toolPayload(updateJson).completionRecap).toBe(true);
   });
 
   it('dispatches plan attachment tools through the MCP surface', async () => {
@@ -1821,7 +1732,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
         dirPath: '/proj',
         items: [
           { id: 'p1', humanId: 'P-0001', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'done' },
-          { id: 'p2', humanId: 'P-0002', dirPath: '/proj', title: 'Follow up', description: 'More', status: 'ready', autoImplement: true },
+          { id: 'p2', humanId: 'P-0002', dirPath: '/proj', title: 'Follow up', description: 'More', status: 'ready' },
           { id: 'p3', humanId: 'P-0003', dirPath: '/proj', title: 'Manual QA', description: 'Check', status: 'planning' },
         ],
         dependencies: [
@@ -1847,8 +1758,8 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       const json = await response.json();
       expect((service.completePlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('p1', 'All tests pass and feature works');
       expect(toolPayload(json).followUpPlans).toEqual([
-        { id: 'p2', humanId: 'P-0002', title: 'Follow up', status: 'ready', autoImplement: true },
-        { id: 'p3', humanId: 'P-0003', title: 'Manual QA', status: 'planning', autoImplement: false },
+        { id: 'p2', humanId: 'P-0002', title: 'Follow up', status: 'ready' },
+        { id: 'p3', humanId: 'P-0003', title: 'Manual QA', status: 'planning' },
       ]);
       expect(toolPayload(json).autoFollowUpPlans).toBeUndefined();
       expect(toolPayload(json).testingInstructions).toBeUndefined();
@@ -1929,90 +1840,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       );
     });
 
-    it('notifies the G8 loop driver of the completion and its follow-ups', async () => {
-      const service = makeService();
-      // No completionRecap flag: keeps the plan_read recap gate out of the
-      // way — the flag's passthrough is covered by loop-driver.test.ts.
-      (service.getPlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'coding' });
-      (service.completePlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', humanId: 'P-0001', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'done', completionNotes: 'All tests pass' });
-      (service.exportDirectory as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-        dirPath: '/proj',
-        items: [
-          { id: 'p1', humanId: 'P-0001', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'done' },
-          { id: 'p2', humanId: 'P-0002', dirPath: '/proj', title: 'Follow up', description: 'More', status: 'ready', autoImplement: true },
-        ],
-        dependencies: [{ fromId: 'p1', toId: 'p2' }],
-      });
-
-      const noteCompletion = vi.fn();
-      const server = new LocalhostMcpServer(service, { token: 'secret-token', port: 0 });
-      server.setLoopDriver({ noteCompletion });
-      servers.push(server);
-      await server.start();
-      const port = server.getAddress()!.port;
-
-      await rpc(port, mintSessionAuthToken('secret-token', 's1', 'Claude'), {
-        jsonrpc: '2.0',
-        id: 54,
-        method: 'tools/call',
-        params: {
-          name: 'plan_complete',
-          arguments: { uuid: 'p1', documentation: 'All tests pass and feature works' },
-        },
-      });
-
-      expect(noteCompletion).toHaveBeenCalledWith('s1', {
-        planId: 'p1',
-        humanId: 'P-0001',
-        title: 'Task',
-        completionRecap: false,
-        followUps: [{ id: 'p2', humanId: 'P-0002', title: 'Follow up' }],
-      });
-    });
-
-    it('notifies the reassigned admin profile loop driver when its auto-implement plan completes', async () => {
-      const service = makeService();
-      (service.getPlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', dirPath: '/proj', title: 'Task', status: 'coding' });
-      (service.completePlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', humanId: 'P-0001', dirPath: '/proj', title: 'Task', status: 'done' });
-      (service.exportDirectory as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-        dirPath: '/proj',
-        items: [
-          { id: 'p1', humanId: 'P-0001', dirPath: '/proj', title: 'Task', status: 'done' },
-          { id: 'p2', humanId: 'P-0002', dirPath: '/proj', title: 'Automatic follow-up', status: 'ready', autoImplement: true },
-        ],
-        dependencies: [{ fromId: 'p1', toId: 'p2' }],
-      });
-      const defaultProfileDriver = { noteCompletion: vi.fn() };
-      const reassignedAdminDriver = { noteCompletion: vi.fn() };
-      const adminProfileId = '2';
-      const loopDriver = getAdminLoopDriver(new Map([
-        ['1', defaultProfileDriver],
-        [adminProfileId, reassignedAdminDriver],
-      ]), adminProfileId);
-      const server = new LocalhostMcpServer(service, {
-        token: 'secret-token',
-        port: 0,
-        resolveCallerServices: () => ({ userProfileId: adminProfileId, service, loopDriver }),
-      });
-      server.setLoopDriver(loopDriver);
-      servers.push(server);
-      await server.start();
-
-      await rpc(server.getAddress()!.port, mintSessionAuthToken('secret-token', 'admin-session-2', 'Admin'), {
-        jsonrpc: '2.0',
-        id: 56,
-        method: 'tools/call',
-        params: { name: 'plan_complete', arguments: { uuid: 'p1', documentation: 'Completed with an automatic follow-up' } },
-      });
-
-      expect(defaultProfileDriver.noteCompletion).not.toHaveBeenCalled();
-      expect(reassignedAdminDriver.noteCompletion).toHaveBeenCalledWith('admin-session-2', expect.objectContaining({
-        planId: 'p1',
-        followUps: [{ id: 'p2', humanId: 'P-0002', title: 'Automatic follow-up' }],
-      }));
-    });
-
-    it('completes without a loop driver wired (fail-open)', async () => {
+    it('completes without a preceding plan_get and returns an empty follow-up list', async () => {
       const service = makeService();
       (service.getPlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'coding' });
       (service.completePlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'done', completionNotes: 'All tests pass' });

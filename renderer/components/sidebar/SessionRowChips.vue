@@ -20,7 +20,6 @@ defineProps<{
   scheduledAt?: string | null;
   todos: readonly SessionTodo[];
   pendingSubagents: number;
-  loopContinues: number;
   artifactCount: number;
   /** The row is flashing for attention (flash_attention); chips outline instead of fill. */
   flashing: boolean;
@@ -80,15 +79,6 @@ const emit = defineEmits<{
         tone="accent"
         :title="`${pendingSubagents} subagent${pendingSubagents === 1 ? '' : 's'} working for this session`"
       >🔥{{ pendingSubagents }}</Badge>
-
-      <!-- G8 loop badge — an in-progress auto-continue loop must never be invisible -->
-      <Badge
-        v-else-if="key === 'loop'"
-        size="count"
-        class="session-loop-indicator"
-        tone="accent"
-        title="Loop driving: consecutive Stop-hook auto-continues in flight. A user prompt or the kill switch ends it."
-      >🔁{{ loopContinues }}</Badge>
 
       <!-- Artifact badge — click to show this session's artifact panel -->
       <button

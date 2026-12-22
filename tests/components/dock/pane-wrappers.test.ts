@@ -73,7 +73,6 @@ function makeContext(): Fake {
     onToggleStatusFilter: vi.fn(),
     onResetFilters: vi.fn(),
     onToggleHasAttachmentFilter: vi.fn(),
-    onToggleAutoFilter: vi.fn(),
     onToggleRelatedFocus: vi.fn(),
   };
   const context = {

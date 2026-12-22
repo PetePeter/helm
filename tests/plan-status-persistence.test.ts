@@ -10,7 +10,7 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,6 +18,9 @@ vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+import { HelmPlanService } from '../src/mcp/services/helm-plan-service.js';
+import { callMcpTool, type McpToolDispatcherDeps } from '../src/mcp/tools/dispatcher.js';
+import { unusedPlanAttachmentManager } from './helpers/plan-attachment-manager.js';
 import { PlanManager } from '../src/session/plan-manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
 import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
@@ -79,19 +82,39 @@ describe('PlanManager status persistence round trip', () => {
     pm.delete(suggested.id);
   });
 
-  it('preserves completionRecap across a reload and leaves omitted values at the default', () => {
-    const dir = `/tmp/plan-status-recap-${randomUUID()}`;
+  const retired = { autoImplement: true, completionRecap: true };
+
+  it('accepts old phone plan writes while ignoring both retired switches', async () => {
+    const pm = manager(newPaths());
+    const dirPath = '/tmp/old-phone';
+    const config = { getWorkingDirectories: () => [{ path: dirPath }] };
+    const service = new HelmPlanService(pm, config as never, unusedPlanAttachmentManager());
+    const deps = { service } as unknown as McpToolDispatcherDeps;
+    const { id } = await callMcpTool(deps, 'plan_create', {
+      dirPath, title: 'Phone', description: 'Details', size: 'S', ...retired,
+    }, {}) as { id: string };
+    expect(pm.getItem(id)).toMatchObject({ title: 'Phone', size: 'S' });
+    for (const key of Object.keys(retired)) expect(pm.getItem(id)).not.toHaveProperty(key);
+    await callMcpTool(deps, 'plan_update', { uuid: id, title: 'Edited', ...retired }, {});
+    expect(pm.getItem(id)).toMatchObject({ title: 'Edited', size: 'S' });
+    for (const key of Object.keys(retired)) expect(pm.getItem(id)).not.toHaveProperty(key);
+  });
+
+  it('drops only retired plan switches on the next save and preserves unknown data', () => {
     const paths = newPaths();
+    const item = manager(paths).create('/tmp/old-plan', 'Old plan', 'Details');
+    const file = join(paths.plansDir, readdirSync(paths.plansDir).find(name => name.includes(item.id))!);
+    const read = () => JSON.parse(readFileSync(file, 'utf8'));
+    const legacy = { ...read(), ...retired, extension: { future: 42 } };
+    writeFileSync(file, JSON.stringify(legacy));
     const pm = manager(paths);
-    const regular = pm.createWithType(dir, 'Regular recap', '', undefined, undefined, true);
-    const suggested = pm.createSuggested(dir, 'Suggested recap', '', undefined, undefined, undefined, true);
-    const defaultPlan = pm.create(dir, 'Default recap', '');
-
-    const reloaded = manager(paths);
-
-    expect(reloaded.getItem(regular.id)?.completionRecap).toBe(true);
-    expect(reloaded.getItem(suggested.id)?.completionRecap).toBe(true);
-    expect(reloaded.getItem(defaultPlan.id)?.completionRecap).toBeUndefined();
+    expect(pm.getItem(item.id)).toMatchObject({ title: 'Old plan', extension: legacy.extension });
+    expect(pm.getItem(item.id)).not.toHaveProperty('autoImplement');
+    expect(pm.getItem(item.id)).not.toHaveProperty('completionRecap');
+    pm.update(item.id, { title: 'Edited' });
+    expect(read()).toMatchObject({ title: 'Edited', extension: legacy.extension });
+    expect(read()).not.toHaveProperty('autoImplement');
+    expect(read()).not.toHaveProperty('completionRecap');
   });
 
   it('still migrates legacy statuses on load', () => {

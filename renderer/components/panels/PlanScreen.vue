@@ -60,7 +60,6 @@ const props = withDefaults(defineProps<{
     types: { bug: TriState; feature: TriState; research: TriState; untyped: TriState };
     statuses: { planning: TriState; ready: TriState; coding: TriState; review: TriState; blocked: TriState; done: TriState; suggested: TriState };
     hasAttachment?: { yes: TriState; no: TriState };
-    auto: TriState;
   };
   attachmentHasAny?: Record<string, boolean>;
   /** Free-text title / plan-number filter. */
@@ -87,7 +86,6 @@ const props = withDefaults(defineProps<{
     types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
     statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either', suggested: 'either' },
     hasAttachment: { yes: 'either', no: 'either' },
-    auto: 'either',
   }),
   taskNextChecks: () => ({}),
   sessionNames: () => ({}),
@@ -130,7 +128,6 @@ const emit = defineEmits<{
   toggleTypeFilter: [type: 'bug' | 'feature' | 'research' | 'untyped'];
   toggleStatusFilter: [status: 'planning' | 'ready' | 'coding' | 'review' | 'blocked' | 'done' | 'suggested'];
   toggleHasAttachmentFilter: [value: 'yes' | 'no'];
-  toggleAutoFilter: [];
   resetFilters: [];
   setTextFilter: [text: string];
 }>();
@@ -793,7 +790,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
           <FilterChip class="plan-header__chip" :class="filterState(filters.hasAttachment?.yes)" :state="filterState(filters.hasAttachment?.yes)" label="Has" @update:state="emit('toggleHasAttachmentFilter', 'yes')" />
           <FilterChip class="plan-header__chip" :class="filterState(filters.hasAttachment?.no)" :state="filterState(filters.hasAttachment?.no)" label="None" @update:state="emit('toggleHasAttachmentFilter', 'no')" />
           <span class="plan-header__filter-sep">|</span>
-          <FilterChip class="plan-header__chip" :class="filterState(filters.auto)" :state="filterState(filters.auto)" label="Auto" @update:state="emit('toggleAutoFilter')" />
           <button class="plan-header__btn plan-header__btn--reset" title="Reset filters" @click="emit('resetFilters')">↺</button>
         </div>
       </template>
@@ -967,7 +963,7 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
               {{ item.humanId || 'Plan' }} · <template v-if="item.size">{{ item.size }} · </template>{{ item.status }} · C {{ formatDate(item.createdAt) }} · S {{ formatDate(item.stateUpdatedAt || item.updatedAt) }}
             </div>
           </foreignObject>
-          <foreignObject x="8" y="42" width="184" :height="item.stateInfo || item.autoImplement || contextCountByPlanId.get(item.id) ? 24 : 34">
+          <foreignObject x="8" y="42" width="184" :height="item.stateInfo || contextCountByPlanId.get(item.id) ? 24 : 34">
             <div v-if="item.task" xmlns="http://www.w3.org/1999/xhtml" class="plan-node__task">
               <div class="plan-node__task-line">
                 <template v-if="taskCardOf(item).builder">
@@ -995,13 +991,11 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
             </div>
             <div v-else xmlns="http://www.w3.org/1999/xhtml" class="plan-node__desc">{{ item.description }}</div>
           </foreignObject>
-          <foreignObject v-if="item.stateInfo || item.autoImplement || item.completionRecap || contextCountByPlanId.get(item.id) || attachmentHasAny?.[item.id]" x="8" y="78" width="184" height="18">
+          <foreignObject v-if="item.stateInfo || contextCountByPlanId.get(item.id) || attachmentHasAny?.[item.id]" x="8" y="78" width="184" height="18">
             <div xmlns="http://www.w3.org/1999/xhtml" class="plan-node__bottom-row">
               <div v-if="item.stateInfo" class="plan-node__state-info">{{ item.stateInfo }}</div>
               <div class="plan-node__bottom-badges">
                 <span v-if="attachmentHasAny?.[item.id]" class="plan-node__attachment-badge">📎</span>
-                <span v-if="item.autoImplement" class="plan-node__auto-badge">Auto</span>
-                <span v-if="item.completionRecap" class="plan-node__auto-badge">Recap</span>
                 <Badge v-if="contextCountByPlanId.get(item.id)" class="plan-context-count" tone="warn">{{ contextCountByPlanId.get(item.id) }}</Badge>
               </div>
             </div>
@@ -1532,19 +1526,6 @@ const sortedDirectories = computed(() => sortByName(props.directories ?? []));
   font-size: 11px;
   font-weight: 700;
   line-height: 18px;
-}
-.plan-node__auto-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 16px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--status-coding) 18%, transparent);
-  border: 1px solid color-mix(in srgb, var(--status-coding) 45%, transparent);
-  color: var(--accent-hover);
-  font-size: 10px;
-  font-weight: 700;
 }
 .plan-seq-edit-btn {
   cursor: pointer;

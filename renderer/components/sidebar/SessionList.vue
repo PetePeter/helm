@@ -53,8 +53,6 @@ interface SessionListGroupSession {
   contextHistory?: ContextUsageSample[];
   title?: string;
   cliSessionName?: string;
-  /** G8: active auto-continue count — drives the loop badge on the card. */
-  loopContinues?: number;
   /** Subagents this session is waiting on — the 🔥 badge. */
   pendingSubagents?: number;
   /** Epoch ms of first spawn; with `lastPromptAt` it feeds the row's age clock. */
@@ -504,7 +502,6 @@ function onNewGroupDrop(e: DragEvent): void {
               :artifact-count="artifactCounts.get(session.id) ?? 0"
               :unread-chat-count="source === 'peer' ? 0 : unreadChatCountFor?.(session.id) ?? 0"
               :todos="source === 'peer' ? NO_TODOS : todosStore.todosFor(session.id)"
-              :loop-continues="session.loopContinues ?? 0"
               :pending-subagents="session.pendingSubagents ?? 0"
               :hide-timers="source === 'peer'"
               :working-plan-label="workingPlanLabels.get(session.id) || ''"

@@ -38,7 +38,6 @@ function makeDefaultFilters() {
     types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' } as Record<TypeFilterKey, TriState>,
     statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either', suggested: 'either' } as Record<StatusFilterKey, TriState>,
     hasAttachment: { yes: 'either', no: 'either' } as Record<AttachmentFilterKey, TriState>,
-    auto: 'either' as TriState,
   };
 }
 
@@ -55,7 +54,6 @@ function normalizePlanFilters(saved: unknown): PlanFilterPreferences {
     types: group(Object.keys(defaults.types) as Array<keyof typeof defaults.types>, source.types),
     statuses: group(Object.keys(defaults.statuses) as Array<keyof typeof defaults.statuses>, source.statuses),
     hasAttachment: group(Object.keys(defaults.hasAttachment) as Array<keyof typeof defaults.hasAttachment>, source.hasAttachment),
-    auto: coerceTriState(source.auto),
   };
 }
 
@@ -67,7 +65,7 @@ const persistedPlanFilters = registerFilterPreference(
 );
 
 export interface PlanEditorCallbacks {
-  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }) => void | Promise<void>;
+  onSave: (updates: { title: string; description: string; status: PlanStatus; stateInfo?: string; type?: PlanType; size?: PlanSize }) => void | Promise<void>;
   onDelete: () => void | Promise<void>;
   onDone?: () => void | Promise<void>;
   onApply?: () => void | Promise<void>;
@@ -202,8 +200,6 @@ function matchesFilters(item: PlanItem): boolean {
   const hasAtt = attachmentHasAny[item.id] ?? false;
   if (!matchesTriStateGroup(filters.hasAttachment, hasAtt ? 'yes' : 'no')) return false;
 
-  if (filters.auto === 'yes' && !item.autoImplement) return false;
-  if (filters.auto === 'no' && item.autoImplement) return false;
 
   return matchesTextFilter(item);
 }
@@ -799,11 +795,11 @@ export function handlePlanScreenAction(button: string): boolean {
   return false;
 }
 
-async function handleSave(planId: string, updates: { title: string; description: string; status: PlanItem['status']; stateInfo?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean }): Promise<void> {
+async function handleSave(planId: string, updates: { title: string; description: string; status: PlanItem['status']; stateInfo?: string; type?: PlanType; size?: PlanSize }): Promise<void> {
   const current = getPlanItemById(planId);
   if (!current) return;
   try {
-    await plansClient.planUpdate(planId, { ...updates, completionRecap: updates.completionRecap });
+    await plansClient.planUpdate(planId, updates);
     if (current && updates.status === 'done' && current.status !== 'done') {
       if (current.status !== 'coding' && current.status !== 'review') {
         showBriefNotice('Only coding or review plans can be marked done');
@@ -1269,12 +1265,6 @@ export function resetFilters(): void {
 
 export function toggleHasAttachmentFilter(value: 'yes' | 'no'): void {
   planScreenState.filters.hasAttachment[value] = cycleTriState(planScreenState.filters.hasAttachment[value]);
-  refreshLayout();
-  persistPlanFilters();
-}
-
-export function toggleAutoFilter(): void {
-  planScreenState.filters.auto = cycleTriState(planScreenState.filters.auto);
   refreshLayout();
   persistPlanFilters();
 }

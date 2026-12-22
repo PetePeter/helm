@@ -138,10 +138,8 @@ export class HelmPlanService {
     title: string,
     description: string,
     type?: PlanType,
-    autoImplement?: boolean,
     status?: 'suggested',
     sourceIdeaId?: string,
-    completionRecap?: boolean,
     size?: PlanSize,
   ): { id: string; humanId: string } {
     const normalizedDir = this.requireWorkingDirectory(dirPath).path;
@@ -154,12 +152,10 @@ export class HelmPlanService {
         ...(sourceIdeaId ? { sourceIdeaId } : {}),
         type,
         size,
-        autoImplement,
-        completionRecap,
       });
       return { id: item.id, humanId: item.humanId ?? item.id };
     }
-    const item = this.planManager.createWithType(normalizedDir, title, description, type, autoImplement, completionRecap, size);
+    const item = this.planManager.createWithType(normalizedDir, title, description, type, size);
     return { id: item.id, humanId: item.humanId ?? item.id };
   }
 
@@ -183,10 +179,10 @@ export class HelmPlanService {
     return result;
   }
 
-  updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null }): { ok: true; updatedAt: number } {
+  updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; task?: PlanTask | null }): { ok: true; updatedAt: number } {
     const plan = this.resolvePlanRef(id, 'Plan');
     if (!plan) throw new Error(`Plan not found: ${id}`);
-    const nextUpdates: { title?: string; description?: string; type?: PlanType; size?: PlanSize; autoImplement?: boolean; completionRecap?: boolean; task?: PlanTask | null } = {
+    const nextUpdates: { title?: string; description?: string; type?: PlanType; size?: PlanSize; task?: PlanTask | null } = {
       ...(updates.title !== undefined ? { title: updates.title } : {}),
       ...(updates.description !== undefined ? { description: updates.description } : {}),
       ...(updates.task !== undefined ? { task: updates.task } : {}),
@@ -196,12 +192,6 @@ export class HelmPlanService {
     }
     if (Object.prototype.hasOwnProperty.call(updates, 'size')) {
       nextUpdates.size = updates.size ?? undefined;
-    }
-    if (Object.prototype.hasOwnProperty.call(updates, 'autoImplement')) {
-      nextUpdates.autoImplement = updates.autoImplement;
-    }
-    if (Object.prototype.hasOwnProperty.call(updates, 'completionRecap')) {
-      nextUpdates.completionRecap = updates.completionRecap;
     }
     const updated = this.planManager.updateWithType(plan.item.id, nextUpdates);
     if (!updated) throw new Error(`Plan not found: ${id}`);

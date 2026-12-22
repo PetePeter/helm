@@ -48,8 +48,8 @@ describe('planRowChips', () => {
   });
 
   it('ranks notifications and unread Chat above bookkeeping chips regardless of input order', () => {
-    const plan = planRowChips({ artifacts: true, loop: true, subagents: true, scheduled: true, unread: true, notifications: true });
-    expect([...plan.shown, ...plan.overflow]).toEqual(['notifications', 'unread', 'scheduled', 'subagents', 'loop', 'artifacts']);
+    const plan = planRowChips({ artifacts: true, subagents: true, scheduled: true, unread: true, notifications: true });
+    expect([...plan.shown, ...plan.overflow]).toEqual(['notifications', 'unread', 'scheduled', 'subagents', 'artifacts']);
   });
 
   it('honours a custom budget', () => {

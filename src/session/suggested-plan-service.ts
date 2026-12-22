@@ -10,8 +10,6 @@ export interface CreateSuggestedPlanInput {
   sourceIdeaId?: string;
   type?: PlanType;
   size?: PlanSize;
-  autoImplement?: boolean;
-  completionRecap?: boolean;
 }
 
 /** Coordinates the plan and idea stores at their shared acceptance boundary. */
@@ -36,8 +34,6 @@ export class SuggestedPlanService {
       input.description,
       input.sourceIdeaId,
       input.type,
-      input.autoImplement,
-      input.completionRecap,
       input.size,
     );
     if (idea) this.markSuggested(idea);

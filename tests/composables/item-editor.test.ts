@@ -31,7 +31,6 @@ describe('useItemEditor', () => {
       status: 'ready',
       stateInfo: 'go',
       type: 'feature',
-      autoImplement: true,
       humanId: 'P-0001',
       createdAt: 10,
       stateUpdatedAt: 20,

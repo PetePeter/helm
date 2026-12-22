@@ -87,8 +87,6 @@ export interface SessionCardProps {
   unreadChatCount: number;
   /** Open todos left; the chip shows the count and hovers the items. */
   todos?: readonly SessionTodo[];
-  /** G8: consecutive Stop-hook auto-continues in flight. 0 = no active loop. */
-  loopContinues: number;
   /** Subagents this session is waiting on. 0 = none. */
   pendingSubagents: number;
   /**
@@ -350,7 +348,6 @@ const chipPlan = computed(() => planRowChips({
   scheduled: !!props.scheduledAt,
   todos: (props.todos?.length ?? 0) > 0,
   subagents: props.pendingSubagents > 0,
-  loop: props.loopContinues > 0,
   artifacts: props.artifactCount > 0,
 }));
 
@@ -360,7 +357,6 @@ const CHIP_SUMMARY: Record<string, () => string> = {
   scheduled: () => `⏰ Resume scheduled: ${props.scheduledAt}`,
   todos: () => `${props.todos?.length ?? 0} todos left`,
   subagents: () => `🔥 ${props.pendingSubagents} subagent${props.pendingSubagents === 1 ? '' : 's'} working`,
-  loop: () => `🔁 Loop driving: ${props.loopContinues} auto-continues`,
   artifacts: () => `📄 ${props.artifactCount} artifact${props.artifactCount === 1 ? '' : 's'}`,
 };
 const overflowSummary = computed(() => chipPlan.value.overflow.map(key => CHIP_SUMMARY[key]!()).join('\n'));
@@ -601,7 +597,6 @@ function onCardClick(e: MouseEvent): void {
             :scheduled-at="scheduledAt"
             :todos="todos ?? []"
             :pending-subagents="pendingSubagents"
-            :loop-continues="loopContinues"
             :artifact-count="artifactCount"
             :flashing="isFlashing"
             @toggle-notifications="notificationsOpen = !notificationsOpen"
@@ -733,7 +728,6 @@ function onCardClick(e: MouseEvent): void {
             :scheduled-at="scheduledAt"
             :todos="todos ?? []"
             :pending-subagents="pendingSubagents"
-            :loop-continues="loopContinues"
             :artifact-count="artifactCount"
             :flashing="isFlashing"
             @toggle-notifications="notificationsOpen = !notificationsOpen"

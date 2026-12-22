@@ -32,7 +32,6 @@ function mountCloseFlow() {
         displayName: 'worker',
         artifactCount: 0,
         unreadChatCount: 0,
-        loopContinues: 0,
         pendingSubagents: 0,
         workingPlanLabel: '',
         workingPlanTooltip: '',
