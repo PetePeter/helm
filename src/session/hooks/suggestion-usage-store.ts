@@ -17,7 +17,7 @@
  * Storage is one small JSON file under the caller-provided config dir (the
  * per-user app-data dir — never the repo, invariant 4), partitioned by project.
  * Existing global feedback migrates to a visible legacy partition that is not
- * used for scoring. The store is inspectable and resettable from Auto memory.
+ * used for scoring. The store is inspectable and resettable from Skills.
  * Every write is fail-open: a store that cannot be written must not break the
  * fetch that triggered it.
  */

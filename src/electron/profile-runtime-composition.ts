@@ -557,27 +557,12 @@ export class ProfileRuntimeComposition {
     const usage = new SuggestionUsageStore({ configDir: runtime.configDir });
     this.suggestionUsageByProfile.set(userProfileId, usage);
     const scorer = new BoostedSuggestionScorer(new Bm25SuggestionScorer(), {
-      getMemoryEdges: () => runtime.memoryManager.listEdges(),
-      getWorkspacePlanIds: sessionId => {
-        const claimed = runtime.planManager.claimedPlanFor(sessionId);
-        if (!claimed) return new Set<string>();
-        const ids = new Set<string>([claimed.id]);
-        if (claimed.projectId && claimed.sequenceId) {
-          for (const item of runtime.planManager.getForProject(claimed.projectId)) {
-            if (item.sequenceId === claimed.sequenceId) ids.add(item.id);
-          }
-        }
-        return ids;
-      },
       usageBoost: (key, terms, projectId) => usage.boostFor(key, terms, projectId),
     }, runtime.configLoader.getSuggestionScoring());
     this.suggestionServices.set(userProfileId, new SuggestionService({
       getCandidates: createSuggestionCandidateSource({
         listSkills: projectId => runtime.skillManager.listForProject(projectId),
-        listProjectMemories: projectId => runtime.memoryManager.listProjectRecords(projectId),
-        listBoundMemories: sessionId => runtime.memoryManager.listBoundForSession(sessionId),
       }),
-      memoriesEnabled: () => runtime.configLoader.getAutoMemoryConfig().autoRecall,
       scorer,
       onSuggested: (sessionId, keys, terms, projectId) => usage.noteSuggestion(sessionId, keys, terms, projectId),
     }));

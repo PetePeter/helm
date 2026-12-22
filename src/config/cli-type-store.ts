@@ -30,6 +30,16 @@ function normalizeIdentity(key: string, config: CliTypeConfig | undefined, mintI
   return changed;
 }
 
+/** Remove only the retired idea prompt id; other per-tool injection ids survive. */
+function dropRetiredDisabledHookInjection(config: CliTypeConfig | undefined): boolean {
+  const disabled = config?.disabledHookInjections;
+  if (!Array.isArray(disabled) || !disabled.includes('ideasPrompt')) return false;
+  const kept = disabled.filter((id) => id !== 'ideasPrompt');
+  if (kept.length > 0) config!.disabledHookInjections = kept;
+  else delete config!.disabledHookInjections;
+  return true;
+}
+
 /** A CLI type paired with its canonical map key (the UUID identity). */
 export interface ResolvedCliType {
   id: string;
@@ -75,6 +85,7 @@ export class CliTypeStore {
     for (const key of Object.keys(this.data)) {
       if (normalizeToolConfig(this.data[key])) anyChanged = true;
       if (normalizeIdentity(key, this.data[key], false)) anyChanged = true;
+      if (dropRetiredDisabledHookInjection(this.data[key])) anyChanged = true;
       // Provider migration: a CLI tool must name its provider, so one without
       // gets it inferred from its own fields, else Other / plain shell (null).
       // Only `undefined` is fillable — `null` is an answer and never re-inferred.
@@ -142,6 +153,7 @@ export class CliTypeStore {
   add(key: string, config: CliTypeConfig): void {
     if (this.data[key]) throw new Error(`CLI type already exists: ${key}`);
     normalizeIdentity(key, config, true);
+    dropRetiredDisabledHookInjection(config);
     this.data[key] = config;
     this.save();
   }
@@ -150,6 +162,7 @@ export class CliTypeStore {
   set(key: string, config: CliTypeConfig): void {
     key = this.resolveKey(key);
     normalizeIdentity(key, config, true);
+    dropRetiredDisabledHookInjection(config);
     this.data[key] = config;
     this.save();
   }
@@ -194,6 +207,7 @@ export class CliTypeStore {
   importBulk(data: { [key: string]: CliTypeConfig }): void {
     for (const [key, config] of Object.entries(data)) {
       normalizeIdentity(key, config, false);
+      dropRetiredDisabledHookInjection(config);
       this.data[key] = config;
     }
     this.save();

@@ -49,7 +49,6 @@ import { MCP_TOOLS } from '../../mcp/tools/definitions.js';
 import { setupSessionHandlers } from './session-handlers.js';
 import { setupGridHandlers } from './grid-handlers.js';
 import { setupConfigHandlers } from './config-handlers.js';
-import { setupAutoMemoryHandlers } from './auto-memory-handlers.js';
 import { setupDreamingHandlers } from './dreaming-handlers.js';
 import { setupToolsHandlers } from './tools-handlers.js';
 import { setupKeyboardHandlers } from './keyboard-handlers.js';
@@ -511,15 +510,11 @@ export function registerIPCHandlers(
       if (slash < 0) return null;
       const type = key.slice(0, slash);
       const id = key.slice(slash + 1);
-      if (type === 'skill') {
-        const skill = skillManager.get(id);
-        return skill ? { name: skill.name, body: skill.body } : null;
-      }
-      const memory = type === 'memory' ? memoryManager.getRecord(id) : undefined;
-      return memory ? { name: memory.tldr, body: memory.content } : null;
+      if (type !== 'skill') return null;
+      const skill = skillManager.get(id);
+      return skill ? { name: skill.name, body: skill.body } : null;
     },
   );
-  setupAutoMemoryHandlers(configLoader);
   setupDreamingHandlers(configLoader);
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
@@ -814,7 +809,6 @@ export function registerIPCHandlers(
       owner && profileComposition.handoverDeliveries.get(owner.userProfileId)?.markDeliveredByHook(sessionId);
     },
     getManifestos: sessionId => registry.findSessionOwner(sessionId)?.artifactManager.getManifestosForSession(sessionId) ?? [],
-    isIdeaPromptEnabled: () => configLoader.getAutoMemoryConfig().ideaPrompt,
     getMission: sessionId => registry.findSessionOwner(sessionId)?.sessionManager.getSession(sessionId)?.mission,
     getTodos: sessionId => registry.findSessionOwner(sessionId)?.todoManager.list(sessionId) ?? [],
     clearReportsTo: sessionId => registry.findSessionOwner(sessionId)?.sessionManager.updateSession(sessionId, { reportsTo: undefined }),

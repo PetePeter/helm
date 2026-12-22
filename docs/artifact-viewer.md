@@ -23,11 +23,11 @@ stateDiagram-v2
     Stale --> Fresh: artifact_update
 ```
 
-- **Missing** — `[HELM_MANIFESTO]` asks for one with a fixed outline (Goal / Decisions / State / Gotchas / Next), rewritten in place rather than appended. While Settings → Auto memory → **Idea prompts** is on, a `[HELM_IDEAS]` line rides along, pointing curiosities and inspiration at idea memories instead — same cadence, so it adds no prompts of its own.
+- **Missing** — `[HELM_MANIFESTO]` asks for one with a fixed outline (Goal / Decisions / State / Gotchas / Next), rewritten in place rather than appended.
 - **Stale** — the reminder names the manifesto and its id, so the update is one call.
 - The amber and red context alerts say to update the manifesto before compacting, and the restored block after a reset is labelled as the session's own saved notes — the payoff that makes the habit stick.
 
-Staleness is counted per session in memory from the manifestos' latest version numbers; a restart simply starts the count again. The reminder is skipped while a requested compact is pending and for sessions that cannot call `artifact_update`. Both texts are editable under Hook injections (`manifestoPromptMissing`, `manifestoPromptStale`, `ideasPrompt`).
+Staleness is counted per session in memory from the manifestos' latest version numbers; a restart simply starts the count again. The reminder is skipped while a requested compact is pending and for sessions that cannot call `artifact_update`. Both reminder texts are editable under Hook injections (`manifestoPromptMissing`, `manifestoPromptStale`).
 
 Use the MCP `artifact_create` or `artifact_update` `intent` field when creating or revising content. Use `artifact_set_intent` to change intent without adding a content version. The session-addressed `session_artifact_update` tool can also change intent; omitting it preserves the current value. `artifact_list` and `session_artifact_list` report the intent.
 

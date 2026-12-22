@@ -42,6 +42,8 @@ const press = (w: VueWrapper, button: string) => (w.vm as unknown as { handleBut
 describe('settings registry', () => {
   it('maps legacy and unknown ids to a real page', () => {
     expect(resolveSettingsPage('profiles').id).toBe('tools');
+    expect(resolveSettingsPage('auto-memory').id).toBe('skills');
+    expect(SETTINGS_PAGES.some((page) => page.id === 'auto-memory')).toBe(false);
     expect(resolveSettingsPage('nope').id).toBe('tools');
     expect(resolveSettingsPage('peers').id).toBe('peers');
   });

@@ -3,6 +3,7 @@ import AppButton from '../../common/AppButton.vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import SettingsPane from '../primitives/SettingsPane.vue';
 import { useSettingsSubTabs } from '../settings-panes.js';
+import SuggestionLearningSection from './SuggestionLearningSection.vue';
 
 export interface SkillSummary {
   id: string;
@@ -449,10 +450,13 @@ function formatReviewDate(timestamp: string): string {
         </div>
       </div>
     </SettingsPane>
+    <SuggestionLearningSection class="settings-skill-learning" />
   </div>
 </template>
 
 <style scoped>
+.settings-skill-learning { grid-column: 1 / -1; }
+
 .settings-tool-actions {
   margin-top: var(--spacing-sm);
 }

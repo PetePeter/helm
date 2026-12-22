@@ -24,7 +24,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
   { id: 'chipbar-actions', label: 'Chip actions', group: 'Sessions', icon: 'bolt' },
   { id: 'projects', label: 'Projects', group: 'Knowledge', icon: 'folder' },
   { id: 'skills', label: 'Skills', group: 'Knowledge', icon: 'book' },
-  { id: 'auto-memory', label: 'Auto memory', group: 'Knowledge', icon: 'database' },
   { id: 'dreaming', label: 'Dreaming', group: 'Knowledge', icon: 'moon' },
   { id: 'mobile', label: 'Mobile', group: 'Connections', icon: 'phone' },
   { id: 'peers', label: 'Fleet', group: 'Connections', icon: 'link' },
@@ -39,7 +38,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
 ];
 
 /** Persisted ids from before the redesign that no longer exist. */
-const LEGACY_IDS: Record<string, string> = { profiles: 'tools' };
+const LEGACY_IDS: Record<string, string> = { profiles: 'tools', 'auto-memory': 'skills' };
 
 /** Resolve a persisted or requested tab id to a page that exists. */
 export function resolveSettingsPage(id: string | null | undefined): SettingsPageDef {
@@ -70,7 +69,6 @@ export const SETTINGS_ICONS: Record<string, string> = {
   bolt: 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
   folder: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
   book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
-  database: 'M12 2c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3zM21 12c0 1.66-4 3-9 3s-9-1.34-9-3M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5',
   send: 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z',
   phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01',
   link: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',

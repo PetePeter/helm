@@ -81,6 +81,21 @@ function dropLegacyTelegramKeys(raw: Record<string, unknown>): boolean {
   return changed;
 }
 
+/** Drop the retired auto-memory settings and hook text by their exact keys. */
+function dropRetiredAutoMemoryKeys(raw: Record<string, unknown>): boolean {
+  let changed = false;
+  if (hasOwn(raw, 'autoMemory')) {
+    delete raw.autoMemory;
+    changed = true;
+  }
+  const hookInjections = asRecord(raw.hookInjections);
+  if (hasOwn(hookInjections, 'ideasPrompt')) {
+    delete hookInjections!.ideasPrompt;
+    changed = true;
+  }
+  return changed;
+}
+
 export class SettingsManager {
   private pendingSave: ReturnType<typeof setTimeout> | null = null;
 
@@ -97,11 +112,12 @@ export class SettingsManager {
     }
     const needsOnboardingMigration = settings.onboardingCompleted === undefined;
     const droppedLegacyKeys = dropLegacyTelegramKeys(settings as unknown as Record<string, unknown>);
+    const droppedRetiredKeys = dropRetiredAutoMemoryKeys(settings as unknown as Record<string, unknown>);
     const normalized = this.normalize(settings);
     // Bundled fresh-install settings explicitly contain false. An older user
     // settings file does not, so migrate it as completed rather than showing a
     // first-run wizard to someone upgrading an established installation.
-    if (needsOnboardingMigration || droppedLegacyKeys) {
+    if (needsOnboardingMigration || droppedLegacyKeys || droppedRetiredKeys) {
       this.write(normalized);
     }
     return normalized;

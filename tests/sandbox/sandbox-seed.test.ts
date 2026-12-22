@@ -25,6 +25,7 @@ const REAL_SETTINGS = {
   notifications: true,
   onboardingCompleted: true,
   editorPrefs: { theme: 'solarized' },
+  autoMemory: { autoRecall: true, ideaPrompt: true },
   hookInjections: { sessionInstructions: 'custom' },
   mcp: { enabled: true, port: 47421, authToken: 'REAL-SHARED-BEARER-TOKEN' },
   mobileLan: { enabled: true, port: 47475 },
@@ -132,6 +133,7 @@ describe('sandbox seed', () => {
     for (const key of ['mcp', 'mobileLan', 'fleet', 'operator', 'sessionGroups', 'workspaceLayout', 'sidebar', 'filterPreferences']) {
       expect(copied, key).not.toHaveProperty(key);
     }
+    expect(copied).not.toHaveProperty('autoMemory');
     expect(Object.keys(copied).every(key => (SEED_ALLOWED_SETTINGS_KEYS as readonly string[]).includes(key))).toBe(true);
     expect(text).not.toContain('REAL-SHARED-BEARER-TOKEN');
     // ...but keeps the settings the user asked for (themes, tool/injection settings).

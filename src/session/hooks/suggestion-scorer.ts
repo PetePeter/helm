@@ -3,10 +3,10 @@
  *
  * DESIGN (decided; do not re-derive — see plans P-0785/P-0786 and the
  * "scoring is on demand" decision):
- * - POINTERS ONLY. The whole payload is `possibly related: skill/x (Name),
- *   memory/y` — id is the address, name is the label (G7: a bare UUID forces
+ * - POINTERS ONLY. The whole payload is `possibly related: skill/x (Name)` —
+ *   id is the address, name is the label (G7: a bare UUID forces
  *   a fetch to judge relevance, the exact cost pointers exist to avoid).
- *   The agent fetches what it wants via skill_get / memory_get, or ignores it.
+ *   The agent fetches what it wants via skill_get, or ignores it.
  *   A miss costs nothing; a hit costs ~15 tokens. There is no "inject body"
  *   tier to tune and there never will be one.
  * - NO MODEL. BM25 over name + description + declared triggers, via
@@ -18,8 +18,8 @@
  *   async anyway — that Promise is the seam for a future worker; do not
  *   "tidy" it to sync.
  * - BELOW THRESHOLD SENDS NOTHING. That is the common case and it must be
- *   free. The threshold is BM25's job ALONE: G5's signals (graph adjacency,
- *   scope, recency, usage feedback — `BoostedSuggestionScorer`) REORDER
+ *   free. The threshold is BM25's job ALONE: G5's signals (scope and usage
+ *   feedback — `BoostedSuggestionScorer`) REORDER
  *   PASSERS ONLY. Nothing may cross MIN_SCORE except on base score, or a
  *   suggestion→fetch→weight→suggestion loop could drift the ranking toward
  *   whatever was suggested early. See docs/cli-hooks.md, G5.
@@ -35,12 +35,12 @@ import { processSearchTerm } from '../search-terms.js';
 import { logger } from '../../utils/logger.js';
 import { usageTerms } from './suggestion-usage-store.js';
 
-export type SuggestionType = 'skill' | 'memory';
+export type SuggestionType = 'skill';
 
-/** One scoreable thing: a skill or memory reduced to its pointer text. */
+/** One scoreable skill reduced to its pointer text. */
 export interface SuggestionCandidate {
   type: SuggestionType;
-  /** The id the agent passes to skill_get / memory_get. */
+  /** The id the agent passes to skill_get. */
   id: string;
   name: string;
   description: string;
@@ -54,10 +54,6 @@ export interface SuggestionCandidate {
   //    not zero — the scorer never guesses) -----------------------------------
   /** True when the candidate is global (all projects) — scope boost is 0. */
   allProjects?: boolean;
-  /** Creation time (epoch ms); recency decays from this. */
-  createdAt?: number;
-  /** For memories: the plan the memory was written under — workspace adjacency. */
-  planId?: string;
 }
 
 export interface ScoredSuggestion {
@@ -231,7 +227,7 @@ export class Bm25SuggestionScorer implements SuggestionScorer {
 }
 
 // ---------------------------------------------------------------------------
-// G5 — BoostedSuggestionScorer: graph adjacency, scope, recency, and usage
+// G5 — BoostedSuggestionScorer: scope and usage
 // feedback, composed EXPLICITLY on top of the base scorer.
 // ---------------------------------------------------------------------------
 
@@ -241,53 +237,32 @@ export class Bm25SuggestionScorer implements SuggestionScorer {
  * user's settings.yaml.
  */
 export interface SuggestionScoringWeights {
-  /** Added per adjacent anchor, capped at `adjacencyMax`. */
-  adjacencyPerAnchor: number;
-  adjacencyMax: number;
   /** Flat boost for a project-scoped (non-global) skill. */
   scope: number;
-  /** Full boost for a just-created memory, decaying to 0 over the window. */
-  recencyMax: number;
-  recencyWindowDays: number;
   /** Added per recorded co-occurrence, capped at `usageMax`. */
   usagePerCooccurrence: number;
   usageMax: number;
 }
 
 export const DEFAULT_SUGGESTION_SCORING: SuggestionScoringWeights = {
-  adjacencyPerAnchor: 1.0,
-  adjacencyMax: 2.0,
   scope: 0.75,
-  recencyMax: 0.75,
-  recencyWindowDays: 30,
   usagePerCooccurrence: 1.0,
   usageMax: 2.0,
 };
 
-/**
- * Read-only adjacency lookups, injected so the scorer stays pure and
- * testable. All of it is on-demand: one prompt, one walk, then throw away.
- */
 export interface SuggestionSignalDeps {
-  /** memory_graph edges (memory↔memory links). */
-  getMemoryEdges(): ReadonlyArray<{ fromId: string; toId: string }>;
-  /**
-   * Plan ids adjacent to the session's current work: the claimed plan and its
-   * sequence siblings.
-   */
-  getWorkspacePlanIds(sessionId: string): ReadonlySet<string>;
-  /** Co-occurrence weight of an item for the prompt's terms (usage feedback). */
+  /** Co-occurrence weight of a skill for the prompt's terms (usage feedback). */
   usageBoost(key: string, promptTerms: readonly string[], projectId: string | null): number;
 }
 
 /**
- * The G5 composition: final = base + adjacency + scope + recency + usage,
+ * The G5 composition: final = base + scope + usage,
  * with EVERY contribution on the log line — explainability is the entire
  * reason this exists instead of a model, so there is no opaque blend.
  *
  * THE RULE (decided, do not "improve" it back): the threshold is BM25's job.
- * The base decides who passes; the signals reorder passers only. No signal —
- * not adjacency, not a hundred recorded fetches — may lift a candidate over
+ * The base decides who passes; the signals reorder passers only. No usage
+ * weight, not a hundred recorded fetches, may lift a candidate over
  * MIN_SCORE, because a usage signal that could decide would make the ranking
  * drift toward whatever was suggested early: suggested → fetched → weighted
  * → suggested again, forever plausibly, never relevantly.
@@ -312,49 +287,25 @@ export class BoostedSuggestionScorer implements SuggestionScorer {
     if (passers.length === 0) return [];
 
     const byKey = new Map(candidates.map((candidate) => [`${candidate.type}/${candidate.id}`, candidate]));
-    // Edge endpoints are raw memory ids — the graph never carries skills.
-    const anchorIds = new Set(passers.filter((passer) => passer.type === 'memory').map((passer) => passer.id));
-    const edges = new Set(this.deps.getMemoryEdges().map((edge) => `${edge.fromId} ${edge.toId}`));
-    const workspace = ctx?.sessionId ? this.deps.getWorkspacePlanIds(ctx.sessionId) : new Set<string>();
     const promptTerms = usageTerms(prompt);
-    const now = Date.now();
 
     const ranked: ScoredSuggestion[] = [];
     for (const passer of passers) {
       const candidate = byKey.get(`${passer.type}/${passer.id}`);
       if (!candidate) continue;
 
-      let adjacentAnchors = 0;
-      if (passer.type === 'memory') {
-        for (const anchorId of anchorIds) {
-          if (anchorId === passer.id) continue;
-          if (edges.has(`${passer.id} ${anchorId}`) || edges.has(`${anchorId} ${passer.id}`)) {
-            adjacentAnchors += 1;
-          }
-        }
-      }
-      if (candidate.planId && workspace.has(candidate.planId)) adjacentAnchors += 1;
-
-      const adjacency = Math.min(adjacentAnchors * this.weights.adjacencyPerAnchor, this.weights.adjacencyMax);
-      // Scope distinguishes project-bound from global among skills; memories
-      // are already pre-filtered to the project, so the signal is theirs
-      // by construction and stays 0. Absent `allProjects` is UNKNOWN, not
+      // Absent `allProjects` is UNKNOWN, not
       // scoped — the scorer never guesses, so it boosts nothing.
-      const scope = candidate.type === 'skill' && candidate.allProjects === false ? this.weights.scope : 0;
-      const ageDays = candidate.createdAt === undefined ? Infinity : (now - candidate.createdAt) / (24 * 60 * 60 * 1000);
-      const recency = Number.isFinite(ageDays)
-        ? this.weights.recencyMax * Math.max(0, 1 - ageDays / (this.weights.recencyWindowDays || 1))
-        : 0;
+      const scope = candidate.allProjects === false ? this.weights.scope : 0;
       const usage = Math.min(
         this.deps.usageBoost(`${passer.type}/${passer.id}`, promptTerms, ctx?.projectId ?? null) * this.weights.usagePerCooccurrence,
         this.weights.usageMax,
       );
 
-      const final = passer.score + adjacency + scope + recency + usage;
+      const final = passer.score + scope + usage;
       logger.debug(
         `[HookSuggestSignals] ${passer.type}/${passer.id} base=${passer.score.toFixed(2)} ` +
-        `adjacency=${adjacency.toFixed(2)} scope=${scope.toFixed(2)} usage=${usage.toFixed(2)} ` +
-        `recency=${recency.toFixed(2)} final=${final.toFixed(2)}`,
+        `scope=${scope.toFixed(2)} usage=${usage.toFixed(2)} final=${final.toFixed(2)}`,
       );
       ranked.push({ type: passer.type, id: passer.id, name: passer.name, score: final });
     }
@@ -370,16 +321,10 @@ export class BoostedSuggestionScorer implements SuggestionScorer {
 
 export interface SuggestionServiceDeps {
   /**
-   * Live read of the scoreable candidates (pre-filtered): what the project
-   * shares, plus what belongs to the asking session alone.
+   * Live read of the skills visible to the session's project.
    */
   getCandidates: (projectId: string | null, sessionId: string) => SuggestionCandidate[];
-  /**
-   * Auto-recall switch, read live. False = memory candidates are never hinted;
-   * skill hints are unaffected. Absent = on.
-   */
-  memoriesEnabled?: () => boolean;
-  /** Swap the backend (tests, G5 graph ranking). Defaults to BM25. */
+  /** Swap the skill-only backend for tests. Defaults to BM25. */
   scorer?: SuggestionScorer;
   /**
    * G5 usage feedback: called with the tuples actually sent and the prompt's
@@ -437,9 +382,7 @@ export class SuggestionService {
     if (!prompt.trim()) return null;
     const startedAt = this.now();
 
-    const recall = this.deps.memoriesEnabled?.() ?? true;
-    const candidates = this.deps.getCandidates(projectId, sessionId)
-      .filter((candidate) => recall || candidate.type !== 'memory');
+    const candidates = this.deps.getCandidates(projectId, sessionId);
     if (candidates.length === 0) return null;
 
     const seen = this.suggested.get(sessionId);
@@ -505,8 +448,8 @@ export class SuggestionService {
   }
 
   /**
-   * One pointer: `type/id (name)`. The id is the ADDRESS — it is what
-   * skill_get / memory_get take, and names are not unique. The name is the
+   * One pointer: `skill/id (name)`. The id is the ADDRESS — it is what
+   * skill_get takes, and names are not unique. The name is the
    * LABEL — what lets the recipient judge relevance WITHOUT fetching, which
    * a bare UUID never can. It is appended only when it adds information the
    * id lacks (never `skill/graphify (graphify)`) and never carries the

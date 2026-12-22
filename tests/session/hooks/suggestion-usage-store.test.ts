@@ -37,6 +37,75 @@ describe('usageTerms', () => {
   });
 });
 
+describe('retained memory hint usage', () => {
+  it('loads old memory rows, preserves them on a normal save, and resets usage', () => {
+    const dir = freshDir();
+    const file = join(dir, 'suggestion-usage.json');
+    const oldWeight = { salvage: 3, cache: 2 };
+
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, JSON.stringify({
+        version: 2,
+        projects: {
+          'project-a': {
+            weights: { 'memory/old-note': oldWeight },
+            recent: [{ at: 100, key: 'memory/old-note' }],
+          },
+        },
+        legacy: { weights: {}, recent: [] },
+        hits: { 'memory/old-note': { sent: 2, fetched: 1 } },
+      }), 'utf8');
+
+      const store = new SuggestionUsageStore({ configDir: dir });
+      expect(store.snapshot().projects['project-a']?.weights['memory/old-note']).toEqual(oldWeight);
+      store.noteSuggestion('s1', ['skill/guide'], ['guide'], 'project-a');
+
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      expect(saved.projects['project-a'].weights['memory/old-note']).toEqual(oldWeight);
+      expect(saved.projects['project-a'].recent).toContainEqual({ at: 100, key: 'memory/old-note' });
+      expect(saved.hits['memory/old-note']).toEqual({ sent: 2, fetched: 1 });
+
+      store.reset();
+      expect(existsSync(file)).toBe(false);
+      expect(store.snapshot()).toMatchObject({ projects: {}, legacy: { weights: {}, recent: [] }, hits: {} });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a memory-only legacy file resettable without resolved memory bodies', () => {
+    const dir = freshDir();
+    const file = join(dir, 'suggestion-usage.json');
+
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, JSON.stringify({
+        version: 2,
+        projects: {
+          'project-a': {
+            weights: { 'memory/old-note': { legacy: 2 } },
+            recent: [{ at: 100, key: 'memory/old-note' }],
+          },
+        },
+        legacy: { weights: {}, recent: [] },
+        hits: { 'memory/old-note': { sent: 1, fetched: 1 } },
+      }), 'utf8');
+
+      const store = new SuggestionUsageStore({ configDir: dir });
+      const summary = summarizeSuggestionUsage(store.snapshot(), [], () => null);
+      expect(summary.items).toMatchObject([{ type: 'memory', key: 'memory/old-note', name: 'memory/old-note' }]);
+      expect(summary.items).toHaveLength(1);
+
+      store.reset();
+      expect(existsSync(file)).toBe(false);
+      expect(store.isEmpty()).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('SuggestionUsageStore', () => {
   it('round-trips learned weights through disk', () => {
     const dir = freshDir();

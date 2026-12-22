@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContextInjector, type ContextInjectorDeps } from '../../../src/session/hooks/context-injector';
 import type { HookEvent } from '../../../src/session/hooks/hook-normaliser';
+import { createSuggestionCandidateSource } from '../../../src/session/hooks/suggestion-candidates';
 import { SuggestionService } from '../../../src/session/hooks/suggestion-scorer';
 import type { SessionInfo } from '../../../src/types/session';
 import type { SessionTodo } from '../../../src/types/todo';
@@ -583,20 +584,20 @@ describe('UserPromptSubmit', () => {
   });
 
   it('passes the rules AND the pointer together for an envelope prompt', async () => {
-    const { injector } = makeInjector({ suggest: async () => 'possibly related: memory/x' });
+    const { injector } = makeInjector({ suggest: async () => 'possibly related: skill/x' });
     const result = await injector.respond(
       hookEvent({ event: 'UserPromptSubmit', prompt: '[HELM_MSG]{"type":"inter_llm_message"}hi' }),
     );
     const context = contextOf(result!.body);
     expect(context).toContain('[HELM_MSG_RULES]');
-    expect(context).toContain('possibly related: memory/x');
+    expect(context).toContain('possibly related: skill/x');
   });
 
   it('promptContext returns the injection as plain text (the API-tool path)', async () => {
-    const { injector } = makeInjector({ suggest: async () => 'possibly related: memory/x' });
+    const { injector } = makeInjector({ suggest: async () => 'possibly related: skill/x' });
     const text = await injector.promptContext('s1', '[HELM_MSG]{"type":"inter_llm_message"}hi');
     expect(text).toContain('[HELM_MSG_RULES]');
-    expect(text).toContain('possibly related: memory/x');
+    expect(text).toContain('possibly related: skill/x');
   });
 
   // Regression: a local model spent ~100 s of tool calls hunting for
@@ -604,17 +605,22 @@ describe('UserPromptSubmit', () => {
   it('promptContext drops hints whose tool the session cannot call', async () => {
     const { injector } = makeInjector(
       {
-        suggest: async () => 'possibly related: memory/x',
+        suggest: async () => 'possibly related: skill/x',
         getMission: () => undefined,
         getStartablePlans: () => [{ humanId: 'P-1', title: 'plan', status: 'planned' }],
       },
       {},
     );
     expect(await injector.promptContext('s1', 'hi', new Set(['Read']))).toBeNull();
-    const withTools = await injector.promptContext('s1', 'hi', new Set(['memory_get', 'session_mission_set', 'session_plan_claim']));
-    expect(withTools).toContain('possibly related: memory/x');
+    const withTools = await injector.promptContext('s1', 'hi', new Set(['skill_get', 'session_mission_set', 'session_plan_claim']));
+    expect(withTools).toContain('possibly related: skill/x');
     expect(withTools).toContain('No mission set');
     expect(withTools).toContain('P-1');
+  });
+
+  it('does not show a skill hint when only memory_get is available', async () => {
+    const { injector } = makeInjector({ suggest: async () => 'possibly related: skill/x' }, {});
+    expect(await injector.promptContext('s1', 'hi', new Set(['memory_get']))).toBeNull();
   });
 
   it('promptContext keeps a set mission as a plain fact when the session cannot change it', async () => {
@@ -674,6 +680,29 @@ describe('UserPromptSubmit', () => {
     );
     expect(contextOf(result!.body)).toBe('possibly related: skill/graphify');
   });
+
+  it('keeps real skill suggestions on UserPromptSubmit and SubagentStart', async () => {
+    const makeSuggest = () => {
+      const source = createSuggestionCandidateSource({
+        listSkills: () => [{
+          id: 'graphify', name: 'graphify',
+          description: 'Turn notes into a clustered knowledge graph. Trigger: /graphify',
+          allProjects: true,
+        }],
+      });
+      const service = new SuggestionService({ getCandidates: source });
+      return (sessionId: string, prompt: string, projectId: string | null) => service.suggest(sessionId, prompt, projectId);
+    };
+    const prompt = 'graphify these project notes';
+    const normal = makeInjector({ suggest: makeSuggest() });
+    const normalResult = await normal.injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt }));
+    expect(contextOf(normalResult?.body)).toContain('possibly related: skill/graphify');
+
+    const subagent = makeInjector({ suggest: makeSuggest() });
+    await subagent.injector.respond(hookEvent({ event: 'PreToolUse', toolName: 'Agent', toolInput: { prompt } }));
+    const subagentResult = await subagent.injector.respond(hookEvent({ event: 'SubagentStart', agentType: 'Explore', agentId: 'a1' }));
+    expect(contextOf(subagentResult?.body)).toContain('possibly related: skill/graphify');
+  });
 });
 
 describe('UserPromptSubmit reminder delivery modes (G9)', () => {
@@ -708,29 +737,29 @@ describe('UserPromptSubmit reminder delivery modes (G9)', () => {
 
 });
 
-describe('SubagentStart memory injection', () => {
+describe('SubagentStart skill hints', () => {
   const spawn = (prompt: string, toolName = 'Agent') =>
     hookEvent({ event: 'PreToolUse', toolName, toolInput: { prompt, subagent_type: 'Explore' } });
   const start = () => hookEvent({ event: 'SubagentStart', agentType: 'Explore', agentId: 'a1' });
 
-  it('recalls memories for the subagent from the parent Agent prompt', async () => {
+  it('uses the parent Agent prompt for the subagent hint', async () => {
     const { injector, calls } = makeInjector({
       suggest: async (sessionId, prompt, projectId) => {
         calls.suggest.push([sessionId, prompt, projectId]);
-        return prompt === 'find the hook receiver' ? 'memory/m1 (Hook receiver notes)' : null;
+        return prompt === 'find the hook receiver' ? 'possibly related: skill/hook-guide' : null;
       },
     });
     await injector.respond(spawn('find the hook receiver'));
     const result = await injector.respond(start());
     expect(calls.suggest).toContainEqual(['s1', 'find the hook receiver', 'project-1']);
     expect(result?.body).toMatchObject({ hookSpecificOutput: { hookEventName: 'SubagentStart' } });
-    expect(contextOf(result?.body)).toContain('memory/m1 (Hook receiver notes)');
+    expect(contextOf(result?.body)).toContain('possibly related: skill/hook-guide');
   });
 
   it('accepts the legacy Task tool name', async () => {
-    const { injector } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
+    const { injector } = makeInjector({ suggest: async () => 'possibly related: skill/x' });
     await injector.respond(spawn('scan', 'Task'));
-    expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/m1');
+    expect(contextOf((await injector.respond(start()))?.body)).toContain('possibly related: skill/x');
   });
 
   it.each([
@@ -740,22 +769,22 @@ describe('SubagentStart memory injection', () => {
     ['copilot', 'task', { description: 'short', prompt: 'full copilot task' }, 'full copilot task'],
   ] as const)('queues the %s %s spawn prompt for its SubagentStart', async (cli, toolName, toolInput, expected) => {
     const seen: string[] = [];
-    const { injector } = makeInjector({ suggest: async (_s, prompt) => { seen.push(prompt); return 'memory/m1 (x)'; } });
+    const { injector } = makeInjector({ suggest: async (_s, prompt) => { seen.push(prompt); return 'possibly related: skill/x'; } });
     await injector.respond(hookEvent({ cli, event: 'PreToolUse', toolName, toolInput: { ...toolInput } }));
     const result = await injector.respond(hookEvent({ cli, event: 'SubagentStart' }));
     expect(seen).toEqual([expected]);
-    expect(contextOf(result?.body)).toContain('memory/m1');
+    expect(contextOf(result?.body)).toContain('possibly related: skill/x');
   });
 
   it("ignores another CLI's spawn tool name", async () => {
-    const { injector, calls } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
+    const { injector, calls } = makeInjector({ suggest: async () => 'possibly related: skill/x' });
     await injector.respond(hookEvent({ cli: 'codex', event: 'PreToolUse', toolName: 'Agent', toolInput: { prompt: 'x' } }));
     expect(await injector.respond(hookEvent({ cli: 'codex', event: 'SubagentStart' }))).toBeNull();
     expect(calls.suggest).toEqual([]);
   });
 
   it('says nothing when no Agent prompt was seen', async () => {
-    const { injector, calls } = makeInjector({ suggest: async () => 'memory/m1 (x)' });
+    const { injector, calls } = makeInjector({ suggest: async () => 'possibly related: skill/x' });
     expect(await injector.respond(start())).toBeNull();
     expect(calls.suggest).toEqual([]);
   });
@@ -768,11 +797,11 @@ describe('SubagentStart memory injection', () => {
 
   it('uses each stored prompt once, in spawn order', async () => {
     const seen: string[] = [];
-    const { injector } = makeInjector({ suggest: async (_s, prompt) => { seen.push(prompt); return `memory/${prompt} (t)`; } });
+    const { injector } = makeInjector({ suggest: async (_s, prompt) => { seen.push(prompt); return `possibly related: skill/${prompt}`; } });
     await injector.respond(spawn('first'));
     await injector.respond(spawn('second'));
-    expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/first');
-    expect(contextOf((await injector.respond(start()))?.body)).toContain('memory/second');
+    expect(contextOf((await injector.respond(start()))?.body)).toContain('possibly related: skill/first');
+    expect(contextOf((await injector.respond(start()))?.body)).toContain('possibly related: skill/second');
     expect(await injector.respond(start())).toBeNull();
     expect(seen).toEqual(['first', 'second']);
   });
@@ -780,7 +809,7 @@ describe('SubagentStart memory injection', () => {
   it('gives the subagent no parent-scoped context: no red alert, no mission or todos', async () => {
     const { injector } = makeInjector(
       {
-        suggest: async () => 'memory/m1 (x)',
+        suggest: async () => 'possibly related: skill/x',
         getContextLimits: () => ({ amber: 50, red: 90 } as never),
         getMission: () => ({ text: 'PARENT MISSION', updatedAt: 1 } as never),
         getTodos: () => [],
@@ -789,7 +818,7 @@ describe('SubagentStart memory injection', () => {
     );
     await injector.respond(spawn('scan'));
     const context = contextOf((await injector.respond(start()))?.body);
-    expect(context).toContain('memory/m1');
+    expect(context).toContain('possibly related: skill/x');
     expect(context).not.toContain('RED');
     expect(context).not.toContain('PARENT MISSION');
     expect(context).not.toContain('HELM_TODOS');
@@ -801,7 +830,7 @@ describe('PostToolUse', () => {
   // noise and cycled the catalog. Only the prompt path hints.
   it.each(['claude', 'codex', 'copilot'] as const)('never hints for %s', async (cli) => {
     let asked = 0;
-    const { injector } = makeInjector({ suggest: async () => { asked += 1; return 'possibly related: memory/m1'; } });
+    const { injector } = makeInjector({ suggest: async () => { asked += 1; return 'possibly related: skill/m1'; } });
     const result = await injector.respond(hookEvent({
       cli,
       event: 'PostToolUse',
@@ -809,7 +838,7 @@ describe('PostToolUse', () => {
       toolInput: { file_path: '/repo/charger.ts' },
       toolResponse: 'RS485 charger baud rate is 9600',
     }));
-    expect(JSON.stringify(result ?? {})).not.toContain('memory/m1');
+    expect(JSON.stringify(result ?? {})).not.toContain('skill/m1');
     expect(asked).toBe(0);
   });
 
@@ -1666,19 +1695,13 @@ describe('manifesto upkeep ([HELM_MANIFESTO])', () => {
     expect(context ?? '').not.toContain('[HELM_MANIFESTO]');
   });
 
-  it('adds the ideas line beside the manifesto reminder only while the setting is on', async () => {
-    let enabled = true;
-    const { injector } = withArtifacts({ isIdeaPromptEnabled: () => enabled });
+  it('does not add the retired idea line when the old setting is supplied', async () => {
+    const legacyOverrides = { isIdeaPromptEnabled: () => true } as unknown as Partial<ContextInjectorDeps>;
+    const { injector } = withArtifacts(legacyOverrides);
     const can = new Set([...tools, 'memory_create']);
-    const [on] = await prompts(injector, 1, can);
-    expect(on).toContain('[HELM_IDEAS]');
-    expect(on).toContain('kind="idea"');
-    const quiet = await prompts(injector, 9, can);
-    expect(quiet.some(c => c?.includes('[HELM_IDEAS]'))).toBe(false);
-    enabled = false;
-    const [off] = await prompts(injector, 1, can);
-    expect(off).toContain('[HELM_MANIFESTO]');
-    expect(off).not.toContain('[HELM_IDEAS]');
+    const [context] = await prompts(injector, 1, can);
+    expect(context).toContain('[HELM_MANIFESTO]');
+    expect(context).not.toContain('[HELM_IDEAS]');
   });
 
   it('respects a user override of the reminder text', async () => {

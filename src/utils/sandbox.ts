@@ -227,7 +227,6 @@ export const SEED_ALLOWED_SETTINGS_KEYS = [
   'suggestionScoring',
   'reminderDelivery',
   'hookInjections',
-  'autoMemory',
   'dreaming',
 ] as const;
 

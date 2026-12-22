@@ -30,7 +30,7 @@ graph LR
 
 Nav groups:
 - **Sessions:** Tools, Roles, Session list, Bindings, Chip actions.
-- **Knowledge:** Projects, Skills, Auto memory, Dreaming.
+- **Knowledge:** Projects, Skills, Dreaming. Skills also contains Suggestion learning.
 - **Connections:** Mobile, Fleet, MCP server, CLI integrations.
 - **System:** Profiles, Operator, Voice, Updates, Scheduled tasks.
 

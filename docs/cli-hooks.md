@@ -489,13 +489,13 @@ built per prompt and discarded. The query is the prompt after the transcript
 strip (`cleanText` in `transcript-strip.ts`): the `[HELM_MSG]` envelope JSON,
 injected `HELM_*` blocks, hook lines and `<system-reminder>` text are removed,
 because their ids and JSON keys out-voted the human text on partial matches.
-The payload is `(type/id (name))` TUPLES ONLY:
+The payload is skill-pointer TUPLES ONLY:
 
 ```
-possibly related: skill/graphify, memory/f412c44b (helm-chain-stall-recovery)
+possibly related: skill/graphify
 ```
 
-The id is the ADDRESS — it is what `skill_get` / `memory_get` take, and names
+The id is the ADDRESS — it is what `skill_get` takes, and names
 are not unique. The name is the LABEL — without it a pointer is a bare UUID
 the recipient must FETCH just to judge relevance, which is the exact cost the
 tuples-only design exists to avoid (G7). The name is appended only when it
@@ -504,17 +504,15 @@ adds information the id lacks (`skill/graphify` never renders as
 `()`. Names never carry the characters that build the line format (comma,
 parens, newline), so a name cannot forge another tuple.
 
-The agent fetches what it wants via `skill_get` / `memory_get`, or ignores it.
+The agent fetches what it wants via `skill_get`, or ignores it.
 A miss costs nothing; a hit costs ~15 tokens. There is no "inject body" tier
 to tune and never will be. A prompt that NAMES a candidate bypasses scoring.
 Caps: top-1 (a second-best hint is usually noise), 400 bytes — a cap that bites drops whole pointers, never splits
 one; once per item per session; below threshold sends
 nothing (that is the common case and it must be free). Candidates are
-pre-filtered (`src/session/hooks/suggestion-candidates.ts`): skills visible
-to the session's project, that project's live (non-dormant) memories, and
-the asking session's own session-bound memories — never another session's
-(see [auto-memory.md](auto-memory.md#auto-recall)). `Trigger:` phrases declared in a
-description (`Trigger: /graphify`) beat any inference. Known, accepted
+pre-filtered (`src/session/hooks/suggestion-candidates.ts`) to skills visible
+to the session's project. `Trigger:` phrases declared in a description
+(`Trigger: /graphify`) beat any inference. Known, accepted
 weakness: BM25 misses oblique phrasing; revisit only with evidence from real
 use.
 
@@ -624,17 +622,17 @@ BM25 — still no model, no download, no network, no background index (scoring
 is on demand, decided for G4/G5 and not re-derived here):
 
 ```
-final = base(BM25) + adjacency + scope + recency + usage
+final = base(BM25) + scope + usage
 ```
 
 Every contribution is on the log line
-(`[HookSuggestSignals] skill/x base=… adjacency=… scope=… usage=… recency=… final=…`)
+(`[HookSuggestSignals] skill/x base=… scope=… usage=… final=…`)
 — explainability is the entire reason this exists instead of a model, so
 there is no opaque blend.
 
 **THE RULE, decided and pinned by tests: the threshold is BM25's job.** The
 base decides who passes `MIN_SCORE`; the signals **reorder passers only**.
-No signal — not adjacency, not a hundred recorded fetches — may lift a
+No signal — not a hundred recorded fetches — may lift a
 candidate over the line. A signal that could decide would create a
 self-reinforcing loop: an item gets suggested, being visible makes it more
 likely to be fetched, being fetched raises its weight, which makes it
@@ -649,20 +647,15 @@ deliberate follow-up with a number attached.
 flowchart LR
     P[prompt] --> B["BM25 base<br/>threshold = BM25's job"]
     B -->|"passers only"| S{G5 boosts}
-    G1["memory_graph edges<br/>to passers"] --> S
-    G2["workspace: claimed plan,<br/>sequence siblings"] --> S
     S1["scope: project-scoped<br/>skill over global"] --> S
-    S2["recency: age decay<br/>over the window"] --> S
-    S3["usage: fetched-after-suggested<br/>co-occurrence weights"] --> S
+    S2["usage: fetched-after-suggested<br/>co-occurrence weights"] --> S
     S --> F["re-sorted passers →<br/>top-3 / 400-byte tuples"]
 ```
 
 | Signal | Evidence | Default | Configuration |
 |--------|----------|---------|---------------|
-| adjacency | memory_graph edge to a passer; workspace membership (a memory whose `planId` is the claimed plan or a sequence sibling) | +1.0 per anchor, cap 2.0 | `suggestionScoring.adjacencyPerAnchor` / `adjacencyMax` |
-| scope | project-scoped (`allProjects: false`) skill over an equal global one; memories are pre-filtered to the project, so the signal is not theirs | +0.75 | `suggestionScoring.scope` |
-| recency | linear age decay of a memory's `createdAt` to 0 over the window | 0.75 max over 30 days | `suggestionScoring.recencyMax` / `recencyWindowDays` |
-| usage | co-occurrence counts between the item and the prompt's usable terms | +1.0 per count, cap 2.0 | `suggestionScoring.usagePerCooccurrence` / `usageMax` |
+| scope | project-scoped (`allProjects: false`) skill over an equal global one | +0.75 | `suggestionScoring.scope` |
+| usage | co-occurrence counts between a skill and the prompt's usable terms | +1.0 per count, cap 2.0 | `suggestionScoring.usagePerCooccurrence` / `usageMax` |
 
 Weights are configuration, not buried magic: the `suggestionScoring` section
 of the user's `settings.yaml` overrides any field, absent fields use the
@@ -676,19 +669,21 @@ stopword-stripped. **Prompt text is never recorded**: no sentences, no
 messages, no transcript. That is stated here deliberately — a silent prompt
 log would be a nasty surprise for a user.
 
-The loop is narrow. When a suggestion payload goes out, the suggester notes
-the sent tuples and the prompt's usable terms (in memory only). When the MCP
-dispatcher sees `skill_get` / `memory_get` succeed for one of those tuples,
-within a 15-minute window, the co-occurrence counts increment; anything else
+The loop is narrow. Current suggestion payloads contain skill tuples. When a
+payload goes out, the suggester notes the sent tuples and the prompt's usable
+terms (in memory only). When the MCP dispatcher sees `skill_get` succeed for
+one of those tuples within a 15-minute window, the co-occurrence counts
+increment; anything else
 — fetches with no matching suggestion, fetches long after, peers Helm cannot
 identify, failed fetches — records nothing.
 
 - Storage: one JSON file, `<configDir>/suggestion-usage.json` (the per-user
   app-data dir — never the repo, invariant 4), partitioned by project ID.
   Every write is fail-open. Version-1 global feedback migrates to the
-  `unattributed-legacy` partition and remains visible, but never affects a
-  project's ranking. Sessions without a resolvable project neither record nor
-  receive a learned usage boost.
+  `unattributed-legacy` partition and never affects a project's ranking.
+  Existing rows for retired suggestion types remain in the file during normal
+  writes; the Skills page only shows skill rows. Sessions without a resolvable
+  project neither record nor receive a learned usage boost.
 - Hit rate: every item in a sent payload counts as `sent`; the first
   correlated fetch of it (same session, within the window, any project or
   none) counts as `fetched`, so a re-read is not a second hit. Pending hints
@@ -697,16 +692,15 @@ identify, failed fetches — records nothing.
   the pane's summary (`hooks:getSuggestionUsage`) reports `sent`, `fetched`
   and `hitRate` overall and per item — the measure of whether a scoring
   change actually helps. Reset clears them too.
-- Inspect and reset: Settings → Auto memory → "Suggestion learning" shows all
-  learned items in a searchable master/detail view. The type chips filter
-  memories, skills, or both; the project selector can report across projects,
-  inspect one project, or inspect Unattributed legacy. All-project reporting
-  does not combine learning for scoring: each suggestion reads only its own
-  project's partition. The detail shows association counts, topic terms, and
-  recent correlated fetch times. Reset all clears every partition after a
-  confirmation.
-- Fresh install: no history → every usage boost is 0, no links means no
-  adjacency, and all-zero signals produce output **identical to bare G4** —
+- Inspect and reset: Settings → Skills → Suggestion learning shows skill rows
+  in a searchable master/detail view. The project selector can report across
+  projects, inspect one project, or inspect Unattributed legacy. All-project
+  reporting does not combine learning for scoring: each suggestion reads only
+  its own project's partition. The detail shows association counts, topic
+  terms, and recent correlated fetch times. Reset all clears every partition,
+  including retained historical rows, after a confirmation.
+- Fresh install: no history → every usage boost is 0, and all-zero signals
+  produce output **identical to bare G4** —
   pinned by a whole-layer regression test, not just a unit.
 
 ## Config locations (user-level, install once)

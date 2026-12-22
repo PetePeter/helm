@@ -230,8 +230,8 @@ graph LR
   `HookReceiver` stream. Activity dots, attention flash and plan settlement
   therefore behave as they do for a hooked CLI.
 - **Injected context without a shim.** A CLI gets its per-prompt context in the
-  hook reply: inter-session rules, the `[HELM_MISSION]` line, "possibly
-  related" memory and skill pointers, and nudges. An API turn asks the same
+  hook reply: inter-session rules, the `[HELM_MISSION]` line, a "possibly
+  related" skill pointer, and nudges. An API turn asks the same
   `ContextInjector.promptContext` for that text and appends it after
   `<helm_context>`. If the injector fails, the turn runs without the hints.
 

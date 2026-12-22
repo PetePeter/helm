@@ -147,9 +147,7 @@ flowchart LR
   than keeping it as a `missing` marker that would disclose its id.
 - **Not in the project's shared pool.** `listProjectRecords` and the dream's
   faded/salient lists leave bound memories out (a dream gets them as a
-  separate `bound` list). Prompt hints add back only the
-  asking session's own (`listBoundForSession`), see
-  [auto-memory.md](auto-memory.md#auto-recall).
+  separate `bound` list).
 - **Lifetime.** A bound memory in a project outlives its session, so the next
   dream can still digest it. One written by a project-less session goes with
   that session, as any session-private memory does.

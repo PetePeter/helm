@@ -1,42 +1,34 @@
 <script setup lang="ts">
 import { sortByName } from '../../../utils/sort-by-name.js';
 import AppButton from '../../common/AppButton.vue';
-/** Project-scoped feedback used to reorder relevant memory and skill hints. */
+/** Project-scoped feedback used to reorder relevant skill hints. */
 import { computed, onMounted, ref, watch } from 'vue';
 import { configClient } from '../../../ipc/clients.js';
 import MasterDetail, { type MasterDetailItem } from '../primitives/MasterDetail.vue';
 import { UNATTRIBUTED_SCOPE_ID, type SuggestionUsageItemSummary, type SuggestionUsageSummary } from '../../../../src/types/suggestion-usage.js';
 
-type TypeFilter = 'both' | 'skill' | 'memory';
-
 const usage = ref<SuggestionUsageSummary | null>(null);
 const loading = ref(true);
 const error = ref('');
 const resetting = ref(false);
-const typeFilter = ref<TypeFilter>('both');
 const projectFilter = ref('all');
 const search = ref('');
 const selectedId = ref<string | null>(null);
 
-const typeFilters: Array<{ id: TypeFilter; label: string }> = [
-  { id: 'both', label: 'Both' },
-  { id: 'skill', label: 'Skill' },
-  { id: 'memory', label: 'Memory' },
-];
+const skillItems = computed(() => (usage.value?.items ?? []).filter((item) => item.type === 'skill'));
 
 const projectOptions = computed(() => [
   { id: 'all', name: 'All projects' },
   ...sortByName((usage.value?.projects ?? []).map(({ id, name }) => ({ id, name }))),
-  ...((usage.value?.items.some((item) => item.projects.some(({ id }) => id === UNATTRIBUTED_SCOPE_ID)))
+  ...((skillItems.value.some((item) => item.projects.some(({ id }) => id === UNATTRIBUTED_SCOPE_ID)))
     ? [{ id: UNATTRIBUTED_SCOPE_ID, name: 'Unattributed legacy' }]
     : []),
 ]);
 
 const filteredItems = computed(() => {
   const query = search.value.trim().toLowerCase();
-  return (usage.value?.items ?? []).filter((item) => {
+  return skillItems.value.filter((item) => {
     if (projectFilter.value !== 'all' && !item.projects.some(({ id }) => id === projectFilter.value)) return false;
-    if (typeFilter.value !== 'both' && item.type !== typeFilter.value) return false;
     if (!query) return true;
     return [item.name, item.key, ...item.projects.map(({ name }) => name), ...item.topTerms.map(({ term }) => term)]
       .some((value) => value.toLowerCase().includes(query));
@@ -102,22 +94,11 @@ onMounted(() => { void loadUsage(); });
     <header class="suggestion-learning__header">
       <div>
         <h3>Suggestion learning</h3>
-        <p>See what memory and skill fetches have taught Helm. Feedback changes hint order only within its project.</p>
+        <p>See which skill suggestions are fetched. Feedback changes hint order only within its project.</p>
       </div>
     </header>
 
     <div class="suggestion-learning__filters">
-      <div class="suggestion-learning__chips" role="group" aria-label="Filter by item type">
-        <AppButton variant="secondary" size="sm"
-          v-for="filter in typeFilters"
-          :key="filter.id"
-          type="button"
-          class="focusable"
-          :class="{ 'suggestion-learning__chip--active': typeFilter === filter.id }"
-          :aria-pressed="typeFilter === filter.id"
-          @click="typeFilter = filter.id"
-        >{{ filter.label }}</AppButton>
-      </div>
       <label class="suggestion-learning__project">
         <span>Project</span>
         <select class="app-select app-select--secondary app-select--sm focusable" v-model="projectFilter" aria-label="Project scope">
@@ -165,7 +146,7 @@ onMounted(() => { void loadUsage(); });
           </section>
 
           <section class="suggestion-learning__group">
-            <h5>{{ selectedItem.type === 'skill' ? 'Skill' : 'Memory' }} text</h5>
+            <h5>Skill text</h5>
             <pre v-if="selectedItem.body" class="suggestion-learning__body">{{ selectedItem.body }}</pre>
             <p v-else class="suggestion-learning__empty">This item no longer exists.</p>
           </section>
@@ -206,8 +187,6 @@ onMounted(() => { void loadUsage(); });
   margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm);
 }
 .suggestion-learning__filters { display: flex; align-items: end; gap: var(--spacing-md); flex-wrap: wrap; }
-.suggestion-learning__chips { display: flex; gap: var(--spacing-xs); }
-.suggestion-learning__chip--active { border-color: var(--accent); color: var(--accent); background: var(--accent-tint); }
 .suggestion-learning__project, .suggestion-learning__search { display: flex; flex-direction: column; gap: var(--spacing-xs); color: var(--text-secondary); font-size: var(--font-size-xs); }
 .suggestion-learning__project select { min-width: 190px; text-align: left; }
 .suggestion-learning__search { flex: 1; min-width: 190px; }

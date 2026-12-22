@@ -28,10 +28,6 @@ import { defaultComfyUiMigrationFiles, migrateComfyUiToolDefaults } from './comf
 import { normalizeProjectPath, dirDisplayNameFromPath } from '../session/project-identity.js';
 import type { FilterPreferenceState, PlanFilterPreferences } from '../types/filter-preference.js';
 import type { GridMonitorPrefs } from '../types/grid.js';
-import {
-  DEFAULT_AUTO_MEMORY_SETTINGS,
-  type AutoMemorySettings,
-} from '../types/auto-memory.js';
 import { DEFAULT_DREAM_PROMPT, type DreamingSettings } from '../types/dreaming.js';
 import { migrateSavedDreamPrompt } from './dreaming-prompt-migration.js';
 import { INITIAL_PROMPT_MIGRATION_ID, markMigrationApplied, moveInitialPromptsToSessionStart, readAppliedMigrations } from './initial-prompt-migration.js';
@@ -452,7 +448,6 @@ export interface SettingsConfig {
   mobileLan?: MobileLanConfig;
   /** Voice operator singleton. Absent means the defaults, i.e. off. */
   operator?: OperatorConfig;
-  autoMemory?: Partial<AutoMemorySettings>;
   /** Dreaming: the global dream prompt override. Absent means the shipped prompt. */
   dreaming?: Partial<DreamingSettings>;
   /** Pre-rename key, read-only migration input for `fleet`. Never written. */
@@ -1261,39 +1256,27 @@ export class ConfigLoader {
 
   setHookInjectionOverrides(updates: Partial<Record<HookInjectionId, string | null>>): void {
     this.ensureLoaded();
-    const merged: HookInjectionOverrides = { ...this.getHookInjectionOverrides() };
+    const raw = this.settings!.hookInjections;
+    const merged: Record<string, unknown> = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? { ...raw }
+      : {};
+    for (const id of Object.keys(merged)) {
+      if (isHookInjectionId(id)) delete merged[id];
+    }
+    delete merged.ideasPrompt;
+    Object.assign(merged, this.getHookInjectionOverrides());
     for (const [id, value] of Object.entries(updates)) {
       if (!isHookInjectionId(id)) continue;
       if (value === null) delete merged[id];
       else if (typeof value === 'string' && value.length <= 10000) merged[id] = value;
     }
-    this.settings!.hookInjections = merged;
+    this.settings!.hookInjections = merged as HookInjectionOverrides;
     this.saveSettings();
   }
 
   resetHookInjectionOverrides(): void {
     this.ensureLoaded();
     delete this.settings!.hookInjections;
-    this.saveSettings();
-  }
-
-  getAutoMemoryConfig(): AutoMemorySettings {
-    const raw = this.settings?.autoMemory;
-    const section = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-    return {
-      autoRecall: typeof section.autoRecall === 'boolean' ? section.autoRecall : DEFAULT_AUTO_MEMORY_SETTINGS.autoRecall,
-      ideaPrompt: typeof section.ideaPrompt === 'boolean' ? section.ideaPrompt : DEFAULT_AUTO_MEMORY_SETTINGS.ideaPrompt,
-    };
-  }
-
-  setAutoMemoryConfig(updates: Partial<AutoMemorySettings>): void {
-    this.ensureLoaded();
-    const raw = this.settings?.autoMemory;
-    const next: Record<string, unknown> = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
-    for (const key of ['recordingModel', 'autoSave', 'judgePrompt']) delete next[key];
-    if (typeof updates.autoRecall === 'boolean') next.autoRecall = updates.autoRecall;
-    if (typeof updates.ideaPrompt === 'boolean') next.ideaPrompt = updates.ideaPrompt;
-    this.settings!.autoMemory = next;
     this.saveSettings();
   }
 

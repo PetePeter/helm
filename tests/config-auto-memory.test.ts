@@ -21,9 +21,9 @@ const CLI_TYPES = {
   [CLI_ID]: { id: CLI_ID, name: 'Shell', displayName: 'Shell', provider: null, spawnCommand: 'cmd.exe', headlessCommand: 'old', future: 9 },
 };
 
-function makeLoader(settings: Record<string, unknown> = {}): ConfigLoader {
+function makeLoader(settings: Record<string, unknown> = {}, cliTypes: Record<string, unknown> = CLI_TYPES): ConfigLoader {
   root ??= makeTempRoot('helm-auto-memory-');
-  writeYaml('cli-types.yaml', CLI_TYPES);
+  writeYaml('cli-types.yaml', cliTypes);
   writeYaml('bindings.yaml', {});
   writeYaml('settings.yaml', { hapticFeedback: true, notifications: true, escProtectionEnabled: true, ...settings });
   writeYaml('input-config.yaml', {});
@@ -38,25 +38,39 @@ function reload(): ConfigLoader {
   return loader;
 }
 
-describe('autoMemory settings', () => {
+describe('retired auto-memory data', () => {
   afterEach(() => {
     if (root) fs.rmSync(root, { recursive: true, force: true });
     root = undefined;
   });
 
-  it('defaults malformed switches to enabled', () => {
-    expect(makeLoader({ autoMemory: { autoRecall: null, ideaPrompt: 5 } }).getAutoMemoryConfig())
-      .toEqual({ autoRecall: true, ideaPrompt: true });
+  it('drops the named settings section on save and preserves other unknown settings', () => {
+    const loader = makeLoader({ autoMemory: { autoRecall: false, ideaPrompt: true }, futureSetting: { keep: 9 } });
+    loader.setReminderDelivery({ helmMsgRules: 'off' });
+
+    const saved = YAML.parse(fs.readFileSync(path.join(root!, 'settings.yaml'), 'utf8'));
+    expect(saved).not.toHaveProperty('autoMemory');
+    expect(saved.futureSetting).toEqual({ keep: 9 });
+    expect(saved.reminderDelivery).toMatchObject({ helmMsgRules: 'off' });
   });
 
-  it('changes one switch at a time and retires only named keys', () => {
-    const loader = makeLoader({ autoMemory: { recordingModel: API_ID, autoSave: true, judgePrompt: 'old', ideaPrompt: true, future: 8 } });
-    loader.setAutoMemoryConfig({ autoRecall: false });
-    expect(reload().getAutoMemoryConfig()).toEqual({ autoRecall: false, ideaPrompt: true });
-    loader.setAutoMemoryConfig({ ideaPrompt: false });
-    expect(reload().getAutoMemoryConfig()).toEqual({ autoRecall: false, ideaPrompt: false });
-    expect(YAML.parse(fs.readFileSync(path.join(root!, 'settings.yaml'), 'utf8')).autoMemory)
-      .toEqual({ autoRecall: false, ideaPrompt: false, future: 8 });
+  it('drops only ideasPrompt from CLI disabled injections on load and save', () => {
+    const cliTypes = {
+      [CLI_ID]: {
+        id: CLI_ID, name: 'Shell', displayName: 'Shell', provider: null, spawnCommand: 'cmd.exe',
+        disabledHookInjections: ['todosPrompt', 'ideasPrompt'],
+      },
+    };
+    const loader = makeLoader({}, cliTypes);
+
+    expect(loader.getCliTypeEntry(CLI_ID)?.disabledHookInjections).toEqual(['todosPrompt']);
+    expect(YAML.parse(fs.readFileSync(path.join(root!, 'cli-types.yaml'), 'utf8'))[CLI_ID].disabledHookInjections)
+      .toEqual(['todosPrompt']);
+
+    loader.updateCliType(CLI_ID, 'Shell', [], 0, { disabledHookInjections: ['etaPrompt', 'ideasPrompt', 'futureInjection'] });
+    expect(loader.getCliTypeEntry(CLI_ID)?.disabledHookInjections).toEqual(['etaPrompt', 'futureInjection']);
+    expect(YAML.parse(fs.readFileSync(path.join(root!, 'cli-types.yaml'), 'utf8'))[CLI_ID].disabledHookInjections)
+      .toEqual(['etaPrompt', 'futureInjection']);
   });
 
   it('drops legacy tool fields on save and retains extensions', () => {

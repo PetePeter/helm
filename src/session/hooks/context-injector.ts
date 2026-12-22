@@ -72,8 +72,6 @@ export interface ContextInjectorDeps {
   getStartablePlans(dirPath: string, sessionId?: string): ClaimedPlanSummary[];
   /** Persistent artifact context; every selected manifesto is included. */
   getManifestos?(sessionId: string): ManifestoSnapshot[];
-  /** Settings → Auto memory → Idea prompts. Absent = off. */
-  isIdeaPromptEnabled?(): boolean;
   /** Handover text pending across a compaction, when armed. */
   getHandover(sessionId: string): string | undefined;
   /** The handover just went out in SessionStart context; no paste needed. */
@@ -599,13 +597,11 @@ export class ContextInjector {
     const manifestoReminder = can('artifact_update') && !this.compactPending(session) ? this.manifestoReminder(session) : null;
     if (manifestoReminder) {
       parts.push(manifestoReminder);
-      // Same cadence as the manifesto reminder, so idea capture adds no prompts of its own.
-      if (can('memory_create') && this.deps.isIdeaPromptEnabled?.()) parts.push(this.injection(session, 'ideasPrompt'));
     }
 
     const projectId = session.workingDir ? this.deps.getProjectIdForDirectory(session.workingDir, session.id) : null;
     const pointer = await this.suggest(session.id, prompt, projectId);
-    if (pointer && (can('memory_get') || can('skill_get'))) parts.push(this.injection(session, 'suggestionPointer', { content: pointer }));
+    if (pointer && can('skill_get')) parts.push(this.injection(session, 'suggestionPointer', { content: pointer }));
 
     const nudge = this.oneShotNudges(session, can);
     if (nudge) parts.push(nudge);

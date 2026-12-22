@@ -168,14 +168,6 @@ export const HOOK_INJECTION_DEFINITIONS = [
       '[HELM_MANIFESTO] Manifesto "{{title}}" ({{id}}) has not changed in {{prompts}} prompts. If State, Decisions or Next moved, rewrite it now with artifact_update — it is all you keep across a compaction.',
   },
   {
-    id: 'ideasPrompt',
-    label: 'Idea capture reminder',
-    group: 'Prompt',
-    description: 'Rides with the manifesto reminder while Settings → Auto memory → Idea prompts is on.',
-    defaultTemplate:
-      '[HELM_IDEAS] A curiosity or spark of inspiration beyond this task? Save it with memory_create kind="idea", one per memory — never task notes; those belong in the manifesto.',
-  },
-  {
     id: 'etaPrompt',
     label: 'Session ETA',
     group: 'Prompt',
@@ -188,7 +180,7 @@ export const HOOK_INJECTION_DEFINITIONS = [
     label: 'Suggested context',
     group: 'Prompt',
     description:
-      'The hint-only skill or memory suggestions. Use {{content}} to include the generated suggestions.',
+      'The hint-only skill suggestions. Use {{content}} to include the generated suggestions.',
     defaultTemplate: '{{content}}',
   },
   {
