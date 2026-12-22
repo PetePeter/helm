@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decideHookPolicy } from '../../../src/session/hooks/hook-policy';
 import { BUILTIN_ROLES } from '../../../src/session/role-manager';
-import type { HookEvent } from '../../../src/session/hooks/hook-normaliser';
+import { normaliseHookEvent, type HookEvent } from '../../../src/session/hooks/hook-normaliser';
 import type { RoleDefinition } from '../../../src/types/factory';
 import type { SessionInfo } from '../../../src/types/session';
 
@@ -59,6 +59,22 @@ describe('write:worktree (worker)', () => {
     const patch = (...files: string[]) => ({ input: files.map(f => `*** Update File: ${f}\n@@\n-a\n+b`).join('\n') });
     expect(decide(pre('apply_patch', patch(join(WORKTREE, 'a.ts'), join(WORKTREE, 'b.ts')), { cli: 'codex' }), 'worker').decision).toBe('allow');
     expect(decide(pre('apply_patch', patch(join(WORKTREE, 'a.ts'), 'x:/other/b.ts'), { cli: 'codex' }), 'worker').decision).toBe('deny');
+  });
+
+  it.each([
+    ['preToolUse', 'toolName', 'toolArgs'],
+    ['PreToolUse', 'tool_name', 'tool_input'],
+  ])('reads a copilot apply_patch sent as bare patch text (%s)', (event, nameKey, inputKey) => {
+    const verdict = (...files: string[]) => {
+      const patch = ['*** Begin Patch', ...files.map(f => `*** Update File: ${f}\n@@\n-a\n+b`), '*** End Patch'].join('\n');
+      const hook = normaliseHookEvent({ cli: 'copilot', event, payload: { cwd: WORKTREE, [nameKey]: 'apply_patch', [inputKey]: patch } });
+      return decide(hook!, 'worker').decision;
+    };
+    expect(verdict('Sim.Tests\\Sim.Tests.csproj')).toBe('allow');
+    expect(verdict(join(WORKTREE, 'a.ts'))).toBe('allow');
+    expect(verdict('x:/other/b.ts')).toBe('deny');
+    expect(verdict('a.ts', '../../b.ts')).toBe('deny');
+    expect(verdict()).toBe('deny');
   });
 
   it('fails closed on a write whose target cannot be read', () => {
