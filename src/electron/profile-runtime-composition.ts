@@ -39,13 +39,8 @@ import { HelmSessionDeliveryService } from '../mcp/services/helm-session-deliver
 import { routeStartupExit, routeStartupPrompt, type StartupPromptRoutingDependencies } from '../session/startup-prompt-routing.js';
 import { logger } from '../utils/logger.js';
 import { HelmChatService } from '../mcp/services/helm-chat-service.js';
-import { AutoMemoryRecorder, splitTurns } from '../session/auto-memory-judge.js';
-import { CliAutoMemory } from '../session/cli-auto-memory.js';
 import { resolveConfiguredSpawnEnv } from '../session/configured-session-spawn.js';
-import { HeadlessCliRunner } from '../session/headless-cli-runner.js';
-import { apiSilentBackend, RecordingModelRunner } from '../session/silent-model-runner.js';
 import { SubagentTokenIngest } from '../session/subagent-token-ingest.js';
-import type { ApiSessionHost } from '../session/api/api-session-host.js';
 import type { ChatBroker } from '../session/chat/chat-broker.js';
 import { getProfileConfigDir } from '../utils/app-paths.js';
 import { createProfileRuntime } from './profile-runtime-factory.js';
@@ -68,7 +63,6 @@ export interface RegisterProfileServicesOptions {
   adminHandover: HandoverDelivery;
   chatBroker: ChatBroker;
   apiContextSize: (sessionId: string) => ApiSessionContextSize;
-  onTurnEnded: (userProfileId: string, sessionId: string) => void;
 }
 
 type QuickCompactHandler = (sessionId: string, prompt: string) => Promise<void>;
@@ -89,9 +83,6 @@ export class ProfileRuntimeComposition {
   readonly autoFreezers = new Map<string, AutoFreezer>();
   readonly keepWarmers = new Map<string, KeepWarmer>();
   readonly messNotifiers = new Map<string, MessNotifier>();
-  readonly recordingModelRunners = new Map<string, RecordingModelRunner>();
-  readonly autoMemoryRecorders = new Map<string, AutoMemoryRecorder>();
-  readonly cliAutoMemories = new Map<string, CliAutoMemory>();
   readonly subagentIngestors = new Map<string, SubagentTokenIngest>();
 
   private readonly deliveryServices = new Map<string, HelmSessionDeliveryService>();
@@ -103,7 +94,6 @@ export class ProfileRuntimeComposition {
   private readonly userProfileStore: UserProfileStore;
   private readonly appDataBase: string;
   private profileServices?: RegisterProfileServicesOptions;
-  private autoMemoryHost?: ApiSessionHost;
   private sessionRemovedHandler?: (runtime: ProfileRuntime, event: SessionRemovedEvent) => void;
   private scheduledTasksStarted = false;
   private disposed = false;
@@ -201,84 +191,9 @@ export class ProfileRuntimeComposition {
     this.registerSuggestions(runtime);
     this.subagentIngestors.set(profile.id, new SubagentTokenIngest(runtime.timeTracker, !runtime.timeTracker.hasSavedBaselines));
     if (this.profileServices) this.registerProfileServices(this.profileServices);
-    if (this.autoMemoryHost) this.registerAutoMemoryServices(this.autoMemoryHost);
     if (this.sessionRemovedHandler) this.registerSessionRemovedHandler(this.sessionRemovedHandler);
     if (this.scheduledTasksStarted) this.startRuntimeTimers(runtime);
     return runtime;
-  }
-
-  registerAutoMemoryServices(apiSessionHost: ApiSessionHost): void {
-    if (this.autoMemoryHost && this.autoMemoryHost !== apiSessionHost) throw new Error('Auto-memory services already use another API host');
-    this.autoMemoryHost = apiSessionHost;
-
-    for (const runtime of this.registry.all()) {
-      if (this.recordingModelRunners.has(runtime.userProfileId)) continue;
-      const configLoader = runtime.configLoader;
-      const runner = new RecordingModelRunner({
-        getRecordingModel: () => configLoader.getAutoMemoryConfig().recordingModel,
-        resolveModel: ref => {
-          const resolved = configLoader.resolveCliType(ref);
-          if (!resolved) return null;
-          const env = resolveConfiguredSpawnEnv(configLoader, resolved.id);
-          return resolved.config.api
-            ? { id: resolved.id, kind: 'api', api: resolved.config.api, env }
-            : { id: resolved.id, kind: 'cli', headlessCommand: resolved.config.headlessCommand, env };
-        },
-        backends: {
-          api: apiSilentBackend(apiSessionHost),
-          cli: new HeadlessCliRunner({
-            pty: this.ptyManager,
-            profileRuntime: runtime,
-            getWorkDir: runId => {
-              const projectDir = runtime.projectStore.list()
-                .flatMap(project => [project.canonicalPath, ...(project.alternatePaths ?? [])])
-                .find(path => {
-                  try { return statSync(path).isDirectory(); }
-                  catch { return false; }
-                });
-              return projectDir ? join(projectDir, '.helm-headless', runId) : '';
-            },
-          }),
-        },
-      });
-      const recorder = new AutoMemoryRecorder({
-        runner,
-        isEnabled: () => configLoader.getAutoMemoryConfig().autoSave,
-        getJudgePrompt: () => configLoader.getAutoMemoryConfig().judgePrompt,
-        isLive: sessionId => runtime.sessionManager.hasSession(sessionId),
-        getMission: sessionId => runtime.sessionManager.getSession(sessionId)?.mission?.text,
-        listBound: sessionId => runtime.memoryManager.listBoundForSession(sessionId),
-        create: (sessionId, memory) => {
-          runtime.memoryManager.createForSession(sessionId, { ...memory, sessionBound: true });
-        },
-        update: (sessionId, id, memory) => { runtime.memoryManager.updateForSession(sessionId, id, memory); },
-      });
-      const cliAutoMemory = new CliAutoMemory({
-        isEnabled: () => {
-          const { autoSave, recordingModel } = configLoader.getAutoMemoryConfig();
-          return autoSave && Boolean(recordingModel);
-        },
-        getTranscriptPath: sessionId => runtime.sessionManager.getSession(sessionId)?.cliTranscriptPath,
-        record: (sessionId, turns) => recorder.recordTurns(sessionId, turns),
-      });
-      this.recordingModelRunners.set(runtime.userProfileId, runner);
-      this.autoMemoryRecorders.set(runtime.userProfileId, recorder);
-      this.cliAutoMemories.set(runtime.userProfileId, cliAutoMemory);
-    }
-  }
-
-  getRecordingModelRunner(userProfileId: string): RecordingModelRunner | undefined {
-    return this.recordingModelRunners.get(userProfileId);
-  }
-
-  recordAutoMemoryTurn(sessionId: string, history: Parameters<typeof splitTurns>[0]): void {
-    const owner = this.registry.findSessionOwner(sessionId);
-    const recorder = owner ? this.autoMemoryRecorders.get(owner.userProfileId) : undefined;
-    if (recorder) void recorder.recordTurns(sessionId, splitTurns(history));
-  }
-
-  getCliAutoMemory(userProfileId: string): CliAutoMemory | undefined {
-    return this.cliAutoMemories.get(userProfileId);
   }
 
   bindQuickCompactHandler(userProfileId: string, handler: QuickCompactHandler): void {
@@ -312,7 +227,7 @@ export class ProfileRuntimeComposition {
   }
 
   registerProfileServices(options: RegisterProfileServicesOptions): void {
-    const { stateDetector, notificationManager, hookReceiver, adminHandover, chatBroker, apiContextSize, onTurnEnded } = options;
+    const { stateDetector, notificationManager, hookReceiver, adminHandover, chatBroker, apiContextSize } = options;
     if (this.profileServices && this.profileServices !== options) throw new Error('Profile services already use another dependency set');
     this.profileServices = options;
 
@@ -403,7 +318,6 @@ export class ProfileRuntimeComposition {
         onTurnWorking: sessionId => runtime.timeTracker.armAi(sessionId),
         onTurnEnded: sessionId => {
           runtime.timeTracker.disarmAi(sessionId);
-          onTurnEnded(userProfileId, sessionId);
         },
       });
       tracker.watch(hookReceiver);
@@ -598,9 +512,6 @@ export class ProfileRuntimeComposition {
     for (const warmer of this.keepWarmers.values()) warmer.dispose();
     for (const notifier of this.messNotifiers.values()) notifier.dispose();
     for (const handover of this.handoverDeliveries.values()) handover.dispose();
-    this.recordingModelRunners.clear();
-    this.autoMemoryRecorders.clear();
-    this.cliAutoMemories.clear();
     this.subagentIngestors.clear();
     for (const runtime of this.registry.all()) runtime.dispose();
   }
@@ -634,9 +545,6 @@ export class ProfileRuntimeComposition {
     this.messNotifiers.delete(userProfileId);
     this.handoverDeliveries.delete(userProfileId);
     this.chatServices.delete(userProfileId);
-    this.recordingModelRunners.delete(userProfileId);
-    this.autoMemoryRecorders.delete(userProfileId);
-    this.cliAutoMemories.delete(userProfileId);
     this.subagentIngestors.delete(userProfileId);
     this.suggestionUsageByProfile.delete(userProfileId);
     this.suggestionServices.delete(userProfileId);

@@ -28,15 +28,8 @@ import { useAutosave } from '../../../composables/useAutosave.js';
 import { toolsClient } from '../../../ipc/clients.js';
 import type { ToolEditorApiConfig, ToolEditorComfyUiConfig } from '../../../stores/modal-bridge.js';
 import { cloneDefaultComfyUiConfig } from '../../../../src/session/comfyui/comfyui-config.js';
-import { SUGGESTED_HEADLESS_COMMANDS } from '../../../../src/session/headless-command.js';
 import { isValidContextLimits, type ContextLimits } from '../../../../src/session/context-limits.js';
 
-/** Tooltip of the Headless Command field: what it is for, and a line that works. */
-const HEADLESS_COMMAND_HINT = [
-  'Runs this CLI once, with no terminal, when it is the Auto memory recording model.',
-  'Helm writes the prompt to {promptFile} and reads the reply from {outputFile}: the line needs both.',
-  `Example: ${SUGGESTED_HEADLESS_COMMANDS.claude}`,
-].join('\n');
 const HELM_AUTOFILLED_ENV_ITEMS = [
   { name: 'HELM_MCP_TOKEN', value: '<autofilled by helm>' },
   { name: 'HELM_SESSION_ID', value: '<autofilled by helm>' },
@@ -88,7 +81,6 @@ export interface ToolEditorData {
   spawnCommand: string;
   resumeCommand: string;
   continueCommand: string;
-  headlessCommand?: string;
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
@@ -126,7 +118,6 @@ export interface ToolEditorValues {
   spawnCommand: string;
   resumeCommand: string;
   continueCommand: string;
-  headlessCommand?: string;
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
@@ -173,7 +164,6 @@ const initialPromptDelay = ref(2000);
 const spawnCommand = ref('');
 const resumeCommand = ref('');
 const continueCommand = ref('');
-const headlessCommand = ref('');
 const renameCommand = ref('');
 const helmPreambleForInterSession = ref(true);
 const largeTextAsTempFile = ref(false);
@@ -483,7 +473,6 @@ function initForm(): void {
   spawnCommand.value = d.spawnCommand ?? '';
   resumeCommand.value = d.resumeCommand ?? '';
   continueCommand.value = d.continueCommand ?? '';
-  headlessCommand.value = d.headlessCommand ?? '';
   renameCommand.value = d.renameCommand ?? '';
   helmPreambleForInterSession.value = d.helmPreambleForInterSession !== false;
   largeTextAsTempFile.value = Boolean(d.largeTextAsTempFile);
@@ -590,7 +579,6 @@ function collectValues(): ToolEditorValues {
     spawnCommand: spawnCommand.value,
     resumeCommand: resumeCommand.value,
     continueCommand: continueCommand.value,
-    headlessCommand: headlessCommand.value,
     renameCommand: renameCommand.value,
     ...(helmPreambleForInterSession.value !== true ? { helmPreambleForInterSession: helmPreambleForInterSession.value } : {}),
     largeTextAsTempFile: largeTextAsTempFile.value,
@@ -794,7 +782,6 @@ onMounted(async () => {
         </p>
         <TemplateFieldInput v-model="renameCommand" field="renameCommand" input-id="te-rename" label="Rename" title="Typed into the session after spawn so the CLI's own picker shows a Helm name. A CLI that resumes by thread id only uses it as a label." placeholder="e.g. /rename helm-{cliSessionName}" />
         <TemplateFieldInput v-model="continueCommand" field="continueCommand" input-id="te-continue" label="Continue (most recent)" placeholder="Template for continuing sessions" />
-        <TemplateFieldInput v-model="headlessCommand" field="headlessCommand" input-id="te-headless" label="Headless command (Auto memory recorder)" :title="HEADLESS_COMMAND_HINT" placeholder="Blank = this tool cannot be the Auto memory recording model" />
       </fieldset>
 
       <fieldset v-if="tab === 'launch' || (tab === 'advanced' && toolKind !== 'cli')" class="te-section">

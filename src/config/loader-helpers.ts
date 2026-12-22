@@ -62,11 +62,6 @@ export interface ApiToolConfig {
    * the task, and the user's next message unlocks tools. Default true.
    */
   handshake?: boolean;
-  /**
-   * Whether auto memory records this tool's sessions (docs/auto-memory.md).
-   * Default true; false opts every session of this API tool out.
-   */
-  autoMemory?: boolean;
 }
 
 export interface ComfyUiInputBinding {
@@ -119,7 +114,6 @@ export type CliTypeOptions = {
   spawnCommand?: string;
   resumeCommand?: string;
   continueCommand?: string;
-  headlessCommand?: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile?: boolean;
   messReminders?: boolean;
@@ -251,6 +245,10 @@ export function buildLegacySpawnCommand(command: unknown, args: unknown): string
 
 export function normalizeToolConfig(tool: any): boolean {
   if (!tool || typeof tool !== 'object') return false;
+
+  // Retire these keys on the next save without triggering a write on load.
+  delete tool.headlessCommand;
+  if (tool.api && typeof tool.api === 'object') delete tool.api.autoMemory;
 
   let changed = false;
 

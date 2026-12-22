@@ -126,7 +126,7 @@ A memory Helm saves unattended is not project knowledge yet. It carries
 
 ```mermaid
 flowchart LR
-    A[auto-save<br/>sessionBound] --> B{who asks?}
+    A[existing memory<br/>sessionBound] --> B{who asks?}
     B -->|its own session| V[visible: get · search · similar · list]
     B -->|any other session<br/>same project · other project · operator| H[hidden]
     B -->|a dream of the same project| DG[digest: read · rewrite · link · delete]

@@ -96,7 +96,7 @@ export interface HookTrackerDeps {
   handoverDelivery: Pick<HandoverDelivery, 'deliverFromPreCompact' | 'peek'>;
   artifactManager: Pick<ArtifactManager, 'create' | 'pruneKind'>;
   artifactAttachments: Pick<ArtifactAttachmentManager, 'beginStreamedAttachment' | 'deleteForArtifact'>;
-  /** A turn of the session's own agent finished (Stop); auto memory judges it. */
+  /** A turn of the session's own agent finished (Stop). */
   onTurnEnded?: (sessionId: string) => void;
   /** A real tool invocation proves agent work, even when the prompt was system-originated. */
   onTurnWorking?: (sessionId: string) => void;

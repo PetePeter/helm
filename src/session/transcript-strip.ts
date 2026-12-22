@@ -263,7 +263,7 @@ export type TranscriptFormat = 'claude' | 'codex' | 'copilot';
 export function detectFormat(lines: Line[]): TranscriptFormat {
   if (lines.some(l => l.type === 'response_item' || l.type === 'session_meta')) return 'codex';
   // Only Copilot names its records `<area>.<event>`. Any of them will do: the
-  // tail of a log, which is all auto memory reads, holds no `session.` record.
+  // tail of a log holds no `session.` record.
   if (lines.some(l => typeof l.type === 'string' && l.type.includes('.'))) return 'copilot';
   return 'claude';
 }

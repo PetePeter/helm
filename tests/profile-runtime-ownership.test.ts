@@ -90,7 +90,6 @@ function registerProfileServices(composition: ProfileRuntimeComposition, ptyMana
     adminHandover: handover,
     chatBroker,
     apiContextSize: () => ({ available: false }),
-    onTurnEnded: () => undefined,
   });
 }
 

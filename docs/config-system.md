@@ -171,7 +171,6 @@ claude-code:
   spawnCommand: "claude --session-id {cliSessionName}"  # Fresh spawn: set session UUID (written as-is to shell stdin)
   resumeCommand: "claude --resume={cliThreadId}"  # Resume: the CLI's current id (follows /clear, /compact); falls back to {cliSessionName}
   continueCommand: "claude --continue"           # Fallback when resumeCommand is not configured
-  headlessCommand: 'claude -p --model haiku < "{promptFile}" > "{outputFile}"'  # Optional: one silent run as the recording model
   initialPrompt:              # Array of sequence items sent to PTY sequentially after spawn
     - sequence: "/init{Enter}"
   initialPromptDelay: 2000    # ms to wait before sending first item (default 2000 for AI CLIs, 0 for generic)
@@ -189,19 +188,16 @@ shows the same chip with the sequence keys (`SEQUENCE_KEY_HELP`); both use one `
 | Field | Placeholders |
 |---|---|
 | `spawnCommand`, `resumeCommand`, `continueCommand`, `renameCommand` | `{cliSessionName}` — UUID Helm mints at spawn; `{cliThreadId}` — the CLI's own id from its hooks (`SessionInfo.cliThreadId`), falling back to `{cliSessionName}` until one is reported |
-| `headlessCommand` | `{promptFile}`, `{outputFile}` |
 | `helmActions.compact` / `.export` | `{instruction}` / `{path}` — plus sequence keys (`{Enter}`, `{Wait 500}`, …) as in every action field |
 
 The legacy `$instruction` / `$instructions` / `$path` spellings in older configs are still filled, as whole tokens.
 
 ```mermaid
 graph LR
-  R[template-placeholders.ts] -->|fillTemplate| S[spawn / resume / continue / rename / headless / actions]
+  R[template-placeholders.ts] -->|fillTemplate| S[spawn / resume / continue / rename / actions]
   R -->|FIELD_PLACEHOLDERS, unknownPlaceholders| E[Tool editor placeholder help + red warning]
   R -->|SEQUENCE_KEY_HELP| P[Sequence editor placeholder help]
 ```
-
-`headlessCommand` is a different kind of template: a whole shell line that runs the CLI once with no terminal UI, reads its prompt from `{promptFile}` and leaves its reply in `{outputFile}`. It is what lets a real CLI be picked as auto memory's recording model. A type without one cannot be picked. Nothing is built in: the Tool Editor offers a suggested line for Claude Code and Codex, and it counts once saved. See [auto-memory.md](auto-memory.md#real-clis-the-headless-run).
 
 No `terminal` field — all CLIs run as embedded PTY sessions (no external window config). `initialPrompt` items are sent in order; use `{Wait N}` within sequences for inter-item timing. Shipped CLI types leave it empty: hooked CLIs get standing rules from the **Session instructions** hook injection ([cli-hooks.md](cli-hooks.md)). A one-time migration (`initial-prompt-to-session-start-v1`, `src/config/initial-prompt-migration.ts`) moved existing hooked prompts there — the most common text became the injection, sequence keys stripped — and zeroed them. Use the field for a per-CLI first message or a CLI without hooks.
 

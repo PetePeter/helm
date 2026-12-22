@@ -11,7 +11,6 @@ import { useChipBarStore } from '../stores/chip-bar.js';
 import { useToast } from './useToast.js';
 import { trackSave } from './useAutosave.js';
 import { isWindows } from '../utils/platform.js';
-import { headlessCommandToEdit } from '../../src/session/headless-command.js';
 import { resolveSettingsPage } from '../components/settings/settings-registry.js';
 import { cloneDefaultComfyUiConfig } from '../../src/session/comfyui/comfyui-config.js';
 import type { HookDenyRule } from '../../src/session/hooks/hook-policy.js';
@@ -238,7 +237,6 @@ export function useSettingsController(options: {
       spawnCommand: value?.spawnCommand || '',
       resumeCommand: value?.resumeCommand || '',
       continueCommand: value?.continueCommand || '',
-      headlessCommand: headlessCommandToEdit(value ?? {}),
       renameCommand: value?.renameCommand || '',
       helmPreambleForInterSession: value?.helmPreambleForInterSession !== false,
       largeTextAsTempFile: Boolean(value?.largeTextAsTempFile),

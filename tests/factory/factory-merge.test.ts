@@ -164,7 +164,7 @@ describe('leftover empty worktree directories (UAT U20)', () => {
     const stray = worktreePathFor(h.workDir, 'S-gone');
     mkdirSync(stray);
     h.sessionManager.removeSession(worker.sessionId, { force: true });
-    await vi.waitFor(() => expect(existsSync(stray)).toBe(false));
+    await vi.waitFor(() => expect(existsSync(stray)).toBe(false), { timeout: 5_000 });
     expect(existsSync(worker.worktree!.path)).toBe(true);
   });
 

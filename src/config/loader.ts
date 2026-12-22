@@ -1,4 +1,3 @@
-import { headlessCommandProblem } from '../session/headless-command.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { isValidContextLimits, type ContextLimits } from '../session/context-limits.js';
@@ -31,11 +30,7 @@ import type { FilterPreferenceState, PlanFilterPreferences } from '../types/filt
 import type { GridMonitorPrefs } from '../types/grid.js';
 import {
   DEFAULT_AUTO_MEMORY_SETTINGS,
-  CLI_COST_NOTE,
-  INCOMPLETE_API_NOTE,
-  DEFAULT_JUDGE_PROMPT,
   type AutoMemorySettings,
-  type RecordingModelOption,
 } from '../types/auto-memory.js';
 import { DEFAULT_DREAM_PROMPT, type DreamingSettings } from '../types/dreaming.js';
 import { migrateSavedDreamPrompt } from './dreaming-prompt-migration.js';
@@ -174,12 +169,6 @@ const BUILT_IN_PATTERNS: Partial<Record<keyof typeof BUILT_IN_STARTUP_PROMPTS, P
 // ============================================================================
 
 /** A bare CLI-type identity. Matching this means the reference is an id, not a label. */
-/** A hand-edited `api` block can lack what a request needs; such a tool cannot record. */
-function isRunnableApi(api: ApiToolConfig): boolean {
-  return typeof api.baseUrl === 'string' && !!api.baseUrl.trim() && typeof api.model === 'string' && !!api.model.trim();
-}
-
-
 const CLI_TYPE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -268,10 +257,6 @@ export interface CliTypeConfig {
   resumeCommand?: string;
   /** CLI command to resume most recent session (fallback when resumeCommand is not configured). */
   continueCommand?: string;
-  /** Shell line that runs the CLI once with no terminal UI, for a silent recording-model pass.
-   * Templates: {promptFile} (the prompt, read by the command) and {outputFile} (where it leaves the reply).
-   * Unset = this type cannot be the recording model; nothing is assumed for it (session/headless-command.ts). */
-  headlessCommand?: string;
   /** Escape sequence sent after text delivery (e.g. '\r', '\n', or '\r\n'). Empty string clears/uses default. */
   submitSuffix?: string;
   /** Command pasted into the PTY by session_clear to reset the CLI's context. Default: '/clear'.
@@ -467,7 +452,6 @@ export interface SettingsConfig {
   mobileLan?: MobileLanConfig;
   /** Voice operator singleton. Absent means the defaults, i.e. off. */
   operator?: OperatorConfig;
-  /** Auto memory: the recording model and the auto-save / auto-recall switches. */
   autoMemory?: Partial<AutoMemorySettings>;
   /** Dreaming: the global dream prompt override. Absent means the shipped prompt. */
   dreaming?: Partial<DreamingSettings>;
@@ -1293,43 +1277,22 @@ export class ConfigLoader {
     this.saveSettings();
   }
 
-  /**
-   * Auto memory: one global recording model plus the two switches. A malformed
-   * value degrades to its default, so a hand-edited settings.yaml can only
-   * switch a behaviour back on, never crash the judge or the suggester.
-   */
   getAutoMemoryConfig(): AutoMemorySettings {
     const raw = this.settings?.autoMemory;
     const section = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     return {
-      recordingModel: typeof section.recordingModel === 'string' ? section.recordingModel : DEFAULT_AUTO_MEMORY_SETTINGS.recordingModel,
-      autoSave: typeof section.autoSave === 'boolean' ? section.autoSave : DEFAULT_AUTO_MEMORY_SETTINGS.autoSave,
       autoRecall: typeof section.autoRecall === 'boolean' ? section.autoRecall : DEFAULT_AUTO_MEMORY_SETTINGS.autoRecall,
       ideaPrompt: typeof section.ideaPrompt === 'boolean' ? section.ideaPrompt : DEFAULT_AUTO_MEMORY_SETTINGS.ideaPrompt,
-      judgePrompt: typeof section.judgePrompt === 'string' ? section.judgePrompt : DEFAULT_AUTO_MEMORY_SETTINGS.judgePrompt,
     };
   }
 
-  /**
-   * Update the auto memory settings (partial merge). A recording model that
-   * cannot run silently is REFUSED, not stored: a pick that quietly records
-   * nothing is worse than an error. Empty clears the pick.
-   */
   setAutoMemoryConfig(updates: Partial<AutoMemorySettings>): void {
     this.ensureLoaded();
-    const next = { ...this.getAutoMemoryConfig() };
-    if (typeof updates.autoSave === 'boolean') next.autoSave = updates.autoSave;
+    const raw = this.settings?.autoMemory;
+    const next: Record<string, unknown> = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+    for (const key of ['recordingModel', 'autoSave', 'judgePrompt']) delete next[key];
     if (typeof updates.autoRecall === 'boolean') next.autoRecall = updates.autoRecall;
     if (typeof updates.ideaPrompt === 'boolean') next.ideaPrompt = updates.ideaPrompt;
-    if (typeof updates.judgePrompt === 'string') {
-      // The default is stored as "no override", so a later change to it still reaches this user.
-      const prompt = updates.judgePrompt.trim();
-      next.judgePrompt = prompt === DEFAULT_JUDGE_PROMPT ? '' : prompt;
-    }
-    if (typeof updates.recordingModel === 'string') {
-      const ref = updates.recordingModel.trim();
-      next.recordingModel = ref ? this.requireRecordingModel(ref) : '';
-    }
     this.settings!.autoMemory = next;
     this.saveSettings();
   }
@@ -1347,39 +1310,6 @@ export class ConfigLoader {
     const prompt = updates.prompt.trim();
     this.settings!.dreaming = { prompt: prompt === DEFAULT_DREAM_PROMPT.trim() ? '' : prompt };
     this.saveSettings();
-  }
-
-  /** The CLI types the recording-model picker lists, in configured order. */
-  getRecordingModelOptions(): RecordingModelOption[] {
-    this.ensureLoaded();
-    const options: RecordingModelOption[] = [];
-    for (const id of this.cliTypeStore.list()) {
-      const config = this.cliTypeStore.get(id);
-      // A ComfyUI type draws pictures; it has no text model to record with.
-      if (!config || config.comfyUi) continue;
-      const name = config.displayName ?? config.name ?? id;
-      if (!config.api) {
-        const problem = headlessCommandProblem(config.headlessCommand);
-        options.push({ id, name, kind: 'cli', available: !problem, note: problem ?? CLI_COST_NOTE });
-      } else if (isRunnableApi(config.api)) options.push({ id, name, kind: 'api', available: true });
-      else options.push({ id, name, kind: 'api', available: false, note: INCOMPLETE_API_NOTE });
-    }
-    return options;
-  }
-
-  /** Resolve a picked recording model to its CLI type id, or throw saying why it cannot record. */
-  private requireRecordingModel(ref: string): string {
-    const resolved = this.cliTypeStore.resolve(ref);
-    if (!resolved) throw new Error(`Unknown CLI type: ${ref}`);
-    const name = resolved.config.displayName ?? resolved.config.name ?? resolved.id;
-    if (resolved.config.comfyUi) throw new Error(`${name} is a ComfyUI type and cannot record memories`);
-    if (!resolved.config.api) {
-      const problem = headlessCommandProblem(resolved.config.headlessCommand);
-      if (problem) throw new Error(`${name} cannot record: ${problem}`);
-      return resolved.id;
-    }
-    if (!isRunnableApi(resolved.config.api)) throw new Error(`${name} cannot record: its ${INCOMPLETE_API_NOTE}`);
-    return resolved.id;
   }
 
   /** Update the localhost MCP configuration (partial merge). */
@@ -1521,7 +1451,6 @@ export class ConfigLoader {
     if (options?.spawnCommand) tool.spawnCommand = options.spawnCommand;
     if (options?.resumeCommand) tool.resumeCommand = options.resumeCommand;
     if (options?.continueCommand) tool.continueCommand = options.continueCommand;
-    if (options?.headlessCommand) tool.headlessCommand = options.headlessCommand;
     if (options?.helmPreambleForInterSession !== undefined) tool.helmPreambleForInterSession = options.helmPreambleForInterSession;
     if (options?.largeTextAsTempFile === true) tool.largeTextAsTempFile = true;
     if (options?.messReminders === false) tool.messReminders = false;
@@ -1593,7 +1522,7 @@ export class ConfigLoader {
         if (options.env.length === 0) delete existing.env;
         else existing.env = options.env;
       }
-      for (const field of ['renameCommand', 'spawnCommand', 'resumeCommand', 'continueCommand', 'headlessCommand', 'submitSuffix', 'bindingProfileId', 'keepWarmPrompt'] as const) {
+      for (const field of ['renameCommand', 'spawnCommand', 'resumeCommand', 'continueCommand', 'submitSuffix', 'bindingProfileId', 'keepWarmPrompt'] as const) {
         const val = options[field];
         if (val === undefined) continue;
         if (val === '') { delete (existing as any)[field]; }
@@ -1652,8 +1581,14 @@ export class ConfigLoader {
         }
       }
       if (options.api !== undefined) {
-        if (options.api) existing.api = options.api;
-        else delete existing.api;
+        if (options.api) {
+          // The editor omits cleared fields. Preserve extensions it does not edit.
+          const api = { ...existing.api, ...options.api };
+          for (const key of ['apiKeyEnv', 'systemPrompt', 'maxToolRounds', 'slots'] as const) {
+            if (!(key in options.api)) delete api[key];
+          }
+          existing.api = api;
+        } else delete existing.api;
       }
       if (options.comfyUi !== undefined) {
         if (options.comfyUi) existing.comfyUi = options.comfyUi;

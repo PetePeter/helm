@@ -479,11 +479,8 @@ export function registerIPCHandlers(
     })),
     historyDir: activeRuntime.paths.apiSessionsDir,
     historyDirForProfile: userProfileId => profileComposition.getRequiredRuntime(userProfileId).paths.apiSessionsDir,
-    // Bound lazily: the recorder needs the silent runner, which needs this host.
-    recordTurn: (sessionId, history) => profileComposition.recordAutoMemoryTurn(sessionId, history),
   });
   registerApiSessionHost(apiSessionHost);
-  profileComposition.registerAutoMemoryServices(apiSessionHost);
   helmControlService.setApiContextSizeLookup((sessionId) => apiSessionHost.getContextSize(sessionId));
   const cleanupSession = setupSessionHandlers(sessionManager, ptyManager, windowManager, configLoader, {
     // The user asked for it outright: never second-guessed as redundant.
@@ -521,8 +518,7 @@ export function registerIPCHandlers(
       return memory ? { name: memory.tldr, body: memory.content } : null;
     },
   );
-  setupAutoMemoryHandlers(configLoader, createActiveServiceProxy(() =>
-    profileComposition.getRecordingModelRunner(userProfileStore.getActiveProfileId())!));
+  setupAutoMemoryHandlers(configLoader);
   setupDreamingHandlers(configLoader);
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
@@ -773,9 +769,6 @@ export function registerIPCHandlers(
     adminHandover: handoverDelivery,
     chatBroker,
     apiContextSize: sessionId => apiSessionHost.getContextSize(sessionId),
-    onTurnEnded: (userProfileId, sessionId) => {
-      void profileComposition.getCliAutoMemory(userProfileId)?.turnEnded(sessionId);
-    },
   });
   const hookTrackers = profileComposition.hookTrackers;
   helmControlService.setCompactSnapshot(sessionId => {
@@ -871,7 +864,6 @@ export function registerIPCHandlers(
       contextInjector.forgetSession(sessionId);
       suggestionServices.get(runtime.userProfileId)?.forgetSession(sessionId);
       suggestionUsageByProfile.get(runtime.userProfileId)?.forgetSession(sessionId);
-      profileComposition.getCliAutoMemory(runtime.userProfileId)?.forget(sessionId);
     },
     closeComfyUiSession: sessionId => getComfyUiSessionHost().closeSession(sessionId),
     abortComfyUiSession: sessionId => getComfyUiSessionHost().abortSession(sessionId),

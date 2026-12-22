@@ -208,7 +208,7 @@ flowchart LR
     T -->|Stop / StopFailure| F[flash-attention]
     T -->|PostToolUse edit| P["PlanManager<br/>claim → coding"]
     T -->|Stop under claim| P2["PlanManager<br/>coding → review"]
-    T -->|Stop| M["onTurnEnded<br/>auto memory's judge pass"]
+    T -->|Stop| M["onTurnEnded<br/>stop AI time tracking"]
     T -->|PreCompact| C["snapshot artifact<br/>+ deliverFromPreCompact"]
 ```
 
@@ -225,8 +225,7 @@ flowchart LR
   died on an API error — the usage-limit stall reported as fact instead of
   guessed from silence. It is stored on the session as a durable
   `hookStall {at, reason}` record (serializeSession allow-list, invariant 6)
-  and NOT treated as a normal finish: no plan settle, no auto-memory judge
-  pass. The turn is over, though, so the dot goes blue as on Stop. Any later life sign (prompt, tool use,
+  and NOT treated as a normal finish: no plan settle. The turn is over, though, so the dot goes blue as on Stop. Any later life sign (prompt, tool use,
   next turn, SessionStart) clears it; a re-report of the same stall neither
   re-persists nor re-flashes. Flash-attention fires on Stop and StopFailure
   — turn finished and turn died are both "look at me".
@@ -237,11 +236,6 @@ flowchart LR
   (`claimedPlanFor` — active work only — cannot see the `ready` claim the
   first edit exists to promote). `blocked` stays sacred: only a human or an
   MCP call unblocks.
-- **Auto memory** — `Stop` also reports the turn end to auto memory, after
-  the event's transcript path is on the session. The judge pass reads the
-  turn back from that transcript after the hook has been answered, so the
-  hook reply does not wait for the judge. See
-  [auto-memory.md](auto-memory.md#cli-sessions).
 - **PreCompact** — Helm composes a **Compaction snapshot** artifact itself
   (below).
 

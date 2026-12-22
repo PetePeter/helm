@@ -26,11 +26,11 @@ The former system skill was removed because a global prompt gives every project 
 
 ## Digesting session-bound memories
 
-Auto-saved memories are session-bound: only the session that produced them can see them ([memory.md](memory.md#session-bound-memories)). A dream is the only way they become project knowledge, and the only caller the binding does not apply to.
+Previously auto-saved memories are session-bound: only the session that produced them can see them ([memory.md](memory.md#session-bound-memories)). A dream is the only way they become project knowledge, and the only caller the binding does not apply to.
 
 ```mermaid
 flowchart TD
-    AS[auto-save after a turn] --> BM[bound memory<br/>visible to its own session only]
+    AS[existing session-bound record] --> BM[bound memory<br/>visible to its own session only]
     BM --> MD["memory_dream.bound<br/>grouped by session + mission"]
     MD --> Q1{true beyond that session,<br/>useful to a later one?}
     Q1 -->|no| DEL[memory_delete]

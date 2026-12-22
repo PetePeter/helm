@@ -20,7 +20,7 @@ import type { Draft, DraftSend, DraftWriteResult } from '../../types/draft.js';
 import type { SessionTodo, SessionTodosChanged } from '../../types/todo.js';
 import type { UserTask, UserTaskAttachment, UserTaskPatch, UserTasksChanged } from '../../types/user-task.js';
 import type { MessEntry } from '../../types/mess.js';
-import type { AutoMemorySettings, AutoMemoryState, SilentRunResult } from '../../types/auto-memory.js';
+import type { AutoMemorySettings, AutoMemoryState } from '../../types/auto-memory.js';
 import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
@@ -699,15 +699,10 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Remove Helm's hook block from a CLI's user-level config (optionally one login folder). Reversible. */
   hooksUninstall: (provider: string, loginDir?: string) => ipcRenderer.invoke('hooks:uninstall', provider, loginDir),
 
-  /** Auto memory: the recording model, the two switches, and the models the picker lists. */
   configGetAutoMemory: (): Promise<AutoMemoryState> => ipcRenderer.invoke('config:getAutoMemory'),
 
-  /** Partial merge. A recording model that cannot run silently is refused with its reason. */
   configSetAutoMemory: (updates: Partial<AutoMemorySettings>): Promise<AutoMemoryState> =>
     ipcRenderer.invoke('config:setAutoMemory', updates),
-
-  /** One silent request to the picked recording model, to prove it answers. */
-  configTestAutoMemoryModel: (): Promise<SilentRunResult> => ipcRenderer.invoke('config:testAutoMemoryModel'),
 
   /** The global dreaming prompt shared by each project's scheduled dream. */
   configGetDreaming: (): Promise<DreamingConfigResult> => ipcRenderer.invoke('config:getDreaming'),
@@ -864,7 +859,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       spawnCommand?: string;
       resumeCommand?: string;
       continueCommand?: string;
-      headlessCommand?: string;
       helmPreambleForInterSession?: boolean;
       largeTextAsTempFile?: boolean;
       messReminders?: boolean;
@@ -888,7 +882,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       spawnCommand?: string;
       resumeCommand?: string;
       continueCommand?: string;
-      headlessCommand?: string;
       helmPreambleForInterSession?: boolean;
       largeTextAsTempFile?: boolean;
       messReminders?: boolean;

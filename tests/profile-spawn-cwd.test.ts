@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnConfiguredSession } from '../src/session/configured-session-spawn.js';
 import { assertCwdInProfileProjects } from '../src/session/profile-spawn-cwd.js';
-import { HeadlessCliRunner } from '../src/session/headless-cli-runner.js';
 import { SessionManager } from '../src/session/manager.js';
 import { OperatorSessionManager } from '../src/session/operator-session-manager.js';
 import { normalizeProjectPath } from '../src/session/project-identity.js';
@@ -207,24 +206,5 @@ describe('assertCwdInProfileProjects', () => {
       .toThrow(new Error(`Cannot spawn in cwd "${cwd}": it is outside the profile's project folders.`));
     expect(() => assertCwdInProfileProjects({ userProfileId: '1' } as any, cwd))
       .toThrow(new Error(`Cannot spawn in cwd "${cwd}": it is outside the profile's project folders.`));
-  });
-
-  it('blocks a headless spawn when its cwd is outside the caller profile', async () => {
-    const base = tempRoot();
-    const project = join(base, 'project');
-    const outside = join(base, 'outside');
-    mkdirSync(project);
-    mkdirSync(outside);
-    const runtime = profile('2', project);
-    const pty = { spawn: () => { throw new Error('PTY should not spawn'); }, kill: () => {} };
-    const runner = new HeadlessCliRunner({
-      pty: pty as any,
-      profileRuntime: runtime,
-      getWorkDir: (id: string) => join(outside, id),
-      timeoutMs: 10,
-    } as any);
-
-    await expect(runner.run({ id: 'headless-cli', kind: 'cli', headlessCommand: 'cli < "{promptFile}" > "{outputFile}"' }, { prompt: 'p' }))
-      .rejects.toThrow(/outside the profile's project folders/);
   });
 });

@@ -93,7 +93,7 @@ The desktop app ships for **Windows** (installer `.exe`) and **macOS** (universa
 - **Artifact viewer** — Sessions publish readable markdown/HTML reports into an in-app panel, with versions, mermaid diagrams, and inline local images
 - **Recycle bin** — Closed recoverable sessions are kept 30 days in a searchable Project › Group › Folder tree, restorable with their resume id and artifacts
 - **Runtime session groups** — Custom cross-directory groups alongside the folder groups, with drag-to-move and restore-to-group
-- **Memory graph + dreaming** — Project memories linked as a knowledge graph, with auto-save/auto-recall and scheduled maintenance "dreams" configured in Settings → Dreaming
+- **Memory graph + dreaming** — Project memories linked as a knowledge graph, with auto-recall and scheduled maintenance "dreams" configured in Settings → Dreaming
 - **Session missions, todos & ETAs** — Sessions pin a one-line mission, keep a live todo list, and set finish estimates that Helm scores for accuracy
 - **Compaction handover** — A session's handover note is carried across its own `/compact` and pasted back on the next lull
 - **Statistics** — Project timesheet, per-folder CLI token totals (sub-agents included), and ETA accuracy
@@ -487,8 +487,8 @@ See [fleet.md](docs/fleet.md) for the transport, pairing protocol and security m
 
 Sessions store durable project knowledge as small linked memories through the Helm MCP `memory_*` tools. Each memory holds one idea, and Helm links related ones, so search returns precise hits.
 
-1. **Settings → Auto memory** — pick a **recording model**. With **auto-save** on, Helm silently records the key facts of each turn. With **auto-recall** on, it suggests relevant memories in later prompts. The judge prompt is editable, with a reset to the default.
-2. **Settings → Dreaming** — every project gets a disabled daily "dream", a scheduled run that prunes, merges and sharpens that project's memories and turns auto-saved notes into project knowledge. Enable a project's row and set its CLI and time; the header controls apply to every row. All projects share one editable prompt, and each row can add a project-specific addendum. A dream posts its results to the project's mess channel and closes itself.
+1. **Settings → Auto memory** — control hints about related memories and reminders to save ideas. Inspect or reset suggestion learning here.
+2. **Settings → Dreaming** — every project gets a disabled daily "dream", a scheduled run that prunes, merges and sharpens that project's memories and turns existing session-bound notes into project knowledge. Enable a project's row and set its CLI and time; the header controls apply to every row. All projects share one editable prompt, and each row can add a project-specific addendum. A dream posts its results to the project's mess channel and closes itself.
 
 See [docs/memory.md](docs/memory.md), [docs/auto-memory.md](docs/auto-memory.md) and [docs/dreaming.md](docs/dreaming.md).
 
@@ -586,7 +586,7 @@ User-facing docs are in `docs/`:
 | [apk-distribution.md](docs/apk-distribution.md) | Versioned Android APK release and signature verification |
 | [session-freeze.md](docs/session-freeze.md) | Prompt-cache status, session freezing, and keep-warm controls |
 | [memory.md](docs/memory.md) | Memory knowledge graph — links, ranking, cross-project search |
-| [auto-memory.md](docs/auto-memory.md) | Auto-save / auto-recall memory runs |
+| [auto-memory.md](docs/auto-memory.md) | Memory hints, idea prompts and suggestion learning |
 | [dreaming.md](docs/dreaming.md) | Scheduled memory-maintenance dreams and the Settings → Dreaming page |
 | [mission-statement.md](docs/mission-statement.md) | Per-session pinned mission |
 | [todos.md](docs/todos.md) | Per-session todo list, including items waiting on the user |

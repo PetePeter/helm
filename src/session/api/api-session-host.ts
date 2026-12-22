@@ -69,11 +69,6 @@ export interface ApiSessionHostDeps {
    * hints naming any other tool are dropped.
    */
   promptContext?: (sessionId: string, prompt: string, tools: ReadonlySet<string>) => Promise<string | null>;
-  /**
-   * Auto memory: a top-level session finished a turn. Fire-and-forget, off the
-   * turn's path; `history` is a copy. Absent = nothing records.
-   */
-  recordTurn?: (sessionId: string, history: ChatMessage[]) => void;
   /** The session's chat messages (both sides), oldest first — backs chat_history. */
   chatHistory?: (sessionId: string) => ChatHistoryEntry[];
   /** Folder holding one history JSON per cliSessionName. */
@@ -257,10 +252,7 @@ export class ApiSessionHost {
         this.hook(sessionId, 'UserPromptSubmit', cwd);
         return this.promptContext(sessionId, input, offered);
       },
-      onTurnEnd: (outcome) => {
-        if (api.autoMemory !== false) this.recordTurn(sessionId, proc, outcome);
-        return this.onTurnEnd(sessionId, auth, cwd, outcome);
-      },
+      onTurnEnd: outcome => this.onTurnEnd(sessionId, auth, cwd, outcome),
       stashSummary: (summary) => {
         try {
           return this.deps.createMemory(sessionId, { tldr: `[HANDOVER] ${sessionName} — compaction summary`, content: summary, agentRun: false, summary: true }).id;
@@ -291,20 +283,6 @@ export class ApiSessionHost {
       this.subagentWaiters.get(sessionId)?.({ input: '', finalText: '', toolsUsed: [], error: 'subagent session closed' });
     });
     return proc;
-  }
-
-  /**
-   * One tool-less request to an API tool with no session behind it: no row, no
-   * history, no chat reply, no hook event. It waits for one of the tool's
-   * slots like any other request, so it queues behind real work.
-   */
-  async completeSilently(
-    target: { cliType: string; api: ApiToolConfig; env?: Record<string, string> },
-    messages: ChatMessage[],
-    signal?: AbortSignal,
-  ): Promise<string> {
-    const result = await this.slottedClient(target.api, target.env, target.cliType).complete(messages, [], signal);
-    return result.message.content ?? '';
   }
 
   /**
@@ -554,20 +532,6 @@ export class ApiSessionHost {
     if (!replied) return;
     if (isChatTool(tool)) replied.add(CHAT_TARGET);
     if (tool === 'session_send_text' && typeof args.sessionId === 'string') replied.add(args.sessionId);
-  }
-
-  /**
-   * Hand a finished turn to auto memory. A failed or interrupted turn has
-   * nothing settled to judge. A subagent is skipped: its result is already
-   * filed as a memory for its parent, and its session closes once it answers.
-   */
-  private recordTurn(sessionId: string, proc: ApiSessionProcess, outcome: ApiTurnOutcome): void {
-    if (!this.deps.recordTurn || outcome.error || this.lineage.has(sessionId)) return;
-    try {
-      this.deps.recordTurn(sessionId, proc.historySnapshot);
-    } catch (err) {
-      logger.warn(`[ApiSession] Auto memory could not take the turn of ${sessionId}: ${String(err)}`);
-    }
   }
 
   /**

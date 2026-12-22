@@ -11,7 +11,7 @@ export interface TemplatePlaceholder {
 }
 
 export type TemplateField =
-  | 'spawnCommand' | 'resumeCommand' | 'continueCommand' | 'renameCommand' | 'headlessCommand'
+  | 'spawnCommand' | 'resumeCommand' | 'continueCommand' | 'renameCommand'
   | 'clear' | 'compact' | 'export' | 'stop';
 
 const SESSION: readonly TemplatePlaceholder[] = [
@@ -24,10 +24,6 @@ export const FIELD_PLACEHOLDERS: Readonly<Record<TemplateField, readonly Templat
   resumeCommand: SESSION,
   continueCommand: SESSION,
   renameCommand: SESSION,
-  headlessCommand: [
-    { name: 'promptFile', meaning: 'File Helm writes the prompt into; the command reads it.' },
-    { name: 'outputFile', meaning: 'File the command writes its reply to; Helm reads it.' },
-  ],
   clear: [],
   compact: [{ name: 'instruction', meaning: 'Optional focus passed to compact. Empty when none is given.' }],
   export: [{ name: 'path', meaning: 'Absolute file path the CLI should write the export to.' }],
