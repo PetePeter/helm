@@ -62,6 +62,7 @@ import { PlanManager } from '../src/session/plan-manager.js';
 describe('plan IPC handlers', () => {
   let planManager: PlanManager;
   let suggestionService: { accept: ReturnType<typeof vi.fn>; reject: ReturnType<typeof vi.fn> };
+  let attachmentManager: { deletePlanAttachments: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     handlers.clear();
@@ -73,7 +74,8 @@ describe('plan IPC handlers', () => {
       accept: vi.fn(() => ({ ok: true })),
       reject: vi.fn(() => ({ ok: true, deleted: false })),
     };
-    setupPlanHandlers(planManager, undefined, undefined, undefined, () => suggestionService as never);
+    attachmentManager = { deletePlanAttachments: vi.fn() };
+    setupPlanHandlers(planManager, undefined, undefined, undefined, () => suggestionService as never, attachmentManager as never);
   });
 
   // ─── Registration ─────────────────────────────────────
@@ -121,13 +123,15 @@ describe('plan IPC handlers', () => {
     expect(result).toBeNull();
   });
 
-  it('plan:delete removes item and returns true', async () => {
+  it('plan:delete archives item and returns true', async () => {
     const created = await handlers.get('plan:create')!({}, '/proj', 'Gone', '');
     const result = await handlers.get('plan:delete')!({}, created.id);
     expect(result).toBe(true);
 
     const items = await handlers.get('plan:list')!({}, '/proj');
     expect(items).toHaveLength(0);
+    expect(planManager.getItem(created.id)?.archivedAt).toEqual(expect.any(Number));
+    expect(attachmentManager.deletePlanAttachments).not.toHaveBeenCalled();
   });
 
   it('routes generic deletion of a suggested plan through the reject service', async () => {
@@ -141,7 +145,8 @@ describe('plan IPC handlers', () => {
 
     expect(result).toBe(true);
     expect(suggestionService.reject).toHaveBeenCalledWith(suggested.id);
-    expect(planManager.getItem(suggested.id)).toBeNull();
+    expect(planManager.getItem(suggested.id)?.archivedAt).toEqual(expect.any(Number));
+    expect(attachmentManager.deletePlanAttachments).not.toHaveBeenCalled();
   });
 
   it('plan:delete returns false for unknown id', async () => {

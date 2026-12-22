@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { mkdtempSync, mkdirSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlanManager } from '../src/session/plan-manager.js';
@@ -18,6 +18,7 @@ vi.mock('../src/utils/logger.js', () => ({
  */
 const dirPath = '/p2600';
 const projectId = 'project-p2600';
+const roots: string[] = [];
 const projectStore = {
   resolveForPath: () => ({ id: projectId }),
   findByPath: () => ({ id: projectId }),
@@ -26,7 +27,9 @@ const projectStore = {
 } as any;
 
 function setup() {
-  const paths = getProfilePersistencePaths(mkdtempSync(join(tmpdir(), 'p2600-')));
+  const root = mkdtempSync(join(tmpdir(), 'p2600-'));
+  roots.push(root);
+  const paths = getProfilePersistencePaths(root);
   mkdirSync(paths.plansDir, { recursive: true });
   const planManager = new PlanManager(projectStore, paths);
   const reload = () => {
@@ -35,6 +38,10 @@ function setup() {
   };
   return { planManager, reload };
 }
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 function donePlan(planManager: PlanManager, title: string) {
   const item = planManager.create(dirPath, title, '');
@@ -63,6 +70,7 @@ describe('archive instead of destroy (P-2600)', () => {
     const after = reload();
     expect(after.getItem(done.id)?.archivedAt).toEqual(expect.any(Number));
     expect(after.getForDirectory(dirPath).map(i => i.id)).toEqual([open.id]);
+    expect(after.resolveItemRef(done.humanId!).status).toBe('found');
   });
 
   it('preserves the completion time and notes across retries and reload until the last follow-up finishes', () => {
@@ -143,5 +151,34 @@ describe('archive instead of destroy (P-2600)', () => {
     expect(lines[0]).toContain(done.humanId!);
     expect(lines[1]).toContain(`1 empty sequence(s)`);
     expect(lines[1]).toContain(lane.id);
+  });
+
+  it('preserves unknown plan and sequence keys when loaded records are archived and saved', () => {
+    const root = mkdtempSync(join(tmpdir(), 'p2600-unknown-'));
+    roots.push(root);
+    const paths = getProfilePersistencePaths(root);
+    mkdirSync(paths.plansDir, { recursive: true });
+    const item = {
+      id: 'future-plan', humanId: 'P-0900', projectId, dirPath, title: 'Future plan', description: '',
+      status: 'ready', createdAt: 1, updatedAt: 1, futurePlanField: { keep: true },
+    };
+    const sequence = {
+      id: 'future-sequence', projectId, dirPath, title: 'Future sequence', missionStatement: '', order: 0,
+      createdAt: 1, updatedAt: 1, futureSequenceField: ['keep'],
+    };
+    writeFileSync(join(paths.plansDir, `${encodeURIComponent(dirPath)}@${item.id}.json`), JSON.stringify(item));
+    writeFileSync(paths.planSequencesFile, JSON.stringify({ version: 1, sequences: [sequence] }));
+    const manager = new PlanManager(projectStore, paths);
+
+    expect(manager.delete(item.id)).toBe(true);
+    expect(manager.deleteSequence(sequence.id)).toBe(true);
+
+    const storedPlan = JSON.parse(readFileSync(join(paths.plansDir, `${encodeURIComponent(dirPath)}@${item.id}.json`), 'utf8'));
+    const storedSequences = JSON.parse(readFileSync(paths.planSequencesFile, 'utf8')).sequences;
+    expect(storedPlan.futurePlanField).toEqual({ keep: true });
+    expect(storedPlan.archivedAt).toEqual(expect.any(Number));
+    expect(storedSequences[0].futureSequenceField).toEqual(['keep']);
+    expect(storedSequences[0].archivedAt).toEqual(expect.any(Number));
+    expect(new PlanManager(projectStore, paths).getItem(item.id)).toMatchObject({ archivedAt: expect.any(Number) });
   });
 });

@@ -12,7 +12,7 @@ import type { ScheduledTask } from '../src/types/scheduled-task.js';
 
 class FakePort extends EventEmitter implements OperatorTaskWatcherPort {
   sessions = new Map<string, { activityLevel?: string }>([['worker', {}], ['op', {}]]);
-  plans = new Map<string, { status: string; task?: PlanTask }>();
+  plans = new Map<string, { status: string; task?: PlanTask; archivedAt?: number }>();
   timers: ScheduledTask[] = [];
   ran: string[] = [];
 
@@ -89,6 +89,18 @@ describe('OperatorTaskWatcher', () => {
     port.plans.get('p1')!.status = 'done';
     turnEnds('worker');
     expect(port.ran).toEqual([]);
+  });
+
+  it('does not trigger a check when the builder of an archived task finishes', () => {
+    const fresh = new FakePort();
+    fresh.plans.set('p2', { status: 'coding', archivedAt: 1, task: { builderSessionId: 'worker' } });
+    fresh.timers.push(timer('t2', 'p2'));
+    new OperatorTaskWatcher(fresh).start();
+
+    fresh.emit('session:updated', { id: 'worker', activityLevel: 'active' });
+    fresh.emit('session:updated', { id: 'worker', activityLevel: 'inactive' });
+
+    expect(fresh.ran).toEqual([]);
   });
 
   it('ends the checks without a prompt when the builder session goes away', () => {

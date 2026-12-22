@@ -55,10 +55,11 @@ describe('suggested plan MCP surface', () => {
     writeFileSync(join(root, 'config', 'settings.yaml'), 'hapticFeedback: true\nnotifications: true\nescProtectionEnabled: true\n', 'utf8');
     config.setProjectStore(projects);
     config.load();
+    const attachments = new PlanAttachmentManager(plans, join(root, 'config'));
     const service = new HelmPlanService(
       plans,
       config,
-      new PlanAttachmentManager(plans, join(root, 'config')),
+      attachments,
       projects,
     );
     service.setSuggestedPlanService(new SuggestedPlanService(plans, memories));
@@ -68,7 +69,7 @@ describe('suggested plan MCP surface', () => {
       getPlan: (id: string) => service.getPlan(id),
       deletePlan: (id: string) => service.deletePlan(id),
       acceptSuggestedPlan: (id: string) => service.acceptSuggestedPlan(id),
-      rejectSuggestedPlan: (id: string) => service.rejectSuggestedPlan(id),
+      rejectSuggestedPlan: (id: string, reason?: string) => service.rejectSuggestedPlan(id, reason),
     } as unknown as HelmControlService;
     const deps = {
       service: dispatcherService,
@@ -102,9 +103,13 @@ describe('suggested plan MCP surface', () => {
       status: 'suggested',
       sourceIdeaId: nextIdea.id,
     }, {}) as { id: string };
-    expect(await callMcpTool(deps, 'plan_reject_suggestion', { uuid: rejected.id }, {})).toEqual({ ok: true, deleted: true });
+    const rejectedAttachment = attachments.add(rejected.id, { filename: 'evidence.txt', content: Buffer.from('keep') });
+    expect(await callMcpTool(deps, 'plan_reject_suggestion', { uuid: rejected.id, reason: '  not ready  ' }, {})).toEqual({ ok: true, deleted: true });
     expect(memories.getRecord(nextIdea.id)?.ideaStage).toBe('rejected');
-    expect(plans.getItem(rejected.id)).toBeNull();
+    expect(plans.getItem(rejected.id)).toMatchObject({
+      status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number), rejectionReason: 'not ready',
+    });
+    expect(attachments.list(rejected.id)).toEqual([rejectedAttachment]);
     expect(await callMcpTool(deps, 'plan_reject_suggestion', { uuid: rejected.id }, {})).toEqual({ ok: true, deleted: false });
 
     const deleteIdea = memories.createForSession('session-a', {
@@ -123,6 +128,19 @@ describe('suggested plan MCP surface', () => {
 
     expect(await callMcpTool(deps, 'plan_delete', { uuid: deletedSuggestion.id }, {})).toEqual({ deleted: true });
     expect(memories.getRecord(deleteIdea.id)?.ideaStage).toBe('rejected');
-    expect(plans.getItem(deletedSuggestion.id)).toBeNull();
+    expect(plans.getItem(deletedSuggestion.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
+
+    const ordinary = service.createPlan(dirPath, 'Archive through delete', 'Keep it by P-number.');
+    const ordinaryAttachment = attachments.add(ordinary.id, { filename: 'notes.txt', content: Buffer.from('keep') });
+    expect(await callMcpTool(deps, 'plan_delete', { uuid: ordinary.humanId }, {})).toEqual({ deleted: true });
+    expect((await callMcpTool(deps, 'plan_get', { uuid: ordinary.humanId }, {}))).toMatchObject({ id: ordinary.id, archivedAt: expect.any(Number) });
+    expect(attachments.list(ordinary.id)).toEqual([ordinaryAttachment]);
+  });
+
+  it('declares an optional rejection reason without changing the existing tool name', () => {
+    const tool = MCP_TOOLS.find(item => item.name === 'plan_reject_suggestion')!;
+    expect(tool.inputSchema.properties).toMatchObject({ uuid: { type: 'string' }, reason: { type: 'string' } });
+    expect(tool.inputSchema.required).toEqual(['uuid']);
+    expect(tool.description).toMatch(/archived/i);
   });
 });

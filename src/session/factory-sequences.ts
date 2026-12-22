@@ -38,7 +38,8 @@ export function factorySequenceIds(factory: FactorySequenceSource, plans: readon
  */
 export function selectFactoryPlans(factory: FactorySequenceSource, plans: readonly PlanItem[]): PlanItem[] {
   const sequenceIds = factorySequenceIds(factory, plans);
-  return plans.filter(plan => plan.status !== 'suggested' && !!plan.sequenceId && sequenceIds.has(plan.sequenceId));
+  return plans.filter(plan => (!plan.archivedAt || plan.status === 'done')
+    && plan.status !== 'suggested' && !!plan.sequenceId && sequenceIds.has(plan.sequenceId));
 }
 
 /** The factory's sequences, and how many have every plan done. A listed sequence with no plans yet counts as open. */

@@ -406,10 +406,14 @@ describe('PlanManager', () => {
   });
 
   describe('delete', () => {
-    it('removes item and returns true', () => {
+    it('archives the item by ID and P-number and returns true', () => {
       const item = pm.create('/d', 'Bye', 'gone');
       expect(pm.delete(item.id)).toBe(true);
       expect(pm.getForDirectory('/d')).toHaveLength(0);
+      expect(pm.getItem(item.id)).toMatchObject({ id: item.id, humanId: item.humanId, archivedAt: expect.any(Number) });
+      expect(pm.resolveItemRef(item.humanId!).status).toBe('found');
+      expect(pm.delete(item.id)).toBe(true);
+      expect(pm.getItem(item.id)?.archivedAt).toBeTypeOf('number');
     });
 
     it('rewires a simple dependency chain when deleting the middle item', () => {
@@ -426,6 +430,8 @@ describe('PlanManager', () => {
       const cNow = pm.getItem(c.id);
       expect(cNow).not.toBeNull();
       expect(cNow!.status).toBe('planning');
+      expect(pm.getItem(b.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getHandovers(c.id)).not.toHaveProperty('handovers');
     });
 
     it('rewires all valid parent and child dependency pairs', () => {
@@ -530,6 +536,67 @@ describe('PlanManager', () => {
       // Delete a — b's blocker is gone, so b should become startable
       pm.delete(a.id);
       expect(pm.getItem(b.id)!.status).toBe('ready');
+    });
+
+    it('withdraws an unfinished prerequisite without completion or auto-start', () => {
+      const prerequisite = pm.create('/d', 'Withdrawn', '');
+      const followUp = pm.create('/d', 'Follow-up', '');
+      pm.addDependency(prerequisite.id, followUp.id);
+      pm.setState(prerequisite.id, 'coding');
+      const completed = vi.fn();
+      pm.on('plan:completed', completed);
+
+      pm.delete(prerequisite.id);
+
+      expect(pm.getItem(prerequisite.id)).toMatchObject({ status: 'coding', archivedAt: expect.any(Number) });
+      expect(pm.getStartableForDirectory('/d').map(item => item.id)).toContain(followUp.id);
+      expect(pm.getItem(followUp.id)?.status).toBe('ready');
+      expect(pm.getItem(followUp.id)?.status).not.toBe('coding');
+      expect(pm.getHandovers(followUp.id)).not.toHaveProperty('handovers');
+      expect(completed).not.toHaveBeenCalled();
+    });
+
+    it('does not allow archived plans to be claimed, accepted, applied, completed or moved', () => {
+      const item = pm.create('/d', 'Retired', '');
+      pm.delete(item.id);
+      const suggestion = pm.createSuggested('/d', 'Rejected', '');
+      pm.delete(suggestion.id);
+
+      expect(pm.claimPlan(item.id, 'session-1')).toBe(false);
+      expect(pm.applyItem(item.id)).toBeNull();
+      expect(pm.completeItem(item.id, 'This work is long enough to finish')).toBeNull();
+      expect(pm.setState(item.id, 'coding')).toBeNull();
+      expect(pm.acceptSuggested(suggestion.id)).toBeNull();
+      expect(pm.getItem(item.id)?.status).toBe('ready');
+      expect(pm.getItem(suggestion.id)?.status).toBe('suggested');
+    });
+
+    it('archives sequences and their members, while sequence-only archive keeps plans live and unassigned', () => {
+      const sequence = pm.createSequence('/d', 'Sequence');
+      const member = pm.create('/d', 'Member', '');
+      pm.assignSequence(member.id, sequence.id);
+
+      expect(pm.deleteSequence(sequence.id)).toBe(true);
+
+      expect(pm.getSequence(sequence.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getSequencesForDirectory('/d')).toEqual([]);
+      expect(pm.updateSequence(sequence.id, { title: 'revived' })).toBeNull();
+      expect(pm.getItem(member.id)?.sequenceId).toBeUndefined();
+      expect(pm.getForDirectory('/d').map(item => item.id)).toEqual([member.id]);
+      expect(pm.deleteSequence(sequence.id)).toBe(true);
+    });
+
+    it('deleteSequenceWithPlans archives all member plans and the sequence', () => {
+      const sequence = pm.createSequence('/d', 'Sequence');
+      const member = pm.create('/d', 'Member', '');
+      pm.assignSequence(member.id, sequence.id);
+
+      expect(pm.deleteSequenceWithPlans(sequence.id)).toBe(true);
+
+      expect(pm.getItem(member.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getSequence(sequence.id)?.archivedAt).toEqual(expect.any(Number));
+      expect(pm.getForDirectory('/d')).toEqual([]);
+      expect(pm.deleteSequenceWithPlans(sequence.id)).toBe(true);
     });
   });
 
@@ -1086,6 +1153,38 @@ describe('PlanManager', () => {
     });
   });
 
+  describe('importItem dependencies', () => {
+    it('drops dependencies on archived plans so incoming work is not blocked', () => {
+      const blocker = pm.create('/d', 'Archived blocker', '');
+      expect(pm.delete(blocker.id)).toBe(true);
+      const incoming = {
+        id: 'imported-unblocked', dirPath: '/d', title: 'Incoming', description: '',
+        status: 'planning' as const, createdAt: 1, updatedAt: 1,
+      };
+
+      const imported = pm.importItem(incoming, [{ fromId: blocker.id, toId: incoming.id }]);
+
+      expect(imported?.status).toBe('ready');
+      expect(pm.exportItem(incoming.id)?.dependencies).toEqual([]);
+    });
+
+    it('accepts each edge only once and rejects cycles formed within the import batch', () => {
+      const existing = pm.create('/d', 'Existing', '');
+      const incoming = {
+        id: 'imported-cycle', dirPath: '/d', title: 'Incoming', description: '',
+        status: 'planning' as const, createdAt: 1, updatedAt: 1,
+      };
+
+      pm.importItem(incoming, [
+        { fromId: incoming.id, toId: existing.id },
+        { fromId: incoming.id, toId: existing.id },
+        { fromId: existing.id, toId: incoming.id },
+      ]);
+
+      expect(pm.exportItem(incoming.id)?.dependencies).toEqual([{ fromId: incoming.id, toId: existing.id }]);
+    });
+  });
+
   // ─── Edge Cases ────────────────────────────────────────
 
   describe('edge cases', () => {
@@ -1318,6 +1417,15 @@ describe('PlanManager', () => {
       const count = pm.bulkAssignSequence([a.id], seq.id);
 
       expect(count).toBe(0);
+      expect(pm.getItem(a.id)!.sequenceId).toBeUndefined();
+    });
+
+    it('skips plans when assigning to an archived sequence', () => {
+      const a = pm.create('/proj', 'A', '');
+      const seq = pm.createSequence('/proj', 'Archived sequence');
+      expect(pm.deleteSequence(seq.id)).toBe(true);
+
+      expect(pm.bulkAssignSequence([a.id], seq.id)).toBe(0);
       expect(pm.getItem(a.id)!.sequenceId).toBeUndefined();
     });
 

@@ -530,7 +530,10 @@ export async function callMcpTool(
       case 'plan_accept_suggestion':
         return service.acceptSuggestedPlan(asString(args.uuid, 'uuid is required'));
       case 'plan_reject_suggestion':
-        return service.rejectSuggestedPlan(asString(args.uuid, 'uuid is required'));
+        return service.rejectSuggestedPlan(
+          asString(args.uuid, 'uuid is required'),
+          typeof args.reason === 'string' ? args.reason : undefined,
+        );
       case 'plan_complete':
         return completePlanWithValidation(
           asString(args.uuid, 'uuid is required'),

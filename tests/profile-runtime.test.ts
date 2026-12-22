@@ -181,6 +181,53 @@ describe('ProfileRuntime', () => {
     }
   });
 
+  it('clears every live session pointer for unfinished archives and preserves completed landing pointers across reload', () => {
+    const config = profileDir('plan-archive-session');
+    const globalConfig = profileDir('plan-archive-session-global');
+    const loader = configLoader('A', config, globalConfig);
+    const runtime = createProfileRuntime({ userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager() });
+    runtimes.push(runtime);
+    const project = runtime.projectStore.createProject('X:\\coding\\archive-session', 'Archive sessions');
+    const addSession = (id: string, currentPlanId?: string) => runtime.sessionManager.addSession({
+      id, name: id, cliType: 'test', processId: 1, workingDir: project.canonicalPath,
+      ...(currentPlanId ? { currentPlanId } : {}),
+    });
+    const unfinished = runtime.planManager.create(project.canonicalPath, 'Unfinished', '');
+    const unrelated = runtime.planManager.create(project.canonicalPath, 'Unrelated', '');
+    addSession('owner', unfinished.id);
+    addSession('also-pointing', unfinished.id);
+    addSession('other-plan', unrelated.id);
+    expect(runtime.planManager.claimPlan(unfinished.id, 'owner')).toBe(true);
+    const done = runtime.planManager.create(project.canonicalPath, 'Done', '');
+    addSession('done-owner', done.id);
+    runtime.planManager.setState(done.id, 'coding');
+    expect(runtime.planManager.claimPlan(done.id, 'done-owner')).toBe(true);
+    expect(runtime.planManager.completeItem(done.id, 'Finished enough work to archive')).not.toBeNull();
+    // Preserve a legacy stored claim too: archiving a completed item must not clear either record.
+    done.sessionId = 'done-owner';
+
+    expect(runtime.planManager.delete(unfinished.id)).toBe(true);
+
+    expect(runtime.planManager.getItem(unfinished.id)?.archivedAt).toEqual(expect.any(Number));
+    expect(runtime.planManager.getItem(unfinished.id)?.sessionId).toBeUndefined();
+    expect(runtime.sessionManager.getSession('owner')?.currentPlanId).toBeUndefined();
+    expect(runtime.sessionManager.getSession('also-pointing')?.currentPlanId).toBeUndefined();
+    expect(runtime.sessionManager.getSession('other-plan')?.currentPlanId).toBe(unrelated.id);
+    expect(runtime.planManager.archiveCompletedForDirectory(project.canonicalPath).map(item => item.id)).toContain(done.id);
+    expect(runtime.planManager.getItem(done.id)?.sessionId).toBe('done-owner');
+    expect(runtime.sessionManager.getSession('done-owner')?.currentPlanId).toBe(done.id);
+
+    runtime.sessionManager.flushPersist();
+    runtime.dispose();
+    const reloaded = createProfileRuntime({ userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager() });
+    runtimes.push(reloaded);
+    reloaded.sessionManager.restoreSessions();
+    expect(reloaded.sessionManager.getSession('owner')?.currentPlanId).toBeUndefined();
+    expect(reloaded.sessionManager.getSession('also-pointing')?.currentPlanId).toBeUndefined();
+    expect(reloaded.sessionManager.getSession('other-plan')?.currentPlanId).toBe(unrelated.id);
+    expect(reloaded.sessionManager.getSession('done-owner')?.currentPlanId).toBe(done.id);
+  });
+
   it('hydrates legacy ownership as profile 1 and excludes explicitly foreign rows', () => {
     const sessionFile = join(profileDir('legacy'), 'sessions.yaml');
     mkdirSync(join(sessionFile, '..'), { recursive: true });

@@ -1564,8 +1564,8 @@ export class HelmControlService extends EventEmitter {
     return this.planService.acceptSuggestedPlan(id);
   }
 
-  rejectSuggestedPlan(id: string): { ok: true; deleted: boolean } {
-    return this.planService.rejectSuggestedPlan(id);
+  rejectSuggestedPlan(id: string, rejectionReason?: string): { ok: true; deleted: boolean } {
+    return this.planService.rejectSuggestedPlan(id, rejectionReason);
   }
 
   updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; task?: PlanTask | null }): { ok: true; updatedAt: number } {

@@ -121,7 +121,8 @@ It reloads the dependency list, removes any edge where `fromId` or `toId` is not
 |---|---|
 | `create` | `savePlanFile(item)` |
 | `update` | `savePlanFile(item)` |
-| `delete` | `deletePlanFile(id)` + `saveDir(dirPath)` |
+| `delete` / `archivePlan` | Stamp `archivedAt`, detach and rewire dependencies, then save the archived plan and directory |
+| `hardDeleteForRollback` | `deletePlanFile(id)` + `saveDir(dirPath)` for failed-create rollback only |
 | `addDependency` | `saveDependencies(deps)` + `saveDir(dirPath)` |
 | `removeDependency` | `saveDependencies(deps)` + `saveDir(dirPath)` |
 | `applyItem` | `savePlanFile(item)` |

@@ -158,16 +158,10 @@ export class HelmPlanService {
     return this.suggestedPlanService.accept(plan.item.id);
   }
 
-  rejectSuggestedPlan(id: string): { ok: true; deleted: boolean } {
+  rejectSuggestedPlan(id: string, rejectionReason?: string): { ok: true; deleted: boolean } {
     if (!this.suggestedPlanService) throw new Error('Suggested plan support is unavailable');
     const plan = this.resolvePlanRef(id, 'Suggested plan');
-    // Preserve reject's state-aware, idempotent delete when a retry arrives
-    // after the first request removed the plan from the store.
-    const result = this.suggestedPlanService.reject(plan?.item.id ?? id);
-    if (plan && result.deleted) {
-      this.attachmentManager.deletePlanAttachments(plan.item.id);
-    }
-    return result;
+    return this.suggestedPlanService.reject(plan?.item.id ?? id, rejectionReason);
   }
 
   updatePlan(id: string, updates: { title?: string; description?: string; type?: PlanType | null; size?: PlanSize | null; task?: PlanTask | null }): { ok: true; updatedAt: number } {
@@ -195,11 +189,7 @@ export class HelmPlanService {
     if (plan.item.status === 'suggested') {
       return this.rejectSuggestedPlan(plan.item.id).deleted;
     }
-    const deleted = this.planManager.delete(plan.item.id);
-    if (deleted) {
-      this.attachmentManager.deletePlanAttachments(plan.item.id);
-    }
-    return deleted;
+    return this.planManager.delete(plan.item.id);
   }
 
   completePlan(id: string, completionNotes?: string): PlanItem | null {

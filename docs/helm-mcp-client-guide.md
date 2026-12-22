@@ -415,6 +415,8 @@ The same bulk cleanup as the desktop planner (P-0805), exposed as MCP tools so t
 
 Clears archive rather than delete (P-2600): archived items carry `archivedAt`, drop out of lists and dependency logic, and stay readable by id / P-number. On the desktop, the planner's read-only **Archive** view lists them, searchable by P-number or title (see [directory-plans.md](directory-plans.md#archive-view-p-2601)).
 
+`plan_delete` and `sequence_delete` keep their tool names for existing clients but archive the record. Plans remain readable with `plan_get` by UUID or P-number, and their attachments stay available. Deleting a suggested plan rejects and archives it; `plan_reject_suggestion` accepts an optional `reason`.
+
 Call them in that order. Replies stay tiny on purpose — large replies have broken the phone link.
 
 ## Revising a session artifact: `session_artifact_update`

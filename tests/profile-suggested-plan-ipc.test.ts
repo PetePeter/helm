@@ -132,8 +132,8 @@ describe('suggested plan desktop IPC follows the active profile', () => {
     expect(ipcState.handlers.get('plan:delete')!({}, deleted.id)).toBe(true);
 
     expect(harness.runtimeTwo.planManager.getItem(accepted.id)?.status).toBe('ready');
-    expect(harness.runtimeTwo.planManager.getItem(rejected.id)).toBeNull();
-    expect(harness.runtimeTwo.planManager.getItem(deleted.id)).toBeNull();
+    expect(harness.runtimeTwo.planManager.getItem(rejected.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
+    expect(harness.runtimeTwo.planManager.getItem(deleted.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
     expect(harness.runtimeOne.planManager.getItem(profileOneSuggestion.id)?.status).toBe('suggested');
   });
 
@@ -150,6 +150,6 @@ describe('suggested plan desktop IPC follows the active profile', () => {
     expect(ipcState.handlers.get('plan:rejectSuggestion')!({}, rejected.id)).toEqual({ ok: true, deleted: true });
 
     expect(harness.runtimeTwo.planManager.getItem(accepted.id)?.status).toBe('ready');
-    expect(harness.runtimeTwo.planManager.getItem(rejected.id)).toBeNull();
+    expect(harness.runtimeTwo.planManager.getItem(rejected.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
   });
 });

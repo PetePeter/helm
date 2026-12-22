@@ -53,6 +53,7 @@ export class SuggestedPlanService {
   accept(planId: string): { ok: true } {
     const plan = this.plans.getItem(planId);
     if (!plan) throw new Error(`Suggested plan not found: ${planId}`);
+    if (plan.archivedAt) throw new Error(`Suggested plan ${planId} is archived`);
     if (plan.status !== 'suggested' && !(plan.sourceIdeaId && (plan.status === 'planning' || plan.status === 'ready'))) {
       throw new Error(`Plan ${planId} is not a suggested plan`);
     }
@@ -72,16 +73,15 @@ export class SuggestedPlanService {
     return { ok: true };
   }
 
-  reject(planId: string): { ok: true; deleted: boolean } {
+  reject(planId: string, rejectionReason?: string): { ok: true; deleted: boolean } {
     const plan = this.plans.getItem(planId);
     if (!plan) {
-      // Delete is naturally idempotent: a phone may retry after its first
-      // successful response was lost while the plan disappeared from the board.
       return { ok: true, deleted: false };
     }
     if (plan.status !== 'suggested') {
       throw new Error(`Plan ${planId} is not a suggested plan`);
     }
+    if (plan.rejectedAt && plan.archivedAt) return { ok: true, deleted: false };
 
     const idea = plan.sourceIdeaId
       ? this.requireIdea(plan.sourceIdeaId, plan.projectId ?? this.plans.getProjectIdForDirectory(plan.dirPath), ['suggested', 'rejected'])
@@ -89,9 +89,9 @@ export class SuggestedPlanService {
     if (idea && idea.ideaStage !== 'rejected') {
       this.memories.update(idea.id, { ideaStage: 'rejected' });
     }
-    const deleted = this.plans.delete(planId);
-    if (!deleted) throw new Error(`Plan ${planId} could not be rejected`);
-    return { ok: true, deleted };
+    const rejected = this.plans.rejectSuggested(planId, rejectionReason);
+    if (!rejected) throw new Error(`Plan ${planId} could not be rejected`);
+    return { ok: true, deleted: true };
   }
 
   private requireIdea(id: string, projectId: string | null | undefined, allowedStages: readonly string[]) {

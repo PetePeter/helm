@@ -577,6 +577,9 @@ export class HelmFactoryService {
       const store = this.deps.projectStore!;
       store.addDirectory(projectId, path);
       store.save();
+      if (plan && this.deps.planManager.getItem(plan.id)?.archivedAt) {
+        throw new Error(`Plan ${plan.humanId ?? plan.id} is archived`);
+      }
       const created = this.deps.sessionService.spawnCli(input.cliTypeId, path, input.label, input.spawnOptions);
       sessionId = created.id;
       // The commit the branch starts at: a tip that is still this is a branch with no work of its own.
@@ -611,11 +614,22 @@ export class HelmFactoryService {
     if (!wanted) throw new Error(`Role "${role.id}" runs a sequence: pass sequence (its id or title, see sequence_list)`);
     const dir = this.deps.projectStore?.getById(factory.projectId)?.canonicalPath;
     const all = dir ? this.deps.planManager.getSequencesForDirectory(dir) : [];
-    const byId = all.filter(s => s.id === wanted);
-    const matches = byId.length ? byId : all.filter(s => s.title.trim().toLowerCase() === wanted.toLowerCase());
-    if (matches.length === 0) throw new Error(`Sequence "${wanted}" does not exist in this factory's project: pass the id or exact title of one (sequence_list), or make it with sequence_create first.`);
-    if (matches.length > 1) throw new Error(`${matches.length} sequences are titled "${wanted}": pass the id of the one you mean (${matches.map(s => s.id).join(', ')}).`);
-    const sequence = matches[0];
+    const archived = dir ? this.deps.planManager.getArchivedForDirectory(dir).sequences : [];
+    let sequence: PlanSequence;
+    const exactLive = all.find(s => s.id === wanted);
+    if (exactLive) sequence = exactLive;
+    else {
+      const exactArchived = archived.find(s => s.id === wanted);
+      if (exactArchived) throw new Error(`Sequence "${exactArchived.title}" is archived and cannot be started.`);
+      const matches = all.filter(s => s.title.trim().toLowerCase() === wanted.toLowerCase());
+      if (matches.length === 0) {
+        const archivedTitle = archived.find(s => s.title.trim().toLowerCase() === wanted.toLowerCase());
+        if (archivedTitle) throw new Error(`Sequence "${archivedTitle.title}" is archived and cannot be started.`);
+        throw new Error(`Sequence "${wanted}" does not exist in this factory's project: pass the id or exact title of one (sequence_list), or make it with sequence_create first.`);
+      }
+      if (matches.length > 1) throw new Error(`${matches.length} sequences are titled "${wanted}": pass the id of the one you mean (${matches.map(s => s.id).join(', ')}).`);
+      sequence = matches[0];
+    }
     const running = this.deps.sessionManager.getAllSessions().find(s => s.factoryRoleId === SEQUENCE_MANAGER_ROLE_ID
       && (s.factorySequenceId ? s.factorySequenceId === sequence.id : s.factoryBranch === sequenceBranchName(sequence) && this.factories().get(s.factoryId ?? '')?.projectId === factory.projectId));
     if (running) throw new Error(`Sequence "${sequence.title}" already has a sequence manager: "${running.name}" (${running.id}).`);
@@ -683,6 +697,7 @@ export class HelmFactoryService {
     const plan = resolution.item;
     const projectId = plan.projectId ?? this.deps.projectStore?.findByPath(plan.dirPath)?.id;
     if (projectId !== factory.projectId) throw new Error(`Plan ${plan.humanId ?? ref} belongs to another project than factory "${factory.name}"`);
+    if (plan.archivedAt) throw new Error(`Plan ${plan.humanId ?? ref} is archived`);
     if (!plan.humanId || !/^P-\d+$/.test(plan.humanId)) throw new Error(`Plan ${ref} has no P-number to name its worktree after`);
     if (plan.status === 'done') throw new Error(`Plan ${plan.humanId} is already done`);
     return plan;
@@ -1264,6 +1279,7 @@ export class HelmFactoryService {
       refuse(`A member of factory ${caller.factoryId} may not hand sequences to "${factory.name}"; only the user, a session outside any factory, or its factory manager may`);
     }
     const sequence = this.deps.planManager.getSequence(sequenceId) ?? refuse(`Sequence not found: ${sequenceId}`);
+    if (sequence.archivedAt) refuse(`Sequence "${sequence.title}" is archived and cannot be added to a factory`);
     const projectId = sequence.projectId ?? this.deps.projectStore?.findByPath(sequence.dirPath)?.id;
     if (projectId !== factory.projectId) refuse(`Sequence "${sequence.title}" belongs to another project than factory "${factory.name}"`);
     const added = this.factories().addSequence(factory.id, sequence.id);

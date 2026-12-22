@@ -22,7 +22,7 @@ const PLAN_REF = /^(P-\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 export interface OperatorDelegationPort {
   getSession(ref: string): { id: string; name?: string; role?: string; workingDir?: string } | null;
   getPlanIdMapping(ref: string): { uuid: string; humanId: string };
-  getPlan(id: string): Pick<PlanItem, 'id' | 'humanId' | 'status' | 'task'> | null;
+  getPlan(id: string): Pick<PlanItem, 'id' | 'humanId' | 'status' | 'task' | 'archivedAt'> | null;
   createPlan(dirPath: string, title: string, description: string): { id: string; humanId: string };
   updatePlan(id: string, updates: { task?: PlanTask | null }): unknown;
   createScheduledTask(params: {
@@ -54,6 +54,9 @@ export function requireOperatorTask(
   if (!PLAN_REF.test(ref)) return { ...base, title: ref };
   const { uuid, humanId } = port.getPlanIdMapping(ref);
   const plan = port.getPlan(uuid);
+  if (plan?.archivedAt) {
+    throw new Error(`task ${humanId} is archived. Pass a short title to open a new task instead.`);
+  }
   if (!plan?.task || plan.status === 'done') {
     throw new Error(
       `task ${humanId} is ${plan?.status === 'done' ? 'done' : 'not one of your tasks'}. ` +

@@ -293,8 +293,8 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'plan_delete',
-    title: 'Delete Plan',
-    description: 'Delete a plan item by UUID. Use plan_get_id to convert P-00xx format to UUID.',
+    title: 'Archive Plan',
+    description: 'Archive a plan item by UUID. It leaves live planning lists but remains available by id or P-number with its attachments. Deleting a suggested plan rejects it and updates its linked idea. Use plan_get_id to convert P-00xx format to UUID.',
     inputSchema: {
       type: 'object',
       properties: { uuid: { type: 'string' } },
@@ -332,10 +332,10 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_reject_suggestion',
     title: 'Reject Suggested Plan',
-    description: 'Reject a suggested plan. Its linked idea is marked rejected and the plan is deleted. Confirm with the user before calling this tool.',
+    description: 'Reject a suggested plan. Its status stays suggested; it is archived with rejectedAt and an optional trimmed reason. Its linked idea is marked rejected. Confirm with the user before calling this tool.',
     inputSchema: {
       type: 'object',
-      properties: { uuid: { type: 'string' } },
+      properties: { uuid: { type: 'string' }, reason: { type: 'string', description: 'Optional reason for the rejection; leading and trailing whitespace is removed.' } },
       required: ['uuid'],
       additionalProperties: false,
     },
@@ -453,8 +453,8 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'sequence_delete',
-    title: 'Delete Sequence',
-    description: 'Delete a sequence and clear sequence membership from its member plans.',
+    title: 'Archive Sequence',
+    description: 'Archive a sequence by ID and clear live member plans from it. The member plans stay in planning.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },
@@ -525,7 +525,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_attachment_add',
     title: 'Add Plan Attachment',
-    description: 'Attach an existing file to a plan by providing its local file path. The path is resolved on the Helm instance handling the call (for peer calls, the receiving instance). The caller owns the source file: Helm reads and copies it but never deletes or modifies it. The stored copy is owned by Helm in Helm config-managed storage and remains until plan_attachment_delete or plan deletion. Use plan_get_id to convert P-00xx format to UUID.',
+    description: 'Attach an existing file to a plan by providing its local file path. The path is resolved on the Helm instance handling the call (for peer calls, the receiving instance). The caller owns the source file: Helm reads and copies it but never deletes or modifies it. The stored copy is owned by Helm in Helm config-managed storage and remains until plan_attachment_delete or project deletion; archiving a plan keeps its attachments. Use plan_get_id to convert P-00xx format to UUID.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2088,7 +2088,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_merge',
     title: 'Merge Factory Member',
-    description: 'Land a worker you spawned: its whole branch becomes ONE commit on the factory\'s target branch (in the main checkout), then Helm removes its worktree, deletes its branch, closes it and completes its plan. Refused while the branch is behind the target: have the worker call factory_sync and re-run its tests, then merge again. A sequence manager has nothing to merge. (A sequence from before the trunk model still merges through its S-* branch; a conflict there changes nothing and returns the files.) Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
+    description: 'Land a worker you spawned: its whole branch becomes ONE commit on the factory\'s target branch (in the main checkout), then Helm removes its worktree, deletes its branch and closes it. Helm completes a live worker plan; if unfinished work was archived, its pointer is already cleared and the plan stays archived. Refused while the branch is behind the target: have the worker call factory_sync and re-run its tests, then merge again. A sequence manager has nothing to merge. (A sequence from before the trunk model still merges through its S-* branch; a conflict there changes nothing and returns the files.) Only the session that spawned it may call this. Merges the branch Helm RECORDED for the child (a child standing on another branch is refused), freezes it first and requires it to be idle. Refused when the child has uncommitted changes or live sessions of its own. Each step is reported. Helm pushes ONLY when the merge lands on the factory\'s target branch and the factory has pushToRemote on; a push failure is reported but does not undo the merge or the cleanup. Nobody else pushes: raw git push is denied to factory roles.',
     inputSchema: {
       type: 'object',
       properties: {

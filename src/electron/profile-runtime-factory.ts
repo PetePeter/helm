@@ -32,7 +32,7 @@ import { TimePersistence } from '../session/time-persistence.js';
 import { TimeTracker } from '../session/time-tracker.js';
 import { EtaPersistence } from '../session/eta-persistence.js';
 import { PlanHistory } from '../session/plan-history.js';
-import type { PlanTransition } from '../types/plan.js';
+import type { PlanStatus, PlanTransition } from '../types/plan.js';
 import { EtaTracker } from '../session/eta-tracker.js';
 import { PatternMatcher } from '../session/pattern-matcher.js';
 import { StartupPromptWatcher } from '../session/startup-prompt-watcher.js';
@@ -158,6 +158,12 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   planManager.on('plan:state', (transition: PlanTransition) => {
     const cliType = transition.sessionId ? sessionManager.getSession(transition.sessionId)?.cliType : undefined;
     planHistory.append(cliType ? { ...transition, cliType } : transition);
+  });
+  planManager.on('plan:archived', ({ planId, status }: { planId: string; status: PlanStatus }) => {
+    if (status === 'done') return;
+    for (const session of sessionManager.getAllSessions()) {
+      if (session.currentPlanId === planId) sessionManager.updateSession(session.id, { currentPlanId: undefined });
+    }
   });
   const patternMatcher = new PatternMatcher(
     (sessionId, data) => ptyManager.deliverText(sessionId, data),

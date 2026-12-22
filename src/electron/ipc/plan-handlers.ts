@@ -110,16 +110,8 @@ export function setupPlanHandlers(
 
   ipcMain.handle('plan:delete', (_event, id: string) => {
     const item = planManager.getItem(id);
-    let result: boolean;
-    if (item?.status === 'suggested') {
-      result = requireSuggestedPlanService().reject(item.id).deleted;
-    } else {
-      result = planManager.delete(id);
-    }
-    if (result) {
-      attachmentManager?.deletePlanAttachments(id);
-    }
-    return result;
+    if (item?.status === 'suggested') return requireSuggestedPlanService().reject(item.id).deleted;
+    return planManager.delete(id);
   });
 
   ipcMain.handle('plan:clearCompleted', (_event, dirPath: string) =>
@@ -161,13 +153,7 @@ export function setupPlanHandlers(
 
   if (getSuggestedPlanService) {
     ipcMain.handle('plan:acceptSuggestion', (_event, id: string) => requireSuggestedPlanService().accept(id));
-    ipcMain.handle('plan:rejectSuggestion', (_event, id: string) => {
-      const result = requireSuggestedPlanService().reject(id);
-      if (result.deleted) {
-        attachmentManager?.deletePlanAttachments(id);
-      }
-      return result;
-    });
+    ipcMain.handle('plan:rejectSuggestion', (_event, id: string) => requireSuggestedPlanService().reject(id));
   }
 
   ipcMain.handle('plan:startableForDir', (_event, dirPath: string) => {

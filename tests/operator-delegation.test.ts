@@ -63,6 +63,15 @@ describe('requireOperatorTask', () => {
     expect(() => requireOperatorTask(port, 'op', 'P-901'))
       .toThrow(/P-901 is done/);
   });
+
+  it('rejects an archived operator task before delegation', () => {
+    const port = new FakePort();
+    const { id } = port.createPlan('C:/op', 'archived thing', '');
+    port.plans.get(id)!.task = { builderSessionId: 'old-worker' };
+    port.plans.get(id)!.archivedAt = 1;
+
+    expect(() => requireOperatorTask(port, 'op', 'P-901')).toThrow(/P-901 is archived/);
+  });
 });
 
 describe('trackOperatorTask', () => {
@@ -139,5 +148,19 @@ describe('session_create from the operator', () => {
       cliType: 'claude-code', dirPath: 'C:/ha', task: 'Fix HA', initialPrompt: 'Fix the HA dashboard',
     }, { sessionId: 'op' })).resolves.toEqual({ id: 'worker', taskId: 'P-901' });
     expect(service.timers).toHaveLength(1);
+  });
+
+  it('refuses an archived task before spawning or arming a timer', async () => {
+    const service = new SpawningPort();
+    const plan = service.createPlan('C:/ha', 'old task', '');
+    service.plans.get(plan.id)!.task = { builderSessionId: 'old-worker' };
+    service.plans.get(plan.id)!.archivedAt = 1;
+
+    await expect(callMcpTool(deps(service), 'session_create', {
+      cliType: 'claude-code', dirPath: 'C:/ha', task: plan.humanId, initialPrompt: 'Continue the old task',
+    }, { sessionId: 'op' })).rejects.toThrow(/archived/);
+
+    expect(service.spawned).toBe(0);
+    expect(service.timers).toHaveLength(0);
   });
 });

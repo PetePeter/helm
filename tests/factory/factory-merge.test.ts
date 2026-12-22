@@ -95,6 +95,43 @@ describe('factory_merge: a worker into its sequence manager', () => {
     expect(result.steps.find(s => s.step === 'complete plan')).toMatchObject({ ok: true, detail: expect.stringContaining('already done') });
   });
 
+  it('lands an archived completed plan, records its merge note, and does not complete it again', async () => {
+    const { h, plan, sm, worker, merge } = await team();
+    const completed = vi.fn();
+    h.planManager.on('plan:completed', completed);
+    h.planManager.setState(plan.id, 'coding');
+    expect(h.planManager.completeItem(plan.id, 'worker finished it')).not.toBeNull();
+    const eventCount = completed.mock.calls.length;
+    expect(h.planManager.delete(plan.id)).toBe(true);
+    expect(h.sessionManager.getSession(worker.sessionId)?.currentPlanId).toBe(plan.id);
+
+    const result = await merge(sm.sessionId, worker.sessionId);
+
+    expect(result.steps.every(step => step.ok)).toBe(true);
+    expect(result.steps.find(step => step.step === 'complete plan')).toMatchObject({ ok: true });
+    expect(h.planManager.getItem(plan.id)).toMatchObject({ archivedAt: expect.any(Number), status: 'done' });
+    expect(h.planManager.getItem(plan.id)?.completionNotes).toContain('worker finished it');
+    expect(h.planManager.getItem(plan.id)?.completionNotes).toContain('by factory_merge');
+    expect(completed).toHaveBeenCalledTimes(eventCount);
+  });
+
+  it('merges an archived unfinished plan after its live session pointer is cleared, without completing it', async () => {
+    const { h, plan, sm, worker, merge } = await team();
+    const originalStatus = plan.status;
+    expect(h.planManager.delete(plan.id)).toBe(true);
+    // profile-runtime-factory clears every matching SessionInfo.currentPlanId on this archive event.
+    h.sessions.set(worker.sessionId, { ...h.sessions.get(worker.sessionId)!, currentPlanId: undefined });
+
+    const result = await merge(sm.sessionId, worker.sessionId);
+
+    expect(result.ok).toBe(true);
+    expect(result.steps.every(step => step.ok)).toBe(true);
+    expect(result.steps.some(step => step.step === 'complete plan')).toBe(false);
+    expect(h.planManager.getItem(plan.id)).toMatchObject({ archivedAt: expect.any(Number), status: originalStatus });
+    expect(h.planManager.getItem(plan.id)?.status).not.toBe('done');
+    expect(h.factories.list()[0].merges[0]).not.toHaveProperty('planId');
+  });
+
   it('refuses a worker with uncommitted changes and touches nothing', async () => {
     const { h, sm, worker, merge } = await team();
     writeFileSync(join(worker.worktree!.path, 'cart.txt'), 'wip');

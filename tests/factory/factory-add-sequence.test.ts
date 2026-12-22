@@ -44,6 +44,15 @@ describe('factory_add_sequence', () => {
     expect(h.factories.get(factory.id)?.sequenceIds).toBeUndefined();
   });
 
+  it('refuses to add an archived sequence to a factory', async () => {
+    const { h, factory, sequence } = setup();
+    expect(h.planManager.deleteSequence(sequence.id)).toBe(true);
+
+    await expect(h.service.factoryAddSequence(undefined, factory.id, sequence.id)).rejects.toThrow(/archived/);
+
+    expect(h.factories.get(factory.id)?.sequenceIds).toBeUndefined();
+  });
+
   it('a spawned worker\'s sequence stays counted after the worker closes (UAT4: 1/1, not 0/0)', async () => {
     const { h, factory, fm, sequence } = setup();
     const plan = h.planManager.getForProject(h.project.id).find(p => p.sequenceId === sequence.id)!;

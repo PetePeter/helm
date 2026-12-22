@@ -18,7 +18,7 @@ graph LR
 
     P -->|"deps completed<br/>(auto)"| S
     SG -->|"Accept<br/>(idea accepted)"| P
-    SG -->|"Reject<br/>(idea rejected; plan deleted)"| X[Rejected]
+    SG -->|"Reject<br/>(idea rejected; plan archived)"| X[Rejected]
     S -->|"plan_set_state coding<br/>(claim)"| D
     D -->|"plan_set_state review"| R
     D -->|"plan_set_state blocked"| B
@@ -43,7 +43,9 @@ graph LR
 suggested idea memory. `plan_accept_suggestion` marks the linked idea accepted,
 then transitions the plan through `planning`; normal dependency recomputation
 makes it `ready` when unblocked. `plan_reject_suggestion` marks the idea rejected
-and deletes the plan. Both desktop and Android use the same main-process service.
+and archives the plan with `rejectedAt` and an optional trimmed `rejectionReason`;
+its lifecycle status stays `suggested`. Both desktop and Android use the same
+main-process service.
 
 The plan and memory stores persist independently. The decision service validates
 both records before writing the idea first and the plan second; retries finish a
@@ -185,7 +187,7 @@ Core IPC channels registered in `src/electron/ipc/plan-handlers.ts`:
 | `plan:list` | invoke | Get all items for a directory |
 | `plan:create` | invoke | Create a new plan item |
 | `plan:update` | invoke | Update item title/description |
-| `plan:delete` | invoke | Delete an item and its edges |
+| `plan:delete` | invoke | Archive an item and rewire its dependency edges |
 | `plan:addDep` | invoke | Add a dependency edge |
 | `plan:removeDep` | invoke | Remove a dependency edge |
 | `plan:apply` | invoke | Legacy IPC name that claims a ready item for a session |
@@ -196,7 +198,7 @@ Core IPC channels registered in `src/electron/ipc/plan-handlers.ts`:
 | `plan:getItem` | invoke | Get a single item by ID |
 | `plan:clearCompleted` | invoke | Archive completed plans with no unfinished direct follow-up |
 | `plan:cleanup-counts` | invoke | Preview counts for the bulk cleanups below |
-| `plan:clear-empty-sequences` | invoke | Delete the project's sequences with no member plans |
+| `plan:clear-empty-sequences` | invoke | Archive the project's sequences with no live member plans |
 | `plan:clear-unreferenced-contexts` | invoke | Delete the project's contexts with no plan or sequence binding |
 
 All channels exposed via `contextBridge` in `preload.ts` as `window.gamepadCli.plan*` methods.
@@ -279,7 +281,7 @@ Sequences have no stored colour. All of them use the one neutral `PLAN_SEQUENCE_
 
 The header's **Clear unused** button archives stale records in the current project in one click, always behind a confirmation that lists what will go (completed plans and empty sequences; zero counts are omitted):
 
-- **Archive, not delete (P-2600):** each item gets an `archivedAt` stamp. Archived plans and sequences leave every planner list, the phone boards, cleanup counts and the dependency graph (an archived plan's blockers are rewired to its dependents, as on delete), but stay reachable by id and P-number (`plan_get`, `plan_get_id`) and are read-only. Plan P-numbers are never reused. Archived plans keep their attachments. Each batch is logged with its count and ids. History is the point: what P-number X was is never lost.
+- **Archive, not delete (P-2600, P-3003):** Clear and normal plan/sequence delete get an `archivedAt` stamp. Archived records leave every planner list, cleanup counts and the dependency graph (an archived plan's blockers are rewired to its dependents), but stay reachable by id and P-number (`plan_get`, `plan_get_id`) and are read-only. Plan P-numbers are never reused. Archived plans keep their attachments. Each batch is logged with its count and ids. History is the point: what P-number X was is never lost.
 - **Order:** completed plans, then empty sequences. A sequence whose only members are archived plans counts as empty.
 
 ### Handovers to follow-up plans

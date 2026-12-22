@@ -264,7 +264,7 @@ export class PlanManager extends EventEmitter {
     updates: { title?: string; missionStatement?: string; order?: number },
   ): PlanSequence | null {
     const sequence = this.sequences.get(id);
-    if (!sequence) return null;
+    if (!sequence || sequence.archivedAt) return null;
     if (updates.title !== undefined) sequence.title = updates.title;
     if (updates.missionStatement !== undefined) sequence.missionStatement = updates.missionStatement;
     if (updates.order !== undefined) sequence.order = updates.order;
@@ -275,21 +275,24 @@ export class PlanManager extends EventEmitter {
     return sequence;
   }
 
-  /** Delete a sequence and clear membership from its member plans. */
+  /** Archive a sequence and clear its live member plans. */
   deleteSequence(id: string): boolean {
     const sequence = this.sequences.get(id);
     if (!sequence) return false;
-    this.sequences.delete(id);
+    if (sequence.archivedAt) return true;
+    const now = Date.now();
+    sequence.archivedAt = now;
+    sequence.updatedAt = now;
     for (const item of this.items.values()) {
-      if (item.sequenceId === id) {
+      if (item.sequenceId === id && !item.archivedAt) {
         item.sequenceId = undefined;
-        item.updatedAt = Date.now();
+        item.updatedAt = now;
         savePlanFile(item, this.paths?.plansDir);
       }
     }
     savePlanSequences([...this.sequences.values()], this.paths?.planSequencesFile);
     this.emit('plan:changed', sequence.dirPath);
-    logger.info(`[PlanManager] Deleted plan sequence ${id}`);
+    logger.info(`[PlanManager] Archived plan sequence ${id}`);
     return true;
   }
 
@@ -317,12 +320,12 @@ export class PlanManager extends EventEmitter {
     return empty;
   }
 
-  /** Delete a sequence and hard-delete all its member plan items. */
+  /** Archive a sequence and all its live member plan items. */
   deleteSequenceWithPlans(id: string): boolean {
     const sequence = this.sequences.get(id);
     if (!sequence) return false;
     const memberIds = [...this.items.values()]
-      .filter((p) => p.sequenceId === id)
+      .filter((p) => p.sequenceId === id && !p.archivedAt)
       .map((p) => p.id);
     for (const planId of memberIds) {
       this.delete(planId);
@@ -357,10 +360,10 @@ export class PlanManager extends EventEmitter {
 
     for (const planId of planIds) {
       const item = this.items.get(planId);
-      if (!item || !this.areInSameProject(item, first)) continue;
+      if (!item || item.archivedAt || !this.areInSameProject(item, first)) continue;
       if (sequenceId) {
         const sequence = this.sequences.get(sequenceId);
-        if (!sequence || !this.areInSameProject(item, sequence)) continue;
+        if (!sequence || sequence.archivedAt || !this.areInSameProject(item, sequence)) continue;
         item.sequenceId = sequenceId;
       } else {
         item.sequenceId = undefined;
@@ -376,11 +379,49 @@ export class PlanManager extends EventEmitter {
     return count;
   }
 
-  /** Delete a plan item and all its edges. Recomputes startable for affected items. */
+  /** Archive a plan and remove it from the dependency graph. */
   delete(id: string): boolean {
+    return this.archivePlan(id);
+  }
+
+  /** Archive a plan by ID. Retains the record for plan_get and leaves its attachments in place. */
+  archivePlan(id: string): boolean {
     const item = this.items.get(id);
     if (!item) return false;
+    if (item.archivedAt) {
+      if (item.status !== 'done') {
+        const hadPlanClaim = item.sessionId !== undefined;
+        if (hadPlanClaim) {
+          delete item.sessionId;
+          item.updatedAt = Date.now();
+          savePlanFile(item, this.paths?.plansDir);
+          this.emit('plan:changed', item.dirPath);
+        }
+        this.emit('plan:archived', { planId: id, dirPath: item.dirPath, status: item.status });
+      }
+      return true;
+    }
 
+    const dirPath = item.dirPath;
+    const status = item.status;
+    const now = Date.now();
+    item.archivedAt = now;
+    item.updatedAt = now;
+    if (status !== 'done') delete item.sessionId;
+    const rewired = this.detachDependencies(id);
+    savePlanFile(item, this.paths?.plansDir);
+    this.recomputeStartable(dirPath);
+    this.saveDir(dirPath);
+    this.emit('plan:changed', dirPath);
+    this.emit('plan:archived', { planId: id, dirPath, status });
+    logger.info(`[PlanManager] Archived plan ${id}; rewired ${rewired} dependency link(s)`);
+    return true;
+  }
+
+  /** Hard-delete only the half-made plan from a failed create/rollback. */
+  hardDeleteForRollback(id: string): boolean {
+    const item = this.items.get(id);
+    if (!item) return false;
     const dirPath = item.dirPath;
     deletePlanFile(id, this.paths?.plansDir);
     this.items.delete(id);
@@ -388,7 +429,7 @@ export class PlanManager extends EventEmitter {
     this.recomputeStartable(dirPath);
     this.saveDir(dirPath);
     this.emit('plan:changed', dirPath);
-    logger.info(`[PlanManager] Deleted plan ${id}; rewired ${rewired} dependency link(s)`);
+    logger.info(`[PlanManager] Removed failed plan creation ${id}; rewired ${rewired} dependency link(s)`);
     return true;
   }
 
@@ -456,6 +497,7 @@ export class PlanManager extends EventEmitter {
       item.updatedAt = now;
       this.detachDependencies(item.id);
       savePlanFile(item, this.paths?.plansDir);
+      this.emit('plan:archived', { planId: item.id, dirPath, status: item.status });
     }
     this.recomputeStartable(dirPath);
     this.saveDir(dirPath);
@@ -519,7 +561,7 @@ export class PlanManager extends EventEmitter {
   /** Find a live suggested plan already linked to an idea, if one exists. */
   getLiveSuggestedPlanForSourceIdea(sourceIdeaId: string): PlanItem | null {
     return [...this.items.values()].find(item =>
-      item.status === 'suggested' && item.sourceIdeaId === sourceIdeaId,
+      !item.archivedAt && item.status === 'suggested' && item.sourceIdeaId === sourceIdeaId,
     ) ?? null;
   }
 
@@ -578,7 +620,7 @@ export class PlanManager extends EventEmitter {
   /** Get active plan items claimed by a specific session. */
   getDoingForSession(sessionId: string): PlanItem[] {
     return [...this.items.values()].filter(
-      (i) => i.sessionId === sessionId && ACTIVE_PLAN_STATUSES.has(i.status),
+      (i) => !i.archivedAt && i.sessionId === sessionId && ACTIVE_PLAN_STATUSES.has(i.status),
     );
   }
 
@@ -603,13 +645,14 @@ export class PlanManager extends EventEmitter {
   claimedItemFor(sessionId: string): PlanItem | null {
     return [...this.items.values()]
       .filter(i => i.sessionId === sessionId && i.status !== 'done' && i.status !== 'blocked' && i.status !== 'suggested')
+      .filter(i => !i.archivedAt)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0] ?? null;
   }
 
   /** Record a session claim on a plan. Suggestions cannot be claimed before acceptance. */
   claimPlan(id: string, sessionId: string): boolean {
     const item = this.items.get(id);
-    if (!item || item.status === 'suggested') return false;
+    if (!item || item.archivedAt || item.status === 'suggested') return false;
     item.sessionId = sessionId;
     item.updatedAt = Date.now();
     savePlanFile(item, this.paths?.plansDir);
@@ -620,7 +663,7 @@ export class PlanManager extends EventEmitter {
   /** Accept a suggestion. Repeating the call after a completed transition is safe. */
   acceptSuggested(id: string): PlanItem | null {
     const item = this.items.get(id);
-    if (!item) return null;
+    if (!item || item.archivedAt) return null;
     if (item.status === 'planning' || item.status === 'ready') return item;
     if (item.status !== 'suggested') return null;
 
@@ -629,6 +672,24 @@ export class PlanManager extends EventEmitter {
     this.recomputeStartable(item.dirPath);
     this.saveDir(item.dirPath, { skipSequences: true });
     this.emit('plan:changed', item.dirPath);
+    return item;
+  }
+
+  /** Reject a suggestion in place, preserving its status, ID and attachments. */
+  rejectSuggested(id: string, rejectionReason?: string): PlanItem | null {
+    const item = this.items.get(id);
+    if (!item || item.status !== 'suggested') return null;
+    if (item.rejectedAt && item.archivedAt) return item;
+    item.rejectedAt = Date.now();
+    const trimmedReason = rejectionReason?.trim();
+    if (trimmedReason) item.rejectionReason = trimmedReason;
+    else delete item.rejectionReason;
+    if (item.archivedAt) {
+      item.updatedAt = Date.now();
+      savePlanFile(item, this.paths?.plansDir);
+      this.emit('plan:changed', item.dirPath);
+    }
+    if (!this.archivePlan(id)) return null;
     return item;
   }
 
@@ -666,7 +727,7 @@ export class PlanManager extends EventEmitter {
   /** Apply a ready plan to coding state (ready → coding). */
   applyItem(id: string): PlanItem | null {
     const item = this.items.get(id);
-    if (!item) return null;
+    if (!item || item.archivedAt) return null;
 
     // Must be ready (or transition from planning if it has no deps satisfied)
     const items = this.getForDirectory(item.dirPath);
@@ -685,7 +746,7 @@ export class PlanManager extends EventEmitter {
    *  Requires completionNotes (minimum 10 characters) to document what was accomplished. */
   completeItem(id: string, completionNotes?: string): PlanItem | null {
     const item = this.items.get(id);
-    if (!item || (item.status !== 'coding' && item.status !== 'review')) return null;
+    if (!item || item.archivedAt || (item.status !== 'coding' && item.status !== 'review')) return null;
 
     if (completionNotes === undefined) return null;
     if (completionNotes.trim().length < 10) return null;
@@ -704,10 +765,10 @@ export class PlanManager extends EventEmitter {
     return item;
   }
 
-  /** A worker may have completed its own plan before landing. Keep the original completion time and events. */
+  /** A worker may complete and archive its plan before landing. Keep the original completion time and events. */
   appendCompletionNotes(id: string, ...sections: string[]): void {
     const item = this.items.get(id);
-    if (item?.status !== 'done') throw new Error('Expected a completed plan');
+    if (!item || item.status !== 'done') throw new Error('Expected a completed plan');
     let notes = item.completionNotes ?? '';
     for (const section of sections) {
       if (section && !('\n\n' + notes.trim() + '\n\n').includes('\n\n' + section + '\n\n')) {
@@ -752,7 +813,7 @@ export class PlanManager extends EventEmitter {
       return null;
     }
     const item = this.items.get(id);
-    if (!item || item.status === 'suggested' || !this.canSetState(item, status)) return null;
+    if (!item || item.archivedAt || item.status === 'suggested' || !this.canSetState(item, status)) return null;
 
     // Validate blocked state requires stateInfo
     if (status === 'blocked' && !stateInfo.trim()) {
@@ -867,10 +928,14 @@ export class PlanManager extends EventEmitter {
     this.items.set(imported.id, imported);
     savePlanFile(imported, this.paths?.plansDir);
 
-    // Only add deps whose both ends are known
-    const validDeps = deps.filter(d => this.items.has(d.fromId) && this.items.has(d.toId));
-    if (validDeps.length > 0) {
-      this.dependencies.push(...validDeps);
+    // Validate against the graph as it grows so imported duplicates and cycles are rejected too.
+    let addedDependency = false;
+    for (const dep of deps) {
+      if (!this.canAddDependency(dep.fromId, dep.toId)) continue;
+      this.dependencies.push(dep);
+      addedDependency = true;
+    }
+    if (addedDependency) {
       saveDependencies(this.dependencies, this.paths?.planDependenciesFile);
     }
 

@@ -136,16 +136,21 @@ describe('SuggestedPlanService', () => {
     expect(plans.getItem(plan.id)?.status).toBe('ready');
   });
 
-  it('rejects by writing the idea first, then deleting the plan; retries are safe', () => {
+  it('rejects by writing the idea first, then archiving the plan with a trimmed reason; retries change nothing', () => {
     setup();
     const idea = createSuggestedIdea();
     const plan = service.createSuggested({ dirPath, title: 'Build it', description: 'Do it.', sourceIdeaId: idea.id });
     createdPlanIds.push(plan.id);
 
-    expect(service.reject(plan.id)).toMatchObject({ ok: true });
+    expect(service.reject(plan.id, '  not now  ')).toMatchObject({ ok: true, deleted: true });
     expect(memories.getRecord(idea.id)?.ideaStage).toBe('rejected');
-    expect(plans.getItem(plan.id)).toBeNull();
-    expect(service.reject(plan.id)).toMatchObject({ ok: true });
+    expect(plans.getItem(plan.id)).toMatchObject({
+      status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number), rejectionReason: 'not now',
+    });
+    const rejectedAt = plans.getItem(plan.id)?.rejectedAt;
+    expect(service.reject(plan.id, 'ignored retry')).toEqual({ ok: true, deleted: false });
+    expect(plans.getItem(plan.id)?.rejectedAt).toBe(rejectedAt);
+    expect(plans.getItem(plan.id)?.rejectionReason).toBe('not now');
   });
 
   it('finishes an interrupted reject after the idea write has already landed', () => {
@@ -156,7 +161,7 @@ describe('SuggestedPlanService', () => {
     memories.update(idea.id, { ideaStage: 'rejected' });
 
     expect(service.reject(plan.id)).toMatchObject({ ok: true });
-    expect(plans.getItem(plan.id)).toBeNull();
+    expect(plans.getItem(plan.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
   });
 
   it('rejects an unlinked suggestion without a memory write', () => {
@@ -165,8 +170,32 @@ describe('SuggestedPlanService', () => {
     createdPlanIds.push(plan.id);
 
     expect(service.reject(plan.id)).toMatchObject({ ok: true });
-    expect(plans.getItem(plan.id)).toBeNull();
+    expect(plans.getItem(plan.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
     expect(memories.listRecords()).toHaveLength(0);
+  });
+
+  it('cannot accept an archived suggestion or advance its linked idea', () => {
+    setup();
+    const idea = createSuggestedIdea();
+    const plan = service.createSuggested({ dirPath, title: 'Build it', description: 'Do it.', sourceIdeaId: idea.id });
+    createdPlanIds.push(plan.id);
+    plans.delete(plan.id);
+
+    expect(() => service.accept(plan.id)).toThrow(/archived/i);
+    expect(memories.getRecord(idea.id)?.ideaStage).toBe('suggested');
+    expect(plans.getItem(plan.id)?.status).toBe('suggested');
+  });
+
+  it('marks an already archived suggestion as rejected and keeps a trimmed reason', () => {
+    setup();
+    const idea = createSuggestedIdea();
+    const plan = service.createSuggested({ dirPath, title: 'Build it', description: 'Do it.', sourceIdeaId: idea.id });
+    createdPlanIds.push(plan.id);
+    plans.delete(plan.id);
+
+    expect(service.reject(plan.id, '  later  ')).toMatchObject({ ok: true, deleted: true });
+    expect(plans.getItem(plan.id)).toMatchObject({ rejectedAt: expect.any(Number), rejectionReason: 'later', archivedAt: expect.any(Number) });
+    expect(memories.getRecord(idea.id)?.ideaStage).toBe('rejected');
   });
 
   it('rejects a seed idea before creating a plan', () => {

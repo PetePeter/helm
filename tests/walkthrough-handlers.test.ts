@@ -15,7 +15,7 @@ function setup() {
   const record = manager.start({ sessionId: 'owner', title: 'Checkout', targetDir: process.cwd(), source: 'live' });
   const handle = vi.fn();
   const send = vi.fn(async () => ({ deliveryStatus: 'confirmed' }));
-  const planManager = { createWithType: vi.fn(() => ({ id: 'uuid', humanId: 'P-42' })), delete: vi.fn() };
+  const planManager = { createWithType: vi.fn(() => ({ id: 'uuid', humanId: 'P-42' })), hardDeleteForRollback: vi.fn() };
   const planAttachmentManager = { add: vi.fn(() => ({ id: 'attachment' })), delete: vi.fn() };
   const flatten = vi.fn(async () => Buffer.from('png'));
   registerWalkthroughHandlers({ send, flatten, owner: () => ({ planManager, planAttachmentManager }), ipc: { handle }, manager, hasSession: id => id === 'owner' || id === 'other' });
@@ -363,7 +363,7 @@ it('keeps the frozen step and rolls back the plan and attachment when saving the
   await expect(file()).rejects.toThrow('save failed');
   expect(manager.getActive()).toEqual(before);
   expect(planAttachmentManager.delete).toHaveBeenCalledWith('uuid', 'attachment');
-  expect(planManager.delete).toHaveBeenCalledWith('uuid');
+  expect(planManager.hardDeleteForRollback).toHaveBeenCalledWith('uuid');
   expect(send).not.toHaveBeenCalled();
   await expect(file()).resolves.toBe(true);
   expect(manager.getActive()?.issues).toHaveLength(1);
@@ -375,7 +375,7 @@ it('keeps the committed plan if a change listener throws after saving', async ()
   await expect(file()).resolves.toBe(true);
   expect(manager.getActive()?.issues).toHaveLength(1);
   expect(planAttachmentManager.delete).not.toHaveBeenCalled();
-  expect(planManager.delete).not.toHaveBeenCalled();
+  expect(planManager.hardDeleteForRollback).not.toHaveBeenCalled();
 });
 
 it('rejects stale ink and rolls back attachment failures without failing the step', async () => {
@@ -386,7 +386,7 @@ it('rejects stale ink and rolls back attachment failures without failing the ste
   expect(planManager.createWithType).not.toHaveBeenCalled();
   planAttachmentManager.add.mockImplementationOnce(() => { throw new Error('disk'); });
   await expect(file()).rejects.toThrow('disk');
-  expect(planManager.delete).toHaveBeenCalledWith('uuid');
+  expect(planManager.hardDeleteForRollback).toHaveBeenCalledWith('uuid');
   expect(manager.getActive()!.steps[0].outcome).toBe('pending');
   expect(send).not.toHaveBeenCalled();
 });

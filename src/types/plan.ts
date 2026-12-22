@@ -72,6 +72,10 @@ export interface PlanItem {
   status: PlanStatus;
   /** Idea memory that produced this suggestion, when it came from an idea. */
   sourceIdeaId?: string;
+  /** Set when a suggested plan is rejected and archived. */
+  rejectedAt?: number;
+  /** Optional user supplied explanation for rejecting a suggestion. */
+  rejectionReason?: string;
   /** Extra context for blocked/question states */
   stateInfo?: string;
   /** Documentation of what was accomplished when completing this plan (required by plan_complete) */

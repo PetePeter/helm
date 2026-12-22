@@ -20,7 +20,7 @@ export interface OperatorTaskWatcherPort {
   onTimerChanged(listener: (timer: ScheduledTask) => void): void;
   /** The session's activity record, or null when the session does not exist. */
   getSession(id: string): { activityLevel?: string } | null;
-  getPlan(id: string): { status: string; task?: PlanTask } | null;
+  getPlan(id: string): { status: string; task?: PlanTask; archivedAt?: number } | null;
   patchPlanTask(id: string, patch: PlanTask): void;
   listScheduledTasks(): ScheduledTask[];
   runTaskNow(id: string): unknown;
@@ -57,7 +57,7 @@ export class OperatorTaskWatcher {
       if (task.status !== 'pending' || task.mode !== 'direct') continue;
       for (const planId of task.planIds) {
         const plan = this.port.getPlan(planId);
-        if (plan?.task?.builderSessionId && plan.status !== 'done') yield { planId, task };
+        if (plan?.task?.builderSessionId && plan.status !== 'done' && !plan.archivedAt) yield { planId, task };
       }
     }
   }
@@ -92,7 +92,7 @@ export class OperatorTaskWatcher {
     if (timer.status !== 'cancelled' && !this.isDisabled(timer)) return;
     for (const planId of timer.planIds) {
       const plan = this.port.getPlan(planId);
-      if (plan?.task && plan.status !== 'done') this.port.patchPlanTask(planId, { checks: 'off' });
+      if (plan?.task && plan.status !== 'done' && !plan.archivedAt) this.port.patchPlanTask(planId, { checks: 'off' });
     }
   }
 

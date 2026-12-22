@@ -15,7 +15,7 @@ import type {
 
 export interface IssueDependencies {
   owner: (sessionId: string) => {
-    planManager: Pick<PlanManager, 'createWithType' | 'delete'>;
+    planManager: Pick<PlanManager, 'createWithType' | 'hardDeleteForRollback'>;
     planAttachmentManager: Pick<PlanAttachmentManager, 'add' | 'delete'>;
   } | null | undefined;
   flatten: (frame: NonNullable<ReturnType<WalkthroughFrameStore['getFrame']>>, annotation: Annotation) => Promise<Buffer>;
@@ -576,7 +576,7 @@ export class WalkthroughManager extends EventEmitter {
         return { issue, push, text };
       } catch (error) {
         if (attachmentId) planAttachmentManager.delete(plan.id, attachmentId);
-        planManager.delete(plan.id);
+        planManager.hardDeleteForRollback(plan.id);
         throw error;
       }
     } finally {

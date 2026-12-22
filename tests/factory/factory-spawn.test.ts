@@ -235,6 +235,69 @@ describe('factory_spawn: other roles', () => {
 });
 
 describe('factory_spawn: refusals leave nothing behind', () => {
+  it('refuses an archived plan before creating a worktree, branch or session', async () => {
+    const { h, plan, sm } = await setup();
+    const branch = `${plan.humanId}-${slugify(plan.title)}`;
+    const path = worktreePathFor(h.workDir, branch);
+    const sessionIds = h.sessionManager.getAllSessions().map(session => session.id);
+    expect(h.planManager.delete(plan.id)).toBe(true);
+
+    await expect(h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' }))
+      .rejects.toThrow(/archived/);
+
+    expect(h.sessionManager.getAllSessions().map(session => session.id)).toEqual(sessionIds);
+    expect(existsSync(path)).toBe(false);
+    expect(await branchExists(h.workDir, branch)).toBe(false);
+  });
+
+  it('refuses to start a sequence manager for an archived sequence before creating a session', async () => {
+    const { h, fm } = await setup();
+    const sequence = h.planManager.createSequence(h.workDir, 'Dormant');
+    const sessionIds = h.sessionManager.getAllSessions().map(session => session.id);
+    expect(h.planManager.deleteSequence(sequence.id)).toBe(true);
+
+    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: sequence.id, cliTypeId: 'claude-code' }))
+      .rejects.toThrow(/archived/);
+
+    expect(h.sessionManager.getAllSessions().map(session => session.id)).toEqual(sessionIds);
+  });
+
+  it('resolves an archived sequence id before a live sequence title with the same text', async () => {
+    const { h, fm } = await setup();
+    const archived = h.planManager.createSequence(h.workDir, 'Retired');
+    const live = h.planManager.createSequence(h.workDir, archived.id);
+    const sessionIds = h.sessionManager.getAllSessions().map(session => session.id);
+    expect(h.planManager.deleteSequence(archived.id)).toBe(true);
+
+    await expect(h.service.factorySpawn(fm.id, { roleId: 'sequence-manager', sequence: archived.id, cliTypeId: 'claude-code' }))
+      .rejects.toThrow(/archived/);
+
+    expect(h.sessionManager.getAllSessions().map(session => session.id)).toEqual(sessionIds);
+    expect(h.planManager.getSequence(live.id)?.title).toBe(archived.id);
+  });
+
+  it('rolls back a worktree when its plan is archived before the session starts', async () => {
+    const { h, plan, sm } = await setup();
+    const branch = `${plan.humanId}-${slugify(plan.title)}`;
+    const path = worktreePathFor(h.workDir, branch);
+    const sessionIds = h.sessionManager.getAllSessions().map(session => session.id);
+    const ptySpawnCount = h.ptyManager.spawn.mock.calls.length;
+    const addDirectory = h.projectStore.addDirectory.bind(h.projectStore);
+    vi.spyOn(h.projectStore, 'addDirectory').mockImplementation((projectId, dirPath) => {
+      addDirectory(projectId, dirPath);
+      expect(h.planManager.delete(plan.id)).toBe(true);
+    });
+
+    await expect(h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code' }))
+      .rejects.toThrow(/archived/);
+
+    expect(h.sessionManager.getAllSessions().map(session => session.id)).toEqual(sessionIds);
+    expect(h.ptyManager.spawn).toHaveBeenCalledTimes(ptySpawnCount);
+    expect(existsSync(path)).toBe(false);
+    expect(await branchExists(h.workDir, branch)).toBe(false);
+    expect(h.projectStore.getById(h.project.id)?.alternatePaths ?? []).not.toContain(path);
+  });
+
   it('refuses a caller whose role cannot spawn', async () => {
     const { h, plan, spawnWorker } = await setup();
     const worker = await spawnWorker();

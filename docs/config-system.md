@@ -431,7 +431,7 @@ The MCP server exposes the following tools for external clients:
 | `plan_get` | Get a single plan item by UUID or `P-00xx` human-readable ID |
 | `plan_create` | Create a durable plan with `Problem Statement`, `User POV`, `Done Statement`, `Files / Classes Affected`, `TDD Suggestions`, and `Acceptance Criteria` sections |
 | `plan_update` | Update a plan item title, description, and/or type by UUID or `P-00xx` ID |
-| `plan_delete` | Delete a plan item by UUID or `P-00xx` ID |
+| `plan_delete` | Archive a plan item by UUID or `P-00xx` ID; it stays readable with attachments |
 | `plan_set_state` | Set plan state (`planning`/`ready`/`coding`/`review`/`blocked`) by UUID or `P-00xx` ID |
 | `plan_complete` | Mark a plan item as done by UUID or `P-00xx` ID with implementation, file, test/review, and risk notes |
 | `plan_nextplan_link` | Link one plan as a prerequisite for another by UUID or `P-00xx` ID, including `QUESTION: ...` blocker links to original plans |
