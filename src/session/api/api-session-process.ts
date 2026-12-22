@@ -80,6 +80,8 @@ export interface ApiSessionDeps {
   };
   /** Persistent opted-in artifact context, supplied on context reset paths. */
   getManifestoContext?: () => string;
+  /** Called after a persistent-context reset commits to history successfully. */
+  onPersistentContextReset?: () => void;
   /** Per-turn context (time, cwd) appended to the END of the user message. */
   mutableContext: () => string;
   /** A turn begins; may resolve per-prompt context to append after the mutable context. */
@@ -380,6 +382,7 @@ export class ApiSessionProcess implements PtyProcess {
       this.history = saved.history;
       this.checkpoints.clear();
       this.emit(`${DIM}(context quick compacted; transcript: ${toTerminal(saved.transcriptFile)})${RESET}\r\n`);
+      this.deps.onPersistentContextReset?.();
       this.deps.onContextShrunk?.('compacted', before, this.contextTokens);
       return { archiveFile: saved.archiveFile, transcriptFile: saved.transcriptFile };
     } catch (err) {
@@ -431,6 +434,7 @@ export class ApiSessionProcess implements PtyProcess {
     this.checkpoints.clear();
     this.discards.clear();
     this.deps.saveHistory(this.history);
+    this.deps.onPersistentContextReset?.();
     this.emit(`${DIM}(history cleared)${RESET}\r\n`);
     this.deps.onContextShrunk?.('deleted', before, this.contextTokens);
   }
@@ -470,6 +474,7 @@ export class ApiSessionProcess implements PtyProcess {
       this.deps.saveHistory(this.history);
       if (memoryId) this.deps.dropSummary?.(memoryId);
       this.emit(`${DIM}(context compacted)${RESET}\r\n`);
+      this.deps.onPersistentContextReset?.();
       this.deps.onContextShrunk?.('compacted', before, this.contextTokens);
     } catch (err) {
       const reason = controller.signal.aborted ? 'interrupted' : err instanceof Error ? err.message : String(err);

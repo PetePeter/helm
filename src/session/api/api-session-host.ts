@@ -50,6 +50,8 @@ export interface ApiSessionHostDeps {
   getMission: (sessionId: string) => string | undefined;
   /** Persistent opted-in artifact context, supplied on API context reset paths. */
   getManifestoContext?: (sessionId: string) => string;
+  /** Tell the hook injector when persistent reset context is committed to API history. */
+  onPersistentContextResetDelivered?: (sessionId: string) => void;
   /** Create a memory owned by a session, with the first-party agentRun / summary flags. */
   createMemory: (sessionId: string, input: { tldr: string; content: string; agentRun: boolean; summary: boolean }) => { id: string };
   linkMemory: (sessionId: string, fromId: string, toId: string) => void;
@@ -238,6 +240,7 @@ export class ApiSessionHost {
         history, spawn.cliSessionName, historyFile, historyDir, handover, manifestoContext,
       ),
       getManifestoContext: () => this.deps.getManifestoContext?.(sessionId) ?? '',
+      onPersistentContextReset: () => this.deps.onPersistentContextResetDelivered?.(sessionId),
       mutableContext: () => buildMutableContext({
         now: now(),
         cwd,

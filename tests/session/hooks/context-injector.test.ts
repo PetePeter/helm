@@ -19,6 +19,7 @@ import type { HookEvent } from '../../../src/session/hooks/hook-normaliser';
 import { SuggestionService } from '../../../src/session/hooks/suggestion-scorer';
 import type { SessionInfo } from '../../../src/types/session';
 import type { SessionTodo } from '../../../src/types/todo';
+import { TODO_SOURCE_CAP_CHARS } from '../../../src/session/todo-context';
 import { PlanManager } from '../../../src/session/plan-manager';
 import { ArtifactManager } from '../../../src/session/artifact-manager';
 
@@ -69,6 +70,34 @@ function contextOf(body: unknown): string {
   const value = body && typeof body === 'object' ? body as { hookSpecificOutput?: { additionalContext?: string }; additionalContext?: string } : {};
   const nested = value.hookSpecificOutput;
   return (nested?.additionalContext ?? value.additionalContext) ?? '';
+}
+
+function longTodoList(): SessionTodo[] {
+  return Array.from({ length: 30 }, (_, i) => ({
+    id: `todo-${i + 1}`,
+    text: `Task ${i + 1} ${'x'.repeat(140)}`,
+    status: 'open' as const,
+    createdAt: i,
+  }));
+}
+
+function todoBlock(context: string): string {
+  const start = context.indexOf('[HELM_TODOS]');
+  if (start < 0) return '';
+  const end = context.indexOf('[HELM_ETA]', start);
+  return context.slice(start, end < 0 ? context.length : end).trimEnd();
+}
+
+function expectBoundedTodoList(context: string): void {
+  const block = todoBlock(context);
+  expect(block.length).toBeLessThanOrEqual(800);
+  const visibleItems = block.split('\n').filter(line => /^- todo-\d+: Task \d+ /.test(line));
+  const hidden = Number(block.match(/\+(\d+) more: session_todo_list/)?.[1] ?? 0);
+  expect(visibleItems.length).toBeGreaterThan(0);
+  expect(visibleItems.length + hidden).toBe(30);
+  for (const item of visibleItems) expect(item.endsWith('x'.repeat(140))).toBe(true);
+  expect(block.indexOf('+')).toBeLessThan(block.indexOf('Before acting on a request'));
+  expect(block).toContain('Update the mission with session_mission_set when the direction changes.');
 }
 
 describe('SessionStart plan handovers', () => {
@@ -301,6 +330,109 @@ describe('SessionStart injection', () => {
     expect(injected).toEqual(['s1']);
   });
 
+  it.each([false, true])('keeps a one-shot handover before capped SessionStart context and places plan notes after the plan (manifesto=%s)', async hasManifesto => {
+    const plans = new PlanManager();
+    const target = plans.create('/project', 'Current plan', '');
+    const source = plans.create('/project', 'Source plan', '');
+    plans.addDependency(source.id, target.id);
+    plans.setState(source.id, 'coding');
+    expect(plans.completeItem(source.id, 'plan handover finding')).toBeTruthy();
+    plans.setState(target.id, 'coding');
+    plans.claimPlan(target.id, 's1');
+
+    let pendingHandover = true;
+    const injected: string[] = [];
+    const roleContext = (current: SessionInfo) => ({
+      session: current,
+      role: { id: 'worker', name: 'Worker', brief: 'Role context', skills: [] },
+      factory: { name: 'Build', targetBranch: 'main' },
+      parent: null,
+      plan: { humanId: 'P-3002', title: 'Current plan' },
+    } as ReturnType<NonNullable<ContextInjectorDeps['getRoleContext']>>);
+    const { injector } = makeInjector({
+      getClaimedPlan: id => plans.claimedPlanFor(id),
+      getPlanHandovers: id => {
+        const plan = plans.claimedItemFor(id);
+        return plan ? plans.getHandovers(plan.id) : {};
+      },
+      getHandover: () => pendingHandover ? 'resume at the exact next step' : undefined,
+      onHandoverInjected: id => {
+        injected.push(id);
+        pendingHandover = false;
+      },
+      getRoleContext: roleContext,
+      getMission: () => ({ text: 'Mission continuity '.repeat(14), setBy: 'user', setAt: 1 }),
+      getTodos: longTodoList,
+      getOpenTasks: () => ['Operator task '.repeat(24)],
+      getRingRequests: () => ['[RING-ME] ' + 'Keep an eye on this request. '.repeat(80)],
+      ...(hasManifesto ? {
+        getManifestos: () => [{ id: 'm1', title: 'Rules', content: 'Keep context recoverable.', version: 1 }],
+      } : {}),
+    }, { role: 'operator', reportsTo: 'parent-session' });
+
+    const first = contextOf((await injector.respond(hookEvent({ source: 'startup' })))!.body);
+    expect(first).toContain('resume at the exact next step');
+    if (hasManifesto) expect(first).toContain('Persistent manifesto context');
+    expect(first).toContain('Worker');
+    expect(first).toContain('[HELM_MISSION]');
+    expect(first).toContain('Mission continuity');
+    expect(first).toContain('todo-1');
+    expect(first).toContain('Your open tasks');
+    expect(first).toContain('Working plan:');
+    expect(first).toContain('AI-written notes');
+    expect(first.indexOf('Working plan: P-3002')).toBeLessThan(first.indexOf('AI-written notes'));
+    expect(first.indexOf('AI-written notes')).toBeLessThan(first.indexOf('Your open tasks'));
+    expect(injected).toEqual(['s1']);
+    expect(pendingHandover).toBe(false);
+
+    const second = contextOf((await injector.respond(hookEvent({ source: 'resume' })))!.body);
+    expect(second).not.toContain('resume at the exact next step');
+    expect(injected).toEqual(['s1']);
+  });
+
+  it('keeps exact-fit SessionStart sources with and without a pending handover', async () => {
+    const instruction = 'i'.repeat(2496);
+    const getOverrides = () => ({ sessionInstructions: instruction, reportsTo: 'R:{{sessionId}}' });
+    const { injector: withoutHandover } = makeInjector(
+      { getHookInjectionOverrides: getOverrides },
+      { reportsTo: 'p' },
+    );
+    const without = contextOf((await withoutHandover.respond(hookEvent()))!.body);
+    expect(without).toHaveLength(2500);
+    expect(without).toContain(instruction);
+    expect(without.endsWith('R:p')).toBe(true);
+
+    const { injector: withHandover } = makeInjector(
+      { getHandover: () => 'resume the exact next step', getHookInjectionOverrides: getOverrides },
+      { reportsTo: 'p' },
+    );
+    const withPending = contextOf((await withHandover.respond(hookEvent()))!.body);
+    expect(withPending.startsWith('One-shot Handover note carried across your last compaction:')).toBe(true);
+    expect(withPending).toContain(instruction);
+    expect(withPending.endsWith('R:p')).toBe(true);
+    const handoverAndSeparatorLength = withPending.indexOf(instruction);
+    expect(handoverAndSeparatorLength).toBeLessThanOrEqual(TODO_SOURCE_CAP_CHARS + 1);
+    expect(withPending).toHaveLength(2500 + handoverAndSeparatorLength);
+  });
+
+  it('does not mark todo or ETA text as seen when cappedParts drops it', async () => {
+    let longInstructions = true;
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-start-cap', text: 'Recover the checklist', status: 'open', createdAt: 1 }],
+      getHookInjectionOverrides: () => ({
+        sessionInstructions: longInstructions ? 'x'.repeat(2500) : 'Short session instructions.',
+      }),
+    });
+    const capped = contextOf((await injector.respond(hookEvent()))?.body);
+    expect(capped).not.toContain('todo-start-cap');
+    expect(capped).not.toContain('[HELM_ETA]');
+
+    longInstructions = false;
+    const prompt = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'next' })))?.body);
+    expect(prompt).toContain('todo-start-cap: Recover the checklist');
+    expect(prompt).toContain('[HELM_ETA]');
+  });
+
   it('includes every manifesto beside the one-shot handover, even above the ordinary context cap', async () => {
     const { injector } = makeInjector({
       getHandover: () => 'explicit next step',
@@ -317,7 +449,7 @@ describe('SessionStart injection', () => {
     expect(context).toContain('all decisions are kept');
   });
 
-  it('truncates an oversized source deterministically and caps the whole payload', async () => {
+  it('keeps open tasks beside a capped one-shot handover within the expanded context cap', async () => {
     const big = 'x'.repeat(5000);
     const { injector } = makeInjector({
       getClaimedPlan: () => ({ humanId: 'P-1', title: big, status: 'coding' }),
@@ -327,12 +459,13 @@ describe('SessionStart injection', () => {
     }, { role: 'operator' });
     const result = await injector.respond(hookEvent());
     const context = contextOf(result!.body);
-    expect(context.length).toBeLessThanOrEqual(2500);
+    expect(context.length).toBeLessThanOrEqual(2500 + TODO_SOURCE_CAP_CHARS);
     expect(context).toContain('Working plan: P-1');
+    expect(context).toContain('One-shot Handover note carried across your last compaction');
     expect(context).toContain('Your open tasks');
-    // Deterministic precedence: each source is cut at its own cap, and the
-    // trailing one that no longer fits is dropped WHOLE — no half-cut lines.
-    expect(context).not.toContain('Handover note');
+    expect(context).not.toContain('[RING-ME]');
+    // The handover gets its own source-sized budget; the final source that
+    // still does not fit is dropped WHOLE — no half-cut lines.
   });
 
   it('still injects for Copilot (flat shape) on SessionStart', async () => {
@@ -360,6 +493,32 @@ describe('UserPromptSubmit', () => {
     expect(context).toContain('Done? Call session_eta_clear at once');
     expect(context).toContain('session_eta_set');
     expect(context).toContain('multi-step work');
+  });
+
+  it('shows ETA guidance once, again when the estimate changes, and once when it becomes overdue', async () => {
+    vi.useFakeTimers({ now: 100 });
+    try {
+      const state: Partial<SessionInfo> = {};
+      const { injector } = makeInjector({
+        getTodos: () => [],
+        getSession: () => session(state),
+      });
+      const first = await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'one' }));
+      expect(contextOf(first?.body)).toContain('[HELM_ETA]');
+      expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'two' }))).toBeNull();
+
+      state.eta = { at: 500, setAt: 200 };
+      expect(contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'estimate set' })))?.body))
+        .toContain('[HELM_ETA]');
+      expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same estimate' }))).toBeNull();
+
+      vi.setSystemTime(501);
+      expect(contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'estimate overdue' })))?.body))
+        .toContain('[HELM_ETA]');
+      expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'still overdue' }))).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sends NOTHING for a plain prompt with no hint and nothing outstanding', async () => {
@@ -700,33 +859,79 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'SessionStart', helmSessionId: null }))).toBeNull();
   });
 
-  it('reminds of open todos once per open list, never of done ones — a new turn with the same list does not re-nag', async () => {
+  it('reminds once per unchanged open list and ETA, and shares the per-message limit', async () => {
     const todos: SessionTodo[] = [
       { id: 't1', text: 'Wire the chart', status: 'open', createdAt: 1 },
-      { id: 't2', text: 'Already shipped', status: 'done', createdAt: 2, doneAt: 3 },
+      { id: 't2', text: 'Waiting for the operator', status: 'waiting', createdAt: 2 },
+      { id: 't3', text: 'Already shipped', status: 'done', createdAt: 3, doneAt: 4 },
     ];
-    const { injector } = makeInjector({ getTodos: () => todos });
+    const state = { eta: { at: 10, setAt: 1 } };
+    const { injector } = makeInjector({ getTodos: () => todos }, state);
     const first = await injector.respond(hookEvent({ event: 'Stop' }));
     const reason = (first!.body as { reason: string }).reason;
     expect(reason).toContain('Wire the chart');
+    expect(reason).toContain('session_eta_clear');
+    expect(reason).not.toContain('Waiting for the operator');
     expect(reason).not.toContain('Already shipped');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
-    // U17: a worker waiting on its SM gets a message per turn; the same open list must not nag again.
-    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'stay idle' }));
-    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+    // Replies from another session are separate prompts but do not re-nag the same state.
+    for (const prompt of ['reply one', 'reply two']) {
+      await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt }));
+      expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+    }
 
-    // The list changed: that is new, so it is said once more.
-    todos.push({ id: 't3', text: 'Write the docs', status: 'open', createdAt: 4 });
-    const again = await injector.respond(hookEvent({ event: 'Stop' }));
-    expect((again!.body as { reason: string }).reason).toContain('Write the docs');
+    // Waiting -> open is a changed list; it re-arms on the next message, not mid-message.
+    todos[1] = { ...todos[1]!, status: 'open' };
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'operator replied' }));
+    const changed = await injector.respond(hookEvent({ event: 'Stop' }));
+    const changedReason = (changed!.body as { reason: string }).reason;
+    expect(changedReason).toContain('Waiting for the operator');
+    expect(changedReason).not.toContain('session_eta_clear');
+
+    todos.push({ id: 't4', text: 'Write the docs', status: 'open', createdAt: 4 });
+    state.eta = { at: 20, setAt: 5 };
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'scope changed' }));
+    const bothChanged = await injector.respond(hookEvent({ event: 'Stop' }));
+    expect((bothChanged!.body as { reason: string }).reason).toContain('Write the docs');
+    expect((bothChanged!.body as { reason: string }).reason).toContain('session_eta_clear');
   });
 
   it('lets a Stop pass when the only unfinished todo waits on the user', async () => {
     const { injector } = makeInjector({
       getTodos: () => [{ id: 't1', text: 'Ask which port', status: 'waiting', createdAt: 1 }],
     });
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+  });
+
+  it('re-arms the todo nudge when an item moves to waiting and later returns to open', async () => {
+    const todos: SessionTodo[] = [{ id: 't1', text: 'Run the migration', status: 'open', createdAt: 1 }];
+    const { injector } = makeInjector({ getTodos: () => todos });
+    expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same open list' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+
+    todos[0] = { ...todos[0]!, status: 'waiting' };
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'parked' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+
+    todos[0] = { ...todos[0]!, status: 'open' };
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'resumed' }));
+    expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+  });
+
+  it('does not re-arm an unchanged open list when a waiting item is completed', async () => {
+    const todos: SessionTodo[] = [
+      { id: 't-open', text: 'Ship the fix', status: 'open', createdAt: 1 },
+      { id: 't-waiting', text: 'Confirm the report', status: 'waiting', createdAt: 2 },
+    ];
+    const { injector } = makeInjector({ getTodos: () => todos });
+    expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
+
+    todos[1] = { ...todos[1]!, status: 'done', doneAt: 3 };
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'The report was confirmed' }));
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
@@ -737,19 +942,22 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
-  it('blocks a Stop once per open ETA (keyed by setAt), not once per turn', async () => {
+  it('reminds once per ETA across user messages and re-arms for a re-set estimate', async () => {
     const sessionState = { eta: { at: 2, setAt: 1 } };
     const { injector } = makeInjector({}, sessionState);
     const first = await injector.respond(hookEvent({ event: 'Stop' }));
     expect((first!.body as { reason: string }).reason).toContain('session_eta_clear');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
-    // Waiting on other LLMs: every reply is a new turn, the ETA is the same one.
+    // A new user message does not re-nag the unchanged estimate.
     await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'next' }));
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'another reply' }));
+    expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
 
-    // A re-set ETA is a new estimate: nudged once more.
+    // A re-set ETA re-arms on the next user message.
     sessionState.eta = { at: 5, setAt: 4 };
+    await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'new estimate' }));
     expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
@@ -795,10 +1003,12 @@ describe('Stop safeguards', () => {
         getTodos: () => [{ id: String(++id), text: 'Next task', status: 'open', createdAt: 1 }],
       });
       for (let i = 0; i < 10; i++) {
+        if (i > 0) await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: `turn ${i}` }));
         expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
       }
       expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
       vi.setSystemTime(1_000 + 2 * 60_000);
+      await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'breaker window cleared' }));
       expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
     } finally {
       vi.useRealTimers();
@@ -865,24 +1075,359 @@ describe('Mission statement ([HELM_MISSION])', () => {
     expect(contextOf(result!.body)).toContain('Ship the mission bar');
   });
 
-  it('lists waiting todos in the prompt context, tagged as waiting on the user', async () => {
+  it('lists waiting todos in the prompt context with a generic waiting tag', async () => {
     const todo: SessionTodo = { id: 'todo-1', text: 'Ask which port', status: 'waiting', createdAt: 1 };
     const { injector } = makeInjector({ getTodos: () => [todo] });
     const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'p' })))!.body);
-    expect(context).toContain('todo-1: Ask which port (waiting on user)');
+    expect(context).toContain('todo-1: Ask which port (waiting)');
   });
 
-  it('re-supplies open todos on every prompt beside the mission', async () => {
-    const todo: SessionTodo = { id: 'todo-1', text: 'Ship the pane', status: 'open', createdAt: 1 };
-    const { injector } = makeInjector({ getMission: () => mission, getTodos: () => [todo] });
+  it('shows an unchanged open todo list once beside the mission, then shows it after a change', async () => {
+    const todos: SessionTodo[] = [{ id: 'todo-1', text: 'Ship the pane', status: 'open', createdAt: 1 }];
+    const { injector } = makeInjector({ getMission: () => mission, getTodos: () => todos });
 
-    for (const prompt of ['first', 'after compact']) {
-      const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt })))!.body);
-      expect(context).toContain('[HELM_TODOS]');
-      expect(context).toContain('todo-1: Ship the pane');
-      expect(context).toContain('call session_todo_add once with items: [every step]');
-      expect(context).toContain('[HELM_MISSION] Current mission');
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    expect(first).toContain('[HELM_TODOS]');
+    expect(first).toContain('todo-1: Ship the pane');
+    expect(first).toContain('call session_todo_add once with items: [every step]');
+    expect(first).toContain('[HELM_MISSION] Current mission');
+
+    const second = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same list' })))!.body);
+    expect(second).toContain('[HELM_MISSION] Current mission');
+    expect(second).not.toContain('[HELM_TODOS]');
+
+    todos[0] = { ...todos[0], text: 'Ship the updated pane' };
+    const changed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'changed list' })))!.body);
+    expect(changed).toContain('todo-1: Ship the updated pane');
+    expect(changed).not.toContain('call session_todo_add once with items');
+
+    todos[0] = { ...todos[0], status: 'waiting' };
+    const parked = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'parked list' })))!.body);
+    expect(parked).toContain('todo-1: Ship the updated pane (waiting)');
+    const sameParked = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same parked list' })))!.body);
+    expect(sameParked).not.toContain('[HELM_TODOS]');
+
+    todos[0] = { ...todos[0], status: 'open' };
+    const resumed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'resumed list' })))!.body);
+    expect(resumed).toContain('todo-1: Ship the updated pane');
+    expect(resumed).not.toContain('(waiting)');
+  });
+
+  it('does not repeat guidance after SessionStart when the list changes', async () => {
+    const todos: SessionTodo[] = [{ id: 'todo-start', text: 'Set up the build', status: 'open', createdAt: 1 }];
+    const { injector } = makeInjector({ getTodos: () => todos });
+    const start = contextOf((await injector.respond(hookEvent({ event: 'SessionStart' })))!.body);
+    expect(start).toContain('call session_todo_add once with items');
+
+    todos[0] = { ...todos[0]!, text: 'Run the build' };
+    const changed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'continue' })))!.body);
+    expect(changed).toContain('todo-start: Run the build');
+    expect(changed).not.toContain('call session_todo_add once with items');
+  });
+
+  it('shows the empty-list instruction once until a context reset', async () => {
+    const { injector } = makeInjector({ getTodos: () => [] });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    expect(first).toContain('[HELM_TODOS]');
+    expect(first).toContain('Open items:\n- (none)');
+    expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same empty list' }))).toBeNull();
+
+    await injector.respond(hookEvent({ event: 'PreCompact' }));
+    expect(contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'after compact' })))?.body))
+      .toContain('[HELM_TODOS]');
+  });
+
+  it('shows an empty list after completion without repeating its one-time instructions', async () => {
+    const todos: SessionTodo[] = [];
+    const { injector } = makeInjector({ getTodos: () => todos });
+    const firstEmpty = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'empty' })))!.body);
+    expect(firstEmpty).toContain('session_todo_add');
+
+    todos.push({ id: 'todo-temporary', text: 'Finish a small task', status: 'open', createdAt: 1 });
+    const added = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'added' })))!.body);
+    expect(added).toContain('todo-temporary');
+    expect(added).not.toContain('call session_todo_add once with items');
+    todos.splice(0);
+    const completed = await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'completed' }));
+    expect(completed).toBeNull();
+    expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'still empty' }))).toBeNull();
+  });
+
+  it('does not mark a todo prompt as seen when capped out of context', async () => {
+    let longMission = true;
+    const todo: SessionTodo = { id: 'todo-cap', text: 'Show after cap frees up', status: 'open', createdAt: 1 };
+    const { injector } = makeInjector({
+      getTodos: () => [todo],
+      getMission: () => mission,
+      getHookInjectionOverrides: () => ({ missionPromptCurrent: longMission ? 'x'.repeat(2600) : '[HELM_MISSION] {{text}}' }),
+    });
+    const capped = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))?.body);
+    expect(capped).not.toContain('todo-cap');
+
+    longMission = false;
+    const visible = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'second' })))?.body);
+    expect(visible).toContain('todo-cap: Show after cap frees up');
+  });
+
+  it('marks the bounded custom list as seen when its count line reaches the model', async () => {
+    let longTemplate = true;
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-cut', text: 'Show after truncation', status: 'open', createdAt: 1 }],
+      getHookInjectionOverrides: () => ({
+        todosPrompt: longTemplate ? '[HELM_TODOS]\n' + 'x'.repeat(2600) + '\n{{items}}' : '[HELM_TODOS]\nShort list: {{items}}',
+        etaPrompt: '',
+      }),
+    });
+    const bounded = todoBlock(contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))?.body));
+    expect(bounded.length).toBeLessThanOrEqual(800);
+    expect(bounded).toContain('+1 more: session_todo_list');
+
+    longTemplate = false;
+    expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'second' }))).toBeNull();
+  });
+
+  it('fits a 30-item list on a prompt with whole items and complete guidance, then suppresses it', async () => {
+    const { injector } = makeInjector({ getTodos: longTodoList });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    expectBoundedTodoList(first);
+    expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same list' }))).toBeNull();
+  });
+
+  it('fits a 30-item list at SessionStart and marks it seen only when delivered', async () => {
+    const { injector } = makeInjector({ getTodos: longTodoList });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'SessionStart' })))!.body);
+    expectBoundedTodoList(first);
+    const second = contextOf((await injector.respond(hookEvent({ event: 'SessionStart', source: 'resume' })))!.body);
+    expect(second).not.toContain('[HELM_TODOS]');
+  });
+
+  it('resets todo seen-state on startup but preserves it on resume', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-startup', text: 'Load the new context', status: 'open', createdAt: 1 }],
+    });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'SessionStart', source: 'startup' })))!.body);
+    expect(first).toContain('todo-startup: Load the new context');
+
+    const resumed = contextOf((await injector.respond(hookEvent({ event: 'SessionStart', source: 'resume' })))?.body);
+    expect(resumed).not.toContain('todo-startup: Load the new context');
+    const fresh = contextOf((await injector.respond(hookEvent({ event: 'SessionStart', source: 'startup' })))!.body);
+    expect(fresh).toContain('todo-startup: Load the new context');
+  });
+
+  it('fits a 30-item list on Copilot transformed prompt and does not mark the dropped hook output', async () => {
+    const { injector } = makeInjector({ getTodos: longTodoList });
+    const submitted = await injector.respond(hookEvent({ cli: 'copilot', event: 'UserPromptSubmit', prompt: 'first' }));
+    expect(contextOf(submitted?.body)).not.toContain('[HELM_TODOS]');
+    const transformed = await injector.respond(hookEvent({
+      cli: 'copilot', event: 'UserPromptTransformed', transformedPrompt: 'first',
+    }));
+    const first = (transformed?.body as { modifiedTransformedPrompt?: string } | undefined)?.modifiedTransformedPrompt ?? '';
+    expectBoundedTodoList(first);
+    await injector.respond(hookEvent({ cli: 'copilot', event: 'UserPromptSubmit', prompt: 'second' }));
+    expect(await injector.respond(hookEvent({
+      cli: 'copilot', event: 'UserPromptTransformed', transformedPrompt: 'second',
+    }))).toBeNull();
+  });
+
+  it('keeps legacy custom inline guidance whole once, then keeps the footer without repeating guidance', async () => {
+    const legacyGuidance = 'Before acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If a step needs a user answer, park it with session_todo_wait and stop; resume it when they reply. Update the mission with session_mission_set when the direction changes.';
+    const template = `CUSTOM [HELM_TODOS]\n{{items}}\n${legacyGuidance}\nCUSTOM FOOTER`;
+    const todos = longTodoList();
+    const { injector } = makeInjector({
+      getTodos: () => todos,
+      getHookInjectionOverrides: () => ({ todosPrompt: template, etaPrompt: '' }),
+    });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    expectBoundedTodoList(first);
+    expect(todoBlock(first)).toContain('CUSTOM FOOTER');
+    expect(todoBlock(first)).toContain(legacyGuidance);
+
+    todos[0] = { ...todos[0]!, text: `Changed custom item ${'y'.repeat(140)}` };
+    const changed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'changed' })))!.body);
+    expect(todoBlock(changed)).toContain('Changed custom item');
+    expect(todoBlock(changed)).toContain('CUSTOM FOOTER');
+    expect(todoBlock(changed)).not.toContain('session_todo_add');
+  });
+
+  it('keeps a legacy custom template whole when its middle guidance sentence was edited', async () => {
+    const editedGuidance = 'Before acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If the operator needs a decision, send the question before continuing. Update the mission with session_mission_set when the direction changes.';
+    const template = `CUSTOM [HELM_TODOS]\n{{items}}\n${editedGuidance}\nCUSTOM FOOTER`;
+    const todos: SessionTodo[] = [{ id: 'todo-edited-guidance', text: 'Inspect the result', status: 'open', createdAt: 1 }];
+    const { injector } = makeInjector({
+      getTodos: () => todos,
+      getHookInjectionOverrides: () => ({ todosPrompt: template, etaPrompt: '' }),
+    });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    expect(todoBlock(first)).toContain(editedGuidance);
+
+    todos[0] = { ...todos[0]!, text: 'Review the result' };
+    const changed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'changed' })))!.body);
+    expect(todoBlock(changed)).toContain('todo-edited-guidance: Review the result');
+    expect(todoBlock(changed)).toContain(editedGuidance);
+  });
+
+  it('bounds a long custom template and keeps the overflow count line intact', async () => {
+    const { injector } = makeInjector({
+      getTodos: longTodoList,
+      getHookInjectionOverrides: () => ({ todosPrompt: `[HELM_TODOS]\n${'N'.repeat(900)}\n{{items}}\nNORMAL FOOTER`, etaPrompt: '' }),
+    });
+    const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    const block = todoBlock(context);
+    expect(block.length).toBeLessThanOrEqual(800);
+    expect(block).toMatch(/\+\d+ more: session_todo_list/);
+  });
+
+  it('bounds a long custom template for an empty list', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [],
+      getHookInjectionOverrides: () => ({ todosPrompt: `[HELM_TODOS]\n${'E'.repeat(900)}\n{{items}}`, etaPrompt: '' }),
+    });
+    const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    const block = todoBlock(context);
+    expect(block.length).toBeLessThanOrEqual(800);
+    expect(block).toContain('- (none)');
+  });
+
+  it('bounds a long factory template and keeps the overflow count line intact', async () => {
+    const { injector } = makeInjector({
+      getTodos: longTodoList,
+      getHookInjectionOverrides: () => ({ todosPromptFactory: `[HELM_TODOS]\n${'F'.repeat(900)}\n{{items}} for {{askWho}}`, etaPrompt: '' }),
+      getRoleContext: () => ({
+        session: session(), role: { id: 'worker', name: 'Worker', brief: '', skills: [] },
+        factory: { name: 'Build', targetBranch: 'plan-notebook' }, parent: null, plan: null,
+      } as ReturnType<NonNullable<ContextInjectorDeps['getRoleContext']>>),
+    });
+    const context = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    const block = todoBlock(context);
+    expect(block.length).toBeLessThanOrEqual(800);
+    expect(block).toMatch(/\+\d+ more: session_todo_list/);
+  });
+
+  it('keeps legacy factory inline guidance whole once and then sends only changed items', async () => {
+    const legacyGuidance = 'Before acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If a step needs an answer, ask {{askWho}}, park the item with session_todo_wait and keep on with the steps it does not block; never stop and wait at your prompt. Update the mission with session_mission_set when the direction changes.';
+    const template = `FACTORY TODOS:\n{{items}}\n${legacyGuidance}\nFACTORY FOOTER`;
+    const todos: SessionTodo[] = [{ id: 'todo-factory', text: 'Inspect the worker', status: 'open', createdAt: 1 }];
+    const { injector } = makeInjector({
+      getTodos: () => todos,
+      getHookInjectionOverrides: () => ({ todosPromptFactory: template, etaPrompt: '' }),
+      getRoleContext: () => ({
+        session: session(), role: { id: 'worker', name: 'Worker', brief: '', skills: [] },
+        factory: { name: 'Build', targetBranch: 'plan-notebook' }, parent: null, plan: null,
+      } as ReturnType<NonNullable<ContextInjectorDeps['getRoleContext']>>),
+    });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))!.body);
+    expect(first).toContain('ask your sequence manager (session_send_text)');
+    expect(first).toContain('FACTORY FOOTER');
+
+    todos[0] = { ...todos[0]!, text: 'Run the worker tests' };
+    const changed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'changed' })))!.body);
+    expect(changed).toContain('todo-factory: Run the worker tests');
+    expect(changed).toContain('FACTORY FOOTER');
+    expect(changed).not.toContain('session_todo_add');
+  });
+
+  it('refreshes an unchanged non-empty list ten prompts after its last delivery', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-refresh', text: 'Keep the handover', status: 'open', createdAt: 1 }],
+    });
+    const deliver = async (prompt: number) => {
+      await injector.respond(hookEvent({ cli: 'copilot', event: 'UserPromptSubmit', prompt: `prompt ${prompt}` }));
+      return injector.respond(hookEvent({ event: 'UserPromptTransformed', cli: 'copilot', transformedPrompt: `prompt ${prompt}` }));
+    };
+    const transformed = (response: Awaited<ReturnType<typeof deliver>>) =>
+      (response?.body as { modifiedTransformedPrompt?: string } | undefined)?.modifiedTransformedPrompt ?? '';
+
+    expect(transformed(await deliver(1))).toContain('todo-refresh');
+    for (let prompt = 2; prompt <= 10; prompt++) {
+      expect(transformed(await deliver(prompt))).not.toContain('todo-refresh');
     }
+    expect(transformed(await deliver(11))).toContain('todo-refresh');
+  });
+
+  it('anchors the next refresh to a list change near the ten-prompt boundary', async () => {
+    const todos: SessionTodo[] = [{ id: 'todo-refresh-change', text: 'Initial task', status: 'open', createdAt: 1 }];
+    const { injector } = makeInjector({ getTodos: () => todos });
+    const deliver = (prompt: number) => injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: `prompt ${prompt}` }));
+
+    expect(contextOf((await deliver(1))?.body)).toContain('todo-refresh-change: Initial task');
+    for (let prompt = 2; prompt < 9; prompt++) {
+      expect(contextOf((await deliver(prompt))?.body)).not.toContain('todo-refresh-change');
+    }
+
+    todos[0] = { ...todos[0]!, text: 'Changed task' };
+    expect(contextOf((await deliver(9))?.body)).toContain('todo-refresh-change: Changed task');
+    for (let prompt = 10; prompt < 19; prompt++) {
+      expect(contextOf((await deliver(prompt))?.body)).not.toContain('todo-refresh-change');
+    }
+    expect(contextOf((await deliver(19))?.body)).toContain('todo-refresh-change: Changed task');
+  });
+
+  it('keeps a ten-prompt refresh due when the cap cuts it on prompt eleven', async () => {
+    let longMission = false;
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-refresh-cap', text: 'Refresh after the cap frees up', status: 'open', createdAt: 1 }],
+      getMission: () => mission,
+      getHookInjectionOverrides: () => ({
+        missionPromptCurrent: longMission ? 'x'.repeat(2600) : '[HELM_MISSION] {{text}}',
+      }),
+    });
+    const deliver = (prompt: number) => injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: `prompt ${prompt}` }));
+
+    expect(contextOf((await deliver(1))?.body)).toContain('todo-refresh-cap');
+    for (let prompt = 2; prompt <= 10; prompt++) {
+      expect(contextOf((await deliver(prompt))?.body)).not.toContain('todo-refresh-cap');
+    }
+
+    longMission = true;
+    expect(contextOf((await deliver(11))?.body)).not.toContain('todo-refresh-cap');
+    longMission = false;
+    expect(contextOf((await deliver(12))?.body)).toContain('todo-refresh-cap');
+  });
+
+  it('does not treat a clear as evidence that the CLI signals compactions', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-clear-refresh', text: 'Refresh after clear', status: 'open', createdAt: 1 }],
+    });
+    const start = contextOf((await injector.respond(hookEvent({ event: 'SessionStart', source: 'clear' })))!.body);
+    expect(start).toContain('todo-clear-refresh');
+
+    for (let prompt = 1; prompt < 10; prompt++) {
+      expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: `after clear ${prompt}` }))).toBeNull();
+    }
+    const refreshed = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'after clear 10' })))?.body);
+    expect(refreshed).toContain('todo-clear-refresh');
+  });
+
+  it('uses Copilot PreCompact to restore todo context without a SessionStart event', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-copilot', text: 'Restore after compact', status: 'open', createdAt: 1 }],
+    });
+    const deliver = async (prompt: number) => {
+      await injector.respond(hookEvent({ cli: 'copilot', event: 'UserPromptSubmit', prompt: 'prompt ' + prompt }));
+      const response = await injector.respond(hookEvent({
+        cli: 'copilot',
+        event: 'UserPromptTransformed',
+        transformedPrompt: 'prompt ' + prompt,
+      }));
+      return (response?.body as { modifiedTransformedPrompt?: string } | undefined)?.modifiedTransformedPrompt ?? 'prompt ' + prompt;
+    };
+
+    expect(await deliver(1)).toContain('todo-copilot');
+    expect(await deliver(2)).toBe('prompt 2');
+    await injector.respond(hookEvent({ cli: 'copilot', event: 'PreCompact' }));
+    expect(await deliver(3)).toContain('todo-copilot');
+    for (let prompt = 4; prompt <= 10; prompt++) expect(await deliver(prompt)).toBe('prompt ' + prompt);
+  });
+
+  it('keeps custom todo and ETA hook text while suppressing the unchanged prompt', async () => {
+    const { injector } = makeInjector({
+      getTodos: () => [{ id: 'todo-custom', text: 'Custom context', status: 'open', createdAt: 1 }],
+      getHookInjectionOverrides: () => ({ todosPrompt: 'Custom todos: {{items}}', etaPrompt: 'Custom ETA reminder.' }),
+    });
+    const first = contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))?.body);
+    expect(first).toContain('Custom todos: - todo-custom: Custom context');
+    expect(first).toContain('Custom ETA reminder.');
+    expect(await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'same state' }))).toBeNull();
   });
 
   it('re-supplies todos beside the manifesto after SessionStart reset', async () => {
@@ -1018,8 +1563,14 @@ describe('context pressure reminders', () => {
       vi.useFakeTimers({ now: 1_000 });
       const { injector } = pending();
       vi.setSystemTime(2_000);
-      await injector.respond(landed);
-      expect(await promptText(injector)).toContain('[HELM_TODOS]');
+      const compactContext = await injector.respond(landed);
+      const promptContext = await promptText(injector);
+      if (landed.event === 'SessionStart') {
+        expect(JSON.stringify(compactContext?.body)).toContain('Wire the chart');
+        expect(promptContext).not.toContain('[HELM_TODOS]');
+      } else {
+        expect(promptContext).toContain('[HELM_TODOS]');
+      }
       expect(JSON.stringify((await injector.respond(hookEvent({ event: 'Stop' })))?.body)).toContain('Wire the chart');
     });
 
@@ -1028,6 +1579,26 @@ describe('context pressure reminders', () => {
       const { injector } = pending();
       vi.setSystemTime(1_000 + 10 * 60_000 + 1);
       expect(await promptText(injector)).toContain('[HELM_TODOS]');
+    });
+
+    it('restores previously seen todos when a requested compact never arrives', async () => {
+      vi.useFakeTimers({ now: 1_000 });
+      try {
+        const state: Partial<SessionInfo> = {};
+        const { injector } = makeInjector({
+          getTodos: () => [todo],
+          getSession: () => session(state),
+        });
+        expect(contextOf((await injector.respond(hookEvent({ event: 'UserPromptSubmit', prompt: 'first' })))?.body))
+          .toContain('[HELM_TODOS]');
+        state.compactRequestedAt = 1_000;
+        expect(await promptText(injector)).not.toContain('[HELM_TODOS]');
+
+        vi.setSystemTime(1_000 + 10 * 60_000 + 1);
+        expect(await promptText(injector)).toContain('[HELM_TODOS]');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

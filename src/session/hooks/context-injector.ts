@@ -44,7 +44,7 @@ import { appendManifestoContext, formatManifestoContext } from '../artifact-cont
 import type { ManifestoSnapshot } from '../artifact-manager.js';
 import { contextLevel, type ContextLimits } from '../context-limits.js';
 import { renderHookInjection, renderHookInjectionFor, withDisabledHookInjections, type HookInjectionId, type HookInjectionOverrides } from './hook-injections.js';
-import { renderSessionTodoContext } from '../todo-context.js';
+import { renderSessionEtaPrompt, renderSessionTodosPrompt, TODO_SOURCE_CAP_CHARS } from '../todo-context.js';
 import { cleanText } from '../transcript-strip.js';
 import type { SessionTodo } from '../../types/todo.js';
 
@@ -133,13 +133,15 @@ export type InjectorResponse = { statusCode: 200; body: Record<string, unknown> 
 export const PROMPT_INJECTION_PROVIDERS = new Set(['claude', 'codex']);
 
 /** Per-source cap: a source longer than this is truncated, not dropped. */
-const SOURCE_CAP_CHARS = 800;
+const SOURCE_CAP_CHARS = TODO_SOURCE_CAP_CHARS;
 /** Whole-payload cap for any one injected context. */
 const TOTAL_CAP_CHARS = 2500;
 /** A requested compact that never lands stops suspending todo/ETA bookkeeping after this. */
 const COMPACT_PENDING_TTL_MS = 10 * 60_000;
 /** Prompts between manifesto reminders: often enough to matter, rare enough not to be noise. */
 const MANIFESTO_REMINDER_PROMPTS = 10;
+/** A non-empty todo list gets a quiet refresh after this many prompts without a compaction signal. */
+const TODO_REFRESH_PROMPTS = 10;
 /** Stop blocks allowed per session inside the window before Stop passes unblocked: a CLI
  *  that keeps re-stopping is not listening, and blocking it further only wedges it. */
 const STOP_BLOCK_LIMIT = 10;
@@ -161,19 +163,47 @@ function truncate(text: string, cap: number): string {
   return text.length <= cap ? text : text.slice(0, cap - 1) + '…';
 }
 
+interface TodoPromptPart {
+  text: string;
+  stamp: string;
+  includesGuidance: boolean;
+}
+
+interface EtaPromptPart {
+  text: string;
+  stamp: string;
+}
+
+interface PromptReminderParts {
+  todo?: TodoPromptPart;
+  eta?: EtaPromptPart;
+}
+
+function todoStamp(todos: readonly SessionTodo[]): string {
+  return JSON.stringify(todos.map(todo => [todo.id, todo.text, todo.status]));
+}
+
+function todoStopStateStamp(todos: readonly SessionTodo[]): string {
+  return JSON.stringify(todos.filter(todo => todo.status === 'open').map(todo => todo.id).sort());
+}
+
+function etaStamp(session: SessionInfo, now = Date.now()): string {
+  const eta = session.eta;
+  return eta ? JSON.stringify({ eta, overdue: now >= eta.at }) : 'none';
+}
+
 export class ContextInjector {
   private readonly deps: ContextInjectorDeps;
   /** Per-session ledger of one-shot nudges already delivered. */
   private readonly nudged = new Map<string, Set<string>>();
   /** The one-shot Stop ledger: a session is nudged at most once. CAP = 1. */
   private readonly stopNudged = new Set<string>();
-  /**
-   * Open-todo and open-ETA Stop reminders: once per open todo list (its ids) and once per ETA (its setAt).
-   * Not per user turn: a session waiting on other LLMs gets a turn per reply, and the same list or
-   * estimate must not nag on each one. A changed list or a re-set ETA is news, so it re-arms.
-   */
+  /** Stop todo and ETA reminders keep their state keys and share one per-message allowance. */
   private readonly stopTodosNudged = new Map<string, string>();
+  /** Observed ID/status state, so waiting/open transitions re-arm the last list reminder. */
+  private readonly stopTodoStateSeen = new Map<string, string>();
   private readonly stopEtaNudged = new Map<string, number>();
+  private readonly stopTodoEtaNudgedPrompt = new Map<string, number>();
   /** Recent Stop-block times per session, epoch ms — the breaker's window. */
   private readonly stopBlocks = new Map<string, number[]>();
   /** Parent Agent prompts awaiting their SubagentStart, FIFO per session. */
@@ -182,6 +212,17 @@ export class ContextInjector {
   private readonly contextResetAt = new Map<string, number>();
   /** Per session: the manifesto versions last seen, and prompts since they changed. */
   private readonly manifestoWatch = new Map<string, { stamp: string; prompts: number }>();
+  /** Todo and ETA prompt blocks last fully delivered to the model. */
+  private readonly todoPromptSeen = new Map<string, { stamp: string; prompt: number }>();
+  private readonly etaPromptSeen = new Map<string, string>();
+  /** Todo guidance is useful once per context lifetime, regardless of list changes. */
+  private readonly todoGuidanceSeen = new Set<string>();
+  /** UserPromptSubmit generations, including Copilot's dropped-output event. */
+  private readonly promptGenerations = new Map<string, number>();
+  /** A compact hook has been observed; the next context is refreshed by that event. */
+  private readonly compactSignalsSeen = new Set<string>();
+  /** Expired compact requests that never produced a compact signal, per session. */
+  private readonly expiredCompactResetAt = new Map<string, number>();
 
   constructor(deps: ContextInjectorDeps) {
     this.deps = deps;
@@ -205,15 +246,59 @@ export class ContextInjector {
     return renderHookInjectionFor(id, this.askWho(session), values, this.overrides(session));
   }
 
+  private nextPromptGeneration(sessionId: string): number {
+    const next = (this.promptGenerations.get(sessionId) ?? 0) + 1;
+    this.promptGenerations.set(sessionId, next);
+    return next;
+  }
+
+  private resetPromptReminderState(sessionId: string): void {
+    this.todoPromptSeen.delete(sessionId);
+    this.etaPromptSeen.delete(sessionId);
+    this.todoGuidanceSeen.delete(sessionId);
+  }
+
+  private noteStopTodoState(sessionId: string, todos: readonly SessionTodo[]): void {
+    const stamp = todoStopStateStamp(todos);
+    const previous = this.stopTodoStateSeen.get(sessionId);
+    if (previous !== undefined && previous !== stamp) this.stopTodosNudged.delete(sessionId);
+    this.stopTodoStateSeen.set(sessionId, stamp);
+  }
+
+  /** API reset paths inject todo/ETA context outside the hook response. Mark it only after the host confirms the reset committed. */
+  recordApiResetContextDelivered(sessionId: string): void {
+    const session = this.deps.getSession(sessionId);
+    if (!session) return;
+    const overrides = this.overrides(session);
+    const todos = this.deps.getTodos?.(sessionId);
+    if (todos) {
+      const prompt = renderSessionTodosPrompt(todos, overrides, this.askWho(session), true, SOURCE_CAP_CHARS);
+      if (prompt) {
+        this.todoPromptSeen.set(sessionId, {
+          stamp: todoStamp(todos),
+          prompt: this.promptGenerations.get(sessionId) ?? 0,
+        });
+        this.todoGuidanceSeen.add(sessionId);
+      }
+    }
+    if (renderSessionEtaPrompt(overrides)) this.etaPromptSeen.set(sessionId, etaStamp(session));
+  }
+
   /** A closed session takes its ledgers with it. */
   forgetSession(sessionId: string): void {
     this.nudged.delete(sessionId);
     this.stopNudged.delete(sessionId);
     this.stopTodosNudged.delete(sessionId);
+    this.stopTodoStateSeen.delete(sessionId);
     this.stopEtaNudged.delete(sessionId);
+    this.stopTodoEtaNudgedPrompt.delete(sessionId);
     this.stopBlocks.delete(sessionId);
     this.contextResetAt.delete(sessionId);
     this.manifestoWatch.delete(sessionId);
+    this.resetPromptReminderState(sessionId);
+    this.promptGenerations.delete(sessionId);
+    this.compactSignalsSeen.delete(sessionId);
+    this.expiredCompactResetAt.delete(sessionId);
     this.subagentPrompts.delete(sessionId);
   }
 
@@ -223,11 +308,18 @@ export class ContextInjector {
     const session = this.deps.getSession(event.helmSessionId);
     if (!session) return null;
 
-    if (event.event === 'PreCompact' ||
-      (event.event === 'SessionStart' && ['clear', 'compact'].includes(event.source?.toLowerCase() ?? ''))) {
+    const startSource = event.source?.toLowerCase();
+    const isFreshContextStart = event.event === 'SessionStart'
+      && ['startup', 'clear', 'compact'].includes(startSource ?? '');
+    const isCompactionSignal = event.event === 'PreCompact'
+      || (event.event === 'SessionStart' && startSource === 'compact');
+    if (event.event === 'PreCompact' || isFreshContextStart) {
       this.deps.resetSuggestions?.(session.id);
       this.contextResetAt.set(session.id, Date.now());
+      this.resetPromptReminderState(session.id);
+      this.expiredCompactResetAt.delete(session.id);
     }
+    if (isCompactionSignal) this.compactSignalsSeen.add(session.id);
 
     if (event.event === 'PreToolUse') this.queueSubagentPrompt(event, session.id);
     if (event.event === 'SubagentStart') return this.respondSubagentStart(event, session);
@@ -238,16 +330,17 @@ export class ContextInjector {
         response = this.respondSessionStart(event, session);
         break;
       case 'UserPromptSubmit':
+        this.nextPromptGeneration(session.id);
         // Copilot discards this event's command output. Its supported
         // userPromptTransformed event carries the per-prompt injection.
         if (event.cli === 'copilot') {
           const alert = this.contextAlert(session, false);
           return alert ? { statusCode: 200, body: encodeAdditionalContext(event, alert) } : null;
         }
-        response = await this.respondUserPrompt(event, session);
+        response = await this.respondUserPrompt(event, session, this.promptGenerations.get(session.id) ?? 0);
         break;
       case 'UserPromptTransformed':
-        response = await this.respondUserPrompt(event, session);
+        response = await this.respondUserPrompt(event, session, this.promptGenerations.get(session.id) ?? 0);
         break;
       case 'Stop':
         response = this.respondStop(event, session);
@@ -308,7 +401,13 @@ export class ContextInjector {
     const mission = this.deps.getMission?.(session.id);
     if (mission) parts.push(truncate(this.injection(session, 'missionStart', { text: mission.text }), SOURCE_CAP_CHARS));
     const todos = this.deps.getTodos?.(session.id);
-    if (todos && !this.compactPending(session)) parts.push(truncate(renderSessionTodoContext(todos, this.overrides(session), this.askWho(session)), SOURCE_CAP_CHARS));
+    const startPrompt = this.promptGenerations.get(session.id) ?? 0;
+    let startReminderParts: PromptReminderParts = {};
+    if (todos && !this.compactPending(session)) {
+      startReminderParts = this.promptReminderParts(session, startPrompt, todos);
+      if (startReminderParts.todo) parts.push(startReminderParts.todo.text);
+      if (startReminderParts.eta) parts.push(truncate(startReminderParts.eta.text, SOURCE_CAP_CHARS));
+    }
     const rings = session.role === 'operator' ? this.deps.getRingRequests?.(session.id) ?? [] : [];
     if (rings.length > 0) {
       parts.push(truncate(
@@ -323,14 +422,14 @@ export class ContextInjector {
       handoverText || undefined,
       manifestoContext,
     );
-    if (persistentContext) {
-      if (manifestoContext) parts.unshift(persistentContext);
-      else parts.push(truncate(persistentContext, SOURCE_CAP_CHARS));
-    }
+    const persistentPart = persistentContext
+      ? (manifestoContext ? persistentContext : truncate(persistentContext, SOURCE_CAP_CHARS))
+      : '';
+    if (persistentPart) parts.unshift(persistentPart);
     const kept = parts.filter(Boolean);
-    // Manifestos (explicitly opted-in persistent context) and the role block: reserve
-    // space for them plus the ordinary allowance for other context sources.
-    const protectedLength = (manifestoContext ? persistentContext?.length ?? 0 : 0) + roleText.length;
+    // Persistent context (manifesto and pending handover) and the role block get their own
+    // budget, leaving the ordinary allowance intact for other context sources.
+    const protectedLength = persistentPart.length + (persistentPart ? 1 : 0) + roleText.length;
     // Select exactly the same prefix before spending the separate handover budget.
     const selected = cappedParts(kept, protectedLength + TOTAL_CAP_CHARS);
     if (this.deps.getPlanHandovers && this.enabled(session, 'planHandovers')) {
@@ -340,11 +439,12 @@ export class ContextInjector {
       } catch (error) {
         logger.warn('[HookInject] Could not load plan handovers', { sessionId: session.id, error });
       }
-      if (notes) selected.splice(afterPlan + (manifestoContext ? 1 : 0), 0, notes);
+      if (notes) selected.splice(afterPlan + (persistentPart ? 1 : 0), 0, notes);
     }
+    this.markPromptReminderParts(session.id, startPrompt, startReminderParts, selected);
     if (!selected.length) return null;
     const context = selected.join('\n');
-    if (handoverText) this.deps.onHandoverInjected?.(session.id);
+    if (handoverText && selected.includes(persistentPart)) this.deps.onHandoverInjected?.(session.id);
     logger.info(
       `[HookInject] SessionStart session=${session.id} (${session.name}): ` +
         `${selected.length} source(s), ${context.length} chars`,
@@ -380,17 +480,32 @@ export class ContextInjector {
 
   // -- B/C/E. UserPromptSubmit: rules, suggester pointer, nudges ------------
 
-  private async respondUserPrompt(event: HookEvent, session: SessionInfo): Promise<InjectorResponse> {
+  private async respondUserPrompt(
+    event: HookEvent,
+    session: SessionInfo,
+    promptGeneration: number,
+  ): Promise<InjectorResponse> {
     if (event.event === 'UserPromptTransformed') {
-      // Copilot exposes transformed prompt mutation, but this new path only
-      // carries the token alert; it does not change existing prompt behavior.
       if (event.cli !== 'copilot' || typeof event.transformedPrompt !== 'string') return null;
-      const alert = this.contextAlert(session, true);
-      return alert ? { statusCode: 200, body: encodeAdditionalContext(event, alert) } : null;
+      const reminders = this.promptReminderParts(session, promptGeneration);
+      const parts = [reminders.todo?.text, reminders.eta?.text, this.contextAlert(session, true)].filter(
+        (part): part is string => !!part,
+      );
+      if (!parts.length) return null;
+      const selected = cappedParts(parts, TOTAL_CAP_CHARS);
+      this.markPromptReminderParts(session.id, promptGeneration, reminders, selected);
+      return { statusCode: 200, body: encodeAdditionalContext(event, selected.join('\n')) };
     }
     if (!PROMPT_INJECTION_PROVIDERS.has(event.cli)) return null;
     const hookCanCarryStandingRules = PROMPT_INJECTION_PROVIDERS.has(event.cli);
-    const context = await this.userPromptContext(session, event.prompt ?? '', () => true, true, hookCanCarryStandingRules);
+    const context = await this.userPromptContext(
+      session,
+      event.prompt ?? '',
+      () => true,
+      true,
+      hookCanCarryStandingRules,
+      promptGeneration,
+    );
     return context ? { statusCode: 200, body: encodeAdditionalContext(event, context) } : null;
   }
 
@@ -417,7 +532,15 @@ export class ContextInjector {
   async promptContext(sessionId: string, prompt: string, tools?: ReadonlySet<string>): Promise<string | null> {
     const session = this.deps.getSession(sessionId);
     if (!session) return null;
-    return this.userPromptContext(session, prompt, tools ? (tool) => tools.has(tool) : () => true, true);
+    const promptGeneration = this.nextPromptGeneration(sessionId);
+    return this.userPromptContext(
+      session,
+      prompt,
+      tools ? (tool) => tools.has(tool) : () => true,
+      true,
+      true,
+      promptGeneration,
+    );
   }
 
   private async userPromptContext(
@@ -426,6 +549,7 @@ export class ContextInjector {
     can: (tool: string) => boolean = () => true,
     includePromptAlert = false,
     hookCanCarryStandingRules = true,
+    promptGeneration = this.promptGenerations.get(session.id) ?? 0,
   ): Promise<string | null> {
     const parts: string[] = [];
 
@@ -468,12 +592,9 @@ export class ContextInjector {
     const roleContext = this.deps.getRoleContext?.(session);
     if (roleContext) parts.push(renderRolePrompt(roleContext));
 
-    if (this.deps.getTodos && !this.compactPending(session)) {
-      parts.push(truncate(
-        renderSessionTodoContext(this.deps.getTodos(session.id), this.overrides(session), this.askWho(session)),
-        SOURCE_CAP_CHARS,
-      ));
-    }
+    const reminders = this.promptReminderParts(session, promptGeneration);
+    if (reminders.todo) parts.push(reminders.todo.text);
+    if (reminders.eta) parts.push(reminders.eta.text);
 
     const manifestoReminder = can('artifact_update') && !this.compactPending(session) ? this.manifestoReminder(session) : null;
     if (manifestoReminder) {
@@ -493,11 +614,82 @@ export class ContextInjector {
     if (alert) parts.unshift(alert);
     const kept = parts.filter(Boolean);
     if (kept.length === 0) return null;
-    const context = capJoined(kept, TOTAL_CAP_CHARS);
+    const selected = cappedParts(kept, TOTAL_CAP_CHARS);
+    this.markPromptReminderParts(session.id, promptGeneration, reminders, selected);
+    const context = selected.join('\n');
     logger.debug(
       `[HookInject] UserPromptSubmit session=${session.id}: ${kept.length} part(s), ${context.length} chars`,
     );
     return context;
+  }
+
+  private promptReminderParts(
+    session: SessionInfo,
+    promptGeneration: number,
+    currentTodos = this.deps.getTodos?.(session.id),
+  ): PromptReminderParts {
+    this.resumeExpiredCompact(session);
+    if (this.compactPending(session)) return {};
+    const overrides = this.overrides(session);
+    const askWho = this.askWho(session);
+    const reminders: PromptReminderParts = {};
+    const todos = currentTodos;
+    if (!todos) return reminders;
+    this.noteStopTodoState(session.id, todos);
+    const stamp = todoStamp(todos);
+    const seen = this.todoPromptSeen.get(session.id);
+    const changed = !seen || seen.stamp !== stamp;
+    const periodicRefresh = todos.length > 0
+      && !!seen
+      && !this.compactSignalsSeen.has(session.id)
+      && promptGeneration >= seen.prompt + TODO_REFRESH_PROMPTS;
+    const includeGuidance = !this.todoGuidanceSeen.has(session.id);
+    if ((changed || periodicRefresh) && (todos.length > 0 || includeGuidance)) {
+      const text = renderSessionTodosPrompt(
+        todos,
+        overrides,
+        askWho,
+        includeGuidance,
+        SOURCE_CAP_CHARS,
+      );
+      if (text) reminders.todo = { text, stamp, includesGuidance: includeGuidance };
+    }
+
+    const currentEtaStamp = etaStamp(session);
+    if (this.etaPromptSeen.get(session.id) !== currentEtaStamp) {
+      const text = renderSessionEtaPrompt(overrides);
+      if (text) reminders.eta = { text, stamp: currentEtaStamp };
+    }
+    return reminders;
+  }
+
+  private resumeExpiredCompact(session: SessionInfo): void {
+    const requestedAt = session.compactRequestedAt;
+    if (requestedAt === undefined) return;
+    const resetAt = Math.max(session.lastCliCompactAt ?? 0, this.contextResetAt.get(session.id) ?? 0);
+    if (resetAt >= requestedAt) {
+      this.expiredCompactResetAt.delete(session.id);
+      return;
+    }
+    if (Date.now() - requestedAt <= COMPACT_PENDING_TTL_MS) return;
+    if (this.expiredCompactResetAt.get(session.id) === requestedAt) return;
+    this.expiredCompactResetAt.set(session.id, requestedAt);
+    this.resetPromptReminderState(session.id);
+  }
+
+  private markPromptReminderParts(
+    sessionId: string,
+    promptGeneration: number,
+    reminders: PromptReminderParts,
+    deliveredParts: readonly string[],
+  ): void {
+    if (reminders.todo && deliveredParts.includes(reminders.todo.text)) {
+      this.todoPromptSeen.set(sessionId, { stamp: reminders.todo.stamp, prompt: promptGeneration });
+      if (reminders.todo.includesGuidance) this.todoGuidanceSeen.add(sessionId);
+    }
+    if (reminders.eta && deliveredParts.includes(reminders.eta.text)) {
+      this.etaPromptSeen.set(sessionId, reminders.eta.stamp);
+    }
   }
 
   /**
@@ -611,38 +803,50 @@ export class ContextInjector {
 
   private stopBlock(event: HookEvent, session: SessionInfo): InjectorResponse {
     const plan = this.deps.getClaimedPlan(session.id);
-    // The plan nudge fires once per session (the second Stop always passes);
-    // the todo reminder once per distinct open list.
+    // The plan nudge fires once per session. Todo and ETA each re-arm only when their own state
+    // changes, and share a one-block allowance for each user-message generation.
     const nudge = plan && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
+    const promptGeneration = this.promptGenerations.get(session.id) ?? 0;
+    const alreadyNudgedTodoOrEta = this.stopTodoEtaNudgedPrompt.get(session.id) === promptGeneration;
+    const todos = this.deps.getTodos?.(session.id) ?? [];
+    this.noteStopTodoState(session.id, todos);
     const allOpen = this.enabled(session, 'stopTodosNudge')
-      ? (this.deps.getTodos?.(session.id) ?? []).filter(todo => todo.status === 'open')
+      ? todos.filter(todo => todo.status === 'open')
       : [];
     const todosKey = allOpen.map(todo => todo.id).sort().join('\n');
-    const openTodos = this.stopTodosNudged.get(session.id) === todosKey ? [] : allOpen;
-    const openEta = session.eta !== undefined && this.enabled(session, 'stopEtaNudge') && this.stopEtaNudged.get(session.id) !== session.eta.setAt;
+    const openTodos = !alreadyNudgedTodoOrEta && allOpen.length > 0 && this.stopTodosNudged.get(session.id) !== todosKey
+      ? allOpen
+      : [];
+    const openEta = !alreadyNudgedTodoOrEta && session.eta !== undefined && this.enabled(session, 'stopEtaNudge')
+      && this.stopEtaNudged.get(session.id) !== session.eta.setAt;
     if (!nudge && openTodos.length === 0 && !openEta) return null;
 
     const lines: string[] = [];
+    let todoOrEtaNudged = false;
     if (nudge) {
       this.stopNudged.add(session.id);
       lines.push(this.injection(session, 'stopPlanNudge', { humanId: plan.humanId ?? '?', title: plan.title }));
     }
     if (openTodos.length) {
-      this.stopTodosNudged.set(session.id, todosKey);
-      lines.push(this.injection(session, 'stopTodosNudge', { todos: openTodos.map(todo => `- ${todo.text}`).join('\n') }));
+      const reminder = this.injection(session, 'stopTodosNudge', { todos: openTodos.map(todo => `- ${todo.text}`).join('\n') });
+      if (reminder) {
+        lines.push(reminder);
+        todoOrEtaNudged = true;
+        this.stopTodosNudged.set(session.id, todosKey);
+      }
     }
     if (openEta) {
-      this.stopEtaNudged.set(session.id, session.eta!.setAt);
-      lines.push(this.injection(session, 'stopEtaNudge'));
+      const reminder = this.injection(session, 'stopEtaNudge');
+      if (reminder) {
+        lines.push(reminder);
+        todoOrEtaNudged = true;
+        this.stopEtaNudged.set(session.id, session.eta!.setAt);
+      }
     }
+    if (todoOrEtaNudged) this.stopTodoEtaNudgedPrompt.set(session.id, promptGeneration);
     logger.info(`[HookInject] Stop nudge session=${session.id} (${session.name}): blocked once`);
     return { statusCode: 200, body: encodeStopBlock(event, lines.join('\n')) };
   }
-}
-
-/** Join parts and cut the whole payload deterministically — never mid-line. */
-function capJoined(parts: string[], cap: number): string {
-  return cappedParts(parts, cap).join('\n');
 }
 
 function cappedParts(parts: string[], cap: number): string[] {

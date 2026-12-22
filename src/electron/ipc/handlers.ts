@@ -417,6 +417,7 @@ export function registerIPCHandlers(
 
   // API tools: Helm hosts the agent loop for CLI types with an `api` block.
   // Tools dispatch through the MCP server's own path under the session's identity.
+  let recordApiResetContextDelivered: (sessionId: string) => void = () => {};
   const apiSessionHost = new ApiSessionHost({
     dispatchTool: (name, args, auth) => localhostMcpServer.dispatchForPeer(name, args, auth),
     postChat: (sessionId, message, usage) => profileComposition.sendChatForSession(sessionId, message, usage),
@@ -445,6 +446,7 @@ export function registerIPCHandlers(
         escalationOf(session ? roleContextOf(session) : null),
       );
     },
+    onPersistentContextResetDelivered: sessionId => recordApiResetContextDelivered(sessionId),
     // Wishes land as reviews on one all-projects skill, where skill feedback is already read.
     recordToolRequest: ({ name, purpose, example }, auth) => {
       if (!auth.sessionId) throw new Error('API tool request must have a session identity');
@@ -849,6 +851,7 @@ export function registerIPCHandlers(
     getDisabledHookInjections: (session) =>
       registry.getRequiredRuntime(session.userProfileId ?? '1').configLoader.getCliTypeEntry(session.cliType)?.disabledHookInjections ?? [],
   });
+  recordApiResetContextDelivered = sessionId => contextInjector.recordApiResetContextDelivered(sessionId);
   hookReceiver.setResponder(async event => {
     const owner = event.helmSessionId ? registry.findSessionOwner(event.helmSessionId) : undefined;
     return owner ? await contextInjector.respond(event) : null;

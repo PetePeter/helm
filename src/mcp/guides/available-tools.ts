@@ -90,7 +90,7 @@ export function getAvailableTools(): McpToolSummary[] {
     { name: 'walkthrough_end', title: 'End Walkthrough', description: 'End after all walkthrough_recap items have been re-demonstrated or skipped by the user.' },
     { name: 'session_todo_add', title: 'Add Session Todo', description: 'Add an open item to your own LLM-maintained session todo list.' },
     { name: 'session_todo_done', title: 'Complete Session Todo', description: 'Mark an item in your own session todo list done, removing it.' },
-    { name: 'session_todo_wait', title: 'Park Session Todo On User', description: 'Mark your own todo as waiting on a user answer (or resume it) so it stops blocking Stop.' },
+    { name: 'session_todo_wait', title: 'Set Session Todo Waiting State', description: 'Mark your own todo waiting while progress depends on the user, another session or a job, or resume it when unblocked.' },
     { name: 'session_todo_clear', title: 'Clear Session Todos', description: 'Clear your own session todo list.' },
     { name: 'session_todo_list', title: 'List Session Todos', description: 'List your own session todo items, open first.' },
     { name: 'user_task_add', title: 'Add User Task', description: 'Post a task only the USER can do (decide, approve, test, buy) to their User Tasks board, with copied artifact/plan/file attachments. Not your own steps.' },

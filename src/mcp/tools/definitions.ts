@@ -1420,13 +1420,13 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'session_todo_wait',
-    title: 'Park Session Todo On User',
-    description: 'Mark a todo in YOUR OWN session checklist as waiting on the user (waiting: true), or resume it (false). A waiting todo stays listed but no longer blocks you from stopping — use it when you need an answer and the user may be away; never loop trying to finish it. session_todo_done still completes it. If the user must DO something (decide, test, approve) rather than just answer, also post it with user_task_add so it survives on their board.',
+    title: 'Set Session Todo Waiting State',
+    description: 'Mark a todo in YOUR OWN session checklist as waiting (waiting: true) when progress depends on the user, another session or a job, or resume it (false) when unblocked. A waiting todo stays listed but no longer blocks you from stopping; keep working on independent items and never loop trying to finish a blocked item. session_todo_done still completes it. If the user must DO something (decide, test, approve), also post it with user_task_add so it survives on their board.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Todo id.' },
-        waiting: { type: 'boolean', description: 'true parks it on the user; false makes it open again.' },
+        waiting: { type: 'boolean', description: 'true parks it while waiting on the user, another session or a job; false resumes it.' },
       },
       required: ['id', 'waiting'],
       additionalProperties: false,

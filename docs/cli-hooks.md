@@ -320,14 +320,16 @@ nothing) is the common case by design:
   60-second startup window ends) text deliveries to a hooked session are held, so a first prompt
   never lands under a folder-trust dialog that has not painted yet. See
   [software-factory.md](software-factory.md#folder-trust-for-new-worktrees).
-- **SessionStart** — the **Session instructions** injection (standing rules
-  for every hooked session; default `Call session_info…`), then the session's claimed plan, its
-  mission, and any pending handover note, out-of-band at startup and again after compaction or clear.
+- **SessionStart** — any pending one-shot handover (with persistent manifesto context, when present)
+  comes first, followed by the **Session instructions** injection (standing rules for every hooked
+  session; default `Call session_info…`), the session's claimed plan, and its mission, out-of-band
+  at startup and again after compaction or clear.
   Session instructions replace the per-CLI `initialPrompt` for hooked CLIs: one editable place instead
   of a copy per CLI type, and no text typed into the PTY 2s after spawn. Hookless CLI types (local
   models, cmd) still rely on `initialPrompt`, which stays available per CLI. A factory role gets only the mechanical `initialPrompt` items: slash commands and bare key or wait tokens. Free text is *interactive only* by default and skipped. The **Interactive only** toggle on each item row overrides that guess and is stored as `interactiveOnly` only when it differs from it (`initial-prompt-audience.ts`). The **+ Helm session init** item is marked for all roles. `renameCommand` is always sent. Nothing is preloaded
   wholesale. Ordinary context gets 2,500 characters (usually 800 per source,
-  instructions up to 2,500), plus manifesto and role space. After dropping
+  instructions up to 2,500). A pending handover gets its own room and is cut at 800 characters
+  without a manifesto; manifesto and role context also get separate room. After dropping
   trailing parts to fit, Helm inserts **Plan handovers** at the working plan
   position even if **Working plan** is off. Up to 1,500 extra characters
   plus a newline cover the template, notice and live dependency notes.
@@ -397,13 +399,13 @@ nothing) is the common case by design:
   compact (the turn must end so `/clear` lands — Quick Compact sends an even
   Esc burst first to unwedge the composer) or by a breaker of 10 blocks per
   session within 2 minutes (a CLI that keeps re-stopping is not listening).
-  Open todos add their own reminder to the same block: it lists them and asks
-  the LLM to finish, mark done or delete them. It fires once per open list
-  (keyed by the open todos' ids), not once per user turn: a session waiting on
-  other LLMs gets a turn per reply, and the same list must not nag on each one.
-  A changed list (a todo added, or one done while others stay open) re-arms it.
-  The ETA reminder works the same way, once per estimate (keyed by its `setAt`),
-  so a re-set ETA is said once more.
+  Open todos add a reminder to the same block, listing only open items and
+  asking the LLM to finish or mark them done. The todo reminder fires once per
+  distinct open todo ID list; the ETA reminder fires once per estimate's
+  `setAt`. A changed open list or re-set ETA re-arms that reminder. Both share
+  one limit: at most one Stop block per user message. An unchanged list or ETA
+  does not nag again on each reply from another session. Waiting items never
+  appear in the Stop nudge.
 
 ```mermaid
 flowchart LR

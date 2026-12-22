@@ -37,10 +37,11 @@ shows `🏁 late Nm` in warning amber. It uses the existing elapsed-timer tick.
 The hook places one `[HELM_ETA]` reminder (its own `etaPrompt` injection) beside
 `[HELM_TODOS]`, asking the LLM to set and update its estimate when it takes on
 multi-step work, to re-set with `rescope` when the scope changes, and to call
-`session_eta_clear` the moment the work is done. A Stop with an ETA still open is
-blocked once per estimate — keyed by its `setAt`, so a re-set re-arms it but a new
-turn with the same ETA does not (`stopEtaNudge`, same shape as the open-todos nudge).
-Both stand down while a self-requested compact is pending — see [todos.md](todos.md).
+`session_eta_clear` the moment the work is done. The Stop reminder fires once
+per estimate's `setAt`; resetting the ETA re-arms it. Open ETA and todo reminders
+share one Stop block per user message, even when both apply. An unchanged ETA
+does not nag again on replies from another session. Both stand down while a
+self-requested compact is pending — see [todos.md](todos.md).
 The phone has no ETA display.
 
 ## Accuracy and confidence range

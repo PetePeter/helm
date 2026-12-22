@@ -72,9 +72,9 @@ describe('interactive sessions are unchanged', () => {
       const without = await transcript(injector(s, { getRoleContext: undefined }));
       expect(withDecider).toBe(without);
       expect(withDecider).toContain(PERSONAL);
-      expect(withDecider).toContain('park it with session_todo_wait and stop');
+      expect(withDecider).toContain('If progress depends on the user, another session or a job, park the item with session_todo_wait and keep on with work it does not block; resume it when unblocked.');
       expect(withDecider).toContain('Then stand by for the reply. Do not guess and do not proceed on assumptions.');
-      expect(withDecider).toContain('Waiting on the user, another LLM or a background task? That is fine');
+      expect(withDecider).toContain('Waiting on the user, another session or a job?');
     }
   });
 
@@ -106,9 +106,9 @@ describe('factory roles get role-aware wording', () => {
       expect(text, roleId).toMatch(expectedAsk[roleId]);
       expect(text, roleId).not.toContain(PERSONAL);
       expect(text, roleId).toContain('Call session_info to get Helm MCP initial information.');
-      expect(text, roleId).not.toContain('park it with session_todo_wait and stop');
+      expect(text, roleId).not.toContain('depends on the user, another session or a job');
       expect(text, roleId).not.toContain('stand by for the reply');
-      expect(text, roleId).not.toContain('Waiting on the user, another LLM');
+      expect(text, roleId).not.toContain('Waiting on the user, another session or a job');
       expect(text, roleId).toContain('never stop and wait at your prompt');
     }
   });

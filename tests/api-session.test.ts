@@ -13,12 +13,14 @@ const { chunkForChat, selectApiTools, listAvailableApiTools, buildSystemPrompt, 
 const { ApiSessionProcess, dropTurns, forgetNudge, rescaleTokens, trimForOverflow, isContextOverflow } = await import('../src/session/api/api-session-process.js');
 const { appendSessionTodoContext } = await import('../src/session/todo-context.js');
 const { ApiSessionHost } = await import('../src/session/api/api-session-host.js');
+const { ContextInjector } = await import('../src/session/hooks/context-injector.js');
 const { NATIVE_TOOLS, globToRegExp } = await import('../src/session/api/api-native-tools.js');
 const { DiscardTable, lookupKey: lookupKeyOf } = await import('../src/session/api/api-discard.js');
 
 type Msg = import('../src/session/api/api-agent-loop.js').ChatMessage;
 type Result = import('../src/session/api/api-agent-loop.js').CompletionResult;
 type ScriptedReply = Result | Result['message'];
+type SessionTodo = import('../src/types/todo.js').SessionTodo;
 
 /** A scripted model: each complete() returns the next reply and records what it was sent. */
 function scriptedClient(replies: ScriptedReply[]) {
@@ -933,6 +935,52 @@ describe('ApiSessionHost', () => {
     await vi.waitFor(() => expect(changed).toEqual(['s1']));
   });
 
+  it('records the todo list from a successful API clear before the next prompt', async () => {
+    const todos: SessionTodo[] = [{ id: 'todo-api-a', text: 'Ship the screen', status: 'open', createdAt: 1 }];
+    const sessionState = { id: 's1', name: 'n', cliType: 'claude-code', processId: 1, workingDir: dir, eta: { at: 10, setAt: 1 } };
+    const injector = new ContextInjector({
+      getSession: () => sessionState,
+      getClaimedPlan: () => null,
+      getStartablePlans: () => [],
+      getHandover: () => undefined,
+      suggest: async () => null,
+      getProjectIdForDirectory: () => 'project-1',
+      getTodos: () => todos,
+    });
+    const recordResetContext = injector.recordApiResetContextDelivered.bind(injector);
+    let usageChanges = 0;
+    const { host, client } = makeHost([{ content: 'first answer' }, { content: 'second answer' }], {
+      getManifestoContext: () => appendSessionTodoContext('', todos),
+      onPersistentContextResetDelivered: sessionId => recordResetContext.call(injector, sessionId),
+      onContextUsageChanged: () => { usageChanges++; },
+      promptContext: async (sessionId, prompt) => {
+        const response = await injector.respond({
+          cli: 'claude', event: 'UserPromptSubmit', helmSessionId: sessionId, prompt, receivedAt: 1, raw: {},
+        });
+        const body = response?.body as { hookSpecificOutput?: { additionalContext?: string } } | undefined;
+        return body?.hookSpecificOutput?.additionalContext ?? '';
+      },
+    });
+    const proc = host.create({ sessionId: 's1', sessionName: 'n', cliSessionName: 'todo-reset', api });
+
+    proc.write('first question\r');
+    await vi.waitFor(() => expect(client.calls).toHaveLength(1));
+    expect(client.calls[0]?.messages.at(-1)?.content).toContain('todo-api-a: Ship the screen');
+    expect(client.calls[0]?.messages.at(-1)?.content).toContain('[HELM_ETA]');
+
+    todos.push({ id: 'todo-api-b', text: 'Update the docs', status: 'open', createdAt: 2 });
+    sessionState.eta = { at: 20, setAt: 2 };
+    const previousUsageChanges = usageChanges;
+    proc.write('/clear\r');
+    await vi.waitFor(() => expect(usageChanges).toBe(previousUsageChanges + 1));
+    todos.splice(1, 1);
+
+    proc.write('second question\r');
+    await vi.waitFor(() => expect(client.calls).toHaveLength(2));
+    expect(client.calls[1]?.messages.at(-1)?.content).toContain('todo-api-a: Ship the screen');
+    expect(client.calls[1]?.messages.at(-1)?.content).not.toContain('[HELM_ETA]');
+  });
+
   it('does not double-post when the model replied through chat_send itself', async () => {
     const { host, dispatched, hooks } = makeHost([
       { content: '', tool_calls: [toolCall('c1', 'chat_send', '{"message":"hi from model"}')] },
@@ -1276,16 +1324,19 @@ describe('ApiSessionHost', () => {
     const blockedDir = path.join(dir, 'not-a-directory');
     fs.writeFileSync(blockedDir, 'blocked');
     const blockedClient = scriptedClient([{ content: 'first answer' }, { content: 'second answer' }]);
+    const resetContextDelivered = vi.fn();
     const blockedHost = new ApiSessionHost({
       dispatchTool: async () => ({}), createMemory: () => ({ id: 'm' }), linkMemory: () => {},
       postChat: async () => ({}), mcpTools: () => [], listSkills: () => [], getMission: () => undefined,
       recordToolRequest: () => {}, emitHook: () => {}, historyDir: blockedDir,
       createClient: () => blockedClient as never,
+      onPersistentContextResetDelivered: resetContextDelivered,
     });
     const blockedProc = blockedHost.create({ sessionId: 'blocked', sessionName: 'n', cliSessionName: 'blocked-1', api });
     blockedProc.write('first question\r');
     await vi.waitFor(() => expect(blockedProc.busy).toBe(false));
     await expect(blockedHost.quickCompactSession('blocked')).rejects.toThrow();
+    expect(resetContextDelivered).not.toHaveBeenCalled();
     blockedProc.write('second question\r');
     await vi.waitFor(() => expect(blockedClient.calls).toHaveLength(2));
     // The archive write failed before changing the in-memory canonical history.

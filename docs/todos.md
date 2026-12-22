@@ -9,12 +9,14 @@ Every `session_todo_*` call uses the authenticated caller's own session. These t
 ```text
 session_todo_add(text="Add a regression test") -> { id, text, status, createdAt }
 session_todo_done(id="...")                 -> the todo as it left the list (status done, doneAt)
-session_todo_wait(id="...", waiting=true)   -> the todo, parked on the user (false resumes it)
+session_todo_wait(id="...", waiting=true)   -> the todo, parked while blocked (false resumes it)
 session_todo_clear()                          -> number of removed items
 session_todo_list()                           -> todos still to do, in order added
 ```
 
-A todo that needs a user answer is parked with `session_todo_wait`. Without it, the Stop hook's once-per-turn open-todo nudge pushed the LLM to keep trying to finish work only the user could unblock, so it thrashed while the user was away. A waiting todo stays in the list, shows ⏳ in the pane, and is tagged `(waiting on user)` in `[HELM_TODOS]`, but never blocks a Stop. `session_todo_done` completes it directly.
+A todo whose progress depends on the user, another session or a job is parked with `session_todo_wait`. A waiting todo stays in the list, shows ⏳ in the pane, and is tagged `(waiting)` in `[HELM_TODOS]`, but never blocks a Stop. Keep working on independent items and resume the parked todo when it is unblocked. `session_todo_done` completes it directly.
+
+The Stop hook nudges once per distinct set of open todo IDs. A changed set of open items, including a move to or from waiting, re-arms it. The ETA reminder fires once per estimate; resetting the ETA re-arms it. They share one Stop block per user message, and an unchanged list or ETA does not nag again on every reply from another session.
 
 ```mermaid
 stateDiagram-v2
@@ -29,7 +31,7 @@ stateDiagram-v2
 
 ## Prompt context and lifetime
 
-The UserPromptSubmit hook supplies a `[HELM_TODOS]` block with the open items and asks the LLM to keep the checklist and session mission current. Manifesto upkeep has its own, rarer reminder (see [artifact-viewer.md](artifact-viewer.md#keeping-the-manifesto-current)). The same context is supplied on SessionStart, including after CLI compaction. API sessions add it beside persistent manifesto context after `/clear`, `/compact`, and quick compact.
+The UserPromptSubmit hook supplies a `[HELM_TODOS]` block with the open items and asks the LLM to keep the checklist and session mission current. That guidance appears once per context; later list changes show only the items. Once the guidance has appeared, an empty list adds no todo block. Long lists keep whole items and add `+N more: session_todo_list` within the 800 character source cap. Unchanged lists are refreshed after ten prompts when no compaction signal has arrived. Manifesto upkeep has its own, rarer reminder (see [artifact-viewer.md](artifact-viewer.md#keeping-the-manifesto-current)). The same context is supplied on SessionStart, including after CLI compaction. API sessions add it beside persistent manifesto context after `/clear`, `/compact`, and quick compact.
 
 A session that asks to compact itself (`session_compact`, or `session_quick_compact` on a CLI) has its todo and ETA bookkeeping suspended until the compact lands. Otherwise the prompt's "add todos first" and the Stop nudge fight the compact request, and the LLM does bookkeeping instead of compacting.
 

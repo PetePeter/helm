@@ -33,7 +33,7 @@ watch(sessionId, async id => {
           class="todos-pane__item"
           :class="{ 'todos-pane__item--waiting': todo.status === 'waiting' }"
           :data-todo-id="todo.id"
-          :title="todo.status === 'waiting' ? 'Waiting on you' : undefined"
+          :title="todo.status === 'waiting' ? 'Waiting' : undefined"
         >{{ todo.status === 'waiting' ? '⏳ ' : '' }}{{ todo.text }}</li>
       </ol>
     </div>

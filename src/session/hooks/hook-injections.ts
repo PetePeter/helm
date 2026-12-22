@@ -139,17 +139,17 @@ export const HOOK_INJECTION_DEFINITIONS = [
     id: 'todosPrompt',
     label: 'Session todos',
     group: 'Prompt',
-    description: 'The open items in this session checklist. Value: {{items}}.',
+    description: 'The current items in this session checklist. Values: {{items}}, {{instructions}}.',
     defaultTemplate:
-      '[HELM_TODOS]\nOpen items:\n{{items}}\nBefore acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If a step needs a user answer, park it with session_todo_wait and stop; resume it when they reply. Update the mission with session_mission_set when the direction changes.',
+      '[HELM_TODOS]\nOpen items:\n{{items}}\n{{instructions}}',
   },
   {
     id: 'todosPromptFactory',
     label: 'Session todos (factory roles)',
     group: 'Prompt',
-    description: 'Replaces the session todos reminder for factory roles. Values: {{items}}, {{askWho}}.',
+    description: 'Replaces the session todos reminder for factory roles. Values: {{items}}, {{instructions}}, {{askWho}}.',
     defaultTemplate:
-      '[HELM_TODOS]\nOpen items:\n{{items}}\nBefore acting on a request with more than one step, call session_todo_add once with items: [every step] — do this first, even when the list is empty. Call session_todo_done as each step finishes, not at the end. If a step needs an answer, ask {{askWho}}, park the item with session_todo_wait and keep on with the steps it does not block; never stop and wait at your prompt. Update the mission with session_mission_set when the direction changes.',
+      '[HELM_TODOS]\nOpen items:\n{{items}}\n{{instructions}}',
   },
   {
     id: 'manifestoPromptMissing',
@@ -213,33 +213,33 @@ export const HOOK_INJECTION_DEFINITIONS = [
     id: 'stopTodosNudge',
     label: 'Open todos stop nudge',
     group: 'Stop',
-    description: 'Reminder, once per open todo list, not to stop with open todos. Values: {{todos}}.',
+    description: 'Reminder once per distinct open todo ID list. It shares the at-most-once-per-user-message Stop block limit with the ETA reminder. Values: {{todos}}.',
     defaultTemplate:
-      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on the user, another LLM or a background task? That is fine — park the item with session_todo_wait and stop.',
+      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on the user, another session or a job? Park the item with session_todo_wait; keep on with unblocked work and stop only when nothing unblocked is left.',
   },
   {
     id: 'stopTodosNudgeFactory',
     label: 'Open todos stop nudge (factory roles)',
     group: 'Stop',
-    description: 'Replaces the open todos stop nudge for factory roles. Values: {{todos}}, {{askWho}}.',
+    description: 'Replaces the open todos stop nudge for factory roles. It is once per distinct open todo ID list and shares one Stop block per user message with the ETA reminder. Values: {{todos}}, {{askWho}}.',
     defaultTemplate:
-      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on {{askWho}}, another session or a background task? Park the item with session_todo_wait and keep on with work it does not block; stop only when nothing unblocked is left. Reported done and waiting on {{askWho}}? Mark finished items done, park the rest, and stop — this is said once per list.',
+      'You are stopping with open todos:\n{{todos}}\nMark finished or no-longer-wanted ones with session_todo_done. Waiting on {{askWho}}, another session or a job? Park the item with session_todo_wait and keep on with work it does not block; stop only when nothing unblocked is left. Reported done and waiting on {{askWho}}? Mark finished items done, park the rest, and stop — this list reminder is once per distinct open list, and todo/ETA share one Stop block per user message.',
   },
   {
     id: 'stopEtaNudge',
     label: 'Open ETA stop nudge',
     group: 'Stop',
-    description: 'Reminder, once per estimate (a re-set re-arms it), not to stop with an estimate still open.',
+    description: 'Reminder once per estimate (a re-set re-arms it). It shares the at-most-once-per-user-message Stop block limit with the todo reminder.',
     defaultTemplate:
-      'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on the user, another LLM or a background task? That is fine — leave it open and stop. Not every task needs an ETA; if this one does not fit, clear it.',
+      'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on the user, another session or a job? That is fine — leave it open, keep on with unblocked work, and stop only when nothing unblocked is left. Not every task needs an ETA; if this one does not fit, clear it.',
   },
   {
     id: 'stopEtaNudgeFactory',
     label: 'Open ETA stop nudge (factory roles)',
     group: 'Stop',
-    description: 'Replaces the open ETA stop nudge for factory roles. Value: {{askWho}}.',
+    description: 'Replaces the open ETA stop nudge for factory roles. It is once per estimate and shares one Stop block per user message with the todo reminder. Value: {{askWho}}.',
     defaultTemplate:
-      'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on {{askWho}}, another session or a background task? That is fine — leave it open, and stop only when nothing unblocked is left. Not every task needs an ETA; if this one does not fit, clear it.',
+      'You are stopping with a session ETA still open. Done? Call session_eta_clear now — Helm scores the estimate then. Waiting on {{askWho}}, another session or a job? That is fine — leave it open, keep on with unblocked work, and stop only when nothing unblocked is left. Not every task needs an ETA; if this one does not fit, clear it.',
   },
   {
     id: 'amberContextAlert',

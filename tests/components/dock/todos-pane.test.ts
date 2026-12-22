@@ -49,6 +49,7 @@ describe('TodosPane', () => {
 
     expect(rows.map(row => row.text())).toEqual(['⏳ Asked the user', 'Open task']);
     expect(rows[0]!.classes()).toContain('todos-pane__item--waiting');
+    expect(rows[0]!.attributes('title')).toBe('Waiting');
     expect(rows[1]!.classes()).not.toContain('todos-pane__item--waiting');
     expect(pane.findAll('.todos-pane__list button, input, textarea, select')).toHaveLength(0);
     expect(loaded).toEqual(['s1']);

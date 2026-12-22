@@ -59,6 +59,9 @@ describe('MCP session_todo_*', () => {
     expect(byName.get('session_todo_clear')?.inputSchema.required).toBeUndefined();
     expect(byName.get('session_todo_list')?.inputSchema.required).toBeUndefined();
     expect(byName.get('session_todo_wait')?.inputSchema.required).toEqual(['id', 'waiting']);
+    expect(byName.get('session_todo_wait')?.title).toBe('Set Session Todo Waiting State');
+    expect(byName.get('session_todo_wait')?.description).toMatch(/the user, another session or a job/i);
+    expect(byName.get('session_todo_wait')?.inputSchema.properties.waiting.description).toMatch(/user, another session or a job/i);
     for (const name of TOOLS) expect(byName.get(name)?.inputSchema.additionalProperties).toBe(false);
   });
 
