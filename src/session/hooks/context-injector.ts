@@ -20,6 +20,9 @@
  *    task text, so the parent's PreToolUse(Agent) prompt is queued and the
  *    next SubagentStart is scored against it. Parent-scoped context (mission,
  *    todos, alerts) is withheld: the parent's prompt already sets the task.
+ * E. Plan notes — the list after joining a plan or losing the context, then
+ *    news, on SessionStart, prompts and PostToolUse. Never on Stop: a note is
+ *    no reason to keep a session working.
  *
  * Context pressure alerts are amber on each prompt and red on each hook
  * except SubagentStart (the subagent has its own context window).
@@ -50,6 +53,7 @@ import { isUserNotice } from '../intersession-directive.js';
 import type { SessionTodo } from '../../types/todo.js';
 
 import type { PlanManager } from '../plan-manager.js';
+import type { PlanNoteFeed } from '../plan-notes/note-feed.js';
 
 type PlanHandovers = ReturnType<PlanManager['getHandovers']>;
 
@@ -74,6 +78,8 @@ export interface ContextInjectorDeps {
   /** Session lookup; null means the hook was uncorrelated — never nudge it. */
   getSession(helmSessionId: string): SessionInfo | null;
   getPlanHandovers?(sessionId: string): PlanHandovers;
+  /** The notes shared between the sessions on a plan (docs/memory.md). */
+  getPlanNotes?(sessionId: string): PlanNoteFeed | undefined;
   /** The session's claimed plan, when one is claimed and not done. */
   getClaimedPlan(sessionId: string): ClaimedPlanSummary | null;
   /** A completed plan still awaiting this session's one-time completion notice. */
@@ -186,6 +192,12 @@ interface EtaPromptPart {
   stamp: string;
 }
 
+interface PlanNotesPart {
+  text: string;
+  /** The part went out: only now does the session count as told. */
+  sent(): void;
+}
+
 interface PromptReminderParts {
   todo?: TodoPromptPart;
   eta?: EtaPromptPart;
@@ -281,6 +293,7 @@ export class ContextInjector {
   recordApiResetContextDelivered(sessionId: string): void {
     const session = this.deps.getSession(sessionId);
     if (!session) return;
+    this.deps.getPlanNotes?.(sessionId)?.forget(sessionId);
     const overrides = this.overrides(session);
     const todos = this.deps.getTodos?.(sessionId);
     if (todos) {
@@ -331,6 +344,10 @@ export class ContextInjector {
       this.resetPromptReminderState(session.id);
       this.expiredCompactResetAt.delete(session.id);
     }
+    // Only a resume keeps what was said before; an unknown source must not cost the session its notes.
+    if (event.event === 'PreCompact' || (event.event === 'SessionStart' && startSource !== 'resume')) {
+      this.deps.getPlanNotes?.(session.id)?.forget(session.id);
+    }
     if (isCompactionSignal) this.compactSignalsSeen.add(session.id);
 
     if (event.event === 'PreToolUse') this.queueSubagentPrompt(event, session.id);
@@ -353,6 +370,9 @@ export class ContextInjector {
         break;
       case 'UserPromptTransformed':
         response = await this.respondUserPrompt(event, session, this.promptGenerations.get(session.id) ?? 0);
+        break;
+      case 'PostToolUse':
+        response = this.respondToolUse(event, session);
         break;
       case 'Stop':
         response = this.respondStop(event, session);
@@ -427,6 +447,8 @@ export class ContextInjector {
         SOURCE_CAP_CHARS,
       ));
     }
+    const planNotes = this.planNotesPart(session);
+    if (planNotes) parts.push(planNotes.text);
     const completionNotices = this.planCompletionNotices(session);
     parts.push(...completionNotices.map(notice => notice.text));
     const handover = this.deps.getHandover(session.id);
@@ -462,6 +484,7 @@ export class ContextInjector {
     this.markPromptReminderParts(session.id, startPrompt, startReminderParts, selected);
     const completionNoticeStart = kept.length - completionNotices.length + (planHandoverInserted ? 1 : 0);
     this.resolvePlanCompletionNotices(session, completionNotices, selected, completionNoticeStart);
+    if (planNotes && selected.includes(planNotes.text)) planNotes.sent();
     if (!selected.length) return null;
     const context = selected.join('\n');
     if (handoverText && selected.includes(persistentPart)) this.deps.onHandoverInjected?.(session.id);
@@ -516,12 +539,15 @@ export class ContextInjector {
       ].filter(
         (part): part is string => !!part,
       );
+      const planNotes = this.planNotesPart(session);
+      if (planNotes) parts.push(planNotes.text);
       parts.push(...completionNotices.map(notice => notice.text));
       if (!parts.length) return null;
       const completionNoticeStart = parts.length - completionNotices.length;
       const selected = cappedParts(parts, TOTAL_CAP_CHARS);
       this.markPromptReminderParts(session.id, promptGeneration, reminders, selected);
       this.resolvePlanCompletionNotices(session, completionNotices, selected, completionNoticeStart);
+      if (planNotes && selected.includes(planNotes.text)) planNotes.sent();
       return { statusCode: 200, body: encodeAdditionalContext(event, selected.join('\n')) };
     }
     if (!PROMPT_INJECTION_PROVIDERS.has(event.cli)) return null;
@@ -640,8 +666,10 @@ export class ContextInjector {
 
     const alert = this.contextAlert(session, includePromptAlert);
     if (alert) parts.unshift(alert);
-    // Another prompt may have delivered a notice while this one awaited the suggester.
-    // Read the durable pending list immediately before selecting and acknowledging context.
+    // Another hook may have delivered a note or notice while this one awaited the suggester.
+    // Read both immediately before selecting and acknowledging context.
+    const planNotes = can('memory_get') ? this.planNotesPart(session) : null;
+    if (planNotes) parts.push(planNotes.text);
     const completionNotices = this.planCompletionNotices(session);
     parts.push(...completionNotices.map(notice => notice.text));
     const kept = parts.filter(Boolean);
@@ -650,11 +678,53 @@ export class ContextInjector {
     const selected = cappedParts(kept, TOTAL_CAP_CHARS);
     this.markPromptReminderParts(session.id, promptGeneration, reminders, selected);
     this.resolvePlanCompletionNotices(session, completionNotices, selected, completionNoticeStart);
+    if (planNotes && selected.includes(planNotes.text)) planNotes.sent();
     const context = selected.join('\n');
     logger.debug(
       `[HookInject] UserPromptSubmit session=${session.id}: ${kept.length} part(s), ${context.length} chars`,
     );
     return context;
+  }
+
+  // -- E. Plan notes --------------------------------------------------------
+
+  private respondToolUse(event: HookEvent, session: SessionInfo): InjectorResponse {
+    // The reply to a subagent's hook goes to the subagent, so the session would count as told without knowing.
+    if (event.agentId) return null;
+    const planNotes = this.planNotesPart(session);
+    if (!planNotes) return null;
+    planNotes.sent();
+    return { statusCode: 200, body: encodeAdditionalContext(event, planNotes.text) };
+  }
+
+  /** The plan notes this session is due, as one part of at most the per-source cap. */
+  private planNotesPart(session: SessionInfo): PlanNotesPart | null {
+    try {
+      const feed = this.deps.getPlanNotes?.(session.id);
+      let due = feed?.due(session.id);
+      if (!feed || !due) return null;
+      const values = { humanId: due.plans.map(plan => plan.humanId ?? 'P-?').join(', ') };
+      if (due.mode === 'list' && !this.injection(session, 'planNotes', values).trim()) {
+        // The list is switched off: what is on the plan now is old, and only what follows is news.
+        feed.markTold(session.id, due);
+        due = feed.due(session.id);
+        if (!due) return null;
+      }
+      const id = due.mode === 'list' ? 'planNotes' : 'planNotesNews';
+      const wrapper = this.injection(session, id, values);
+      if (!wrapper.trim()) return null;
+      let { text: content, sent } = feed.render(due, SOURCE_CAP_CHARS - wrapper.length);
+      let text = this.injection(session, id, { ...values, content });
+      if (!content) {
+        // A custom wrapper left no room for a single note: the shipped one does.
+        ({ text: content, sent } = feed.render(due, SOURCE_CAP_CHARS - renderHookInjection(id, values).length));
+        text = renderHookInjection(id, { ...values, content });
+      }
+      return content ? { text, sent: () => feed.markTold(session.id, sent) } : null;
+    } catch (error) {
+      logger.warn('[HookInject] Could not load plan notes', { sessionId: session.id, error });
+      return null;
+    }
   }
 
   private promptReminderParts(

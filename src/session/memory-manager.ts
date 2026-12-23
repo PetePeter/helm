@@ -6,6 +6,7 @@ import type { MemoryDiagnostic } from './memory-persistence.js';
 import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
 import { isGeneralMemoryCandidate, writeNote, type NoteInput } from './memory-kind-policy.js';
+import { canDispute, isCorrection, isDisputedPair, markDisputed, settleDisputes, tidyDisputes } from './memory-disputes.js';
 import {
   cloneMemoryRecord,
   cloneMemoryState,
@@ -53,6 +54,12 @@ export interface MemoryManagerOptions {
   isProjectShared?: (projectId: string) => boolean;
 }
 
+/** On a `memory:changed` event: the session that made the change and every note it changed. Absent for the user's own edits. */
+export interface MemoryWrite {
+  sessionId: string;
+  noteIds: string[];
+}
+
 /** A session's own project outranks another's on an equal match. */
 const OWN_PROJECT_BOOST = 2;
 
@@ -96,6 +103,7 @@ export class MemoryManager extends EventEmitter {
     const loaded = options.persistence?.load();
     this.persistenceDiagnostic = loaded?.diagnostic;
     this.state = cloneMemoryState(loaded?.state ?? { records: [], edges: [] });
+    tidyDisputes(this.state);
     validateMemoryState(this.state);
     if (loaded && !loaded.diagnostic && (loaded.version ?? 1) < 2) this.backfillProjects();
     if (this.attachmentManager && !loaded?.diagnostic) {
@@ -232,7 +240,7 @@ export class MemoryManager extends EventEmitter {
     }, input, { at: timestamp, sessionId, planId });
     this.mutate((candidate) => {
       candidate.records.push(record);
-      return { type: 'create', id: record.id, ...(sessionId ? { sessionId } : {}) };
+      return { type: 'create', id: record.id, ...(sessionId ? { sessionId } : {}), ...writtenBy(sessionId, [record.id]) };
     });
     return cloneMemoryRecord(record);
   }
@@ -251,7 +259,12 @@ export class MemoryManager extends EventEmitter {
     this.mutate((candidate) => {
       const index = candidate.records.findIndex((record) => record.id === id);
       candidate.records[index] = next;
-      return { type: 'update', id, ...(current.sessionId ? { sessionId: current.sessionId } : {}) };
+      const corrected = isCorrection(current, next);
+      if (corrected) settleDisputes(candidate, id);
+      return {
+        type: 'update', id, ...(current.sessionId ? { sessionId: current.sessionId } : {}),
+        ...writtenBy(sessionId, [id, ...(corrected ? current.disputedWith ?? [] : [])]),
+      };
     });
     return cloneMemoryRecord(next);
   }
@@ -523,21 +536,28 @@ export class MemoryManager extends EventEmitter {
     if (!this.state.records.some((record) => record.id === fromId)
       || !this.state.records.some((record) => record.id === toId)) return false;
     const existing = this.state.edges.find((edge) => edge.fromId === fromId && edge.toId === toId);
-    if (existing && existing.type === type) return true;
+    const [from, to] = [fromId, toId].map((id) => this.state.records.find((record) => record.id === id));
+    const disputes = type === 'contradicts' && canDispute(from, to);
+    // The link outlives a settled dispute, so linking the pair again must be able to mark it again.
+    if (existing && existing.type === type && (!disputes || isDisputedPair(this.state, fromId, toId))) return true;
     this.mutate((candidate) => {
       // Re-linking retypes: one edge per ordered pair, whatever it says.
       candidate.edges = candidate.edges.filter((edge) => !(edge.fromId === fromId && edge.toId === toId));
       candidate.edges.push({ fromId, toId, ...(type ? { type } : {}) });
-      return { type: 'link', fromId, toId, ...(sessionId ? { sessionId } : {}) };
+      if (disputes) markDisputed(candidate, fromId, toId);
+      else if (existing?.type === 'contradicts') settleDisputes(candidate, fromId, toId);
+      return { type: 'link', fromId, toId, ...(sessionId ? { sessionId } : {}), ...writtenBy(sessionId, [fromId, toId]) };
     });
     return true;
   }
 
   unlink(fromId: string, toId: string, sessionId?: string): boolean {
-    if (!this.state.edges.some((edge) => edge.fromId === fromId && edge.toId === toId)) return false;
+    const removed = this.state.edges.find((edge) => edge.fromId === fromId && edge.toId === toId);
+    if (!removed) return false;
     this.mutate((candidate) => {
+      if (removed.type === 'contradicts') settleDisputes(candidate, fromId, toId);
       candidate.edges = candidate.edges.filter((edge) => !(edge.fromId === fromId && edge.toId === toId));
-      return { type: 'unlink', fromId, toId, ...(sessionId ? { sessionId } : {}) };
+      return { type: 'unlink', fromId, toId, ...(sessionId ? { sessionId } : {}), ...writtenBy(sessionId, [fromId, toId]) };
     });
     return true;
   }
@@ -675,6 +695,7 @@ export class MemoryManager extends EventEmitter {
     }
     const candidate = cloneMemoryState(this.state);
     const event = build(candidate);
+    tidyDisputes(candidate);
     validateMemoryState(candidate);
     this.persistSink?.(cloneMemoryState(candidate));
     this.state = candidate;
@@ -692,6 +713,10 @@ export class MemoryManager extends EventEmitter {
       throw new Error(`${String(originalError)}; attachment rollback failed: ${String(rollbackError)}`);
     }
   }
+}
+
+function writtenBy(sessionId: string | undefined, noteIds: string[]): { written?: MemoryWrite } {
+  return sessionId ? { written: { sessionId, noteIds } } : {};
 }
 
 const SORT_FIELDS: Record<MemorySortField, keyof MemoryRecord> = {

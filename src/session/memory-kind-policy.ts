@@ -19,6 +19,10 @@ export const NOTE_FILES_MAX = 20;
  */
 const CHECKED_KINDS: Readonly<Record<MemoryKind, boolean>> = { fact: true, guess: false, idea: false, deadend: true };
 
+export function isCheckedKind(kind: unknown): boolean {
+  return isMemoryKind(kind) && CHECKED_KINDS[kind];
+}
+
 const STAMPS = ['verifiedAt', 'verifiedByPlanId', 'verifiedBySessionId'] as const;
 
 /** The examples are for the sessions that read a refusal and have to retry. */

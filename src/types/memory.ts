@@ -105,6 +105,8 @@ export interface MemoryRecord {
   verifiedAt?: number;
   verifiedByPlanId?: string;
   verifiedBySessionId?: string;
+  /** Notes this one is marked as contradicting, on both sides. Kept by `memory-disputes.ts`. */
+  disputedWith?: string[];
   attachments: MemoryAttachment[];
   [UNKNOWN_MEMORY_FIELDS]?: Record<string, unknown>;
 }
@@ -112,7 +114,7 @@ export interface MemoryRecord {
 /** What lists and search hits say about a note; the evidence quote takes a full read. */
 export interface MemoryNoteDetails
   extends Pick<MemoryRecord, 'scope' | 'revisitWhen' | 'files' | 'planId' | 'sessionId'
-    | 'verifiedAt' | 'verifiedByPlanId' | 'verifiedBySessionId'> {
+    | 'verifiedAt' | 'verifiedByPlanId' | 'verifiedBySessionId' | 'disputedWith'> {
   kind: MemoryReadKind;
   evidenceSource?: string;
 }
@@ -283,6 +285,7 @@ export function toNoteDetails(record: MemoryRecord): MemoryNoteDetails {
     ...(record.verifiedAt !== undefined ? { verifiedAt: record.verifiedAt } : {}),
     ...(record.verifiedByPlanId !== undefined ? { verifiedByPlanId: record.verifiedByPlanId } : {}),
     ...(record.verifiedBySessionId !== undefined ? { verifiedBySessionId: record.verifiedBySessionId } : {}),
+    ...(record.disputedWith ? { disputedWith: [...record.disputedWith] } : {}),
   };
 }
 
@@ -310,6 +313,7 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
     ...record,
     ...(record.evidence ? { evidence: { ...record.evidence } } : {}),
     ...(record.files ? { files: [...record.files] } : {}),
+    ...(record.disputedWith ? { disputedWith: [...record.disputedWith] } : {}),
     ...(record.recallSessionIds ? { recallSessionIds: [...record.recallSessionIds] } : {}),
     attachments: record.attachments.map((attachment) => ({ ...attachment })),
   };
@@ -368,8 +372,10 @@ export function validateMemoryState(state: MemoryState): void {
         throw new Error(`Memory ${record.id} has an invalid ${field}`);
       }
     }
-    if (record.recallSessionIds !== undefined && !isFilledStringList(record.recallSessionIds)) {
-      throw new Error(`Memory ${record.id} has an invalid recallSessionIds`);
+    for (const field of ['recallSessionIds', 'disputedWith'] as const) {
+      if (record[field] !== undefined && !isFilledStringList(record[field])) {
+        throw new Error(`Memory ${record.id} has an invalid ${field}`);
+      }
     }
     for (const field of ['projectId', 'planId', 'lastRecallSessionId'] as const) {
       const value = record[field];

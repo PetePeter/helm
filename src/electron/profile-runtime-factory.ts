@@ -5,6 +5,7 @@ import { getProfilePersistencePaths } from '../session/persistence-paths.js';
 import { ProjectStore } from '../session/project-store.js';
 import { SessionManager } from '../session/manager.js';
 import { PlanManager, type PlanCompletionParticipants } from '../session/plan-manager.js';
+import { attachPlanNotes } from '../session/plan-notes/attach.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
 import { ArtifactTempRegistry, attachSessionTempCleanup } from '../session/artifact-temp-registry.js';
@@ -113,6 +114,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     isProjectShared: projectId => projectStore.getById(projectId)?.memoryPrivate !== true,
     resolveSessionPlan: id => planManager.claimedPlanFor(id)?.id ?? null,
   });
+  const planNotes = attachPlanNotes({ toldFile: paths.planNotesToldFile, memoryManager, planManager, sessionManager });
   const skillManager = new SkillManager(paths.skillsFile);
   const skillAnalyticsManager = new SkillAnalyticsManager(paths.skillAnalyticsFile);
   const scheduledTaskHistoryManager = new ScheduledTaskHistoryManager(Date.now, paths.scheduledTaskHistoryFile);
@@ -285,6 +287,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     memoryPersistence,
     memoryAttachmentManager,
     planAttachmentManager,
+    planNotes: planNotes.feed,
     skillManager,
     skillAnalyticsManager,
     timeTracker,
@@ -301,6 +304,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       patternMatcher.dispose();
       startupPromptWatcher.dispose();
       timeTracker.flush();
+      planNotes.dispose();
       // Writes pending now, then write-through: nothing is left to a timer in a runtime that is going away.
       artifactManager.dispose();
     },

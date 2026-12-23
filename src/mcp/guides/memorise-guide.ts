@@ -23,6 +23,8 @@ fact = "You checked it. Needs evidence: a short quote and its source."
 guess = "You believe it but did not check it. When you have checked it, memory_update it to kind=fact with the evidence."
 idea = "Worth trying or looking into. Say what you noticed and why it matters."
 deadend = "Tried and failed. Needs scope (where that holds); add revisitWhen when a later change could make it work."
+shared = "Every session on the plan you have claimed is told your facts and deadends at its next step, and sees all of the plan's notes when it joins or is compacted. Write a finding down when you have it, not at the end."
+disputed = "A fact that disagrees with yours? memory_link the two as contradicts: both show as DISPUTED until one is corrected with memory_update. Do not rely on a disputed note without checking it."
 files = "Name the files a note is about in files, as paths from the project root."
 
 [rules]

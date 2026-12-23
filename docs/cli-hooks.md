@@ -358,7 +358,7 @@ nothing) is the common case by design:
   Claude and Codex receive this output. Copilot drops
   `userPromptSubmitted` output, so per-prompt additions use its separate
   `userPromptTransformed` event; standing channel rules remain prepended.
-- **PostToolUse** — no hint. Tool-result queries were mostly JSON keys,
+- **PostToolUse** — plan notes only (below), no hint. Tool-result queries were mostly JSON keys,
   ids and output noise, so their pointers were almost never fetched.
 - **SubagentStart** — memory recall for a subagent, on all three CLIs. The
   event carries no task text, so the parent's `PreToolUse` for its spawn tool
@@ -423,6 +423,31 @@ D --> R
 R1 --> R
     I -->|nothing worth saying| N[null → 200 {}]
 ```
+
+### Plan notes
+
+Notes shared between the sessions on a plan ([memory.md](memory.md#notes-shared-on-a-plan)).
+The text is built in one place, `src/session/plan-notes/note-lines.ts`;
+`note-feed.ts` decides what is due and `ContextInjector.planNotesPart` sends it.
+
+| Hook | Plan notes |
+|------|-----------|
+| SessionStart, UserPromptSubmit, PostToolUse | what is due |
+| Copilot `userPromptTransformed`, `postToolUse` | what is due |
+| PreCompact, and SessionStart unless `resume` | "already told" is reset first |
+| Stop | nothing: a note is no reason to keep a session working |
+
+- **Told means sent.** A block that found no room in the 2,500 characters is not
+  marked and comes at the next hook. Helm can not see a reply that is lost on its
+  way to the CLI; such a note returns after the next compaction.
+- **Subagents.** A PostToolUse with an `agent_id` gets nothing: the reply goes to the
+  subagent, and the session would count as told. Codex documents no such field for
+  this event, so there a note can end up with a subagent only.
+- **Untrusted text.** Titles are quoted. Line breaks, control, bidi and zero-width
+  characters become spaces, and brackets and double quotes are replaced, so a title
+  can not start a line or pass for a `[HELM_…]` marker.
+- **Off switch.** `planNotes` is the list, `planNotesNews` the news. With only the list
+  off, what is on the plan at that moment counts as told.
 
 ### Context-pressure alerts and editable injections
 
@@ -873,6 +898,7 @@ that value.
 | `src/session/hooks/hook-policy.ts` | PURE `(event, session, rules) -> allow / deny+reason`; fail open on everything unexpected |
 | `src/session/hooks/context-injector.ts` | SessionStart and prompt context, amber/red pressure alerts, nudges, one-shot Stop block |
 | `src/session/hooks/hook-injections.ts` | Shipped editable hook-injection templates and placeholder renderer |
+| `src/session/plan-notes/` | plan notes: `note-lines.ts` builds the text, `note-feed.ts` says what is due, `told-store.ts` keeps what was told |
 | `src/session/hooks/suggestion-scorer.ts` | G4 hint-only suggester: BM25, tuples only, caps + once-per-item ledger |
 | `src/session/hooks/suggestion-candidates.ts` | The suggester's candidate list: project skills and memories, plus the asking session's own bound memories |
 | `src/session/hooks/hook-encoder.ts` | per-CLI additionalContext nesting and the stop-block form |

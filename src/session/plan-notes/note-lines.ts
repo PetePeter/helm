@@ -1,0 +1,70 @@
+/**
+ * The one place that turns plan notes into hook text. Note text is written by an
+ * AI and read by another one, so it is quoted and stripped of everything that
+ * could make it pass for a Helm marker or a second line.
+ */
+import { UNCHECKED_KIND, type MemoryReadKind } from '../../types/memory.js';
+
+export const NOTE_TITLE_MAX = 120;
+export const NOTE_SCOPE_MAX = 80;
+const NOTE_ID_MAX = 40;
+
+export interface NoteLine {
+  id: string;
+  kind: MemoryReadKind;
+  tldr: string;
+  scope?: string;
+  disputedWith?: readonly string[];
+  /** The session was told this as checked, and it no longer is. */
+  steppedDown?: boolean;
+}
+
+/** One line of harmless text, at most `max` characters. */
+export function cleanNoteText(text: string, max: number): string {
+  const flat = text
+    // Control, format (bidi, zero-width), lone surrogates and every kind of space or line break.
+    .replace(/[\p{C}\p{Z}]+/gu, ' ')
+    .replace(/["“”„‟«»＂]/g, "'")
+    .replace(/[<＜]/g, '‹')
+    .replace(/[>＞]/g, '›')
+    .replace(/\p{Ps}/gu, '(')
+    .replace(/\p{Pe}/gu, ')')
+    .trim();
+  const characters = [...flat];
+  return characters.length <= max ? flat : `${characters.slice(0, max - 1).join('').trimEnd()}…`;
+}
+
+export function renderNoteLine(note: NoteLine): string {
+  const id = (value: string) => cleanNoteText(value, NOTE_ID_MAX);
+  const disputed = note.disputedWith?.length
+    ? ` DISPUTED with ${id(note.disputedWith[0])}${note.disputedWith.length > 1 ? ` and ${note.disputedWith.length - 1} more` : ''}`
+    : '';
+  const scope = note.scope ? ` (scope: "${cleanNoteText(note.scope, NOTE_SCOPE_MAX)}")` : '';
+  const steppedDown = note.steppedDown ? ' (no longer checked)' : '';
+  return `- ${note.kind} ${id(note.id)}${disputed}: "${cleanNoteText(note.tldr, NOTE_TITLE_MAX)}"${scope}${steppedDown}`;
+}
+
+/**
+ * As many whole lines as fit in `budget`, in the given order. When some do not,
+ * the last line is `more(n)`, which counts against the budget too.
+ */
+export function fitLines(lines: readonly string[], budget: number, more: (left: number) => string): { text: string; shown: number } {
+  const textFor = (shown: number) => {
+    const left = lines.length - shown;
+    const parts = left > 0 ? [...lines.slice(0, shown), more(left)] : lines.slice(0, shown);
+    return parts.join('\n');
+  };
+  for (let shown = lines.length; shown > 0; shown--) {
+    const text = textFor(shown);
+    if (text.length <= budget) return { text, shown };
+  }
+  return { text: '', shown: 0 };
+}
+
+const KIND_RANK: Readonly<Record<MemoryReadKind, number>> = { fact: 1, deadend: 1, guess: 2, idea: 3, [UNCHECKED_KIND]: 4 };
+
+/** What to read first: open disputes, then checked notes, then the rest; newest first within each. */
+export function byImportance(a: NoteLine & { updatedAt: number }, b: NoteLine & { updatedAt: number }): number {
+  const rank = (note: NoteLine) => (note.disputedWith?.length ? 0 : KIND_RANK[note.kind]);
+  return rank(a) - rank(b) || b.updatedAt - a.updatedAt;
+}

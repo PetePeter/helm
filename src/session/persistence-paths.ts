@@ -34,6 +34,8 @@ export interface ProfilePersistencePaths {
   artifactAttachmentsDir: string;
   memoriesFile: string;
   memoryAttachmentsDir: string;
+  /** Which plan notes each session was already told (docs/memory.md). */
+  planNotesToldFile: string;
   timeTrackingDir: string;
 }
 
@@ -90,6 +92,7 @@ export function getProfilePersistencePaths(configDir: string): ProfilePersistenc
     artifactAttachmentsDir: join(configDir, 'artifact-attachments'),
     memoriesFile: join(configDir, 'memories.json'),
     memoryAttachmentsDir: join(configDir, 'memory-attachments'),
+    planNotesToldFile: join(configDir, 'plan-note-told.json'),
     timeTrackingDir: join(configDir, 'time-tracking'),
   };
 }

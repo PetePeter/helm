@@ -47,6 +47,8 @@ const STORE_VERSION = 2;
 /** Every field that is absent on a fresh record and must survive a round trip. */
 const OPTIONAL_NUMBERS = ['lastAccessedAt', 'recallSessionCount', 'dormantSince'] as const;
 const OPTIONAL_STRINGS = ['projectId', 'planId', 'lastRecallSessionId'] as const;
+/** Bookkeeping, not part of the note: a broken list is kept as it is and does not cost the note its kind. */
+const ID_LISTS = ['recallSessionIds', 'disputedWith'] as const;
 /** First-party flags; only `true` is stored, absent means false. */
 const OPTIONAL_FLAGS = ['agentRun', 'summary'] as const;
 /**
@@ -56,7 +58,7 @@ const OPTIONAL_FLAGS = ['agentRun', 'summary'] as const;
  */
 const RETIRED_FIELDS = ['ideaStage', 'lastExpandedAt', 'sessionBound', 'sourceTurn', 'createdAtEpoch'] as const;
 const HANDLED_FIELDS: ReadonlySet<string> = new Set([
-  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'recallSessionIds', 'attachments', ...NOTE_FIELDS,
+  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'attachments', ...NOTE_FIELDS, ...ID_LISTS,
   ...OPTIONAL_NUMBERS, ...OPTIONAL_STRINGS, ...OPTIONAL_FLAGS, ...RETIRED_FIELDS,
 ]);
 
@@ -65,7 +67,7 @@ function optionalFields(record: MemoryRecord): Partial<MemoryRecord> {
   for (const field of OPTIONAL_NUMBERS) if (record[field] !== undefined) out[field] = record[field];
   for (const field of OPTIONAL_STRINGS) if (record[field] !== undefined) out[field] = record[field];
   for (const field of OPTIONAL_FLAGS) if (record[field] === true) out[field] = true;
-  if (record.recallSessionIds !== undefined) out.recallSessionIds = record.recallSessionIds;
+  for (const field of ID_LISTS) if (record[field] !== undefined) out[field] = record[field];
   if (record.kind !== undefined) out.kind = record.kind;
   for (const field of NOTE_FIELDS) if (record[field] !== undefined) out[field] = record[field];
   return out as Partial<MemoryRecord>;
@@ -227,9 +229,10 @@ function normalizeRecord(value: unknown): MemoryRecord | null {
     if (readable && unreadable.length === 0) optional.kind = value.kind;
     else unreadable.push(['kind', value.kind]);
   }
-  // Bookkeeping, not part of the note: a broken list does not cost it its kind.
-  if (isFilledStringList(value.recallSessionIds)) optional.recallSessionIds = value.recallSessionIds;
-  else if (value.recallSessionIds !== undefined) unreadable.push(['recallSessionIds', value.recallSessionIds]);
+  for (const field of ID_LISTS) {
+    if (isFilledStringList(value[field])) optional[field] = value[field];
+    else if (value[field] !== undefined) unreadable.push([field, value[field]]);
+  }
   const unknown = [...Object.entries(value).filter(([field]) => !HANDLED_FIELDS.has(field)), ...unreadable];
   return {
     id: value.id,

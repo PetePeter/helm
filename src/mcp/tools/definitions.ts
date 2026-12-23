@@ -2705,7 +2705,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_link',
     title: 'Link Memories',
-    description: 'Link two memories: fromId must be your project\'s, toId may be any memory you can find (including another project\'s). Optional type says what the link means: fromId supports / contradicts / part-of / example-of / supersedes toId; omit for plain "related". Linking an existing pair again changes its type.',
+    description: 'Link two memories: fromId must be your project\'s, toId may be any memory you can find (including another project\'s). Optional type says what the link means: fromId supports / contradicts / part-of / example-of / supersedes toId; omit for plain "related". Linking an existing pair again changes its type. contradicts between two facts or deadends of your project marks both as disputed, for every session on their plans, until one is corrected or deleted or the link is removed.',
     inputSchema: {
       type: 'object',
       properties: {

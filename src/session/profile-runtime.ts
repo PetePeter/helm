@@ -14,6 +14,7 @@ import type { MemoryManager } from './memory-manager.js';
 import type { MemoryPersistence } from './memory-persistence.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import type { PlanManager } from './plan-manager.js';
+import type { PlanNoteFeed } from './plan-notes/note-feed.js';
 import type { ProjectStore } from './project-store.js';
 import type { RecycleBinManager } from './recycle-bin-manager.js';
 import type { RuntimeGroupManager } from './runtime-group-manager.js';
@@ -54,6 +55,7 @@ export interface ProfileRuntime {
   readonly memoryPersistence: MemoryPersistence;
   readonly memoryAttachmentManager: MemoryAttachmentManager;
   readonly planAttachmentManager: PlanAttachmentManager;
+  readonly planNotes: PlanNoteFeed;
   readonly skillManager: SkillManager;
   readonly skillAnalyticsManager: SkillAnalyticsManager;
   readonly timeTracker: TimeTracker;

@@ -102,6 +102,62 @@ stateDiagram-v2
 `kind` and by `planId`: notes that plan created or was the last to verify. The
 Memories window filters by kind and links to both plans.
 
+## Notes shared on a plan
+
+What one session on a plan finds out reaches the others while they work, and
+comes back after a compaction. A session is on a plan while it is among the
+plan's claims, so a blocked or a second plan counts and a folder or sequence
+does not. A note is on a plan when the plan created it or was the last to verify
+it. Notes set aside (dormant) are left out.
+
+```mermaid
+sequenceDiagram
+    participant A as Session A
+    participant H as Helm
+    participant B as Session B
+    B->>H: claims the plan
+    H-->>B: next hook: all its notes
+    A->>H: memory_create fact
+    B->>H: next prompt or tool result
+    H-->>B: that fact, one line, once
+    B->>H: compaction or clear
+    H-->>B: all its notes again
+```
+
+- **The list**, on joining and after a compaction or clear: disputed notes, facts
+  and dead ends, guesses, ideas, unchecked notes, newest first in each group.
+- **News**, after that: only a new or changed fact or dead end. A fact the session
+  was told that is a guess or idea now is news too, or it would go on trusting it.
+- Never told: the session that wrote it, a session that is idle (it hears at its
+  next step), and that a note was deleted.
+- One line per note, 800 characters per hook. A cut list ends with the
+  `memory_list` call that returns the rest; cut news follows at the next hook.
+- Needs CLI hooks and a session inside a project. See
+  [cli-hooks.md](cli-hooks.md#plan-notes) for the events.
+
+**Already told** is kept per session in `plan-note-told.json`, next to
+`memories.json`: the plans whose list it got, and the version of each note.
+Losing the file means a session is told once more, never that it misses
+something. Sessions that no longer exist are dropped when Helm starts.
+
+### Disputed notes
+
+`memory_link { fromId, toId, type: "contradicts" }` between two facts or dead ends
+of one project marks both as disputed (`disputedWith`, on both records). Helm does
+not look for contradictions itself, and `contradicts` links from before this
+existed mark nothing. A link to another project's note stays a plain link: marking
+would write to that project.
+
+The mark goes from both notes when:
+
+- the title, text, kind or scope of either one changes
+- either one is deleted, or the link is removed or given another type
+
+New evidence for the same text does not settle it. A partner that no longer
+exists is dropped when the store loads. After a correction the link itself stays;
+linking the pair again marks it again. An older Helm keeps the mark in the file but
+does not clear it when it changes a note.
+
 ## Ideas
 
 Use `memory_create { kind: "idea", tldr, content }` to capture an odd,
@@ -151,7 +207,7 @@ flowchart LR
   its neighbours, let one search flood a small model's context and cost every
   caller tokens it did not ask to spend.
 - **One shape for every caller.** A hit is `id`, `tldr`, `score`, `projectId`,
-  `foreign` and the note details above; never content or the evidence quote. `MEMORY_SEARCH_LIMIT` (5) caps `memory_search`, and
+  `foreign` and the note details above (with `disputedWith`); never content or the evidence quote. `MEMORY_SEARCH_LIMIT` (5) caps `memory_search`, and
   `matched` says how many matched so the caller knows to narrow the query.
   `regex=true` follows the same shape and cap.
 - **Query expressions** (`src/session/memory-query.ts`): `AND`, `OR`, `NOT`/`-word`,
