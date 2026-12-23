@@ -271,12 +271,16 @@ second worktree per review and its own cleanup; the user chose the simpler shape
 
 - `factory_spawn` with `roleId: reviewer` **requires `reviewOf`**: a worker (session id or name)
   that the caller spawned and that has a branch of its own. The reviewer starts in **that
-  worker's worktree**, on its branch, and runs the tests there.
+  worker's worktree**, on its branch, and runs the tests the plan needs there (typecheck, own and
+  related tests), not the full suite.
 - The reviewer has no `factoryBranch`, so the worktree is never its own: the close gate lets it
   close, `factory_merge` refuses it, and closing or crashing it never removes or sweeps the
   worker's worktree or branch.
 - **A fresh reviewer per review.** The SM closes the reviewer after its verdict, and a
-  re-review after fixes starts a new one.
+  re-review after fixes starts a new one, told which review round it is.
+- **What blocks.** The built-in brief flags only what has more than a 70% chance of happening in
+  normal use, plus data loss, security risks and failing tests. After 2 fix rounds only those last
+  three block. Edit it in Settings > Roles.
 
 ## Spawning, worktrees and caps
 

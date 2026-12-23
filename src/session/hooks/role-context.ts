@@ -56,7 +56,7 @@ const FINISHING: Record<string, string> = {
     'Have each finished worker reviewed by a FRESH reviewer (factory_spawn roleId reviewer, reviewOf the worker) and close that reviewer after its verdict, have the worker call factory_sync and re-run its tests, then land the work on the target branch with factory_merge. When every plan has landed, tell your factory manager the sequence is done. Questions go to your factory manager first. Only for a decision it cannot make, factory_ask posts it into your Helm chat; talk to the user only there, never in the terminal. When it is resolved, call factory_settle. Answering does not settle it.',
   worker:
     'Commit your work with factory_commit (never git commit: your sandbox cannot write git metadata), then tell your parent you are done with session_send_text. When it tells you to sync, call factory_sync, resolve any conflict and conclude it with factory_commit, re-run the tests and report. Do not merge, push or touch branches any other way: your parent lands it with factory_merge. If you are stuck or need a decision, message your parent.',
-  reviewer: 'Your working directory is a detached checkout of the branch you review. Run the project\'s tests there, then report the test result and your findings to the session that spawned you with session_send_text, then stop. You change no source files.',
+  reviewer: 'Your working directory is a detached checkout of the branch you review. Run the tests the plan needs there, then report the test result and your findings to the session that spawned you with session_send_text, then stop. You change no source files.',
 };
 
 /** The full block for SessionStart: brief first, then the facts about this session. */

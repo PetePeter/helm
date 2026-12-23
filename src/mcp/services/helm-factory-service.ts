@@ -1679,7 +1679,7 @@ function ownWorktree(session: SessionInfo, projectDir: string): string | null {
 
 function defaultPrompt(role: RoleDefinition, plan: PlanItem | null, sequence: string | undefined, reviewed: string | null): string {
   if (reviewed) {
-    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the project's tests here, then report the test result and your findings to the session that spawned you.`;
+    return `Review branch ${reviewed}${plan ? ` against plan ${plan.humanId} "${plan.title}"` : ''}: this directory is that worker's worktree: do not commit or change files. Run the tests the plan needs here, then report the test result and your findings to the session that spawned you.`;
   }
   if (ownsWorktree(role)) {
     return `Your task is plan ${plan!.humanId} "${plan!.title}". Read it with plan_get, implement it in this worktree, commit your work here, then report to the session that spawned you.`;
