@@ -191,7 +191,7 @@ export function registerIPCHandlers(
   dirname: string | undefined,
   configLoader: ConfigLoader,
   options: IpcStartupOptions = {},
-): { cleanup: () => Promise<void>; startRecycleBinMaintenance: () => void; sessionManager: SessionManager; ptyManager: PtyManager; incomingWatcher: IncomingPlansWatcher; windowManager: WindowManager; helmControlService: HelmControlService; runtimeGroupManager: RuntimeGroupManager } {
+): { cleanup: () => Promise<void>; startMaintenance: () => void; sessionManager: SessionManager; ptyManager: PtyManager; incomingWatcher: IncomingPlansWatcher; windowManager: WindowManager; helmControlService: HelmControlService; runtimeGroupManager: RuntimeGroupManager } {
   logger.info('[IPC] Registering handlers');
   const startupDelayMs = Math.max(0, options.startupDelayMs ?? 0);
 
@@ -665,7 +665,11 @@ export function registerIPCHandlers(
     windowManager,
     restoreRecycleBinEntry,
   );
-  const startRecycleBinMaintenance = () => recycleBinPurgeMaintenance.start();
+  // Once the window shows: by then the sessions are restored, which the factory sweep relies on.
+  const startMaintenance = () => {
+    recycleBinPurgeMaintenance.start();
+    for (const { service } of profileMcpServiceFactory.all()) service.startFactorySweep();
+  };
   setupRuntimeGroupHandlers(runtimeGroupManager, windowManager);
   setupArtifactHandlers(artifactManager, artifactAttachmentManager, windowManager, dirname, artifactTempRegistry);
   setupDraftHandlers(
@@ -1438,7 +1442,7 @@ export function registerIPCHandlers(
     },
     sessionManager,
     ptyManager,
-    startRecycleBinMaintenance,
+    startMaintenance,
     incomingWatcher,
     windowManager,
     helmControlService,

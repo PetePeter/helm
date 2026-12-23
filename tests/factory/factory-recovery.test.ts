@@ -238,7 +238,7 @@ describe('factory_cleanup', () => {
     expect(await branchExists(t.h.workDir, branch)).toBe(false);
   });
 
-  it.skipIf(process.platform !== 'win32')('keeps the branch while a process holds the worktree, names it, and finishes on retry', async () => {
+  it.skipIf(process.platform !== 'win32')('deletes the branch though a process holds the emptied worktree, names it, and finishes on retry', async () => {
     const t = await team();
     const entries = withBin(t.h);
     const row = { ...t.h.sessions.get(t.worker.sessionId)! };
@@ -253,15 +253,15 @@ describe('factory_cleanup', () => {
       const remove = held.steps.find(s => s.step === 'remove worktree')!;
       expect(remove.ok).toBe(false);
       expect(remove.detail).toMatch(new RegExp(`held by .*\\(pid ${server.pid}\\)`));
-      expect(held.steps.find(s => s.step === 'delete branch')).toMatchObject({ ok: false, detail: expect.stringContaining('kept') });
-      expect(await branchExists(t.h.workDir, branch)).toBe(true);
+      expect(held.steps.find(s => s.step === 'delete branch')).toMatchObject({ ok: true });
+      expect(await branchExists(t.h.workDir, branch)).toBe(false);
+      expect(existsSync(dir)).toBe(true);
     } finally {
       await new Promise(done => { server.once('exit', done); server.kill(); });
     }
     const retry = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
     expect(retry.ok).toBe(true);
     expect(existsSync(dir)).toBe(false);
-    expect(await branchExists(t.h.workDir, branch)).toBe(false);
   });
 
   it('never discards unmerged work: the branch, worktree and session stay', async () => {

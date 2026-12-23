@@ -366,6 +366,24 @@ sequenceDiagram
   root whose folder is gone are dropped (entries elsewhere, e.g. an offline drive, are left alone).
   `factory_reconcile {factoryId}` (user or factory manager) runs the same pass on demand and lists
   the registered worktrees and the session in each. Managers never clean these up by hand.
+- **Leftover branches**: the same pass deletes a plan branch (`P-<n>-...`; any other name is never
+  looked at) that a merge could not, or that a stopped plan left without work. All of this must hold,
+  read anew right before each delete, inside the repository lock that every profile shares:
+  - Helm made it. Git alone answers that, as the session may be long gone: the target carries the
+    `Helm-Landed` trailer with exactly its tip, or its oldest reflog entry is
+    `branch: Created from refs/heads/<target>` (Helm cuts from the full ref; `git branch x main` by
+    hand records `main`). An expired reflog is no proof.
+  - Its work has landed on the target branch of a factory in this repository.
+  - No worktree has it checked out, and its directory is gone or EMPTY.
+  - No session, live or dormant, is recorded on it, and no factory lands on it. A recycle bin entry
+    does not count: a factory session cannot be restored.
+
+  In doubt it stays, and `factory_reconcile` gives the reason in `branches.kept`. The delete names the
+  tip it proved, so a commit made meanwhile makes git refuse it. The tip is logged
+  (`git branch <branch> <tip>` restores one). Remote branches are never touched.
+- **When it runs again**: a directory still held is retried after 1, 2, 4 and 8 seconds, then every
+  2 hours while something is left. The timers are in memory only: Helm sweeps the repository of every
+  factory once at start, after its sessions are restored, and finds the leftovers in git and on disk.
 - **Caps**: `maxWorkers` is per factory and counts live `write:worktree` sessions.
   The quota cap is per ACCOUNT, read from the profile's quota ledger (`quota-scope.ts`: a CLI
   type's provider and config home; several CLI types can share one account): a current reading

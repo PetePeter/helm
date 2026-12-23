@@ -99,6 +99,11 @@ export function worktreeRoot(repoDir: string): string {
   return join(dirname(repo), `${basename(repo)}.helm-worktrees`);
 }
 
+/** One name per repository, whatever the spelling of its path: what the repository lock and the sweep timers are keyed by. */
+export function repoKey(repoDir: string): string {
+  return normalize(worktreeRoot(repoDir));
+}
+
 /** A worktree Helm cut for this project: an existing directory directly under its worktree root. */
 export function isProjectWorktree(dir: string, repoDir: string): boolean {
   return existsSync(dir) && samePath(dirname(dir), worktreeRoot(repoDir));
@@ -266,25 +271,111 @@ const LANDED_TRAILER = 'Helm-Landed';
  * on which anything is force-removed or deleted.
  */
 export async function isLanded(repoDir: string, branch: string, into: string): Promise<boolean> {
-  if (await isAncestor(repoDir, branch, into)) return true;
+  return await isAncestor(repoDir, branch, into) || await hasLandingTrailer(repoDir, branch, into);
+}
+
+/** Does `into` carry the squash landing of exactly the branch's current tip? Only Helm writes that trailer, so it also proves Helm made the branch. */
+async function hasLandingTrailer(repoDir: string, branch: string, into: string): Promise<boolean> {
   const landing = `${branch} ${await branchTip(repoDir, branch)}`;
   const trailers = await git(repoDir, ['log', '--fixed-strings', `--grep=${LANDED_TRAILER}: ${landing}`, `--format=%(trailers:key=${LANDED_TRAILER},valueonly)`, `refs/heads/${into}`, '--']);
   return trailers.split('\n').some(line => line.trim() === landing);
 }
 
 /**
- * Delete a branch whose work has landed on `into`, and ONLY then. `-D`, not `-d`: git itself calls a
- * squashed branch, or one merged below the main checkout's HEAD, unmerged. isLanded is the proof;
- * without it nothing is deleted, so an unmerged branch can never be thrown away by a retry or a stale record. A branch that is already
- * gone is a success (retries are idempotent).
+ * Delete a branch whose work has landed on `into`, and ONLY then; returns the tip it had, so it can be
+ * restored. isLanded is the proof; without it nothing is deleted, so an unmerged branch can never be
+ * thrown away by a retry or a stale record. A branch that is already gone is a success (null: retries
+ * are idempotent). The delete names the tip that was read BEFORE the proof: a commit made in between
+ * makes git refuse it. `git branch -d` cannot do that, and calls a squashed branch unmerged.
  */
-export async function deleteMergedBranch(repoDir: string, branch: string, into: string): Promise<'deleted' | 'absent'> {
-  if (!(await branchExists(repoDir, branch))) return 'absent';
+export async function deleteMergedBranch(repoDir: string, branch: string, into: string): Promise<string | null> {
+  if (!(await branchExists(repoDir, branch))) return null;
+  const tip = await branchTip(repoDir, branch);
   if (!(await isLanded(repoDir, branch, into))) {
     throw new Error(`Branch "${branch}" is not merged into "${into}": it is kept, so no work is lost.`);
   }
-  await git(repoDir, ['branch', '-D', branch]);
-  return 'deleted';
+  // update-ref, unlike `git branch`, would pull a branch out from under a checkout.
+  const holder = (await listWorktrees(repoDir)).find(w => w.branch === branch);
+  if (holder) throw new Error(`Branch "${branch}" is checked out at ${holder.path}: it is kept.`);
+  await git(repoDir, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
+  return tip;
+}
+
+/** Does `dir` hold anything? A missing directory does not. */
+export function hasContent(dir: string): boolean {
+  return existsSync(dir) && readdirSync(dir).length > 0;
+}
+
+export interface BranchSweep {
+  /** Deleted, with the tip each had: `git branch <branch> <tip>` brings one back. */
+  deleted: { branch: string; tip: string }[];
+  /** Plan branches left alone, and why. `failed`: git or the disk refused, so trying again later can help. */
+  kept: { branch: string; reason: string; failed?: true }[];
+}
+
+/** The names Helm gives a plan's branch (`P-0012-title`). Any other branch is the user's: never looked at. */
+const PLAN_BRANCH = /^P-\d+-/;
+
+/**
+ * Did Helm make this branch? Answered from git alone, since the session and its recycle bin entry may be
+ * long gone: a squash landing of it, or a creation Helm recorded in the reflog. Helm cuts from the full
+ * ref name (createWorktree); a branch made by hand (`git branch x main`) records the short one.
+ */
+async function madeByHelm(repoDir: string, branch: string, target: string): Promise<boolean> {
+  if (await hasLandingTrailer(repoDir, branch, target)) return true;
+  const entries = (await git(repoDir, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--'])).trim().split(/\r?\n/);
+  return entries[entries.length - 1] === `branch: Created from refs/heads/${target}`;
+}
+
+/**
+ * Delete the plan branches a merge could not (its worktree directory was locked) or that a stopped plan
+ * left without work. One goes only when Helm made it, its work is on one of `targets`, no worktree has
+ * it checked out, its directory is gone or EMPTY, no session is recorded on it (`inUse`), and no factory
+ * lands on it. In doubt it stays, with the reason. Every fact is checked again right
+ * before the delete. Must run inside the repo lock, which also keeps a branch that is being cut out of reach.
+ */
+export async function sweepLandedBranches(repoDir: string, options: { targets: readonly string[]; inUse: (branch: string, dir: string) => boolean }): Promise<BranchSweep> {
+  const result: BranchSweep = { deleted: [], kept: [] };
+  const all = await localBranches(repoDir);
+  const branches = all.filter(name => PLAN_BRANCH.test(name));
+  if (!branches.length) return result;
+  const targets = options.targets.filter(target => all.includes(target));
+  // Listed once: a git call per live worker would hold up every merge. It only ever decides to KEEP; deleteMergedBranch lists again.
+  const checkedOut = new Map((await listWorktrees(repoDir)).map(w => [w.branch, w.path]));
+  for (const branch of branches) {
+    const dir = worktreePathFor(repoDir, branch);
+    const used = (): string | null => {
+      if (options.targets.includes(branch)) return 'a factory lands on it';
+      if (options.inUse(branch, dir)) return 'a session works on it';
+      if (checkedOut.has(branch)) return `checked out at ${checkedOut.get(branch)}`;
+      return hasContent(dir) ? `${dir} still has files` : null;
+    };
+    try {
+      const proof = used() ? null : await landedByHelm(repoDir, branch, targets);
+      // Asked again: the proof takes several git calls, and a session may have started on the branch meanwhile.
+      const reason = used() ?? (proof && 'missing' in proof ? proof.missing : null);
+      if (reason || !proof || 'missing' in proof) {
+        result.kept.push({ branch, reason: reason ?? 'it was in use a moment ago' });
+        continue;
+      }
+      const tip = await deleteMergedBranch(repoDir, branch, proof.target);
+      if (tip) result.deleted.push({ branch, tip });
+    } catch (error) {
+      result.kept.push({ branch, reason: error instanceof Error ? error.message : String(error), failed: true });
+    }
+  }
+  return result;
+}
+
+/** The target that has all of the branch's work and proves Helm made it, or what is missing. */
+async function landedByHelm(repoDir: string, branch: string, targets: readonly string[]): Promise<{ target: string } | { missing: string }> {
+  let landed = false;
+  for (const target of targets) {
+    if (!(await isLanded(repoDir, branch, target))) continue;
+    landed = true;
+    if (await madeByHelm(repoDir, branch, target)) return { target };
+  }
+  return { missing: landed ? 'no proof that Helm made it' : `has work that is not on ${targets.join(' or ') || 'any factory target'}` };
 }
 
 /** Where orphaned worktree directories with content are moved: beside the worktree root, never deleted by Helm. */
@@ -416,11 +507,13 @@ async function unmergedPaths(dir: string): Promise<string[]> {
 export async function landSquashed(options: { repoDir: string; targetBranch: string; branch: string; title: string; body: string }): Promise<string | null> {
   const { repoDir, targetBranch, branch } = options;
   await assertCheckoutReady(repoDir, targetBranch);
-  const treeOf = async (name: string) => (await git(repoDir, ['rev-parse', '--verify', `refs/heads/${name}^{tree}`])).trim();
-  const tree = await treeOf(branch);
-  if (tree === await treeOf(targetBranch)) return null;
+  // One reading of the branch for both the tree and the trailer: a commit made in between would else be recorded as landed, and deleted with the branch.
+  const tip = await branchTip(repoDir, branch);
+  const treeOf = async (rev: string) => (await git(repoDir, ['rev-parse', '--verify', `${rev}^{tree}`])).trim();
+  const tree = await treeOf(tip);
+  if (tree === await treeOf(`refs/heads/${targetBranch}`)) return null;
   const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const message = `${oneLine(options.title)}\n\n${oneLine(options.body)}\n\n${LANDED_TRAILER}: ${branch} ${await branchTip(repoDir, branch)}`;
+  const message = `${oneLine(options.title)}\n\n${oneLine(options.body)}\n\n${LANDED_TRAILER}: ${branch} ${tip}`;
   const commit = (await git(repoDir, ['commit-tree', tree, '-p', `refs/heads/${targetBranch}`, '-m', message])).trim();
   await git(repoDir, ['merge', '--ff-only', commit]);
   return commit;

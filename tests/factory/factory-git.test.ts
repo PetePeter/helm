@@ -126,8 +126,10 @@ describe('mergeBranch', () => {
     expect(outcome).toMatchObject({ merged: true });
     expect(sh(repo, 'log', '-1', '--format=%s')).toBe('Merge P-0001-thing');
     expect(existsSync(join(repo, 'b.txt'))).toBe(true);
+    const tip = sh(repo, 'rev-parse', 'P-0001-thing');
+    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).rejects.toThrow(/is checked out at/);
     await removeWorktree(repo, path);
-    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toBe('deleted');
+    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toBe(tip);
     expect(existsSync(path)).toBe(false);
     expect(await branchExists(repo, 'P-0001-thing')).toBe(false);
   });
@@ -172,11 +174,11 @@ describe('deleting a merged branch', () => {
     await mergeBranch({ repoDir: repo, targetBranch: 'main', branch: 'P-0001-thing', message: 'm' });
     expect(await isAncestor(repo, 'P-0001-thing', 'main')).toBe(true);
     await removeWorktree(repo, path);
-    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toBe('deleted');
+    await expect(deleteMergedBranch(repo, 'P-0001-thing', 'main')).resolves.toMatch(/^[0-9a-f]{40}$/);
   });
 
   it('treats a branch that is already gone as done, so a retry is harmless', async () => {
-    await expect(deleteMergedBranch(repo, 'never-existed', 'main')).resolves.toBe('absent');
+    await expect(deleteMergedBranch(repo, 'never-existed', 'main')).resolves.toBeNull();
   });
 });
 

@@ -433,6 +433,11 @@ export class HelmControlService extends EventEmitter {
     this.factoryService.mergeIdleWaitMs = ms;
   }
 
+  /** Sweep what earlier merges left behind in every factory's repository. Call once at start, after the sessions are restored. */
+  startFactorySweep(): void {
+    this.factoryService.sweepAll();
+  }
+
   /** Settles once the factory's background worktree sweeps have finished. */
   factorySwept(): Promise<void> {
     return this.factoryService.whenSwept();

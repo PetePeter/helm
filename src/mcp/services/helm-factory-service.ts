@@ -26,7 +26,7 @@ import type { QuotaLedger } from '../../session/quota-ledger.js';
 import * as factoryGit from '../../session/factory-git.js';
 import { factoryRepoDir } from '../../session/factory-repos.js';
 import { existsSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
 import { deriveRoleEnforcement, ownsWorktree, recordedEnforcement, roleEnforcementWarning } from '../../session/role-enforcement.js';
 import type { HookProvider } from '../../session/hooks/hook-normaliser.js';
@@ -153,6 +153,8 @@ interface BranchHome {
 export interface FactoryReconcileResult extends factoryGit.WorktreeReconcile {
   /** Project directory entries under the worktree root dropped because the folder is gone. */
   prunedDirEntries: string[];
+  /** Leftover plan branches: deleted because their work landed, and kept with the reason. */
+  branches: factoryGit.BranchSweep;
 }
 
 /** One line for a merge step: what the reconcile cleaned, quarantined or could not reach. */
@@ -162,13 +164,16 @@ function describeReconcile(r: FactoryReconcileResult): string {
     r.quarantined.length && `quarantined ${r.quarantined.map(q => `${q.from} -> ${q.to}`).join(', ')} (review, then delete)`,
     r.held.length && `still held, retrying: ${r.held.join(', ')}`,
     r.prunedDirEntries.length && `dropped ${r.prunedDirEntries.length} missing directory entr${r.prunedDirEntries.length === 1 ? 'y' : 'ies'}`,
+    r.branches.deleted.length && `deleted leftover branch(es) ${r.branches.deleted.map(b => `${b.branch} (was ${b.tip.slice(0, 8)})`).join(', ')}`,
   ].filter(Boolean);
   return parts.length ? parts.join('; ') : 'disk and registry clean';
 }
 
 export class HelmFactoryService {
-  /** Serialises per factory (the worker cap is check-then-act across awaits) and per repository (git's own locks). */
+  /** Serialises per factory: the worker cap is check-then-act across awaits. */
   private readonly mutex = new KeyedMutex();
+  /** Serialises per repository (git's own locks). Shared by every profile's service: two profiles can have a factory in one repository, and one's sweep must not meet the other's half-cut branch. */
+  private static readonly repoMutex = new KeyedMutex();
 
   /** How long factory_merge waits for an active child to go idle. Short: the caller's tool call blocks meanwhile; the idle notice covers the rest. */
   mergeIdleWaitMs = 45_000;
@@ -203,25 +208,46 @@ export class HelmFactoryService {
 
   /**
    * Backoff for a leftover a closing session's process still holds (UAT U25): Windows keeps the
-   * directory until the process has exited, which can outlast the close by seconds. Bounded, no
-   * periodic timer: after the last try the next member close or merge sweeps it.
+   * directory until the process has exited, which can outlast the close by seconds. An editor or a
+   * terminal can hold it for hours: after these, one try every LATE_RETRY_MS while something is left.
+   * The timers are only in memory; git and the directory itself are the record sweepAll starts from.
    */
   private static readonly STRAY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
-  private readonly strayRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+  private static readonly LATE_RETRY_MS = 2 * 60 * 60_000;
+  /** The one pending retry of each repository. */
+  private readonly strayRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private disposed = false;
 
   /** Stop pending leftover retries. */
   dispose(): void {
-    for (const timer of this.strayRetryTimers) clearTimeout(timer);
+    this.disposed = true;
+    for (const timer of this.strayRetryTimers.values()) clearTimeout(timer);
     this.strayRetryTimers.clear();
+  }
+
+  /**
+   * Helm has started and its sessions are restored: sweep the repository of every factory once, one
+   * after the other, so what a retry was still waiting for when Helm stopped is not forgotten. Not
+   * before the restore: a dormant member's directory and branch would look abandoned.
+   */
+  sweepAll(): void {
+    const repos = new Map<string, { dir: string; projectId: string }>();
+    for (const factory of this.deps.factories()?.list() ?? []) {
+      const dir = this.repoDir(factory);
+      if (dir && existsSync(join(dir, '.git'))) repos.set(factoryGit.repoKey(dir), { dir, projectId: factory.projectId });
+    }
+    for (const { dir, projectId } of repos.values()) this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(dir, projectId));
   }
 
   /** Reconcile the project's worktree root in the background (UAT U20). Best effort. */
   private async sweepStrayWorktreeDirs(projectDir: string, projectId: string, retry = 0): Promise<void> {
+    if (this.disposed) return;
     try {
-      const { held } = await this.inRepo(projectDir, () => this.reconcileRepo(projectDir, projectId));
-      if (held.length) this.retryStraySweep(projectDir, projectId, retry);
+      const result = await this.inRepo(projectDir, () => this.reconcileRepo(projectDir, projectId));
+      this.retryLeftovers(projectDir, projectId, result, retry);
     } catch (error) {
-      logger.warn(`[Factory] Could not sweep leftover worktree directories of ${projectDir}: ${error}`);
+      logger.warn(`[Factory] Could not sweep the leftover worktrees and branches of ${projectDir}: ${error}`);
+      this.retryStraySweep(projectDir, projectId, retry);
     }
   }
 
@@ -230,6 +256,7 @@ export class HelmFactoryService {
    * directories (not registered with git, no live session in them) are deleted when empty and
    * quarantined when not; the project's directory entries under the worktree root that no longer
    * exist on disk are dropped. Directory entries elsewhere (a drive that is offline) are never touched.
+   * Then the plan branches those directories belonged to, once their work has landed (sweepLandedBranches).
    */
   private async reconcileRepo(projectDir: string, projectId: string): Promise<FactoryReconcileResult> {
     const sessions = this.deps.sessionManager.getAllSessions();
@@ -245,7 +272,21 @@ export class HelmFactoryService {
     if (result.removed.length) logger.info(`[Factory] Removed leftover empty worktree directories: ${result.removed.join(', ')}`);
     for (const q of result.quarantined) logger.warn(`[Factory] Quarantined orphaned worktree directory ${q.from} -> ${q.to}`);
     if (stale.length) logger.info(`[Factory] Dropped missing worktree directory entries: ${stale.join(', ')}`);
-    return { ...result, prunedDirEntries: stale };
+    const branches = await factoryGit.sweepLandedBranches(projectDir, {
+      targets: this.targetsIn(projectDir),
+      inUse: (branch, dir) => this.deps.sessionManager.getAllSessions()
+        .some(s => s.factoryBranch === branch || (!!s.workingDir && factoryGit.samePath(s.workingDir, dir))),
+    });
+    for (const { branch, tip } of branches.deleted) logger.info(`[Factory] Deleted leftover branch ${branch}, which has landed (tip ${tip}) in ${projectDir}`);
+    return { ...result, prunedDirEntries: stale, branches };
+  }
+
+  /** The target branches of every factory working in this repository. */
+  private targetsIn(projectDir: string): string[] {
+    const key = factoryGit.repoKey(projectDir);
+    return [...new Set(this.factories().list()
+      .filter(factory => { const dir = this.repoDir(factory); return !!dir && factoryGit.repoKey(dir) === key; })
+      .map(factory => factory.targetBranch))];
   }
 
   /**
@@ -265,6 +306,7 @@ export class HelmFactoryService {
     if (!projectDir) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
     return this.inRepo(projectDir, async () => {
       const result = await this.reconcileRepo(projectDir, factory.projectId);
+      this.retryLeftovers(projectDir, factory.projectId, result);
       const root = factoryGit.worktreeRoot(projectDir);
       const sessions = this.deps.sessionManager.getAllSessions();
       const worktrees = (await factoryGit.registeredWorktrees(projectDir))
@@ -274,19 +316,28 @@ export class HelmFactoryService {
     });
   }
 
-  /** Sweep again after the next backoff step. whenSwept() does not wait for it: it joins `sweeps` only when it fires. */
+  /** After a pass: try again later while something is left that time can free, else drop the pending retry. */
+  private retryLeftovers(projectDir: string, projectId: string, result: FactoryReconcileResult, retry = 0): void {
+    if (result.held.length || result.branches.kept.some(b => b.failed)) return this.retryStraySweep(projectDir, projectId, retry);
+    const key = factoryGit.repoKey(projectDir);
+    clearTimeout(this.strayRetryTimers.get(key));
+    this.strayRetryTimers.delete(key);
+  }
+
+  /** Sweep again after the next backoff step, in place of any retry pending for the repository. whenSwept() does not wait for it: it joins `sweeps` only when it fires. */
   private retryStraySweep(projectDir: string, projectId: string, retry: number): void {
-    const delay = HelmFactoryService.STRAY_RETRY_DELAYS_MS[retry];
-    if (delay === undefined) {
-      logger.warn(`[Factory] Leftover worktree directories of ${projectDir} are still held; the next sweep removes them`);
-      return;
-    }
+    if (this.disposed) return;
+    const key = factoryGit.repoKey(projectDir);
+    const short = HelmFactoryService.STRAY_RETRY_DELAYS_MS[retry];
+    if (short === undefined) logger.warn(`[Factory] Leftovers in ${projectDir} are still held; trying again in 2 hours`);
+    const delay = short ?? HelmFactoryService.LATE_RETRY_MS;
+    clearTimeout(this.strayRetryTimers.get(key));
     const timer = setTimeout(() => {
-      this.strayRetryTimers.delete(timer);
+      this.strayRetryTimers.delete(key);
       this.sweeps = this.sweeps.then(() => this.sweepStrayWorktreeDirs(projectDir, projectId, retry + 1));
     }, delay);
     timer.unref?.();
-    this.strayRetryTimers.add(timer);
+    this.strayRetryTimers.set(key, timer);
   }
 
   private isActive(sessionId: string): boolean {
@@ -343,7 +394,7 @@ export class HelmFactoryService {
   }
 
   private inRepo<T>(projectDir: string, task: () => Promise<T>): Promise<T> {
-    return this.mutex.run(`repo:${factoryGit.worktreeRoot(projectDir)}`, task);
+    return HelmFactoryService.repoMutex.run(factoryGit.repoKey(projectDir), task);
   }
 
   async spawn(callerSessionId: string | undefined, params: FactorySpawnParams): Promise<FactorySpawnResult> {
@@ -950,19 +1001,21 @@ export class HelmFactoryService {
       return dropped.length ? `${dir} (dropped untracked/ignored: ${factoryGit.describePaths(dropped)})` : dir;
     }));
     steps.push(await attempt('delete branch', async () => {
-      // The landed branch is the only proof that lets a retry finish a stranded directory: keep it until the directory is gone.
-      if (existsSync(dir)) throw new Error(`${branch} kept: ${dir} is still on disk; run factory_cleanup again once it is free`);
-      const outcome = await factoryGit.deleteMergedBranch(projectDir, branch, into);
-      return outcome === 'absent' ? `${branch} was already deleted` : branch;
+      // The landed branch is the only proof that lets a retry finish a stranded directory: keep it while files are left there. An empty one needs no proof.
+      if (factoryGit.hasContent(dir)) throw new Error(`${branch} kept: ${dir} still has files; Helm tries again by itself, or run factory_cleanup once it is free`);
+      const tip = await factoryGit.deleteMergedBranch(projectDir, branch, into);
+      if (!tip) return `${branch} was already deleted`;
+      logger.info(`[Factory] Deleted branch ${branch}, landed on ${into} (tip ${tip}) in ${projectDir}`);
+      return branch;
     }));
     // Already inside the repo lock. A leftover is not a failed merge: the step reports, it never fails.
-    let held: string[] = [];
-    steps.push(await attempt('reconcile', async () => {
+    const reconciled = await attempt('reconcile', async () => {
       const r = await this.reconcileRepo(projectDir, projectId);
-      held = r.held;
+      this.retryLeftovers(projectDir, projectId, r);
       return describeReconcile(r);
-    }).then(step => ({ ...step, ok: true })));
-    if (held.length) this.retryStraySweep(projectDir, projectId, 0);
+    });
+    if (!reconciled.ok) this.retryStraySweep(projectDir, projectId, 0);
+    steps.push({ ...reconciled, ok: true });
     return steps;
   }
 
