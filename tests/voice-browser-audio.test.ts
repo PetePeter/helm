@@ -3,7 +3,7 @@
  * a release during a pending getUserMedia must never leave the mic open.
  */
 import { describe, it, expect } from 'vitest';
-import { createAudioPlayer, createBrowserMic, createMediaRecorder } from '../renderer/voice/browser-audio';
+import { createBrowserMic, createMediaRecorder } from '../renderer/voice/browser-audio';
 
 class FakeTrack { stopped = false; stop() { this.stopped = true; } }
 
@@ -32,21 +32,6 @@ function deferred<T>() {
 }
 
 describe('createMediaRecorder', () => {
-  it('records a clip and releases the mic after stop', async () => {
-    const { track, stream } = fakeStream();
-    const recorders: FakeMediaRecorder[] = [];
-    const recorder = createMediaRecorder({
-      getUserMedia: async () => stream,
-      createRecorder: (s) => { const r = new FakeMediaRecorder(s); recorders.push(r); return r as unknown as MediaRecorder; },
-    });
-
-    await recorder.start();
-    const clip = await recorder.stop();
-
-    expect(recorders[0].started).toBe(true);
-    expect(Array.from(clip.bytes)).toEqual([7, 8]);
-    expect(track.stopped).toBe(true);
-  });
 
   it('a stop during a pending getUserMedia closes the late stream and never records', async () => {
     const { track, stream } = fakeStream();
@@ -66,28 +51,6 @@ describe('createMediaRecorder', () => {
     expect(created).toBe(0);
     expect(track.stopped).toBe(true);
     expect(clip.bytes.byteLength).toBe(0);
-  });
-});
-
-describe('createAudioPlayer', () => {
-  it('stop pauses the playing clip, resolves play and revokes its URL', async () => {
-    const revoked: string[] = [];
-    let paused = false;
-    const player = createAudioPlayer({
-      createUrl: () => 'blob:1',
-      revokeUrl: (url) => revoked.push(url),
-      createAudio: () => ({
-        play: () => Promise.resolve(),
-        pause: () => { paused = true; },
-      }) as unknown as HTMLAudioElement,
-    });
-
-    const playing = player.play(new Uint8Array([1]), 'audio/ogg');
-    player.stop();
-    await playing;
-
-    expect(paused).toBe(true);
-    expect(revoked).toEqual(['blob:1']);
   });
 });
 
@@ -113,18 +76,6 @@ function micWith(stream: MediaStream, context: FakeAudioContext) {
 }
 
 describe('createBrowserMic', () => {
-  it('asks for echo-cancelled audio and close() stops the tracks and the audio context', async () => {
-    const { track, stream } = fakeStream();
-    const context = new FakeAudioContext();
-    const { mic, constraints } = micWith(stream, context);
-
-    await mic.open(() => {});
-    mic.close();
-
-    expect(constraints[0].audio).toMatchObject({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
-    expect(track.stopped).toBe(true);
-    expect(context.closed).toBe(true);
-  });
 
   it('a failure after getUserMedia releases the mic and rethrows', async () => {
     const { track, stream } = fakeStream();

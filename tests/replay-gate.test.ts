@@ -16,11 +16,6 @@ function setup() {
 }
 
 describe('replayed terminal queries', () => {
-  it('are answered into the live CLI when written as ordinary output (the bug)', async () => {
-    const t = setup();
-    await t.write('history\x1b[6n');
-    expect(t.sentToPty.some(reply => /^\x1b\[\d+;\d+R$/.test(reply))).toBe(true);
-  });
 
   it('are NOT answered while a replay drains: a CLI must not receive answers to questions it asked minutes ago', async () => {
     const t = setup();

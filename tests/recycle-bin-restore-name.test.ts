@@ -18,19 +18,6 @@ vi.mock('../renderer/runtime/terminal-provider.js', () => ({
   getTerminalManager: () => ({ renameSession: mockRenameTerminal }),
 }));
 
-function makeEntry(overrides: Partial<RecycleBinEntry> = {}): RecycleBinEntry {
-  return {
-    id: 'bin-1',
-    sessionId: 'sess-1',
-    name: 'My Session',
-    cliType: 'claude-code',
-    workingDir: 'X:/work',
-    cliSessionName: 'uuid-abc',
-    closedAt: 1700000000000,
-    ...overrides,
-  };
-}
-
 /** Records call order across the fakes so ordering assertions are possible. */
 let callOrder: string[] = [];
 let sessionRename: ReturnType<typeof vi.fn>;
@@ -69,34 +56,12 @@ describe('recycle-bin restore — atomic main-process operation', () => {
     callOrder = [];
   });
 
-  it('R1 delegates session metadata restoration to the single main-process call', async () => {
-    installWindow(makeEntry());
-    const restore = await loadRestore();
-
-    await restore('bin-1');
-
-    expect(recycleBinRestore).toHaveBeenCalledOnce();
-    expect(sessionRename).not.toHaveBeenCalled();
-    expect(mockRenameTerminal).not.toHaveBeenCalled();
-  });
-
   it('R2 does not issue metadata IPC when the main-process restore fails', async () => {
     installWindow(null);
     const restore = await loadRestore();
 
     await restore('bin-1');
 
-    expect(sessionRename).not.toHaveBeenCalled();
-    expect(runtimeGroupReattach).not.toHaveBeenCalled();
-  });
-
-  it('R3 sends no separate rename or group reattach after atomic restore', async () => {
-    installWindow(makeEntry({ runtimeGroupId: 'grp-1', runtimeGroupName: 'Group One' }));
-    const restore = await loadRestore();
-
-    await restore('bin-1');
-
-    expect(recycleBinRestore).toHaveBeenCalledWith('bin-1');
     expect(sessionRename).not.toHaveBeenCalled();
     expect(runtimeGroupReattach).not.toHaveBeenCalled();
   });

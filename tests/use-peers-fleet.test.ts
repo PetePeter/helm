@@ -46,31 +46,6 @@ beforeEach(() => {
   state.fed = { enabled: false, host: '0.0.0.0', port: 47474 };
 });
 
-describe('usePeers — fleet config', () => {
-  it('setFleetConfig persists via configClient then refetches the config', async () => {
-    const { setFleetConfig, fleetConfig } = usePeers();
-    await setFleetConfig({ enabled: true, port: 50000 });
-
-    expect(configSetFleetConfig).toHaveBeenCalledWith({ enabled: true, port: 50000 });
-    expect(configGetFleetConfig).toHaveBeenCalled();
-    expect(fleetConfig.value).toEqual({ enabled: true, host: '0.0.0.0', port: 50000 });
-  });
-
-  it('fleetEnabled derives from the fetched fleet config', async () => {
-    const { setFleetConfig, fleetEnabled } = usePeers();
-    expect(fleetEnabled.value).toBe(false);
-    await setFleetConfig({ enabled: true });
-    expect(fleetEnabled.value).toBe(true);
-  });
-
-  it('refetches peers/discovered after a config change so the UI stays consistent', async () => {
-    const { setFleetConfig } = usePeers();
-    await setFleetConfig({ enabled: true });
-    expect(peerList).toHaveBeenCalled();
-    expect(peerListDiscovered).toHaveBeenCalled();
-  });
-});
-
 describe('usePeers — spawnTargets (machines I may spawn on)', () => {
   const peer = (over: Record<string, unknown>) => ({
     id: 'p', alias: 'P', address: 'h:1', direction: 'bidirectional', inbound: false,

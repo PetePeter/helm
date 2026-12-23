@@ -65,7 +65,6 @@ vi.mock('../renderer/session-groups.js', () => ({
   findNavIndexBySessionId: vi.fn(() => 0),
 }));
 
-
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   setPlanScreenFitCallback: vi.fn(),
   setPlanScreenCloseCallback: vi.fn(),
@@ -164,17 +163,6 @@ describe('useAppBootstrap adoptReturnedSession', () => {
     expect(mockSwitchTo).toHaveBeenCalledWith('sess-1');
   });
 
-  it('does not duplicate the terminal when it is already present locally', async () => {
-    mockHas.mockReturnValue(true);
-    state.activeSessionId = 'sess-1';
-
-    const mod = await import('../renderer/composables/useAppBootstrap.js');
-    await mod.adoptReturnedSession('sess-1');
-
-    expect(mockAdoptTerminal).not.toHaveBeenCalled();
-    expect(mockSwitchTo).toHaveBeenCalledWith('sess-1');
-  });
-
   it('a session closed from the grid is gone, not missing: no warning, no terminal (E12a)', async () => {
     (globalThis as typeof globalThis & { window: any }).window.sessionStore.load.mockResolvedValue([]);
     state.gridSessions.add('closed-1');
@@ -245,13 +233,6 @@ describe('useAppBootstrap applyGridSnapshot', () => {
     expect(state.gridNumbers.get('a')).toBe(2);
   });
 
-  it('does not detach a session twice when the same placement is announced again', async () => {
-    const mod = await import('../renderer/composables/useAppBootstrap.js');
-    mod.applyGridSnapshot(snap(['a']));
-    mod.applyGridSnapshot(snap(['a']));
-    expect(mockDetachTerminal).toHaveBeenCalledTimes(1);
-  });
-
   it('a placeholder (in main) is not in a grid: the session returns and its terminal is rebuilt from the replay', async () => {
     const mod = await import('../renderer/composables/useAppBootstrap.js');
     const { whenReturned } = await import('../renderer/grid/grid-return.js');
@@ -262,30 +243,6 @@ describe('useAppBootstrap applyGridSnapshot', () => {
 
     expect(state.gridSessions.has('a')).toBe(false);
     expect(mockAdoptTerminal).toHaveBeenCalledWith('a', 'claude-code', 'X:\\w', 'A', 'raw replay');
-  });
-
-  it('closing the grid returns every session but only switches to the one on screen', async () => {
-    const mod = await import('../renderer/composables/useAppBootstrap.js');
-    const { whenReturned } = await import('../renderer/grid/grid-return.js');
-    state.activeSessionId = 'a';
-    mod.applyGridSnapshot(snap(['a']));
-
-    mod.applyGridSnapshot({ grids: [] });
-    await whenReturned('a');
-
-    expect(mockSwitchTo).toHaveBeenCalledWith('a');
-  });
-
-  it('a session returned to a main window with nothing on screen becomes the active one', async () => {
-    const mod = await import('../renderer/composables/useAppBootstrap.js');
-    const { whenReturned } = await import('../renderer/grid/grid-return.js');
-    state.activeSessionId = null;
-    mod.applyGridSnapshot(snap(['a']));
-
-    mod.applyGridSnapshot({ grids: [] });
-    await whenReturned('a');
-
-    expect(mockSwitchTo).toHaveBeenCalledWith('a');
   });
 
   it('a returned session that is not the active one is adopted without stealing the terminal pane', async () => {

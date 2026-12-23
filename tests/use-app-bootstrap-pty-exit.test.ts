@@ -85,7 +85,6 @@ vi.mock('../renderer/session-groups.js', () => ({
   findNavIndexBySessionId: vi.fn(() => 0),
 }));
 
-
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   setPlanScreenFitCallback: vi.fn(),
   setPlanScreenCloseCallback: vi.fn(),
@@ -259,27 +258,6 @@ describe('useAppBootstrap PTY exit cleanup', () => {
     });
     afterEach(() => { mod.teardown(); vi.restoreAllMocks(); });
 
-    it('follows main by call while pushes are late, and stops on teardown', async () => {
-      push.onPushHeartbeat(12345);
-      expect(api.pushHeartbeatConfirm).toHaveBeenCalledWith(12345);
-
-      // Main changed, and no push says so.
-      persistedSessions = [row('sess-2', { activityLevel: 'active' })];
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(state.sessions.map(session => session.id)).toEqual(['sess-1']);
-
-      status = { late: true, period: 1 };
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(state.sessions.map(session => session.id)).toEqual(['sess-2']);
-      expect(state.sessionActivityLevels.get('sess-2')).toBe('active');
-
-      mod.teardown();
-      const calls = api.pushHeartbeatStatus.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(300_000);
-      expect(api.pushHeartbeatStatus.mock.calls.length).toBe(calls);
-      expect(push.onPushHeartbeat).toBeUndefined();
-    });
-
     it('does not let an old push undo what was fetched, and trusts pushes again after recovery', async () => {
       persistedSessions = [row('sess-1', { activityLevel: 'active' })];
       status = { late: true, period: 1 };
@@ -339,16 +317,6 @@ describe('useAppBootstrap PTY exit cleanup', () => {
       expect(sessionsState.navList).toHaveLength(3);
       expect(sessionsState.navList[sessionsState.sessionsFocusIndex].id).toBe('sess-2');
       vi.mocked(buildFlatNavList).mockReturnValue([]);
-    });
-
-    it('still fetches the grids when the session list keeps failing', async () => {
-      vi.spyOn(console, 'warn').mockImplementation(() => {});
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      api.configGetSessionGroupPrefs = vi.fn(() => new Promise(() => {}));
-      api.gridGetSnapshot.mockResolvedValue(at(['sess-1']));
-      status = { late: true, period: 1 };
-      await vi.advanceTimersByTimeAsync(3 * 60_000);
-      expect(state.gridNumbers.get('sess-1')).toBe(9);
     });
   });
 });

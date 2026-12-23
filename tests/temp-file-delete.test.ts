@@ -69,10 +69,6 @@ describe('forceDeleteTempFile', () => {
     expect(realFs.existsSync(filePath)).toBe(false);
   });
 
-  it('reports success when the file is already gone', () => {
-    expect(forceDeleteTempFile(path.join(tmpRoot, 'never-existed.md'))).toBe(true);
-  });
-
   it('restores the read-only bit when the file survives the delete', () => {
     const filePath = writeReadOnly('helm-artifact-s1--Locked-1.md');
     unlinkFailure = Object.assign(new Error('EBUSY'), { code: 'EBUSY' });

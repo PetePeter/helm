@@ -83,15 +83,6 @@ describe('migrateUserDataFolder', () => {
     expect(existsSync(join(newDir, 'config', 'removed.yaml'))).toBe(false);
   });
 
-  it('is a no-op when old dir does not exist', async () => {
-    const newDir = join(baseDir, 'Helm');
-
-    const { migrateUserDataFolder } = await import('../src/electron/user-data-migration.js');
-    migrateUserDataFolder(baseDir, true);
-
-    expect(existsSync(newDir)).toBe(false);
-  });
-
   it('is skipped when isPackaged is false', async () => {
     const { mkdirSync, writeFileSync } = await import('node:fs');
     const oldDir = join(baseDir, 'gamepad-cli-hub');

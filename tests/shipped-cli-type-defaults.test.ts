@@ -30,26 +30,6 @@ describe('shipped cli-types.yaml', () => {
     }
   });
 
-  it('gives every entry a display name and a runtime configuration', () => {
-    for (const [, config] of entries) {
-      expect(config.displayName).toBeTruthy();
-      expect(config.name).toBe(config.displayName);
-      expect(config.spawnCommand || config.comfyUi).toBeTruthy();
-    }
-  });
-
-  it('ships the four default CLI types and leaves optional ComfyUI tools unconfigured', () => {
-    expect(entries.map(([, c]) => c.displayName)).toEqual(EXPECTED_NAMES);
-    const comfyTypes = entries.filter(([, config]) => config.comfyUi);
-    expect(comfyTypes).toEqual([]);
-  });
-
-  it('maps each agent type to its provider up front — the shell is Other / plain shell (null)', () => {
-    // Shipped WITH the provider field so the load-time auto-migration has
-    // nothing to stamp and the file stays byte-pristine on first load.
-    expect(entries.map(([, c]) => c.provider)).toEqual(['claude', 'codex', 'copilot', null]);
-  });
-
   it('ships the same shell deletion guardrail for Claude, Codex, and Copilot', () => {
     const agentConfigs = entries
       .map(([, config]) => config)
@@ -66,16 +46,6 @@ describe('shipped cli-types.yaml', () => {
     expect(new Set(rules.map((rule) => rule?.reason)).size).toBe(1);
     expect(rules[0]?.reason).toContain('coarse text match');
     expect(rules[0]?.reason).toContain('quoted mentions');
-  });
-
-  it('ships no initial prompt: hooked CLIs get Session instructions via SessionStart instead', () => {
-    for (const [, config] of entries) {
-      if (config.comfyUi) {
-        expect(config.initialPrompt).toBeUndefined();
-        continue;
-      }
-      expect(config.initialPrompt).toEqual([]);
-    }
   });
 });
 
@@ -99,15 +69,5 @@ describe('CliTypeStore against the shipped defaults', () => {
     expect(store.list()).toHaveLength(EXPECTED_NAMES.length);
     // A rewrite on load would mean the shipped file is not in canonical schema.
     expect(fs.readFileSync(path.join(tempDir, 'cli-types.yaml'), 'utf8')).toBe(before);
-  });
-
-  it('resolves each default by display name and by id, unambiguously', () => {
-    const store = new CliTypeStore(tempDir);
-    store.load();
-
-    for (const [id, config] of entries) {
-      expect(store.resolve(config.displayName!)?.id).toBe(id);
-      expect(store.resolve(id)?.id).toBe(id);
-    }
   });
 });

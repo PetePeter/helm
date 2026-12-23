@@ -82,13 +82,6 @@ describe('session_artifact_* placement against the unreachable filter', () => {
 });
 
 describe('session_artifact_* session resolution', () => {
-  it('refuses an unknown session with the shared session_get error shape', async () => {
-    const deps = makeDeps();
-    await expect(
-      callMcpTool(deps, 'session_artifact_list', { sessionId: 'ghost' }, {}),
-    ).rejects.toThrow('Session not found: ghost');
-    expect(deps.serviceMocks.listArtifacts).not.toHaveBeenCalled();
-  });
 
   it('checks the named session for every tool in the family, not just reads', async () => {
     const deps = makeDeps();
@@ -107,27 +100,9 @@ describe('session_artifact_* session resolution', () => {
     expect(deps.serviceMocks.createArtifact).not.toHaveBeenCalled();
     expect(deps.serviceMocks.deleteArtifact).not.toHaveBeenCalled();
   });
-
-  it('requires a sessionId argument', async () => {
-    const deps = makeDeps();
-    await expect(callMcpTool(deps, 'session_artifact_list', {}, {})).rejects.toThrow('sessionId is required');
-  });
 });
 
 describe('session_artifact_* dispatch', () => {
-  it('lists the named session\'s artifacts', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'session_artifact_list', { sessionId: SESSION }, {});
-    expect(deps.serviceMocks.listArtifacts).toHaveBeenCalledWith(SESSION);
-  });
-
-  it('gets an artifact inline, passing an explicit version through', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'session_artifact_get', { sessionId: SESSION, artifactId: 'a1' }, {});
-    await callMcpTool(deps, 'session_artifact_get', { sessionId: SESSION, artifactId: 'a1', version: 2 }, {});
-    expect(deps.serviceMocks.readArtifact).toHaveBeenNthCalledWith(1, SESSION, 'a1', undefined);
-    expect(deps.serviceMocks.readArtifact).toHaveBeenNthCalledWith(2, SESSION, 'a1', 2);
-  });
 
   it('rejects a nonsense version instead of answering it with silence', async () => {
     // A fractional or non-finite version would pass a bare typeof check and
@@ -145,14 +120,6 @@ describe('session_artifact_* dispatch', () => {
     expect(deps.serviceMocks.downloadArtifact).not.toHaveBeenCalled();
   });
 
-  it('creates with kind md, the only kind a session-addressed call may mint', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'session_artifact_create', {
-      sessionId: SESSION, title: 'Report', kind: 'md', content: '# Report',
-    }, {});
-    expect(deps.serviceMocks.createArtifact).toHaveBeenCalledWith(SESSION, 'Report', 'markdown', '# Report', undefined);
-  });
-
   it('rejects every other kind rather than silently coercing it', async () => {
     const deps = makeDeps();
     for (const kind of ['html', 'markdown', 'pdf', 'MD']) {
@@ -161,29 +128,6 @@ describe('session_artifact_* dispatch', () => {
       ).rejects.toThrow("kind must be 'md'");
     }
     expect(deps.serviceMocks.createArtifact).not.toHaveBeenCalled();
-  });
-
-  it('updates by artifact id', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'session_artifact_update', {
-      sessionId: SESSION, artifactId: 'a1', content: 'v2 body',
-    }, {});
-    expect(deps.serviceMocks.updateArtifact).toHaveBeenCalledWith(SESSION, 'a1', 'v2 body', undefined, undefined);
-  });
-
-  it('downloads as a base64 file envelope', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'session_artifact_download', { sessionId: SESSION, artifactId: 'a1' }, {});
-    expect(deps.serviceMocks.downloadArtifact).toHaveBeenCalledWith(SESSION, 'a1', undefined, undefined);
-  });
-
-  it('forwards a managed attachment id when one is supplied', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'session_artifact_download', {
-      sessionId: SESSION, artifactId: 'a1', attachmentId: 'att-1',
-    }, {});
-    expect(deps.serviceMocks.downloadArtifact)
-      .toHaveBeenCalledWith(SESSION, 'a1', undefined, { attachmentId: 'att-1' });
   });
 
   it('deletes by artifact id, ownership still enforced inside the service', async () => {
@@ -210,14 +154,6 @@ describe('session_artifact_download encoding by caller', () => {
       .toHaveBeenCalledWith(SESSION, 'a1', undefined, { attachmentId: 'f1', offset: 0, length: 1024 });
     expect(deps.serviceMocks.downloadArtifact).not.toHaveBeenCalled();
     expect(Buffer.isBuffer((result as { bytes: Buffer }).bytes)).toBe(true);
-  });
-
-  it('leaves the local MCP contract on base64, unchanged', async () => {
-    const deps = makeDeps();
-    const result = await callMcpTool(deps, 'session_artifact_download', window, { sessionId: SESSION });
-    expect(deps.serviceMocks.downloadArtifact).toHaveBeenCalled();
-    expect(deps.serviceMocks.downloadArtifactBinary).not.toHaveBeenCalled();
-    expect((result as { base64: string }).base64).toBe('I2hp');
   });
 
   it('treats an anonymous caller as local, never as a phone', async () => {

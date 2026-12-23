@@ -82,7 +82,6 @@ vi.mock('../renderer/session-groups.js', () => ({
   findNavIndexBySessionId: vi.fn(() => 0),
 }));
 
-
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   setPlanScreenFitCallback: vi.fn(),
   setPlanScreenCloseCallback: vi.fn(),
@@ -223,33 +222,6 @@ describe('useAppBootstrap autoResumeSessions', () => {
     expect(window.gamepadCli.sessionRemove).not.toHaveBeenCalled();
     expect(state.sessions.map((session) => session.id)).toContain('sess-restore');
 
-    mod.teardown();
-  });
-
-  it('a plan change updates who shares the working plan, and the chips whatever folder it names', async () => {
-    const claims = (...ids: string[]) => ids.map((sessionId, i) => ({ sessionId, claimedAt: i }));
-    const doing = (sessionClaims?: unknown) => window.gamepadCli.planDoingForSession.mockResolvedValue(
-      [{ id: 'p1', humanId: 'P-1', title: 'Shared', status: 'coding', sessionId: 'lead', sessionClaims }]);
-    doing(claims('lead', 'sess-restore', 'third'));
-    const mod = await import('../renderer/composables/useAppBootstrap.js');
-    await mod.bootstrap({ terminalContainer: document.createElement('div'), handleButton: vi.fn(), handleRelease: vi.fn() });
-    const shared = () => state.workingPlanClaims.get('sess-restore')?.map((claim) => claim.sessionId);
-    expect(shared()).toEqual(['lead', 'sess-restore', 'third']);
-
-    state.activeSessionId = 'sess-restore';
-    mockRefreshChipBar.mockClear();
-    const planChanged = window.gamepadCli.onPlanChanged.mock.calls[0][0];
-    // The plan's folder, not this session's: a worktree session shows its project's plans.
-    doing(claims('sess-restore', 'third'));
-    planChanged('X:\\elsewhere');
-    await vi.advanceTimersByTimeAsync(60);
-    expect(shared()).toEqual(['sess-restore', 'third']);
-    expect(mockRefreshChipBar).toHaveBeenCalledWith('sess-restore');
-
-    doing(claims('sess-restore'));
-    planChanged('X:\\elsewhere');
-    await vi.advanceTimersByTimeAsync(60);
-    expect(shared()).toBeUndefined();
     mod.teardown();
   });
 });

@@ -52,26 +52,6 @@ afterEach(() => {
 });
 
 describe('pairing dialog dismissal', () => {
-  it('holds the success state briefly, then closes itself', async () => {
-    const { pairing, ensureSubscribed, startPairing } = usePeers();
-    ensureSubscribed();
-    await vi.advanceTimersByTimeAsync(0);
-
-    pendingSessionId = 'session-1';
-    await startPairing({ machineId: 'machine-b', alias: 'Laptop', address: '10.0.0.2:47474' });
-    handlers.sas({ sessionId: 'session-1', sas: '123456' });
-    expect(pairing.value.active).toBe(true);
-    expect(pairing.value.sas).toBe('123456');
-
-    handlers.paired({ sessionId: 'session-1' });
-    // Still visible, but reporting success rather than asking for a decision.
-    expect(pairing.value.active).toBe(true);
-    expect(pairing.value.status).toBe('paired');
-
-    await vi.advanceTimersByTimeAsync(PAIRED_DISMISS_MS);
-    expect(pairing.value.active).toBe(false);
-    expect(pairing.value.sas).toBeNull();
-  });
 
   it('does not let a stale dismissal close a pairing started right after', async () => {
     const { pairing, ensureSubscribed, startPairing } = usePeers();

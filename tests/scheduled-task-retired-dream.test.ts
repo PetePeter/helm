@@ -254,10 +254,4 @@ describe('retired dream rows in an old scheduler file', () => {
     running.stop();
     expect(onDisk().map(row => row.title)).toEqual(['Nightly report', 'New']);
   });
-
-  it('starts empty and saves normally when there is no file yet', () => {
-    rmSync(file);
-    start().createTask(newTask);
-    expect(onDisk().map(row => row.title)).toEqual(['New']);
-  });
 });

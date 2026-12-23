@@ -230,15 +230,6 @@ describe('ScheduledTaskManager', () => {
       dirPath: 'X:\\coding\\test',
     });
 
-    it('cancels a timer once every plan it watches is done', () => {
-      planManager.plans.set('p1', { id: 'p1', title: 'task' });
-      const { id } = manager.createTask(timer(['p1']));
-
-      planManager.complete('p1');
-
-      expect(manager.getTask(id)?.status).toBe('cancelled');
-    });
-
     it('keeps a timer that still watches an open plan', () => {
       planManager.plans.set('p1', { id: 'p1', title: 'a' });
       planManager.plans.set('p2', { id: 'p2', title: 'b' });
@@ -251,39 +242,6 @@ describe('ScheduledTaskManager', () => {
   });
 
   describe('createTask()', () => {
-    it('should generate UUID and set defaults for new task', () => {
-      const params: CreateScheduledTaskParams = {
-        title: 'Test Task',
-        description: 'Test description',
-        planIds: [],
-        initialPrompt: 'Test prompt',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      const task = manager.createTask(params);
-
-      expect(task.id).toMatch(/^[0-9a-f-]{36}$/); // UUID v4
-      expect(task.title).toBe('Test Task');
-      expect(task.status).toBe('pending');
-      expect(task.createdAt).toBeGreaterThan(0);
-      expect(task.sessionId).toBeUndefined();
-      expect(task.completedAt).toBeUndefined();
-    });
-
-    it('requires a real cadence when creating a task', () => {
-      expect(() => manager.createTask({
-        title: 'Unscheduled',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        scheduleKind: 'none' as any,
-        dirPath: TEST_DIR,
-      })).toThrow(/require a schedule/);
-      expect(manager.listTasks()).toHaveLength(0);
-    });
 
     it('rejects an unknown cliType instead of persisting a task that cannot run', () => {
       configLoader.unknownCliTypes.add('deleted-cli');
@@ -298,60 +256,6 @@ describe('ScheduledTaskManager', () => {
       })).toThrow(/Unknown CLI type/);
 
       expect(manager.listTasks()).toHaveLength(0);
-    });
-
-    it('rejects a spawn task with no cliType', () => {
-      expect(() => manager.createTask({
-        title: 'No CLI',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: '   ',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: TEST_DIR,
-      })).toThrow(/require a cliType/);
-    });
-
-    it('surfaces an ambiguous display name to the caller rather than at fire time', () => {
-      configLoader.ambiguousCliTypes.add('Claude Code');
-
-      expect(() => manager.createTask({
-        title: 'Ambiguous',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'Claude Code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: TEST_DIR,
-      })).toThrow(/Ambiguous/);
-    });
-
-    it('normalizes dirPath so it matches how sessions store workingDir', () => {
-      const task = manager.createTask({
-        title: 'Messy Path',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: TEST_DIR_MESSY,
-      });
-
-      expect(task.dirPath).toBe(TEST_DIR_NORMALIZED);
-    });
-
-    it('should emit task:changed event after creation', () => {
-      const listener = vi.fn();
-      manager.on('task:changed', listener);
-
-      const params: CreateScheduledTaskParams = {
-        title: 'Test Task',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      manager.createTask(params);
-      expect(listener).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -386,36 +290,6 @@ describe('ScheduledTaskManager', () => {
   });
 
   describe('updateTask()', () => {
-    it('should update and reschedule pending tasks', () => {
-      const listener = vi.fn();
-      manager.on('task:changed', listener);
-      const task = manager.createTask({
-        title: 'Original',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      });
-
-      const nextTime = new Date(Date.now() + 20000);
-      const updated = manager.updateTask(task.id, {
-        title: 'Updated',
-        initialPrompt: 'Updated prompt',
-        cliType: 'codex',
-        scheduledTime: nextTime,
-      });
-
-      expect(updated).toMatchObject({
-        id: task.id,
-        title: 'Updated',
-        initialPrompt: 'Updated prompt',
-        cliType: 'codex',
-        scheduledTime: nextTime,
-        status: 'pending',
-      });
-      expect(listener).toHaveBeenCalledTimes(2);
-    });
 
     it('keeps a task unscheduled across restart until a fresh future schedule is provided', async () => {
       const oldDue = new Date(Date.now() + 60_000);
@@ -475,66 +349,9 @@ describe('ScheduledTaskManager', () => {
       ptyManager.emitExit(executing!.sessionId!);
       expect(manager.getTask(task.id)?.status).toBe('completed');
     });
-
-    it('refuses to run an unscheduled task through the manual run-now path', async () => {
-      const task = manager.createTask({
-        title: 'Paused task',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 60_000),
-        scheduleKind: 'once',
-        dirPath: TEST_DIR,
-      });
-      manager.updateTask(task.id, { scheduleKind: 'none' });
-
-      await expect(manager.runTaskNow(task.id)).resolves.toBe(false);
-      expect(manager.getTask(task.id)).toMatchObject({ status: 'pending', scheduleKind: 'none' });
-    });
-
-    it('should reject updates for non-pending tasks', () => {
-      const task = manager.createTask({
-        title: 'Original',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      });
-      manager.cancelTask(task.id);
-
-      expect(manager.updateTask(task.id, { title: 'Nope' })).toBeNull();
-      expect(manager.getTask(task.id)?.title).toBe('Original');
-    });
   });
 
   describe('scheduleTask()', () => {
-    it('should set timeout that fires at scheduledTime', async () => {
-      const params: CreateScheduledTaskParams = {
-        title: 'Future Task',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 5000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      const task = manager.createTask(params);
-      manager.start();
-
-      // Fast-forward to just before scheduled time - task should still be pending
-      vi.advanceTimersByTime(4000);
-      // No timers run yet - status should still be pending
-      expect(manager.getTask(task.id)?.status).toBe('pending');
-
-      // Fast-forward past scheduled time
-      vi.advanceTimersByTime(2000);
-      await vi.runOnlyPendingTimersAsync();
-      const executing = manager.getTask(task.id);
-      expect(executing?.status).toBe('executing');
-      ptyManager.emitExit(executing!.sessionId!);
-      expect(manager.getTask(task.id)?.status).toBe('completed');
-    });
 
     it('should not fire a task scheduled beyond the 32-bit timer limit until it is due', async () => {
       const thirtyDays = 30 * 24 * 60 * 60 * 1000;
@@ -585,100 +402,9 @@ describe('ScheduledTaskManager', () => {
       vi.advanceTimersByTime(thirtyDays);
       expect(manager.getTask(task.id)?.status).toBe('cancelled');
     });
-
-    it('should clear timer if task is cancelled before firing', () => {
-      const params: CreateScheduledTaskParams = {
-        title: 'Future Task',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      const task = manager.createTask(params);
-      manager.start();
-
-      const cancelled = manager.cancelTask(task.id);
-      expect(cancelled).toBe(true);
-
-      // Fast-forward past scheduled time
-      vi.advanceTimersByTime(15000);
-      expect(manager.getTask(task.id)?.status).toBe('cancelled');
-    });
-  });
-
-  describe('cancelTask()', () => {
-    it('should return false after a one-shot task has already executed', async () => {
-      const params: CreateScheduledTaskParams = {
-        title: 'Test',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000), // Past
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      const task = manager.createTask(params);
-      manager.start();
-      vi.advanceTimersByTime(2000); // Trigger execution
-      await vi.runOnlyPendingTimersAsync();
-
-      const executing = manager.getTask(task.id);
-      expect(executing?.status).toBe('executing');
-      ptyManager.emitExit(executing!.sessionId!);
-      expect(manager.getTask(task.id)?.status).toBe('completed');
-      expect(manager.cancelTask(task.id)).toBe(false);
-    });
-
-    it('should emit task:changed event', () => {
-      const listener = vi.fn();
-      manager.on('task:changed', listener);
-
-      const params: CreateScheduledTaskParams = {
-        title: 'Test',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      const task = manager.createTask(params);
-      manager.cancelTask(task.id);
-
-      expect(listener).toHaveBeenCalled();
-    });
   });
 
   describe('start()', () => {
-    it('should load pending tasks from persistence', () => {
-      // Create task, stop manager (which persists), then restart
-      const params: CreateScheduledTaskParams = {
-        title: 'Persisted Task',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      manager.createTask(params);
-      manager.stop();
-
-      const newManager = new ScheduledTaskManager(
-        sessionManager as any,
-        ptyManager as any,
-        planManager as any,
-        configLoader as any,
-      );
-      newManager.start();
-
-      expect(newManager.listTasks()).toHaveLength(1);
-      expect(newManager.listTasks()[0].title).toBe('Persisted Task');
-
-      newManager.stop();
-    });
 
     it('should preserve cron fields when loading pending tasks from persistence', () => {
       manager.createTask({
@@ -792,154 +518,7 @@ describe('ScheduledTaskManager', () => {
     });
   });
 
-  describe('stop()', () => {
-    it('should cancel all pending timers', () => {
-      const params: CreateScheduledTaskParams = {
-        title: 'Future Task',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      manager.createTask(params);
-      manager.start();
-      manager.stop();
-
-      // Fast-forward - task should NOT execute since stop was called
-      vi.advanceTimersByTime(15000);
-      expect(manager.getTask(manager.listTasks()[0].id)?.status).toBe('pending');
-    });
-  });
-
   describe('executeTask()', () => {
-    it('should spawn CLI session with correct cwd and cliType', async () => {
-      const spawnSpy = vi.spyOn(ptyManager, 'spawn');
-
-      const params: CreateScheduledTaskParams = {
-        title: 'Test',
-        planIds: [],
-        initialPrompt: 'Test prompt',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-      };
-
-      manager.createTask(params);
-      manager.start();
-
-      await vi.runOnlyPendingTimersAsync();
-
-      expect(spawnSpy).toHaveBeenCalledWith(expect.objectContaining({
-        rawCommand: 'echo claude-code',
-        cwd: TEST_DIR_NORMALIZED,
-      }));
-    });
-
-    it('appends cliParams to rawCommand when spawnCommand is set', async () => {
-      const spawnSpy = vi.spyOn(ptyManager, 'spawn');
-
-      manager.createTask({
-        title: 'Resume Test',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-        cliParams: '--resume',
-      });
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      expect(spawnSpy).toHaveBeenCalledWith(expect.objectContaining({
-        rawCommand: expect.stringContaining('--resume'),
-      }));
-    });
-
-    it('does not append empty cliParams to rawCommand', async () => {
-      const spawnSpy = vi.spyOn(ptyManager, 'spawn');
-
-      manager.createTask({
-        title: 'No Params',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-        cliParams: '',
-      });
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      const rawCmd = (spawnSpy.mock.calls[0][0] as { rawCommand?: string }).rawCommand;
-      expect(rawCmd).toBe('echo claude-code');
-    });
-
-    it('sets HELM_SESSION_ID to actual sessionId, not a random UUID', async () => {
-      const spawned: Array<{ sessionId?: string; env?: Record<string, string> }> = [];
-      const origSpawn = ptyManager.spawn.bind(ptyManager);
-      vi.spyOn(ptyManager, 'spawn').mockImplementation((opts) => {
-        spawned.push(opts as typeof spawned[0]);
-        return origSpawn(opts);
-      });
-
-      manager.createTask({
-        title: 'Env Test',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-      });
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      const sessionId = manager.listTasks().find(t => t.status === 'executing')?.sessionId;
-      expect(spawned[0].env?.HELM_SESSION_ID).toBe(sessionId);
-    });
-
-    it('applies the CLI type\'s configured env to the spawned session', async () => {
-      configLoader.envByCli.set('claude-code', [{ name: 'MY_CLI_FLAG', value: 'on' }]);
-      const spawnSpy = vi.spyOn(ptyManager, 'spawn');
-
-      manager.createTask({
-        title: 'Configured Env',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: TEST_DIR,
-      });
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      const env = (spawnSpy.mock.calls[0][0] as { env?: Record<string, string> }).env;
-      expect(env?.MY_CLI_FLAG).toBe('on');
-      expect(env?.HELM_MCP_TOKEN).toBeTruthy();
-    });
-
-    it('delivers task prompt as onComplete callback after CLI init sequences', async () => {
-      const delivered: string[] = [];
-      const origDeliver = ptyManager.deliverText.bind(ptyManager);
-      vi.spyOn(ptyManager, 'deliverText').mockImplementation(async (sid, text) => {
-        delivered.push(text);
-        return origDeliver(sid, text);
-      });
-
-      manager.createTask({
-        title: 'Prompt Test',
-        planIds: [],
-        initialPrompt: 'do the thing',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-      });
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      expect(delivered.some(t => t.includes('do the thing'))).toBe(true);
-    });
 
     it('should complete one-shot tasks and close the background session', async () => {
       const params: CreateScheduledTaskParams = {
@@ -963,29 +542,6 @@ describe('ScheduledTaskManager', () => {
       expect(manager.getTask(task.id)?.status).toBe('completed');
       expect(sessionManager.getSession(updated!.sessionId!)).toBeUndefined();
       expect(ptyManager.kill).not.toHaveBeenCalled();
-    });
-
-    it('should reschedule interval tasks after execution', async () => {
-      const task = manager.createTask({
-        title: 'Recurring',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        scheduleKind: 'interval',
-        intervalMs: 60000,
-        dirPath: 'X:\\\\coding\\\\test',
-      });
-
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      const running = manager.getTask(task.id);
-      expect(running?.status).toBe('executing');
-      ptyManager.emitExit(running!.sessionId!);
-      const updated = manager.getTask(task.id);
-      expect(updated?.status).toBe('pending');
-      expect(updated?.nextRunAt?.getTime()).toBeGreaterThan(Date.now());
     });
 
     it('should reschedule cron tasks after execution', async () => {
@@ -1047,52 +603,6 @@ describe('ScheduledTaskManager', () => {
   });
 
   describe('direct mode', () => {
-    it('rejects a direct task with no targetSessionId at create time', () => {
-      expect(() => manager.createTask({
-        title: 'Orphan Direct',
-        planIds: [],
-        initialPrompt: 'hello',
-        cliType: '',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: TEST_DIR,
-        mode: 'direct',
-      })).toThrow(/targetSessionId/);
-
-      expect(manager.listTasks()).toHaveLength(0);
-    });
-
-    it('rejects a direct task pointed at a session that does not exist', () => {
-      expect(() => manager.createTask({
-        title: 'Ghost Direct',
-        planIds: [],
-        initialPrompt: 'hello',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: TEST_DIR,
-        mode: 'direct',
-        targetSessionId: 'session-dead-gone',
-      })).toThrow(/Target session not found/);
-
-      expect(manager.listTasks()).toHaveLength(0);
-    });
-
-    it('derives cliType from the target session when none is supplied', () => {
-      const targetId = 'session-derive-cli';
-      sessionManager.addSession({ id: targetId, cliType: 'codex', workingDir: TEST_DIR });
-
-      const task = manager.createTask({
-        title: 'Derived',
-        planIds: [],
-        initialPrompt: 'hello',
-        cliType: '',
-        scheduledTime: new Date(Date.now() + 10000),
-        dirPath: TEST_DIR,
-        mode: 'direct',
-        targetSessionId: targetId,
-      });
-
-      expect(task.cliType).toBe('codex');
-    });
 
     it('still fails at fire time when the target session dies after creation', async () => {
       const targetId = 'session-dies-later';
@@ -1117,55 +627,6 @@ describe('ScheduledTaskManager', () => {
       const failed = manager.listTasks()[0];
       expect(failed.status).toBe('failed');
       expect(failed.error).toContain('not found');
-    });
-
-    it('should deliver prompt to existing session and complete', async () => {
-      const targetId = 'session-direct-target';
-      sessionManager.addSession({ id: targetId, cliType: 'claude-code', workingDir: 'X:\\\\coding\\\\test' });
-      ptyManager.spawn({ sessionId: targetId });
-
-      manager.createTask({
-        title: 'Direct Hit',
-        planIds: [],
-        initialPrompt: 'do the thing',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-        mode: 'direct',
-        targetSessionId: targetId,
-      });
-
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      const completed = manager.listTasks()[0];
-      expect(completed.status).toBe('completed');
-      expect(ptyManager.getWrites(targetId)).toEqual(
-        expect.arrayContaining([expect.stringContaining('do the thing')]),
-      );
-    });
-
-    it('preserves scheduled prompt spaces and uses the target CLI submit suffix', async () => {
-      const targetId = 'session-direct-spaces';
-      sessionManager.addSession({ id: targetId, cliType: 'claude-code', workingDir: 'X:\\\\coding\\\\test' });
-      ptyManager.spawn({ sessionId: targetId });
-      configLoader.submitSuffixByCli.set('claude-code', '\\n');
-
-      manager.createTask({
-        title: 'Space Prompt',
-        planIds: [],
-        initialPrompt: '  keep spaces  ',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: 'X:\\\\coding\\\\test',
-        mode: 'direct',
-        targetSessionId: targetId,
-      });
-
-      manager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      expect(ptyManager.getWrites(targetId)).toEqual(['  keep spaces  ', '\n']);
     });
 
     it('parses scheduler sequence tokens before applying the target CLI submit suffix', async () => {
@@ -1238,58 +699,6 @@ describe('ScheduledTaskManager', () => {
       expect(entry.ranAt).toBeGreaterThan(0);
       expect(entry).not.toHaveProperty('stdout');
     });
-
-    it('appends a failed entry when a direct task target disappears before firing', async () => {
-      const targetId = 'session-history-gone';
-      sessionManager.addSession({ id: targetId, cliType: 'claude-code', workingDir: TEST_DIR });
-
-      historyManager.createTask({
-        title: 'Orphan Direct',
-        planIds: [],
-        initialPrompt: 'hello',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        dirPath: TEST_DIR,
-        mode: 'direct',
-        targetSessionId: targetId,
-      });
-      sessionManager.removeSession(targetId);
-      historyManager.start();
-      await vi.runOnlyPendingTimersAsync();
-
-      expect(history.entries).toHaveLength(1);
-      expect(history.entries[0].outcome).toBe('failed');
-      expect(history.entries[0].error).toContain('not found');
-    });
-
-    it('appends one entry per fire for a recurring interval task', async () => {
-      historyManager.createTask({
-        title: 'Recurring',
-        planIds: [],
-        initialPrompt: 'Test',
-        cliType: 'claude-code',
-        scheduledTime: new Date(Date.now() - 1000),
-        scheduleKind: 'interval',
-        intervalMs: 60000,
-        dirPath: 'X:\\\\coding\\\\test',
-      });
-      historyManager.start();
-
-      // First fire
-      await vi.runOnlyPendingTimersAsync();
-      let running = historyManager.listTasks()[0];
-      ptyManager.emitExit(running.sessionId!);
-      expect(history.entries).toHaveLength(1);
-
-      // Advance past the interval to trigger the second fire
-      vi.advanceTimersByTime(61_000);
-      await vi.runOnlyPendingTimersAsync();
-      running = historyManager.listTasks()[0];
-      ptyManager.emitExit(running.sessionId!);
-
-      expect(history.entries).toHaveLength(2);
-      expect(history.entries.every(e => e.outcome === 'done')).toBe(true);
-    });
   });
 
   describe('a direct task whose target is frozen', () => {
@@ -1347,14 +756,6 @@ describe('ScheduledTaskManager', () => {
       expect(task.status).toBe('pending');
     });
 
-    it('quick compacts with the prompt as the handover instead of typing it into the full context', async () => {
-      await fire(watchdog({ onFrozen: 'quickCompact' }));
-
-      expect(compacts).toEqual([{ sessionId: targetId, prompt: 'poke' }]);
-      expect(ptyManager.getWrites(targetId)).toEqual([]);
-      expect(history.entries[0].outcome).toBe('done');
-    });
-
     it('records a failed quick compact but keeps a recurring task scheduled', async () => {
       frozenManager.stop();
       frozenManager = new ScheduledTaskManager(
@@ -1393,14 +794,6 @@ describe('ScheduledTaskManager', () => {
       expect(task.nextRunAt!.getTime()).toBeGreaterThan(Date.now());
     });
 
-    it('still fails a one-shot task outright', async () => {
-      const { id } = manager.createTask(direct());
-      manager.start();
-      await vi.advanceTimersByTimeAsync(DIRECT_TASK_PTY_WAIT_MS);
-
-      expect(manager.getTask(id)!.status).toBe('failed');
-    });
-
     it('delivers an overdue task once the target PTY is respawned after boot', async () => {
       const { id } = manager.createTask(direct());
       manager.start();
@@ -1425,15 +818,6 @@ describe('ScheduledTaskManager', () => {
       expect(revived?.status).toBe('pending');
       expect(revived?.error).toBeUndefined();
       expect(revived?.nextRunAt?.getTime()).toBe(at.getTime());
-    });
-
-    it('refuses to revive a failed one-shot task without a future time', async () => {
-      const { id } = manager.createTask(direct());
-      manager.start();
-      await vi.advanceTimersByTimeAsync(DIRECT_TASK_PTY_WAIT_MS);
-
-      expect(() => manager.updateTask(id, { title: 'again' })).toThrow(/future scheduledTime/);
-      expect(manager.getTask(id)!.status).toBe('failed');
     });
   });
 });

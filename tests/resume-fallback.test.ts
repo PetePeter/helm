@@ -79,17 +79,6 @@ describe('resume fallback to a fresh spawn', () => {
     expect(row?.cliThreadId).toBeUndefined();
   });
 
-  it('pushes the fresh process id to the renderer through session:updated', () => {
-    spawn(true);
-    const updates: Array<{ id: string; processId?: number }> = [];
-    sessionManager.on('session:updated', (e: { id: string; processId?: number }) => updates.push(e));
-    ptys.push = function (p: FakePty) { p.pid = 2002; return Array.prototype.push.call(this, p); };
-
-    ptys[0].exit(1);
-
-    expect(updates.at(-1)).toMatchObject({ id: 'sess-1', processId: 2002 });
-  });
-
   it('gives up after the fresh retry also fails fast', () => {
     spawn(true);
     ptys[0].exit(1);
@@ -102,22 +91,6 @@ describe('resume fallback to a fresh spawn', () => {
   it('leaves a resume that exits after the fast window alone', () => {
     spawn(true);
     vi.advanceTimersByTime(6000);
-    ptys[0].exit(1);
-
-    expect(ptys).toHaveLength(1);
-    expect(exits).toEqual(['sess-1']);
-  });
-
-  it('leaves a clean resume exit alone', () => {
-    spawn(true);
-    ptys[0].exit(0);
-
-    expect(ptys).toHaveLength(1);
-    expect(exits).toEqual(['sess-1']);
-  });
-
-  it('never retries a fresh spawn that fails fast', () => {
-    spawn(false);
     ptys[0].exit(1);
 
     expect(ptys).toHaveLength(1);

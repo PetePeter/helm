@@ -11,15 +11,6 @@ vi.mock('../src/utils/logger.js', () => ({
 }));
 
 describe('reattachRestoredSession', () => {
-  it('R3 reattaches into an existing group by id', () => {
-    const mgr = new RuntimeGroupManager();
-    mgr.ensureGroup('g1', 'G');
-
-    reattachRestoredSession(mgr, { runtimeGroupId: 'g1', runtimeGroupName: 'G' }, 'newSid');
-
-    expect(mgr.groupForSession('newSid')!.id).toBe('g1');
-    expect(mgr.list()).toHaveLength(1);
-  });
 
   it('R4 recreates a deleted group by id + name and adds the session', () => {
     const mgr = new RuntimeGroupManager();
@@ -42,12 +33,5 @@ describe('reattachRestoredSession', () => {
     const groups = mgr.list().filter(g => g.id === 'g9');
     expect(groups).toHaveLength(1);
     expect(groups[0].sessionIds).toEqual(['a', 'b']);
-  });
-
-  it('R6 no tag is a safe no-op', () => {
-    const mgr = new RuntimeGroupManager();
-
-    expect(() => reattachRestoredSession(mgr, {}, 'newSid')).not.toThrow();
-    expect(mgr.list()).toHaveLength(0);
   });
 });

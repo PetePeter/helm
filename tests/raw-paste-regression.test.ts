@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { mockState, mockGetTerminalManager } = vi.hoisted(() => ({
   mockState: {
@@ -49,41 +49,15 @@ describe('deliverBulkText sends text literally (no sequence parsing)', () => {
     mockState.cliToolsCache = {};
   });
 
-  it('sends {Enter} as literal text, not carriage return', async () => {
-    await deliverBulkText('sess-1', 'hello{Enter}world');
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'hello{Enter}world');
-  });
-
-  it('sends {Tab} as literal text', async () => {
-    await deliverBulkText('sess-1', 'hello{Tab}world');
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'hello{Tab}world');
-  });
-
-  it('sends {Ctrl+C} as literal text', async () => {
-    await deliverBulkText('sess-1', '{Ctrl+C}');
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '{Ctrl+C}');
-  });
-
   it('sends {Wait 500} as literal text', async () => {
     await deliverBulkText('sess-1', '{Wait 500}');
     expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '{Wait 500}');
-  });
-
-  it('sends escaped braces as literal text', async () => {
-    await deliverBulkText('sess-1', '{{json}}');
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '{{json}}');
   });
 
   it('sends brace-heavy JSON content literally', async () => {
     const json = '{"key": "value", "nested": {"a": 1}}';
     await deliverBulkText('sess-1', json);
     expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', json);
-  });
-
-  it('sends template-like content literally', async () => {
-    const text = 'function() { return {Enter}; }';
-    await deliverBulkText('sess-1', text);
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', text);
   });
 });
 

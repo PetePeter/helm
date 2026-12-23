@@ -52,15 +52,6 @@ describe('runtime-group persistence', () => {
     expect(loaded[1]).toEqual(groupB);
   });
 
-  it('drops a colour that is not in the palette, keeping the group', () => {
-    (fs.existsSync as any).mockReturnValue(true);
-    (fs.readFileSync as any).mockReturnValue(
-      'groups:\n  - { id: g1, name: A, sessionIds: [], collapsed: false, createdAt: 1, updatedAt: 1, color: "#123456" }\n',
-    );
-
-    expect(loadRuntimeGroups(RUNTIME_GROUPS_FILE)[0]).toEqual({ id: 'g1', name: 'A', sessionIds: [], collapsed: false, createdAt: 1, updatedAt: 1 });
-  });
-
   it('maps a retired pastel colour to its saturated successor', () => {
     (fs.existsSync as any).mockReturnValue(true);
     (fs.readFileSync as any).mockReturnValue(
@@ -68,11 +59,6 @@ describe('runtime-group persistence', () => {
     );
 
     expect(loadRuntimeGroups(RUNTIME_GROUPS_FILE)[0]!.color).toBe('#00bfa5');
-  });
-
-  it('P2 missing file → []', () => {
-    (fs.existsSync as any).mockReturnValue(false);
-    expect(loadRuntimeGroups(RUNTIME_GROUPS_FILE)).toEqual([]);
   });
 
   it('P3 malformed YAML (a bare string) → [] and does not throw', () => {

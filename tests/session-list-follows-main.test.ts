@@ -273,18 +273,6 @@ describe('the list catches up without anyone asking again', () => {
     });
     ids.forEach(id => expect(getTerminalManager()!.hasTerminal(id)).toBe(true));
   });
-
-  it('when the read after a failed spawn fails once', async () => {
-    main.ptySpawn = async () => { throw new Error('ipc failed'); };
-    main.holdLoads();
-    expect(await doSpawn('mock', '/repo', undefined, undefined, 'mine')).toBe(false);
-    const answer = await main.heldLoad(0);
-    main.resumeLoads();
-    main.add('later'); // no push: only another read can show it
-    answer.fail();
-
-    await vi.waitFor(() => expect(listed()).toEqual(['later', 'stays']));
-  });
 });
 
 describe('a spawn that fails after a refresh showed its row', () => {

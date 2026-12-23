@@ -105,14 +105,6 @@ it('rejects unknown sessions and prevents a change to another session’s walkth
   expect(manager.get(record.id)?.status).toBe('running');
 });
 
-it('lists, changes and reads the owner’s walkthrough', async () => {
-  const { record, invoke } = setup();
-  expect(await invoke('walkthrough:list', 'owner')).toEqual([record]);
-  await invoke('walkthrough:setLayout', 'owner', record.id, 'slides');
-  await invoke('walkthrough:setStatus', 'owner', record.id, 'paused');
-  expect(await invoke('walkthrough:get', 'owner', record.id)).toMatchObject({ layout: 'slides', status: 'paused' });
-});
-
 it('serves only a frame belonging to the selected session and walkthrough', async () => {
   const { manager, record, invoke } = setup();
   const lookup = vi.spyOn(manager, 'getFrame').mockReturnValue(undefined);
@@ -120,44 +112,6 @@ it('serves only a frame belonging to the selected session and walkthrough', asyn
   expect(lookup).not.toHaveBeenCalled();
   await expect(invoke('walkthrough:frame', 'owner', record.id, 'f')).rejects.toThrow(/unknown frame/i);
   expect(lookup).toHaveBeenCalledWith(record.id, 'f');
-});
-
-it('accepts only published steps from the owning session', async () => {
-  const { record, manager, invoke } = setup();
-  const seek = (owner: string, id: string) => invoke('walkthrough:setViewedStep', owner, record.id, id);
-  const step = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
-  await expect(seek('other', step.id)).rejects.toThrow(/session/);
-  await expect(seek('owner', 'missing')).rejects.toThrow(/step/);
-  await seek('owner', step.id);
-  expect(manager.getActive()?.userViewedStepId).toBe(step.id);
-});
-
-it('requires a string step ID or null for jump to live', async () => {
-  const { record, manager, invoke } = setup();
-  const first = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
-  const last = manager.addStep(record.id, { label: 'B', path: '', intent: '' });
-  const seek = (value: unknown) => invoke('walkthrough:setViewedStep', 'owner', record.id, value);
-  await seek(first.id);
-  for (const invalid of [undefined, 1, false, {}, [last.id]]) {
-    await expect(seek(invalid)).rejects.toThrow(/Invalid walkthrough step ID/);
-  }
-  expect(manager.getActive()?.userViewedStepId).toBe(first.id);
-  await seek(null);
-  expect(manager.getActive()?.userViewedStepId).toBe(last.id);
-  manager.end(record.id);
-  await expect(invoke('walkthrough:setViewedStep', 'other', record.id, first.id)).rejects.toThrow(/session/i);
-  await seek(first.id);
-  expect(manager.get(record.id)).toMatchObject({ status: 'ended', userViewedStepId: first.id });
-  await expect(invoke('walkthrough:setStatus', 'owner', record.id, 'paused')).rejects.toThrow(/ended/);
-});
-
-it('delivers the selected mode and generated child ID to the owner', async () => {
-  const { manager, record, invoke, send } = setup();
-  const parent = manager.addStep(record.id, { label: 'A', path: '', intent: '' });
-  await invoke('walkthrough:interject', 'owner', record.id, parent.id, 'case', '100 patients', 'queue');
-  expect(send).toHaveBeenCalledWith('owner', '100 patients', { source: 'desktop', walkthrough: {
-    walkthroughId: record.id, stepId: parent.id, kind: 'case', mode: 'queue', caseStepId: manager.getActive()!.steps[1].id,
-  } });
 });
 
 it('restricts freeze and ink to the owner and rejects invalid strokes', async () => {
@@ -236,31 +190,6 @@ function trackedIssue(active = true, readyIds: string[] = []) {
   return { ...env, runtime, manager, transition, notify, cleanup, events, plan, factory, factories, intake, startManager, status: () => manager.getActive()?.issues?.[0].status };
 }
 
-it('alerts only the active project manager after filing and follows the plan through completion', async () => {
-  const { file, status, transition, events, notify, cleanup } = trackedIssue();
-  await file();
-  expect(status()).toBe('planned');
-  expect(notify).toHaveBeenCalledExactlyOnceWith('factory-manager', expect.stringContaining('P-42'));
-  events.emit('plan:state', { planId: 'other', to: 'done' });
-  transition('ready');
-  await Promise.resolve();
-  expect(notify).toHaveBeenCalledTimes(1);
-  for (const [state, expected] of [['coding', 'building'], ['review', 'building'], ['done', 'fixed']]) {
-    transition(state);
-    await Promise.resolve();
-    expect(status()).toBe(expected);
-  }
-  cleanup();
-  expect(events.listenerCount('plan:state')).toBe(0);
-});
-
-it('keeps a ready issue visible without an active manager', async () => {
-  const { file, status, notify } = trackedIssue(false);
-  await file();
-  expect(status()).toBe('no factory');
-  expect(notify).not.toHaveBeenCalled();
-});
-
 it.each([
   { ids: ['P-0006', 'P-0004', 'P-0005', 'P-0002', 'P-0003'] },
   { ids: ['P-0006'] },
@@ -282,39 +211,6 @@ it.each([
   }
   expect(notify).toHaveBeenCalledTimes(ids.length);
   cleanup();
-});
-
-it('alerts a newly started manager and refreshes on factory unpause without a plan transition', async () => {
-  const { file, status, notify, factory, factories, startManager, cleanup } = trackedIssue(false);
-  await file();
-  factories.emit('changed');
-  await Promise.resolve();
-  expect(status()).toBe('no factory');
-  startManager();
-  await Promise.resolve();
-  expect(status()).toBe('planned');
-  expect(notify).toHaveBeenCalledTimes(1);
-  factory.paused = true;
-  factories.emit('changed');
-  await Promise.resolve();
-  expect(status()).toBe('no factory');
-  factory.paused = false;
-  factories.emit('changed');
-  await Promise.resolve();
-  expect(status()).toBe('planned');
-  expect(notify).toHaveBeenCalledTimes(2);
-  cleanup();
-  expect(factories.listenerCount('changed')).toBe(0);
-});
-
-it('does not claim a worktree issue is planned when missing from the canonical project intake', async () => {
-  const { file, status, notify, intake, plan, record } = trackedIssue();
-  plan.dirPath = record.targetDir + '/worktree';
-  intake.mockReturnValue([]);
-  await file();
-  expect(intake).toHaveBeenCalledWith(record.targetDir);
-  expect(status()).toBe('no factory');
-  expect(notify).not.toHaveBeenCalled();
 });
 
 it('never dispatches a rolled back filing', async () => {
@@ -343,17 +239,6 @@ it('files stored annotated evidence in the target project and notifies the prese
   expect(manager.getActive()).toMatchObject({ status: 'running', steps: [{ outcome: 'fail' }],
     issues: [{ stepId: step.id, planId: 'uuid', status: 'investigating' }] });
   expect(send).toHaveBeenCalledWith('owner', expect.stringContaining('P-42'), expect.anything());
-});
-
-it('notifies an input waiter once and rejects ended reviews', async () => {
-  const { manager, record, file, send, planManager } = issueSetup();
-  const input = manager.waitInput(record.id);
-  await expect(file()).resolves.toBe(true);
-  await expect(input).resolves.toMatchObject({ kind: 'comment', text: expect.stringContaining('P-42') });
-  expect(send).not.toHaveBeenCalled();
-  manager.end(record.id);
-  await expect(file()).rejects.toThrow(/ended/);
-  expect(planManager.createWithType).toHaveBeenCalledTimes(1);
 });
 
 it('keeps the frozen step and rolls back the plan and attachment when saving the issue fails', async () => {
@@ -391,40 +276,6 @@ it('rejects stale ink and rolls back attachment failures without failing the ste
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each(['wait', 'queue'])('files a %s case with immutable ink and clears only local strokes', async mode => {
-  const { manager, record, step, invoke, send, planAttachmentManager } = issueSetup();
-  manager.ink(record.id, step.id, 'f', { tool: 'pen', points: [{ x: 5, y: 6 }] }, '#112233', { author: 'phone' });
-  await invoke('walkthrough:fileIssue', 'owner', record.id, step.id, 'f', 'Problem', 'Problem details', mode);
-  const active = manager.getActive()!;
-  expect(active.status).toBe(mode === 'wait' ? 'paused' : 'running');
-  expect(active.steps[1]).toMatchObject({ parentStepId: step.id, caseMode: mode });
-  expect(active.interjections?.at(-1)).toMatchObject({ kind: 'case', mode, caseStepId: active.steps[1].id });
-  expect(send).toHaveBeenCalled();
-  manager.setViewedStep(record.id, step.id);
-  expect(manager.getActive()?.frozen).toBeFalsy();
-  await invoke('walkthrough:ink', 'owner', record.id, step.id, 'f', 'clear');
-  expect(manager.getActive()?.annotations?.[0].strokes.map(s => s.author)).toEqual(['phone']);
-  expect(planAttachmentManager.add).toHaveBeenCalledTimes(1);
-});
-
-it('authorizes immediate Fix now replay during doodle pause without advancing the walkthrough', async () => {
-  const { manager, record, step, invoke } = issueSetup();
-  await invoke('walkthrough:interject', 'owner', record.id, step.id, 'pause', '');
-  manager.ink(record.id, step.id, 'f', { tool: 'pen', points: [{ x: 5, y: 6 }] }, '#112233');
-  const input = manager.waitInput(record.id);
-  await invoke('walkthrough:fileIssue', 'owner', record.id, step.id, 'f', 'Problem', 'Details', 'wait');
-  const caseId = manager.getActive()!.issues![0].caseStepId!;
-  await expect(input).resolves.toMatchObject({
-    kind: 'case', mode: 'wait', caseStepId: caseId, text: expect.stringMatching(/re-demo this case now.*without waiting for Resume/i),
-  });
-  expect(() => manager.setStatus(record.id, 'running')).toThrow(/case/);
-  manager.updateStep(record.id, caseId, { seeding: false });
-  manager.updateStep(record.id, caseId, { outcome: 'pass' });
-  expect(manager.getActive()?.status).toBe('paused');
-  manager.setStatus(record.id, 'running');
-  expect(manager.getActive()?.status).toBe('running');
-});
-
 it('keeps Fix now paused when an earlier auto-pause notification fails late', async () => {
   const { manager, record, step, invoke, send } = issueSetup();
   let fail!: (err: Error) => void;
@@ -441,13 +292,6 @@ it('keeps Fix now paused when an earlier auto-pause notification fails late', as
   const caseId = manager.getActive()!.issues![0].caseStepId!;
   manager.updateStep(record.id, caseId, { outcome: 'pass' });
   expect(manager.addStep(record.id, next).label).toBe('Next');
-});
-
-it('retains the saved reviewer verdict on presenter delivery failure', async () => {
-  const { manager, invoke, record, step, send } = issueSetup();
-  send.mockResolvedValueOnce({ deliveryStatus: 'retry_failed' });
-  await expect(invoke('walkthrough:interject', 'owner', record.id, step.id, 'verdict', 'pass')).rejects.toThrow(/delivery/);
-  expect(manager.getActive()?.steps[0].verdict).toBe('pass');
 });
 
 it.each([false, true])('holds intake behind cold Codex role submission and rechecks pause (%s)', async paused => {

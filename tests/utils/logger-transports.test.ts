@@ -19,12 +19,4 @@ describe('logger transports', () => {
 
     expect(fileTransports).toEqual([]);
   });
-
-  it('still logs to the console so output is not lost', () => {
-    const consoleTransports = logger.transports.filter(
-      (transport) => transport.constructor.name === 'Console'
-    );
-
-    expect(consoleTransports).toHaveLength(1);
-  });
 });

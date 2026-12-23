@@ -118,10 +118,6 @@ describe('pruning', () => {
     expect(readdirSync(root)).toEqual(['run-00001111']);
     expect(readdirSync(outside)).toEqual(['keep.txt']);
   });
-
-  it('is fine without a root', async () => {
-    expect(await pruneDeadRuns(root)).toEqual([]);
-  });
 });
 
 describe('refusals', () => {

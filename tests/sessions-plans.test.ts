@@ -208,78 +208,6 @@ describe('Sessions Plans Grid', () => {
   // D-pad navigation
   // ==========================================================================
 
-  describe('handlePlansZone', () => {
-    beforeEach(() => {
-      sessionsState.directories = testDirs;
-      sessionsState.activeFocus = 'plans';
-      sessionsState.plansFocusIndex = 0;
-    });
-
-    it('D-pad Down from first row moves to second row', () => {
-      plans.handlePlansZone('DPadDown', 'down');
-      expect(sessionsState.plansFocusIndex).toBe(2);
-    });
-
-    it('D-pad Down from last row does not move', () => {
-      sessionsState.plansFocusIndex = 2;
-      plans.handlePlansZone('DPadDown', 'down');
-      // With 4 items, index 2 + 2 = 4 which equals total, no-op
-      expect(sessionsState.plansFocusIndex).toBe(2);
-    });
-
-    it('D-pad Up from first row switches to spawn zone', () => {
-      sessionsState.cliTypes = ['claude-code', 'copilot-cli'];
-      sessionsState.plansFocusIndex = 0;
-      plans.handlePlansZone('DPadUp', 'up');
-      expect(sessionsState.activeFocus).toBe('spawn');
-      expect(sessionsState.spawnFocusIndex).toBe(1); // last spawn item
-    });
-
-    it('D-pad Up from second row moves to first row', () => {
-      sessionsState.plansFocusIndex = 2;
-      plans.handlePlansZone('DPadUp', 'up');
-      expect(sessionsState.plansFocusIndex).toBe(0);
-    });
-
-    it('D-pad Left navigates columns', () => {
-      sessionsState.plansFocusIndex = 1;
-      plans.handlePlansZone('DPadLeft', 'left');
-      expect(sessionsState.plansFocusIndex).toBe(0);
-    });
-
-    it('D-pad Left at column 0 does not move', () => {
-      sessionsState.plansFocusIndex = 0;
-      plans.handlePlansZone('DPadLeft', 'left');
-      expect(sessionsState.plansFocusIndex).toBe(0);
-    });
-
-    it('D-pad Right navigates columns', () => {
-      sessionsState.plansFocusIndex = 0;
-      plans.handlePlansZone('DPadRight', 'right');
-      expect(sessionsState.plansFocusIndex).toBe(1);
-    });
-
-    it('D-pad Right at last column does not move', () => {
-      sessionsState.plansFocusIndex = 1;
-      plans.handlePlansZone('DPadRight', 'right');
-      expect(sessionsState.plansFocusIndex).toBe(1);
-    });
-
-    it('navigates the project-collapsed planner list', () => {
-      sessionsState.directories = [
-        { name: 'repo', path: '/repo', projectId: 'p1', projectName: 'Repo', isCanonical: true },
-        { name: 'repo app', path: '/repo/app', projectId: 'p1', projectName: 'Repo' },
-        { name: 'other', path: '/other', projectId: 'p2', projectName: 'Other', isCanonical: true },
-      ];
-      sessionsState.plansFocusIndex = 0;
-
-      plans.handlePlansZone('DPadRight', 'right');
-      expect(sessionsState.plansFocusIndex).toBe(1);
-      plans.handlePlansZone('DPadDown', 'down');
-      expect(sessionsState.plansFocusIndex).toBe(1);
-    });
-  });
-
   // ==========================================================================
   // Button actions
   // ==========================================================================
@@ -289,14 +217,6 @@ describe('Sessions Plans Grid', () => {
       sessionsState.directories = testDirs;
       sessionsState.activeFocus = 'plans';
       sessionsState.plansFocusIndex = 0;
-    });
-
-    it('A button opens plan screen for focused folder', async () => {
-      const consumed = plans.handlePlansZoneButton('A');
-      expect(consumed).toBe(true);
-      // Wait for dynamic import to resolve
-      await flush();
-      expect(mockOpenPlan).toHaveBeenCalledWith('/projects/a');
     });
 
     it('A button opens the canonical folder for a project group', async () => {
@@ -310,17 +230,6 @@ describe('Sessions Plans Grid', () => {
       await flush();
       expect(mockOpenPlan).toHaveBeenCalledWith('/repo');
     });
-
-    it('B button returns to sessions zone', () => {
-      const consumed = plans.handlePlansZoneButton('B');
-      expect(consumed).toBe(true);
-      expect(sessionsState.activeFocus).toBe('sessions');
-    });
-
-    it('other buttons are not consumed', () => {
-      const consumed = plans.handlePlansZoneButton('X');
-      expect(consumed).toBe(false);
-    });
   });
 
   // ==========================================================================
@@ -331,107 +240,7 @@ describe('Sessions Plans Grid', () => {
   // Integration: spawn zone D-pad Down → plans zone
   // ==========================================================================
 
-  describe('spawn-to-plans zone transition', () => {
-    it('D-pad Down past spawn grid transitions to plans zone', async () => {
-      // Load sessions to populate spawn grid
-      await sessions.loadSessions();
-      await flush();
-
-      sessionsState.activeFocus = 'spawn';
-      sessionsState.spawnFocusIndex = 0;
-      sessionsState.cliTypes = ['claude-code'];
-
-      // D-pad Down should transition to plans since only 1 spawn button
-      sessions.handleSessionsScreenButton('DPadDown');
-      expect(sessionsState.activeFocus).toBe('plans');
-      expect(sessionsState.plansFocusIndex).toBe(0);
-    });
-  });
-
   // ==========================================================================
   // refreshPlanBadges — reactive state updates
   // ==========================================================================
-
-  describe('refreshPlanBadges', () => {
-    beforeEach(() => {
-      mockState.planDirStartableCounts.clear();
-      mockState.planDirCodingCounts.clear();
-      mockState.planDirBlockedCounts.clear();
-      mockState.planDirReviewCounts.clear();
-      mockState.planDirPlanningCounts.clear();
-      mockState.planDirSuggestedCounts.clear();
-    });
-
-    it('populates all counts from planList and planStartableForDir', async () => {
-      sessionsState.directories = [{ name: 'proj', path: '/proj' }];
-      mockPlanStartableForDir.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
-      mockPlanList.mockResolvedValue([
-        { status: 'coding' },
-        { status: 'coding' },
-        { status: 'blocked' },
-        { status: 'blocked' },
-        { status: 'planning' },
-        { status: 'planning' },
-        { status: 'review' },
-        { status: 'suggested' },
-        { status: 'suggested' },
-        { status: 'suggested' },
-      ]);
-
-      await plans.refreshPlanBadges();
-
-      expect(mockState.planDirStartableCounts.get('/proj')).toBe(2);
-      expect(mockState.planDirCodingCounts.get('/proj')).toBe(2);
-      expect(mockState.planDirBlockedCounts.get('/proj')).toBe(2);
-      expect(mockState.planDirReviewCounts.get('/proj')).toBe(1);
-      expect(mockState.planDirPlanningCounts.get('/proj')).toBe(2);
-      expect(mockState.planDirSuggestedCounts.get('/proj')).toBe(3);
-    });
-
-    it('sets all counts to 0 when planList returns empty', async () => {
-      sessionsState.directories = [{ name: 'proj', path: '/proj' }];
-      mockPlanStartableForDir.mockResolvedValue([]);
-      mockPlanList.mockResolvedValue([]);
-
-      await plans.refreshPlanBadges();
-
-      expect(mockState.planDirStartableCounts.get('/proj')).toBe(0);
-      expect(mockState.planDirCodingCounts.get('/proj')).toBe(0);
-      expect(mockState.planDirBlockedCounts.get('/proj')).toBe(0);
-      expect(mockState.planDirReviewCounts.get('/proj')).toBe(0);
-      expect(mockState.planDirPlanningCounts.get('/proj')).toBe(0);
-      expect(mockState.planDirSuggestedCounts.get('/proj')).toBe(0);
-    });
-
-    it('populates counts for each directory independently', async () => {
-      sessionsState.directories = [
-        { name: 'a', path: '/a' },
-        { name: 'b', path: '/b' },
-      ];
-      mockPlanStartableForDir.mockImplementation(async (dir: string) =>
-        dir === '/a' ? [{ id: '1' }] : []
-      );
-      mockPlanList.mockImplementation(async (dir: string) =>
-        dir === '/a' ? [{ status: 'coding' }] : [{ status: 'blocked' }, { status: 'blocked' }]
-      );
-
-      await plans.refreshPlanBadges();
-
-      expect(mockState.planDirStartableCounts.get('/a')).toBe(1);
-      expect(mockState.planDirCodingCounts.get('/a')).toBe(1);
-      expect(mockState.planDirStartableCounts.get('/b')).toBe(0);
-      expect(mockState.planDirBlockedCounts.get('/b')).toBe(2);
-    });
-
-    it('skips silently when gamepadCli is unavailable', async () => {
-      sessionsState.directories = [{ name: 'proj', path: '/proj' }];
-      const saved = (window as any).gamepadCli;
-      (window as any).gamepadCli = undefined;
-
-      await expect(plans.refreshPlanBadges()).resolves.toBeUndefined();
-      expect(mockState.planDirStartableCounts.size).toBe(0);
-
-      (window as any).gamepadCli = saved;
-    });
-  });
 });

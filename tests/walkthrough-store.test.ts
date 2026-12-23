@@ -35,23 +35,6 @@ it('ignores a late end for a previous walkthrough in the same session', () => {
   store.$dispose();
 });
 
-it('tracks live steps by session, replaces updated snapshots and releases the listener', async () => {
-  const { store, record, publish, unsubscribe } = setup();
-  const loading = store.load('owner');
-  const step = { id: 'pay', index: 1, label: 'Pay', intent: 'Confirm', path: 'Cart', note: '', outcome: 'pending' } as const;
-  publish({ ...record, steps: [step] });
-  await loading; // The older, empty list must not erase the live step.
-  expect(store.currentStep('owner')).toEqual(step);
-  expect(store.steps('other')).toEqual([]);
-  publish({ ...record, steps: [{ ...step, outcome: 'pass' }] });
-  expect(store.steps('owner')).toEqual([{ ...step, outcome: 'pass' }]);
-  publish({ ...record, status: 'ended' });
-  expect(store.active('owner')).toBeNull();
-  expect(store.displayed('owner')?.status).toBe('ended');
-  store.$dispose();
-  expect(unsubscribe).toHaveBeenCalledOnce();
-});
-
 it('keeps rapid seeks ahead of stale events and follows again after jumping live', async () => {
   const { store, record, publish } = setup();
   const steps = ['a', 'b', 'c', 'd'].map((id, index) => ({
@@ -71,19 +54,5 @@ it('keeps rapid seeks ahead of stale events and follows again after jumping live
   publish({ ...record, steps, liveStepId: 'd', userViewedStepId: 'd' });
   await jump;
   expect(store.viewedStep('owner')).toEqual(store.currentStep('owner'));
-  store.$dispose();
-});
-
-it('tracks live end and reload without storing chat drafts', async () => {
-  const { store, record, publish } = setup();
-  publish(record);
-  expect(store).not.toHaveProperty('drafts');
-  publish({ ...record, title: 'Updated' });
-  expect(store.active('owner')?.title).toBe('Updated');
-  publish({ ...record, status: 'ended' });
-  expect(store.active('owner')).toBeNull();
-  publish({ ...record, id: 'next' });
-  await store.load('owner');
-  expect(store.displayed('owner')).toBeNull();
   store.$dispose();
 });

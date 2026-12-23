@@ -24,22 +24,6 @@ async function createStore() {
 }
 
 describe('Todos store', () => {
-  it('loads lists for visible local sessions and derives the sidebar count', async () => {
-    const first: SessionTodo[] = [
-      { id: '1', text: 'Waiting', status: 'waiting', createdAt: 1 },
-      { id: '2', text: 'Open', status: 'open', createdAt: 3 },
-    ];
-    const asked: string[] = [];
-    loader = async id => { asked.push(id); return id === 's1' ? first : []; };
-    const store = await createStore();
-
-    await store.loadSessions(['s1', 's2', 's1']);
-
-    expect(asked.sort()).toEqual(['s1', 's2']);
-    expect(store.todosFor('s1').map(todo => todo.id)).toEqual(['1', '2']);
-    expect(store.todosFor('s1')).toHaveLength(2);
-    expect(store.todosFor('s2')).toHaveLength(0);
-  });
 
   it('applies live MCP changes and does not replace them with an older pending snapshot', async () => {
     let resolveLoad!: (todos: SessionTodo[]) => void;

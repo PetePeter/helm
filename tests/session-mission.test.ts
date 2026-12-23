@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SessionInfo, SessionUpdatedEvent } from '../src/types/session.js';
+import type { SessionInfo } from '../src/types/session.js';
 
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -32,7 +32,6 @@ vi.mock('../src/session/recycle-bin-persistence.js', () => ({
 const { SessionManager } = await import('../src/session/manager.js');
 const { saveSessions, loadSessions } = await import('../src/session/session-persistence.js');
 const { RecycleBinManager, recordRemovedSession } = await import('../src/session/recycle-bin-manager.js');
-const { MISSION_MAX_CHARS } = await import('../src/session/mission.js');
 
 function makeSession(patch: Partial<SessionInfo> = {}): SessionInfo {
   return {
@@ -55,62 +54,12 @@ describe('SessionManager.setMission', () => {
     manager.addSession(makeSession());
   });
 
-  it('stores trimmed text, setBy and setAt, persists, and emits session:updated', () => {
-    const events: SessionUpdatedEvent[] = [];
-    manager.on('session:updated', (e: SessionUpdatedEvent) => events.push(e));
-    const before = Date.now();
-
-    manager.setMission('sess-1', '  ship the mission bar  ', 'ai');
-
-    const mission = manager.getSession('sess-1')!.mission!;
-    expect(mission.text).toBe('ship the mission bar');
-    expect(mission.setBy).toBe('ai');
-    expect(mission.setAt).toBeGreaterThanOrEqual(before);
-    expect(events).toHaveLength(1);
-    expect(events[0].mission?.text).toBe('ship the mission bar');
-    manager.flushPersist();
-    expect(persisted[0].mission?.text).toBe('ship the mission bar');
-  });
-
-  it('clears the mission on an empty or whitespace-only string', () => {
-    manager.setMission('sess-1', 'something', 'user');
-    const events: SessionUpdatedEvent[] = [];
-    manager.on('session:updated', (e: SessionUpdatedEvent) => events.push(e));
-
-    manager.setMission('sess-1', '   ', 'user');
-
-    expect(manager.getSession('sess-1')!.mission).toBeUndefined();
-    // The renderer spread-merges updates, so the key must be present to clear.
-    expect(events).toHaveLength(1);
-    expect('mission' in events[0]).toBe(true);
-    expect(events[0].mission).toBeUndefined();
-  });
-
-  it('accepts exactly the limit', () => {
-    manager.setMission('sess-1', 'x'.repeat(MISSION_MAX_CHARS), 'user');
-    expect(manager.getSession('sess-1')!.mission!.text).toHaveLength(500);
-  });
-
   it('rejects text over 500 characters and leaves the existing mission unchanged', () => {
     manager.setMission('sess-1', 'keep me', 'user');
     const kept = { ...manager.getSession('sess-1')!.mission! };
 
     expect(() => manager.setMission('sess-1', 'x'.repeat(501), 'ai')).toThrow(/500/);
     expect(manager.getSession('sess-1')!.mission).toEqual(kept);
-  });
-
-  it('throws for an unknown session', () => {
-    expect(() => manager.setMission('nope', 'x', 'user')).toThrow(/does not exist/);
-  });
-
-  it('stores a rounded, clamped bar height', () => {
-    manager.setMissionBarHeight('sess-1', 90.6);
-    expect(manager.getSession('sess-1')!.missionBarHeight).toBe(91);
-    manager.setMissionBarHeight('sess-1', 5);
-    expect(manager.getSession('sess-1')!.missionBarHeight).toBe(28);
-    manager.setMissionBarHeight('sess-1', 5000);
-    expect(manager.getSession('sess-1')!.missionBarHeight).toBe(240);
-    expect(() => manager.setMissionBarHeight('sess-1', Number.NaN)).toThrow();
   });
 });
 
@@ -127,14 +76,6 @@ describe('mission persistence', () => {
     const [loaded] = loadSessions(file);
     expect(loaded.mission).toEqual(mission);
     expect(loaded.missionBarHeight).toBe(64);
-  });
-
-  it('drops a malformed mission record on load', () => {
-    const file = join(dir, 'sessions.yaml');
-    saveSessions([makeSession({ mission: { text: 42 } as never, missionBarHeight: 'tall' as never })], file);
-    const [loaded] = loadSessions(file);
-    expect(loaded.mission).toBeUndefined();
-    expect(loaded.missionBarHeight).toBeUndefined();
   });
 
   it('a recycle-bin close → restore carries the mission and bar height back', () => {

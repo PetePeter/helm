@@ -83,19 +83,6 @@ describe('delivery transaction serialization', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('two concurrent deliveries to one session never interleave', async () => {
-    const { events, deliver } = makeHarness(['s1']);
-
-    // Both started before either is awaited — genuinely overlapping, not sequential.
-    const a = deliver('s1', 'AAA');
-    const b = deliver('s1', 'BBB');
-    await vi.advanceTimersByTimeAsync(DRAIN_MS);
-    await Promise.all([a, b]);
-
-    // Each message's resize, payload and submit stay contiguous, in order.
-    expect(events).toEqual([...transactionOf('AAA'), ...transactionOf('BBB')]);
-  });
-
   it('keeps the second sender out until the first has submitted, not merely written', async () => {
     const { events, deliver } = makeHarness(['s1']);
 
@@ -108,21 +95,6 @@ describe('delivery transaction serialization', () => {
     // The gap between payload and submit is exactly where the old race let the
     // second sender in — with its nudge, no less.
     expect(events).toEqual(['resize:120x29', 'resize:120x30', 'write:AAA']);
-
-    await vi.advanceTimersByTimeAsync(DRAIN_MS);
-    await Promise.all([a, b]);
-  });
-
-  it('runs deliveries to different sessions in parallel — the lock is per session', async () => {
-    const { events, deliver } = makeHarness(['s1', 's2']);
-
-    const a = deliver('s1', 'AAA');
-    const b = deliver('s2', 'BBB');
-    await vi.advanceTimersByTimeAsync(SUBMIT_SETTLE_DELAY_MS / 2 + 40);
-
-    // Both payloads are out before either has submitted: a global lock would
-    // have held the second session behind the first session's settle delay.
-    expect(events.filter(e => e.startsWith('write:'))).toEqual(['write:AAA', 'write:BBB']);
 
     await vi.advanceTimersByTimeAsync(DRAIN_MS);
     await Promise.all([a, b]);

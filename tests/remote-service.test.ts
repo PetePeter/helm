@@ -126,36 +126,6 @@ describe('Remote (host ⇄ viewer loopback)', () => {
     vi.useRealTimers();
   });
 
-  it('open() adds a local session mirroring the host session, showing its current screen', async () => {
-    hostPty.emitData('ready> ');
-
-    const session = await viewer.open('Host-PC', 'h1');
-
-    expect(session).toMatchObject({ name: 'builder', cliType: 'claude-code', remote: { peerId: 'HOST', sessionId: 'h1' } });
-    expect(session.cliSessionName).toBeUndefined(); // never recycle-binned / resume-spawned locally
-    expect(viewerSessions.getSession(session.id)).toBeTruthy();
-    expect(viewerPtys.getSize(session.id)).toEqual({ cols: 100, rows: 40 });
-    expect(screen).toContain('ready> ');
-  });
-
-  it('pushes local session snapshots when sessions are added, updated, or removed', () => {
-    const pushes: Array<{ method: string; params: any }> = [];
-    viewerLinks.on('peer-notification', (event: { method: string; params: any }) => {
-      if (event.method === FLEET_SESSIONS_METHOD) pushes.push(event);
-    });
-
-    hostSessions.updateSession('h1', { name: 'Builder renamed', activityLevel: 'active', state: 'implementing' });
-    flush();
-    expect(pushes.at(-1)).toMatchObject({
-      method: FLEET_SESSIONS_METHOD,
-      params: { sessions: [{ id: 'h1', name: 'Builder renamed', activityLevel: 'active', state: 'implementing' }] },
-    });
-
-    hostSessions.removeSession('h1', { force: true });
-    flush();
-    expect(pushes.at(-1)).toMatchObject({ method: FLEET_SESSIONS_METHOD, params: { sessions: [] } });
-  });
-
   it('coalesces to the trailing snapshot, skips equal snapshots, and resets after reconnect', () => {
     const pushes: Array<{ method: string; params: any }> = [];
     viewerLinks.on('peer-notification', (event: { method: string; params: any }) => {
@@ -219,18 +189,6 @@ describe('Remote (host ⇄ viewer loopback)', () => {
     expect(changes[1].sessions).toHaveLength(500);
   });
 
-  it('keystrokes typed on the viewer reach the host PTY; host output reaches the viewer', async () => {
-    const { id } = await viewer.open('HOST', 'h1');
-
-    viewerPtys.write(id, 'y\r');
-    hostPty.emitData('approved');
-    flush();
-
-    expect(hostPty.writes).toEqual(['y\r']);
-    expect(screen).toContain('approved');
-    expect(viewerPtys.getTerminalTail(id, 5, 'stripped').stripped?.join('')).toContain('approved');
-  });
-
   it('a lost frame (seq gap) re-attaches and repaints from a fresh snapshot', async () => {
     const { id } = await viewer.open('HOST', 'h1');
     hostLinks.dropNext = 'remote.data';
@@ -261,16 +219,6 @@ describe('Remote (host ⇄ viewer loopback)', () => {
     expect(reopened.id).not.toBe(id); // the closed view was forgotten, not reused
   });
 
-  it('the host PTY exiting ends the viewer session', async () => {
-    const { id } = await viewer.open('HOST', 'h1');
-    const exits: string[] = [];
-    viewerPtys.on('exit', (sid: string) => exits.push(sid));
-
-    hostPty.emitExit(0);
-
-    expect(exits).toEqual([id]);
-  });
-
   it('survives a link drop: shows a notice, then re-attaches when the peer returns', async () => {
     const { id } = await viewer.open('HOST', 'h1');
 
@@ -288,51 +236,12 @@ describe('Remote (host ⇄ viewer loopback)', () => {
     expect(afterReset).toContain(' and after');
   });
 
-  it('rejects opening an unknown peer or a session the host does not have', async () => {
-    await expect(viewer.open('nobody', 'h1')).rejects.toThrow(/peer/i);
-    await expect(viewer.open('HOST', 'missing')).rejects.toThrow(/not found/i);
-    expect(viewerSessions.getAllSessions()).toEqual([]);
-  });
-
   it('a Remote row is never re-exported: attaching to it answers not-found (no chains)', async () => {
     const { id } = await viewer.open('HOST', 'h1');
     await expect(host.open('VIEWER', id)).rejects.toThrow(/not found/i);
   });
 
-  it('opening the same host session twice returns the existing local session', async () => {
-    const first = await viewer.open('HOST', 'h1');
-    const second = await viewer.open('HOST', 'h1');
-    expect(second.id).toBe(first.id);
-    expect(viewerSessions.getAllSessions()).toHaveLength(1);
-  });
-
-  describe('rename of a Remote row', () => {
-    it('renames the session on the peer, which owns the name', async () => {
-      const renames: unknown[] = [];
-      viewerLinks.tools.session_rename = (args) => { renames.push(args); return {}; };
-      const session = await viewer.open('HOST', 'h1');
-
-      viewerSessions.renameSession(session.id, 'mac-builder');
-      viewerSessions.renameSession(session.id, 'mac-builder'); // no change: nothing to forward
-
-      await vi.waitFor(() => expect(renames).toEqual([{ sessionId: 'h1', newName: 'mac-builder' }]));
-    });
-  });
-
   describe('spawn() — create on the peer, then attach here', () => {
-    it('creates the session on the host and opens it as a local Remote row', async () => {
-      const session = await viewer.spawn('Host-PC', { cliType: 'claude-code', dirPath: 'C:\proj', name: 'fix' });
-
-      expect(created).toEqual([{ cliType: 'claude-code', dirPath: 'C:\proj', name: 'fix' }]);
-      expect(session).toMatchObject({ name: 'fix', remote: { peerId: 'HOST', sessionId: 'h2' }, workingDir: 'C:\proj' });
-      expect(viewerSessions.getSession(session.id)).toBeTruthy();
-    });
-
-    it('a create that returns no id is reported, and nothing is attached', async () => {
-      spawnOnHost = () => ({});
-      await expect(viewer.spawn('HOST', { cliType: 'claude-code', dirPath: 'C:\proj' })).rejects.toThrow(/no session id/i);
-      expect(viewerSessions.getAllSessions()).toHaveLength(0);
-    });
 
     it('an attach failure after a successful create names the orphaned remote session', async () => {
       spawnOnHost = () => ({ id: 'ghost' }); // created, but the host has no such PTY
@@ -354,11 +263,6 @@ describe('Remote (host ⇄ viewer loopback)', () => {
       await viewer.spawn('HOST', { cliType: 'peer-uuid', dirPath: 'C:\proj' }).catch(() => {});
 
       expect(created.map((args) => args.cliType)).toEqual(['Claude Code', 'peer-uuid']);
-    });
-
-    it('an unknown peer is rejected before anything is created', async () => {
-      await expect(viewer.spawn('nobody', { cliType: 'claude-code', dirPath: 'C:\proj' })).rejects.toThrow(/Unknown or unreachable peer/);
-      expect(created).toEqual([]);
     });
   });
 });

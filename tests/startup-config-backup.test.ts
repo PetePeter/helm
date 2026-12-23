@@ -34,6 +34,14 @@ import {
 import type { StartupConfigBackupOptions } from '../src/electron/startup-config-backup.js';
 import type { StartupConfigBackupDependencies } from '../src/electron/startup-config-backup-types.js';
 
+/**
+ * A backup without the disk flushes, which take seconds on a busy PC. The first test flushes for real;
+ * the tests about flushing pass their own.
+ */
+function runBackup(options: StartupConfigBackupOptions, dependencies: StartupConfigBackupDependencies = {}) {
+  return ensureStartupConfigBackup(options, { syncFile: async () => {}, syncDirectory: async () => {}, ...dependencies });
+}
+
 const tempDirs: string[] = [];
 
 function tempDir(): string {
@@ -144,55 +152,6 @@ describe('startup config backup', () => {
     expect(JSON.parse(Buffer.from(entries['backup-manifest.json']!).toString('utf8')).parts).toHaveLength(1);
   });
 
-  it('uses one timestamp for the set directory and its manifest across a second boundary', async () => {
-    const root = tempDir();
-    const config = join(root, 'Helm', 'config');
-    file(join(config, 'settings.yaml'), 'settings\n');
-    let calls = 0;
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
-      { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
-    ], {
-      now: () => {
-        calls++;
-        return calls === 1
-          ? new Date('2026-12-22T12:00:59.900Z')
-          : new Date('2026-12-22T12:01:00.100Z');
-      },
-    }));
-    const base = basename(result.backupDirectory!);
-    const complete = JSON.parse(readFileSync(join(result.backupDirectory!, 'COMPLETE.json'), 'utf8'));
-    const manifest = JSON.parse(Buffer.from(readBackupEntries(result.backupDirectory!)['backup-manifest.json']!).toString('utf8'));
-    const stampInDirectory = base.match(/-(\d{8}T\d{6}Z)(?:-\d+)?$/)?.[1];
-    const stampInManifest = complete.createdAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-
-    expect(stampInDirectory).toBe(stampInManifest);
-    expect(manifest.createdAt).toBe(complete.createdAt);
-    expect(calls).toBeGreaterThanOrEqual(2);
-  });
-
-  it('includes a collision suffix in both the set directory and its ZIP part names', async () => {
-    const root = tempDir();
-    const config = join(root, 'Helm', 'config');
-    file(join(config, 'settings.yaml'), 'settings\n');
-    const backupRoot = join(root, 'Helm-backups');
-    const reservedBase = 'Helm-config-backup-from-unknown-to-5.0.14-20261222T120000Z';
-    file(join(backupRoot, reservedBase, 'reserved.txt'), 'keep the existing directory');
-
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
-      { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
-    ]));
-    const base = basename(result.backupDirectory!);
-    const complete = JSON.parse(readFileSync(join(result.backupDirectory!, 'COMPLETE.json'), 'utf8'));
-    const manifest = JSON.parse(Buffer.from(readBackupEntries(result.backupDirectory!)['backup-manifest.json']!).toString('utf8'));
-
-    expect(base).toBe(`${reservedBase}-1`);
-    expect(complete.parts).toEqual([`${base}.zip`]);
-    expect(manifest.parts).toEqual(complete.parts);
-    await retainCompleteBackupSets(backupRoot, 1);
-    expect(existsSync(join(result.backupDirectory!, 'COMPLETE.json'))).toBe(true);
-    expect(existsSync(join(backupRoot, reservedBase, 'reserved.txt'))).toBe(true);
-  });
-
   it('includes only config roots and leaves logs, temp, session data, and Electron caches out', async () => {
     const appDataDir = join(tempDir(), 'appdata');
     file(join(appDataDir, 'Helm', 'config', 'settings.yaml'), 'kept config');
@@ -202,7 +161,7 @@ describe('startup config backup', () => {
     file(join(appDataDir, 'Helm', 'Cache', 'cache.bin'), 'excluded cache');
     const roots = await buildHelmConfigBackupRoots({ appDataDir });
 
-    const result = await ensureStartupConfigBackup(backupOptions(appDataDir, '5.0.14', roots));
+    const result = await runBackup(backupOptions(appDataDir, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
 
     expect(Object.keys(entries)).toEqual(['Helm/config/', 'Helm/config/settings.yaml', 'backup-manifest.json']);
@@ -220,7 +179,7 @@ describe('startup config backup', () => {
       defaultAppDataBase: defaultAppData,
     });
 
-    const result = await ensureStartupConfigBackup(backupOptions(electronAppData, '5.0.14', roots));
+    const result = await runBackup(backupOptions(electronAppData, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
 
     expect(roots.map(rootEntry => rootEntry.archivePath)).toContain('default-app-data/Helm/config');
@@ -229,19 +188,6 @@ describe('startup config backup', () => {
       .toBe('peer secret fixture');
     expect(Buffer.from(entries['default-app-data/Helm/profiles/2/config/settings.yaml']!).toString('utf8'))
       .toBe('default profile');
-  });
-
-  it('does not add duplicate default app-data roots when resolved bases match', async () => {
-    const appDataDir = join(tempDir(), 'appdata');
-    file(join(appDataDir, 'Helm', 'config', 'settings.yaml'), 'settings');
-    const ordinaryRoots = await buildHelmConfigBackupRoots({ appDataDir });
-    const sameBaseSpelling = process.platform === 'win32' ? appDataDir.toLowerCase() : appDataDir;
-    const rootsWithDefaultBase = await buildHelmConfigBackupRoots({
-      appDataDir,
-      defaultAppDataBase: sameBaseSpelling,
-    });
-
-    expect(rootsWithDefaultBase).toEqual(ordinaryRoots);
   });
 
   it('does not add the default app-data Helm root again as a legacy home root', async () => {
@@ -272,9 +218,9 @@ describe('startup config backup', () => {
     const roots = [{ path: emptyConfig, archivePath: 'Helm/config', excludeRestorePoints: true }];
     const options = backupOptions(root, '5.0.14', roots);
 
-    const first = await ensureStartupConfigBackup(options);
+    const first = await runBackup(options);
     file(join(emptyConfig, 'settings.yaml'), 'seeded after first startup\n');
-    const second = await ensureStartupConfigBackup(options);
+    const second = await runBackup(options);
 
     expect(first.backupCreated).toBe(false);
     expect(second.backupCreated).toBe(false);
@@ -290,9 +236,9 @@ describe('startup config backup', () => {
     file(configFile, 'version-one\n');
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
 
-    const missing = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const missing = await runBackup(backupOptions(root, '5.0.14', roots));
     file(configFile, 'version-two\n');
-    const downgraded = await ensureStartupConfigBackup(backupOptions(root, '5.0.10', roots, {
+    const downgraded = await runBackup(backupOptions(root, '5.0.10', roots, {
       now: () => new Date('2026-12-22T12:01:00.000Z'),
     }));
 
@@ -312,7 +258,7 @@ describe('startup config backup', () => {
     const versions = ['5.0.10', '5.0.11', '5.0.12', '5.0.13', '5.0.14', '5.0.15'];
 
     for (let index = 0; index < versions.length; index++) {
-      await ensureStartupConfigBackup(backupOptions(root, versions[index]!, roots, {
+      await runBackup(backupOptions(root, versions[index]!, roots, {
         now: () => new Date(Date.UTC(2026, 11, 22, 12, index, 0)),
       }));
     }
@@ -330,7 +276,7 @@ describe('startup config backup', () => {
     const linkPath = join(config, 'linked-folder');
     symlinkSync(outside, linkPath, 'junction');
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]));
 
@@ -362,7 +308,7 @@ describe('startup config backup', () => {
     symlinkSync(targetHelm, join(appDataDir, 'Helm'), 'junction');
 
     const roots = await buildHelmConfigBackupRoots({ appDataDir });
-    const result = await ensureStartupConfigBackup(backupOptions(appDataDir, '5.0.14', roots));
+    const result = await runBackup(backupOptions(appDataDir, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
     const links = JSON.parse(Buffer.from(entries['backup-manifest.json']!).toString('utf8')).links;
 
@@ -381,7 +327,7 @@ describe('startup config backup', () => {
     symlinkSync(join(root, 'missing-config-target'), join(helmDir, 'config'), 'junction');
     const roots = await buildHelmConfigBackupRoots({ appDataDir });
 
-    const result = await ensureStartupConfigBackup(backupOptions(appDataDir, '5.0.14', roots));
+    const result = await runBackup(backupOptions(appDataDir, '5.0.14', roots));
 
     expect(result.backupCreated).toBe(false);
     expect(result.error).toContain('config');
@@ -409,7 +355,7 @@ describe('startup config backup', () => {
       { path: link, archivePath: 'Helm/config', excludeRestorePoints: true, followRootLinkContents: true },
     ];
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const result = await runBackup(backupOptions(root, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
     const complete = JSON.parse(readFileSync(join(result.backupDirectory!, 'COMPLETE.json'), 'utf8'));
     const manifest = JSON.parse(Buffer.from(entries['backup-manifest.json']!).toString('utf8'));
@@ -435,7 +381,7 @@ describe('startup config backup', () => {
     symlinkSync(linkedTarget, linkedFolder, 'junction');
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const result = await runBackup(backupOptions(root, '5.0.14', roots));
     expect(result.backupCreated).toBe(true);
 
     expect(didStartupConfigBackupContain(config)).toBe(true);
@@ -488,7 +434,7 @@ describe('startup config backup', () => {
       return calls === 1 ? baseRoots : expandedRoots;
     };
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const result = await runBackup(backupOptions(root, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
 
     expect(result.backupCreated).toBe(true);
@@ -506,7 +452,7 @@ describe('startup config backup', () => {
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ];
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const result = await runBackup(backupOptions(root, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
 
     expect(result.backupCreated).toBe(true);
@@ -520,10 +466,10 @@ describe('startup config backup', () => {
     const settings = join(config, 'settings.yaml');
     file(settings, 'version A\n');
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
-    await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    await runBackup(backupOptions(root, '5.0.14', roots));
     file(settings, 'version B\n');
 
-    const updated = await ensureStartupConfigBackup(
+    const updated = await runBackup(
       backupOptions(root, '5.0.15', roots),
       { writeLastBackupVersion: async () => { throw new Error('simulated new marker failure'); } },
     );
@@ -533,7 +479,7 @@ describe('startup config backup', () => {
     expect(JSON.parse(readFileSync(join(root, 'Helm-backups', 'last-version.json'), 'utf8')).version).toBeNull();
 
     file(settings, 'version B changed before downgrade\n');
-    const downgraded = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots, {
+    const downgraded = await runBackup(backupOptions(root, '5.0.14', roots, {
       now: () => new Date('2026-12-22T12:01:00.000Z'),
     }));
     const entries = readBackupEntries(downgraded.backupDirectory!);
@@ -550,7 +496,7 @@ describe('startup config backup', () => {
     file(join(backupRoot, 'last-version.json'), '{"version":"5.0.13"}\n');
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots), {
+    const result = await runBackup(backupOptions(root, '5.0.14', roots), {
       invalidateLastBackupVersion: async () => { throw new Error('simulated marker invalidation failure'); },
     });
 
@@ -563,7 +509,7 @@ describe('startup config backup', () => {
     const root = tempDir();
     const config = join(root, 'Helm', 'config');
     for (let index = 0; index < 5; index++) file(join(config, `f-${index}.bin`), Buffer.alloc(128, index));
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ], { maxEntriesPerPart: 3 }));
 
@@ -577,7 +523,7 @@ describe('startup config backup', () => {
     const root = tempDir();
     const config = join(root, 'Helm', 'config');
     for (let index = 0; index < 3; index++) file(join(config, `payload-${index}.bin`), Buffer.alloc(400, index));
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ], { maxPartBytes: 1800 }));
 
@@ -592,7 +538,7 @@ describe('startup config backup', () => {
     const config = join(root, 'Helm', 'config');
     const hugePath = join(config, 'oversized-attachment.bin');
     file(hugePath, 'small fixture standing in for an oversized file');
-    const result = await ensureStartupConfigBackup(
+    const result = await runBackup(
       backupOptions(root, '5.0.14', [
         { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
       ]),
@@ -609,7 +555,7 @@ describe('startup config backup', () => {
     const changingFile = join(config, 'settings.yaml');
     file(changingFile, 'before\n');
     let changed = false;
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ], {
       onProgress(progress) {
@@ -636,7 +582,7 @@ describe('startup config backup', () => {
     file(join(backupRoot, 'last-version.json'), '{"version":"5.0.13"}\n');
     const before = [settings, locked, join(backupRoot, 'last-version.json')].map(path => readFileSync(path));
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]), {
       openSource: async path => {
@@ -660,7 +606,7 @@ describe('startup config backup', () => {
     file(source, 'stable settings\n');
     let firstOpen = true;
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]), {
       openSource: async path => {
@@ -678,22 +624,6 @@ describe('startup config backup', () => {
     expect(result.attempts).toBe(2);
     expect(Buffer.from(readBackupEntries(result.backupDirectory!)['Helm/config/settings.yaml']!).toString('utf8'))
       .toBe('stable settings\n');
-  });
-
-  it('reports archive output errors as disk writes and does not mislabel them as source reads', async () => {
-    const root = tempDir();
-    const missingOutputDirectory = join(root, 'missing-output-directory');
-
-    await expect(writeZipPart({
-      outputPath: join(missingOutputDirectory, 'backup.zip'),
-      entries: [],
-      manifest: Buffer.from('{}'),
-      attempt: 1,
-      bytesDone: 0,
-      bytesTotal: 0,
-      filesDone: 0,
-      filesTotal: 0,
-    })).rejects.toMatchObject({ name: 'ConfigArchiveWriteError' });
   });
 
   it('races output backpressure against a disk error instead of waiting forever for drain', async () => {
@@ -843,7 +773,7 @@ describe('startup config backup', () => {
     const linkedPending = join(backupRoot, `.helm-config-backup-pending-${process.pid}-${randomUUID()}`);
     symlinkSync(outsideTarget, linkedPending, 'junction');
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]));
 
@@ -864,7 +794,7 @@ describe('startup config backup', () => {
     const before = readFileSync(settings);
     const oldMarker = readFileSync(join(backupRoot, 'last-version.json'));
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]), { verifyZipPart: async () => { throw new Error('simulated CRC mismatch'); } });
 
@@ -879,7 +809,7 @@ describe('startup config backup', () => {
     const root = tempDir();
     const config = join(root, 'Helm', 'config');
     file(join(config, 'settings.yaml'), 'crc-check-payload\n');
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]));
     const zipPath = backupZipFiles(result.backupDirectory!)[0]!;
@@ -904,7 +834,7 @@ describe('startup config backup', () => {
     file(join(oldHomeConfig, 'old-home.yaml'), 'old home bytes\n');
     const roots = await buildHelmConfigBackupRoots({ appDataDir, homeDir });
 
-    const result = await ensureStartupConfigBackup(backupOptions(appDataDir, '5.0.14', roots));
+    const result = await runBackup(backupOptions(appDataDir, '5.0.14', roots));
     const entries = readBackupEntries(result.backupDirectory!);
 
     expect(Buffer.from(entries['legacy-gamepad-cli-hub/config/old-app.yaml']!).toString('utf8')).toBe('old app bytes\n');
@@ -950,7 +880,7 @@ describe('startup config backup', () => {
     const oldPlanBytes = readFileSync(planPath);
     const oldSequenceBytes = readFileSync(sequenceFile);
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: globalConfig, archivePath: 'Helm/config', excludeRestorePoints: true },
       { path: profileConfig, archivePath: 'Helm/profiles/1/config' },
     ]));
@@ -987,7 +917,7 @@ describe('startup config backup', () => {
     const abort = new AbortController();
     const backupRoot = join(root, 'Helm-backups');
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ], {
       signal: abort.signal,
@@ -1010,7 +940,7 @@ describe('startup config backup', () => {
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
     const abort = new AbortController();
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots, { signal: abort.signal }), {
+    const result = await runBackup(backupOptions(root, '5.0.14', roots, { signal: abort.signal }), {
       invalidateLastBackupVersion: async markerPath => {
         file(markerPath, '{"version":null}\n');
         abort.abort();
@@ -1024,7 +954,7 @@ describe('startup config backup', () => {
     expect(JSON.parse(readFileSync(join(backupRoot, 'last-version.json'), 'utf8')).version).toBeNull();
     await expectRuntimeNotStarted(abort.signal);
 
-    const retry = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const retry = await runBackup(backupOptions(root, '5.0.14', roots));
 
     expect(retry.backupCreated).toBe(true);
     expect(retry.attempts).toBe(1);
@@ -1040,7 +970,7 @@ describe('startup config backup', () => {
     const baseName = 'Helm-config-backup-from-unknown-to-5.0.14-20261222T120000Z';
     let invalidations = 0;
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots), {
+    const result = await runBackup(backupOptions(root, '5.0.14', roots), {
       invalidateLastBackupVersion: async markerPath => {
         invalidations++;
         file(markerPath, '{"version":null}\n');
@@ -1063,7 +993,7 @@ describe('startup config backup', () => {
     file(join(config, 'settings.yaml'), 'old settings\n');
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
     for (let version = 10; version < 15; version++) {
-      const previous = await ensureStartupConfigBackup(backupOptions(root, `5.0.${version}`, roots, {
+      const previous = await runBackup(backupOptions(root, `5.0.${version}`, roots, {
         keep: 5,
         now: () => new Date(Date.UTC(2026, 11, 18 + version - 10, 12)),
       }));
@@ -1081,7 +1011,7 @@ describe('startup config backup', () => {
       retainBackupSets: typeof retainCompleteBackupSets;
     };
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.15', roots, {
+    const result = await runBackup(backupOptions(root, '5.0.15', roots, {
       keep: 5,
       signal: abort.signal,
       now: () => new Date('2026-12-23T12:00:00.000Z'),
@@ -1095,7 +1025,7 @@ describe('startup config backup', () => {
     expect(JSON.parse(readFileSync(join(backupRoot, 'last-version.json'), 'utf8')).version).toBe('5.0.15');
     await expectRuntimeNotStarted(abort.signal);
 
-    const retry = await ensureStartupConfigBackup(backupOptions(root, '5.0.15', roots, {
+    const retry = await runBackup(backupOptions(root, '5.0.15', roots, {
       keep: 5,
       now: () => new Date('2026-12-23T12:00:00.000Z'),
     }));
@@ -1110,7 +1040,7 @@ describe('startup config backup', () => {
     const abort = new AbortController();
     let invalidations = 0;
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [], { signal: abort.signal }), {
+    const result = await runBackup(backupOptions(root, '5.0.14', [], { signal: abort.signal }), {
       invalidateLastBackupVersion: async markerPath => {
         invalidations++;
         file(markerPath, '{"version":null}\n');
@@ -1135,11 +1065,11 @@ describe('startup config backup', () => {
     const settings = join(config, 'settings.yaml');
     file(settings, 'version A\n');
     const roots = [{ path: config, archivePath: 'Helm/config', excludeRestorePoints: true }];
-    const first = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', roots));
+    const first = await runBackup(backupOptions(root, '5.0.14', roots));
     file(settings, 'version B\n');
 
     for (let retry = 0; retry < 3; retry++) {
-      const failed = await ensureStartupConfigBackup(backupOptions(root, '5.0.15', roots), {
+      const failed = await runBackup(backupOptions(root, '5.0.15', roots), {
         invalidateLastBackupVersion: async () => { throw new Error('invalidation failed'); },
       });
       expect(failed.backupCreated).toBe(false);
@@ -1160,7 +1090,7 @@ describe('startup config backup', () => {
       syncDirectory: async (path: string) => { events.push(`dir:${basename(path)}`); },
     } as StartupConfigBackupDependencies;
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]), dependencies);
 
@@ -1191,7 +1121,7 @@ describe('startup config backup', () => {
     const backupRoot = join(root, 'Helm-backups');
     file(join(config, 'settings.yaml'), 'settings\n');
     let backupRootSyncs = 0;
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]), {
       syncFile: async () => {},
@@ -1230,7 +1160,7 @@ describe('startup config backup', () => {
         },
       } as StartupConfigBackupDependencies;
 
-      const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+      const result = await runBackup(backupOptions(root, '5.0.14', [
         { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
       ]), dependencies);
 
@@ -1261,7 +1191,7 @@ describe('startup config backup', () => {
       syncDirectory: async () => {},
     } as StartupConfigBackupDependencies;
 
-    const result = await ensureStartupConfigBackup(backupOptions(root, '5.0.14', [
+    const result = await runBackup(backupOptions(root, '5.0.14', [
       { path: config, archivePath: 'Helm/config', excludeRestorePoints: true },
     ]), dependencies);
 

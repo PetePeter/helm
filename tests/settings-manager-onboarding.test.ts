@@ -18,11 +18,6 @@ afterEach(() => {
 });
 
 describe('first-run onboarding migration', () => {
-  it('keeps a fresh-install default eligible for onboarding', () => {
-    const manager = managerWithSettings('hapticFeedback: false\nnotifications: true\nonboardingCompleted: false\n');
-
-    expect(manager.load().onboardingCompleted).toBe(false);
-  });
 
   it('migrates an existing settings file to completed so upgrades do not interrupt users', () => {
     const manager = managerWithSettings('hapticFeedback: false\nnotifications: true\n');

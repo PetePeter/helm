@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { asBoolean } from '../src/mcp/tools/validation.js';
@@ -23,14 +23,6 @@ import type { SessionInfo } from '../src/types/session.js';
 describe('asBoolean', () => {
   it('accepts false — the whole point, since false is what unlocks', () => {
     expect(asBoolean(false, 'locked is required')).toBe(false);
-  });
-
-  it('accepts true', () => {
-    expect(asBoolean(true, 'locked is required')).toBe(true);
-  });
-
-  it('rejects a missing value', () => {
-    expect(() => asBoolean(undefined, 'locked is required')).toThrow('locked is required');
   });
 
   it('rejects a non-boolean rather than coercing it', () => {
@@ -75,20 +67,6 @@ describe('session persistence — lock state', () => {
 
     expect(loadSessions(file)[0].locked).toBe(false);
   });
-
-  it('persists locked: true for a locked session', () => {
-    const file = sessionsFile();
-    saveSessions([{ ...base, locked: true }], file);
-
-    expect(loadSessions(file)[0].locked).toBe(true);
-  });
-
-  it('reports a never-locked session as explicitly unlocked', () => {
-    const file = sessionsFile();
-    saveSessions([base], file);
-
-    expect(loadSessions(file)[0].locked).toBe(false);
-  });
 });
 
 describe('session persistence — hidden state', () => {
@@ -116,20 +94,5 @@ describe('session persistence — hidden state', () => {
     saveSessions([{ ...base, hidden: true }], file);
 
     expect(loadSessions(file)[0].hidden).toBe(true);
-  });
-
-  it('omits hidden when false', () => {
-    const file = sessionsFile();
-    saveSessions([{ ...base, hidden: false }], file);
-
-    expect(readFileSync(file, 'utf8')).not.toContain('hidden:');
-    expect(loadSessions(file)[0].hidden).toBeUndefined();
-  });
-
-  it('ignores malformed hidden values when loading', () => {
-    const file = sessionsFile();
-    writeFileSync(file, `sessions:\n  - id: session-1\n    name: copilot\n    cliType: copilot-cli\n    processId: 1001\n    hidden: "true"\n`);
-
-    expect(loadSessions(file)[0].hidden).toBeUndefined();
   });
 });

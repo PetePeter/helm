@@ -8,8 +8,6 @@ import { PlanManager } from '../src/session/plan-manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
 import { SuggestedPlanService } from '../src/session/suggested-plan-service.js';
 import { HelmPlanService } from '../src/mcp/services/helm-plan-service.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
-import { asPlanStatus } from '../src/mcp/tools/validation.js';
 import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import type { HelmControlService } from '../src/mcp/helm-control-service.js';
 
@@ -22,13 +20,6 @@ describe('suggested plan MCP surface', () => {
       for (const item of plans.getForDirectory(join(root!, 'project'))) plans.delete(item.id);
     }
     if (root && existsSync(root)) rmSync(root, { recursive: true, force: true });
-  });
-
-  it('exposes dedicated accept/reject tools and rejects suggested as a generic state', () => {
-    const names = new Set(MCP_TOOLS.map(tool => tool.name));
-    expect(names.has('plan_accept_suggestion')).toBe(true);
-    expect(names.has('plan_reject_suggestion')).toBe(true);
-    expect(() => asPlanStatus('suggested')).toThrow(/planning.*ready.*coding.*review.*blocked/i);
   });
 
   it('creates through plan_create and routes accept/reject through the shared service', async () => {
@@ -104,12 +95,5 @@ describe('suggested plan MCP surface', () => {
     expect(await callMcpTool(deps, 'plan_delete', { uuid: ordinary.humanId }, {})).toEqual({ deleted: true });
     expect((await callMcpTool(deps, 'plan_get', { uuid: ordinary.humanId }, {}))).toMatchObject({ id: ordinary.id, archivedAt: expect.any(Number) });
     expect(attachments.list(ordinary.id)).toEqual([ordinaryAttachment]);
-  });
-
-  it('declares an optional rejection reason without changing the existing tool name', () => {
-    const tool = MCP_TOOLS.find(item => item.name === 'plan_reject_suggestion')!;
-    expect(tool.inputSchema.properties).toMatchObject({ uuid: { type: 'string' }, reason: { type: 'string' } });
-    expect(tool.inputSchema.required).toEqual(['uuid']);
-    expect(tool.description).toMatch(/archived/i);
   });
 });

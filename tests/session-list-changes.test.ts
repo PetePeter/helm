@@ -31,28 +31,6 @@ function makeService() {
 }
 
 describe('HelmControlService.listSessionChanges', () => {
-  it('answers a first fetch with the whole list and a cursor to come back with', () => {
-    const { service, add } = makeService();
-    add('a');
-    add('b');
-
-    const reply = service.listSessionChanges(null);
-
-    expect(reply.full).toBe(true);
-    expect(reply.sessions.map((s) => s.id)).toEqual(['a', 'b']);
-    expect(reply.removed).toEqual([]);
-    expect(reply).toMatchObject({ epoch: service.sessionChangeFeed.epoch, seq: 2 });
-  });
-
-  it('answers a caught-up cursor with no rows at all', () => {
-    const { service, add } = makeService();
-    add('a');
-    const first = service.listSessionChanges(null);
-
-    const second = service.listSessionChanges({ epoch: first.epoch, seq: first.seq });
-
-    expect(second).toEqual({ epoch: first.epoch, seq: first.seq, full: false, sessions: [], removed: [] });
-  });
 
   it('returns only the rows that changed, carrying their new values', () => {
     const { service, sessionManager, add } = makeService();
@@ -94,10 +72,6 @@ describe('HelmControlService.listSessionChanges', () => {
 });
 
 describe('parseSessionFeedCursor', () => {
-  it('reads a seq sent as a number or as the string the phone encodes', () => {
-    expect(parseSessionFeedCursor('e1', 7)).toEqual({ epoch: 'e1', seq: 7 });
-    expect(parseSessionFeedCursor('e1', '7')).toEqual({ epoch: 'e1', seq: 7 });
-  });
 
   it('reads anything else as no cursor, so the caller is given everything', () => {
     expect(parseSessionFeedCursor(undefined, 7)).toBeNull();

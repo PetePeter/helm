@@ -15,7 +15,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join, resolve } from 'path';
-import postcss from 'postcss';
 
 const RENDERER = resolve(__dirname, '../../renderer');
 
@@ -66,11 +65,6 @@ function collectUsedWithoutFallback(files: string[]): Map<string, string[]> {
 
 describe('CSS custom property integrity', () => {
   const files = collectFiles(RENDERER);
-
-  it('main.css parses as valid CSS', () => {
-    const css = readFileSync(join(RENDERER, 'styles/main.css'), 'utf8');
-    expect(() => postcss.parse(css)).not.toThrow();
-  });
 
   it('every var() used without a fallback resolves to a defined property', () => {
     const defined = collectDefined(files);

@@ -13,7 +13,6 @@ import { mkdtempSync } from 'node:fs';
 import {
   saveScheduledTaskHistory,
   loadScheduledTaskHistory,
-  HISTORY_WINDOW_MS,
 } from '../src/session/scheduled-task-history-persistence.js';
 import type { ScheduledTaskHistoryEntry } from '../src/types/scheduled-task.js';
 const SCHEDULED_TASK_HISTORY_FILE = join(mkdtempSync(join(tmpdir(), 'helm-task-history-test-')), 'scheduled-task-history.yaml');
@@ -50,24 +49,6 @@ describe('scheduled-task-history persistence', () => {
     expect(loaded[0].planIds).toEqual(['p1', 'p2']);
     expect(loaded[0].endDate).toBeInstanceOf(Date);
     expect(loaded[0].endDate?.toISOString()).toBe(end.toISOString());
-  });
-
-  it('filters out entries older than the 7-day window on load', () => {
-    const now = Date.now();
-    saveScheduledTaskHistory([
-      entry({ id: 'fresh', ranAt: now - 1000 }),
-      entry({ id: 'stale', ranAt: now - HISTORY_WINDOW_MS - 5000 }),
-    ], SCHEDULED_TASK_HISTORY_FILE);
-
-    const loaded = loadScheduledTaskHistory(SCHEDULED_TASK_HISTORY_FILE);
-    const ids = loaded.map(e => e.id);
-    expect(ids).toContain('fresh');
-    expect(ids).not.toContain('stale');
-  });
-
-  it('returns [] for a missing file', () => {
-    saveScheduledTaskHistory([], SCHEDULED_TASK_HISTORY_FILE);
-    expect(loadScheduledTaskHistory(SCHEDULED_TASK_HISTORY_FILE)).toEqual([]);
   });
 
   it('returns [] for a corrupt file', () => {

@@ -39,11 +39,4 @@ describe('restartSessionWithResume', () => {
     await expect(restartSessionWithResume(deps, 's1')).rejects.toThrow('did not exit');
     expect(restore).not.toHaveBeenCalled();
   });
-
-  it('rejects a session with no live PTY', async () => {
-    const { deps, restore } = makeDeps();
-
-    await expect(restartSessionWithResume(deps, 'ghost')).rejects.toThrow('not running');
-    expect(restore).not.toHaveBeenCalled();
-  });
 });

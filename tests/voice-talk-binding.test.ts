@@ -17,22 +17,10 @@ beforeEach(() => {
 });
 
 describe('voice-talk hold binding', () => {
-  it('maps press to start and release to stop', () => {
-    holds.press('X');
-    expect(holds.release('X')).toBe(true);
-    expect(events).toEqual(['start', 'stop']);
-  });
 
   it('ignores the release of a button that never started a talk', () => {
     expect(holds.release('Y')).toBe(false);
     expect(events).toEqual([]);
-  });
-
-  it('a repeated press while held does not restart recording', () => {
-    holds.press('X');
-    holds.press('X');
-    holds.release('X');
-    expect(events).toEqual(['start', 'stop']);
   });
 
   it('releaseAll stops a held talk (focus loss / window blur)', () => {

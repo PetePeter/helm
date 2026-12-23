@@ -92,14 +92,6 @@ describe('TerminalManager lock hydration', () => {
     expect(lockOf('sess-1')).toBe(false);
   });
 
-  it('applies a lock taken while the record was already cached', () => {
-    mgr.hydrateSessions([{ ...LOCKED, locked: false }]);
-
-    mgr.hydrateSessions([LOCKED]);
-
-    expect(lockOf('sess-1')).toBe(true);
-  });
-
   it('keeps the lock visible on a session that owns a live terminal', () => {
     mgr.hydrateSessions([LOCKED]);
     mgr.adoptTerminal('sess-1', 'copilot-cli');

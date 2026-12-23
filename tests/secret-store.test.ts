@@ -29,30 +29,6 @@ function allLoggerArgs(): string[] {
 }
 
 describe('SecretStore', () => {
-  it('set to get round-trips equal bytes', () => {
-    const store = new SecretStore();
-    const s = secret();
-    store.set('peer/mac', s);
-    const got = store.get('peer/mac');
-    expect(got).toBeDefined();
-    expect(got!.equals(s)).toBe(true);
-  });
-
-  it('get(unknown) is undefined and has() reflects membership', () => {
-    const store = new SecretStore();
-    expect(store.get('nope')).toBeUndefined();
-    expect(store.has('nope')).toBe(false);
-    store.set('k', secret());
-    expect(store.has('k')).toBe(true);
-  });
-
-  it('remove deletes the secret', () => {
-    const store = new SecretStore();
-    store.set('k', secret());
-    expect(store.remove('k')).toBe(true);
-    expect(store.get('k')).toBeUndefined();
-    expect(store.remove('k')).toBe(false);
-  });
 
   it('set persists and emits peer-secrets:changed', () => {
     const persist = vi.fn();

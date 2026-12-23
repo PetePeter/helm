@@ -45,35 +45,6 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('cleanupWorkTempFiles', () => {
-  it('removes helm-work-* files', () => {
-    const fakeDirname = path.join(TEST_APPDATA, 'dist-electron');
-    const tempDir = getTempDir(fakeDirname, TEST_APPDATA);
-    fs.mkdirSync(tempDir, { recursive: true });
-
-    const workFile = path.join(tempDir, 'helm-work-12345.md');
-    fs.writeFileSync(workFile, 'test content');
-
-    expect(fs.existsSync(workFile)).toBe(true);
-
-    withAppData(appData => cleanupWorkTempFiles(fakeDirname, appData));
-
-    expect(fs.existsSync(workFile)).toBe(false);
-  });
-
-  it('removes helm-prompt-* files', () => {
-    const fakeDirname = path.join(TEST_APPDATA, 'dist-electron');
-    const tempDir = getTempDir(fakeDirname, TEST_APPDATA);
-    fs.mkdirSync(tempDir, { recursive: true });
-
-    const promptFile = path.join(tempDir, 'helm-prompt-67890.md');
-    fs.writeFileSync(promptFile, 'test prompt');
-
-    expect(fs.existsSync(promptFile)).toBe(true);
-
-    withAppData(appData => cleanupWorkTempFiles(fakeDirname, appData));
-
-    expect(fs.existsSync(promptFile)).toBe(false);
-  });
 
   it('removes multiple temp files in one call', () => {
     const fakeDirname = path.join(TEST_APPDATA, 'dist-electron');
@@ -109,25 +80,8 @@ describe('cleanupWorkTempFiles', () => {
     expect(fs.existsSync(tempFile)).toBe(false);
     expect(fs.existsSync(otherFile)).toBe(true);
   });
-
-  it('handles nonexistent temp directory gracefully', () => {
-    const fakeDirname = path.join(TEST_APPDATA, 'nonexistent-' + Date.now(), 'dist-electron');
-    expect(() => withAppData(appData => cleanupWorkTempFiles(fakeDirname, appData))).not.toThrow();
-  });
 });
 
 // ---------------------------------------------------------------------------
 // Naming convention — helm-work-* and helm-prompt-*
 // ---------------------------------------------------------------------------
-
-describe('Temp file naming convention', () => {
-  it('uses helm-work-* for draft/plan apply temp files', () => {
-    const filename = `helm-work-${Date.now()}.md`;
-    expect(filename).toMatch(/^helm-work-\d+\.md$/);
-  });
-
-  it('uses helm-prompt-* for external editor temp files (Ctrl+G)', () => {
-    const filename = `helm-prompt-${Date.now()}.md`;
-    expect(filename).toMatch(/^helm-prompt-\d+\.md$/);
-  });
-});

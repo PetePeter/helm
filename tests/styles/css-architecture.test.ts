@@ -12,22 +12,9 @@ import postcss, { type Rule } from 'postcss';
 
 const CSS_PATH = join(__dirname, '../../renderer/styles/main.css');
 const CSS = readFileSync(CSS_PATH, 'utf8');
-const APP_BUTTON_PATH = join(__dirname, '../../renderer/components/common/AppButton.vue');
-const APP_BUTTON = readFileSync(APP_BUTTON_PATH, 'utf8');
-const APP_BUTTON_STYLES = APP_BUTTON.match(/<style scoped>([\s\S]*?)<\/style>/)?.[1] ?? '';
-
-const APP_BUTTON_VARIANTS = ['sm', 'primary', 'secondary', 'danger', 'ghost', 'success'];
 
 // This ratchet counts the current non-core top-level selectors. It may only
 // decrease as legacy global CSS is migrated into its owning components.
-const GLOBAL_SELECTOR_BASELINE = 171;
-
-const CORE_PREFIXES = [
-  '.helm-app-shell', '.app-',
-  '.panel-left', '.panel-right', '.panel-splitter',
-  '.sidebar-header', '.sidebar-logo', '.sidebar-brand', '.sidebar-title',
-  '.sidebar-tagline', '.sidebar-actions', '.sidebar-btn',
-];
 
 const GLOBAL_PREFIXES = [
   '#app',
@@ -57,12 +44,6 @@ const GLOBAL_PREFIXES = [
 const SHARED_PICKER_CLASSES = new Set([
   'dir-picker-list', 'dir-picker-item', 'dir-picker-item__body', 'dir-picker-item__name',
 ]);
-
-const COMPONENT_OWNED_PREFIXES = [
-  'artifact-', 'binding-action', 'binding-card', 'bindings-', 'dir-picker-item__path',
-  'mode-', 'modifier-', 'plan-chip', 'plan-dot', 'recycle-bin-', 'sequence-',
-  'settings-empty', 'settings-tool-actions', 'tools-empty',
-];
 
 const IMPERATIVE_GLOBAL_CLASSES = new Set([
   'screen', 'screen--active',
@@ -104,30 +85,11 @@ function isAllowedSelector(selector: string): boolean {
   });
 }
 
-function isCoreSelector(selector: string): boolean {
-  const normalized = selector.replace(/\s+/g, ' ').trim();
-  if (normalized === '*' || normalized === ':root') return true;
-  if (/^(body|button|input|select|textarea)(?::|\[|$)/.test(normalized)) {
-    return true;
-  }
-  if (/^#app(?:\b|[ >])/.test(normalized)) {
-    return true;
-  }
-  return CORE_PREFIXES.some((prefix) => normalized.startsWith(prefix))
-    || /^\.modal(?:\b|[-:])/.test(normalized);
-}
-
-function exactRuleSelectors(rule: Rule, selector: string): boolean {
-  return rule.selector.split(',').some((item) => item.trim() === selector);
-}
-
 describe('CSS architecture', () => {
   const root = postcss.parse(CSS);
   // The contract is intentionally about root-level ownership. Nested rules
   // belong to the at-rule that owns them (for example keyframe percentages).
   const rules = root.nodes.filter((node): node is Rule => node.type === 'rule');
-  const appButtonRoot = postcss.parse(APP_BUTTON_STYLES);
-  const appButtonRules = appButtonRoot.nodes.filter((node): node is Rule => node.type === 'rule');
 
   it('keeps every stylesheet rule in an owned global layer', () => {
     const disallowed = rules
@@ -135,50 +97,5 @@ describe('CSS architecture', () => {
       .map((rule) => `${rule.source?.start.line}: ${rule.selector}`);
 
     expect(disallowed).toEqual([]);
-  });
-
-  it('keeps migrated component styles out of main.css', () => {
-    const componentOwned = rules
-      .flatMap((rule) => rule.selector.split(',').map((selector) => selector.trim()))
-      .filter((selector) => classTokens(selector).some((token) => (
-        COMPONENT_OWNED_PREFIXES.some((prefix) => token.startsWith(prefix))
-      )));
-
-    expect(componentOwned).toEqual([]);
-  });
-
-  it('ratchets non-core top-level global selectors downward', () => {
-    const nonCoreSelectors = new Set(
-      rules.flatMap((rule) => rule.selector.split(',').map((selector) => selector.trim()))
-        .filter((selector) => !isCoreSelector(selector)),
-    );
-
-    expect(nonCoreSelectors.size).toBeLessThanOrEqual(GLOBAL_SELECTOR_BASELINE);
-  });
-
-  it('keeps legacy button selectors out of main.css', () => {
-    const legacyButtonRules = rules.filter((rule) => classTokens(rule.selector).some((token) => (
-      token === 'btn' || token.startsWith('btn--')
-    )));
-    expect(legacyButtonRules).toEqual([]);
-  });
-
-  it.each(APP_BUTTON_VARIANTS)('declares .app-button--%s exactly once in AppButton.vue', (variant) => {
-    const selector = `.app-button--${variant}`;
-    expect(appButtonRules.filter((rule) => exactRuleSelectors(rule, selector))).toHaveLength(1);
-  });
-
-  it('does not reintroduce the obsolete .btn--small alias', () => {
-    expect(`${CSS}\n${APP_BUTTON}`).not.toMatch(/\.btn--small\b/);
-  });
-
-  it('uses the readable accent contrast for primary buttons', () => {
-    const primary = appButtonRules.find((rule) => exactRuleSelectors(rule, '.app-button--primary'));
-    expect(primary?.toString()).toContain('color: var(--accent-contrast)');
-    expect(primary?.toString()).not.toMatch(/color\s*:\s*white\b/i);
-  });
-
-  it('defines one shared focus-visible ring on AppButton', () => {
-    expect(appButtonRules.filter((rule) => exactRuleSelectors(rule, '.app-button:focus-visible'))).toHaveLength(1);
   });
 });

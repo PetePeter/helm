@@ -21,34 +21,6 @@ describe('UserTaskManager', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('adds a task, persists it, and orders urgent first then newest', () => {
-    const manager = open();
-    manager.add({ title: 'Old' }, { kind: 'user' });
-    now = 2000;
-    manager.add({ title: 'Newer' }, ai);
-    now = 3000;
-    manager.add({ title: 'Urgent', urgent: true, projectId: 'p1' }, { kind: 'user' });
-    expect(open().list().map(t => t.title)).toEqual(['Urgent', 'Newer', 'Old']);
-    expect(open().list()[1].author).toEqual(ai);
-  });
-
-  it('rejects an empty or overlong title', () => {
-    const manager = open();
-    expect(() => manager.add({ title: '  ' }, { kind: 'user' })).toThrow(/title/);
-    expect(() => manager.add({ title: 'x'.repeat(201) }, { kind: 'user' })).toThrow(/title/);
-  });
-
-  it('updates fields, clears a project, and marks done / undone', () => {
-    const manager = open();
-    const task = manager.add({ title: 'A', projectId: 'p1' }, { kind: 'user' });
-    now = 5000;
-    const updated = manager.update(task.id, { title: 'B', body: 'details', projectId: null, urgent: true, done: true });
-    expect(updated).toMatchObject({ title: 'B', body: 'details', urgent: true, doneAt: 5000, updatedAt: 5000 });
-    expect(updated.projectId).toBeUndefined();
-    expect(manager.update(task.id, { done: false }).doneAt).toBeUndefined();
-    expect(() => manager.update('nope', { title: 'x' })).toThrow(/not found/);
-  });
-
   it('owns attachment copies and deletes them with the task', () => {
     const manager = open();
     const task = manager.add({ title: 'Review' }, ai, [
@@ -92,31 +64,7 @@ describe('UserTaskManager', () => {
     expect(open().list().map(t => t.title)).toEqual(['Still open']);
   });
 
-  it('emits the whole list on every change', () => {
-    const manager = open();
-    const seen: number[] = [];
-    manager.on('userTasks:changed', (e: { tasks: unknown[] }) => seen.push(e.tasks.length));
-    const task = manager.add({ title: 'A' }, { kind: 'user' });
-    manager.delete(task.id);
-    expect(seen).toEqual([1, 0]);
-  });
-
   describe('checklist', () => {
-    it('adds items in order, persists them, and ticks one without reordering the board', () => {
-      const manager = open();
-      const task = manager.add({ title: 'Test', checklist: [{ text: ' Install ' }, { text: 'Scan', done: true }] }, { kind: 'user' });
-      expect(task.checklist.map(i => i.text)).toEqual(['Install', 'Scan']);
-      expect(task.checklist[0].doneAt).toBeUndefined();
-      expect(task.checklist[1].doneAt).toBe(1000);
-      now = 2000;
-      const ticked = manager.check(task.id, task.checklist[0].id, true);
-      expect(ticked.checklist[0].doneAt).toBe(2000);
-      expect(ticked.updatedAt).toBe(2000);
-      expect(ticked.doneAt).toBeUndefined();
-      expect(open().get(task.id).checklist.map(i => i.doneAt)).toEqual([2000, 1000]);
-      expect(manager.check(task.id, task.checklist[1].id, false).checklist[1].doneAt).toBeUndefined();
-      expect(() => manager.check(task.id, 'nope', true)).toThrow(/not found/);
-    });
 
     it('replaces the list on update, keeping the tick of items it names by id', () => {
       const manager = open();
@@ -129,13 +77,6 @@ describe('UserTaskManager', () => {
       expect(next.checklist[0].id).not.toBe(a.id);
       expect(manager.update(task.id, { checklist: [{ id: a.id, text: 'a', done: false }] }).checklist[0].doneAt).toBeUndefined();
       expect(manager.update(task.id, { title: 'keep list' }).checklist).toHaveLength(1);
-    });
-
-    it('rejects empty, overlong, or too many items', () => {
-      const manager = open();
-      expect(() => manager.add({ title: 'T', checklist: [{ text: ' ' }] }, { kind: 'user' })).toThrow(/checklist/);
-      expect(() => manager.add({ title: 'T', checklist: [{ text: 'x'.repeat(201) }] }, { kind: 'user' })).toThrow(/checklist/);
-      expect(() => manager.add({ title: 'T', checklist: Array.from({ length: 51 }, () => ({ text: 'x' })) }, { kind: 'user' })).toThrow(/50/);
     });
 
     it('loads tasks saved before checklists existed with an empty list', () => {

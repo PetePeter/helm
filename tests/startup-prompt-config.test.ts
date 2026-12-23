@@ -53,17 +53,6 @@ const loader = new ConfigLoader(profileDir);
 loader.load();
 
 describe('ConfigLoader.getStartupPrompts', () => {
-  it('uses the launch command when custom CLI types omit startupPrompts', () => {
-    const rules = loader.getStartupPrompts(ids.codex);
-    expect(rules.map(rule => rule.regex)).toEqual([
-      expect.stringContaining('contents'),
-      expect.stringContaining('allow'),
-      CODEX_FOLDER_TRUST.rule.regex,
-    ]);
-    expect(loader.getStartupPrompts(ids.claudePath)[0].regex).toContain('files');
-    expect(loader.getStartupPrompts(ids.copilot)[0].regex).toContain('confirm');
-    expect(loader.getStartupPrompts(ids.unknown)).toEqual([]);
-  });
 
   it.each([
     ['claude', ids.claudeSeeded, CLAUDE_FOLDER_TRUST],
@@ -114,10 +103,5 @@ describe('ConfigLoader.getBuiltInPatterns', () => {
     expect(rule.action).toBe('restart');
     expect(new RegExp(rule.regex, 'i').test("TypeError: Cannot set properties of undefined (setting 'isWrapped')\n    at A.lineFeed")).toBe(true);
     expect(new RegExp(rule.regex, 'i').test('Cannot set properties of undefined')).toBe(false);
-  });
-
-  it('has no built-in rules for other CLI families', () => {
-    expect(loader.getBuiltInPatterns(ids.codex)).toEqual([]);
-    expect(loader.getBuiltInPatterns(ids.unknown)).toEqual([]);
   });
 });

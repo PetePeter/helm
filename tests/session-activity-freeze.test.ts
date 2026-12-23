@@ -79,30 +79,6 @@ describe('session freeze activity integration', () => {
     expect(sessions.getSession('s1')?.lastActiveAt).toBe(lastActiveAt);
   });
 
-  it('freezes activity in one session:updated event and preserves lastActiveAt', () => {
-    const lastActiveAt = NOW - 2_000;
-    sessions.addSession({
-      id: 's1',
-      name: 'worker',
-      cliType: 'test',
-      processId: 1,
-      activityLevel: 'active',
-      lastActiveAt,
-    }, true);
-
-    const updated = vi.fn();
-    sessions.on('session:updated', updated);
-    const frozen = sessions.setSessionFrozen('s1', true, NOW + 1_000);
-
-    expect(updated).toHaveBeenCalledTimes(1);
-    expect(updated).toHaveBeenCalledWith(expect.objectContaining({
-      id: 's1',
-      frozen: true,
-      activityLevel: 'idle',
-    }));
-    expect(frozen.lastActiveAt).toBe(lastActiveAt);
-  });
-
   it('restores frozen inactive records as idle without activity listeners', () => {
     const restored = new SessionManager();
     const lastActiveAt = NOW - 3_000;

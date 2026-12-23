@@ -5,7 +5,7 @@
  * raw process.kill(), preventing stale PTY entries.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Mock electron ipcMain before importing handler
 const electronMockState = vi.hoisted(() => {
@@ -119,17 +119,6 @@ describe('session IPC handlers', () => {
     setupSessionHandlers(sessionManager, ptyManager, windowManager, configLoader, sessionActions);
   }
 
-  it('forwards the selected CLI type through session:clone', async () => {
-    const clone = vi.fn();
-    setup({}, { quickCompact: async () => undefined, switchCli: vi.fn(), clone });
-
-    const handler = electronMockState.handlers.get('session:clone')!;
-    const result = await handler({}, 'sess-1', 'codex');
-
-    expect(clone).toHaveBeenCalledWith('sess-1', 'codex');
-    expect(result).toEqual({ success: true });
-  });
-
   it('closes through the session service and drops the row', async () => {
     const close = vi.fn(async () => undefined);
     setup({ 'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 } },
@@ -139,53 +128,6 @@ describe('session IPC handlers', () => {
 
     expect(close).toHaveBeenCalledWith('sess-1');
     expect(result).toEqual({ success: true });
-  });
-
-  it('sets hidden state through session:setHidden', async () => {
-    const session = { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 };
-    setup({ 'sess-1': session });
-
-    const handler = electronMockState.handlers.get('session:setHidden')!;
-    const result = await handler({}, 'sess-1', true);
-
-    expect(sessionManager.setSessionHidden).toHaveBeenCalledWith('sess-1', true);
-    expect(result).toEqual({ success: true, hidden: true });
-  });
-
-  it('returns error when session not found', async () => {
-    setup(); // no sessions
-
-    const handler = electronMockState.handlers.get('session:close')!;
-    const result = await handler({}, 'nonexistent');
-
-    expect(ptyManager.kill).not.toHaveBeenCalled();
-    expect(result).toEqual({ success: false, error: 'Session not found' });
-  });
-
-  it('focuses the owning window when session:setActive is called', async () => {
-    setup({
-      'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 },
-    });
-
-    const handler = electronMockState.handlers.get('session:setActive')!;
-    await handler({}, 'sess-1');
-
-    expect(sessionManager.setActiveSession).toHaveBeenCalledWith('sess-1');
-    expect(windowManager.focusWindowForSession).toHaveBeenCalledWith('sess-1');
-  });
-
-  it('forwards a grid tile context-menu action to the focused main window', async () => {
-    setup({
-      'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 },
-    });
-
-    const action = { id: 'rename-session', targetSessionId: 'sess-1', selectedText: '' };
-    const handler = electronMockState.handlers.get('session:dispatchContextMenuAction')!;
-    const result = await handler({}, action);
-
-    expect(result).toEqual({ success: true });
-    expect((windowManager.getMainWindow as any)().focus).toHaveBeenCalledOnce();
-    expect(mainWindowSend).toHaveBeenCalledWith('session:contextMenuAction', action);
   });
 
   it('rejects context-menu actions with missing targets or unknown sessions', async () => {

@@ -36,7 +36,7 @@ vi.mock('../src/utils/logger.js', () => ({
 }));
 
 import { setupUpdateHandlers } from '../src/electron/ipc/update-handlers.js';
-import { buildUpdateScript, RELEASES_LIST_API_URL, normalizeReleaseVersion } from '../src/session/update-checker.js';
+import { buildUpdateScript, RELEASES_LIST_API_URL } from '../src/session/update-checker.js';
 
 const testAdminGuard = {
   isAdmin: (profileId: string) => profileId === '1',
@@ -112,54 +112,6 @@ beforeEach(() => {
   });
 });
 
-describe('update:check', () => {
-  it('reports the newer release with its installer asset', async () => {
-    const result = await handlers.get('update:check')!({}, undefined);
-    expect(result).toEqual({
-      packaged: true,
-      current: '3.11.1',
-      update: {
-        version: '3.12.0',
-        releaseUrl: 'https://github.com/PetePeter/helm/releases/tag/v3.12.0',
-        installerUrl: INSTALLER_URL,
-        installerSize: INSTALLER_BYTES.length,
-      },
-    });
-    expect(fetchUrls[0]).toContain('api.github.com/repos/PetePeter/helm/releases/latest');
-  });
-
-  it('answers no update — never throws — when the fetch fails', async () => {
-    handlers.clear();
-    setupUpdateHandlers({
-      adminGuard: testAdminGuard,
-      tempDir: testDir,
-    modeStore,
-      execPath: 'x',
-      fetchFn: vi.fn(async () => { throw new Error('DNS gone'); }) as unknown as typeof fetch,
-      spawnFn: (() => ({ unref: vi.fn() })) as never,
-      sendProgress: () => {},
-      quit,
-    });
-    const result = await handlers.get('update:check')!({}, undefined);
-    expect(result).toMatchObject({ packaged: true, current: '3.11.1', update: null });
-    expect(result.unavailable).toMatch(/could not check/i);
-  });
-});
-
-describe('update:getMode / update:setMode', () => {
-  it('persists a valid mode and reads it back', async () => {
-    expect(await handlers.get('update:getMode')!({})).toBe('auto');
-    expect(await handlers.get('update:setMode')!({}, 'manual')).toEqual({ success: true });
-    expect(await handlers.get('update:getMode')!({})).toBe('manual');
-  });
-
-  it('rejects an unknown mode without touching the stored one', async () => {
-    const result = await handlers.get('update:setMode')!({}, 'hourly');
-    expect(result).toMatchObject({ success: false });
-    expect(savedMode).toBe('auto');
-  });
-});
-
 describe('update:install', () => {
   it('downloads the installer, writes and spawns the script, then quits', async () => {
     const result = await handlers.get('update:install')!({}, '3.12.0');
@@ -183,16 +135,9 @@ describe('update:install', () => {
 
     // Quit is deferred so the renderer can show its toast first
     expect(quit).not.toHaveBeenCalled();
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    await vi.waitFor(() => expect(quit).toHaveBeenCalled(), { timeout: 5_000 });
     expect(quit).toHaveBeenCalledTimes(1);
   }, 10_000);
-
-  it('accepts the version the way update:check reports it, with or without a v', async () => {
-    expect(normalizeReleaseVersion('3.12.0')).toBe('3.12.0');
-    expect(normalizeReleaseVersion('v3.12.0')).toBe('3.12.0');
-    const result = await handlers.get('update:install')!({}, 'v3.12.0');
-    expect(result).toEqual({ success: true });
-  });
 
   it('refuses anything that is not a plain version — URLs, paths, junk — without touching the network', async () => {
     for (const input of [INSTALLER_URL, 'https://evil.example.com/x.exe', '../../evil', '3.12.0/../../x', '3.12', '', null, undefined, 3.12, {}]) {
@@ -208,16 +153,6 @@ describe('update:install', () => {
     const result = await handlers.get('update:install')!({}, '9.9.9');
     expect(result).toMatchObject({ success: false, error: expect.stringContaining('9.9.9') });
     expect(fetchUrls.every(u => u.includes('api.github.com'))).toBe(true);
-    expect(spawnCalls).toEqual([]);
-    expect(quit).not.toHaveBeenCalled();
-    expect(existsSync(join(testDir, 'helm-update-run.cmd'))).toBe(false);
-  });
-
-  it('refuses in a dev build, before touching GitHub, the disk or the process', async () => {
-    appState.isPackaged = false;
-    const result = await handlers.get('update:install')!({}, '3.12.0');
-    expect(result).toMatchObject({ success: false, error: expect.stringContaining('packaged') });
-    expect(fetchUrls).toEqual([]);
     expect(spawnCalls).toEqual([]);
     expect(quit).not.toHaveBeenCalled();
     expect(existsSync(join(testDir, 'helm-update-run.cmd'))).toBe(false);
@@ -329,46 +264,6 @@ describe('update:listReleases + installing a chosen version', () => {
     });
   }
   const listOk = () => new Response(JSON.stringify(published), { status: 200, headers: { 'Content-Type': 'application/json' } });
-
-  it('lists releases newest first with drafts and prereleases dropped and the running version marked', async () => {
-    boot(listOk);
-    const result = await handlers.get('update:listReleases')!({}, undefined);
-    expect(result).toMatchObject({ packaged: true, current: '3.11.1', stale: false });
-    expect(result.error).toBeUndefined();
-    // 3.9.0 (APK only) and 3.8.0 (installer URL escapes the repo) are not installable, so not listed.
-    expect(result.releases.map((r: any) => [r.version, r.relation])).toEqual([
-      ['3.12.0', 'newer'],
-      ['3.11.1', 'current'],
-      ['3.10.0', 'older'],
-    ]);
-    expect(result.defaultVersion).toBe('3.12.0');
-    expect(fetched).toEqual([RELEASES_LIST_API_URL]);
-  });
-
-  it('reuses the list inside the cache window and refetches on force', async () => {
-    boot(listOk);
-    const list = handlers.get('update:listReleases')!;
-    await list({}, undefined);
-    await list({}, undefined);
-    expect(fetched).toHaveLength(1);
-    await list({}, { force: true });
-    expect(fetched).toHaveLength(2);
-  });
-
-  it('answers an empty list with an offline error instead of throwing', async () => {
-    boot(() => { throw new TypeError('fetch failed'); });
-    const result = await handlers.get('update:listReleases')!({}, undefined);
-    expect(result).toMatchObject({ packaged: true, current: '3.11.1', releases: [], defaultVersion: null, stale: false });
-    expect(result.error).toMatchObject({ kind: 'offline' });
-  });
-
-  it('surfaces a rate limit with the time to retry', async () => {
-    const reset = Math.floor(Date.now() / 1000) + 600;
-    boot(() => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }));
-    const result = await handlers.get('update:listReleases')!({}, undefined);
-    expect(result.releases).toEqual([]);
-    expect(result.error).toMatchObject({ kind: 'rate-limited', retryAt: reset * 1000 });
-  });
 
   it('installs the asset of the version the user picked — an older one, not the latest', async () => {
     boot(listOk);

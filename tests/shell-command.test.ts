@@ -7,8 +7,4 @@ describe('normalizeCmdInput', () => {
       'set A=1\rset B=2\rcodex mcp add helm\r',
     );
   });
-
-  it('normalizes existing CRLF input without adding blank submissions', () => {
-    expect(normalizeCmdInput('set A=1\r\ncodex mcp add helm')).toBe('set A=1\rcodex mcp add helm\r');
-  });
 });

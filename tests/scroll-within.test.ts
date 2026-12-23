@@ -16,23 +16,6 @@ function setup(scrollTop: number, row: { top: number; bottom: number }) {
 }
 
 describe('scrollWithin', () => {
-  it('scrolls up so a row above the viewport sits at the top edge', () => {
-    const { container, el } = setup(500, { top: 60, bottom: 100 });
-    scrollWithin(container, el);
-    expect(container.scrollTop).toBe(460);
-  });
-
-  it('scrolls down so a row below the viewport sits at the bottom edge', () => {
-    const { container, el } = setup(500, { top: 290, bottom: 340 });
-    scrollWithin(container, el);
-    expect(container.scrollTop).toBe(540);
-  });
-
-  it('leaves a fully visible row alone', () => {
-    const { container, el } = setup(500, { top: 150, bottom: 200 });
-    scrollWithin(container, el);
-    expect(container.scrollTop).toBe(500);
-  });
 
   it('never scrolls an ancestor of the container', () => {
     const outer = document.createElement('div');

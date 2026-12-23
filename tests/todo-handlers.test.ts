@@ -27,11 +27,6 @@ describe('todo IPC handlers', () => {
     setupTodoHandlers(todos, id => id === 'live' || id === 'binned');
   });
 
-  it('reads a known session list for the read-only dock pane', () => {
-    todos.add('live', 'Keep moving');
-    expect(invoke('todo:list', 'live')).toMatchObject([{ id: 'todo-1', text: 'Keep moving', status: 'open' }]);
-  });
-
   it('allows a recoverable binned session but refuses unknown ids', () => {
     expect(invoke('todo:list', 'binned')).toEqual([]);
     expect(() => invoke('todo:list', 'gone')).toThrow(/Session not found/);

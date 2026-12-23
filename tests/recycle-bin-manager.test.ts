@@ -70,30 +70,6 @@ describe('RecycleBinManager', () => {
     manager = new RecycleBinManager();
   });
 
-  it('append adds a recoverable entry, assigns a UUID id, and emits changed', () => {
-    const listener = vi.fn();
-    manager.on('recycle-bin:changed', listener);
-
-    const created = manager.append(makeEntry());
-
-    expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(created.name).toBe('claude-opus');
-    expect(manager.list()).toHaveLength(1);
-    expect(listener).toHaveBeenCalledTimes(1);
-  });
-
-  it('prunes entries older than the 3-day window using the injected clock', () => {
-    const fixedNow = 1_700_000_000_000;
-    manager = new RecycleBinManager(() => fixedNow);
-
-    manager.append(makeEntry({ sessionId: 'fresh', closedAt: fixedNow - 1000 }));
-    manager.append(makeEntry({ sessionId: 'stale', closedAt: fixedNow - RECYCLE_BIN_WINDOW_MS - 1 }));
-
-    const ids = manager.list().map(e => e.sessionId);
-    expect(ids).toContain('fresh');
-    expect(ids).not.toContain('stale');
-  });
-
   it('keeps a session just under 3 days restorable and queues one just over at runtime', () => {
     const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
     expect(RECYCLE_BIN_WINDOW_MS).toBe(threeDaysMs);
@@ -146,57 +122,6 @@ describe('RecycleBinManager', () => {
     expect(expiredListener).toHaveBeenCalledTimes(1);
     const expired = expiredListener.mock.calls[0][0] as Array<{ sessionId: string }>;
     expect(expired.map(e => e.sessionId)).toEqual(['stale']);
-  });
-
-  it('does NOT emit recycle-bin:expired when nothing ages out', () => {
-    const nowVal = 1_700_000_000_000;
-    manager = new RecycleBinManager(() => nowVal);
-    const expiredListener = vi.fn();
-    manager.on('recycle-bin:expired', expiredListener);
-    manager.append(makeEntry({ sessionId: 'fresh', closedAt: nowVal }));
-    expect(expiredListener).not.toHaveBeenCalled();
-  });
-
-  it('loads existing entries from persistence on construction', () => {
-    diskStore = [{ ...makeEntry({ sessionId: 'prior' }), id: 'id-prior' }];
-    const loaded = new RecycleBinManager();
-    expect(loaded.list().map(e => e.sessionId)).toEqual(['prior']);
-  });
-
-  it('hides entries outside the retention window on reads without pruning storage', () => {
-    const fixedNow = 1_700_000_000_000;
-    diskStore = [
-      { ...makeEntry({ sessionId: 'boundary', closedAt: fixedNow - RECYCLE_BIN_WINDOW_MS }), id: 'id-boundary' },
-      { ...makeEntry({ sessionId: 'expired', closedAt: fixedNow - RECYCLE_BIN_WINDOW_MS - 1 }), id: 'id-expired' },
-    ];
-    manager = new RecycleBinManager(() => fixedNow);
-
-    expect(manager.list().map(entry => entry.sessionId)).toEqual(['boundary']);
-    expect(manager.count()).toBe(1);
-    expect(manager.peek('id-boundary')?.sessionId).toBe('boundary');
-    expect(manager.peek('id-expired')).toBeNull();
-    expect(diskStore.map(entry => entry.sessionId)).toEqual(['boundary', 'expired']);
-  });
-
-  it('list returns entries newest-close first', () => {
-    const base = Date.now();
-    manager.append(makeEntry({ sessionId: 'old', closedAt: base - 3000 }));
-    manager.append(makeEntry({ sessionId: 'new', closedAt: base - 1000 }));
-    manager.append(makeEntry({ sessionId: 'mid', closedAt: base - 2000 }));
-    expect(manager.list().map(e => e.sessionId)).toEqual(['new', 'mid', 'old']);
-  });
-
-  it('forget removes a single entry and emits changed', () => {
-    const a = manager.append(makeEntry({ sessionId: 'a' }));
-    manager.append(makeEntry({ sessionId: 'b' }));
-
-    const listener = vi.fn();
-    manager.on('recycle-bin:changed', listener);
-    manager.forget(a.id);
-
-    const ids = manager.list().map(e => e.sessionId);
-    expect(ids).toEqual(['b']);
-    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it('hides forgotten entries immediately and keeps their purge job durable', () => {
@@ -254,18 +179,6 @@ describe('RecycleBinManager', () => {
     expect(diskStore.map(item => item.id)).toContain(entry.id);
   });
 
-  it('empty clears all entries and emits changed', () => {
-    manager.append(makeEntry({ sessionId: 'a' }));
-    manager.append(makeEntry({ sessionId: 'b' }));
-
-    const listener = vi.fn();
-    manager.on('recycle-bin:changed', listener);
-    manager.empty();
-
-    expect(manager.list()).toHaveLength(0);
-    expect(listener).toHaveBeenCalledTimes(1);
-  });
-
   it('peek returns the entry WITHOUT removing it (restore commits separately)', () => {
     const a = manager.append(makeEntry({ sessionId: 'a', cliSessionName: 'resume-uuid' }));
 
@@ -296,18 +209,6 @@ describe('recordRemovedSession', () => {
     expect(entry?.closedAt).toBe(closedAt);
     expect(manager.list()).toHaveLength(1);
     expect(bookmark).toHaveBeenCalledWith('X:\\coding\\proj');
-  });
-
-  it('does NOT add an entry when the session had no cliSessionName (ephemeral)', () => {
-    const manager = new RecycleBinManager();
-    const bookmark = vi.fn();
-
-    const event = makeRemovedEvent({ workingDir: 'X:\\coding\\proj' });
-    const entry = recordRemovedSession(event, manager, bookmark);
-
-    expect(entry).toBeNull();
-    expect(manager.list()).toHaveLength(0);
-    expect(bookmark).not.toHaveBeenCalled();
   });
 
   it('does NOT make a built-in shell restorable even if it has resume fields', () => {

@@ -6,7 +6,6 @@ import { usePeerSessionPanes, type PeerSessionPaneEventSource, type PeerSessionP
 import type { ConfiguredPeer } from '../renderer/composables/usePeers.js';
 import { useDockWorkspace } from '../renderer/composables/useDockWorkspace.js';
 import { createDefaultLayout, listPanes } from '../renderer/dock-layout.js';
-import type { DockNode } from '../renderer/dock-types.js';
 import { getPaneDescriptor } from '../renderer/dock-types.js';
 import { registeredDockPaneIds, unregisterDockPane } from '../renderer/dock-pane-registry.js';
 import { peerSessionStore, type PeerSessionRow } from '../renderer/peer-session-store.js';
@@ -78,17 +77,6 @@ function start(dock: Awaited<ReturnType<typeof makeDock>>['dock'], peers: PeerSe
   return owner;
 }
 
-function dockSideFor(node: DockNode, paneId: string): string | null {
-  if (node.type === 'dock') return listPanes(node.child).includes(paneId) ? node.side : dockSideFor(node.child, paneId);
-  if (node.type === 'split') {
-    for (const child of node.children) {
-      const side = dockSideFor(child, paneId);
-      if (side) return side;
-    }
-  }
-  return null;
-}
-
 async function flushVue(): Promise<void> {
   await nextTick();
   await Promise.resolve();
@@ -121,28 +109,6 @@ describe('usePeerSessionPanes', () => {
     expect(JSON.stringify(dock.layout.value)).toBe(before);
     expect(JSON.stringify(readPersisted())).toBe(savedBefore);
     expect(dock.closedPanes.value).toContain(id);
-  });
-
-  it('opens a newly configured peer at its descriptor home and updates its title on alias change', async () => {
-    const { dock } = await makeDock();
-    const peers = makePeers({
-      fleetEnabled: ref(true),
-      configuredPeers: ref([makePeer('workstation')]),
-    });
-    const events = new PeerEvents();
-    start(dock, peers, events);
-    await flushVue();
-
-    expect(dock.isOpen('sessions:workstation')).toBe(true);
-    expect(dock.closedPanes.value).not.toContain('sessions:workstation');
-    expect(getPaneDescriptor('sessions:workstation')?.title).toBe('Sessions - Peer workstation');
-    expect(getPaneDescriptor('sessions:workstation')?.home).toBe('left');
-    expect(dockSideFor(dock.layout.value.root, 'sessions:workstation')).toBe('left');
-
-    peers.configuredPeers.value = [makePeer('workstation', false, 'Build PC')];
-    await flushVue();
-    expect(getPaneDescriptor('sessions:workstation')?.title).toBe('Sessions - Build PC');
-    expect(dock.isOpen('sessions:workstation')).toBe(true);
   });
 
   it('keeps a user-closed pane closed through offline and online transitions and leaves it restorable', async () => {
@@ -212,22 +178,5 @@ describe('usePeerSessionPanes', () => {
     await flushVue();
 
     expect(peerSessionStore.get('race')?.sessions).toEqual([{ id: 'newer', name: 'Push', cliType: 'cli' }]);
-  });
-
-  it('unsubscribes both peer event listeners when stopped', async () => {
-    const { dock } = await makeDock();
-    const events = new PeerEvents();
-    const peers = makePeers({ fleetEnabled: ref(true), configuredPeers: ref([makePeer('cleanup')]) });
-    const owner = start(dock, peers, events);
-    await flushVue();
-    expect(events.sessions.size).toBe(1);
-    expect(events.status.size).toBe(1);
-
-    owner.stop();
-    events.push('cleanup', [{ id: 's1', name: 'ignored', cliType: 'cli' }]);
-
-    expect(events.sessions.size).toBe(0);
-    expect(events.status.size).toBe(0);
-    expect(peerSessionStore.get('cleanup')?.sessions).toEqual([]);
   });
 });

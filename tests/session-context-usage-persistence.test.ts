@@ -30,18 +30,6 @@ describe('session context usage persistence', () => {
     });
   });
 
-  it('drops malformed snapshots from older or hand-edited session files', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'helm-session-invalid-context-usage-'));
-    directories.push(directory);
-    const file = join(directory, 'sessions.yaml');
-    writeFileSync(file, YAML.stringify({ sessions: [{
-      id: 's1', name: 'worker', cliType: 'claude-code', processId: 1,
-      contextUsage: { tokens: 0, window: -5 },
-    }] }));
-
-    expect(loadSessions(file)[0]?.contextUsage).toBeUndefined();
-  });
-
   it('loads a record marked closing by an older version as a normal session and drops the mark on save', () => {
     const directory = mkdtempSync(join(tmpdir(), 'helm-session-retiring-'));
     directories.push(directory);

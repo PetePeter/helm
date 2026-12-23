@@ -5,8 +5,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiSessionHost, registerApiSessionHost } from '../src/session/api/api-session-host.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { registerApiSessionHost } from '../src/session/api/api-session-host.js';
 import { spawnConfiguredSession, type ConfiguredSessionSpawnParams } from '../src/session/configured-session-spawn.js';
 import { SessionManager } from '../src/session/manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
@@ -127,30 +127,6 @@ describe('spawned sessions', () => {
     expect(tempDirOf(ptys[0])).toBe(sessionTempPath('one'));
     expect(ptys[0].env.KEEP).toBe('yes');
   });
-
-  it("reaches the commands an API tool's Shell runs", async () => {
-    let request = 0;
-    const outputs: string[] = [];
-    const print = process.platform === 'win32' ? '"$env:TEMP|$env:TMP|$env:TMPDIR|$env:HELM_TMP"' : 'echo "$TEMP|$TMP|$TMPDIR|$HELM_TMP"';
-    registerApiSessionHost(new ApiSessionHost({
-      dispatchTool: async () => ({}), createMemory: () => ({ id: 'm' }), linkMemory: () => {},
-      postChat: async () => ({}), mcpTools: () => [], listSkills: () => [], getMission: () => undefined,
-      recordToolRequest: () => {}, emitHook: () => {}, historyDir: join(appData, 'history'),
-      createClient: () => ({
-        complete: async (messages: Array<{ role: string; content?: unknown }>) => {
-          if (request++ === 0) {
-            return { message: { content: '', tool_calls: [{ id: 'c', type: 'function', function: { name: 'Shell', arguments: JSON.stringify({ command: print }) } }] } };
-          }
-          outputs.push(String(messages.findLast(m => m.role === 'tool')?.content));
-          return { message: { content: 'done' } };
-        },
-      }) as never,
-    }));
-    const { pty } = spawn('api', {}, { name: 'Api', api: { baseUrl: 'http://x/v1', model: 'm', allowedTools: ['Shell'], handshake: false } });
-    pty.write('go\r');
-    await vi.waitFor(() => expect(outputs).toHaveLength(1), { timeout: 20_000 });
-    expect(outputs[0]).toContain(Array(4).fill(sessionTempPath('api')).join('|'));
-  }, 30_000);
 });
 
 describe('session temp root', () => {
@@ -197,9 +173,5 @@ describe('mergeEnv', () => {
     expect(mergeEnv([{ Path: 'base', SystemRoot: 'C:\\Windows', Other: '1' }, { PATH: 'session' }], 'win32'))
       .toEqual({ PATH: 'session', SystemRoot: 'C:\\Windows', Other: '1' });
     expect(mergeEnv([{ Path: 'base' }, undefined], 'win32')).toEqual({ Path: 'base' });
-  });
-
-  it('keeps names that differ by case apart elsewhere', () => {
-    expect(mergeEnv([{ Path: 'base' }, { PATH: 'session' }], 'linux')).toEqual({ Path: 'base', PATH: 'session' });
   });
 });

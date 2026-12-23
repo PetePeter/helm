@@ -8,7 +8,7 @@
  * server + client so no sockets or timers leak.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterAll, afterEach, beforeAll } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,19 +23,26 @@ vi.mock('../src/utils/logger.js', () => ({
 }));
 
 let dir: string;
+beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'helm-rl-')); });
+afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 const disposers: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
   // Dispose in reverse (clients before servers) so a server's close() is not
   // waiting on a still-connected client.
   for (const d of disposers.splice(0).reverse()) await d();
-  if (dir) rmSync(dir, { recursive: true, force: true });
-  dir = '';
 });
 
+/** Making a key pair is slow, and no test changes one: each named certificate is made once per file. */
+const certs = new Map<string, Promise<{ certPem: string; keyPem: string }>>();
 async function makeCert(name: string) {
-  const c = await getOrCreateSelfSignedCert(join(dir, `${name}.yaml`));
-  return { getCertKey: async () => ({ certPem: c.certPem, keyPem: c.privateKeyPem }) };
+  let made = certs.get(name);
+  if (!made) {
+    made = getOrCreateSelfSignedCert(join(dir, `${name}.yaml`)).then(c => ({ certPem: c.certPem, keyPem: c.privateKeyPem }));
+    certs.set(name, made);
+  }
+  const cert = await made;
+  return { getCertKey: async () => cert };
 }
 
 interface Built {
@@ -112,7 +119,6 @@ const waitFor = async (pred: () => boolean, timeoutMs = 4000): Promise<void> => 
 
 describe('remote-link integration (real mTLS loopback)', () => {
   it('handshake success establishes a bidirectional link', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const psk = Buffer.alloc(32, 42);
     const serverPins = new PinnedCertStore();
     const clientPins = new PinnedCertStore();
@@ -139,7 +145,6 @@ describe('remote-link integration (real mTLS loopback)', () => {
   it('rebinds a busy port once the previous listener releases it (EADDRINUSE retry)', async () => {
     // Guards the live host/port toggle (P-0658): restarting the listener on the
     // SAME port before the OS frees the old socket must retry, not hard-fail.
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const psk = Buffer.alloc(32, 7);
     const cert = await makeCert('rebind');
 
@@ -171,7 +176,6 @@ describe('remote-link integration (real mTLS loopback)', () => {
   });
 
   it('wrong PSK → link refused, no PeerLink emitted', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const serverPins = new PinnedCertStore();
     const clientPins = new PinnedCertStore();
 
@@ -181,17 +185,18 @@ describe('remote-link integration (real mTLS loopback)', () => {
     const { client, clientLinks } = makeClient({
       port: built.port, psk: Buffer.alloc(32, 2), machineId: 'CLIENT', pins: clientPins,
       clientCert: await makeCert('client'),
+      extra: { resolvePsk: () => { handshakes++; return Buffer.alloc(32, 2); } },
     });
+    let handshakes = 0;
     client.connect();
 
-    // Give it time to try + fail.
-    await new Promise(r => setTimeout(r, 800));
+    // A second handshake only starts after the first was refused.
+    await waitFor(() => handshakes >= 2);
     expect(clientLinks.length).toBe(0);
     expect(built.serverLinks.length).toBe(0);
   });
 
   it('cert pin: first pair records; a DIFFERENT server cert on reconnect is hard-refused', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const psk = Buffer.alloc(32, 9);
     const serverPins = new PinnedCertStore();
     const clientPins = new PinnedCertStore();
@@ -223,9 +228,11 @@ describe('remote-link integration (real mTLS loopback)', () => {
     disposers.push(() => built2.stop());
 
     const secondLinks: PeerLink[] = [];
+    const clientCert = await makeCert('client');
+    let dials = 0;
     const client2 = new RemoteLinkClient({
       peerId: 'peer-server', host: '127.0.0.1', port: built.port, machineId: 'CLIENT',
-      getCertKey: (await makeCert('client')).getCertKey, resolvePsk: () => psk,
+      getCertKey: () => { dials++; return clientCert.getCertKey(); }, resolvePsk: () => psk,
       pinnedCertStore: clientPins, onCall: async () => 'y',
       onLink: (l) => secondLinks.push(l),
       authTimeoutMs: 1000, connectTimeoutMs: 2000, baseBackoffMs: 50, maxBackoffMs: 100, rng: () => 0.5,
@@ -233,14 +240,14 @@ describe('remote-link integration (real mTLS loopback)', () => {
     disposers.push(() => client2.dispose());
     client2.connect();
 
-    await new Promise(r => setTimeout(r, 1000));
+    // A third dial means two whole attempts were refused.
+    await waitFor(() => dials >= 3);
     expect(secondLinks.length).toBe(0);
     // Pin unchanged (still the ORIGINAL fingerprint).
     expect(clientPins.get('peer-server')).toBe(pinnedFp);
   });
 
   it('heartbeat: a dead server link goes offline within the pong timeout', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const psk = Buffer.alloc(32, 5);
     const built = await startServer({
       psk, machineId: 'SERVER', pins: new PinnedCertStore(), serverCert: await makeCert('server'),
@@ -261,7 +268,6 @@ describe('remote-link integration (real mTLS loopback)', () => {
   });
 
   it('reconnect: client retries with backoff and reconnects when the server returns', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const psk = Buffer.alloc(32, 8);
     const serverPins = new PinnedCertStore();
     const clientPins = new PinnedCertStore();
@@ -294,7 +300,6 @@ describe('remote-link integration (real mTLS loopback)', () => {
   });
 
   it('ids are not reused across a reconnect (epoch changes)', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'helm-rl-'));
     const psk = Buffer.alloc(32, 11);
     const serverPins = new PinnedCertStore();
     const clientPins = new PinnedCertStore();

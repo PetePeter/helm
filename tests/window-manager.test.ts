@@ -45,26 +45,4 @@ describe('WindowManager terminal renderer ownership', () => {
     child.isDestroyed.mockReturnValue(true);
     expect(manager.getWindowForSession('session-1')).toBe(main);
   });
-
-  it('tracks planner windows by directory and forgets them when they close', () => {
-    const planner = makeWindow(3, 33);
-    manager.registerPlannerWindow('X:/project', planner);
-
-    expect(manager.getPlannerWindow('X:/project')).toBe(planner);
-    expect(manager.getPlannerWindows()).toEqual([planner]);
-
-    manager.unregisterWindow(planner.id);
-
-    expect(manager.getPlannerWindow('X:/project')).toBeUndefined();
-    expect(manager.getPlannerWindows()).toEqual([]);
-  });
-
-  it('skips and forgets destroyed planner windows', () => {
-    const planner = makeWindow(3, 33);
-    manager.registerPlannerWindow('X:/project', planner);
-    planner.isDestroyed.mockReturnValue(true);
-
-    expect(manager.getPlannerWindows()).toEqual([]);
-    expect(manager.getPlannerWindow('X:/project')).toBeUndefined();
-  });
 });

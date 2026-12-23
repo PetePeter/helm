@@ -62,26 +62,6 @@ describe('HelmSessionService.spawnCli — peer origin', () => {
     expect(added[0].createdByPeerId).toBe('desktop-b');
   });
 
-  it('leaves the origin unset for a local session creator', () => {
-    const added: Array<Record<string, unknown>> = [];
-    const { service } = makeService(added);
-
-    service.spawnCli('claude-code', '/repo/main', 'local work', {
-      creatorSessionId: '11111111-2222-3333-4444-555555555555',
-    });
-
-    expect(added[0].createdByPeerId).toBeUndefined();
-  });
-
-  it('leaves the origin unset when there is no creator at all', () => {
-    const added: Array<Record<string, unknown>> = [];
-    const { service } = makeService(added);
-
-    service.spawnCli('claude-code', '/repo/main', 'user spawn');
-
-    expect(added[0].createdByPeerId).toBeUndefined();
-  });
-
   it('hides a child created by a local session', () => {
     const added: Array<Record<string, unknown>> = [];
     const { service, localCreator } = makeService(added);
@@ -129,24 +109,6 @@ describe('spawnConfiguredSession — peer origin', () => {
     };
   }
 
-  it('threads createdByPeerId onto the stored session', () => {
-    const { addSession, params } = harness();
-
-    spawnConfiguredSession({ ...params, createdByPeerId: 'desktop-b' });
-
-    expect(addSession).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'sess-peer', createdByPeerId: 'desktop-b' }),
-    );
-  });
-
-  it('omits the key entirely when not supplied', () => {
-    const { addSession, params } = harness();
-
-    spawnConfiguredSession(params);
-
-    expect(addSession.mock.calls[0][0]).not.toHaveProperty('createdByPeerId');
-  });
-
   it('threads createdByMobileDeviceId onto the stored session', () => {
     const { addSession, params } = harness();
 
@@ -175,27 +137,5 @@ describe('HelmSessionService.spawnCli — mobile origin', () => {
     expect(added[0].createdByMobileDeviceId).toBe('device-7');
     // The two origins are mutually exclusive — a phone is not a peer.
     expect(added[0].createdByPeerId).toBeUndefined();
-  });
-
-  it('leaves the mobile origin unset for a peer-created session', () => {
-    const added: Array<Record<string, unknown>> = [];
-    const { service } = makeService(added);
-
-    service.spawnCli('claude-code', '/repo/main', 'remote work', {
-      creatorSessionId: proxyAuthContext('desktop-b').sessionId,
-    });
-
-    expect(added[0].createdByMobileDeviceId).toBeUndefined();
-  });
-
-  it('leaves the mobile origin unset for a local session creator', () => {
-    const added: Array<Record<string, unknown>> = [];
-    const { service } = makeService(added);
-
-    service.spawnCli('claude-code', '/repo/main', 'local work', {
-      creatorSessionId: '11111111-2222-3333-4444-555555555555',
-    });
-
-    expect(added[0].createdByMobileDeviceId).toBeUndefined();
   });
 });

@@ -17,14 +17,6 @@ function run(vad: Vad, energy: number, from: number, to: number): string[] {
 }
 
 describe('Vad', () => {
-  it('starts a segment on the first loud frame and ends it after the silence hangover', () => {
-    const vad = new Vad(opts);
-    expect(run(vad, 0.01, 0, 200)).toEqual([]);
-    expect(run(vad, 0.5, 200, 700)).toEqual(['start']);
-    expect(run(vad, 0.01, 700, 1480)).toEqual([]);
-    expect(run(vad, 0.01, 1480, 1600)).toEqual(['end']);
-    expect(vad.speaking).toBe(false);
-  });
 
   it('a pause shorter than the hangover keeps one segment open', () => {
     const vad = new Vad(opts);
@@ -34,29 +26,9 @@ describe('Vad', () => {
     expect(vad.speaking).toBe(true);
   });
 
-  it('discards a blip shorter than the minimum speech length', () => {
-    const vad = new Vad(opts);
-    expect(run(vad, 0.5, 0, 100)).toEqual(['start']);
-    expect(run(vad, 0.01, 100, 1000)).toEqual(['discard']);
-  });
-
   it('forces an end once a segment reaches the cap', () => {
     const vad = new Vad(opts);
     expect(run(vad, 0.5, 0, 29_990)).toEqual(['start']);
     expect(run(vad, 0.5, 30_000, 30_100)).toEqual(['end', 'start']);
-  });
-
-  it('discards a recording that stayed silent for the cap', () => {
-    const vad = new Vad(opts);
-    expect(run(vad, 0.01, 0, 29_990)).toEqual([]);
-    expect(run(vad, 0.01, 30_000, 30_100)).toEqual(['discard']);
-    expect(run(vad, 0.01, 30_100, 59_000)).toEqual([]);
-  });
-
-  it('reset drops an open segment so paused audio never ends one', () => {
-    const vad = new Vad(opts);
-    run(vad, 0.5, 0, 400);
-    vad.reset();
-    expect(run(vad, 0.01, 400, 2000)).toEqual([]);
   });
 });

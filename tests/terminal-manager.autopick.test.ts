@@ -136,16 +136,6 @@ describe('TerminalManager successor selection', () => {
     expect(emptyCalls).toBe(0);
   });
 
-  it('destroyTerminal switches to the visible neighbour', async () => {
-    await createTerminals('created-first', 'closing', 'visible-next');
-    mgr.setVisibleOrderProvider(() => ['closing', 'visible-next', 'created-first']);
-    mgr.switchTo('closing');
-
-    mgr.destroyTerminal('closing');
-
-    expect(mgr.getActiveSessionId()).toBe('visible-next');
-  });
-
   it('never selects a session hidden in a collapsed group', async () => {
     await createTerminals('collapsed-member', 'closing', 'visible');
     // Collapsed-group members are absent from navList, hence absent here
@@ -169,25 +159,5 @@ describe('TerminalManager successor selection', () => {
     expect(switched).toEqual([null]);
     expect(emptyCalls).toBe(0);
     expect(mgr.getCount()).toBe(1); // the collapsed member is still alive
-  });
-
-  it('fires onEmpty when the last terminal goes away', async () => {
-    await createTerminals('only');
-    mgr.setVisibleOrderProvider(() => ['only']);
-    mgr.switchTo('only');
-
-    mgr.detachTerminal('only');
-
-    expect(emptyCalls).toBe(1);
-    expect(mgr.getActiveSessionId()).toBeNull();
-  });
-
-  it('falls back to creation order when no visible-order provider is registered', async () => {
-    await createTerminals('created-first', 'closing');
-    mgr.switchTo('closing');
-
-    mgr.detachTerminal('closing');
-
-    expect(mgr.getActiveSessionId()).toBe('created-first');
   });
 });

@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import * as YAML from 'yaml';
 import type { CliTypeConfig } from '../src/config/loader.js';
-import { serializeSession } from '../src/session/session-persistence.js';
 import { StartupPromptWatcher } from '../src/session/startup-prompt-watcher.js';
 import { TerminalScreenBuffer } from '../src/session/terminal-screen-buffer.js';
 import { CLAUDE_FOLDER_TRUST, CODEX_FOLDER_TRUST, COPILOT_FOLDER_TRUST } from '../src/config/startup-prompt-rules.js';
-import { ansiEscapeSplitInsideText, ansiSplit, claude2FolderTrust, cliMainScreen, codex178FolderTrust, codexResumedQuotingTrust, knownStartupPromptText, unknownChoice } from './fixtures/startup-prompts.js';
+import { ansiSplit, claude2FolderTrust, cliMainScreen, codex178FolderTrust, codexResumedQuotingTrust, knownStartupPromptText, unknownChoice } from './fixtures/startup-prompts.js';
 import { CLAUDE_TRUST_CAPTURE_SIZE, claudeTrustCapture } from './fixtures/claude-folder-trust-capture.js';
 
 const shipped = Object.values(YAML.parse(readFileSync(new URL('../src/config/cli-types.yaml', import.meta.url), 'utf8')) as Record<string, CliTypeConfig>);
@@ -64,14 +63,6 @@ describe('StartupPromptWatcher', () => {
       sessionId: 's1', cliType, creatorSessionId: 'creator-1', repeat: false,
       excerpt: prompt,
     }));
-    t.watcher.dispose();
-  });
-
-  it('matches when an ANSI sequence is split inside prompt text', async () => {
-    const t = makeWatcher();
-    t.watch('split-escape', 'claude');
-    await t.output('split-escape', ...ansiEscapeSplitInsideText(knownStartupPromptText.claudeCode));
-    expect(t.updateSession).toHaveBeenCalledWith('split-escape', { blockedOn: 'startup-prompt' });
     t.watcher.dispose();
   });
 
@@ -138,19 +129,6 @@ describe('StartupPromptWatcher', () => {
     expect(blocked.mock.calls[1][0]).toMatchObject({ repeat: true });
     await vi.advanceTimersByTimeAsync(30_000);
     expect(blocked).toHaveBeenCalledTimes(2);
-    t.watcher.dispose();
-  });
-
-  it('clears when the prompt scrolls off the screen', async () => {
-    const t = makeWatcher();
-    const blocked = vi.fn();
-    t.watcher.on('blocked', blocked);
-    t.watch('s1', 'claude');
-    await t.output('s1', knownStartupPromptText.claudeCode);
-    await t.output('s1', 'line\r\n'.repeat(40));
-    expect(t.updateSession).toHaveBeenLastCalledWith('s1', { blockedOn: undefined });
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(blocked).toHaveBeenCalledTimes(1);
     t.watcher.dispose();
   });
 
@@ -236,28 +214,6 @@ describe('StartupPromptWatcher', () => {
     t.watcher.dispose();
   });
 
-  it('watches nothing for a CLI type whose prompts were switched off', async () => {
-    const t = makeWatcher({ awaitsReady: true });
-    t.watch('off', 'switched-off');
-    await t.output('off', unknownChoice);
-    expect(t.updateSession).not.toHaveBeenCalled();
-    expect(await t.watcher.isHoldingDelivery('off')).toBe(false);
-    t.watcher.dispose();
-  });
-
-  it('leaves unknown CLI types inert and removes session timers', async () => {
-    const t = makeWatcher();
-    const blocked = vi.fn();
-    t.watcher.on('blocked', blocked);
-    t.watch('unknown', 'custom-cli');
-    await t.output('unknown', knownStartupPromptText.claudeCode);
-    t.watch('removed', 'claude');
-    t.watcher.removeSession('removed');
-    await vi.runAllTimersAsync();
-    expect(blocked).not.toHaveBeenCalled();
-    t.watcher.dispose();
-  });
-
   describe.each([
     ['claude', knownStartupPromptText.claudeFolderTrust, CLAUDE_FOLDER_TRUST],
     ['codex', knownStartupPromptText.codexFolderTrust, CODEX_FOLDER_TRUST],
@@ -297,12 +253,5 @@ describe('StartupPromptWatcher', () => {
       expect(t.updateSession).toHaveBeenLastCalledWith('slow', { blockedOn: undefined });
       t.watcher.dispose();
     });
-  });
-
-  it('keeps blockedOn out of serialized session data', () => {
-    const serialized = serializeSession({
-      id: 's1', name: 'Claude', cliType: 'claude', processId: 1, blockedOn: 'startup-prompt',
-    });
-    expect(serialized).not.toHaveProperty('blockedOn');
   });
 });

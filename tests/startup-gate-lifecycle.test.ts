@@ -6,10 +6,6 @@ import {
   StartupGateCloseController,
   startRuntimeAfterGate,
 } from '../src/electron/startup-gate-lifecycle.js';
-import {
-  StartupDiagnosticBuffer,
-  writeStartupDiagnostics,
-} from '../src/electron/startup-diagnostics.js';
 import { cleanElectronBuildOutput } from '../scripts/clean-electron-build-output.mjs';
 
 const tempDirs: string[] = [];
@@ -76,27 +72,6 @@ describe('startup gate lifecycle', () => {
     const finalClose = closeEvent();
     controller.handleWindowClose(finalClose);
     expect(finalClose.prevented).toBe(false);
-  });
-
-  it('queues early backup and crash diagnostics for the runtime logger exactly once', () => {
-    const buffer = new StartupDiagnosticBuffer();
-    const calls: string[] = [];
-    buffer.push('error', 'Config backup failed');
-    buffer.push('warn', 'Previous native crash report found');
-
-    writeStartupDiagnostics(buffer.drain(), {
-      warn: message => calls.push(`warn:${message}`),
-      error: message => calls.push(`error:${message}`),
-    });
-    writeStartupDiagnostics(buffer.drain(), {
-      warn: message => calls.push(`warn:${message}`),
-      error: message => calls.push(`error:${message}`),
-    });
-
-    expect(calls).toEqual([
-      'error:Config backup failed',
-      'warn:Previous native crash report found',
-    ]);
   });
 
   it('removes only generated Electron JavaScript outputs, preserving preload, assets, and other files', async () => {

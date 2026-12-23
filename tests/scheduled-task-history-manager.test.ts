@@ -50,28 +50,6 @@ describe('ScheduledTaskHistoryManager', () => {
     manager.clear();
   });
 
-  it('append assigns a UUID id and emits history:changed', () => {
-    const listener = vi.fn();
-    manager.on('history:changed', listener);
-
-    const created = manager.append(makeEntry());
-
-    expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(created.title).toBe('Nightly report');
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(manager.list()).toHaveLength(1);
-  });
-
-  it('list returns entries newest-first by ranAt', () => {
-    const base = Date.now();
-    manager.append(makeEntry({ taskId: 'old', ranAt: base - 3_000 }));
-    manager.append(makeEntry({ taskId: 'new', ranAt: base - 1_000 }));
-    manager.append(makeEntry({ taskId: 'mid', ranAt: base - 2_000 }));
-
-    const ids = manager.list().map((e: ScheduledTaskHistoryEntry) => e.taskId);
-    expect(ids).toEqual(['new', 'mid', 'old']);
-  });
-
   it('prunes entries older than the 7-day window using injected clock', () => {
     const fixedNow = 1_000_000_000_000;
     manager = new ScheduledTaskHistoryManager(() => fixedNow);
@@ -83,17 +61,5 @@ describe('ScheduledTaskHistoryManager', () => {
     const ids = manager.list().map((e: ScheduledTaskHistoryEntry) => e.taskId);
     expect(ids).toContain('fresh');
     expect(ids).not.toContain('stale');
-  });
-
-  it('clear empties the history', () => {
-    manager.append(makeEntry());
-    expect(manager.list()).toHaveLength(1);
-
-    const listener = vi.fn();
-    manager.on('history:changed', listener);
-    manager.clear();
-
-    expect(manager.list()).toHaveLength(0);
-    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

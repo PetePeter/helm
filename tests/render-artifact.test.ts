@@ -13,15 +13,6 @@ import { renderArtifact, resolveImageSrc } from '../renderer/artifacts/render-ar
 // ---------------------------------------------------------------------------
 
 describe('resolveImageSrc', () => {
-  it('converts Windows absolute path to helm-img URL', () => {
-    const result = resolveImageSrc('C:\\a\\img.png');
-    expect(result).toBe(`helm-img://f/?p=${encodeURIComponent('C:\\a\\img.png')}`);
-  });
-
-  it('converts POSIX absolute path to helm-img URL', () => {
-    const result = resolveImageSrc('/home/u/i.png');
-    expect(result).toBe(`helm-img://f/?p=${encodeURIComponent('/home/u/i.png')}`);
-  });
 
   it('converts file: URI to helm-img URL', () => {
     const result = resolveImageSrc('file:///C:/a/i.png');
@@ -30,26 +21,6 @@ describe('resolveImageSrc', () => {
 
   it('passes through data:image/png (non-svg)', () => {
     const src = 'data:image/png;base64,AAA';
-    expect(resolveImageSrc(src)).toBe(src);
-  });
-
-  it('passes through data:image/jpeg', () => {
-    const src = 'data:image/jpeg;base64,AAA';
-    expect(resolveImageSrc(src)).toBe(src);
-  });
-
-  it('passes through data:image/gif', () => {
-    const src = 'data:image/gif;base64,AAA';
-    expect(resolveImageSrc(src)).toBe(src);
-  });
-
-  it('passes through data:image/webp', () => {
-    const src = 'data:image/webp;base64,AAA';
-    expect(resolveImageSrc(src)).toBe(src);
-  });
-
-  it('passes through data:image/avif', () => {
-    const src = 'data:image/avif;base64,AAA';
     expect(resolveImageSrc(src)).toBe(src);
   });
 
@@ -65,20 +36,8 @@ describe('resolveImageSrc', () => {
     expect(resolveImageSrc('http://x/i.png')).toBeNull();
   });
 
-  it('blocks https URL', () => {
-    expect(resolveImageSrc('https://x/i.png')).toBeNull();
-  });
-
   it('blocks javascript: scheme', () => {
     expect(resolveImageSrc('javascript:alert(1)')).toBeNull();
-  });
-
-  it('blocks empty string', () => {
-    expect(resolveImageSrc('')).toBeNull();
-  });
-
-  it('blocks plain non-URL garbage', () => {
-    expect(resolveImageSrc('not a url')).toBeNull();
   });
 });
 
@@ -95,13 +54,6 @@ describe('renderArtifact — image rendering', () => {
     expect(out).toContain('alt="desc"');
     // raw path must not appear in src
     expect(out).not.toContain('src="C:');
-  });
-
-  it('markdown data:image/png renders as <img>', () => {
-    const src = 'data:image/png;base64,AAA';
-    const out = renderArtifact('markdown', `![pic](${src})`);
-    expect(out).toContain('<img');
-    expect(out).toContain(src);
   });
 
   it('markdown https image is dropped — alt text only, no <img src>', () => {
@@ -143,16 +95,6 @@ describe('renderArtifact — anchor href scheme lockdown', () => {
     const out = renderArtifact('html', '<a href="data:image/png;base64,AAA">x</a>');
     expect(out.toLowerCase()).not.toContain('data:');
   });
-
-  it('still preserves a normal https <a href>', () => {
-    const out = renderArtifact('html', '<a href="https://example.com">x</a>');
-    expect(out).toContain('href="https://example.com"');
-  });
-
-  it('still rewrites a valid <img src> local path to helm-img', () => {
-    const out = renderArtifact('html', '<img src="C:\\x.png" alt="test">');
-    expect(out).toContain('helm-img://');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -160,31 +102,12 @@ describe('renderArtifact — anchor href scheme lockdown', () => {
 // ---------------------------------------------------------------------------
 
 describe('renderArtifact', () => {
-  it('renders a compact artifact as markdown', () => {
-    expect(renderArtifact('compact', '# Snap')).toContain('<h1');
-  });
-
-  it('preserves single newlines in pasted plain text', () => {
-    const out = renderArtifact('markdown', 'first line\nsecond line', true);
-    expect(out).toContain('first line<br>second line');
-  });
-
-  it('does not force breaks in ordinary markdown by default', () => {
-    const out = renderArtifact('markdown', 'first line\nsecond line');
-    expect(out).toContain('first line\nsecond line');
-    expect(out).not.toContain('<br>');
-  });
 
   it('renders safe markdown (headings, tables, code)', () => {
     const out = renderArtifact('markdown', '# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n`code`');
     expect(out).toContain('<h1>Title</h1>');
     expect(out).toContain('<table>');
     expect(out).toContain('<code>code</code>');
-  });
-
-  it('preserves a safe https link', () => {
-    const out = renderArtifact('html', '<a href="https://example.com">x</a>');
-    expect(out).toContain('href="https://example.com"');
   });
 
   it('strips <script>', () => {

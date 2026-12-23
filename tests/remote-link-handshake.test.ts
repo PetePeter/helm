@@ -6,7 +6,7 @@
  * binding, timeout).
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterAll, afterEach, beforeAll } from 'vitest';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { runInitiatorHandshake, runResponderHandshake } from '../src/mcp/peer/remote-link-handshake.js';
@@ -47,9 +47,18 @@ async function loopback(): Promise<Harness> {
 }
 
 let dir: string;
-const certFor = async (name: string) => {
-  const cert = await getOrCreateSelfSignedCert(join(dir, `${name}.yaml`));
-  return { pem: cert.certPem, fp: certFingerprint(cert.certPem) };
+beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'helm-hs-')); });
+afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
+
+/** Making a key pair is slow, and no test changes one: each named certificate is made once per file. */
+const certs = new Map<string, Promise<{ pem: string; fp: string }>>();
+const certFor = (name: string) => {
+  let cert = certs.get(name);
+  if (!cert) {
+    cert = getOrCreateSelfSignedCert(join(dir, `${name}.yaml`)).then(c => ({ pem: c.certPem, fp: certFingerprint(c.certPem) }));
+    certs.set(name, cert);
+  }
+  return cert;
 };
 
 describe('remote-link handshake', () => {
@@ -59,14 +68,9 @@ describe('remote-link handshake', () => {
   afterEach(async () => {
     for (const h of harnesses) await h.close();
     harnesses = [];
-    if (dir) rmSync(dir, { recursive: true, force: true });
-    dir = '';
   });
 
-  const setup = () => { dir = mkdtempSync(join(tmpdir(), 'helm-hs-')); };
-
   it('mutual success establishes matching peer identities', async () => {
-    setup();
     const h = await track();
     const initiatorCert = await certFor('init');
     const responderCert = await certFor('resp');
@@ -93,7 +97,6 @@ describe('remote-link handshake', () => {
   });
 
   it('wrong PSK fails both directions', async () => {
-    setup();
     const h = await track();
     const initiatorCert = await certFor('init');
     const responderCert = await certFor('resp');
@@ -112,7 +115,6 @@ describe('remote-link handshake', () => {
   });
 
   it('mismatched channel binding fails', async () => {
-    setup();
     const h = await track();
     const initiatorCert = await certFor('init');
     const responderCert = await certFor('resp');
@@ -130,20 +132,8 @@ describe('remote-link handshake', () => {
     await expect(Promise.all([initP, respP])).rejects.toThrow();
   });
 
-  it('times out when the responder never speaks', async () => {
-    setup();
-    const h = await track();
-    const initiatorCert = await certFor('init');
-    // No responder handshake started → initiator must time out.
-    await expect(runInitiatorHandshake(h.clientWs, {
-      machineId: 'A', selfCertFp: initiatorCert.fp, peerCertFp: 'zz',
-      channelBinding: Buffer.alloc(32, 6), psk: Buffer.alloc(32, 6), timeoutMs: 150,
-    })).rejects.toThrow(/timeout/i);
-  });
-
   // FIX 1 — the cert binding is authoritative (TLS-observed), NOT wire-supplied.
   it('FIX1: matching TLS-observed peer cert fps succeed (positive control)', async () => {
-    setup();
     const h = await track();
     const initiatorCert = await certFor('init');
     const responderCert = await certFor('resp');
@@ -165,7 +155,6 @@ describe('remote-link handshake', () => {
   });
 
   it('FIX1: differing TLS-observed peer cert fps (relay/substitution) fail via MAC mismatch', async () => {
-    setup();
     const h = await track();
     const initiatorCert = await certFor('init');
     const responderCert = await certFor('resp');
@@ -190,39 +179,42 @@ describe('remote-link handshake', () => {
   });
 
   // FIX 2 — the WHOLE handshake shares one deadline (no 2× budget slow-loris).
-  it('FIX2: responder rejects within ~timeoutMs (not 2×) when the peer stalls after hello', async () => {
-    setup();
+  it('FIX2: a hello late in the budget does not restart the deadline', async () => {
     const h = await track();
     const responderCert = await certFor('resp');
     const initiatorCert = await certFor('init');
-    const psk = Buffer.alloc(32, 3);
-    const cb = Buffer.alloc(32, 4);
-    const timeoutMs = 200;
+    const timeoutMs = 5000;
 
-    const start = Date.now();
-    const respP = runResponderHandshake(h.serverWs, {
-      machineId: 'B', selfCertFp: responderCert.fp, peerCertFp: initiatorCert.fp,
-      channelBinding: cb, psk, timeoutMs,
-    });
-    // A "peer" that sends a valid initiator hello then goes silent (never sends
-    // the proof) — maximising the responder's exposure to a per-await budget bug.
-    // Sent AFTER starting the responder so its message listener is attached.
-    h.clientWs.send(JSON.stringify({
-      t: 'hs', step: 'hello', role: 'initiator',
-      machineId: 'A', nonce: Buffer.alloc(32, 1).toString('base64'),
-    }));
+    // Only the clock is faked: the sockets stay real, and their I/O does not run on timers.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      let outcome = 'pending';
+      void runResponderHandshake(h.serverWs, {
+        machineId: 'B', selfCertFp: responderCert.fp, peerCertFp: initiatorCert.fp,
+        channelBinding: Buffer.alloc(32, 4), psk: Buffer.alloc(32, 3), timeoutMs,
+      }).then(() => { outcome = 'ok'; }, (err: Error) => { outcome = err.message; });
 
-    await expect(respP).rejects.toThrow(/timeout/i);
-    const elapsed = Date.now() - start;
+      // The peer says hello with 1 s left, then never sends its proof.
+      await vi.advanceTimersByTimeAsync(timeoutMs - 1000);
+      const responderHello = new Promise<void>(res => h.clientWs.once('message', () => res()));
+      h.clientWs.send(JSON.stringify({
+        t: 'hs', step: 'hello', role: 'initiator',
+        machineId: 'A', nonce: Buffer.alloc(32, 1).toString('base64'),
+      }));
+      // The responder answers only once it is already waiting for the proof.
+      await responderHello;
 
-    // Shared deadline → total budget ≈ timeoutMs. Allow generous slack for CI
-    // but assert it is well under the buggy 2× (which would be ≥400ms).
-    expect(elapsed).toBeLessThan(timeoutMs * 1.8);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(outcome).toBe('pending');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toBe('handshake timeout');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // FIX 3 — a parseable non-handshake frame pre-auth fails the handshake fast.
   it('FIX3: a JSON-RPC-shaped frame during the handshake window rejects promptly', async () => {
-    setup();
     const h = await track();
     const responderCert = await certFor('resp');
     const initiatorCert = await certFor('init');
@@ -243,7 +235,6 @@ describe('remote-link handshake', () => {
   });
 
   it('FIX3: unparseable garbage bytes are ignored (do not fail the handshake)', async () => {
-    setup();
     const h = await track();
     const initiatorCert = await certFor('init');
     const responderCert = await certFor('resp');

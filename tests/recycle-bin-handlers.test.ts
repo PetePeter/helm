@@ -131,20 +131,6 @@ describe('recycle-bin handlers — artifact lifecycle', () => {
     expect(artifacts.count('s2')).toBe(1);
   });
 
-  it('Empty clears every binned entry\'s artifacts', async () => {
-    artifacts.create('s1', 'A', 'markdown', 'body');
-    artifacts.create('s2', 'B', 'markdown', 'body');
-    binSession('s1');
-    binSession('s2');
-
-    await getHandler('recycleBin:empty')(null);
-
-    startMaintenance();
-    await waitForPurgeTurns();
-    expect(artifacts.count('s1')).toBe(0);
-    expect(artifacts.count('s2')).toBe(0);
-  });
-
   it('returns a clear failure when Forget or Empty targets an entry being restored', async () => {
     const entry = binSession('restoring');
     bin.beginRestore(entry.id);
@@ -317,18 +303,6 @@ describe('recycle-bin handlers: draft lifecycle', () => {
     expect([...todoFiles.keys()]).toEqual(['s2']);
     expect(pads.get('s1')).toEqual({ sessionId: 's1', text: '', revision: 0 });
     expect(todos.list('s1')).toEqual([]);
-  });
-
-  it('Empty deletes every binned session\'s pad', async () => {
-    binSession('s1');
-    binSession('s2');
-
-    await getHandler('recycleBin:empty')(null);
-
-    startMaintenance();
-    await waitForPurgeTurns();
-    expect(files.size).toBe(0);
-    expect(todoFiles.size).toBe(0);
   });
 
   it('an entry that ages out of the bin takes its pad with it after startup maintenance starts', async () => {

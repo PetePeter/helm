@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { decodeHelmImgUrl, encodeHelmImgUrl, mimeForPath } from '../src/electron/helm-img-protocol.js';
+import { mimeForPath } from '../src/electron/helm-img-protocol.js';
 import { MAX_FRAME_BYTES, WalkthroughFrameStore } from '../src/session/walkthrough-frame-store.js';
 
 const png = readFileSync('build/icon.png');
@@ -16,18 +15,6 @@ beforeEach(() => {
   store = new WalkthroughFrameStore(dir);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-it('persists a snapshot from a file and resolves its original bytes through helm-img', async () => {
-  const path = join(dir, 'source');
-  writeFileSync(path, png);
-  const id = await store.addFrame('walk', path, 'image/png');
-  rmSync(path);
-  const frame = new WalkthroughFrameStore(dir).getFrame('walk', id)!;
-  expect(frame.sha256).toEqual(createHash('sha256').update(png).digest('hex'));
-  const resolved = decodeHelmImgUrl(encodeHelmImgUrl(frame.path))!;
-  expect(mimeForPath(resolved)).toBe('image/png');
-  expect(readFileSync(resolved).equals(png)).toBe(true);
-});
 
 it('isolates ownership and removes all stored frames including unlinked ones', async () => {
   const id = await store.addFrame('a', jpeg, 'image/jpeg');

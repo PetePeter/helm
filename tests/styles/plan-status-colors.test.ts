@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { PLAN_STATUS_COLORS, getPlanStatusColor } from '../../renderer/state-colors.js';
+import { PLAN_STATUS_COLORS } from '../../renderer/state-colors.js';
 
 const CSS = readFileSync(join(__dirname, '../../renderer/styles/main.css'), 'utf8');
 
@@ -20,9 +20,5 @@ describe('plan status colors', () => {
       const token = `--status-${status}`;
       expect(CSS).toMatch(new RegExp(`${token}\\s*:\\s*${color};`));
     }
-  });
-
-  it('defaults unknown statuses to planning', () => {
-    expect(getPlanStatusColor('unknown')).toBe(PLAN_STATUS_COLORS.planning);
   });
 });

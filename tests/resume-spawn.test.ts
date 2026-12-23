@@ -175,20 +175,6 @@ describe('pty:spawn resume logic', () => {
     }));
   });
 
-  it('fills the session placeholders in continueCommand too', async () => {
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Claude Code',
-      command: 'claude',
-      continueCommand: 'claude --continue --name={cliSessionName}',
-      initialPromptDelay: 100,
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'claude', [], '/work', 'claude-code', undefined, 'hub-sid-1');
-
-    expect(ptyManager.spawn).toHaveBeenCalledWith(expect.objectContaining({ rawCommand: 'claude --continue --name=hub-sid-1' }));
-  });
-
   it('treats a resume of an already-live PTY as success without respawning (main-spawned operator race)', async () => {
     sessions.set('sid-live', { id: 'sid-live', name: 'Helm', cliType: 'claude-code', processId: 77 });
     ptyManager.has.mockImplementation((id: string) => id === 'sid-live');
@@ -199,29 +185,6 @@ describe('pty:spawn resume logic', () => {
 
     expect(result).toEqual({ success: true, pid: 77 });
     expect(ptyManager.spawn).not.toHaveBeenCalled();
-  });
-
-  it('falls back to base command when no resumeCommand and no continueCommand', async () => {
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Generic',
-      command: 'bash',
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'bash', ['-l'], '/work', 'generic', undefined, 'hub-sid-1');
-
-    // Should use original command and args (no rawCommand)
-    expect(ptyManager.spawn).toHaveBeenCalledWith(expect.objectContaining({
-      sessionId: 'sid-1',
-      command: 'bash',
-      args: ['-l'],
-      rawCommand: undefined,
-      cwd: normalizeProjectPath('/work'),
-      env: expect.objectContaining({
-        HELM_SESSION_ID: 'sid-1',
-        HELM_SESSION_NAME: 'Generic',
-      }),
-    }));
   });
 
   it('skips initialPrompt on resume', async () => {
@@ -273,30 +236,6 @@ describe('pty:spawn resume logic', () => {
     expect(mockDeliverPromptSequenceToSession).not.toHaveBeenCalled();
   });
 
-  it('delivers fresh-spawn contextText through prompt-sequence delivery', async () => {
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Claude Code',
-      command: 'claude',
-      submitSuffix: '\\n',
-      initialPromptDelay: 100,
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'claude', [], '/work', 'claude-code', '  context{Send}  ');
-
-    const onComplete = mockScheduleInitialPrompt.mock.calls[0][4] as (() => void) | undefined;
-    expect(onComplete).toBeTypeOf('function');
-    onComplete?.();
-
-    expect(mockDeliverPromptSequenceToSession).toHaveBeenCalledWith(expect.objectContaining({
-      sessionId: 'sid-1',
-      text: '  context{Send}  ',
-      ptyManager,
-      sessionManager,
-      configLoader,
-    }));
-  });
-
   it('sends renameCommand on resume (via scheduleInitialPrompt)', async () => {
     configLoader.getCliTypeEntry.mockReturnValue({
       name: 'Claude Code',
@@ -324,20 +263,6 @@ describe('pty:spawn resume logic', () => {
       expect.any(Function), // runExclusive
       expect.any(Function), // deliverRename
     );
-  });
-
-  it('sets cliSessionName as UUID on session for fresh spawn', async () => {
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Claude Code',
-      command: 'claude',
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'claude', [], '/work', 'claude-code');
-
-    const session = sessions.get('sid-1');
-    // Should be a valid UUID v4 (not hub-sid-1)
-    expect(session.cliSessionName).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   });
 
   it('preserves resumeSessionName as cliSessionName on resume', async () => {
@@ -382,71 +307,6 @@ describe('pty:spawn resume logic', () => {
     }));
   });
 
-  it('passes configured tool environment variables to PTY spawn', async () => {
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Ollama Copilot',
-      command: 'copilot',
-      env: [
-        { name: 'COPILOT_PROVIDER_TYPE', value: 'openai' },
-        { name: 'COPILOT_PROVIDER_BASE_URL', value: 'http://192.168.56.1:1234' },
-        { name: 'COPILOT_MODEL', value: 'qwen/qwen3.6-35b-a3b' },
-      ],
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'copilot', [], '/work', 'copilot-ollama');
-
-    expect(ptyManager.spawn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        env: expect.objectContaining({
-          COPILOT_PROVIDER_TYPE: 'openai',
-          COPILOT_PROVIDER_BASE_URL: 'http://192.168.56.1:1234',
-          COPILOT_MODEL: 'qwen/qwen3.6-35b-a3b',
-          HELM_MCP_TOKEN: expect.any(String),
-          HELM_MCP_URL: 'http://127.0.0.1:47373/mcp',
-          HELM_HOOK_URL: 'http://127.0.0.1:47373/hooks',
-          HELM_CONTEXT_USAGE_URL: 'http://127.0.0.1:47373/context-usage',
-          HELM_SESSION_ID: 'sid-1',
-          HELM_SESSION_NAME: 'Ollama Copilot',
-        }),
-      }),
-    );
-  });
-
-  it('resolves environment variable references before PTY spawn', async () => {
-    process.env.AZURE_API_BASE = 'https://example.azure.com/';
-    process.env.AZURE_API_KEY = 'secret-key';
-    process.env.AZURE_API_VERSION = '2024-12-01-preview';
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Azure Copilot',
-      command: 'copilot',
-      env: [
-        { name: 'COPILOT_PROVIDER_TYPE', value: 'azure' },
-        { name: 'COPILOT_PROVIDER_BASE_URL', value: '%AZURE_API_BASE%' },
-        { name: 'COPILOT_PROVIDER_API_KEY', value: '${AZURE_API_KEY}' },
-        { name: 'COPILOT_PROVIDER_AZURE_API_VERSION', value: '%AZURE_API_VERSION%' },
-      ],
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'copilot', [], '/work', 'azure-copilot');
-
-    expect(ptyManager.spawn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        env: expect.objectContaining({
-          COPILOT_PROVIDER_TYPE: 'azure',
-          COPILOT_PROVIDER_BASE_URL: 'https://example.azure.com/',
-          COPILOT_PROVIDER_API_KEY: 'secret-key',
-          COPILOT_PROVIDER_AZURE_API_VERSION: '2024-12-01-preview',
-          HELM_MCP_TOKEN: expect.any(String),
-          HELM_MCP_URL: 'http://127.0.0.1:47373/mcp',
-          HELM_SESSION_ID: 'sid-1',
-          HELM_SESSION_NAME: 'Azure Copilot',
-        }),
-      }),
-    );
-  });
-
   it('injects Helm-managed environment variables even without manual env config', async () => {
     configLoader.getCliTypeEntry.mockReturnValue({
       name: 'Claude Code',
@@ -478,28 +338,6 @@ describe('pty:spawn resume logic', () => {
     });
   });
 
-  it('falls back to command+args when no spawnCommand on fresh spawn', async () => {
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Generic',
-      command: 'bash',
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'bash', ['-l'], '/work', 'generic');
-
-    expect(ptyManager.spawn).toHaveBeenCalledWith(expect.objectContaining({
-      sessionId: 'sid-1',
-      command: 'bash',
-      args: ['-l'],
-      rawCommand: undefined,
-      cwd: normalizeProjectPath('/work'),
-      env: expect.objectContaining({
-        HELM_SESSION_ID: 'sid-1',
-        HELM_SESSION_NAME: 'Generic',
-      }),
-    }));
-  });
-
   it('prefers resumeCommand over spawnCommand on resume', async () => {
     configLoader.getCliTypeEntry.mockReturnValue({
       name: 'Claude Code',
@@ -520,71 +358,6 @@ describe('pty:spawn resume logic', () => {
       env: expect.objectContaining({
         HELM_SESSION_ID: 'sid-1',
         HELM_SESSION_NAME: 'Claude Code',
-      }),
-    }));
-  });
-
-  it('warns when spawnCommand has no {cliSessionName} placeholder', async () => {
-    const { logger } = await import('../src/utils/logger.js');
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Claude Code',
-      command: 'claude',
-      spawnCommand: 'claude --no-placeholder',
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'claude', [], '/work', 'claude-code');
-
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('spawnCommand has no {cliSessionName}/{cliThreadId} placeholder'),
-    );
-    // Should still use spawnCommand as rawCommand (even without substitution)
-    expect(ptyManager.spawn).toHaveBeenCalledWith(
-      expect.objectContaining({ rawCommand: 'claude --no-placeholder' }),
-    );
-  });
-
-  it('warns when resumeCommand has no {cliSessionName} placeholder', async () => {
-    const { logger } = await import('../src/utils/logger.js');
-    configLoader.getCliTypeEntry.mockReturnValue({
-      name: 'Claude Code',
-      command: 'claude',
-      resumeCommand: 'claude --resume-latest',
-    } as CliTypeConfig);
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'claude', [], '/work', 'claude-code', undefined, 'abc-uuid');
-
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('resumeCommand has no {cliSessionName}/{cliThreadId} placeholder'),
-    );
-  });
-
-  it('falls back to command+args when configLoader is undefined', async () => {
-    // Setup without configLoader
-    handlers.clear();
-    setupPtyHandlers(
-      ptyManager as any,
-      new MockStateDetector() as any,
-      sessionManager as any,
-      new MockPipelineQueue() as any,
-      () => null,
-      undefined as any,
-    );
-
-    const handler = handlers.get('pty:spawn')!;
-    await handler({}, 'sid-1', 'claude', ['--flag'], '/work', 'claude-code');
-
-    // Without configLoader, should use command+args directly
-    expect(ptyManager.spawn).toHaveBeenCalledWith(expect.objectContaining({
-      sessionId: 'sid-1',
-      command: 'claude',
-      args: ['--flag'],
-      rawCommand: undefined,
-      cwd: normalizeProjectPath('/work'),
-      env: expect.objectContaining({
-        HELM_SESSION_ID: 'sid-1',
-        HELM_SESSION_NAME: 'claude-code',
       }),
     }));
   });

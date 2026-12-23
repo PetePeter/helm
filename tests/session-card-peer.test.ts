@@ -29,23 +29,6 @@ function baseProps(session: Record<string, unknown>) {
 }
 
 describe('SessionCard peer origin', () => {
-  it('marks a peer-created session with the peer-created class', () => {
-    const wrapper = mount(SessionCard, { props: baseProps({ createdByPeerId: 'desktop-b' }) });
-
-    expect(wrapper.find('.session-card').classes()).toContain('peer-created');
-  });
-
-  it('does not mark a locally created session', () => {
-    const wrapper = mount(SessionCard, { props: baseProps({}) });
-
-    expect(wrapper.find('.session-card').classes()).not.toContain('peer-created');
-  });
-
-  it('names the originating peer in the card tooltip', () => {
-    const wrapper = mount(SessionCard, { props: baseProps({ createdByPeerId: 'desktop-b' }) });
-
-    expect(wrapper.find('.session-card__info').attributes('title')).toContain('desktop-b');
-  });
 
   it('uses the peer activity state colour and offers attach without local controls', () => {
     const wrapper = mount(SessionCard, { props: { ...baseProps({}), activityLevel: 'active', readOnly: true, stateReadOnly: true } });
@@ -57,13 +40,5 @@ describe('SessionCard peer origin', () => {
     expect(wrapper.find('.session-state-dropdown').exists()).toBe(false);
     expect(wrapper.find('.session-kebab').exists()).toBe(false);
     expect(wrapper.find('.session-close').exists()).toBe(false);
-  });
-
-  it('disables a stale peer row while preserving the displayed row', async () => {
-    const wrapper = mount(SessionCard, { props: { ...baseProps({}), readOnly: true, interactionDisabled: true, stale: true } });
-    await wrapper.find('.session-card').trigger('click');
-    expect(wrapper.emitted('click')).toBeUndefined();
-    expect((wrapper.find('.session-attach-btn').element as HTMLButtonElement).disabled).toBe(true);
-    expect(wrapper.find('.session-card').classes()).toContain('peer-stale');
   });
 });

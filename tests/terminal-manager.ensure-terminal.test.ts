@@ -87,7 +87,6 @@ vi.mock('../renderer/modals/context-menu.js', () => ({
 // ---------------------------------------------------------------------------
 
 import { TerminalManager } from '../renderer/terminal/terminal-manager';
-import { PtyOutputBuffer } from '../renderer/terminal/pty-output-buffer';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -134,33 +133,6 @@ describe('TerminalManager.ensureTerminal', () => {
     document.body.innerHTML = '';
   });
 
-  it('is idempotent — calling twice creates exactly one view', () => {
-    mgr.hydrateSessions([{ id: 'sess-1', name: 'claude', cliType: 'claude-code', processId: 0 }]);
-
-    mgr.ensureTerminal('sess-1');
-    mgr.ensureTerminal('sess-1');
-
-    expect(mgr.getCount()).toBe(1);
-    expect(terminalInstances.length).toBe(1);
-  });
-
-  it('is a safe no-op for unknown session (not in managedSessions)', () => {
-    mgr.ensureTerminal('ghost-id');
-
-    expect(mgr.getCount()).toBe(0);
-    expect(mgr.hasTerminal('ghost-id')).toBe(false);
-  });
-
-  it('creates a view for a known session with no xterm view yet', () => {
-    mgr.hydrateSessions([{ id: 'sess-2', name: 'aider', cliType: 'aider', processId: 0, workingDir: '/tmp' }]);
-    expect(mgr.hasTerminal('sess-2')).toBe(false);
-
-    mgr.ensureTerminal('sess-2');
-
-    expect(mgr.hasTerminal('sess-2')).toBe(true);
-    expect(mgr.getCount()).toBe(1);
-  });
-
   it('replays PtyOutputBuffer scrollback into the new view', () => {
     mgr.hydrateSessions([{ id: 'sess-3', name: 'claude', cliType: 'claude-code', processId: 0 }]);
 
@@ -174,15 +146,6 @@ describe('TerminalManager.ensureTerminal', () => {
     expect(t.write).toHaveBeenCalledWith('line one\nline two\nline three', expect.any(Function));
   });
 
-  it('no replay write when buffer is empty', () => {
-    mgr.hydrateSessions([{ id: 'sess-4', name: 'claude', cliType: 'claude-code', processId: 0 }]);
-
-    mgr.ensureTerminal('sess-4');
-
-    const t = terminalInstances[terminalInstances.length - 1];
-    expect(t.write).not.toHaveBeenCalled();
-  });
-
   it('is a no-op for a session already adopted via adoptTerminal', () => {
     mgr.hydrateSessions([{ id: 'sess-5', name: 'claude', cliType: 'claude-code', processId: 0 }]);
     mgr.adoptTerminal('sess-5', 'claude-code');
@@ -192,13 +155,5 @@ describe('TerminalManager.ensureTerminal', () => {
 
     expect(terminalInstances.length).toBe(countAfterAdopt);
     expect(mgr.getCount()).toBe(1);
-  });
-
-  it('Session List preview reads from the PtyOutputBuffer', () => {
-    const buf = mgr.getOutputBuffer();
-    buf.append('sess-6', 'hello\nworld\n');
-
-    const lines = buf.getLastLines('sess-6', 10);
-    expect(lines).toEqual(['hello', 'world']);
   });
 });

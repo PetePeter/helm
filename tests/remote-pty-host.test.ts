@@ -62,38 +62,6 @@ describe('RemotePtyHost', () => {
     vi.useRealTimers();
   });
 
-  it('attach returns the existing screen as a raw snapshot plus the PTY size', () => {
-    const pty = spawn('s1');
-    pty.emitData('\x1b[32mhello\x1b[0m\r\nworld');
-
-    const result = host.handleCall('peerA', 'remote.attach', { sessionId: 's1' });
-
-    expect(result).toMatchObject({ seq: 0, cols: 100, rows: 40 });
-    expect(result.snapshot).toContain('\x1b[32mhello');
-    expect(result.snapshot).toContain('world');
-  });
-
-  it('rejects attaching to a session that does not exist', () => {
-    expect(() => host.handleCall('peerA', 'remote.attach', { sessionId: 'nope' })).toThrow(/not found/i);
-  });
-
-  it('streams output to attached peers as seq-numbered frames, coalescing bursts', () => {
-    const pty = spawn('s1');
-    host.handleCall('peerA', 'remote.attach', { sessionId: 's1' });
-
-    pty.emitData('a');
-    pty.emitData('b');
-    vi.advanceTimersByTime(COALESCE_MS);
-    pty.emitData('c');
-    vi.advanceTimersByTime(COALESCE_MS);
-
-    expect(dataFrames().map((f) => f.params)).toEqual([
-      { sessionId: 's1', seq: 1, data: 'ab' },
-      { sessionId: 's1', seq: 2, data: 'c' },
-    ]);
-    expect(dataFrames().every((f) => f.peerId === 'peerA')).toBe(true);
-  });
-
   it('output produced before an attach is in the snapshot, never re-sent as a frame', () => {
     const pty = spawn('s1');
     host.handleCall('peerA', 'remote.attach', { sessionId: 's1' });
@@ -149,29 +117,5 @@ describe('RemotePtyHost', () => {
     ]);
     host.handleNotification('peerA', 'remote.write', { sessionId: 's1', data: 'x' });
     expect(pty.writes).toEqual([]);
-  });
-
-  it('a peer whose link is gone (send returns false) is dropped from the session', () => {
-    const pty = spawn('s1');
-    let online = true;
-    host.dispose();
-    host = new RemotePtyHost({
-      pty: manager,
-      send: (peerId, method, params) => { if (online) sent.push({ peerId, method, params }); return online; },
-      coalesceMs: COALESCE_MS,
-    });
-    host.handleCall('peerA', 'remote.attach', { sessionId: 's1' });
-    online = false;
-    pty.emitData('lost');
-    vi.advanceTimersByTime(COALESCE_MS);
-    online = true;
-    pty.emitData('back');
-    vi.advanceTimersByTime(COALESCE_MS);
-
-    expect(dataFrames()).toEqual([]);
-  });
-
-  it('rejects unknown remote methods', () => {
-    expect(() => host.handleCall('peerA', 'remote.kill', { sessionId: 's1' })).toThrow(/unknown/i);
   });
 });

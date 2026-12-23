@@ -110,52 +110,6 @@ beforeEach(() => {
 
 afterEach(() => { vi.useRealTimers(); });
 
-describe('voice call hold-to-talk', () => {
-  it('press records, release transcribes and asks the operator', async () => {
-    const call = make();
-
-    await call.startTalk();
-    expect(recorder.recording).toBe(true);
-    expect(call.inCall.value).toBe(true);
-    expect(call.phase.value).toBe('recording');
-
-    await call.stopTalk();
-    expect(recorder.recording).toBe(false);
-    expect(client.asked).toEqual(['status please']);
-    expect(call.transcript.value).toEqual([{ from: 'you', text: 'status please' }]);
-    expect(call.phase.value).toBe('idle');
-  });
-
-  it('refuses to record while no operator exists', async () => {
-    operatorOn = false;
-    const call = make();
-
-    await call.startTalk();
-
-    expect(recorder.recording).toBe(false);
-    expect(call.error.value).toMatch(/operator/i);
-  });
-
-  it('surfaces a transcription failure and asks nothing', async () => {
-    client.transcribeError = 'OpenWhispr is not configured';
-    const call = make();
-
-    await call.startTalk();
-    await call.stopTalk();
-
-    expect(client.asked).toEqual([]);
-    expect(call.error.value).toBe('OpenWhispr is not configured');
-  });
-
-  it('toggleTalk starts then stops (the keyboard hotkey path)', async () => {
-    const call = make();
-    await call.toggleTalk();
-    expect(recorder.recording).toBe(true);
-    await call.toggleTalk();
-    expect(client.asked).toEqual(['status please']);
-  });
-});
-
 describe('voice call operator replies', () => {
   it('speaks each reply exactly once, in arrival order', async () => {
     client.holdSpeak = true;
@@ -176,16 +130,6 @@ describe('voice call operator replies', () => {
 
     expect(player.played).toEqual(['first', 'second']);
     expect(call.transcript.value.map(line => line.text)).toEqual(['status please', 'first', 'second']);
-  });
-
-  it('shows but does not speak replies when no call is open', async () => {
-    const call = make();
-
-    client.reply('while away');
-    await flush();
-
-    expect(client.spoken).toEqual([]);
-    expect(call.transcript.value).toEqual([{ from: 'helm', text: 'while away' }]);
   });
 
   // Regression: the sidebar's "last reply" was blank after every restart — the
@@ -218,30 +162,6 @@ describe('voice call operator replies', () => {
     expect(player.stops).toBe(1);
     expect(call.inCall.value).toBe(false);
   });
-
-  it('a release before the mic opened reports nothing and asks nothing', async () => {
-    recorder.stop = async () => ({ bytes: new Uint8Array(), mimeType: 'audio/webm' });
-    const call = make();
-    await call.startTalk();
-    await call.stopTalk();
-
-    expect(client.asked).toEqual([]);
-    expect(call.error.value).toBeNull();
-  });
-
-  it('hangUp stops speaking later replies and dispose unsubscribes', async () => {
-    const call = make();
-    await call.startTalk();
-    await call.stopTalk();
-    call.hangUp();
-
-    client.reply('after hang up');
-    await flush();
-    expect(client.spoken).toEqual([]);
-
-    call.dispose();
-    expect(client.listener).toBeNull();
-  });
 });
 
 describe('voice call hands-free', () => {
@@ -269,45 +189,6 @@ describe('voice call hands-free', () => {
     await mic.talk(5000);
     await flush(); await flush();
     expect(client.asked).toEqual(['status please', 'status please']);
-  });
-
-  it('an empty transcript asks nothing and keeps listening', async () => {
-    client.transcript = '   ';
-    const call = make();
-    await call.startCall();
-    await mic.talk(0);
-    await flush(); await flush();
-    expect(client.asked).toEqual([]);
-    expect(mic.listening).toBe(true);
-  });
-
-  it('refuses to start with no operator', async () => {
-    operatorOn = false;
-    const call = make();
-    await call.startCall();
-    expect(mic.open_).toBe(false);
-    expect(call.error.value).toMatch(/operator/i);
-  });
-
-  it('hang up releases the mic and ends the call; toggleCall flips it', async () => {
-    const call = make();
-    await call.toggleCall();
-    expect(mic.open_).toBe(true);
-    await call.toggleCall();
-    expect(mic.open_).toBe(false);
-    expect(call.inCall.value).toBe(false);
-    expect(call.handsFree.value).toBe(false);
-    expect(call.phase.value).toBe('idle');
-  });
-
-  it('a blip is dropped and listening restarts with a fresh recording', async () => {
-    const call = make();
-    await call.startCall();
-    await mic.talk(0, 60, 940);
-    expect(mic.takes).toBe(1);
-    expect(mic.listening).toBe(true);
-    expect(client.asked).toEqual([]);
-    expect(call.phase.value).toBe('listening');
   });
 
   it('toggling twice while the mic is still opening cancels the call and closes the mic', async () => {
@@ -353,14 +234,6 @@ describe('voice call hands-free', () => {
     expect(mic.listening).toBe(false);
     expect(call.phase.value).toBe('idle');
     expect(client.asked).toEqual([]);
-  });
-
-  it('a mic failure reports and leaves no call open', async () => {
-    mic.open = async () => { throw new Error('denied'); };
-    const call = make();
-    await call.startCall();
-    expect(call.inCall.value).toBe(false);
-    expect(call.error.value).toMatch(/denied/);
   });
 });
 

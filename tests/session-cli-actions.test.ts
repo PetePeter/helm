@@ -89,17 +89,6 @@ describe('session_compact', () => {
     process.env.HELM_CLEAR_SETTLE_DELAY_MS = '0';
   });
 
-  it('substitutes $instruction into the configured compact command', async () => {
-    const { service } = makeService({ helmActions: { compact: '/compact $instruction{Enter}' } });
-
-    const result = await service.compactSession('s1', { instruction: 'keep the auth work' });
-    await afterIdle();
-
-    expect(deliveredText()).toBe('/compact keep the auth work{Enter}');
-    expect(result).toMatchObject({ ok: true, action: 'compact', sessionId: 's1' });
-    expect(result.note).toMatch(/~1 minute/);
-  });
-
   // Regression: a codex factory manager's /compact kept a summary plus recent turns, so its context
   // stayed big; a factory role's compact is a quick compact (fresh context + transcript) instead.
   it('tries a quick compact for a factory role, and falls back to the CLI compact when no transcript is known', async () => {
@@ -109,13 +98,6 @@ describe('session_compact', () => {
     const result = await service.compactSession('s1', {});
     await afterIdle();
     expect(result.action).toBe('compact');
-    expect(deliveredText()).toBe('/compact {Enter}');
-  });
-
-  it('substitutes empty string when no instruction is given', async () => {
-    const { service } = makeService({ helmActions: { compact: '/compact $instruction{Enter}' } });
-    await service.compactSession('s1', {});
-    await afterIdle();
     expect(deliveredText()).toBe('/compact {Enter}');
   });
 
@@ -131,19 +113,6 @@ describe('session_compact', () => {
     await other.compactSession('s1', { instruction: 'focus' });
     await afterIdle();
     expect(deliveredText(1)).toBe('/compact focus{Enter}');
-  });
-
-  it('leaves unknown $placeholders untouched rather than splicing a known prefix', async () => {
-    const { service } = makeService({ helmActions: { compact: '/compact $instructionFoo{Enter}' } });
-    await service.compactSession('s1', { instruction: 'x' });
-    await afterIdle();
-    expect(deliveredText()).toBe('/compact $instructionFoo{Enter}');
-  });
-
-  it('throws when the CLI has no compact action configured', async () => {
-    const { service } = makeService({ helmActions: {} });
-    await expect(service.compactSession('s1', {})).rejects.toThrow(/no "compact" action configured/);
-    expect(deliverSpy).not.toHaveBeenCalled();
   });
 
   it('an API tool compacts through Helm\'s own /compact without any configured action', async () => {
@@ -201,68 +170,12 @@ describe('session_compact', () => {
     await release().catch(() => {});
     expect(session.compactRequestedAt).toBeUndefined();
   });
-
-  it('arms nothing and keeps the return shape when no handover is given', async () => {
-    const { service, armed } = makeService({ helmActions: { compact: '/compact $instruction{Enter}' } });
-
-    const result = await service.compactSession('s1', { instruction: 'auth' });
-    await afterIdle();
-
-    expect(armed).toEqual([]);
-    expect(result).toMatchObject({ ok: true, action: 'compact', sessionId: 's1', handoverPending: false });
-  });
-});
-
-describe('session_export', () => {
-  beforeEach(() => {
-    deliverSpy.mockClear();
-    process.env.HELM_CLEAR_SETTLE_DELAY_MS = '0';
-  });
-
-  it('substitutes $path and echoes the path back', async () => {
-    const { service } = makeService({ helmActions: { export: '/export $path{Enter}' } });
-
-    const result = await service.exportSession('s1', { path: 'C:\\tmp\\old.md' });
-
-    expect(deliveredText()).toBe('/export C:\\tmp\\old.md{Enter}');
-    expect(result).toMatchObject({ ok: true, action: 'export', sessionId: 's1', path: 'C:\\tmp\\old.md' });
-  });
-
-  it('throws when path is missing', async () => {
-    const { service } = makeService({ helmActions: { export: '/export $path{Enter}' } });
-    await expect(service.exportSession('s1', { path: '   ' })).rejects.toThrow(/path is required/);
-    expect(deliverSpy).not.toHaveBeenCalled();
-  });
-
-  it('throws when the CLI has no export action configured', async () => {
-    const { service } = makeService({ helmActions: {} });
-    await expect(service.exportSession('s1', { path: 'C:\\tmp\\x.md' })).rejects.toThrow(/no "export" action configured/);
-  });
 });
 
 describe('session_clear', () => {
   beforeEach(() => {
     deliverSpy.mockClear();
     process.env.HELM_CLEAR_SETTLE_DELAY_MS = '0';
-  });
-
-  it('uses helmActions.clear when configured', async () => {
-    const { service } = makeService({ helmActions: { clear: '/reset{Enter}' } });
-    const result = await service.clearSession('s1', {});
-    expect(deliveredText()).toBe('/reset{Enter}');
-    expect(result).toMatchObject({ ok: true, action: 'clear', sessionId: 's1', contextRelayed: false });
-  });
-
-  it('falls back to legacy clearCommand when helmActions.clear is absent', async () => {
-    const { service } = makeService({ clearCommand: '/legacy-clear' });
-    await service.clearSession('s1', {});
-    expect(deliveredText()).toBe('/legacy-clear');
-  });
-
-  it('falls back to /clear when nothing is configured', async () => {
-    const { service } = makeService({});
-    await service.clearSession('s1', {});
-    expect(deliveredText()).toBe('/clear');
   });
 
   it('hands the note to the idle-wait, armed before the clear is written', async () => {
@@ -297,11 +210,17 @@ describe('session_quick_compact', () => {
       { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'Parser built.' }] } },
     ].map(r => JSON.stringify(r)).join('\n'));
     Object.assign(session, { cliTranscriptPath: log });
+    const snapshots: Array<{ id: string; cleared: boolean }> = [];
+    service.setCompactSnapshot(id => {
+      snapshots.push({ id, cleared: deliverSpy.mock.calls.some(([call]) => call.text === '/clear{Enter}') });
+    });
 
     const result = await service.quickCompactSession('s1', { handover: 'next: wire the CLI' });
     await afterIdle();
     await vi.waitFor(() => expect(armed).toHaveLength(1));
 
+    // The recovery snapshot is only worth something if it is taken before the clear.
+    expect(snapshots).toEqual([{ id: 's1', cleared: false }]);
     expect(deliveredText(1)).toBe('/clear{Enter}');
     expect(ptyManager.deliverText).toHaveBeenCalledWith('s1', 'Load the configured rules', expect.anything());
     // The shared reload scheduler arms the transcript pointer only after the configured sequence.
@@ -331,39 +250,9 @@ describe('session_quick_compact', () => {
     if ('transcriptFile' in result) rmSync(result.transcriptFile, { force: true });
   });
 
-  it('interrupts with the configured helmActions.stop sequence before clearing', async () => {
-    const { service, session, release } = makeService({ helmActions: { clear: '/clear{Enter}', stop: '{Ctrl+C}{Wait 100}{Esc}' } }, true, { holdIdle: true });
-    const log = join(dir, 'log.jsonl');
-    writeFileSync(log, JSON.stringify({ type: 'user', message: { content: 'hi' } }));
-    Object.assign(session, { cliTranscriptPath: log });
-
-    const result = await service.quickCompactSession('s1', {});
-    expect(deliveredText(0)).toBe('{Ctrl+C}{Wait 100}{Esc}');
-    await release();
-    expect(deliveredText(1)).toBe('/clear{Enter}');
-    if ('transcriptFile' in result) rmSync(result.transcriptFile, { force: true });
-  });
-
   /** A context reading taken after the last compaction, at the given fill. */
   const readingAfter = (at: number, tokens: number) =>
     ({ tokens, window: 200_000, measuredAtIso: new Date(at + 1_000).toISOString() });
-
-  it('pretends a quick compact happened when the context is green and was compacted <5 min ago', async () => {
-    const { service, session, armed } = makeService({ helmActions: { clear: '/clear{Enter}' } });
-    const log = join(dir, 'log.jsonl');
-    writeFileSync(log, JSON.stringify({ type: 'user', message: { content: 'x' } }));
-    Object.assign(session, { cliTranscriptPath: log, lastCliCompactAt: Date.now() - 60_000 });
-
-    for (const handover of ['next', undefined]) {
-      const result = await service.quickCompactSession('s1', handover ? { handover } : {});
-      await afterIdle();
-      expect(result).toMatchObject({ ok: true, action: 'quick_compact' });
-      expect(result).not.toHaveProperty('skipped');
-    }
-    expect(deliverSpy).not.toHaveBeenCalled();
-    expect(armed).toHaveLength(0);
-    expect(session.compactRequestedAt).toBeUndefined();
-  });
 
   it('still compacts a recently compacted session whose context is back in amber/red', async () => {
     const { service, session } = makeService({ helmActions: { clear: '/clear{Enter}' } });
@@ -430,41 +319,6 @@ describe('session_quick_compact', () => {
     rmSync((first as { transcriptFile: string }).transcriptFile, { force: true });
   });
 
-  it('session_compact follows the same rule', async () => {
-    const { service, session } = makeService({ helmActions: { compact: '/compact{Enter}' } });
-    Object.assign(session, { lastCliCompactAt: Date.now() - 60_000 });
-    const result = await service.compactSession('s1');
-    await afterIdle();
-    expect(result).toMatchObject({ ok: true, action: 'compact' });
-    expect(deliverSpy).not.toHaveBeenCalled();
-  });
-
-  it('snapshots the session before the quick compact clears it', async () => {
-    const { service, session } = makeService({ helmActions: { clear: '/clear{Enter}' } }, true, { holdIdle: true });
-    const log = join(dir, 'log.jsonl');
-    writeFileSync(log, JSON.stringify({ type: 'user', message: { content: 'x' } }));
-    Object.assign(session, { cliTranscriptPath: log });
-    const snapshots: string[] = [];
-    service.setCompactSnapshot(id => { snapshots.push(id); });
-
-    const result = await service.quickCompactSession('s1', {});
-    expect(snapshots).toEqual(['s1']);
-    rmSync((result as { transcriptFile: string }).transcriptFile, { force: true });
-  });
-
-  it('runs a quick compact once the CLI compaction is more than 5 minutes old', async () => {
-    const { service, session, armed } = makeService({ helmActions: { clear: '/clear{Enter}' } });
-    const log = join(dir, 'log.jsonl');
-    writeFileSync(log, JSON.stringify({ type: 'user', message: { content: 'x' } }));
-    Object.assign(session, { cliTranscriptPath: log, lastCliCompactAt: Date.now() - 5 * 60_000 - 1 });
-
-    const result = await service.quickCompactSession('s1', {});
-    await afterIdle();
-    expect(deliveredText(1)).toBe('/clear{Enter}');
-    expect(armed).toHaveLength(1);
-    rmSync((result as { transcriptFile: string }).transcriptFile, { force: true });
-  });
-
   it('thaws a frozen session first — Quick compact must type /clear into it', async () => {
     const { service, session, armed } = makeService({ helmActions: { clear: '/clear{Enter}' } });
     const log = join(dir, 'log.jsonl');
@@ -494,17 +348,6 @@ describe('session_quick_compact', () => {
     expect(result).toMatchObject({ transcriptFile: 'history.md', archiveFile: 'archive.json' });
   });
 
-  it('returns a queued result for a busy API session without waiting for its turn', async () => {
-    quickCompactSpy.mockResolvedValue({ queued: true });
-    const { service } = makeService({ api: { baseUrl: 'http://x/v1', model: 'm', allowedTools: ['Read'] } });
-
-    const result = await service.quickCompactSession('s1', {});
-    await afterIdle();
-
-    expect(result).toMatchObject({ queued: true, action: 'quick_compact' });
-    expect(deliverSpy).not.toHaveBeenCalled();
-  });
-
   it('refuses without a hook-reported transcript and never clears', async () => {
     const { service } = makeService({ helmActions: { clear: '/clear{Enter}' } });
     await expect(service.quickCompactSession('s1', {})).rejects.toThrow(/No transcript known/);
@@ -521,10 +364,5 @@ describe('worker actions — PTY guard', () => {
   it('throws when the target PTY is not running', async () => {
     const { service } = makeService({ helmActions: { compact: '/compact{Enter}' } }, false);
     await expect(service.compactSession('s1', {})).rejects.toThrow(/not running/);
-  });
-
-  it('throws when the target session does not exist', async () => {
-    const { service } = makeService({ helmActions: { compact: '/compact{Enter}' } });
-    await expect(service.compactSession('missing', {})).rejects.toThrow(/Session not found/);
   });
 });

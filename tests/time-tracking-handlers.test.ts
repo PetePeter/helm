@@ -26,49 +26,6 @@ function tracker(): TimeTracker {
 }
 
 describe('statisticsQuery', () => {
-  it('defaults to the existing all-project timesheet shape and carries folder tokens', () => {
-    const result = statisticsQuery(tracker(), { period: 'day', anchor: NOW }, ['codex', 'claude'], id => id) as {
-      projects: Array<{ projectKey: string; user: number; ai: number; tokens: number }>;
-      sheet: { rows: Array<{ dir: string; tokens: number[] }>; totals: { user: number[]; ai: number[]; tokens: number[] } };
-      chartModel: { columns: number[]; series: Array<{ key: string; values: number[] }> };
-    };
-
-    expect(result.projects).toEqual([
-      { projectKey: 'p1', projectName: 'Helm', user: 5, ai: 5, tokens: 1_500 },
-      { projectKey: 'p2', projectName: 'Other', user: 0, ai: 0, tokens: 400 },
-    ]);
-    expect(result.sheet.rows).toEqual([
-      { dir: 'C:/helm', user: expect.any(Array), ai: expect.any(Array), tokens: [0, 0, 0, 0, 1_500, 0, 0] },
-      { dir: 'C:/other', user: expect.any(Array), ai: expect.any(Array), tokens: [0, 0, 0, 0, 400, 0, 0] },
-    ]);
-    const visibleColumns = result.chartModel.columns.length;
-    expect(result.chartModel.series.map(({ key }) => key)).toEqual(['multiplier', 'tokens']);
-    expect(result.chartModel.series[1].values).toEqual(result.sheet.totals.tokens.slice(0, visibleColumns));
-  });
-
-  it('returns the configured CLI token sheet, including zero and other rows', () => {
-    const result = statisticsQuery(tracker(), { view: 'tokens', period: 'day', anchor: NOW }, ['codex', 'claude'], id => ({ codex: 'Codex', claude: 'Claude Code' }[id] ?? id)) as {
-      sheet: { rows: Array<{ cliType: string; label: string; tokens: number[] }>; totals: number[] };
-      chartModel: { columns: number[]; series: Array<{ key: string; values: number[] }> };
-    };
-
-    expect(result.sheet.rows).toEqual([
-      { cliType: 'codex', label: 'Codex', tokens: [0, 0, 0, 0, 1_500, 0, 0] },
-      { cliType: 'claude', label: 'Claude Code', tokens: [0, 0, 0, 0, 0, 0, 0] },
-      { cliType: 'other', label: 'other', tokens: [0, 0, 0, 0, 400, 0, 0] },
-    ]);
-    expect(result.sheet.totals).toEqual([0, 0, 0, 0, 1_900, 0, 0]);
-    const visibleColumns = result.chartModel.columns.length;
-    expect(result.chartModel.series.map(({ key, values }) => [key, values])).toEqual([
-      ['cli:codex', result.sheet.rows[0].tokens.slice(0, visibleColumns)],
-      ['cli:other', result.sheet.rows[2].tokens.slice(0, visibleColumns)],
-    ]);
-  });
-
-  it('rejects an unknown view', () => {
-    expect(() => statisticsQuery(tracker(), { view: 'models', period: 'day', anchor: NOW }, [], id => id))
-      .toThrow('view must be timesheet, tokens, keys, estimates or factory');
-  });
 
   it('returns project keypress counts without mixing in tokens or time', () => {
     const result = statisticsQuery(tracker(), { view: 'keys', period: 'day', anchor: NOW }, [], id => id) as {

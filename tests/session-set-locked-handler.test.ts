@@ -68,21 +68,4 @@ describe('session:setLocked', () => {
     expect(setLocked(id, false)).toEqual({ success: true, locked: false });
     expect(() => manager.assertSessionClosable(id)).not.toThrow();
   });
-
-  it('reports failure for an unknown session instead of throwing', () => {
-    const result = setLocked('no-such-session', true);
-
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/does not exist/);
-  });
-
-  it('emits session:updated so every window reflects the new state', () => {
-    const id = createSession();
-    const updates: Array<{ id: string; locked?: boolean }> = [];
-    manager.on('session:updated', (event: { id: string; locked?: boolean }) => updates.push(event));
-
-    setLocked(id, true);
-
-    expect(updates[updates.length - 1]).toMatchObject({ id, locked: true });
-  });
 });

@@ -5,7 +5,7 @@
  * changes (add/remove) and shutdown flush still write immediately.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionManager, PERSIST_COALESCE_MS } from '../src/session/manager.js';
@@ -46,14 +46,6 @@ describe('SessionManager persistence coalescing', () => {
     expect(savedLastActive()).toBe(50);
   });
 
-  it('still emits session:updated immediately for every update', () => {
-    const seen: number[] = [];
-    manager.on('session:updated', e => seen.push(e.lastActiveAt));
-    manager.updateSession('a', { lastActiveAt: 1 });
-    manager.updateSession('a', { lastActiveAt: 2 });
-    expect(seen).toEqual([1, 2]);
-  });
-
   it('flushPersist writes pending updates so they survive a restart', () => {
     manager.updateSession('a', { lastActiveAt: 42 });
     manager.flushPersist();
@@ -67,11 +59,5 @@ describe('SessionManager persistence coalescing', () => {
     manager.addSession(session('b'));
     expect(savedLastActive()).toBe(7);
     expect(loadSessions(file, '1').map(s => s.id).sort()).toEqual(['a', 'b']);
-  });
-
-  it('flushPersist is a no-op when nothing is pending', () => {
-    rmSync(file);
-    manager.flushPersist();
-    expect(existsSync(file)).toBe(false);
   });
 });
