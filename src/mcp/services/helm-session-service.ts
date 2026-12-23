@@ -663,8 +663,8 @@ export class HelmSessionService {
     };
   }
 
-  claimSessionPlan(sessionRef: string, planId: string) {
-    return this.planService.claimPlan(sessionRef, planId);
+  claimSessionPlan(sessionRef: string, planId: string, readerSessionId?: string) {
+    return this.planService.claimPlan(sessionRef, planId, readerSessionId);
   }
 
   private toSessionSummary(session: SessionInfo, context = this.contextWithLevel(session, 'cached')): SessionSummary {

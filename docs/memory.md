@@ -102,6 +102,36 @@ stateDiagram-v2
 `kind` and by `planId`: notes that plan created or was the last to verify. The
 Memories window filters by kind and links to both plans.
 
+### When the plan closes
+
+A plan is closed when it is done, or archived (rejecting a suggestion archives it).
+
+| Note of the plan | After closing |
+|------------------|---------------|
+| `fact`, `deadend`, `idea`, `unchecked` | unchanged |
+| `guess` | leaves recall, stays stored |
+
+```mermaid
+flowchart LR
+    G[guess] -->|created by| P{plan closed?}
+    P -- no, or no plan --> R[in recall]
+    P -- yes --> S[only by id or planId]
+    S -->|plan_reopen| R
+    S -->|proven: kind fact| R
+```
+
+- **Nothing is written.** Helm asks the plan each time (`src/session/closed-plan-notes.ts`), so every
+  way of closing gives the same result, and reopening brings the guesses back.
+  A plan Helm cannot find counts as open.
+- **Leaves recall:** `memory_search`, `memory_list`, `similar`, and as a linked memory in
+  `memory_get`. **Still there:** `memory_get` by id, `memory_list` with `planId`,
+  `memory_graph`, `memory_export` and the Memories window.
+- **Not the same as dormant.** Reading such a guess does not bring it back, and reopening
+  the plan does not wake a note that was set dormant by hand.
+- A guess belongs to the plan that created it. A guess without a plan is never affected.
+- A direct follow-up plan is told about the notes: see
+  [directory-plans.md](directory-plans.md#handovers-to-follow-up-plans).
+
 ## Notes shared on a plan
 
 What one session on a plan finds out reaches the others while they work, and

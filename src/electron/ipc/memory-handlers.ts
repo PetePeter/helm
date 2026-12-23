@@ -93,8 +93,9 @@ export function setupMemoryHandlers(
     return sessionId;
   };
 
+  // The window shows guesses of closed plans too: hidden, they would look deleted to the user.
   ipcMain.handle('memory:list', (event, sessionId?: unknown) =>
-    service.listMemorySummaries(requireOwner(event, sessionId)));
+    service.listMemorySummaries(requireOwner(event, sessionId), { includeSettled: true }));
   ipcMain.handle('memory:get', (event, id: unknown, sessionId?: unknown) =>
     service.getMemoryRecord(requireOwner(event, sessionId), validateId(id, 'memoryId')));
   ipcMain.handle('memory:search', (event, query: unknown, options?: MemorySearchOptions, sessionId?: unknown) => {
@@ -102,7 +103,7 @@ export function setupMemoryHandlers(
     const safeOptions = options ?? {};
     if (safeOptions.regex !== undefined && typeof safeOptions.regex !== 'boolean') throw new Error('regex must be boolean');
     // No cap: the canvas highlights every match, and hits carry no content.
-    return service.searchMemories(requireOwner(event, sessionId), query, { regex: safeOptions.regex });
+    return service.searchMemories(requireOwner(event, sessionId), query, { regex: safeOptions.regex, includeSettled: true });
   });
   ipcMain.handle('memory:graph-all', (event, sessionId?: unknown) =>
     service.graphAllMemories(requireOwner(event, sessionId)));

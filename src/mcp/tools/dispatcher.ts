@@ -483,7 +483,7 @@ export async function callMcpTool(
       }
       case 'plan_get': {
         const planId = asString(args.uuid, 'uuid is required');
-        return requireResult(service.getPlan(planId), `Plan not found: ${planId}`);
+        return requireResult(service.getPlan(planId, authContext.sessionId), `Plan not found: ${planId}`);
       }
       case 'plan_get_id':
         return service.getPlanIdMapping(asString(args.humanId, 'humanId is required'));
@@ -858,6 +858,7 @@ export async function callMcpTool(
         return service.claimSessionPlan(
           asString(args.sessionId ?? args.name, 'sessionId or name is required'),
           asString(args.planId, 'planId is required'),
+          authContext.sessionId,
         );
       case 'session_info':
         return service.getSessionInfo(authContext);

@@ -174,6 +174,7 @@ vi.mock('../src/session/plan-manager.js', () => ({
     this.on = vi.fn();
     this.claimedPlanFor = vi.fn().mockReturnValue(null);
     this.claimedItemFor = vi.fn().mockReturnValue(null);
+    this.setNotesSource = vi.fn();
   }),
 }));
 

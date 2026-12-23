@@ -1342,6 +1342,10 @@ export class HelmControlService extends EventEmitter {
     return this.requireMemoryService().listMemorySummaries(sessionId, options);
   }
 
+  countOpenGuesses(planId: string): number {
+    return this.requireMemoryService().countOpenGuesses(planId);
+  }
+
   getMemory(sessionId: string, id: string, graphDepth?: number): MemoryTraversal | null {
     return this.requireMemoryService().getMemory(sessionId, id, graphDepth);
   }
@@ -1475,13 +1479,13 @@ export class HelmControlService extends EventEmitter {
     );
   }
 
-  getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
+  getPlan(id: string, readerSessionId?: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
     members: { id: string; name?: string; lead: boolean }[];
     memberCount: number;
   }) | null {
-    return this.planService.getPlan(id, sessionId => this.sessionManager.getSession(sessionId)?.name);
+    return this.planService.getPlan(id, sessionId => this.sessionManager.getSession(sessionId)?.name, readerSessionId);
   }
 
   getPlanIdMapping(humanId: string): { uuid: string; humanId: string } {
@@ -2500,8 +2504,8 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.readSessionTerminal(sessionRef, requestedLines, mode, stripBlankLines, callerSessionId);
   }
 
-  claimSessionPlan(sessionRef: string, planId: string) {
-    return this.sessionService.claimSessionPlan(sessionRef, planId);
+  claimSessionPlan(sessionRef: string, planId: string, readerSessionId?: string) {
+    return this.sessionService.claimSessionPlan(sessionRef, planId, readerSessionId);
   }
 
   // ---------------------------------------------------------------------------

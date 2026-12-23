@@ -157,6 +157,8 @@ export interface MemoryListOptions {
   order?: 'asc' | 'desc';
   /** Re-admit dormant memories — hidden from recall unless asked for. */
   includeDormant?: boolean;
+  /** Also the guesses of closed plans, which recall leaves out: for the user's window and exports. */
+  includeSettled?: boolean;
   kind?: MemoryReadKind;
   /** Notes this plan created or was the last to verify. */
   planId?: string;
@@ -223,6 +225,8 @@ export const MEMORY_SEARCH_LIMIT = 5;
 export interface MemorySearchOptions {
   regex?: boolean;
   includeDormant?: boolean;
+  /** Also the guesses of closed plans, which recall leaves out: for the user's window and exports. */
+  includeSettled?: boolean;
   kind?: MemoryReadKind;
   /** Keep only the best N hits. Absent = every match. */
   limit?: number;

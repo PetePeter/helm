@@ -806,7 +806,7 @@ export function registerIPCHandlers(
     getPlanHandovers: (sessionId) => {
       const manager = registry.findSessionOwner(sessionId)?.planManager;
       const plan = manager?.claimedPlanFor(sessionId) ?? manager?.claimedItemFor(sessionId);
-      return manager && plan ? manager.getHandovers(plan.id) : {};
+      return manager && plan ? manager.getHandovers(plan.id, sessionId) : {};
     },
     getPlanNotes: sessionId => registry.findSessionOwner(sessionId)?.planNotes,
     getStartablePlans: (dirPath, sessionId) => {

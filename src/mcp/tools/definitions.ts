@@ -365,7 +365,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_complete',
     title: 'Complete Plan',
-    description: 'Mark a coding or review plan item as done by UUID. Requires documentation of what was done (minimum 10 characters). Good completion notes summarize implemented behavior, important files changed, tests or review performed, and any remaining risk. Use plan_get_id to convert P-00xx format to UUID.',
+    description: 'Mark a coding or review plan item as done by UUID. Requires documentation of what was done (minimum 10 characters). Good completion notes summarize implemented behavior, important files changed, tests or review performed, and any remaining risk. The handover to direct follow-ups also lists the plan\'s facts, dead ends and unproven guesses; its guesses leave recall until the plan is reopened, and `openGuesses` says how many there are. Use plan_get_id to convert P-00xx format to UUID.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2596,7 +2596,7 @@ export const MCP_TOOLS: McpTool[] = [
           description: 'Defaults to desc (most recent first).',
         },
         kind: { type: 'string', enum: MEMORY_READ_KINDS, description: 'Only this kind; unchecked = notes without a kind.' },
-        planId: { type: 'string', description: 'Only notes this plan (UUID) created or was the last to verify.' },
+        planId: { type: 'string', description: 'Only notes this plan (UUID) created or was the last to verify. Includes its guesses after it closed, which other lists and searches leave out.' },
       },
       additionalProperties: false,
     },

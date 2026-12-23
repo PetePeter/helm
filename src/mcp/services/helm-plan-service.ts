@@ -115,6 +115,7 @@ export class HelmPlanService {
   getPlan(
     id: string,
     sessionNameOf: (sessionId: string) => string | undefined = () => undefined,
+    readerSessionId?: string,
   ): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
@@ -127,7 +128,7 @@ export class HelmPlanService {
     return {
       ...planWithoutSequence,
       ...planClaimMembers(plan, sessionNameOf),
-      ...this.planManager.getHandovers(plan.id),
+      ...this.planManager.getHandovers(plan.id, readerSessionId),
       hasAttachments: this.attachmentManager.list(plan.id).length > 0,
       ...(sequenceId ? { sequenceId } : {}),
     };

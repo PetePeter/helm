@@ -6,6 +6,8 @@ import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dis
 import { HARD_DENY_TOOLS } from '../../src/mcp/peer/inbound-call-gate.js';
 import { branchExists, quarantineRoot, worktreePathFor } from '../../src/session/factory-git.js';
 import { SessionManager } from '../../src/session/manager.js';
+import { MemoryManager } from '../../src/session/memory-manager.js';
+import { isPlanClosed } from '../../src/session/closed-plan-notes.js';
 import { commit, makeFactoryHarness, sh, team } from './factory-harness.js';
 import { holdDir } from './hold-dir.js';
 
@@ -19,11 +21,19 @@ vi.setConfig({ testTimeout: 60_000 });
 describe('factory_merge: a worker into its sequence manager', () => {
   it('merges into the parent\'s branch, then removes worktree and branch, closes the worker and completes the plan', async () => {
     const { h, plan, sm, worker, merge } = await team();
+    const memories = new MemoryManager({
+      resolveSessionProject: () => h.project.id,
+      resolveSessionPlan: () => plan.id,
+      isPlanClosed: id => isPlanClosed(h.planManager.getItem(id)),
+    });
+    memories.createForSession('w', { kind: 'guess', tldr: 'a hunch', content: '' });
+    expect(memories.listRecordsForSession('w')).toHaveLength(1);
     const result = await merge(sm.sessionId, worker.sessionId);
 
     expect(result.ok).toBe(true);
     expect(result).toMatchObject({ handoverMissing: true });
     expect(h.planManager.getItem(plan.id)?.completionNotes).toContain('by factory_merge');
+    expect(memories.listRecordsForSession('w')).toEqual([]); // its open guess left recall, as with plan_complete
     expect(result.steps.map(s => [s.step, s.ok])).toEqual([
       ['merge', true], ['push', true], ['close session', true], ['remove worktree', true], ['delete branch', true], ['reconcile', true], ['complete plan', true],
     ]);

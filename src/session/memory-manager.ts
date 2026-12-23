@@ -6,6 +6,7 @@ import type { MemoryDiagnostic } from './memory-persistence.js';
 import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
 import { isGeneralMemoryCandidate, writeNote, type NoteInput } from './memory-kind-policy.js';
+import { isSettledGuess } from './closed-plan-notes.js';
 import { canDispute, isCorrection, isDisputedPair, markDisputed, settleDisputes, tidyDisputes } from './memory-disputes.js';
 import {
   cloneMemoryRecord,
@@ -41,6 +42,8 @@ export interface MemoryManagerOptions {
    */
   resolveSessionProject?: (sessionId: string) => string | null;
   resolveSessionPlan?: (sessionId: string) => string | null;
+  /** Guesses of a closed plan are left out of recall (see closed-plan-notes.ts). Absent = no plan ever closes. */
+  isPlanClosed?: (planId: string) => boolean;
   /**
    * Sessions that may READ every project's memories (the operator). Writing
    * is untouched: `owns` stays project-fenced, so reading is never owning.
@@ -85,6 +88,7 @@ export class MemoryManager extends EventEmitter {
   private readonly idFactory: () => string;
   private readonly resolveSessionProject?: (sessionId: string) => string | null;
   private readonly resolveSessionPlan?: (sessionId: string) => string | null;
+  private readonly isPlanClosed?: (planId: string) => boolean;
   private readonly canReadAll?: (sessionId: string) => boolean;
   private readonly isProjectShared?: (projectId: string) => boolean;
   private persistenceDiagnostic?: MemoryDiagnostic;
@@ -93,6 +97,7 @@ export class MemoryManager extends EventEmitter {
     super();
     this.resolveSessionProject = options.resolveSessionProject;
     this.resolveSessionPlan = options.resolveSessionPlan;
+    this.isPlanClosed = options.isPlanClosed;
     this.canReadAll = options.canReadAll;
     this.isProjectShared = options.isProjectShared;
     this.persistence = options.persistence;
@@ -147,6 +152,9 @@ export class MemoryManager extends EventEmitter {
   private candidateRecords(includeDormant: boolean): MemoryRecord[] {
     return includeDormant ? this.state.records : this.state.records.filter((record) => record.dormantSince === undefined);
   }
+
+  /** Not a guess whose plan has closed. Asking for one by id does not come through here. */
+  private inRecall = (record: MemoryRecord): boolean => !isSettledGuess(record, this.isPlanClosed);
 
   private scopedRecords(sessionId: string, includeDormant = false): MemoryRecord[] {
     const projectId = this.resolveSessionProject?.(sessionId) ?? null;
@@ -285,8 +293,10 @@ export class MemoryManager extends EventEmitter {
 
   listRecordsForSession(sessionId: string, options: MemoryListOptions = {}): MemoryRecord[] {
     assertSessionId(sessionId);
+    // Asking for a plan's notes asks for its guesses too, closed or not.
+    const everyGuess = options.includeSettled === true || options.planId !== undefined;
     const records = this.readableRecords(sessionId, options.includeDormant)
-      .filter((record) => matchesFilter(record, options))
+      .filter((record) => matchesFilter(record, options) && (everyGuess || this.inRecall(record)))
       .map(cloneMemoryRecord);
     return options.sortBy ? sortRecords(records, options.sortBy, options.order ?? 'desc') : records;
   }
@@ -312,10 +322,14 @@ export class MemoryManager extends EventEmitter {
     return this.traverseForSession(sessionId, rootId, graphDepth, false);
   }
 
-  /** `dormantRoot` also starts from a memory that is set aside; dormant neighbours stay missing. */
-  private traverseForSession(sessionId: string, rootId: string, graphDepth: number, dormantRoot: boolean): MemoryTraversal | null {
-    const scopedRecords = this.findableRecords(sessionId, dormantRoot)
-      .filter((record) => record.id === rootId || record.dormantSince === undefined);
+  /**
+   * `recall` is a session reading: it may start from a memory that is set aside, and guesses of
+   * closed plans stay missing. A graph or export shows those. Dormant neighbours stay missing in both.
+   */
+  private traverseForSession(sessionId: string, rootId: string, graphDepth: number, recall: boolean): MemoryTraversal | null {
+    const scopedRecords = this.findableRecords(sessionId, recall)
+      .filter((record) => record.id === rootId
+        || (record.dormantSince === undefined && (!recall || this.inRecall(record))));
     if (!scopedRecords.some((record) => record.id === rootId)) return null;
     const allowedIds = new Set(scopedRecords.map((record) => record.id));
     return new MemoryGraph({
@@ -350,7 +364,7 @@ export class MemoryManager extends EventEmitter {
   searchForSession(sessionId: string, query: string, options: MemorySearchOptions = {}): MemorySearchResult {
     assertSessionId(sessionId);
     const scopedRecords = this.findableRecords(sessionId, options.includeDormant)
-      .filter((record) => matchesFilter(record, options));
+      .filter((record) => matchesFilter(record, options) && (options.includeSettled === true || this.inRecall(record)));
     const regexMode = options.regex === true;
     const isForeign = this.foreignTo(sessionId);
     const ranked = regexMode
@@ -372,7 +386,7 @@ export class MemoryManager extends EventEmitter {
       .filter((edge) => edge.fromId === id || edge.toId === id)
       .flatMap((edge) => [edge.fromId, edge.toId]));
     const candidates = this.findableRecords(sessionId)
-      .filter((item) => isGeneralMemoryCandidate(item) && item.id !== id && !linked.has(item.id));
+      .filter((item) => isGeneralMemoryCandidate(item) && this.inRecall(item) && item.id !== id && !linked.has(item.id));
     const byId = new Map(candidates.map((item) => [item.id, item]));
     const isForeign = this.foreignTo(sessionId);
     return rankMemories(candidates, `${record.tldr} ${record.content}`, { loose: false })
@@ -626,6 +640,17 @@ export class MemoryManager extends EventEmitter {
 
   listRecords(): MemoryRecord[] {
     return this.state.records.map(cloneMemoryRecord);
+  }
+
+  /** Every note linked to a plan: created or last verified by it. */
+  listPlanRecords(planId: string): MemoryRecord[] {
+    return this.state.records.filter((record) => matchesFilter(record, { planId })).map(cloneMemoryRecord);
+  }
+
+  /** The same, but only what this session could also find with a search. */
+  listPlanRecordsForSession(sessionId: string, planId: string): MemoryRecord[] {
+    assertSessionId(sessionId);
+    return this.findableRecords(sessionId, true).filter((record) => matchesFilter(record, { planId })).map(cloneMemoryRecord);
   }
 
   /** A project's shared knowledge: live ones only. */

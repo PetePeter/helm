@@ -16,7 +16,8 @@ export class HelmSessionPlanService {
     private readonly configLoader: ConfigLoader,
   ) {}
 
-  claimPlan(sessionRef: string, planId: string) {
+  /** `readerSessionId` is the caller, who gets the handover; it may claim for another session. */
+  claimPlan(sessionRef: string, planId: string, readerSessionId?: string) {
     logger.info(`[MCP:Service] claimPlan session=${sessionRef} plan=${planId}`);
     const session = this.findSession(sessionRef);
     if (!session) {
@@ -48,7 +49,7 @@ export class HelmSessionPlanService {
     this.sessionManager.updateSession(session.id, { currentPlanId: plan.id });
     return {
       ok: true as const,
-      ...this.planManager.getHandovers(plan.id),
+      ...this.planManager.getHandovers(plan.id, readerSessionId),
       ...planClaimMembers(plan, id => this.sessionManager.getSession(id)?.name),
     };
   }

@@ -294,6 +294,30 @@ each time. When notes exist, `handovers` contains the plan UUID (`planId`), `hum
 Empty notes, unfinished plans and indirect ancestors are omitted. With no notes, both
 `handovers` and `handoverNotice` are absent.
 
+`notes` ends with what Helm adds from the plan's own memories, when it has any:
+
+```
+Facts and dead ends of this plan:
+- fact <memory id>: "The reconnect timer stops while the PC sleeps"
+Unproven, still only guesses:
+- guess <memory id>: "The old connection is never closed"
+```
+
+- Facts and dead ends the plan created or was the last to verify, at most 10; guesses it
+  created, at most 5. Newest first, then `N more`. One quoted line each, the same as in
+  [notes shared on a plan](memory.md#notes-shared-on-a-plan), so a disputed fact says so.
+- Left out: ideas, notes without a kind, dormant notes, and notes of no or another project.
+- Only for a reader who could find those memories with `memory_search`: a session of the same
+  project, of any project while this one shares its memories, or the operator. Everybody else,
+  and a caller Helm does not know, gets the completion notes alone. For `session_plan_claim`
+  the reader is the caller, not the session it claims for.
+- It is worked out on each read and not stored in the plan. The SessionStart hook has its
+  own limit for all handovers together, so a long completion note can cut this part there;
+  `plan_get` has it in full.
+- `plan_complete` returns `openGuesses` (`count` and `hint`) when guesses are left. It never
+  blocks. An unreadable memory store gives no count and no added text; the plan still closes.
+- What closing does to the notes: [memory.md](memory.md#when-the-plan-closes).
+
 Clear completed keeps a finished plan while any direct follow-up
 is unfinished. The preview counts only eligible plans. `plan_clear_completed` reports
 `archived` and `kept`. Earlier archives already lost their links, so they cannot supply

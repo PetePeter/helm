@@ -86,6 +86,18 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/** The plan is already closed here, so nothing about its notes may fail the call. */
+function openGuessNotice(service: HelmControlService, planId: string): { openGuesses?: { count: number; hint: string } } {
+  try {
+    const count = service.countOpenGuesses(planId);
+    if (!(count > 0)) return {};
+    return { openGuesses: { count, hint: 'These guesses of the plan were never proven and are now left out of recall. '
+      + `See them with memory_list { planId: "${planId}" }; settle one with memory_update: kind "fact" with evidence, or "deadend" with a scope.` } };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * A finished plan is when its lessons are freshest and about to be compacted
  * away, so completion prompts the model to keep what the next session needs.
@@ -479,7 +491,7 @@ export class LocalhostMcpServer {
     }
 
     const otherMembers = (current.members ?? []).filter(member => member.id !== authContext.sessionId);
-    return { followUpPlans, otherMembers, memoryReminder: PLAN_COMPLETE_MEMORY_REMINDER };
+    return { followUpPlans, otherMembers, ...openGuessNotice(service, completed.id), memoryReminder: PLAN_COMPLETE_MEMORY_REMINDER };
   }
 
   private getAuthContext(req: IncomingMessage): AuthContext | null {

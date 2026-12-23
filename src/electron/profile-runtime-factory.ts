@@ -5,6 +5,7 @@ import { getProfilePersistencePaths } from '../session/persistence-paths.js';
 import { ProjectStore } from '../session/project-store.js';
 import { SessionManager } from '../session/manager.js';
 import { PlanManager, type PlanCompletionParticipants } from '../session/plan-manager.js';
+import { describePlanNotes, isPlanClosed } from '../session/closed-plan-notes.js';
 import { attachPlanNotes } from '../session/plan-notes/attach.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
@@ -113,7 +114,13 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     canReadAll: id => sessionManager.getSession(id)?.role === 'operator',
     isProjectShared: projectId => projectStore.getById(projectId)?.memoryPrivate !== true,
     resolveSessionPlan: id => planManager.claimedPlanFor(id)?.id ?? null,
+    isPlanClosed: planId => isPlanClosed(planManager.getItem(planId)),
   });
+  planManager.setNotesSource((plan, readerId) => (
+    // A reader this profile does not know has no project to judge by, so it gets no notes.
+    sessionManager.getSession(readerId)
+      ? describePlanNotes(memoryManager.listPlanRecordsForSession(readerId, plan.id), plan.projectId)
+      : ''));
   const planNotes = attachPlanNotes({ toldFile: paths.planNotesToldFile, memoryManager, planManager, sessionManager });
   const skillManager = new SkillManager(paths.skillsFile);
   const skillAnalyticsManager = new SkillAnalyticsManager(paths.skillAnalyticsFile);

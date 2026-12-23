@@ -4,6 +4,7 @@ import { MemoryAttachmentManager } from '../../session/memory-attachment-manager
 import type { ArtifactTempRegistry } from '../../session/artifact-temp-registry.js';
 import { MemoryExporter } from '../../session/memory-exporter.js';
 import { MemoryManager, type CreateMemoryInput, type UpdateMemoryInput } from '../../session/memory-manager.js';
+import { openGuesses } from '../../session/closed-plan-notes.js';
 import { toMemorySummary, toMemoryView } from '../../types/memory.js';
 import type {
   MemoryAttachment,
@@ -50,6 +51,11 @@ export class HelmMemoryService {
 
   listMemorySummaries(sessionId: string, options: MemoryListOptions = {}): MemorySummary[] {
     return this.memoryManager.listRecordsForSession(sessionId, options).map(toMemorySummary);
+  }
+
+  /** Guesses of a plan that nobody proved, dropped or set aside. */
+  countOpenGuesses(planId: string): number {
+    return openGuesses(this.memoryManager.listPlanRecords(planId)).length;
   }
 
   /** Every owned memory plus the edges between them — what the canvas draws. */
@@ -116,7 +122,7 @@ export class HelmMemoryService {
   ): MemoryExportResult {
     const records = rootId
       ? [this.requireMemory(sessionId, rootId)]
-      : this.memoryManager.listRecordsForSession(sessionId);
+      : this.memoryManager.listRecordsForSession(sessionId, { includeSettled: true });
     const traversals = records
       .map((record) => this.memoryManager.getForSession(sessionId, record.id, graphDepth))
       .filter((traversal): traversal is MemoryTraversal => traversal !== null);
