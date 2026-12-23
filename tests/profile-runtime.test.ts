@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createProfileRuntime } from '../src/electron/profile-runtime-factory.js';
 import { ProfileRuntimeRegistry } from '../src/session/profile-runtime-registry.js';
 import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
-import { loadSessions } from '../src/session/session-persistence.js';
+import { loadSessions, saveSessions } from '../src/session/session-persistence.js';
 import { ConfigLoader } from '../src/config/loader.js';
 import { PtyManager } from '../src/session/pty-manager.js';
 import { etaWhereOf } from '../src/session/eta-tracker.js';
+import { BUILTIN_SHELL_CLI_TYPE } from '../src/types/session.js';
 
 const tempDirs: string[] = [];
 const runtimes: Array<{ dispose(): void }> = [];
@@ -47,6 +48,184 @@ afterEach(() => {
 });
 
 describe('ProfileRuntime', () => {
+  it('keeps every completed member current and queues persisted notices for non-completers', () => {
+    const config = profileDir('plan-members');
+    const globalConfig = profileDir('plan-members-global');
+    const loader = configLoader('A', config, globalConfig);
+    const runtime = createProfileRuntime({
+      userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+    });
+    runtimes.push(runtime);
+    for (const id of ['lead-session', 'member-session']) {
+      runtime.sessionManager.addSession({ id, name: id, cliType: 'test', processId: 10, workingDir: 'X:\\repo' });
+    }
+    const plan = runtime.planManager.create('X:\\repo', 'Shared task', '');
+    runtime.planManager.setState(plan.id, 'coding');
+    runtime.planManager.claimPlan(plan.id, 'lead-session');
+    runtime.planManager.claimPlan(plan.id, 'member-session');
+    runtime.sessionManager.updateSession('lead-session', { currentPlanId: plan.id });
+    runtime.sessionManager.updateSession('member-session', { currentPlanId: plan.id });
+
+    const completed = runtime.planManager.completeItem(plan.id, 'Both sessions finished the task', 'lead-session');
+
+    expect(completed?.sessionClaims).toBeUndefined();
+    expect(runtime.sessionManager.getSession('lead-session')).toMatchObject({ currentPlanId: plan.id });
+    expect(runtime.sessionManager.getSession('member-session')).toMatchObject({
+      currentPlanId: plan.id,
+      pendingPlanCompletionIds: [plan.id],
+    });
+    runtime.planManager.archivePlan(plan.id);
+    expect(runtime.sessionManager.getSession('lead-session')?.currentPlanId).toBe(plan.id);
+    expect(runtime.sessionManager.getSession('member-session')?.currentPlanId).toBe(plan.id);
+  });
+
+  it('releases claims on a real close and keeps them on restore rollback', () => {
+    const config = profileDir('claim-close');
+    const globalConfig = profileDir('claim-close-global');
+    const loader = configLoader('A', config, globalConfig);
+    const runtime = createProfileRuntime({
+      userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+    });
+    runtimes.push(runtime);
+    for (const id of ['leaving', 'remaining', 'rollback']) {
+      runtime.sessionManager.addSession({ id, name: id, cliType: 'test', processId: 10, workingDir: 'X:\\repo' });
+    }
+    const item = runtime.planManager.create('X:\\repo', 'Open task', '');
+    runtime.planManager.setState(item.id, 'coding');
+    runtime.planManager.claimPlan(item.id, 'leaving');
+    runtime.planManager.claimPlan(item.id, 'remaining');
+    runtime.planManager.claimPlan(item.id, 'rollback');
+    runtime.sessionManager.updateSession('remaining', { currentPlanId: item.id });
+    runtime.sessionManager.updateSession('rollback', { currentPlanId: item.id });
+
+    runtime.sessionManager.removeSession('leaving');
+    expect(item.sessionId).toBe('remaining');
+    expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['remaining', 'rollback']);
+
+    runtime.sessionManager.removeSession('rollback', { reason: 'restore-rollback' });
+    expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['remaining', 'rollback']);
+
+    runtime.planManager.archivePlan(item.id);
+    expect(item.sessionClaims).toBeUndefined();
+    expect(runtime.sessionManager.getSession('remaining')?.currentPlanId).toBeUndefined();
+  });
+
+  it('prunes dead claims after a readable session restore and preserves them when the list cannot be read', () => {
+    const config = profileDir('startup-claim-prune');
+    const globalConfig = profileDir('startup-claim-prune-global');
+    const loader = configLoader('A', config, globalConfig);
+    const runtime = createProfileRuntime({
+      userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+    });
+    runtimes.push(runtime);
+
+    const plan = runtime.planManager.create('X:\\repo', 'Restored shared work', '');
+    runtime.planManager.setState(plan.id, 'coding');
+    runtime.planManager.claimPlan(plan.id, 'missing-session');
+    runtime.planManager.claimPlan(plan.id, 'live-session');
+    const updatedAt = plan.updatedAt;
+    saveSessions([{
+      id: 'live-session', name: 'Live', userProfileId: 'A', cliType: 'test', processId: 10, workingDir: 'X:\\repo',
+    }], getProfilePersistencePaths(config).sessionsFile);
+
+    runtime.sessionManager.restoreSessions();
+
+    expect(plan.sessionId).toBe('live-session');
+    expect(plan.sessionClaims?.map(claim => claim.sessionId)).toEqual(['live-session']);
+    expect(plan.updatedAt).toBe(updatedAt);
+
+    const unreadable = runtime.planManager.create('X:\\repo', 'Keep claims on read failure', '');
+    runtime.planManager.setState(unreadable.id, 'coding');
+    runtime.planManager.claimPlan(unreadable.id, 'session-to-preserve');
+    writeFileSync(getProfilePersistencePaths(config).sessionsFile, 'sessions: [\n');
+
+    runtime.sessionManager.restoreSessions();
+
+    expect(unreadable.sessionId).toBe('session-to-preserve');
+    expect(unreadable.sessionClaims?.map(claim => claim.sessionId)).toEqual(['session-to-preserve']);
+  });
+
+  it('does not prune from a partial session list, but ignores valid intentionally filtered rows', () => {
+    const config = profileDir('partial-session-restore');
+    const globalConfig = profileDir('partial-session-restore-global');
+    const loader = configLoader('A', config, globalConfig);
+    const runtime = createProfileRuntime({
+      userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+    });
+    runtimes.push(runtime);
+    const sessionFile = getProfilePersistencePaths(config).sessionsFile;
+
+    const plan = runtime.planManager.create('X:\\repo', 'Partial restore claim', '');
+    runtime.planManager.setState(plan.id, 'coding');
+    runtime.planManager.claimPlan(plan.id, 'missing-session');
+    runtime.planManager.claimPlan(plan.id, 'live-session');
+    writeFileSync(sessionFile, [
+      'sessions:',
+      '  - id: live-session',
+      '    name: Live',
+      '    userProfileId: A',
+      '    cliType: test',
+      '    processId: 10',
+      '    workingDir: X:\\repo',
+      '  - malformed: true',
+    ].join('\n'));
+
+    runtime.sessionManager.restoreSessions();
+
+    expect(plan.sessionClaims?.map(claim => claim.sessionId)).toEqual(['missing-session', 'live-session']);
+
+    writeFileSync(sessionFile, [
+      'sessions:',
+      '  - id: live-session',
+      '    name: Live',
+      '    userProfileId: A',
+      '    cliType: test',
+      '    processId: 10',
+      '    workingDir: X:\\repo',
+      '  - id: shell-session',
+      '    name: Built in shell',
+      '    userProfileId: A',
+      `    cliType: "${BUILTIN_SHELL_CLI_TYPE}"`,
+      '    processId: 0',
+      '  - id: foreign-session',
+      '    name: Other profile',
+      '    userProfileId: B',
+      '    cliType: test',
+      '    processId: 11',
+      '    workingDir: X:\\repo',
+    ].join('\n'));
+
+    runtime.sessionManager.restoreSessions();
+
+    expect(plan.sessionClaims?.map(claim => claim.sessionId)).toEqual(['live-session']);
+  });
+
+  it('clears every member currentPlanId when an unfinished shared plan is archived', () => {
+    const config = profileDir('shared-plan-archive');
+    const globalConfig = profileDir('shared-plan-archive-global');
+    const loader = configLoader('A', config, globalConfig);
+    const runtime = createProfileRuntime({
+      userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+    });
+    runtimes.push(runtime);
+    for (const id of ['member-one', 'member-two']) {
+      runtime.sessionManager.addSession({ id, name: id, cliType: 'test', processId: 10, workingDir: 'X:\\repo' });
+    }
+    const plan = runtime.planManager.create('X:\\repo', 'Shared unfinished task', '');
+    runtime.planManager.setState(plan.id, 'coding');
+    runtime.planManager.claimPlan(plan.id, 'member-one');
+    runtime.planManager.claimPlan(plan.id, 'member-two');
+    runtime.sessionManager.updateSession('member-one', { currentPlanId: plan.id });
+    runtime.sessionManager.updateSession('member-two', { currentPlanId: plan.id });
+
+    runtime.planManager.archivePlan(plan.id);
+
+    expect(plan.sessionId).toBeUndefined();
+    expect(plan.sessionClaims).toBeUndefined();
+    expect(runtime.sessionManager.getSession('member-one')?.currentPlanId).toBeUndefined();
+    expect(runtime.sessionManager.getSession('member-two')?.currentPlanId).toBeUndefined();
+  });
+
   it('detaches scheduled-task listeners when the runtime is disposed', () => {
     const config = profileDir('listener-dispose');
     const globalConfig = profileDir('listener-global');
@@ -57,12 +236,12 @@ describe('ProfileRuntime', () => {
     const planListeners = runtime.planManager.listenerCount('plan:completed');
     const projectListeners = (runtime.projectStore as unknown as { changeListeners: Set<unknown> }).changeListeners.size;
 
-    expect(planListeners).toBe(1);
+    expect(planListeners).toBe(2);
     expect(projectListeners).toBe(1);
 
     runtime.dispose();
 
-    expect(runtime.planManager.listenerCount('plan:completed')).toBe(planListeners - 1);
+    expect(runtime.planManager.listenerCount('plan:completed')).toBe(planListeners - 2);
     expect((runtime.projectStore as unknown as { changeListeners: Set<unknown> }).changeListeners.size)
       .toBe(projectListeners - 1);
   });

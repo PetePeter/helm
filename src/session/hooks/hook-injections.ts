@@ -40,6 +40,13 @@ export const HOOK_INJECTION_DEFINITIONS = [
       'Working plan: {{humanId}} "{{title}}" ({{status}}). Complete it with plan_complete when done; session_plan_claim to put it down or take another.',
   },
   {
+    id: 'planCompletionNotice',
+    label: 'Shared plan completion notice',
+    group: 'Session start',
+    description: 'Shown once to another member after a shared plan is completed. Values: {{humanId}}, {{title}}.',
+    defaultTemplate: 'Shared plan {{humanId}} "{{title}}" has been completed by another session on the plan.',
+  },
+  {
     id: 'planHandovers',
     label: 'Plan handovers',
     group: 'Session start',

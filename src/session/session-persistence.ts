@@ -30,6 +30,9 @@ export function serializeSession(s: SessionInfo): Record<string, unknown> {
     ...(isContextUsageSnapshot(s.contextUsage) ? { contextUsage: s.contextUsage } : {}),
     ...(s.contextHistory?.length ? { contextHistory: s.contextHistory.filter(isContextUsageSample) } : {}),
     ...(s.currentPlanId ? { currentPlanId: s.currentPlanId } : {}),
+    ...(s.pendingPlanCompletionIds?.length
+      ? { pendingPlanCompletionIds: [...new Set(s.pendingPlanCompletionIds.filter(isString))] }
+      : {}),
     // Generic per-provider chat bindings carry forward any provider key this
     // version does not recognise; retired providers are dropped on load.
     ...((): Record<string, unknown> => {
@@ -111,14 +114,18 @@ export function saveSessions(sessions: SessionInfo[], sessionsFile?: string): vo
   }
 }
 
-export function loadSessions(sessionsFile?: string, expectedProfileId?: string): SessionInfo[] {
-  if (!sessionsFile) return [];
+export function loadSessionsWithStatus(
+  sessionsFile?: string,
+  expectedProfileId?: string,
+): { sessions: SessionInfo[]; loaded: boolean } {
+  if (!sessionsFile) return { sessions: [], loaded: false };
   try {
-    if (!existsSync(sessionsFile)) return [];
+    if (!existsSync(sessionsFile)) return { sessions: [], loaded: false };
     const parsed = YAML.parse(readFileSync(sessionsFile, 'utf8')) as unknown;
-    if (!isRecord(parsed) || !Array.isArray(parsed.sessions)) return [];
-    return parsed.sessions
-      .filter(isSessionInfo)
+    if (!isRecord(parsed) || !Array.isArray(parsed.sessions)) return { sessions: [], loaded: false };
+    const validRows = parsed.sessions.filter(isSessionInfo);
+    const loaded = validRows.length === parsed.sessions.length;
+    const sessions = validRows
       .filter(session => session.cliType !== BUILTIN_SHELL_CLI_TYPE)
       .map(session => {
         // Migrated profile-1 sessions predate ownership metadata. A profile
@@ -156,6 +163,13 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
           const samples = Array.isArray(session.contextHistory) ? session.contextHistory.filter(isContextUsageSample) : [];
           if (samples.length) session.contextHistory = samples;
           else delete session.contextHistory;
+        }
+        if (session.pendingPlanCompletionIds !== undefined) {
+          const pending = Array.isArray(session.pendingPlanCompletionIds)
+            ? [...new Set(session.pendingPlanCompletionIds.filter(isString))]
+            : [];
+          if (pending.length) session.pendingPlanCompletionIds = pending;
+          else delete session.pendingPlanCompletionIds;
         }
         if (session.mission !== undefined && !isSessionMission(session.mission)) {
           delete session.mission;
@@ -199,10 +213,15 @@ export function loadSessions(sessionsFile?: string, expectedProfileId?: string):
         return hydrateChatBindings(session);
       })
       .filter(session => expectedProfileId === undefined || session.userProfileId === expectedProfileId);
+    return { sessions, loaded };
   } catch (err) {
     logger.error(`Failed to load sessions: ${err}`);
-    return [];
+    return { sessions: [], loaded: false };
   }
+}
+
+export function loadSessions(sessionsFile?: string, expectedProfileId?: string): SessionInfo[] {
+  return loadSessionsWithStatus(sessionsFile, expectedProfileId).sessions;
 }
 
 export function clearPersistedSessions(sessionsFile?: string): void {

@@ -36,6 +36,8 @@ vi.mock('../src/utils/logger.js', () => ({
 import { HelmSessionService } from '../src/mcp/services/helm-session-service.js';
 import { RuntimeGroupManager } from '../src/session/runtime-group-manager.js';
 import { ArtifactManager } from '../src/session/artifact-manager.js';
+import { PlanManager } from '../src/session/plan-manager.js';
+import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
 import { DraftManager } from '../src/session/draft-manager.js';
 import { TodoManager } from '../src/session/todo-manager.js';
 import type { Draft } from '../src/types/draft.js';
@@ -66,13 +68,17 @@ function setup(patch: Partial<SessionInfo> = {}) {
     getCliTypes: () => [],
     resolveCliType: (ref: string) => (ref === 'codex' ? { id: ref, config: { name: 'Codex', spawnCommand: 'codex' } } : null),
   };
-  let planOwner = patch.currentPlanId ? 'old-sid' : undefined;
-  const planManager = {
-    claimedItemFor: (sessionId: string) => planOwner === sessionId ? { id: patch.currentPlanId } : null,
-    claimPlan: (_id: string, sessionId: string) => { planOwner = sessionId; return true; },
-  };
+  const planManager = new PlanManager(undefined, getProfilePersistencePaths(join(dir, 'config')));
+  if (patch.currentPlanId) {
+    planManager.importItem({
+      id: patch.currentPlanId, dirPath: '/repo/main', title: 'Port the parser', description: '', status: 'ready', createdAt: 1, updatedAt: 1,
+    });
+    planManager.claimPlan(patch.currentPlanId, 'old-sid');
+  }
+  /** Every claimant, so a claim left behind on the other session fails the assertion too. */
+  const planOwner = () => planManager.getItem(patch.currentPlanId!)?.sessionClaims?.map(claim => claim.sessionId).join(',');
   const service = new HelmSessionService(
-    sessionManager as any, { kill: (id: string) => killed.push(id) } as any, configLoader as any, planManager as any,
+    sessionManager as any, { kill: (id: string) => killed.push(id) } as any, configLoader as any, planManager,
   );
   const groups = new RuntimeGroupManager();
   service.setRuntimeGroupManager(groups);
@@ -100,7 +106,7 @@ function setup(patch: Partial<SessionInfo> = {}) {
   });
   pads.set('old-sid', 'todo: lexer', 'user', 0);
   service.setSessionDraftCopier((from, to) => pads.copySession(from, to));
-  return { service, sessions, killed, groups, artifacts, pads, todos, planOwner: () => planOwner };
+  return { service, sessions, killed, groups, artifacts, pads, todos, planOwner };
 }
 
 describe('HelmSessionService.switchCli', () => {

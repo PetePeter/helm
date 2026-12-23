@@ -56,6 +56,31 @@ describe('PlanManager status persistence round trip', () => {
     expect(reloaded.claimedPlanFor('worker-A')?.id).toBe(coding.id);
   });
 
+  it('upgrades a legacy lead beside new members and keeps the lead and unknown fields on disk', () => {
+    const paths = newPaths();
+    const initial = manager(paths);
+    const plan = initial.create('/tmp/plan-legacy-members', 'Shared plan', '');
+    initial.setState(plan.id, 'coding');
+    const file = join(paths.plansDir, readdirSync(paths.plansDir).find(name => name.includes(plan.id))!);
+    const legacy = { ...JSON.parse(readFileSync(file, 'utf8')), sessionId: 'old-lead', extension: { keep: true } };
+    delete legacy.sessionClaims;
+    writeFileSync(file, JSON.stringify(legacy));
+
+    const reloaded = manager(paths);
+    expect(reloaded.getItem(plan.id)?.sessionClaims).toEqual([
+      { sessionId: 'old-lead', claimedAt: legacy.updatedAt },
+    ]);
+    reloaded.claimPlan(plan.id, 'new-member');
+    const final = manager(paths).getItem(plan.id)!;
+
+    expect(final.sessionId).toBe('old-lead');
+    expect(final.sessionClaims).toEqual([
+      { sessionId: 'old-lead', claimedAt: legacy.updatedAt },
+      expect.objectContaining({ sessionId: 'new-member' }),
+    ]);
+    expect(final.extension).toEqual({ keep: true });
+  });
+
   it('preserves blocked stateInfo across a reload', () => {
     const dir = '/tmp/plan-status-roundtrip-blocked';
     const paths = newPaths();

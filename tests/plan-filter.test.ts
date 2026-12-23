@@ -130,11 +130,14 @@ describe('HelmPlanService plan listing filters', () => {
   it("listPlans with filter 'startable' returns the frontier only", () => {
     const first = pm.create(dir, 'First', 'desc');
     const second = pm.create(dir, 'Second', 'desc');
+    const claimed = pm.create(dir, 'Claimed', 'desc');
     pm.addDependency(first.id, second.id); // second blocked by first
+    pm.claimPlan(claimed.id, 'worker');
 
     const ids = service.listPlans(dir, 'startable').map(i => i.id);
     expect(ids).toContain(first.id);
     expect(ids).not.toContain(second.id);
+    expect(ids).not.toContain(claimed.id);
   });
 
   it('plansSummary honours the filter and still resolves blockedBy humanIds', () => {
@@ -170,7 +173,25 @@ describe('HelmPlanService plan listing filters', () => {
     const row = summary.find(s => s.id === claimed.id)!;
     expect(row.sessionId).toBe('s-1');
     expect(row.sessionName).toBe('worker');
+    expect(row.members).toEqual([{ id: 's-1', name: 'worker', lead: true }]);
+    expect(row.memberCount).toBe(1);
     expect(summary.find(s => s.id === loose.id)).not.toHaveProperty('sessionId');
+  });
+
+  it('plan_get returns every member and identifies the lead', () => {
+    const claimed = pm.create(dir, 'Shared', 'desc');
+    pm.claimPlan(claimed.id, 's-lead');
+    pm.claimPlan(claimed.id, 's-member');
+
+    const fullService = new HelmPlanService(pm, {} as never, { list: () => [] } as never);
+    const plan = fullService.getPlan(claimed.id, id => ({ 's-lead': 'Leader', 's-member': 'Worker' }[id]));
+
+    expect(plan?.sessionId).toBe('s-lead');
+    expect(plan?.members).toEqual([
+      { id: 's-lead', name: 'Leader', lead: true },
+      { id: 's-member', name: 'Worker', lead: false },
+    ]);
+    expect(plan?.memberCount).toBe(2);
   });
 
   it('plansSummary keeps the claim but drops the name of a session that is gone', () => {

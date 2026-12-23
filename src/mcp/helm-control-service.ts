@@ -1540,8 +1540,10 @@ export class HelmControlService extends EventEmitter {
   getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
+    members: { id: string; name?: string; lead: boolean }[];
+    memberCount: number;
   }) | null {
-    return this.planService.getPlan(id);
+    return this.planService.getPlan(id, sessionId => this.sessionManager.getSession(sessionId)?.name);
   }
 
   getPlanIdMapping(humanId: string): { uuid: string; humanId: string } {
@@ -1576,8 +1578,8 @@ export class HelmControlService extends EventEmitter {
     return this.planService.deletePlan(id);
   }
 
-  completePlan(id: string, completionNotes?: string): PlanItem | null {
-    return this.planService.completePlan(id, completionNotes);
+  completePlan(id: string, completionNotes?: string, completedBySessionId?: string): PlanItem | null {
+    return this.planService.completePlan(id, completionNotes, completedBySessionId);
   }
 
   reopenPlan(id: string): { ok: true } {

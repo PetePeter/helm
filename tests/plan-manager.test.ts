@@ -896,7 +896,9 @@ describe('PlanManager', () => {
     it('getStartableForDirectory returns only startable items', () => {
       const a = pm.create('/d', 'A', '');
       const b = pm.create('/d', 'B', '');
+      const claimed = pm.create('/d', 'Claimed', '');
       pm.addDependency(a.id, b.id);
+      pm.claimPlan(claimed.id, 's1');
 
       const startable = pm.getStartableForDirectory('/d');
       expect(startable).toHaveLength(1);
@@ -1443,6 +1445,235 @@ describe('PlanManager', () => {
   // ─── claimed item lookups ───────────────────────────────
 
   describe('claimed item lookups', () => {
+    it('keeps the first claimant as lead and records later claim times without touching updatedAt', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      pm.setState(item.id, 'coding');
+      const originalUpdatedAt = item.updatedAt;
+      const now = vi.spyOn(Date, 'now')
+        .mockReturnValueOnce(100)
+        .mockReturnValueOnce(200)
+        .mockReturnValueOnce(300);
+
+      expect(pm.claimPlan(item.id, 'lead')).toBe(true);
+      expect(pm.claimPlan(item.id, 'member')).toBe(true);
+      expect(pm.claimPlan(item.id, 'lead')).toBe(true);
+
+      expect(item.sessionId).toBe('lead');
+      expect(item.sessionClaims).toEqual([
+        { sessionId: 'lead', claimedAt: 300 },
+        { sessionId: 'member', claimedAt: 200 },
+      ]);
+      expect(item.updatedAt).toBe(originalUpdatedAt);
+      now.mockRestore();
+    });
+
+    it('uses a member claim time when selecting the current plan', () => {
+      const older = pm.create('/proj', 'Earlier plan', '');
+      pm.setState(older.id, 'coding');
+      older.updatedAt = 100;
+      const newer = pm.create('/proj', 'Later plan', '');
+      pm.setState(newer.id, 'coding');
+      newer.updatedAt = 150;
+      older.sessionId = 'lead';
+      older.sessionClaims = [
+        { sessionId: 'lead', claimedAt: 90 },
+        { sessionId: 'member', claimedAt: 200 },
+      ];
+      newer.sessionId = 'other-lead';
+      newer.sessionClaims = [
+        { sessionId: 'other-lead', claimedAt: 120 },
+        { sessionId: 'member', claimedAt: 160 },
+      ];
+
+      expect(pm.claimedPlanFor('member')?.id).toBe(older.id);
+      expect(pm.getDoingForSession('member').map(plan => plan.id)).toEqual([older.id, newer.id]);
+    });
+
+    it('refreshes a re-claim time without changing seniority or updatedAt', () => {
+      const older = pm.create('/proj', 'Earlier plan', '');
+      pm.setState(older.id, 'coding');
+      older.updatedAt = 100;
+      older.sessionId = 'lead';
+      older.sessionClaims = [
+        { sessionId: 'lead', claimedAt: 10 },
+        { sessionId: 'member', claimedAt: 20 },
+      ];
+      const newer = pm.create('/proj', 'Newer plan', '');
+      pm.setState(newer.id, 'coding');
+      newer.updatedAt = 200;
+      newer.sessionId = 'other';
+      newer.sessionClaims = [
+        { sessionId: 'other', claimedAt: 30 },
+        { sessionId: 'member', claimedAt: 40 },
+      ];
+      const originalUpdatedAt = older.updatedAt;
+      const now = vi.spyOn(Date, 'now').mockReturnValue(300);
+
+      pm.claimPlan(older.id, 'member');
+
+      expect(older.sessionClaims?.map(claim => claim.sessionId)).toEqual(['lead', 'member']);
+      expect(older.sessionClaims?.[1].claimedAt).toBe(300);
+      expect(older.updatedAt).toBe(originalUpdatedAt);
+      expect(pm.claimedPlanFor('member')?.id).toBe(older.id);
+      now.mockRestore();
+    });
+
+    it('promotes the next member when a session leaves and releases the last member without changing status', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      pm.setState(item.id, 'coding');
+      item.sessionId = 'lead';
+      item.sessionClaims = [
+        { sessionId: 'lead', claimedAt: 10 },
+        { sessionId: 'member', claimedAt: 20 },
+      ];
+      const originalUpdatedAt = item.updatedAt;
+
+      expect(pm.releaseClaim(item.id, 'lead')).toBe(true);
+      expect(item.sessionId).toBe('member');
+      expect(item.sessionClaims).toEqual([{ sessionId: 'member', claimedAt: 20 }]);
+      expect(item.status).toBe('coding');
+      expect(item.updatedAt).toBe(originalUpdatedAt);
+
+      expect(pm.releaseClaim(item.id, 'member')).toBe(true);
+      expect(item.sessionId).toBeUndefined();
+      expect(item.sessionClaims).toBeUndefined();
+      expect(item.status).toBe('coding');
+      expect(item.updatedAt).toBe(originalUpdatedAt);
+    });
+
+    it('replaces a transferred member in place and restores its exact place with later members intact', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      item.sessionId = 'lead';
+      item.sessionClaims = [
+        { sessionId: 'lead', claimedAt: 10 },
+        { sessionId: 'source', claimedAt: 20 },
+        { sessionId: 'other', claimedAt: 30 },
+      ];
+
+      const transfer = pm.replaceClaim(item.id, 'source', 'successor');
+      expect(item.sessionId).toBe('lead');
+      expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['lead', 'successor', 'other']);
+      pm.claimPlan(item.id, 'joined-during-handoff');
+      expect(pm.restoreClaimTransfer(item.id, 'source', 'successor', transfer!)).toBe(true);
+
+      expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual([
+        'lead', 'source', 'other', 'joined-during-handoff',
+      ]);
+    });
+
+    it('does not duplicate an existing transfer target and restores it after rollback', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      item.sessionId = 'lead';
+      item.sessionClaims = [
+        { sessionId: 'lead', claimedAt: 10 },
+        { sessionId: 'target', claimedAt: 20 },
+        { sessionId: 'source', claimedAt: 30 },
+      ];
+
+      const transfer = pm.replaceClaim(item.id, 'source', 'target');
+      expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['lead', 'target']);
+      pm.restoreClaimTransfer(item.id, 'source', 'target', transfer!);
+
+      expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['lead', 'target', 'source']);
+      expect(item.sessionClaims?.[1].claimedAt).toBe(20);
+    });
+
+    it('moves an existing target into the source member’s earlier position', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      item.sessionId = 'source';
+      item.sessionClaims = [
+        { sessionId: 'source', claimedAt: 10 },
+        { sessionId: 'target', claimedAt: 20 },
+        { sessionId: 'other', claimedAt: 30 },
+      ];
+
+      pm.replaceClaim(item.id, 'source', 'target');
+
+      expect(item.sessionId).toBe('target');
+      expect(item.sessionClaims).toEqual([
+        { sessionId: 'target', claimedAt: 10 },
+        { sessionId: 'other', claimedAt: 30 },
+      ]);
+    });
+
+    it('drops dead members before admitting a new claimant', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      item.sessionId = 'missing-lead';
+      item.sessionClaims = [
+        { sessionId: 'missing-lead', claimedAt: 10 },
+        { sessionId: 'live-member', claimedAt: 20 },
+      ];
+
+      expect(pm.pruneClaimsForPlan(item.id, new Set(['live-member']))).toBe(1);
+      expect(item.sessionId).toBe('live-member');
+      expect(item.sessionClaims).toEqual([{ sessionId: 'live-member', claimedAt: 20 }]);
+    });
+
+    it('prunes dead members across unfinished plans but preserves done records', () => {
+      const open = pm.create('/proj', 'Open shared work', '');
+      pm.setState(open.id, 'coding');
+      pm.claimPlan(open.id, 'missing');
+      pm.claimPlan(open.id, 'live');
+      const openUpdatedAt = open.updatedAt;
+
+      const done = pm.create('/proj', 'Done legacy work', '');
+      pm.setState(done.id, 'coding');
+      pm.claimPlan(done.id, 'legacy-done-owner');
+      expect(pm.completeItem(done.id, 'Finished legacy plan')).not.toBeNull();
+      done.sessionId = 'legacy-done-owner';
+      done.sessionClaims = [{ sessionId: 'legacy-done-owner', claimedAt: 1 }];
+
+      const archived = pm.create('/proj', 'Archived legacy work', '');
+      pm.setState(archived.id, 'coding');
+      pm.claimPlan(archived.id, 'legacy-archived-owner');
+      expect(pm.archivePlan(archived.id)).toBe(true);
+      archived.sessionId = 'legacy-archived-owner';
+      archived.sessionClaims = [{ sessionId: 'legacy-archived-owner', claimedAt: 1 }];
+
+      expect(pm.pruneClaimsForMissingSessions(new Set(['live']))).toBe(2);
+
+      expect(open.sessionClaims?.map(claim => claim.sessionId)).toEqual(['live']);
+      expect(open.updatedAt).toBe(openUpdatedAt);
+      expect(done.sessionId).toBe('legacy-done-owner');
+      expect(archived.sessionId).toBeUndefined();
+    });
+
+    it.each(['done', 'archived'] as const)('does not restore a transferred claim after the plan is %s', terminal => {
+      const item = pm.create('/proj', 'Transferred work', '');
+      item.sessionId = 'source';
+      item.sessionClaims = [{ sessionId: 'source', claimedAt: 10 }];
+
+      const transfer = pm.replaceClaim(item.id, 'source', 'target');
+      expect(transfer).not.toBeNull();
+      if (terminal === 'done') {
+        pm.setState(item.id, 'coding');
+        expect(pm.completeItem(item.id, 'Work finished')).not.toBeNull();
+      } else {
+        expect(pm.archivePlan(item.id)).toBe(true);
+      }
+
+      expect(pm.restoreClaimTransfer(item.id, 'source', 'target', transfer!)).toBe(false);
+      expect(pm.getItem(item.id)?.sessionClaims).toBeUndefined();
+      expect(pm.getItem(item.id)?.sessionId).toBeUndefined();
+    });
+
+    it('normalizes old and inconsistent saved claims around the legacy lead field', () => {
+      const item = {
+        id: 'legacy-plan', dirPath: '/proj', title: 'Legacy', description: '', status: 'coding',
+        createdAt: 1, updatedAt: 55, sessionId: 'legacy-lead',
+        sessionClaims: [{ sessionId: 'member', claimedAt: 9 }],
+      } as any;
+      (persistence.listPlanFiles as unknown as ReturnType<typeof vi.fn>).mockReturnValue(['legacy.json']);
+      (persistence.loadPlanFile as unknown as ReturnType<typeof vi.fn>).mockReturnValue(item);
+      pm = new PlanManager();
+
+      expect(pm.getItem(item.id)?.sessionClaims).toEqual([
+        { sessionId: 'legacy-lead', claimedAt: 55 },
+        { sessionId: 'member', claimedAt: 9 },
+      ]);
+      expect(pm.getItem(item.id)?.sessionId).toBe('legacy-lead');
+    });
+
     it('claimedItemFor sees a claimed item whatever its lifecycle status', () => {
       // ready is NOT an active status — claimedPlanFor (the "doing" lookup)
       // must keep excluding it, but the hook tracker needs to move a claimed
@@ -1473,6 +1704,35 @@ describe('PlanManager', () => {
 
     it('claimedItemFor returns null for an unclaimed session', () => {
       expect(pm.claimedItemFor('nobody')).toBeNull();
+    });
+
+    it('clears every membership when completing while preserving the done state', () => {
+      const item = pm.create('/proj', 'Shared work', '');
+      pm.setState(item.id, 'coding');
+      item.sessionId = 'lead';
+      item.sessionClaims = [
+        { sessionId: 'lead', claimedAt: 10 },
+        { sessionId: 'member', claimedAt: 20 },
+      ];
+
+      const completed = pm.completeItem(item.id, 'All shared work is complete');
+
+      expect(completed?.status).toBe('done');
+      expect(completed?.sessionId).toBeUndefined();
+      expect(completed?.sessionClaims).toBeUndefined();
+    });
+
+    it('clears stale memberships on the already-archived repair path', () => {
+      const item = pm.create('/proj', 'Archived work', '');
+      item.status = 'coding';
+      item.archivedAt = 1;
+      item.sessionClaims = [{ sessionId: 'former-member', claimedAt: 5 }];
+      delete item.sessionId;
+
+      expect(pm.archivePlan(item.id)).toBe(true);
+
+      expect(item.sessionId).toBeUndefined();
+      expect(item.sessionClaims).toBeUndefined();
     });
   });
 });

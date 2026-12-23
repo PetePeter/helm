@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import * as YAML from 'yaml';
 import { logger } from '../utils/logger.js';
-import type { DirectoryPlan, PlanDependency, PlanItem, PlanSequence } from '../types/plan.js';
+import type { DirectoryPlan, PlanDependency, PlanItem, PlanSequence, PlanSessionClaim } from '../types/plan.js';
 import { atomicWriteFileSync, isAnyString, isNumber, isRecord, isString } from './persistence-utils.js';
 
 const FILE_VERSION = 1;
@@ -39,6 +39,28 @@ export function withoutSequenceMemory(sequence: PlanSequence): PlanSequence {
   return rest;
 }
 
+/** Keep ordered memberships while making the old sessionId field authoritative for the lead. */
+export function normalizePlanClaims(item: PlanItem): PlanItem {
+  const leadSessionId = isString(item.sessionId) && item.sessionId.length > 0 ? item.sessionId : undefined;
+  const saved = Array.isArray(item.sessionClaims)
+    ? item.sessionClaims.filter((claim): claim is PlanSessionClaim =>
+      isRecord(claim) && isString(claim.sessionId) && claim.sessionId.length > 0 && isNumber(claim.claimedAt))
+    : [];
+  const unique = saved.filter((claim, index) => saved.findIndex(entry => entry.sessionId === claim.sessionId) === index);
+  if (!leadSessionId) {
+    const { sessionId: _lead, sessionClaims: _claims, ...rest } = item;
+    return rest;
+  }
+
+  const lead = unique.find(claim => claim.sessionId === leadSessionId)
+    ?? { sessionId: leadSessionId, claimedAt: item.updatedAt };
+  return {
+    ...item,
+    sessionId: leadSessionId,
+    sessionClaims: [lead, ...unique.filter(claim => claim.sessionId !== leadSessionId)],
+  };
+}
+
 function isDirectoryPlan(value: unknown): value is DirectoryPlan {
   if (!isRecord(value)) return false;
   return isString(value.dirPath) && Array.isArray(value.items) && Array.isArray(value.dependencies);
@@ -63,7 +85,7 @@ export function loadPlans(plansFile?: string): Record<string, DirectoryPlan> {
     const result: Record<string, DirectoryPlan> = {};
     for (const [dirPath, plan] of Object.entries(parsed.plans)) {
       if (!isDirectoryPlan(plan)) continue;
-      const items = plan.items.filter(isPlanItem).map(withoutRetiredPlanFlags);
+      const items = plan.items.filter(isPlanItem).map(withoutRetiredPlanFlags).map(normalizePlanClaims);
       const dependencies = plan.dependencies.filter(isPlanDependency);
       const sequences = Array.isArray(plan.sequences) ? plan.sequences.filter(isPlanSequence).map(withoutSequenceMemory) : undefined;
       result[dirPath] = { ...plan, items, dependencies, ...(sequences ? { sequences } : {}) };
@@ -92,7 +114,7 @@ export function savePlanFile(item: PlanItem, plansDir?: string): void {
   if (!plansDir) return;
   try {
     const filename = encodeFilename(item.dirPath, item.id);
-    atomicWriteFileSync(join(plansDir, filename), JSON.stringify({ ...item, _fileVersion: FILE_VERSION }, null, 2));
+    atomicWriteFileSync(join(plansDir, filename), JSON.stringify({ ...normalizePlanClaims(item), _fileVersion: FILE_VERSION }, null, 2));
   } catch (err) {
     logger.error(`Failed to save plan file ${item.id}: ${err}`);
   }
@@ -112,7 +134,7 @@ export function loadPlanFile(filename: string, plansDir?: string): PlanItem | nu
     const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
     if (!isRecord(raw)) return null;
     const { _fileVersion: _v, ...item } = raw;
-    return isPlanItem(item) ? withoutRetiredPlanFlags(item) : null;
+    return isPlanItem(item) ? normalizePlanClaims(withoutRetiredPlanFlags(item)) : null;
   } catch (err) {
     logger.error(`Failed to load plan file ${filename}: ${err}`);
     return null;

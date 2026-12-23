@@ -23,7 +23,7 @@ export function getToolReminder(name: string): string {
     return 'Reminder: fetch skill_get(type: "memorising") and record what you learned as durable memory. Tell the user exactly what to test, then inspect followUpPlans.';
   }
   if (name === 'session_plan_claim') {
-    return 'Reminder: before starting, fetch skill_get(type: "recalling") and search memory for what this project already knows about the work.';
+    return 'Reminder: session_plan_claim joins the ordered member list; inspect plan_get first, and do not redo work already underway. The first member leads. Before starting, fetch skill_get(type: "recalling") and search memory for what this project already knows about the work.';
   }
   if (name === 'sequence_list' || name === 'sequence_update') {
     return 'Reminder: read the latest sequence with sequence_get and pass its updatedAt as expectedUpdatedAt when editing.';

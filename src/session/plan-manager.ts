@@ -17,9 +17,9 @@ import {
   loadPlanSequences,
   savePlanSequences,
 } from './persistence.js';
-import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSize, PlanSequence, PlanTask, PlanTransition } from '../types/plan.js';
+import type { PlanItem, PlanDependency, DirectoryPlan, PlanStatus, SettablePlanStatus, PlanType, PlanSize, PlanSequence, PlanTask, PlanTransition, PlanSessionClaim } from '../types/plan.js';
 import { isStartable, PLAN_STATUSES, SETTABLE_PLAN_STATUSES } from '../types/plan.js';
-import { withoutRetiredPlanFlags, withoutSequenceMemory } from './plan-persistence.js';
+import { normalizePlanClaims, withoutRetiredPlanFlags, withoutSequenceMemory } from './plan-persistence.js';
 import { mergePlanTask } from './operator-tasks.js';
 import type { ProjectStore } from './project-store.js';
 import type { ProfilePersistencePaths } from './persistence-paths.js';
@@ -33,6 +33,19 @@ export type PlanRefResolution =
   | { status: 'found'; item: PlanItem }
   | { status: 'ambiguous'; matches: PlanItem[] }
   | { status: 'missing' };
+
+export interface PlanClaimTransfer {
+  sourceClaim: PlanSessionClaim;
+  sourceIndex: number;
+  originalClaims: PlanSessionClaim[];
+  targetClaim?: PlanSessionClaim;
+  targetIndex?: number;
+}
+
+export interface PlanCompletionParticipants {
+  sessionIds: string[];
+  completedBySessionId?: string;
+}
 
 function formatHumanId(value: number): string {
   return `P-${String(value).padStart(4, '0')}`;
@@ -70,6 +83,7 @@ export class PlanManager extends EventEmitter {
       if (!item) continue;
 
       // Migrate old statuses to new ones
+      this.writeClaims(item, normalizePlanClaims(item).sessionClaims ?? []);
       const migrated = this.migrateOldStatus(item.status, item.stateInfo);
       item.status = migrated.status;
       if (migrated.stateInfo && !item.stateInfo) {
@@ -390,9 +404,9 @@ export class PlanManager extends EventEmitter {
     if (!item) return false;
     if (item.archivedAt) {
       if (item.status !== 'done') {
-        const hadPlanClaim = item.sessionId !== undefined;
+        const hadPlanClaim = item.sessionId !== undefined || !!item.sessionClaims?.length;
         if (hadPlanClaim) {
-          delete item.sessionId;
+          this.clearClaims(item);
           item.updatedAt = Date.now();
           savePlanFile(item, this.paths?.plansDir);
           this.emit('plan:changed', item.dirPath);
@@ -407,7 +421,7 @@ export class PlanManager extends EventEmitter {
     const now = Date.now();
     item.archivedAt = now;
     item.updatedAt = now;
-    if (status !== 'done') delete item.sessionId;
+    if (status !== 'done') this.clearClaims(item);
     const rewired = this.detachDependencies(id);
     savePlanFile(item, this.paths?.plansDir);
     this.recomputeStartable(dirPath);
@@ -608,6 +622,7 @@ export class PlanManager extends EventEmitter {
     return items.filter(i => {
       // Only non-active items can be startable
       if (ACTIVE_PLAN_STATUSES.has(i.status) || i.status === 'done' || i.status === 'blocked') return false;
+      if (this.claimsOf(i).length > 0) return false;
       return isStartable(i, this.dependencies, items);
     });
   }
@@ -620,7 +635,7 @@ export class PlanManager extends EventEmitter {
   /** Get active plan items claimed by a specific session. */
   getDoingForSession(sessionId: string): PlanItem[] {
     return [...this.items.values()].filter(
-      (i) => !i.archivedAt && i.sessionId === sessionId && ACTIVE_PLAN_STATUSES.has(i.status),
+      (i) => !i.archivedAt && this.claimFor(i, sessionId) !== undefined && ACTIVE_PLAN_STATUSES.has(i.status),
     );
   }
 
@@ -631,7 +646,7 @@ export class PlanManager extends EventEmitter {
    */
   claimedPlanFor(sessionId: string): PlanItem | null {
     return this.getDoingForSession(sessionId)
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0] ?? null;
+      .sort((a, b) => this.currentClaimStamp(b, sessionId) - this.currentClaimStamp(a, sessionId))[0] ?? null;
   }
 
   /**
@@ -644,17 +659,124 @@ export class PlanManager extends EventEmitter {
    */
   claimedItemFor(sessionId: string): PlanItem | null {
     return [...this.items.values()]
-      .filter(i => i.sessionId === sessionId && i.status !== 'done' && i.status !== 'blocked' && i.status !== 'suggested')
+      .filter(i => this.claimFor(i, sessionId) !== undefined && i.status !== 'done' && i.status !== 'blocked' && i.status !== 'suggested')
       .filter(i => !i.archivedAt)
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0] ?? null;
+      .sort((a, b) => this.currentClaimStamp(b, sessionId) - this.currentClaimStamp(a, sessionId))[0] ?? null;
   }
 
-  /** Record a session claim on a plan. Suggestions cannot be claimed before acceptance. */
+  /** Record or join a session claim. Suggestions cannot be claimed before acceptance. */
   claimPlan(id: string, sessionId: string): boolean {
     const item = this.items.get(id);
-    if (!item || item.archivedAt || item.status === 'suggested') return false;
-    item.sessionId = sessionId;
-    item.updatedAt = Date.now();
+    if (!item || item.archivedAt || item.status === 'suggested' || !sessionId) return false;
+    const claims = this.claimsOf(item);
+    const existing = claims.find(claim => claim.sessionId === sessionId);
+    if (existing) {
+      existing.claimedAt = Date.now();
+      this.writeClaims(item, claims);
+      savePlanFile(item, this.paths?.plansDir);
+      this.emit('plan:changed', item.dirPath);
+      return true;
+    }
+    claims.push({ sessionId, claimedAt: Date.now() });
+    this.writeClaims(item, claims);
+    savePlanFile(item, this.paths?.plansDir);
+    this.emit('plan:changed', item.dirPath);
+    return true;
+  }
+
+  /** Remove one member, promoting the next oldest claimant without changing lifecycle timestamps. */
+  releaseClaim(id: string, sessionId: string): boolean {
+    const item = this.items.get(id);
+    if (!item) return false;
+    const claims = this.claimsOf(item);
+    const next = claims.filter(claim => claim.sessionId !== sessionId);
+    if (next.length === claims.length) return false;
+    this.writeClaims(item, next);
+    savePlanFile(item, this.paths?.plansDir);
+    this.emit('plan:changed', item.dirPath);
+    return true;
+  }
+
+  /** Remove a closed session from every plan it held. */
+  releaseClaimsForSession(sessionId: string): number {
+    let released = 0;
+    for (const item of this.items.values()) if (this.releaseClaim(item.id, sessionId)) released++;
+    return released;
+  }
+
+  /** Drop memberships for sessions absent from the live registry before a new claim is made. */
+  pruneClaimsForPlan(id: string, liveSessionIds: ReadonlySet<string>): number {
+    const item = this.items.get(id);
+    if (!item) return 0;
+    const claims = this.claimsOf(item);
+    const next = claims.filter(claim => liveSessionIds.has(claim.sessionId));
+    const removed = claims.length - next.length;
+    if (!removed) return 0;
+    this.writeClaims(item, next);
+    savePlanFile(item, this.paths?.plansDir);
+    this.emit('plan:changed', item.dirPath);
+    return removed;
+  }
+
+  /** Prune missing members after a profile's saved session list has loaded. */
+  pruneClaimsForMissingSessions(liveSessionIds: ReadonlySet<string>): number {
+    let removed = 0;
+    for (const item of this.items.values()) {
+      if (item.status === 'done') continue;
+      removed += this.pruneClaimsForPlan(item.id, liveSessionIds);
+    }
+    return removed;
+  }
+
+  /** Replace a transferred source member in place and return enough state to undo the change. */
+  replaceClaim(id: string, sourceSessionId: string, targetSessionId: string): PlanClaimTransfer | null {
+    const item = this.items.get(id);
+    if (!item || !targetSessionId) return null;
+    const claims = this.claimsOf(item);
+    const sourceIndex = claims.findIndex(claim => claim.sessionId === sourceSessionId);
+    if (sourceIndex < 0) return null;
+    const sourceClaim = claims[sourceIndex];
+    const targetIndex = claims.findIndex(claim => claim.sessionId === targetSessionId);
+    const transfer: PlanClaimTransfer = {
+      sourceClaim: { ...sourceClaim },
+      sourceIndex,
+      originalClaims: claims.map(claim => ({ ...claim })),
+    };
+    if (targetIndex >= 0) {
+      transfer.targetClaim = { ...claims[targetIndex] };
+      transfer.targetIndex = targetIndex;
+      if (targetIndex < sourceIndex) claims.splice(sourceIndex, 1);
+      else {
+        claims.splice(targetIndex, 1);
+        claims[sourceIndex] = { sessionId: targetSessionId, claimedAt: sourceClaim.claimedAt };
+      }
+    } else {
+      claims[sourceIndex] = { sessionId: targetSessionId, claimedAt: sourceClaim.claimedAt };
+    }
+    this.writeClaims(item, claims);
+    savePlanFile(item, this.paths?.plansDir);
+    this.emit('plan:changed', item.dirPath);
+    return transfer;
+  }
+
+  /** Undo a transfer while keeping any unrelated memberships added during the hand-off. */
+  restoreClaimTransfer(id: string, sourceSessionId: string, targetSessionId: string, transfer: PlanClaimTransfer): boolean {
+    const item = this.items.get(id);
+    if (!item || item.archivedAt || item.status === 'done') return false;
+    const current = this.claimsOf(item);
+    const currentById = new Map(current.map(claim => [claim.sessionId, claim]));
+    const originalIds = new Set(transfer.originalClaims.map(claim => claim.sessionId));
+    const restored = transfer.originalClaims.flatMap(claim => {
+      if (claim.sessionId === sourceSessionId) return [{ ...transfer.sourceClaim, sessionId: sourceSessionId }];
+      if (claim.sessionId === targetSessionId) {
+        return transfer.targetClaim && currentById.has(targetSessionId) ? [{ ...transfer.targetClaim }] : [];
+      }
+      const stillMember = currentById.get(claim.sessionId);
+      return stillMember ? [stillMember] : [];
+    });
+    restored.push(...current.filter(claim =>
+      !originalIds.has(claim.sessionId) && claim.sessionId !== sourceSessionId && claim.sessionId !== targetSessionId));
+    this.writeClaims(item, restored);
     savePlanFile(item, this.paths?.plansDir);
     this.emit('plan:changed', item.dirPath);
     return true;
@@ -744,7 +866,7 @@ export class PlanManager extends EventEmitter {
 
   /** Complete a plan in coding or review state (→ done). Cascades ready recompute for dependents.
    *  Requires completionNotes (minimum 10 characters) to document what was accomplished. */
-  completeItem(id: string, completionNotes?: string): PlanItem | null {
+  completeItem(id: string, completionNotes?: string, completedBySessionId?: string): PlanItem | null {
     const item = this.items.get(id);
     if (!item || item.archivedAt || (item.status !== 'coding' && item.status !== 'review')) return null;
 
@@ -752,15 +874,19 @@ export class PlanManager extends EventEmitter {
     if (completionNotes.trim().length < 10) return null;
 
     const prevStatus = item.status;
+    const participants = this.claimsOf(item).map(claim => claim.sessionId);
     item.completionNotes = completionNotes.trim();
     this.transition(item, 'done');
     item.stateInfo = undefined;
-    item.sessionId = undefined;
+    this.clearClaims(item);
 
     this.recomputeStartable(item.dirPath);
     this.saveDir(item.dirPath, { skipSequences: true });
     this.emit('plan:changed', item.dirPath);
-    this.emit('plan:completed', item);
+    this.emit('plan:completed', item, {
+      sessionIds: participants,
+      ...(completedBySessionId ? { completedBySessionId } : {}),
+    } satisfies PlanCompletionParticipants);
     logger.info(`[PlanManager] Completed plan "${item.title}" (${id}) [${item.dirPath}] — was ${prevStatus}`);
     return item;
   }
@@ -1099,6 +1225,39 @@ export class PlanManager extends EventEmitter {
       }
     }
     return false;
+  }
+
+  private claimsOf(item: PlanItem): PlanSessionClaim[] {
+    const normalized = normalizePlanClaims(item);
+    if (normalized.sessionId) item.sessionId = normalized.sessionId;
+    else delete item.sessionId;
+    if (normalized.sessionClaims) item.sessionClaims = normalized.sessionClaims;
+    else delete item.sessionClaims;
+    return [...(item.sessionClaims ?? [])];
+  }
+
+  private claimFor(item: PlanItem, sessionId: string): PlanSessionClaim | undefined {
+    return this.claimsOf(item).find(claim => claim.sessionId === sessionId);
+  }
+
+  private currentClaimStamp(item: PlanItem, sessionId: string): number {
+    return Math.max(item.updatedAt ?? 0, this.claimFor(item, sessionId)?.claimedAt ?? 0);
+  }
+
+  private writeClaims(item: PlanItem, claims: PlanSessionClaim[]): void {
+    const unique = claims.filter((claim, index) =>
+      claims.findIndex(entry => entry.sessionId === claim.sessionId) === index);
+    if (!unique.length) {
+      this.clearClaims(item);
+      return;
+    }
+    item.sessionClaims = unique.map(claim => ({ ...claim }));
+    item.sessionId = unique[0].sessionId;
+  }
+
+  private clearClaims(item: PlanItem): void {
+    delete item.sessionId;
+    delete item.sessionClaims;
   }
 
   /** Recompute ready status for all non-terminal items in a directory.

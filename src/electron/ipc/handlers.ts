@@ -787,7 +787,22 @@ export function registerIPCHandlers(
     getClaimedPlan: (sessionId) => {
       const owner = registry.findSessionOwner(sessionId);
       const plan = owner?.planManager.claimedPlanFor(sessionId);
-      return plan ? { humanId: plan.humanId, title: plan.title, status: plan.status } : null;
+      return plan ? {
+        humanId: plan.humanId, title: plan.title, status: plan.status, leadSessionId: plan.sessionId,
+      } : null;
+    },
+    getPlanCompletion: (sessionId, planId) => {
+      const plan = registry.findSessionOwner(sessionId)?.planManager.getItem(planId);
+      return plan?.status === 'done' ? { humanId: plan.humanId, title: plan.title } : null;
+    },
+    onPlanCompletionNoticeResolved: (sessionId, planId) => {
+      const sessionManager = registry.findSessionOwner(sessionId)?.sessionManager;
+      const pending = sessionManager?.getSession(sessionId)?.pendingPlanCompletionIds;
+      if (!sessionManager || !pending?.includes(planId)) return;
+      const remaining = pending.filter(id => id !== planId);
+      sessionManager.updateSession(sessionId, {
+        pendingPlanCompletionIds: remaining.length ? remaining : undefined,
+      });
     },
     getPlanHandovers: (sessionId) => {
       const manager = registry.findSessionOwner(sessionId)?.planManager;

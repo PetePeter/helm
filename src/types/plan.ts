@@ -54,6 +54,12 @@ export interface PlanTask {
   checks?: string;
 }
 
+/** A session's ordered membership and the time it joined a plan. Array order is seniority. */
+export interface PlanSessionClaim {
+  sessionId: string;
+  claimedAt: number;
+}
+
 /** A single plan item (node in the DAG). */
 export interface PlanItem {
   /** Unique identifier (UUID v4) */
@@ -90,6 +96,8 @@ export interface PlanItem {
   task?: PlanTask;
   /** Session that has claimed this plan. Set by session_plan_claim. Cleared on done. */
   sessionId?: string;
+  /** All sessions working this plan, oldest first. The first entry is the legacy sessionId lead. */
+  sessionClaims?: PlanSessionClaim[];
   /** Creation timestamp */
   createdAt: number;
   /** Timestamp when the current lifecycle status last changed. */
@@ -196,8 +204,7 @@ export function isStartable(item: PlanItem, allDeps: PlanDependency[], allItems:
  * Filter preset for plan listing endpoints.
  * - all:       every item, including done
  * - active:    every non-done item, including suggested plans
- * - startable: non-done items whose precursors are all done (or have none) — the
- *              dependency frontier, in any non-done state
+ * - startable: unclaimed, non-done items whose precursors are all done (or have none)
  */
 export type PlanFilter = 'all' | 'active' | 'startable';
 
@@ -213,6 +220,6 @@ export function filterPlanItems(
     case 'active':
       return items.filter(i => i.status !== 'done');
     case 'startable':
-      return items.filter(i => i.status !== 'done' && isStartable(i, deps, items));
+      return items.filter(i => i.status !== 'done' && !i.sessionId && !i.sessionClaims?.length && isStartable(i, deps, items));
   }
 }

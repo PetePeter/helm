@@ -34,6 +34,9 @@ step_2 = "Call plan_nextplan_link from question plan to blocked plan."
 [implementation_workflow]
 step_1 = "Before claiming or implementing a plan, call plan_get."
 step_2 = "Use the sequence mission as the shared objective and sequence membership to understand related work."
+step_3 = "Review the ordered members from plan_get or plan_summary. The first member leads; session_plan_claim joins without replacing anyone."
+step_4 = "Any member's edit can start coding work, but only the lead's Stop moves a coding plan to review."
+step_5 = "After another member completes the plan, each remaining member gets one completion notice at its next hook."
 
 [plan_attachment_guide]
 rule_1 = "Use plan_attachment_add with a local filePath to attach durable supporting artifacts such as screenshots, JSON payloads, logs, or generated reports. The caller owns the source file; Helm reads/copies it and never deletes or modifies it."

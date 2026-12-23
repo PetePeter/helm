@@ -508,6 +508,30 @@ describe('HookTracker — hook events become session truth', () => {
     }
   });
 
+  it('only the lead Stop moves a shared coding plan to review, while any member edit starts work', () => {
+    const s = setup();
+    try {
+      s.addSession('lead');
+      s.addSession('member');
+      const planId = s.claimPlan('lead', 'ready');
+      expect(s.planManager.claimPlan(planId, 'member')).toBe(true);
+
+      s.hookReceiver.emit('hook', hookEvent('claude', 'PostToolUse', {
+        tool_name: 'Edit',
+        tool_input: { file_path: 'src/x.ts' },
+      }, 'member'));
+      expect(s.planManager.getItem(planId)!.status).toBe('coding');
+
+      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop', {}, 'member'));
+      expect(s.planManager.getItem(planId)!.status).toBe('coding');
+
+      s.hookReceiver.emit('hook', hookEvent('claude', 'Stop', {}, 'lead'));
+      expect(s.planManager.getItem(planId)!.status).toBe('review');
+    } finally {
+      s.dispose();
+    }
+  });
+
   it('Stop leaves a ready (not yet worked) claimed plan in ready', () => {
     const s = setup();
     try {

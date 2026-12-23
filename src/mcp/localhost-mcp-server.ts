@@ -456,7 +456,7 @@ export class LocalhostMcpServer {
     const current = requireResult(service.getPlan(id), `Plan not found: ${id}`);
 
     const completed = requireResult(
-      service.completePlan(id, documentation),
+      service.completePlan(id, documentation, authContext.sessionId),
       `Plan ${id} could not be completed from its current state`,
     );
     const exported = service.exportDirectory(current.dirPath);
@@ -478,7 +478,8 @@ export class LocalhostMcpServer {
       }
     }
 
-    return { followUpPlans, memoryReminder: PLAN_COMPLETE_MEMORY_REMINDER };
+    const otherMembers = (current.members ?? []).filter(member => member.id !== authContext.sessionId);
+    return { followUpPlans, otherMembers, memoryReminder: PLAN_COMPLETE_MEMORY_REMINDER };
   }
 
   private getAuthContext(req: IncomingMessage): AuthContext | null {

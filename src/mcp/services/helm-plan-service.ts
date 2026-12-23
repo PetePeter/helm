@@ -8,6 +8,7 @@ import type { PlanAttachmentManager } from '../../session/plan-attachment-manage
 import { filterPlanItems, type PlanFilter, type PlanItem, type SettablePlanStatus, type PlanTask, type PlanType, type PlanSize } from '../../types/plan.js';
 import { taskCardOf } from '../../session/operator-tasks.js';
 import type { SuggestedPlanService } from '../../session/suggested-plan-service.js';
+import { planClaimMembers } from './plan-claim-members.js';
 
 function claimOf(
   sessionId: string,
@@ -75,6 +76,7 @@ export class HelmPlanService {
       // Who is working it, so the phone board can show a claim at a glance.
       // Only the name rides along, never the session record.
       ...(item.sessionId ? claimOf(item.sessionId, sessionNameOf) : {}),
+      ...planClaimMembers(item, sessionNameOf),
       // An operator task's card lines, so neither board needs the full record.
       ...(item.task ? { task: { ...taskCardOf(item.id, item.task, sessionNameOf, nextCheckOf), ...this.watchedUuidOf(item.task.watchPlanId) } } : {}),
       blockedBy: dependencies
@@ -110,15 +112,21 @@ export class HelmPlanService {
     throw new Error(`Plan not found: ${humanId}`);
   }
 
-  getPlan(id: string): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
+  getPlan(
+    id: string,
+    sessionNameOf: (sessionId: string) => string | undefined = () => undefined,
+  ): (ReturnType<PlanManager['getHandovers']> & Omit<PlanItem, 'sequenceId'> & {
     hasAttachments: boolean;
     sequenceId?: string;
+    members: ReturnType<typeof planClaimMembers>['members'];
+    memberCount: number;
   }) | null {
     const plan = this.resolvePlanRef(id, 'Plan')?.item ?? null;
     if (!plan) return null;
     const { sequenceId, ...planWithoutSequence } = plan;
     return {
       ...planWithoutSequence,
+      ...planClaimMembers(plan, sessionNameOf),
       ...this.planManager.getHandovers(plan.id),
       hasAttachments: this.attachmentManager.list(plan.id).length > 0,
       ...(sequenceId ? { sequenceId } : {}),
@@ -192,10 +200,10 @@ export class HelmPlanService {
     return this.planManager.delete(plan.item.id);
   }
 
-  completePlan(id: string, completionNotes?: string): PlanItem | null {
+  completePlan(id: string, completionNotes?: string, completedBySessionId?: string): PlanItem | null {
     logger.info(`[MCP:Service] completePlan id=${id}`);
     const plan = this.resolvePlanRef(id, 'Plan');
-    return plan ? this.planManager.completeItem(plan.item.id, completionNotes) : null;
+    return plan ? this.planManager.completeItem(plan.item.id, completionNotes, completedBySessionId) : null;
   }
 
   reopenPlan(id: string): { ok: true } {

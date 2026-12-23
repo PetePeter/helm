@@ -84,6 +84,8 @@ export interface SessionInfo {
   contextHistory?: ContextUsageSample[];
   /** Explicit plan item to show on the session row as the current working plan. */
   currentPlanId?: string;
+  /** Completed plans awaiting their one confirmed hook notice. */
+  pendingPlanCompletionIds?: string[];
   /** Where this session lives on each chat surface, keyed by provider. Generic
    *  so a third surface is a new key, not a new field; an unrecognised key is
    *  preserved across a load/save round-trip rather than dropped. */

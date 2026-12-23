@@ -57,6 +57,13 @@ export interface ClaimedPlanSummary {
   humanId?: string;
   title: string;
   status: string;
+  /** The first claimant, which alone may settle a shared plan on Stop. */
+  leadSessionId?: string;
+}
+
+export interface PlanCompletionSummary {
+  humanId?: string;
+  title: string;
 }
 
 /** Tldr prefix marking an operator memory as a pending "call me when…" watch. */
@@ -68,6 +75,10 @@ export interface ContextInjectorDeps {
   getPlanHandovers?(sessionId: string): PlanHandovers;
   /** The session's claimed plan, when one is claimed and not done. */
   getClaimedPlan(sessionId: string): ClaimedPlanSummary | null;
+  /** A completed plan still awaiting this session's one-time completion notice. */
+  getPlanCompletion?(sessionId: string, planId: string): PlanCompletionSummary | null;
+  /** Resolve a notice after it was delivered or its plan was reopened/deleted. */
+  onPlanCompletionNoticeResolved?(sessionId: string, planId: string): void;
   /** Startable (unclaimed, unblocked) plans in a directory. */
   getStartablePlans(dirPath: string, sessionId?: string): ClaimedPlanSummary[];
   /** Persistent artifact context; every selected manifesto is included. */
@@ -134,6 +145,8 @@ export const PROMPT_INJECTION_PROVIDERS = new Set(['claude', 'codex']);
 const SOURCE_CAP_CHARS = TODO_SOURCE_CAP_CHARS;
 /** Whole-payload cap for any one injected context. */
 const TOTAL_CAP_CHARS = 2500;
+const PLAN_COMPLETION_TITLE_CAP_CHARS = 120;
+const PLAN_COMPLETION_NOTICE_CAP_CHARS = 600;
 /** A requested compact that never lands stops suspending todo/ETA bookkeeping after this. */
 const COMPACT_PENDING_TTL_MS = 10 * 60_000;
 /** Prompts between manifesto reminders: often enough to matter, rare enough not to be noise. */
@@ -413,6 +426,8 @@ export class ContextInjector {
         SOURCE_CAP_CHARS,
       ));
     }
+    const completionNotices = this.planCompletionNotices(session);
+    parts.push(...completionNotices.map(notice => notice.text));
     const handover = this.deps.getHandover(session.id);
     // A disabled handover renders '' and stays pending rather than being marked delivered.
     const handoverText = handover ? this.injection(session, 'handover', { content: handover }) : '';
@@ -430,6 +445,7 @@ export class ContextInjector {
     const protectedLength = persistentPart.length + (persistentPart ? 1 : 0) + roleText.length;
     // Select exactly the same prefix before spending the separate handover budget.
     const selected = cappedParts(kept, protectedLength + TOTAL_CAP_CHARS);
+    let planHandoverInserted = false;
     if (this.deps.getPlanHandovers && this.enabled(session, 'planHandovers')) {
       let notes = '';
       try {
@@ -437,9 +453,14 @@ export class ContextInjector {
       } catch (error) {
         logger.warn('[HookInject] Could not load plan handovers', { sessionId: session.id, error });
       }
-      if (notes) selected.splice(afterPlan + (persistentPart ? 1 : 0), 0, notes);
+      if (notes) {
+        selected.splice(afterPlan + (persistentPart ? 1 : 0), 0, notes);
+        planHandoverInserted = true;
+      }
     }
     this.markPromptReminderParts(session.id, startPrompt, startReminderParts, selected);
+    const completionNoticeStart = kept.length - completionNotices.length + (planHandoverInserted ? 1 : 0);
+    this.resolvePlanCompletionNotices(session, completionNotices, selected, completionNoticeStart);
     if (!selected.length) return null;
     const context = selected.join('\n');
     if (handoverText && selected.includes(persistentPart)) this.deps.onHandoverInjected?.(session.id);
@@ -486,12 +507,20 @@ export class ContextInjector {
     if (event.event === 'UserPromptTransformed') {
       if (event.cli !== 'copilot' || typeof event.transformedPrompt !== 'string') return null;
       const reminders = this.promptReminderParts(session, promptGeneration);
-      const parts = [reminders.todo?.text, reminders.eta?.text, this.contextAlert(session, true)].filter(
+      const completionNotices = this.planCompletionNotices(session);
+      const parts = [
+        reminders.todo?.text,
+        reminders.eta?.text,
+        this.contextAlert(session, true),
+      ].filter(
         (part): part is string => !!part,
       );
+      parts.push(...completionNotices.map(notice => notice.text));
       if (!parts.length) return null;
+      const completionNoticeStart = parts.length - completionNotices.length;
       const selected = cappedParts(parts, TOTAL_CAP_CHARS);
       this.markPromptReminderParts(session.id, promptGeneration, reminders, selected);
+      this.resolvePlanCompletionNotices(session, completionNotices, selected, completionNoticeStart);
       return { statusCode: 200, body: encodeAdditionalContext(event, selected.join('\n')) };
     }
     if (!PROMPT_INJECTION_PROVIDERS.has(event.cli)) return null;
@@ -608,10 +637,16 @@ export class ContextInjector {
 
     const alert = this.contextAlert(session, includePromptAlert);
     if (alert) parts.unshift(alert);
+    // Another prompt may have delivered a notice while this one awaited the suggester.
+    // Read the durable pending list immediately before selecting and acknowledging context.
+    const completionNotices = this.planCompletionNotices(session);
+    parts.push(...completionNotices.map(notice => notice.text));
     const kept = parts.filter(Boolean);
     if (kept.length === 0) return null;
+    const completionNoticeStart = kept.length - completionNotices.length;
     const selected = cappedParts(kept, TOTAL_CAP_CHARS);
     this.markPromptReminderParts(session.id, promptGeneration, reminders, selected);
+    this.resolvePlanCompletionNotices(session, completionNotices, selected, completionNoticeStart);
     const context = selected.join('\n');
     logger.debug(
       `[HookInject] UserPromptSubmit session=${session.id}: ${kept.length} part(s), ${context.length} chars`,
@@ -801,7 +836,8 @@ export class ContextInjector {
     const plan = this.deps.getClaimedPlan(session.id);
     // The plan nudge fires once per session. Todo and ETA each re-arm only when their own state
     // changes, and share a one-block allowance for each user-message generation.
-    const nudge = plan && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
+    const nudge = plan && (plan.leadSessionId ?? session.id) === session.id
+      && this.enabled(session, 'stopPlanNudge') && !this.stopNudged.has(session.id);
     const promptGeneration = this.promptGenerations.get(session.id) ?? 0;
     const alreadyNudgedTodoOrEta = this.stopTodoEtaNudgedPrompt.get(session.id) === promptGeneration;
     const todos = this.deps.getTodos?.(session.id) ?? [];
@@ -842,6 +878,43 @@ export class ContextInjector {
     if (todoOrEtaNudged) this.stopTodoEtaNudgedPrompt.set(session.id, promptGeneration);
     logger.info(`[HookInject] Stop nudge session=${session.id} (${session.name}): blocked once`);
     return { statusCode: 200, body: encodeStopBlock(event, lines.join('\n')) };
+  }
+
+  private planCompletionNotices(session: SessionInfo): Array<{ planId: string; text: string }> {
+    if (!this.deps.getPlanCompletion || !session.pendingPlanCompletionIds?.length) return [];
+    const notices: Array<{ planId: string; text: string }> = [];
+    for (const planId of new Set(session.pendingPlanCompletionIds)) {
+      let plan: PlanCompletionSummary | null;
+      try {
+        plan = this.deps.getPlanCompletion(session.id, planId);
+      } catch (error) {
+        logger.warn('[HookInject] Could not load plan completion notice', { sessionId: session.id, planId, error });
+        continue;
+      }
+      if (!plan) {
+        this.deps.onPlanCompletionNoticeResolved?.(session.id, planId);
+        continue;
+      }
+      if (!this.enabled(session, 'planCompletionNotice')) continue;
+      const text = this.injection(session, 'planCompletionNotice', {
+        humanId: plan.humanId ?? 'P-?',
+        title: truncate(plan.title, PLAN_COMPLETION_TITLE_CAP_CHARS),
+      });
+      if (text) notices.push({ planId, text: truncate(text, PLAN_COMPLETION_NOTICE_CAP_CHARS) });
+    }
+    return notices;
+  }
+
+  private resolvePlanCompletionNotices(
+    session: SessionInfo,
+    notices: Array<{ planId: string; text: string }>,
+    selected: readonly string[],
+    firstNoticeIndex: number,
+  ): void {
+    const selectedNoticeCount = Math.max(0, Math.min(notices.length, selected.length - firstNoticeIndex));
+    for (const notice of notices.slice(0, selectedNoticeCount)) {
+      this.deps.onPlanCompletionNoticeResolved?.(session.id, notice.planId);
+    }
   }
 }
 

@@ -4,7 +4,7 @@ import type { ConfigLoader } from '../config/loader.js';
 import { getProfilePersistencePaths } from '../session/persistence-paths.js';
 import { ProjectStore } from '../session/project-store.js';
 import { SessionManager } from '../session/manager.js';
-import { PlanManager } from '../session/plan-manager.js';
+import { PlanManager, type PlanCompletionParticipants } from '../session/plan-manager.js';
 import { ArtifactManager } from '../session/artifact-manager.js';
 import { ArtifactAttachmentManager } from '../session/artifact-attachment-manager.js';
 import { ArtifactTempRegistry, attachSessionTempCleanup } from '../session/artifact-temp-registry.js';
@@ -159,12 +159,34 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     const cliType = transition.sessionId ? sessionManager.getSession(transition.sessionId)?.cliType : undefined;
     planHistory.append(cliType ? { ...transition, cliType } : transition);
   });
+  const onPlanCompleted = (item: { id: string }, participants: PlanCompletionParticipants) => {
+    for (const sessionId of participants.sessionIds) {
+      if (sessionId === participants.completedBySessionId) continue;
+      const session = sessionManager.getSession(sessionId);
+      if (!session) continue;
+      const pending = session.pendingPlanCompletionIds ?? [];
+      if (!pending.includes(item.id)) {
+        sessionManager.updateSession(sessionId, { pendingPlanCompletionIds: [...pending, item.id] });
+      }
+    }
+  };
+  planManager.on('plan:completed', onPlanCompleted);
   planManager.on('plan:archived', ({ planId, status }: { planId: string; status: PlanStatus }) => {
     if (status === 'done') return;
     for (const session of sessionManager.getAllSessions()) {
       if (session.currentPlanId === planId) sessionManager.updateSession(session.id, { currentPlanId: undefined });
     }
   });
+  const releasePlanClaimsOnSessionRemoved = ({ sessionId, reason }: SessionRemovedEvent) => {
+    if (reason === 'restore-rollback') return;
+    planManager.releaseClaimsForSession(sessionId);
+  };
+  const pruneDeadPlanClaimsAfterRestore = ({ loaded }: { loaded: boolean }) => {
+    if (!loaded) return;
+    planManager.pruneClaimsForMissingSessions(new Set(sessionManager.getAllSessions().map(session => session.id)));
+  };
+  sessionManager.on('session:removed', releasePlanClaimsOnSessionRemoved);
+  sessionManager.on('sessions:restored', pruneDeadPlanClaimsAfterRestore);
   const patternMatcher = new PatternMatcher(
     (sessionId, data) => ptyManager.deliverText(sessionId, data),
     // Built-ins follow the user's rules so user rule indices stay stable for cooldowns and edits.
@@ -280,6 +302,9 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     dispose: () => {
       scheduledTaskManager.stop();
       mqttTriggerManager.stop();
+      planManager.off('plan:completed', onPlanCompleted);
+      sessionManager.off('session:removed', releasePlanClaimsOnSessionRemoved);
+      sessionManager.off('sessions:restored', pruneDeadPlanClaimsAfterRestore);
       patternMatcher.dispose();
       startupPromptWatcher.dispose();
       timeTracker.flush();

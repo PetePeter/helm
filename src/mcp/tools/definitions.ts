@@ -192,12 +192,12 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_list',
     title: 'List Plans',
-    description: "List plan items for a directory, without descriptions or completion notes (read one with plan_get). Use this before editing or assigning plan work so you can reference the human-readable P-00xx plan IDs Helm returns. The optional filter narrows results: 'active' (default) omits completed plans; 'all' includes done plans; 'startable' returns only the dependency frontier — non-done plans whose precursors are all complete (or have none).",
+    description: "List plan items for a directory, without descriptions or completion notes (read one with plan_get). Use this before editing or assigning plan work so you can reference the human-readable P-00xx plan IDs Helm returns. The optional filter narrows results: 'active' (default) omits completed plans; 'all' includes done plans; 'startable' returns only unclaimed, non-done plans whose precursors are all complete (or have none).",
     inputSchema: {
       type: 'object',
       properties: {
         dirPath: { type: 'string' },
-        filter: { type: 'string', enum: ['all', 'active', 'startable'], description: "Which plans to include. Default 'active' (non-done). 'all' includes done; 'startable' = non-done plans with all precursors complete." },
+        filter: { type: 'string', enum: ['all', 'active', 'startable'], description: "Which plans to include. Default 'active' (non-done). 'all' includes done; 'startable' = unclaimed, non-done plans with all precursors complete." },
       },
       required: ['dirPath'],
       additionalProperties: false,
@@ -206,12 +206,12 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_summary',
     title: 'Plans Summary',
-    description: "List plans for a directory as a compact summary — status, canonical ID, human-readable P-00xx ID, title, sequence ID, and dependency relationships. Call this first when orienting to a project so you know what work exists and what is blocked by what. Use plan_get for the full description of a specific plan before claiming, updating, or creating linked follow-ups. The optional filter narrows results: 'active' (default) omits completed plans; 'all' includes done plans; 'startable' returns only the dependency frontier — non-done plans whose precursors are all complete (or have none).",
+    description: "List plans for a directory as a compact summary — status, canonical ID, human-readable P-00xx ID, title, sequence ID, ordered members and lead, and dependency relationships. Call this first when orienting to a project so you know what work exists and what is blocked by what. Use plan_get for the full description of a specific plan before claiming, updating, or creating linked follow-ups. Later claims join the ordered member list without replacing anyone; the first member leads. The optional filter narrows results: 'active' (default) omits completed plans; 'all' includes done plans; 'startable' returns only the dependency frontier — non-done plans whose precursors are all complete (or have none).",
     inputSchema: {
       type: 'object',
       properties: {
         dirPath: { type: 'string' },
-        filter: { type: 'string', enum: ['all', 'active', 'startable'], description: "Which plans to include. Default 'active' (non-done). 'all' includes done; 'startable' = non-done plans with all precursors complete." },
+        filter: { type: 'string', enum: ['all', 'active', 'startable'], description: "Which plans to include. Default 'active' (non-done). 'all' includes done; 'startable' = unclaimed, non-done plans with all precursors complete." },
       },
       required: ['dirPath'],
       additionalProperties: false,
@@ -220,7 +220,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_get',
     title: 'Get Plan',
-    description: 'Get a single plan item by UUID, including available handovers from direct finished prerequisites. Before implementation, use this to inspect the plan. To convert a P-00xx human-readable ID to UUID, use plan_get_id first.',
+    description: 'Get a single plan item by UUID, including its ordered members, lead, and available handovers from direct finished prerequisites. Before implementation, inspect the member list so you know who is working and who leads; the first member is the lead. To convert a P-00xx human-readable ID to UUID, use plan_get_id first.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1107,7 +1107,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_plan_claim',
     title: 'Claim Plan',
-    description: 'Claim a plan for this session: records plan.sessionId, auto-transitions ready→coding, shows the plan badge on the session row and returns available prerequisite handovers. planId accepts UUID or P-00xx human-readable ID. WHEN: call this before beginning implementation of any plan so Helm assigns ownership and shows the badge; also call it when intentionally switching to a different plan item.',
+    description: 'Claim or join a plan for this session: the first member leads and later members join without replacing anyone. The ordered member list and memberCount are returned. A ready plan auto-transitions to coding; the plan badge appears on this session row and available prerequisite handovers are returned. planId accepts UUID or P-00xx human-readable ID. Check plan_get first to see existing members and avoid duplicating work.',
     inputSchema: {
       type: 'object',
       properties: {

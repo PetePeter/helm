@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import type { SessionInfo, SessionChangeEvent, SessionAddedEvent, SessionRemovedEvent, SessionUpdatedEvent, SessionStartingEvent, SessionSpawnFailedEvent } from '../types/session.js';
-import { saveSessions, loadSessions } from './persistence.js';
+import { saveSessions, loadSessionsWithStatus } from './persistence.js';
 import { logger } from '../utils/logger.js';
 import type { ProjectStore } from './project-store.js';
 import { normalizeProjectPath } from './project-identity.js';
@@ -24,6 +24,7 @@ export const PERSIST_COALESCE_MS = 1000;
  * - `session:updated` (SessionUpdatedEvent)  — Session metadata changed.
  * - `session:changed` (SessionChangeEvent)   — The active session changed
  *                                              (including when cleared to null).
+ * - `sessions:restored` ({ loaded })          — A saved list was read and applied.
  */
 export class SessionManager extends EventEmitter {
   private sessions: Map<string, SessionInfo> = new Map();
@@ -37,6 +38,7 @@ export class SessionManager extends EventEmitter {
   private roleResolver: ((roleId: string) => RoleDefinition | null) | null = null;
   private readonly sessionsFile?: string;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private sessionRestoreComplete = false;
 
   constructor(options?: { userProfileId: string; sessionsFile: string; projectStore?: ProjectStore });
   constructor(projectStore?: ProjectStore);
@@ -58,6 +60,11 @@ export class SessionManager extends EventEmitter {
 
   getUserProfileId(): string {
     return this.userProfileId;
+  }
+
+  /** True only when this run read every saved session row successfully. */
+  get hasCompleteSessionRestore(): boolean {
+    return this.sessionRestoreComplete;
   }
 
   /**
@@ -502,7 +509,8 @@ export class SessionManager extends EventEmitter {
    * Skips sessions that already exist in memory.
    */
   restoreSessions(): SessionInfo[] {
-    const saved = loadSessions(this.sessionsFile, this.userProfileId);
+    const { sessions: saved, loaded } = loadSessionsWithStatus(this.sessionsFile, this.userProfileId);
+    this.sessionRestoreComplete = loaded;
     for (const session of saved) {
       if (!this.getSession(session.id)) {
         this.addSession(session, true);
@@ -511,6 +519,7 @@ export class SessionManager extends EventEmitter {
     if (saved.length > 0) {
       this.persistSessions();
     }
+    this.emit('sessions:restored', { loaded });
     return saved;
   }
 

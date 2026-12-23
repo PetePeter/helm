@@ -60,7 +60,20 @@ function makeService(schedulerManager?: { createTask: ReturnType<typeof vi.fn> }
     }),
     setState: vi.fn(),
     getHandovers: () => ({}),
-    claimPlan: vi.fn(() => true),
+    pruneClaimsForPlan: vi.fn(),
+    claimPlan: vi.fn((id: string, sessionId: string) => {
+      const direct = planManager.getItem(id);
+      const resolved = direct ? null : planManager.resolveItemRef(id);
+      const plan = direct ?? (resolved?.status === 'found' ? resolved.item : undefined);
+      if (plan && typeof plan === 'object') {
+        const claims = Array.isArray((plan as any).sessionClaims) ? (plan as any).sessionClaims : [];
+        if (!claims.some((claim: any) => claim.sessionId === sessionId)) {
+          (plan as any).sessionClaims = [...claims, { sessionId, claimedAt: 10 }];
+        }
+        (plan as any).sessionId = (plan as any).sessionClaims[0]?.sessionId ?? sessionId;
+      }
+      return true;
+    }),
   };
   const configLoader = {
     getWorkingDirectories: vi.fn(() => [{ name: 'Helm', path: '/work' }]),
@@ -518,7 +531,7 @@ describe('HelmControlService.spawnCli', () => {
 
     expect(planManager.setState).toHaveBeenCalledWith('plan-1', 'coding');
     expect(sessionManager.updateSession).toHaveBeenCalledWith('s1', { currentPlanId: 'plan-1' });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true, members: [{ id: 's1', name: 'Claude', lead: true }], memberCount: 1 });
   });
 
   // normalizeProjectPath lowercases paths only on win32, so case-insensitive
@@ -555,7 +568,7 @@ describe('HelmControlService.spawnCli', () => {
     const result = service.claimSessionPlan('s1', 'plan-1');
 
     expect(sessionManager.updateSession).toHaveBeenCalledWith('s1', { currentPlanId: 'plan-1' });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true, members: [{ id: 's1', name: 'Claude', lead: true }], memberCount: 1 });
   });
 
   // Unix counterpart of the win32-gated test above: paths are case-sensitive on
@@ -602,7 +615,7 @@ describe('HelmControlService.spawnCli', () => {
     const plan = { id: 'plan-1', dirPath: '/work', title: 'T', description: 'D', status: 'coding' };
     planManager.resolveItemRef.mockReturnValue({ status: 'found', item: plan } as any);
 
-    expect(service.claimSessionPlan('s1', 'plan-1')).toEqual({ ok: true });
+    expect(service.claimSessionPlan('s1', 'plan-1')).toMatchObject({ ok: true, members: [{ id: 's1', name: 'Claude', lead: true }], memberCount: 1 });
 
     (sessionManager.getSession as ReturnType<typeof vi.fn>).mockReturnValue({
       id: 's1', name: 'Claude', cliType: 'claude-code', workingDir: '/elsewhere',
@@ -636,7 +649,7 @@ describe('HelmControlService.spawnCli', () => {
     const result = service.claimSessionPlan('s1', 'P-0042');
 
     expect(planManager.setState).toHaveBeenCalledWith('plan-1', 'coding');
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true, members: [{ id: 's1', name: 'Claude', lead: true }], memberCount: 1 });
   });
 
   it('reports ambiguous P-id references clearly', () => {

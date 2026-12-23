@@ -1601,7 +1601,10 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
   describe('plan_complete with documentation', () => {
     it('accepts valid documentation and passes it through', async () => {
       const service = makeService();
-      (service.getPlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'coding' });
+      (service.getPlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        id: 'p1', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'coding',
+        members: [{ id: 's1', name: 'Claude', lead: true }, { id: 's2', name: 'Worker', lead: false }],
+      });
       (service.completePlan as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'p1', dirPath: '/proj', title: 'Task', description: 'Desc', status: 'done', completionNotes: 'All tests pass and feature works' });
       (service.exportDirectory as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
         dirPath: '/proj',
@@ -1631,11 +1634,12 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
         },
       });
       const json = await response.json();
-      expect((service.completePlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('p1', 'All tests pass and feature works');
+      expect((service.completePlan as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('p1', 'All tests pass and feature works', 's1');
       expect(toolPayload(json).followUpPlans).toEqual([
         { id: 'p2', humanId: 'P-0002', title: 'Follow up', status: 'ready' },
         { id: 'p3', humanId: 'P-0003', title: 'Manual QA', status: 'planning' },
       ]);
+      expect(toolPayload(json).otherMembers).toEqual([{ id: 's2', name: 'Worker', lead: false }]);
       expect(toolPayload(json).autoFollowUpPlans).toBeUndefined();
       expect(toolPayload(json).testingInstructions).toBeUndefined();
       // The moment a plan closes is when its lessons are freshest.

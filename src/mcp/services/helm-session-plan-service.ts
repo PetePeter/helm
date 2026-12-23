@@ -1,9 +1,10 @@
 import { logger } from '../../utils/logger.js';
 import { normalizeProjectPath } from '../../session/project-identity.js';
 import type { ConfigLoader } from '../../config/loader.js';
-import type { PlanManager, PlanRefResolution } from '../../session/plan-manager.js';
+import type { PlanClaimTransfer, PlanManager, PlanRefResolution } from '../../session/plan-manager.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { SessionInfo } from '../../types/session.js';
+import { planClaimMembers } from './plan-claim-members.js';
 
 /**
  * Assigns working plans to sessions with cross-directory and ownership validation.
@@ -38,11 +39,18 @@ export class HelmSessionPlanService {
       if (!result) throw new Error(`Plan ${planId} could not be set to coding`);
     }
 
+    if (this.sessionManager.hasCompleteSessionRestore) {
+      this.planManager.pruneClaimsForPlan(plan.id, new Set(this.sessionManager.getAllSessions().map(candidate => candidate.id)));
+    }
     if (!this.planManager.claimPlan(plan.id, session.id)) {
       throw new Error(`Plan ${planId} is not claimable`);
     }
     this.sessionManager.updateSession(session.id, { currentPlanId: plan.id });
-    return { ok: true as const, ...this.planManager.getHandovers(plan.id) };
+    return {
+      ok: true as const,
+      ...this.planManager.getHandovers(plan.id),
+      ...planClaimMembers(plan, id => this.sessionManager.getSession(id)?.name),
+    };
   }
 
   /** Plans belong to a project, so any of its directories (e.g. a worktree) may claim them. */
@@ -59,7 +67,8 @@ export class HelmSessionPlanService {
     if (!source) throw new Error(`Session not found: ${sourceSessionId}`);
     const plan = this.planManager.claimedItemFor(sourceSessionId);
     if (!plan) return null;
-    if (!this.planManager.claimPlan(plan.id, targetSessionId)) {
+    const transfer = this.planManager.replaceClaim(plan.id, sourceSessionId, targetSessionId);
+    if (!transfer) {
       throw new Error(`Plan ${plan.id} could not be transferred to ${targetSessionId}`);
     }
 
@@ -67,7 +76,7 @@ export class HelmSessionPlanService {
     try {
       this.sessionManager.updateSession(sourceSessionId, { currentPlanId: undefined });
     } catch (error) {
-      this.planManager.claimPlan(plan.id, sourceSessionId);
+      this.planManager.restoreClaimTransfer(plan.id, sourceSessionId, targetSessionId, transfer);
       throw error;
     }
 
@@ -77,7 +86,7 @@ export class HelmSessionPlanService {
       rollback: () => {
         if (rolledBack) return;
         if (this.sessionManager.getSession(sourceSessionId)) {
-          this.planManager.claimPlan(plan.id, sourceSessionId);
+          this.planManager.restoreClaimTransfer(plan.id, sourceSessionId, targetSessionId, transfer);
           this.sessionManager.updateSession(sourceSessionId, { currentPlanId: sourcePlanId });
         }
         rolledBack = true;

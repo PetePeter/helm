@@ -338,7 +338,7 @@ export class HookTracker {
   /** A finished turn under a claimed coding plan is work awaiting review. */
   private settlePlanOnStop(sessionId: string): void {
     const claimed = this.deps.planManager.claimedPlanFor(sessionId);
-    if (!claimed || claimed.status !== 'coding') return;
+    if (!claimed || claimed.sessionId !== sessionId || claimed.status !== 'coding') return;
     if (this.deps.planManager.setState(claimed.id, 'review')) {
       logger.info(`[HookTracker] Plan "${claimed.title}" (${claimed.humanId}) → review (turn ended)`);
     }

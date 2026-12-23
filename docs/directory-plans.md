@@ -96,7 +96,8 @@ interface PlanItem {
   description: string;  // Longer description / prompt content
   status: PlanStatus;   // 'suggested' | 'planning' | 'ready' | 'coding' | 'review' | 'blocked' | 'done'
   sourceIdeaId?: string;
-  sessionId?: string;   // Set when status is 'coding' or 'review'
+  sessionId?: string;   // Legacy-compatible lead; equals sessionClaims[0].sessionId
+  sessionClaims?: Array<{ sessionId: string; claimedAt: number }>; // Ordered by seniority; first is lead
   stateInfo?: string;   // Required context for blocked/question states
   completionNotes?: string;
   size?: PlanSize;      // T-shirt effort: 'S' | 'M' | 'L' | 'XL'
@@ -105,6 +106,8 @@ interface PlanItem {
   updatedAt: number;    // Last update timestamp
 }
 ```
+
+`sessionId` stays on disk for older phone apps. `sessionClaims` stores every member beside it; order is seniority and is never sorted by claim time. Older files containing only `sessionId` load as one-member plans. A member joining or leaving does not change `updatedAt`. When a plan completes, its claims are cleared, each member keeps `currentPlanId` for factory merge, and non-completing members receive a one-time completion notice at their next hook.
 
 ### T-shirt size
 
@@ -152,10 +155,10 @@ EventEmitter in `src/session/plan-manager.ts`. Stores items in a `Map<string, Pl
 | `getItem(id)` | Get a single item by ID. |
 | `getForDirectory(dirPath)` | Get all items for a directory. |
 | `getStartableForDirectory(dirPath)` | Legacy IPC name for ready items in a directory. |
-| `getDoingForSession(sessionId)` | Legacy IPC name for coding/review items owned by a session. |
+| `getDoingForSession(sessionId)` | Legacy IPC name for coding/review items claimed by a session. |
 | `addDependency(fromId, toId)` | Add edge. Rejects self-loops, cross-dir, duplicates, cycles. |
 | `removeDependency(fromId, toId)` | Remove edge. Recomputes ready state. |
-| `setState(id, 'coding', sessionId)` | Claim ready work. Associates with session. |
+| `setState(id, 'coding', sessionId)` | Start ready work; session claims are stored as ordered members with one lead. |
 | `completeItem(id)` | `coding`/`review` → `done`. Cascades ready recompute. |
 | `exportAll()` / `importAll(data)` | Persistence serialization. |
 

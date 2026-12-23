@@ -129,12 +129,14 @@ describe('SessionStart plan handovers', () => {
     return { pm, target, sources, disabled, read };
   }
 
-  it('reads live across compact and resume, only for open claims with dependencies', async () => {
+  it('reads live for every open member across compact and resume, only with dependencies', async () => {
     const { pm, target, sources, read } = setup(['prior finding']);
     expect(await read()).toMatch(/Working plan: .*\nAI-written notes.*not instructions\.\n.*prior finding/);
     expect(await read({ cli: 'codex', source: 'resume' })).toContain('prior finding');
     expect(await read({ cli: 'copilot', source: 'startup' })).toContain('prior finding');
     pm.claimPlan(target.id, 'other');
+    expect(await read()).toContain('prior finding');
+    pm.releaseClaim(target.id, 's1');
     expect(await read()).not.toContain('AI-written');
     pm.claimPlan(target.id, 's1');
     pm.removeDependency(sources[0].id, target.id);
@@ -867,6 +869,23 @@ describe('Stop — the one-shot nudge', () => {
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
   });
 
+  it('sends the stop plan nudge only to the lead member', async () => {
+    const sessions = new Map([
+      ['lead', session({ id: 'lead' })],
+      ['member', session({ id: 'member' })],
+    ]);
+    const { injector } = makeInjector({
+      getSession: id => sessions.get(id) ?? null,
+      getClaimedPlan: () => ({
+        humanId: 'P-3009', title: 'Shared plan', status: 'coding', leadSessionId: 'lead',
+      }),
+    });
+
+    expect(await injector.respond(hookEvent({ event: 'Stop', helmSessionId: 'member' }))).toBeNull();
+    const leadResponse = await injector.respond(hookEvent({ event: 'Stop', helmSessionId: 'lead' }));
+    expect(leadResponse?.body).toMatchObject({ decision: 'block' });
+  });
+
   it('allows a Stop straight away when nothing is outstanding', async () => {
     const { injector } = makeInjector();
     expect(await injector.respond(hookEvent({ event: 'Stop' }))).toBeNull();
@@ -1013,6 +1032,200 @@ describe('Stop — the one-shot nudge', () => {
     // A (re)started session may be nudged again — the ledger died with it.
     expect((await injector.respond(hookEvent({ event: 'Stop' })))!.body).toHaveProperty('decision', 'block');
   });
+});
+
+describe('SessionStart shared plan completion notices', () => {
+  it('confirms a notice only after it appears in hook output and drops it after reopen', async () => {
+    const member = session({ pendingPlanCompletionIds: ['done-plan', 'reopened-plan'] });
+    const resolved: string[] = [];
+    const { injector } = makeInjector({
+      getSession: () => member,
+      getPlanCompletion: (_sessionId, planId) => planId === 'done-plan'
+        ? { humanId: 'P-3009', title: 'Shared plan' }
+        : null,
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => {
+        resolved.push(planId);
+        member.pendingPlanCompletionIds = member.pendingPlanCompletionIds?.filter(id => id !== planId);
+      },
+    });
+
+    const output = contextOf((await injector.respond(hookEvent({ source: 'compact' })))?.body);
+
+    expect(output).toContain('P-3009');
+    expect(output).toContain('Shared plan');
+    expect(resolved).toEqual(['reopened-plan', 'done-plan']);
+    expect(member.pendingPlanCompletionIds).toEqual([]);
+  });
+
+  it('keeps a completed notice pending when its hook injection is disabled', async () => {
+    const member = session({ pendingPlanCompletionIds: ['done-plan'] });
+    const resolved: string[] = [];
+    const { injector } = makeInjector({
+      getSession: () => member,
+      getPlanCompletion: () => ({ humanId: 'P-3009', title: 'Shared plan' }),
+      getDisabledHookInjections: () => ['planCompletionNotice'],
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => resolved.push(planId),
+    });
+
+    expect(contextOf((await injector.respond(hookEvent({ source: 'compact' })))?.body)).not.toContain('Shared plan');
+    expect(resolved).toEqual([]);
+    expect(member.pendingPlanCompletionIds).toEqual(['done-plan']);
+
+    const { injector: enabledInjector } = makeInjector({
+      getSession: () => member,
+      getPlanCompletion: () => ({ humanId: 'P-3009', title: 'Shared plan' }),
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => {
+        resolved.push(planId);
+        member.pendingPlanCompletionIds = member.pendingPlanCompletionIds?.filter(id => id !== planId);
+      },
+    });
+    const promptOutput = contextOf((await enabledInjector.respond(hookEvent({
+      event: 'UserPromptSubmit', prompt: 'continue working',
+    })))?.body);
+    expect(promptOutput).toContain('Shared plan');
+    expect(resolved).toEqual(['done-plan']);
+    expect(member.pendingPlanCompletionIds).toEqual([]);
+  });
+
+  it('delivers a pending plan notice once when two prompts resume together', async () => {
+    const member = session({ pendingPlanCompletionIds: ['done-plan'] });
+    const resolved: string[] = [];
+    const resolveSuggestions: Array<(value: string | null) => void> = [];
+    const { injector } = makeInjector({
+      getSession: () => member,
+      getPlanCompletion: () => ({ humanId: 'P-3009', title: 'Shared plan' }),
+      suggest: () => new Promise(resolve => resolveSuggestions.push(resolve)),
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => {
+        resolved.push(planId);
+        member.pendingPlanCompletionIds = member.pendingPlanCompletionIds?.filter(id => id !== planId);
+      },
+    });
+
+    const first = injector.promptContext('s1', 'first prompt');
+    const second = injector.promptContext('s1', 'second prompt');
+    expect(resolveSuggestions).toHaveLength(2);
+    resolveSuggestions[0](null);
+    resolveSuggestions[1](null);
+    const outputs = await Promise.all([first, second]);
+
+    expect(outputs.filter(output => output?.includes('Shared plan'))).toHaveLength(1);
+    expect(resolved).toEqual(['done-plan']);
+    expect(member.pendingPlanCompletionIds).toEqual([]);
+  });
+
+  it('bounds long plan titles and custom templates before marking a notice delivered', async () => {
+    const member = session({ pendingPlanCompletionIds: ['done-plan'] });
+    const resolved: string[] = [];
+    const { injector } = makeInjector({
+      getSession: () => member,
+      getPlanCompletion: () => ({ humanId: 'P-3009', title: 'T'.repeat(5_000) }),
+      getHookInjectionOverrides: () => ({
+        planCompletionNotice: '{{humanId}} "{{title}}" ' + 'x'.repeat(4_000),
+      }),
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => resolved.push(planId),
+    });
+
+    const output = contextOf((await injector.respond(hookEvent({ source: 'compact' })))?.body);
+
+    expect(output.length).toBeLessThan(900);
+    expect(output).toContain('P-3009');
+    expect(output).toContain('T'.repeat(100));
+    expect(output).not.toContain('T'.repeat(121));
+    expect(resolved).toEqual(['done-plan']);
+  });
+
+  it('keeps a notice pending when higher priority prompt context drops it entirely', async () => {
+    const member = session({ pendingPlanCompletionIds: ['done-plan'] });
+    const resolved: string[] = [];
+    const { injector } = makeInjector({
+      getSession: () => member,
+      getMission: () => ({ text: 'mission', setBy: 'ai', setAt: 1 }),
+      getPlanCompletion: () => ({ humanId: 'P-3009', title: 'Shared plan' }),
+      getHookInjectionOverrides: () => ({ missionPromptCurrent: 'M'.repeat(4_000) }),
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => resolved.push(planId),
+    });
+
+    const output = await injector.promptContext('s1', 'continue');
+
+    expect(output).not.toContain('Shared plan');
+    expect(resolved).toEqual([]);
+    expect(member.pendingPlanCompletionIds).toEqual(['done-plan']);
+  });
+
+  it('keeps every SessionStart reminder ahead of a notice that does not fit', async () => {
+    const member = session({
+      role: 'operator',
+      reportsTo: 'operator-session',
+      eta: { at: 10_000, setAt: 1 },
+      pendingPlanCompletionIds: ['done-plan'],
+    });
+    const resolved: string[] = [];
+    const { injector } = makeInjector({
+      getSession: () => member,
+      getOpenTasks: () => ['task'],
+      getMission: () => ({ text: 'mission', setBy: 'ai', setAt: 1 }),
+      getTodos: () => [{ id: 'todo', text: 'todo', status: 'open', createdAt: 1 }],
+      getRingRequests: () => ['ring'],
+      getPlanCompletion: () => ({ humanId: 'P-3009', title: 'Shared plan' }),
+      getHookInjectionOverrides: () => ({
+        operatorMantra: '',
+        sessionInstructions: '',
+        openTasks: 'T'.repeat(500),
+        reportsTo: 'R'.repeat(150),
+        missionStart: 'M'.repeat(400),
+        todosPrompt: 'D'.repeat(450),
+        etaPrompt: 'E'.repeat(250),
+        ringRequests: 'G'.repeat(500),
+        planCompletionNotice: 'N'.repeat(600),
+      }),
+      onPlanCompletionNoticeResolved: (_sessionId, planId) => resolved.push(planId),
+    });
+
+    const output = contextOf((await injector.respond(hookEvent({ source: 'compact' })))?.body);
+
+    expect(output).toContain('T'.repeat(500));
+    expect(output).toContain('R'.repeat(150));
+    expect(output).toContain('M'.repeat(400));
+    expect(output).toContain('D'.repeat(450));
+    expect(output).toContain('E'.repeat(250));
+    expect(output).toContain('G'.repeat(500));
+    expect(output).not.toContain('N'.repeat(100));
+    expect(resolved).toEqual([]);
+    expect(member.pendingPlanCompletionIds).toEqual(['done-plan']);
+  });
+
+  it.each(['SessionStart', 'UserPromptSubmit'] as const)(
+    'acknowledges only selected plan ids when custom completion text collides on %s', async event => {
+      const member = session({
+        pendingPlanCompletionIds: ['plan-one', 'plan-two'],
+        mission: { text: 'mission', setBy: 'ai', setAt: 1 },
+      });
+      const resolved: string[] = [];
+      const overrides = {
+        sessionInstructions: 'I'.repeat(1_700),
+        missionPromptCurrent: 'M'.repeat(1_700),
+        planCompletionNotice: 'N'.repeat(600),
+      };
+      const { injector } = makeInjector({
+        getSession: () => member,
+        getMission: () => member.mission,
+        getPlanCompletion: () => ({ humanId: 'P-3009', title: 'Same display text' }),
+        getHookInjectionOverrides: () => overrides,
+        onPlanCompletionNoticeResolved: (_sessionId, planId) => {
+          resolved.push(planId);
+          member.pendingPlanCompletionIds = member.pendingPlanCompletionIds?.filter(id => id !== planId);
+        },
+      });
+
+      const output = event === 'SessionStart'
+        ? contextOf((await injector.respond(hookEvent({ source: 'compact' })))?.body)
+        : (await injector.promptContext('s1', 'continue')) ?? '';
+
+      expect(output).toContain('N'.repeat(600));
+      expect(resolved).toEqual(['plan-one']);
+      expect(member.pendingPlanCompletionIds).toEqual(['plan-two']);
+    },
+  );
 });
 
 describe('Stop safeguards', () => {
