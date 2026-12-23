@@ -28,6 +28,9 @@ export function attachPlanNotes(options: {
     },
     notesOf: (sessionId, planId) => memoryManager.listRecordsForSession(sessionId, { planId }),
     getNote: (id) => memoryManager.getRecord(id),
+    nameOf: (sessionId) => sessionManager.getSession(sessionId)?.name,
+    mustGuessFirst: (sessionId, planId) => memoryManager.mustGuessFirst(sessionId, planId),
+    isHeldBack: (sessionId, noteId) => memoryManager.isHeldBack(sessionId, noteId),
   }, told);
 
   const onMemoryChanged = ({ written }: { written?: MemoryWrite }) => { if (written) feed.recordWrite(written); };

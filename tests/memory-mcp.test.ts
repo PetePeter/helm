@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempRoot } from './helpers/temp-root.js';
@@ -6,6 +6,7 @@ import { HelmControlService } from '../src/mcp/helm-control-service.js';
 import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import { MemoryAttachmentManager } from '../src/session/memory-attachment-manager.js';
 import { MemoryManager } from '../src/session/memory-manager.js';
+import { NotePool } from '../src/session/plan-notes/note-pool.js';
 import { ArtifactTempRegistry } from '../src/session/artifact-temp-registry.js';
 import { unusedPlanAttachmentManager } from './helpers/plan-attachment-manager.js';
 
@@ -186,5 +187,68 @@ describe('MCP memory surface', () => {
     expect(await call('memory_update', { id: fact.id, scope: '' })).not.toHaveProperty('scope');
     await expect(call('memory_update', { id: fact.id })).rejects.toThrow(/Provide/);
     await expect(call('memory_list', { planId: 'P-3004' })).rejects.toThrow(/plan_get_id/);
+  });
+});
+
+describe('MCP note pool', () => {
+  const EVIDENCE = { quote: 'no tick between 10:09 and 10:41', source: 'link.log' };
+  const root = makeTempRoot('helm-note-pool-mcp-');
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  function setup() {
+    const membersOf = (planId: string) => (planId === 'plan' ? ['s1', 's2'] : []);
+    const manager = new MemoryManager({
+      resolveSessionProject: () => 'project',
+      resolveSessionPlan: (id) => (membersOf('plan').includes(id) ? 'plan' : null),
+      membersOfPlan: membersOf,
+    });
+    const service = new HelmControlService({} as any, {} as any, {} as any, {} as any, unusedPlanAttachmentManager());
+    const attachments = new MemoryAttachmentManager(join(root, 'attachments'), join(root, 'temp'));
+    service.setMemoryManager(manager, attachments, undefined, new NotePool(manager, membersOf, (id) => `Worker ${id}`));
+    const call = (sessionId: string, tool: string, args: Record<string, unknown>) =>
+      callMcpTool(makeDispatcher(service), tool, args, { sessionId }) as Promise<any>;
+    return { manager, call };
+  }
+
+  it('takes, puts back and answers a question', async () => {
+    const { call } = setup();
+    const { id } = await call('s1', 'memory_create', { kind: 'question', tldr: 'why does it drop?', content: '' });
+    expect(await call('s1', 'memory_take', { id })).toMatchObject({ taken: true, note: { id, kind: 'question' } });
+    expect(await call('s2', 'memory_take', { id })).toMatchObject({ taken: false, holder: { name: 'Worker s1' }, free: [] });
+    expect(await call('s2', 'memory_list', { kind: 'question' })).toMatchObject([{ id, taken: { name: 'Worker s1' } }]);
+    await expect(call('s1', 'memory_release', { id })).rejects.toThrow(/tried.*answeredBy/);
+    await call('s1', 'memory_release', { id, tried: 'longer timeout: no change' });
+    expect(await call('s2', 'memory_take', { id })).toMatchObject({ taken: true, note: { tried: [{ text: 'longer timeout: no change' }] } });
+    const fact = await call('s2', 'memory_create', { kind: 'fact', tldr: 'the timer stops', content: '', evidence: EVIDENCE });
+    expect(await call('s2', 'memory_release', { id, answeredBy: fact.id })).toMatchObject({ answeredBy: fact.id });
+    await expect(call('s1', 'memory_take', { id })).rejects.toThrow(/answered/);
+  });
+
+  it('gives no way to another session\'s guess before the caller has its own', async () => {
+    const { manager, call } = setup();
+    const guess = await call('s1', 'memory_create', { kind: 'guess', tldr: 'socket stays open', content: 'socket detail' });
+    const fact = await call('s1', 'memory_create', { kind: 'fact', tldr: 'timer stops', content: '', evidence: EVIDENCE });
+    await call('s1', 'memory_link', { fromId: fact.id, toId: guess.id });
+    for (const [tool, args] of [
+      ['memory_get', { id: guess.id }], ['memory_take', { id: guess.id }], ['memory_update', { id: guess.id, scope: 'x' }],
+      ['memory_graph', { rootId: guess.id }], ['memory_export', { format: 'json', rootId: guess.id }],
+      ['memory_set_dormant', { id: guess.id, dormant: true }], ['memory_delete', { id: guess.id }],
+      ['memory_link', { fromId: fact.id, toId: guess.id }], ['memory_attachment_list', { memoryId: guess.id }],
+    ] as const) {
+      await expect(call('s2', tool, args), tool).rejects.toThrow(/Write your own first guess/);
+    }
+    for (const [tool, args] of [
+      ['memory_list', {}], ['memory_search', { query: 'socket' }], ['memory_get', { id: fact.id }],
+      ['memory_graph', { rootId: fact.id, graphDepth: 2 }], ['memory_export', { format: 'markdown', graphDepth: 1 }],
+      ['memory_create', { kind: 'fact', tldr: 'socket timer', content: 'socket', evidence: EVIDENCE }],
+    ] as const) {
+      const answer = JSON.stringify(await call('s2', tool, args));
+      expect(answer, tool).not.toContain('stays open');
+      expect(answer, tool).not.toContain(guess.id);
+    }
+    expect(await call('outsider', 'memory_get', { id: guess.id })).toMatchObject({ entries: [{ id: guess.id }] });
+    expect(manager.getRecord(guess.id)).not.toBeNull();
+    await call('s2', 'memory_create', { kind: 'guess', tldr: 'router', content: '' });
+    expect(JSON.stringify(await call('s2', 'memory_get', { id: guess.id }))).toContain('socket detail');
   });
 });

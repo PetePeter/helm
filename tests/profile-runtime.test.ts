@@ -109,6 +109,51 @@ describe('ProfileRuntime', () => {
     expect(runtime.sessionManager.getSession('remaining')?.currentPlanId).toBeUndefined();
   });
 
+  it('returns a taken note when its session closes or leaves the plan, and keeps it through a restart', () => {
+    const config = profileDir('note-pool');
+    const loader = configLoader('A', config, profileDir('note-pool-global'));
+    const start = () => {
+      const runtime = createProfileRuntime({
+        userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+      });
+      runtimes.push(runtime);
+      return runtime;
+    };
+    const first = start();
+    first.sessionManager.restoreSessions();
+    const plan = first.planManager.create('X:\\repo', 'Shared', '');
+    first.planManager.setState(plan.id, 'coding');
+    const sessions = ['closing', 'leaving', 'staying', 'gone'];
+    for (const id of sessions) {
+      first.sessionManager.addSession({ id, name: `Worker ${id}`, cliType: 'test', processId: 10, workingDir: 'X:\\repo' });
+      first.planManager.claimPlan(plan.id, id);
+    }
+    const notes = Object.fromEntries(sessions.map((id) => {
+      const note = first.memoryManager.createForSession(id, { tldr: `question of ${id}`, content: '', kind: 'question' });
+      expect(first.notePool.take(id, note.id).taken).toBe(true);
+      return [id, note.id];
+    }));
+    const holders = (runtime: typeof first) => runtime.notePool.poolOf(plan.id).flatMap(item => item.taken?.name ?? []);
+
+    first.sessionManager.removeSession('closing');
+    expect(holders(first)).toEqual(['Worker leaving', 'Worker staying', 'Worker gone']);
+    first.planManager.releaseClaim(plan.id, 'leaving');
+    expect(holders(first)).toEqual(['Worker staying', 'Worker gone']);
+    const takenAt = first.memoryManager.getRecord(notes.staying)!.taken!.at;
+
+    const saved = first.sessionManager.getAllSessions().filter(session => session.id !== 'gone');
+    first.dispose();
+    saveSessions(saved, getProfilePersistencePaths(config).sessionsFile);
+    const second = start();
+    // A plan change before the sessions are back must not empty the pool.
+    second.planManager.update(plan.id, { title: 'Shared, renamed' });
+    second.planManager.create('X:\\repo', 'Another', '');
+    expect(second.memoryManager.getRecord(notes.gone)!.taken).toBeDefined();
+    second.sessionManager.restoreSessions();
+    expect(holders(second)).toEqual(['Worker staying']);
+    expect(second.memoryManager.getRecord(notes.staying)!.taken!.at).toBe(takenAt);
+  });
+
   it('prunes dead claims after a readable session restore and preserves them when the list cannot be read', () => {
     const config = profileDir('startup-claim-prune');
     const globalConfig = profileDir('startup-claim-prune-global');

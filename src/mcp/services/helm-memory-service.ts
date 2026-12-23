@@ -4,6 +4,8 @@ import { MemoryAttachmentManager } from '../../session/memory-attachment-manager
 import type { ArtifactTempRegistry } from '../../session/artifact-temp-registry.js';
 import { MemoryExporter } from '../../session/memory-exporter.js';
 import { MemoryManager, type CreateMemoryInput, type UpdateMemoryInput } from '../../session/memory-manager.js';
+import { GUESS_FIRST } from '../../session/plan-notes/independent-start.js';
+import type { NotePool, TakeResult } from '../../session/plan-notes/note-pool.js';
 import { openGuesses } from '../../session/closed-plan-notes.js';
 import { toMemorySummary, toMemoryView } from '../../types/memory.js';
 import type {
@@ -20,6 +22,7 @@ import type {
   MemorySummary,
   MemoryTraversal,
   MemoryView,
+  NoteTake,
 } from '../../types/memory.js';
 
 const MCP_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -47,10 +50,45 @@ export class HelmMemoryService {
     private readonly memoryManager: MemoryManager,
     private readonly attachmentManager: MemoryAttachmentManager,
     private readonly tempRegistry?: ArtifactTempRegistry,
+    /**
+     * Given when the callers are sessions, not the user: they take notes from
+     * the pool, and do not see the others' guesses before they wrote their own.
+     */
+    private readonly pool?: NotePool,
   ) {}
 
+  private get hideGuesses(): boolean {
+    return this.pool !== undefined;
+  }
+
+  private named<T extends { taken?: NoteTake }>(note: T): T {
+    return this.pool?.named(note) ?? note;
+  }
+
+  /** Every call that names a note comes through here, or its text would leak by id. */
+  private refuseHeldBack(sessionId: string, ...ids: string[]): void {
+    if (this.hideGuesses && ids.some((id) => this.memoryManager.isHeldBack(sessionId, id))) throw new Error(GUESS_FIRST);
+  }
+
+  private requirePool(): NotePool {
+    if (!this.pool) throw new Error('The note pool is not available.');
+    return this.pool;
+  }
+
+  takeNote(sessionId: string, id: string): TakeResult {
+    return this.requirePool().take(sessionId, id);
+  }
+
+  releaseNote(sessionId: string, id: string, outcome: { tried: string } | { answeredBy: string }): MemoryView {
+    const pool = this.requirePool();
+    return toMemoryView('tried' in outcome
+      ? pool.putBack(sessionId, id, outcome.tried)
+      : pool.answer(sessionId, id, outcome.answeredBy));
+  }
+
   listMemorySummaries(sessionId: string, options: MemoryListOptions = {}): MemorySummary[] {
-    return this.memoryManager.listRecordsForSession(sessionId, options).map(toMemorySummary);
+    return this.memoryManager.listRecordsForSession(sessionId, { ...options, hideGuesses: this.hideGuesses })
+      .map((record) => this.named(toMemorySummary(record)));
   }
 
   /** Guesses of a plan that nobody proved, dropped or set aside. */
@@ -60,7 +98,7 @@ export class HelmMemoryService {
 
   /** Every owned memory plus the edges between them — what the canvas draws. */
   graphAllMemories(sessionId: string): MemoryForest {
-    return this.memoryManager.forestForSession(sessionId);
+    return this.memoryManager.forestForSession(sessionId, { hideGuesses: this.hideGuesses });
   }
 
   getMemoryRecord(sessionId: string, id: string): MemoryRecord | null {
@@ -69,7 +107,8 @@ export class HelmMemoryService {
 
   /** One memory and its neighbourhood. The read is recorded; asking for a dormant memory by id wakes it. */
   getMemory(sessionId: string, id: string, graphDepth = 0): MemoryTraversal | null {
-    return this.memoryManager.readForSession(sessionId, id, graphDepth);
+    this.refuseHeldBack(sessionId, id);
+    return this.memoryManager.readForSession(sessionId, id, graphDepth, this.hideGuesses);
   }
 
   createMemory(sessionId: string, input: CreateMemoryInput): MemoryRecord {
@@ -81,7 +120,7 @@ export class HelmMemoryService {
     const record = this.createMemory(sessionId, input);
     return {
       ...toMemoryView(record),
-      similar: this.memoryManager.similarForSession(sessionId, record.id, SIMILAR_LIMIT),
+      similar: this.memoryManager.similarForSession(sessionId, record.id, SIMILAR_LIMIT, this.hideGuesses),
       ...(record.content.length > ATOM_SOFT_LIMIT
         ? { atomHint: `content is ${record.content.length} chars; one idea is usually under ${ATOM_SOFT_LIMIT}. Consider splitting it into linked memories.` }
         : {}),
@@ -94,24 +133,29 @@ export class HelmMemoryService {
     updates: UpdateMemoryInput,
     expectedUpdatedAt?: number,
   ): MemoryView | null {
+    this.refuseHeldBack(sessionId, id);
     const record = this.memoryManager.updateForSession(sessionId, id, updates, expectedUpdatedAt);
     return record && toMemoryView(record);
   }
 
   deleteMemory(sessionId: string, id: string): boolean {
+    this.refuseHeldBack(sessionId, id);
     return this.memoryManager.deleteForSession(sessionId, id);
   }
 
   setMemoryDormant(sessionId: string, id: string, dormant: boolean): boolean {
+    this.refuseHeldBack(sessionId, id);
     return this.memoryManager.setDormantForSession(sessionId, id, dormant);
   }
 
   searchMemories(sessionId: string, query: string, options: MemorySearchOptions = {}): MemorySearchResult {
-    return this.memoryManager.searchForSession(sessionId, query, options);
+    const result = this.memoryManager.searchForSession(sessionId, query, { ...options, hideGuesses: this.hideGuesses });
+    return { ...result, hits: result.hits.map((hit) => this.named(hit)) };
   }
 
   graphMemory(sessionId: string, rootId: string, graphDepth = 0): MemoryTraversal | null {
-    return this.memoryManager.getForSession(sessionId, rootId, graphDepth);
+    this.refuseHeldBack(sessionId, rootId);
+    return this.memoryManager.getForSession(sessionId, rootId, graphDepth, this.hideGuesses);
   }
 
   exportMemories(
@@ -122,9 +166,9 @@ export class HelmMemoryService {
   ): MemoryExportResult {
     const records = rootId
       ? [this.requireMemory(sessionId, rootId)]
-      : this.memoryManager.listRecordsForSession(sessionId, { includeSettled: true });
+      : this.memoryManager.listRecordsForSession(sessionId, { includeSettled: true, hideGuesses: this.hideGuesses });
     const traversals = records
-      .map((record) => this.memoryManager.getForSession(sessionId, record.id, graphDepth))
+      .map((record) => this.memoryManager.getForSession(sessionId, record.id, graphDepth, this.hideGuesses))
       .filter((traversal): traversal is MemoryTraversal => traversal !== null);
 
     const content = rootId
@@ -139,10 +183,12 @@ export class HelmMemoryService {
   }
 
   linkMemory(sessionId: string, fromId: string, toId: string, type?: MemoryEdgeType): boolean {
+    this.refuseHeldBack(sessionId, fromId, toId);
     return this.memoryManager.linkForSession(sessionId, fromId, toId, type);
   }
 
   unlinkMemory(sessionId: string, fromId: string, toId: string): boolean {
+    this.refuseHeldBack(sessionId, fromId, toId);
     return this.memoryManager.unlinkForSession(sessionId, fromId, toId);
   }
 
@@ -180,6 +226,7 @@ export class HelmMemoryService {
   }
 
   private requireMemory(sessionId: string, id: string): MemoryRecord {
+    this.refuseHeldBack(sessionId, id);
     const memory = this.memoryManager.getRecordForSession(sessionId, id);
     if (!memory) throw new Error(`Memory not found: ${id}`);
     return memory;

@@ -20,6 +20,8 @@ import { createUserTaskStore } from '../session/user-task-persistence.js';
 import { MemoryPersistence } from '../session/memory-persistence.js';
 import { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
 import { MemoryManager } from '../session/memory-manager.js';
+import { NotePool } from '../session/plan-notes/note-pool.js';
+import { normalizePlanClaims } from '../session/plan-persistence.js';
 import { ScheduledTaskHistoryManager } from '../session/scheduled-task-history-manager.js';
 import { ScheduledTaskManager, type ScheduledTaskManagerOptions } from '../session/scheduled-task-manager.js';
 import { RecycleBinManager } from '../session/recycle-bin-manager.js';
@@ -107,6 +109,10 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const memoryPersistence = new MemoryPersistence(paths.memoriesFile);
   const memoryAttachmentManager = new MemoryAttachmentManager(paths.memoryAttachmentsDir);
   const planManager = new PlanManager(projectStore, paths);
+  const membersOfPlan = (planId: string): string[] => {
+    const plan = planManager.getItem(planId);
+    return plan ? (normalizePlanClaims(plan).sessionClaims ?? []).map(claim => claim.sessionId) : [];
+  };
   const memoryManager = new MemoryManager({
     persistence: memoryPersistence,
     attachmentManager: memoryAttachmentManager,
@@ -114,8 +120,10 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     canReadAll: id => sessionManager.getSession(id)?.role === 'operator',
     isProjectShared: projectId => projectStore.getById(projectId)?.memoryPrivate !== true,
     resolveSessionPlan: id => planManager.claimedPlanFor(id)?.id ?? null,
+    membersOfPlan,
     isPlanClosed: planId => isPlanClosed(planManager.getItem(planId)),
   });
+  const notePool = new NotePool(memoryManager, membersOfPlan, id => sessionManager.getSession(id)?.name);
   planManager.setNotesSource((plan, readerId) => (
     // A reader this profile does not know has no project to judge by, so it gets no notes.
     sessionManager.getSession(readerId)
@@ -188,6 +196,20 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   };
   sessionManager.on('session:removed', releasePlanClaimsOnSessionRemoved);
   sessionManager.on('sessions:restored', pruneDeadPlanClaimsAfterRestore);
+  // Closing a session, leaving a plan and completing it all end in a plan change without that claim.
+  // Before the saved sessions are back the claims are not settled yet, so nothing is returned until then.
+  let sessionsRestored = false;
+  const returnAbandonedNotes = () => {
+    if (!sessionsRestored) return;
+    try { notePool.returnAbandoned(); }
+    catch (error) { logger.error(`[NotePool] Could not return notes to the pool: ${String(error)}`); }
+  };
+  const startReturningNotes = () => {
+    sessionsRestored = true;
+    returnAbandonedNotes();
+  };
+  planManager.on('plan:changed', returnAbandonedNotes);
+  sessionManager.on('sessions:restored', startReturningNotes);
   const patternMatcher = new PatternMatcher(
     (sessionId, data) => ptyManager.deliverText(sessionId, data),
     // Built-ins follow the user's rules so user rule indices stay stable for cooldowns and edits.
@@ -291,6 +313,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     todoManager,
     userTaskManager,
     memoryManager,
+    notePool,
     memoryPersistence,
     memoryAttachmentManager,
     planAttachmentManager,
@@ -308,6 +331,8 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
       planManager.off('plan:completed', onPlanCompleted);
       sessionManager.off('session:removed', releasePlanClaimsOnSessionRemoved);
       sessionManager.off('sessions:restored', pruneDeadPlanClaimsAfterRestore);
+      planManager.off('plan:changed', returnAbandonedNotes);
+      sessionManager.off('sessions:restored', startReturningNotes);
       patternMatcher.dispose();
       startupPromptWatcher.dispose();
       timeTracker.flush();

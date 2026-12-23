@@ -17,10 +17,30 @@ export const NOTE_FILES_MAX = 20;
  * `checked` kinds claim that somebody looked: evidence on them stamps who did,
  * and their text may not change without new evidence.
  */
-const CHECKED_KINDS: Readonly<Record<MemoryKind, boolean>> = { fact: true, guess: false, idea: false, deadend: true };
+const CHECKED_KINDS: Readonly<Record<MemoryKind, boolean>> = { fact: true, guess: false, idea: false, question: false, deadend: true };
 
 export function isCheckedKind(kind: unknown): boolean {
   return isMemoryKind(kind) && CHECKED_KINDS[kind];
+}
+
+/** Somebody still has to find out. On a plan these notes make up the pool. */
+export function isOpenKind(kind: unknown): boolean {
+  return isMemoryKind(kind) && !CHECKED_KINDS[kind];
+}
+
+/**
+ * The records as a reader may see them: a note counts as answered only while the
+ * note that answers it exists and is still checked. The stored link stays, so the
+ * answer is back once that note is checked again.
+ */
+export function withLiveAnswers(records: MemoryRecord[]): MemoryRecord[] {
+  if (!records.some((record) => record.answeredBy !== undefined)) return records;
+  const checked = new Set(records.filter((record) => isCheckedKind(record.kind)).map((record) => record.id));
+  return records.map((record) => {
+    if (record.answeredBy === undefined || checked.has(record.answeredBy)) return record;
+    const { answeredBy: _withdrawn, ...open } = record;
+    return open;
+  });
 }
 
 const STAMPS = ['verifiedAt', 'verifiedByPlanId', 'verifiedBySessionId'] as const;
@@ -52,9 +72,10 @@ function storedKind(record: KindSource): unknown {
   return record.kind ?? record[UNKNOWN_MEMORY_FIELDS]?.kind;
 }
 
-/** Ideas are deliberately absent from every automatic fact-recall path. */
+/** Ideas and questions tell nobody anything yet, so they are absent from every automatic fact-recall path. */
 export function isGeneralMemoryCandidate(record: KindSource): boolean {
-  return storedKind(record) !== 'idea';
+  const kind = storedKind(record);
+  return kind !== 'idea' && kind !== 'question';
 }
 
 /** The ring prefix is supplied by the hook layer to keep its policy canonical. */
@@ -103,6 +124,12 @@ export function writeNote(
   }
   const set = (['kind', 'evidence', 'scope', 'revisitWhen', 'files'] as const).filter((field) => input[field] !== undefined);
   dropRawValues(next, [...set, ...(clearStamps ? STAMPS : [])]);
+  if (kind === 'guess' && writer.sessionId) next.guessedBySessionId ??= writer.sessionId;
+  // Settling a note, by whoever does it, ends the work on it.
+  if (checked) {
+    delete next.taken;
+    delete next.answeredBy;
+  }
   return next;
 }
 

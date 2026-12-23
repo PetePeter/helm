@@ -10,6 +10,8 @@ import { MemoryManager, type CreateMemoryInput, type MemoryWrite } from '../src/
 import { MemoryPersistence } from '../src/session/memory-persistence.js';
 import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
 import { PlanManager } from '../src/session/plan-manager.js';
+import { normalizePlanClaims } from '../src/session/plan-persistence.js';
+import { NotePool } from '../src/session/plan-notes/note-pool.js';
 import { PlanNoteFeed } from '../src/session/plan-notes/note-feed.js';
 import { cleanNoteText, renderNoteLine } from '../src/session/plan-notes/note-lines.js';
 import { ToldStore } from '../src/session/plan-notes/told-store.js';
@@ -29,7 +31,12 @@ describe('plan notes', () => {
   let told: ToldStore;
   let feed: PlanNoteFeed;
   let plan: string;
+  let pool: NotePool;
+  /** Off by default: the other tests are about what is told, not about who has to guess first. */
+  let independent = false;
 
+  const membersOf = (planId: string) =>
+    (normalizePlanClaims(plans.getItem(planId)!).sessionClaims ?? []).map((claim) => claim.sessionId);
   const plansOf = (sessionId: string) => plans.getDoingForSession(sessionId).map(({ id, humanId }) => ({ id, humanId }));
   const openFeed = () => {
     told = new ToldStore(join(root, 'told.json'));
@@ -37,6 +44,9 @@ describe('plan notes', () => {
       plansOf,
       notesOf: (sessionId, planId) => memory.listRecordsForSession(sessionId, { planId }),
       getNote: (id) => memory.getRecord(id),
+      nameOf: (id) => `Worker ${id}`,
+      mustGuessFirst: (sessionId, planId) => memory.mustGuessFirst(sessionId, planId),
+      isHeldBack: (sessionId, id) => memory.isHeldBack(sessionId, id),
     }, told);
   };
   const newPlan = (title: string, ...sessions: string[]) => {
@@ -67,7 +77,10 @@ describe('plan notes', () => {
       now: () => clock,
       resolveSessionProject: () => 'project',
       resolveSessionPlan: (id) => plans.claimedPlanFor(id)?.id ?? null,
+      membersOfPlan: (id) => (independent ? membersOf(id) : []),
     });
+    independent = false;
+    pool = new NotePool(memory, membersOf, (id) => `Worker ${id}`, () => clock);
     openFeed();
     memory.on('memory:changed', ({ written }: { written?: MemoryWrite }) => { if (written) feed.recordWrite(written); });
     plan = newPlan('Shared', 'a', 'b');
@@ -88,8 +101,10 @@ describe('plan notes', () => {
     expect(hear('c')).toBe('');
   });
 
-  it('pushes a dead end but not a guess or an idea', () => {
+  it('pushes a dead end but not a later guess or an idea', () => {
     write('a', 'maybe the socket', { kind: 'guess', evidence: undefined });
+    hear('b');
+    write('a', 'or the router', { kind: 'guess', evidence: undefined });
     write('a', 'show it in the title', { kind: 'idea', evidence: undefined });
     expect(hear('b')).toBe('');
     write('a', 'longer timeout', { kind: 'deadend', evidence: undefined, scope: 'on Wi-Fi' });
@@ -205,6 +220,99 @@ describe('plan notes', () => {
     expect(memory.getRecord(id)).not.toBeNull();
     expect(hear('b')).toContain('the timer stops');
     expect(hear('b')).toBe('');
+  });
+
+  describe('the pool', () => {
+    const question = { kind: 'question', evidence: undefined } as const;
+
+    it('tells the others about a new question and every change of hands, and never the one who made it', () => {
+      const id = write('a', 'is the battery saver involved?', question);
+      expect(hear('b')).toBe(`- question ${id}: "is the battery saver involved?"`);
+      pool.take('b', id);
+      expect(hear('b')).toBe('');
+      expect(hear('a')).toBe(`- question ${id} taken by "Worker b": "is the battery saver involved?"`);
+      pool.putBack('b', id, 'switched it off: no change');
+      expect(hear('a')).toContain(`${id} free, tried 1x:`);
+      pool.take('a', id);
+      const answer = write('a', 'the timer stops');
+      pool.answer('a', id, answer);
+      expect(hear('b')).toContain(`${id} answered by ${answer}:`);
+      expect(hear('a')).toBe('');
+      expect(hear('b')).toBe('');
+    });
+
+    it('tells everyone when a session leaves and its note is free again', () => {
+      const id = write('a', 'why?', question);
+      pool.take('a', id);
+      expect(hear('b')).toContain('taken by "Worker a"');
+      plans.releaseClaim(plan, 'a');
+      pool.returnAbandoned();
+      expect(hear('b')).toBe(`- question ${id} free again: "why?"`);
+    });
+
+    it('does not offer a settled note as free', () => {
+      const id = write('a', 'maybe the socket', { kind: 'guess', evidence: undefined });
+      pool.take('a', id);
+      pool.putBack('a', id, 'nothing yet');
+      memory.updateForSession('a', id, { kind: 'fact', evidence: EVIDENCE });
+      expect(hear('b')).toBe(`- fact ${id}: "maybe the socket"`);
+    });
+
+    it('asks each session for its own first guess once, then tells it the others\' guesses', () => {
+      independent = true;
+      const guess = { kind: 'guess', evidence: undefined } as const;
+      // Both had the plan's empty list before; being asked is new to them.
+      expect(hear('a')).toMatch(/^Write your own first guess on P-\d+ /);
+      write('a', 'the socket stays open', guess);
+      write('a', 'the timer stops');
+      // Unlocked, with its list, before the other has guessed anything.
+      hear('a');
+      const asked = hear('b');
+      expect(asked).toContain('Write your own first guess');
+      expect(asked).toContain('the timer stops');
+      expect(asked).not.toContain('socket');
+      expect(hear('b')).toBe('');
+      write('b', 'the router is at fault', guess);
+      expect(hear('b')).toMatch(/^- guess \S+: "the socket stays open"$/);
+      expect(hear('b')).toBe('');
+      expect(hear('a')).toMatch(/^- guess \S+: "the router is at fault"$/);
+      expect(hear('a')).toBe('');
+      write('a', 'or the cable', guess);
+      write('b', 'or the driver', guess);
+      expect([hear('a'), hear('b')]).toEqual(['', '']);
+    });
+
+    it('tells a first guess that began as a question or idea the session already knew', () => {
+      independent = true;
+      const guess = { kind: 'guess', evidence: undefined } as const;
+      write('a', 'the socket stays open', guess);
+      const id = write('b', 'is it the router?', question);
+      hear('a');
+      clock++;
+      memory.updateForSession('b', id, { kind: 'guess', tldr: 'the router is at fault' });
+      expect(hear('a')).toBe(`- guess ${id}: "the router is at fault"`);
+      expect(hear('a')).toBe('');
+    });
+
+    it('says a question is free again when its answer no longer stands', () => {
+      for (const withdraw of [
+        (fact: string) => memory.updateForSession('a', fact, { kind: 'guess' }),
+        (fact: string) => memory.delete(fact),
+      ]) {
+        const id = write('a', 'why?', question);
+        const answer = write('a', 'the timer stops');
+        pool.take('a', id);
+        pool.answer('a', id, answer);
+        expect(hear('b')).toContain(`${id} answered by ${answer}:`);
+        clock++;
+        withdraw(answer);
+        expect(hear('b')).toContain(`- question ${id} free again: "why?"`);
+        pool.take('a', id);
+        hear('b');
+        pool.putBack('a', id, 'looked again');
+        expect(hear('b')).toBe(`- question ${id} free, tried 1x: "why?"`);
+      }
+    });
   });
 
   describe('disputes', () => {

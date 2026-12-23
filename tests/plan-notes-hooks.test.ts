@@ -72,10 +72,9 @@ describe('plan notes in hook replies', () => {
     }
     planId = runtime.planManager.create(root, 'Shared', '').id;
     runtime.planManager.setState(planId, 'coding');
-    for (const id of ['a', 'b']) {
-      runtime.planManager.claimPlan(planId, id);
-      await toolUse(id);
-    }
+    // Both join before either listens, so what they hear first is the request for their own guess.
+    for (const id of ['a', 'b']) runtime.planManager.claimPlan(planId, id);
+    for (const id of ['a', 'b']) expect(await toolUse(id)).toContain('Write your own first guess');
   });
   afterEach(() => {
     runtime.dispose();
@@ -90,6 +89,22 @@ describe('plan notes in hook replies', () => {
     expect(await hook('b', 'UserPromptSubmit', { prompt: 'go on' })).not.toContain('HELM_NOTES');
     expect(await toolUse('a')).toBe('');
     expect(await toolUse('c')).toBe('');
+  });
+
+  it('says who took a note, and brings the others\' guesses only after the session\'s own', async () => {
+    const write = (session: string, kind: 'question' | 'guess', tldr: string) =>
+      runtime.memoryManager.createForSession(session, { kind, tldr, content: '' }).id;
+    const question = write('a', 'question', 'is the battery saver involved?');
+    write('a', 'guess', 'the socket stays open');
+    runtime.notePool.take('a', question);
+    const text = await toolUse('b');
+    expect(text).toContain(`- question ${question} taken by "a": "is the battery saver involved?"`);
+    expect(text).not.toContain('socket');
+    write('b', 'guess', 'the router is at fault');
+    expect(await toolUse('b')).toContain('the socket stays open');
+    runtime.sessionManager.restoreSessions();
+    runtime.sessionManager.removeSession('a');
+    expect(await toolUse('b')).toContain(`${question} free again`);
   });
 
   it('does not count a subagent as the session', async () => {

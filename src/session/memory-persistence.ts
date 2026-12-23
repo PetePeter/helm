@@ -7,6 +7,8 @@ import {
   cloneMemoryState,
   NOTE_FIELD_SHAPES,
   NOTE_FIELDS,
+  POOL_FIELD_SHAPES,
+  POOL_FIELDS,
   UNKNOWN_MEMORY_FIELDS,
   type MemoryAttachment,
   type MemoryEdge,
@@ -58,7 +60,7 @@ const OPTIONAL_FLAGS = ['agentRun', 'summary'] as const;
  */
 const RETIRED_FIELDS = ['ideaStage', 'lastExpandedAt', 'sessionBound', 'sourceTurn', 'createdAtEpoch'] as const;
 const HANDLED_FIELDS: ReadonlySet<string> = new Set([
-  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'attachments', ...NOTE_FIELDS, ...ID_LISTS,
+  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'attachments', ...NOTE_FIELDS, ...POOL_FIELDS, ...ID_LISTS,
   ...OPTIONAL_NUMBERS, ...OPTIONAL_STRINGS, ...OPTIONAL_FLAGS, ...RETIRED_FIELDS,
 ]);
 
@@ -69,7 +71,7 @@ function optionalFields(record: MemoryRecord): Partial<MemoryRecord> {
   for (const field of OPTIONAL_FLAGS) if (record[field] === true) out[field] = true;
   for (const field of ID_LISTS) if (record[field] !== undefined) out[field] = record[field];
   if (record.kind !== undefined) out.kind = record.kind;
-  for (const field of NOTE_FIELDS) if (record[field] !== undefined) out[field] = record[field];
+  for (const field of [...NOTE_FIELDS, ...POOL_FIELDS]) if (record[field] !== undefined) out[field] = record[field];
   return out as Partial<MemoryRecord>;
 }
 
@@ -232,6 +234,11 @@ function normalizeRecord(value: unknown): MemoryRecord | null {
   for (const field of ID_LISTS) {
     if (isFilledStringList(value[field])) optional[field] = value[field];
     else if (value[field] !== undefined) unreadable.push([field, value[field]]);
+  }
+  for (const field of POOL_FIELDS) {
+    if (value[field] === undefined) continue;
+    if (POOL_FIELD_SHAPES[field](value[field])) optional[field] = value[field];
+    else unreadable.push([field, value[field]]);
   }
   const unknown = [...Object.entries(value).filter(([field]) => !HANDLED_FIELDS.has(field)), ...unreadable];
   return {

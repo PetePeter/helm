@@ -1,6 +1,7 @@
 import { MAX_STEP_DESCRIPTION } from '../../types/walkthrough.js';
 import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
+import { TRIED_TEXT_MAX } from '../../session/plan-notes/note-pool.js';
 import { MEMORY_KINDS, MEMORY_READ_KINDS } from '../../types/memory.js';
 import { EVIDENCE_QUOTE_MAX, NOTE_FILES_MAX, NOTE_TEXT_MAX } from '../../session/memory-kind-policy.js';
 
@@ -36,7 +37,7 @@ const noteFieldSchemas = {
   kind: {
     type: 'string',
     enum: MEMORY_KINDS,
-    description: 'fact: checked, needs evidence. guess: believed, not checked. idea: worth trying or looking into. deadend: tried and failed, needs scope. Without a kind the note reads as unchecked.',
+    description: 'fact: checked, needs evidence. guess: believed, not checked. idea: worth trying or looking into. question: something to find out, with no theory yet. deadend: tried and failed, needs scope. Without a kind the note reads as unchecked.',
   },
   evidence: {
     type: 'object',
@@ -2642,6 +2643,32 @@ export const MCP_TOOLS: McpTool[] = [
         content: { type: 'string' },
         expectedUpdatedAt: { type: 'number' },
         ...noteFieldSchemas,
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'memory_take',
+    title: 'Take Note',
+    description: 'Take an open note (question, guess or idea) of a plan you are on, so nobody else works on it. One at a time. Returns {taken: true, note} with what others already tried, or {taken: false} with who has it and what is still free. Settle it: memory_update to kind=fact or deadend, or memory_release. Closing your session or leaving the plan returns it.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1 } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'memory_release',
+    title: 'Release Note',
+    description: 'Give up a note you took. Pass exactly one: tried puts it back in the pool with what you tried and saw, so nobody repeats it; answeredBy settles it with the fact or deadend that answers it, and links the two.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        tried: { type: 'string', minLength: 1, maxLength: TRIED_TEXT_MAX, description: 'What you tried, what you saw, what to try next.' },
+        answeredBy: { type: 'string', minLength: 1, description: 'Id of the fact or deadend that answers it.' },
       },
       required: ['id'],
       additionalProperties: false,

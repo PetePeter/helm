@@ -33,7 +33,7 @@ export function getSessionInfo(
       attachments: 'Attachments are metadata-only in memory results and exports. Add uses an absolute filePath; get returns a safe tempPath and never inline bytes.',
       tools: [
         'memory_list', 'memory_get', 'memory_create', 'memory_update', 'memory_delete',
-        'memory_search', 'memory_graph', 'memory_export', 'memory_link', 'memory_unlink',
+        'memory_take', 'memory_release', 'memory_search', 'memory_graph', 'memory_export', 'memory_link', 'memory_unlink',
         'memory_attachment_add', 'memory_attachment_list', 'memory_attachment_get', 'memory_attachment_delete',
       ],
     },

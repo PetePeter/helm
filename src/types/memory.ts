@@ -11,7 +11,7 @@ export interface MemoryAttachment {
 export type MemoryAttachmentMetadata = MemoryAttachment;
 
 /** The one list of note kinds. What each kind demands: `memory-kind-policy.ts`. */
-export const MEMORY_KINDS = ['fact', 'guess', 'idea', 'deadend'] as const;
+export const MEMORY_KINDS = ['fact', 'guess', 'idea', 'question', 'deadend'] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 
 /** How a record without a kind reads. Never stored, so it can not be set. */
@@ -31,6 +31,19 @@ export function readKind(record: { kind?: MemoryReadKind }): MemoryReadKind {
 export interface MemoryEvidence {
   quote: string;
   source: string;
+}
+
+/** Which session works on an open note, and since when. */
+export interface NoteTake {
+  sessionId: string;
+  at: number;
+}
+
+/** What a session tried before it put an open note back. */
+export interface NoteAttempt {
+  text: string;
+  sessionId: string;
+  at: number;
 }
 
 /**
@@ -107,6 +120,14 @@ export interface MemoryRecord {
   verifiedBySessionId?: string;
   /** Notes this one is marked as contradicting, on both sides. Kept by `memory-disputes.ts`. */
   disputedWith?: string[];
+  /** The session working on this open note. Kept, like the next two, by `plan-notes/note-pool.ts`. */
+  taken?: NoteTake;
+  /** Oldest first; only ever added to. */
+  tried?: NoteAttempt[];
+  /** The checked note that answers this one. */
+  answeredBy?: string;
+  /** Who first wrote this as a guess; stays when the guess turns out to be a fact or a dead end. */
+  guessedBySessionId?: string;
   attachments: MemoryAttachment[];
   [UNKNOWN_MEMORY_FIELDS]?: Record<string, unknown>;
 }
@@ -114,9 +135,13 @@ export interface MemoryRecord {
 /** What lists and search hits say about a note; the evidence quote takes a full read. */
 export interface MemoryNoteDetails
   extends Pick<MemoryRecord, 'scope' | 'revisitWhen' | 'files' | 'planId' | 'sessionId'
-    | 'verifiedAt' | 'verifiedByPlanId' | 'verifiedBySessionId' | 'disputedWith'> {
+    | 'verifiedAt' | 'verifiedByPlanId' | 'verifiedBySessionId' | 'disputedWith' | 'answeredBy'> {
   kind: MemoryReadKind;
   evidenceSource?: string;
+  /** The name is only there for sessions: they know each other by it. */
+  taken?: NoteTake & { name?: string };
+  /** How often it was put back; what was tried takes a full read. */
+  triedCount?: number;
 }
 
 /**
@@ -162,6 +187,8 @@ export interface MemoryListOptions {
   kind?: MemoryReadKind;
   /** Notes this plan created or was the last to verify. */
   planId?: string;
+  /** Leave out the guesses the calling session may not see yet (`plan-notes/independent-start.ts`). */
+  hideGuesses?: boolean;
 }
 
 /**
@@ -230,6 +257,7 @@ export interface MemorySearchOptions {
   kind?: MemoryReadKind;
   /** Keep only the best N hits. Absent = every match. */
   limit?: number;
+  hideGuesses?: boolean;
 }
 
 /** One match: what it is, how well it matched and whose it is. Never its content. */
@@ -290,6 +318,9 @@ export function toNoteDetails(record: MemoryRecord): MemoryNoteDetails {
     ...(record.verifiedByPlanId !== undefined ? { verifiedByPlanId: record.verifiedByPlanId } : {}),
     ...(record.verifiedBySessionId !== undefined ? { verifiedBySessionId: record.verifiedBySessionId } : {}),
     ...(record.disputedWith ? { disputedWith: [...record.disputedWith] } : {}),
+    ...(record.taken ? { taken: { ...record.taken } } : {}),
+    ...(record.tried ? { triedCount: record.tried.length } : {}),
+    ...(record.answeredBy !== undefined ? { answeredBy: record.answeredBy } : {}),
   };
 }
 
@@ -318,6 +349,8 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
     ...(record.evidence ? { evidence: { ...record.evidence } } : {}),
     ...(record.files ? { files: [...record.files] } : {}),
     ...(record.disputedWith ? { disputedWith: [...record.disputedWith] } : {}),
+    ...(record.taken ? { taken: { ...record.taken } } : {}),
+    ...(record.tried ? { tried: record.tried.map((attempt) => ({ ...attempt })) } : {}),
     ...(record.recallSessionIds ? { recallSessionIds: [...record.recallSessionIds] } : {}),
     attachments: record.attachments.map((attachment) => ({ ...attachment })),
   };
@@ -340,6 +373,16 @@ export const NOTE_FIELD_SHAPES = {
 } satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
 export type NoteField = keyof typeof NOTE_FIELD_SHAPES;
 export const NOTE_FIELDS = Object.keys(NOTE_FIELD_SHAPES) as NoteField[];
+
+/** The pool's fields. Bookkeeping: a broken one is kept in the file as it is and does not cost the note its kind. */
+export const POOL_FIELD_SHAPES = {
+  taken: isTake,
+  tried: (value) => Array.isArray(value) && value.length > 0
+    && value.every((item) => isTake(item) && isFilledString((item as Partial<NoteAttempt>).text)),
+  answeredBy: isFilledString,
+  guessedBySessionId: isFilledString,
+} satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
+export const POOL_FIELDS = Object.keys(POOL_FIELD_SHAPES) as Array<keyof typeof POOL_FIELD_SHAPES>;
 
 export function validateMemoryState(state: MemoryState): void {
   if (!state || !Array.isArray(state.records) || !Array.isArray(state.edges)) {
@@ -373,6 +416,11 @@ export function validateMemoryState(state: MemoryState): void {
     }
     for (const field of NOTE_FIELDS) {
       if (record[field] !== undefined && !NOTE_FIELD_SHAPES[field](record[field])) {
+        throw new Error(`Memory ${record.id} has an invalid ${field}`);
+      }
+    }
+    for (const field of POOL_FIELDS) {
+      if (record[field] !== undefined && !POOL_FIELD_SHAPES[field](record[field])) {
         throw new Error(`Memory ${record.id} has an invalid ${field}`);
       }
     }
@@ -436,6 +484,11 @@ function validateMemoryAttachment(attachment: MemoryAttachment, memoryId: string
     throw new Error(`Attachment ${attachment.id} has an invalid SHA-256 hash`);
   }
   if (!isFiniteNumber(attachment.createdAt)) throw new Error(`Attachment ${attachment.id} has an invalid timestamp`);
+}
+
+function isTake(value: unknown): boolean {
+  return typeof value === 'object' && value !== null
+    && isFilledString((value as NoteTake).sessionId) && isDate((value as NoteTake).at);
 }
 
 function isFilledString(value: unknown): value is string {

@@ -21,6 +21,7 @@ step_3 = "memory_link the new atom to related memories you found, with a type th
 [kinds]
 fact = "You checked it. Needs evidence: a short quote and its source."
 guess = "You believe it but did not check it. When you have checked it, memory_update it to kind=fact with the evidence."
+question = "Something to find out, with no theory yet. On a shared plan anyone can take it: memory_take it before you work on it, then settle it or memory_release it."
 idea = "Worth trying or looking into. Say what you noticed and why it matters."
 deadend = "Tried and failed. Needs scope (where that holds); add revisitWhen when a later change could make it work."
 shared = "Every session on the plan you have claimed is told your facts and deadends at its next step, and sees all of the plan's notes when it joins or is compacted. Write a finding down when you have it, not at the end."

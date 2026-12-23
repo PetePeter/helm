@@ -17,6 +17,13 @@ export interface NoteLine {
   disputedWith?: readonly string[];
   /** The session was told this as checked, and it no longer is. */
   steppedDown?: boolean;
+  /** Name of the session working on it. */
+  takenBy?: string;
+  answeredBy?: string;
+  /** The session was told it was taken, and it no longer is. */
+  freed?: boolean;
+  /** How often it was put back. */
+  tries?: number;
 }
 
 /** One line of harmless text, at most `max` characters. */
@@ -41,7 +48,14 @@ export function renderNoteLine(note: NoteLine): string {
     : '';
   const scope = note.scope ? ` (scope: "${cleanNoteText(note.scope, NOTE_SCOPE_MAX)}")` : '';
   const steppedDown = note.steppedDown ? ' (no longer checked)' : '';
-  return `- ${note.kind} ${id(note.id)}${disputed}: "${cleanNoteText(note.tldr, NOTE_TITLE_MAX)}"${scope}${steppedDown}`;
+  return `- ${note.kind} ${id(note.id)}${disputed}${poolState(note)}: "${cleanNoteText(note.tldr, NOTE_TITLE_MAX)}"${scope}${steppedDown}`;
+}
+
+function poolState({ takenBy, answeredBy, freed, tries }: NoteLine): string {
+  if (takenBy) return ` taken by "${cleanNoteText(takenBy, NOTE_ID_MAX)}"`;
+  if (answeredBy) return ` answered by ${cleanNoteText(answeredBy, NOTE_ID_MAX)}`;
+  if (tries) return ` free, tried ${tries}x`;
+  return freed ? ' free again' : '';
 }
 
 /**
@@ -61,7 +75,7 @@ export function fitLines(lines: readonly string[], budget: number, more: (left: 
   return { text: '', shown: 0 };
 }
 
-const KIND_RANK: Readonly<Record<MemoryReadKind, number>> = { fact: 1, deadend: 1, guess: 2, idea: 3, [UNCHECKED_KIND]: 4 };
+const KIND_RANK: Readonly<Record<MemoryReadKind, number>> = { fact: 1, deadend: 1, question: 2, guess: 2, idea: 3, [UNCHECKED_KIND]: 4 };
 
 /** What to read first: open disputes, then checked notes, then the rest; newest first within each. */
 export function byImportance(a: NoteLine & { updatedAt: number }, b: NoteLine & { updatedAt: number }): number {

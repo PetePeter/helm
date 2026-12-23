@@ -97,6 +97,7 @@ import { HelmMemoryService, type MemoryExportResult, type WrittenMemory } from '
 import { HelmUserTaskService } from './services/helm-user-task-service.js';
 import type { UserTaskManager } from '../session/user-task-manager.js';
 import type { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
+import type { NotePool, TakeResult } from '../session/plan-notes/note-pool.js';
 import type { CreateMemoryInput, MemoryManager, UpdateMemoryInput } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
 import type { CloseReadiness } from '../session/factory-close.js';
@@ -880,12 +881,14 @@ export class HelmControlService extends EventEmitter {
     manager: MemoryManager,
     attachmentManager: MemoryAttachmentManager,
     tempRegistry?: import('../session/artifact-temp-registry.js').ArtifactTempRegistry,
+    notePool?: NotePool,
   ): void {
     this.memoryManager = manager;
     this.memoryService = new HelmMemoryService(
       manager,
       attachmentManager,
       tempRegistry,
+      notePool,
     );
   }
 
@@ -1356,6 +1359,14 @@ export class HelmControlService extends EventEmitter {
 
   createLinkableMemory(sessionId: string, input: CreateMemoryInput): WrittenMemory {
     return this.requireMemoryService().createLinkableMemory(sessionId, input);
+  }
+
+  takeNote(sessionId: string, id: string): TakeResult {
+    return this.requireMemoryService().takeNote(sessionId, id);
+  }
+
+  releaseNote(sessionId: string, id: string, outcome: { tried: string } | { answeredBy: string }): MemoryView {
+    return this.requireMemoryService().releaseNote(sessionId, id, outcome);
   }
 
   setMemoryDormant(sessionId: string, id: string, dormant: boolean): boolean {

@@ -46,7 +46,7 @@ import {
   requireBooleanResult,
   requireResult,
 } from './validation.js';
-import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT } from '../../types/memory.js';
+import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT, toMemoryView } from '../../types/memory.js';
 import { compactNeighbours, viewTraversal } from '../../session/memory-graph.js';
 import type { UpdateMemoryInput } from '../../session/memory-manager.js';
 import {
@@ -1574,6 +1574,20 @@ export async function callMcpTool(
           service.updateMemory(sessionId, asString(args.id, 'id is required'), updates, expectedUpdatedAt),
           `Memory not found: ${String(args.id)}`,
         );
+      }
+      case 'memory_take': {
+        const sessionId = requireCallerSession(authContext, 'memory_take');
+        const result = service.takeNote(sessionId, asString(args.id, 'id is required'));
+        return result.taken ? { ...result, note: toMemoryView(result.note) } : result;
+      }
+      case 'memory_release': {
+        const sessionId = requireCallerSession(authContext, 'memory_release');
+        if ((args.tried === undefined) === (args.answeredBy === undefined)) {
+          throw new Error('Pass one of tried (put it back) or answeredBy (a fact settles it). To settle it as a fact or deadend itself, use memory_update.');
+        }
+        return service.releaseNote(sessionId, asString(args.id, 'id is required'), args.tried !== undefined
+          ? { tried: asString(args.tried, 'tried must be a non-empty string') }
+          : { answeredBy: asString(args.answeredBy, 'answeredBy must be a non-empty string') });
       }
       case 'memory_delete': {
         const sessionId = requireCallerSession(authContext, 'memory_delete');

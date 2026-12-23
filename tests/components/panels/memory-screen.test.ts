@@ -110,7 +110,7 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     expect(wrapper.findAll('.memory-row').map(row => row.text())).toEqual([expect.stringContaining('A plain memory')]);
     expect(wrapper.find('.memory-row-kind').text()).toBe('Unchecked');
     expect(wrapper.findAll('select[aria-label="Memory kind"] option').map(option => option.text()))
-      .toEqual(['All kinds', 'Facts', 'Guesses', 'Ideas', 'Dead ends', 'Unchecked']);
+      .toEqual(['All kinds', 'Facts', 'Guesses', 'Ideas', 'Questions', 'Dead ends', 'Unchecked']);
     wrapper.unmount();
   });
 

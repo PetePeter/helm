@@ -47,6 +47,7 @@ kind demands is in `src/session/memory-kind-policy.ts`.
 | `fact` | checked | `evidence`, in the same call |
 | `guess` | believed, not checked | |
 | `idea` | worth trying or looking into | a project |
+| `question` | something to find out, no theory yet | |
 | `deadend` | tried and failed | `scope` |
 | none | reads as `unchecked`: nobody said | |
 
@@ -156,7 +157,8 @@ sequenceDiagram
 
 - **The list**, on joining and after a compaction or clear: disputed notes, facts
   and dead ends, guesses, ideas, unchecked notes, newest first in each group.
-- **News**, after that: only a new or changed fact or dead end. A fact the session
+- **News**, after that: a new or changed fact or dead end, a new question, and an
+  open note that was taken, put back, returned or answered. A fact the session
   was told that is a guess or idea now is news too, or it would go on trusting it.
 - Never told: the session that wrote it, a session that is idle (it hears at its
   next step), and that a note was deleted.
@@ -201,10 +203,70 @@ Ideas require a project-scoped session. They remain
 available through explicit `memory_list` and `memory_search` calls with
 `kind: "idea"`, then `memory_get` by the returned ID. Unfiltered list/search
 still include every kind. Ideas do not enter automatic prompt hints,
-ring reminders, or similar-on-write suggestions.
+ring reminders, or similar-on-write suggestions. Questions stay out of them too.
 
 An idea has no lifecycle and no link to a plan. To propose work, create a
 suggested plan: see [directory-plans.md](directory-plans.md).
+
+## The pool of a plan
+
+The open notes of a plan (`question`, `guess`, `idea`) form its pool. Nobody hands
+them out: a session on the plan takes one, and settles it or puts it back.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free: memory_create on a plan
+    Free --> Taken: memory_take
+    Taken --> Free: memory_release { tried }
+    Taken --> Free: session closed, or left the plan
+    Taken --> Settled: memory_update to fact or deadend
+    Taken --> Settled: memory_release { answeredBy }
+    Settled --> Free: the answering fact is deleted or no longer checked
+```
+
+```js
+memory_take    { id }                       // { taken: true, note } or { taken: false, holder, free }
+memory_release { id, tried: "30 s and 90 s: no change. Next: the socket log" }
+memory_release { id, answeredBy: "<id of a fact or deadend>" }   // links the two as well
+```
+
+- **One winner.** A take is checked and saved in one synchronous step in the main
+  process. The other session is told who has the note and what is still free.
+- **One note per session**, across all its plans. Taking your own note again
+  changes nothing and keeps its time. Taking a note is not claiming the plan, but
+  only sessions on the plan can take its notes.
+- **Stored on the note:** `taken` (session and time), `tried` (every attempt, only
+  added to), `answeredBy`. They survive a restart. Every read leaves `answeredBy`
+  out while the answering note is gone or no longer checked. None of them changes
+  `updatedAt`: taking a note is not editing it.
+- **Given back by Helm** when the holder is no longer on the plan: its session
+  closed, it left, or the plan was completed. A claim that moves to another
+  session does not take the note along. After a start Helm waits for the saved
+  sessions, so a restart frees nothing by itself.
+- Anyone who may update the note can settle it. Setting it aside frees it too.
+- A note without a plan is in no pool and behaves as before.
+
+Code: `src/session/plan-notes/note-pool.ts`.
+
+### Independent start
+
+On a plan with two or more sessions, each writes its own first `guess` before it
+sees the others'. **Why:** the first theory a session reads pulls it along.
+
+- Held back: guesses by other sessions, in every `memory_*` tool and in the hook
+  lines. Naming one by id answers how to get to see it, never "not found".
+- Never held back: facts, dead ends, questions, ideas, the user's own guesses.
+- A session that joins later writes its own guess first as well.
+- A guess that became a fact still counts (`guessedBySessionId`).
+- The Memories window and sessions that are not on the plan see everything. A read
+  inside Helm shows everything unless it passes `hideGuesses`.
+
+Code: `src/session/plan-notes/independent-start.ts`.
+
+The hook asks a session for its guess once, and lists the others' guesses at the
+first hook after it wrote one. When a colleague guesses later, its first guess is
+told once to every session that has guessed; further guesses are not pushed. How the lines travel: [Notes shared on a
+plan](#notes-shared-on-a-plan).
 
 ## Typed links
 

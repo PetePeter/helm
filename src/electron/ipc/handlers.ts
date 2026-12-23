@@ -287,7 +287,7 @@ export function registerIPCHandlers(
     shares: new MobileShareInbox(join(getTempDir(dirname ?? process.cwd()), 'inbox')),
   });
   helmControlService.setArtifactUploadService(artifactUploadService);
-  helmControlService.setMemoryManager(adminRuntime.memoryManager, adminRuntime.memoryAttachmentManager, adminRuntime.artifactTempRegistry);
+  helmControlService.setMemoryManager(adminRuntime.memoryManager, adminRuntime.memoryAttachmentManager, adminRuntime.artifactTempRegistry, adminRuntime.notePool);
 
   // The chat broker is an unbounded registry; new surfaces add one registration.
   // Fan-out through it is unconditional; see src/session/chat/chat-broker.ts.
