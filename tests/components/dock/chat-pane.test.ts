@@ -126,6 +126,20 @@ describe('ChatPane', () => {
     }
   });
 
+  it('tags a broadcast as such and shows it as the user\'s own message', async () => {
+    wrapper = mount(ChatPane, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    for (const listener of chatEntryListeners) {
+      listener({ seq: 9, record: {
+        sessionId: 'one', sessionName: 'First', text: 'Restart at 18:00', at: 1_700_000_002_000,
+        originId: 'broadcast:request-0001', broadcast: true,
+      } });
+    }
+    await nextTick();
+    expect(wrapper.get('.chat-pane__message--user .chat-pane__origin--broadcast').text()).toBe('Broadcast');
+    expect(wrapper.text()).not.toContain('Phone');
+  });
+
   it('shows the active top-level session thread and follows active-session changes', async () => {
     wrapper = mount(ChatPane, { global: { plugins: [createPinia()] } });
     await flushPromises();

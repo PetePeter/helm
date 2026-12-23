@@ -270,7 +270,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
           class="chat-pane__message"
           :class="{ 'chat-pane__message--user': chatOriginLabel(message.record), 'chat-pane__message--failed': message.status === 'failed' }"
         >
-          <span v-if="chatOriginLabel(message.record)" class="chat-pane__origin">{{ chatOriginLabel(message.record) }}</span>
+          <span v-if="chatOriginLabel(message.record)" class="chat-pane__origin" :class="{ 'chat-pane__origin--broadcast': message.record.broadcast }">{{ chatOriginLabel(message.record) }}</span>
           <p class="chat-pane__text">
             <template v-for="(segment, index) in splitChatLinks(message.record.text)" :key="`${message.id}:${index}`">
               <a v-if="segment.href" :href="segment.href" @click.prevent="openExternal(segment.href)">{{ segment.text }}</a>
@@ -378,6 +378,7 @@ watch(() => appStore.state.activeSessionId, async (sessionId, previousSessionId)
 .chat-pane__message--user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary)); border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); border-bottom-right-radius: 3px; border-bottom-left-radius: 12px; }
 .chat-pane__message--failed { border-color: var(--danger); }
 .chat-pane__origin { color: var(--text-dim); font-size: 10px; }
+.chat-pane__origin--broadcast { display: inline-block; margin-bottom: var(--spacing-xs); padding: 1px 6px; color: var(--accent); background: var(--accent-tint); border: 1px solid var(--accent); border-radius: var(--radius-sm); }
 .chat-pane__text { min-width: 0; max-width: 100%; margin: 0; overflow-wrap: anywhere; }
 .chat-pane__text a { color: var(--accent); text-decoration: underline; }
 .chat-pane__message-meta { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: var(--spacing-xs); margin-top: 4px; color: var(--text-dim); font-size: 10px; }

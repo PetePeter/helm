@@ -27,6 +27,7 @@ import FormModal from '../modals/FormModal.vue';
 import BindingEditorModal from '../modals/BindingEditorModal.vue';
 import EscProtectionModal from '../modals/EscProtectionModal.vue';
 import BulkCleanupModal from '../modals/BulkCleanupModal.vue';
+import BroadcastModal from '../modals/BroadcastModal.vue';
 import RuntimeGroupNameModal from '../modals/RuntimeGroupNameModal.vue';
 import RuntimeGroupCloseDialog from '../modals/RuntimeGroupCloseDialog.vue';
 import RuntimeGroupMoveSubmenu from '../modals/RuntimeGroupMoveSubmenu.vue';
@@ -293,6 +294,8 @@ function onRuntimeGroupMoveCancel(): void {
     @cancel="onRuntimeGroupMoveCancel"
     @update:visible="runtimeGroupMove.visible = $event"
   />
+
+  <BroadcastModal />
 
   <EscProtectionModal />
 

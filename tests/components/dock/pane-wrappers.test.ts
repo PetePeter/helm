@@ -33,6 +33,7 @@ import ArtifactViewer from '../../../renderer/components/panels/ArtifactViewer.v
 import { HELM_PANE_CONTEXT, type HelmPaneContext } from '../../../renderer/dock-pane-context.js';
 import { sessionsState } from '../../../renderer/screens/sessions-state.js';
 import { appState } from '../../../renderer/stores/app.js';
+import { broadcastModal } from '../../../renderer/stores/modal-bridge.js';
 
 interface Fake {
   context: HelmPaneContext;
@@ -260,6 +261,21 @@ describe('pane wrappers preserve the shell event seams', () => {
     expect(sidebar().onSessionClick).toHaveBeenCalledWith('s-1');
     expect(sidebar().onRequestClose).toHaveBeenCalledWith('s-1');
     expect(sidebar().onSortChange).toHaveBeenCalledWith('state', 'desc');
+  });
+
+  it('SessionsPane opens the Broadcast window from the sort row', async () => {
+    const wrapper = mount(SessionsPane as any, {
+      shallow: true,
+      global: {
+        plugins: [createPinia()],
+        provide: { [HELM_PANE_CONTEXT as symbol]: fake.context },
+        stubs: { SortBar: false },
+      },
+    });
+    broadcastModal.visible = false;
+    await wrapper.get('.sort-control-bar button[aria-label="Broadcast a notice to your sessions"]').trigger('click');
+    expect(broadcastModal.visible).toBe(true);
+    broadcastModal.visible = false;
   });
 
   it('SessionsPane routes the artifact badge and group actions to the shell', () => {

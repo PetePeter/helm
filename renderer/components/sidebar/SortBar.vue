@@ -82,6 +82,9 @@ onUnmounted(() => document.removeEventListener('click', onOutsideClick));
         {{ opt.label }}
       </button>
     </div>
+
+    <!-- More actions for the list. Last, so the open dropdown stays beside its button. -->
+    <slot name="end" />
   </div>
 </template>
 

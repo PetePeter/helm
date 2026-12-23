@@ -8,8 +8,9 @@ export interface ChatTextSegment {
 const WEB_LINK = /https?:\/\/[^\s<>"']+/gi;
 const TRAILING_PUNCTUATION = /[.,!?;:)\]}]+$/;
 
-/** A user turn's origin comes from the journal ID namespace. */
-export function chatOriginLabel(record: Pick<ChatRecordInput, 'originId'>): 'Phone' | 'Desktop' | null {
+/** A user turn's origin comes from the journal ID namespace; a broadcast has its own marker. */
+export function chatOriginLabel(record: Pick<ChatRecordInput, 'originId' | 'broadcast'>): 'Broadcast' | 'Phone' | 'Desktop' | null {
+  if (record.broadcast) return 'Broadcast';
   const originId = record.originId?.toLowerCase();
   if (!originId) return null;
   if (originId.startsWith('desktop:')) return 'Desktop';

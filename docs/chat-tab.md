@@ -35,7 +35,8 @@ active Chat pane. User-originated turns and typed system records do not count.
 The Sessions pane and Chat pane share the store and its live subscription.
 
 User turns carry an `originId`: `desktop:` renders as **Desktop** and phone
-origins as **Phone**. Agent replies have no origin badge. CLI-backed desktop Chat sends use
+origins as **Phone**. A notice sent to all root sessions carries `broadcast: true` and
+renders as a boxed **Broadcast** tag ([broadcast.md](broadcast.md)). Agent replies have no origin badge. CLI-backed desktop Chat sends use
 the existing `[HELM_MSG]` envelope and reply directive, marked as coming from
 the user through **Desktop Chat**. The directive tells the agent to answer with
 `chat_send`, which returns the reply to this pane. The journal still receives

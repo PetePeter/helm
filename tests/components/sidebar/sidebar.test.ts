@@ -917,6 +917,17 @@ describe('SortBar', () => {
     expect(w.findAll('.sort-dropdown-option').length).toBe(3);
   });
 
+  it('keeps the extra actions at the end of the row, after the open dropdown', async () => {
+    const w = mount(SortBar, {
+      props: { options, field: 'state', direction: 'asc' },
+      slots: { end: '<button class="extra" />' },
+    });
+    await w.find('.sort-field-btn').trigger('click');
+    const order = Array.from(w.element.children, child => child.className);
+    expect(order.indexOf('sort-dropdown')).toBeGreaterThan(-1);
+    expect(order.at(-1)).toBe('extra');
+  });
+
   it('marks current field as active in dropdown', async () => {
     const w = mount(SortBar, { props: { options, field: 'name', direction: 'asc' } });
     await w.find('.sort-field-btn').trigger('click');

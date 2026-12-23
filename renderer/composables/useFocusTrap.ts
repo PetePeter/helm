@@ -18,7 +18,9 @@ export function useFocusTrap(container: ContainerSource) {
     const root = resolveContainer(container);
     if (!root) return;
 
-    const focusable = Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)) as HTMLElement[];
+    // A disabled control refuses the focus, which would leave Tab stuck in front of it.
+    const focusable = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+      .filter(element => !element.matches(':disabled'));
     if (focusable.length === 0) return;
 
     event.preventDefault();

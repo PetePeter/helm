@@ -19,6 +19,7 @@ import { useSessionsScreenStore } from '../../stores/sessions-screen.js';
 import { useLlmNotificationsStore } from '../../stores/llmNotifications.js';
 import Badge from '../common/Badge.vue';
 import { useFlashAttention } from '../../composables/useFlashAttention.js';
+import { useBroadcast } from '../../composables/useBroadcast.js';
 import { useRecycleBin } from '../../composables/useRecycleBin.js';
 import { resolveGroupDisplayName } from '../../session-groups.js';
 import { getCliDisplayName } from '../../utils.js';
@@ -50,6 +51,7 @@ function newFactory(): void {
   void openNewFactory(active?.projectId ?? null);
 }
 const recycleBin = useRecycleBin();
+const broadcast = useBroadcast();
 
 onMounted(() => { void chat.start(chatSessionIds.value); });
 watch(chatSessionIds, ids => { void chat.loadSessions(ids); });
@@ -73,7 +75,19 @@ const navIndexMap = computed(() => {
       :field="sidebar.getSortField()"
       :direction="sidebar.getSortDirection()"
       @change="sidebar.onSortChange"
-    />
+    >
+      <template #end>
+        <button
+          class="broadcast-btn focusable"
+          type="button"
+          title="Broadcast a notice to your sessions"
+          aria-label="Broadcast a notice to your sessions"
+          @click="broadcast.open"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l6 4V4L6 8H3ZM15 7.5a3.5 3.5 0 0 1 0 5" /></svg>
+        </button>
+      </template>
+    </SortBar>
     <SessionList
       :has-sessions="sessionsState.groups.some(group => (group.totalSessionCount ?? group.sessions.length) > 0)"
       :groups="sessionsState.groups"
@@ -133,6 +147,18 @@ const navIndexMap = computed(() => {
 </template>
 
 <style scoped>
+.broadcast-btn {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 3px;
+  background: var(--accent-tint);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  cursor: pointer;
+}
+.broadcast-btn:hover { background: rgba(var(--accent-rgb), 0.25); }
+.broadcast-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .recycle-bin-btn {
   display: flex;
   align-items: center;

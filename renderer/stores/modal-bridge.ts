@@ -205,6 +205,12 @@ export function getBulkCleanupCallback(): (() => void) | null { return _bulkClea
 
 
 // ============================================================================
+// Broadcast (its state lives in useBroadcast)
+// ============================================================================
+
+export const broadcastModal = reactive({ visible: false });
+
+// ============================================================================
 // Quick Spawn
 // ============================================================================
 
@@ -590,7 +596,7 @@ export function isAnyBridgeModalVisible(): boolean {
 
   return closeConfirm.visible || contextMenu.visible || planDeleteConfirm.visible ||
     bulkCleanup.visible || quickSpawn.visible || dirPicker.visible ||
-    formModal.visible ||
+    formModal.visible || broadcastModal.visible ||
     runtimeGroupName.visible || runtimeGroupClose.visible ||
     runtimeGroupMove.visible || escProtection.isProtecting.value;
 }

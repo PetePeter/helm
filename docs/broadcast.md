@@ -3,6 +3,25 @@
 The user types one notice, on the desktop or a paired phone, and every root session gets it.
 Nobody has to answer.
 
+## Sending one from the desktop
+
+1. Press the megaphone at the right end of the Sort row in the Sessions pane.
+2. Type the notice. The window says how many sessions get it, **Show names** lists them, and the
+   line below counts who is skipped and why.
+3. Press **Send to N**, or Ctrl+Enter. Enter is a new line, Esc closes. With a gamepad the D-pad moves
+   between the text and the buttons, A presses, B closes.
+
+The window then says who got it, who sees it after the current turn, and names any session it did not
+reach. If it reached nobody, the text stays so you can try again. Closing the window does not stop a send:
+open it again to see how it stands. In Chat the notice carries a **Broadcast** tag.
+
+The state is in `renderer/composables/useBroadcast.ts`, the words are in `renderer/broadcast-view.ts` and
+the window is `renderer/components/modals/BroadcastModal.vue`. While a delivery is `sending` it asks again
+every 2 seconds with the same request id. A new id for the same notice is made only once it is final:
+until then sending the same text again reuses its id, even with another notice sent in between. A send
+that ends while the window is closed is shown the next time it opens. When no session was left to send
+to, the text stays, as when every session `failed`. A skip reason without a word counts as "other".
+
 ## Who gets it
 
 `chooseBroadcastRecipients` (`src/session/broadcast-recipients.ts`) is the only place that decides.

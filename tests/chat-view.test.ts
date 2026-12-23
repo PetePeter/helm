@@ -8,6 +8,10 @@ describe('chat message presentation', () => {
     expect(chatOriginLabel({})).toBeNull();
   });
 
+  it('labels a broadcast as such, never as a phone message', () => {
+    expect(chatOriginLabel({ originId: 'broadcast:request-0001', broadcast: true })).toBe('Broadcast');
+  });
+
   it('splits safe web links from plain text and keeps trailing punctuation out of the link', () => {
     expect(splitChatLinks('See https://example.com/path.')).toEqual([
       { text: 'See ' },
