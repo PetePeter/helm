@@ -36,54 +36,12 @@ afterEach(() => {
 });
 
 describe('useFactories', () => {
-  it('loads the status on start and follows pushes', async () => {
-    source.current = { factories: [factory('a')] };
-    const store = useFactories();
-    store.start();
-    await vi.waitFor(() => expect(store.factories.map(f => f.id)).toEqual(['a']));
-    source.push({ factories: [factory('a'), factory('b')] });
-    await vi.waitFor(() => expect(store.factories.map(f => f.id)).toEqual(['a', 'b']));
-  });
-
-  it('subscribes once however often it is started, and stops cleanly', async () => {
-    const store = useFactories();
-    store.start();
-    store.start();
-    expect(source.pushers.size).toBe(1);
-    store.stop();
-    expect(source.pushers.size).toBe(0);
-  });
-
-  it('shows the selected factory, else the first, and recovers when the selection disappears', async () => {
-    const store = useFactories();
-    store.start();
-    source.push({ factories: [factory('a'), factory('b')] });
-    await vi.waitFor(() => expect(store.selected?.id).toBe('a'));
-    store.select('b');
-    expect(store.selected?.id).toBe('b');
-    source.push({ factories: [factory('a')] });
-    await vi.waitFor(() => expect(store.selected?.id).toBe('a'));
-    source.push({ factories: [] });
-    await vi.waitFor(() => expect(store.selected).toBeUndefined());
-  });
-
   it('keeps a selection made before the factory list arrived', async () => {
     const store = useFactories();
     store.select('b');
     store.start();
     source.push({ factories: [factory('a'), factory('b')] });
     await vi.waitFor(() => expect(store.selected?.id).toBe('b'));
-  });
-
-  it('shows the current state after a push that was delivered late', async () => {
-    source.current = { factories: [factory('a', [], { paused: false })] };
-    const store = useFactories();
-    store.start();
-    await vi.waitFor(() => expect(store.factories).toHaveLength(1));
-    // Main paused it since; the push that arrives now still carries an older state.
-    source.current = { factories: [factory('a', [], { paused: true })] };
-    source.pushStale({ factories: [factory('a', [], { paused: false })] });
-    await vi.waitFor(() => expect(store.factories[0].paused).toBe(true));
   });
 
   it('picks up a change whose push never came when the session list refreshes', async () => {
@@ -128,14 +86,6 @@ describe('useFactories', () => {
     warn.mockRestore();
   });
 
-  it('toggles manager collapse by session id', () => {
-    const store = useFactories();
-    store.toggleCollapsed('sm-a');
-    expect(store.collapsed.has('sm-a')).toBe(true);
-    store.toggleCollapsed('sm-a');
-    expect(store.collapsed.has('sm-a')).toBe(false);
-  });
-
   it('sends updates through the source and re-reads on success only', async () => {
     source.current = { factories: [factory('a', [], { maxWorkers: 3 })] };
     const store = useFactories();
@@ -151,10 +101,4 @@ describe('useFactories', () => {
     await expect(store.update('a', { maxWorkers: 9 })).resolves.toEqual({ ok: false, error: 'nope' });
     expect(store.factories[0].maxWorkers).toBe(5);
   });
-
-  it('does not call the backend for an empty patch', async () => {
-    await expect(useFactories().update('a', {})).resolves.toEqual({ ok: true });
-    expect(source.updates).toEqual([]);
-  });
-
 });

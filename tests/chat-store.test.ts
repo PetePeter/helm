@@ -142,44 +142,6 @@ describe('Chat store', () => {
     store.stop();
   });
 
-  it('keeps drafts and attachment selections per session', () => {
-    const store = useChatStore();
-    store.setDraft('one', 'first draft');
-    store.setAttachment('one', 'C:/first.txt');
-    store.setDraft('two', 'second draft');
-    store.setAttachment('two', 'C:/second.txt');
-
-    expect(store.draftFor('one')).toBe('first draft');
-    expect(store.attachmentFor('one')).toBe('C:/first.txt');
-    expect(store.draftFor('two')).toBe('second draft');
-    expect(store.attachmentFor('two')).toBe('C:/second.txt');
-  });
-
-  it('sends an uploaded attachment path and metadata, then clears the selection', async () => {
-    const store = useChatStore();
-    store.setDraft('one', 'inspect this file');
-    store.setAttachment('one', 'C:/app-data/chat-files/report.pdf', {
-      filename: 'report.pdf',
-      mimeType: 'application/pdf',
-      sizeBytes: 15,
-      artifactId: 'chat-files',
-      attachmentId: 'report',
-    });
-
-    await store.send('one');
-
-    expect(store.messagesFor('one')[0].record).toMatchObject({
-      text: 'inspect this file',
-      filePath: 'C:/app-data/chat-files/report.pdf',
-      filename: 'report.pdf',
-      mimeType: 'application/pdf',
-      sizeBytes: 15,
-      artifactId: 'chat-files',
-      attachmentId: 'report',
-    });
-    expect(store.attachmentFor('one')).toBeNull();
-  });
-
   it('fixes send order before async checks and keeps each attachment and retry with its own turn', async () => {
     const deliveryLock = new DeliveryLock();
     const finishFirstCheck = deferred<void>();

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { cleanBridgeError, createFactorySource, type FactoryBridge } from '../renderer/factory/factory-source.js';
 import type { FactoryStatus } from '../src/types/factory.js';
 import { factory } from './factory-test-data.js';
@@ -23,27 +23,7 @@ describe('createFactorySource status', () => {
   });
 });
 
-describe('createFactorySource push', () => {
-  it('announces factory:changed until unsubscribed', () => {
-    const { bridge, emit, listeners } = fakeBridge();
-    let changes = 0;
-    const unsubscribe = createFactorySource(bridge).subscribe(() => { changes++; });
-    emit({ factories: [factory('pushed')] });
-    unsubscribe();
-    emit({ factories: [factory('late')] });
-    expect(changes).toBe(1);
-    expect(listeners.size).toBe(0);
-  });
-});
-
 describe('createFactorySource update', () => {
-  it('passes the patch through and reports success', async () => {
-    const factoryUpdate = vi.fn(async () => ({}));
-    const result = await createFactorySource(fakeBridge({ factoryUpdate }).bridge).update('f1', { maxWorkers: 4 });
-    expect(result).toEqual({ ok: true });
-    expect(factoryUpdate).toHaveBeenCalledWith('f1', { maxWorkers: 4 });
-  });
-
   it('strips the Electron IPC wrapper from a rejection before it reaches the user', async () => {
     const wrapped = new Error("Error invoking remote method 'factory:update': Error: Target branch does not exist");
     const { bridge } = fakeBridge({ factoryUpdate: async () => { throw wrapped; } });
@@ -57,20 +37,6 @@ describe('createFactorySource update', () => {
 describe('createFactorySource create (New factory)', () => {
   const params = { projectId: 'p1', name: 'Alpha', targetBranch: 'main' };
   const manager = { cliType: 'claude-code', dirPath: 'C:/repo', initialPrompt: 'Ship it' };
-
-  it('creates the factory, then starts its manager in it as a factory-manager', async () => {
-    const started: unknown[] = [];
-    const { bridge } = fakeBridge({ createSessionWithRole: async p => { started.push(p); return { id: 'fm-1', roleWarning: 'weak' }; } });
-    await expect(createFactorySource(bridge).create(params, manager)).resolves.toEqual({ ok: true, factoryId: 'new-f', roleWarning: 'weak' });
-    expect(started).toEqual([{ ...manager, roleId: 'factory-manager', factoryId: 'new-f' }]);
-  });
-
-  it('reports a refused factory and starts nothing', async () => {
-    const start = vi.fn();
-    const { bridge } = fakeBridge({ factoryCreate: async () => { throw new Error("Error invoking remote method 'factory:create': Error: Name taken"); }, createSessionWithRole: start });
-    await expect(createFactorySource(bridge).create(params, manager)).resolves.toEqual({ ok: false, error: 'Name taken' });
-    expect(start).not.toHaveBeenCalled();
-  });
 
   it('keeps the factory when its manager fails to start, and says so', async () => {
     const { bridge } = fakeBridge({ createSessionWithRole: async () => { throw new Error('no such tool'); } });

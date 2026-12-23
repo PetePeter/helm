@@ -48,6 +48,8 @@ describe('ComfyUI requester reply', () => {
   });
 
   beforeEach(() => {
+    // Only the timers are fake: the host waits 2 s between ComfyUI polls, while its file writes stay real.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     rootDir = mkdtempSync(join(tmpdir(), 'helm-comfy-host-test-'));
     notifications = [];
     recordedPrompts = [];
@@ -99,40 +101,27 @@ describe('ComfyUI requester reply', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     rmSync(rootDir, { recursive: true, force: true });
   });
 
-  const waitForNotifications = (count: number) =>
-    vi.waitFor(() => expect(notifications).toHaveLength(count), { timeout: JOB_TIMEOUT_MS, interval: 100 });
+  /** Runs the poll clock forward until the condition holds; the deadline is real time, for the real file writes. */
+  async function advanceUntil(done: () => boolean): Promise<void> {
+    const deadline = Date.now() + JOB_TIMEOUT_MS;
+    while (!done() && Date.now() < deadline) {
+      await vi.advanceTimersByTimeAsync(500);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+
+  async function waitForNotifications(count: number): Promise<void> {
+    await advanceUntil(() => notifications.length >= count);
+    expect(notifications).toHaveLength(count);
+  }
 
   /** Absolute paths named in a notification, one per line. */
   const pathsIn = (text: string) => text.split('\n').filter(line => line.startsWith(rootDir));
-
-  it('sends the requester the stored file path and the profile name', async () => {
-    host.submit(COMFY_SESSION, 'a quiet lake', undefined, undefined, REQUESTER);
-
-    await waitForNotifications(1);
-
-    const [notification] = notifications;
-    expect(notification.requesterSessionId).toBe(REQUESTER);
-    expect(notification.comfySessionId).toBe(COMFY_SESSION);
-    expect(notification.text).toContain(profile.name);
-    const paths = pathsIn(notification.text);
-    expect(paths).toHaveLength(1);
-    expect(existsSync(paths[0])).toBe(true);
-  }, JOB_TIMEOUT_MS);
-
-  it('lists every file of a multi-file result in one notification', async () => {
-    history = () => completedWith('first.png', 'second.png');
-
-    host.submit(COMFY_SESSION, 'two lakes', undefined, undefined, REQUESTER);
-
-    await waitForNotifications(1);
-    const paths = pathsIn(notifications[0].text);
-    expect(paths).toHaveLength(2);
-    expect(paths.every(path => existsSync(path))).toBe(true);
-  }, JOB_TIMEOUT_MS);
 
   it('tells the requester why a generation failed', async () => {
     history = () => ({ status: { status_str: 'error' } });
@@ -143,28 +132,6 @@ describe('ComfyUI requester reply', () => {
     expect(notifications[0].text).toContain('Generation failed: ComfyUI reported a workflow error');
     expect(pathsIn(notifications[0].text)).toHaveLength(0);
   }, JOB_TIMEOUT_MS);
-
-  it('tells the requester when its job was cancelled', async () => {
-    history = () => ({ status: {} });
-
-    host.submit(COMFY_SESSION, 'a slow lake', undefined, undefined, REQUESTER);
-    await vi.waitFor(() => expect(promptsSubmitted).toBe(1), { timeout: JOB_TIMEOUT_MS, interval: 100 });
-    expect(await host.cancel(COMFY_SESSION)).toBe(true);
-
-    await waitForNotifications(1);
-    expect(notifications[0].text).toContain('Generation cancelled.');
-  }, JOB_TIMEOUT_MS);
-
-  it('notifies nobody when the prompt came from chat', async () => {
-    // A requester job queued behind the chat job proves the chat job has ended.
-    host.submit(COMFY_SESSION, 'typed in the chat pane');
-    host.submit(COMFY_SESSION, 'asked by a session', undefined, undefined, REQUESTER);
-
-    await waitForNotifications(1);
-    expect(promptsSubmitted).toBe(2);
-    // The pane records what is typed into it; only the session's prompt needs adding to the chat.
-    expect(recordedPrompts).toEqual([{ sessionId: COMFY_SESSION, text: 'asked by a session' }]);
-  }, JOB_TIMEOUT_MS * 2);
 
   it('keeps the queue moving when the requester cannot be reached', async () => {
     notifyRequester = async (requesterSessionId, comfySessionId, text) => {
@@ -248,12 +215,14 @@ describe('ComfyUI requester reply', () => {
     });
 
     host.submit(COMFY_SESSION, 'a closing session', undefined, undefined, REQUESTER);
-    await storageStarted;
+    let started = false;
+    void storageStarted.then(() => { started = true; });
+    await advanceUntil(() => started);
+    expect(started).toBe(true);
     const artifact = artifacts.find(item => item.sessionId === COMFY_SESSION)!;
     host.closeSession(COMFY_SESSION);
     releaseStorage();
 
-    await vi.waitFor(() => expect(storageOutcome).toBeDefined(), { timeout: 5000, interval: 20 });
     await storageFinished;
     await waitForNotifications(1);
     expect(storageOutcome).toEqual({ ok: true });

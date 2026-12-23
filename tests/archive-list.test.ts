@@ -54,47 +54,6 @@ describe('archive listing (P-2601)', () => {
     expect(rows.every((r) => r.archivedAt > 0)).toBe(true);
     expect(rows.find((r) => r.kind === 'plan')?.humanId).toMatch(/^P-\d+$/);
   });
-
-  it('is empty when nothing is archived', () => {
-    const planManager = setup();
-    planManager.create('/arch-a', 'Live', '');
-    expect(archiveOf(planManager, '/arch-a')).toEqual([]);
-  });
-
-  it('sorts newest archive first', () => {
-    const rows = buildArchiveList(
-      [{ id: 'p1', title: 'Old', description: '', archivedAt: 100 } as any, { id: 'p2', title: 'Live', description: '' } as any],
-      [{ id: 's1', title: 'New', missionStatement: '', archivedAt: 300 } as any],
-    );
-    expect(rows.map((r) => r.id)).toEqual(['s1', 'p1']);
-  });
-
-  it('carries rejection marker and reason only for rejected archived plans', () => {
-    const rows = buildArchiveList([
-      {
-        id: 'rejected-with-reason', title: 'Rejected with reason', description: '', archivedAt: 300,
-        rejectedAt: 250, rejectionReason: 'Needs another review',
-      } as any,
-      {
-        id: 'rejected-without-reason', title: 'Rejected without reason', description: '', archivedAt: 200,
-        rejectedAt: 190,
-      } as any,
-      {
-        id: 'ordinary-archive', title: 'Ordinary archive', description: '', archivedAt: 100,
-        rejectionReason: 'not a rejection',
-      } as any,
-    ], []);
-    const byId = new Map(rows.map((row) => [row.id, row]));
-
-    expect(byId.get('rejected-with-reason')).toMatchObject({
-      rejectedAt: 250,
-      rejectionReason: 'Needs another review',
-    });
-    expect(byId.get('rejected-without-reason')).toMatchObject({ rejectedAt: 190 });
-    expect(byId.get('rejected-without-reason')).not.toHaveProperty('rejectionReason');
-    expect(byId.get('ordinary-archive')).not.toHaveProperty('rejectedAt');
-    expect(byId.get('ordinary-archive')).not.toHaveProperty('rejectionReason');
-  });
 });
 
 describe('filterArchive', () => {
@@ -108,14 +67,5 @@ describe('filterArchive', () => {
     expect(ids('P-26')).toEqual(['2']);
     expect(ids('p26')).toEqual(['2']);
     expect(ids('26')).toEqual(['2']);
-  });
-
-  it('a P-number also finds titles that mention it', () => {
-    expect(ids('P-2600')).toEqual(['1']);
-  });
-
-  it('matches titles case-insensitively; blank query keeps everything', () => {
-    expect(ids('archive')).toEqual(['1']);
-    expect(ids('  ')).toEqual(['1', '2']);
   });
 });

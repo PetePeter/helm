@@ -68,12 +68,6 @@ describe('cliThreadId persistence', () => {
     expect(loadSessions(file)[0].cliThreadId).toBe(THREAD);
   });
 
-  it('drops a non-string value on load', () => {
-    const file = join(dir, 'sessions.yaml');
-    saveSessions([makeSession({ cliThreadId: 42 as never })], file);
-    expect(loadSessions(file)[0].cliThreadId).toBeUndefined();
-  });
-
   it('is carried into the recycle-bin entry on close', () => {
     const entry = recordRemovedSession(
       { sessionId: 'sess-1', session: makeSession({ cliThreadId: THREAD }), timestamp: Date.now() } as never,

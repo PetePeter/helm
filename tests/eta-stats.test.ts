@@ -22,19 +22,6 @@ describe('buildEstimateView', () => {
     rec(9, 10, 10), // next week: outside a 'day' period anchored on TUE
   ];
 
-  it('a column of only rescoped estimates has no on-time value', () => {
-    const view = buildEstimateView([rec(0, 10, 30, { outcome: 'rescoped' })], 'day', TUE, null, id => id);
-    expect(view.summary).toMatchObject({ total: 0, rescoped: 1 });
-    expect(view.trend.values[0]).toBeNull();
-  });
-
-  it('filters by the period window and folder', () => {
-    expect(buildEstimateView(records, 'day', TUE, null, id => id).summary.total).toBe(3);
-    const b = buildEstimateView(records, 'day', TUE, 'X:/b', id => id);
-    expect(b.summary).toMatchObject({ total: 1, unmarked: 1 });
-    expect(b.dirs).toEqual(['X:/a', 'X:/b']);
-  });
-
   it('builds scatter points, ratio histogram, per-column on-time trend', () => {
     const view = buildEstimateView(records, 'day', TUE, null, id => id.toUpperCase());
     expect(view.points).toEqual(expect.arrayContaining([

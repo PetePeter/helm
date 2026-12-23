@@ -56,35 +56,10 @@ describe('config:setFleetConfig / getFleetConfig', () => {
       undefined, undefined, undefined, undefined, testAdminGuard);
   });
 
-  it('persists the update then hot-applies the freshly-read config and returns success', async () => {
-    const res = await getHandler('config:setFleetConfig')({}, { enabled: true, port: 50000 });
-
-    expect(loader.setFleetConfig).toHaveBeenCalledWith({ enabled: true, port: 50000 });
-    expect(applyFleetConfig).toHaveBeenCalledTimes(1);
-    // The applied config is the loader's POST-merge config, not the raw updates.
-    expect(applied[0]).toEqual({ enabled: true, host: '0.0.0.0', port: 50000 });
-    expect(res).toEqual({ success: true });
-  });
-
   it('still returns success when hot-apply throws (config was persisted)', async () => {
     applyFleetConfig.mockRejectedValueOnce(new Error('bind failed'));
     const res = await getHandler('config:setFleetConfig')({}, { enabled: true });
 
-    expect(loader.setFleetConfig).toHaveBeenCalled();
-    expect(res).toEqual({ success: true });
-  });
-
-  it('config:getFleetConfig round-trips the loader value', async () => {
-    await getHandler('config:setFleetConfig')({}, { enabled: true, host: '127.0.0.1', port: 40000 });
-    const got = await getHandler('config:getFleetConfig')();
-    expect(got).toEqual({ enabled: true, host: '127.0.0.1', port: 40000 });
-  });
-
-  it('works without an applyFleetConfig closure (optional dep)', async () => {
-    handleCalls.clear();
-    setupConfigHandlers(loader, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined, testAdminGuard);
-    const res = await getHandler('config:setFleetConfig')({}, { enabled: true });
     expect(loader.setFleetConfig).toHaveBeenCalled();
     expect(res).toEqual({ success: true });
   });

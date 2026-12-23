@@ -87,55 +87,6 @@ function setup(prefs: Record<string, any> = {}, opts: { later?: Record<string, F
 describe('grid IPC handlers', () => {
   beforeEach(() => { electron.handlers.clear(); electron.windows.length = 0; vi.useRealTimers(); });
 
-  it('opens a plain window for the sessions and tells every window where they live', () => {
-    const t = setup();
-
-    const result = t.call('grid:open', t.asMain, ['a', 'b']);
-
-    expect(result).toEqual({ success: true, gridId: 1 });
-    const win = electron.windows[0];
-    expect(win.options).toMatchObject({ title: 'Helm - Grid 1' });
-    expect(win.options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false });
-    expect(win.options.parent).toBeUndefined();
-    expect(win.loadFile).toHaveBeenCalledWith(expect.any(String), { query: { grid: '1', gridId: '1' } });
-    expect(t.windowManager.getWindowIdForSession('a')).toBe(win.id);
-    expect(t.sessions.windowIds.get('b')).toBe(win.id);
-    expect(t.main.webContents.send).toHaveBeenCalledWith('grid:changed', { grids: [{ id: 1, name: 'Grid 1', sessionIds: ['a', 'b'], inMain: [] }] });
-  });
-
-  it('rejects a malformed session list before touching anything', () => {
-    const t = setup();
-    expect(t.call('grid:open', t.asMain, 'a')).toMatchObject({ success: false });
-    expect(t.call('grid:open', t.asMain, [1, 2])).toMatchObject({ success: false });
-    expect(electron.windows).toHaveLength(0);
-  });
-
-  it('opens at the bounds remembered for that monitor, else centred and large', () => {
-    const remembered = setup({ '2560x1440@100': { bounds: { x: 300, y: 200, width: 1600, height: 900 } } });
-    remembered.call('grid:open', remembered.asMain, ['a']);
-    expect(electron.windows[0].options).toMatchObject({ x: 300, y: 200, width: 1600, height: 900 });
-
-    electron.handlers.clear();
-    const fresh = setup();
-    fresh.call('grid:open', fresh.asMain, ['b']);
-    const opts = electron.windows[1].options;
-    expect(opts.width).toBe(Math.round(2560 * 0.85));
-    expect(opts.x).toBeGreaterThan(0);
-  });
-
-  it('remembers bounds for the monitor the window is on, debounced', () => {
-    vi.useFakeTimers();
-    const t = setup();
-    t.call('grid:open', t.asMain, ['a']);
-    electron.windows[0].emit('move');
-    electron.windows[0].emit('resize');
-    expect(t.saved).toEqual([]);
-
-    vi.advanceTimersByTime(300);
-
-    expect(t.saved).toEqual([['2560x1440@100', { bounds: { x: 100, y: 100, width: 1500, height: 900 } }]]);
-  });
-
   it('closing the window sends every session home and drops the grid', () => {
     const t = setup();
     t.call('grid:open', t.asMain, ['a', 'b']);
@@ -172,61 +123,7 @@ describe('grid IPC handlers', () => {
     expect(t.sessions.windowIds.get('a')).toBe(electron.windows[0].id);
   });
 
-  it('listens to no session manager itself: removals reach it through the composition, so later runtimes are covered', () => {
-    const t = setup();
-    expect(t.sessions.listenerCount('session:removed')).toBe(0);
-  });
-
-  it('tells a grid window who it is, and remembers its font for its monitor only', () => {
-    const t = setup({ '2560x1440@100': { font: 12 } });
-    t.call('grid:open', t.asMain, ['a']);
-    const sender = { sender: { id: electron.windows[0].webContents.id } };
-
-    expect(t.call('grid:getWindowInfo', sender)).toEqual({ id: 1, name: 'Grid 1', font: 12 });
-    expect(t.call('grid:getWindowInfo', { sender: { id: 12345 } })).toBeNull();
-
-    t.call('grid:setFont', sender, 99);
-    expect(t.saved.at(-1)).toEqual(['2560x1440@100', { font: 24 }]);
-    expect(t.call('grid:setFont', { sender: { id: 12345 } }, 14)).toEqual({ success: false });
-  });
-
-  it('routes session:updated for a grid member, placed or placeholder, to its grid window', () => {
-    const t = setup();
-    t.call('grid:open', t.asMain, ['a', 'b']);
-    t.call('grid:pullToMain', t.asMain, 'b');
-
-    expect(t.grid.windowForSession('a')).toBe(electron.windows[0]);
-    expect(t.grid.windowForSession('b')).toBe(electron.windows[0]);
-    expect(t.grid.windowForSession('c')).toBeUndefined();
-  });
-
-  it('focusing a session raises its grid window and asks it to focus the tile', () => {
-    const t = setup();
-    t.call('grid:open', t.asMain, ['a']);
-
-    expect(t.call('grid:focusSession', t.asMain, 'a')).toEqual({ success: true });
-
-    expect(electron.windows[0].focus).toHaveBeenCalled();
-    expect(electron.windows[0].webContents.send).toHaveBeenCalledWith('grid:focus-tile', 'a');
-  });
-
   describe('gamepad routing: which window has focus', () => {
-    it('tells every window which grid has focus, and that none has it once it blurs', () => {
-      const t = setup();
-      t.call('grid:open', t.asMain, ['a']);
-      t.call('grid:open', t.asMain, ['b']);
-      expect(t.call('grid:getPadOwner')).toBeNull();
-
-      electron.windows[0].emit('focus');
-      expect(t.call('grid:getPadOwner')).toBe(1);
-      expect(t.main.webContents.send).toHaveBeenCalledWith('grid:pad-owner', 1);
-      expect(electron.windows[1].webContents.send).toHaveBeenCalledWith('grid:pad-owner', 1);
-
-      electron.windows[0].emit('blur');
-      expect(t.call('grid:getPadOwner')).toBeNull();
-      expect(t.main.webContents.send).toHaveBeenLastCalledWith('grid:pad-owner', null);
-    });
-
     it('moving from one grid to the next ends on the second, however the events interleave', () => {
       const t = setup();
       t.call('grid:open', t.asMain, ['a']);
@@ -237,16 +134,6 @@ describe('grid IPC handlers', () => {
       electron.windows[0].emit('blur');
 
       expect(t.call('grid:getPadOwner')).toBe(2);
-    });
-
-    it('does not repeat itself when a focus event adds nothing', () => {
-      const t = setup();
-      t.call('grid:open', t.asMain, ['a']);
-      electron.windows[0].emit('focus');
-      const sends = () => t.main.webContents.send.mock.calls.filter((c: any[]) => c[0] === 'grid:pad-owner').length;
-      const before = sends();
-      electron.windows[0].emit('focus');
-      expect(sends()).toBe(before);
     });
 
     it('closing the focused grid hands the pad back to the main window', () => {

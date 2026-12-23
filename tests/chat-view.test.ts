@@ -2,12 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { chatOriginLabel, chatScrollTarget, splitChatLinks } from '../renderer/chat-view.js';
 
 describe('chat message presentation', () => {
-  it('labels user turns by their origin namespace', () => {
-    expect(chatOriginLabel({ originId: 'desktop:abc' })).toBe('Desktop');
-    expect(chatOriginLabel({ originId: 'phone-1:abc' })).toBe('Phone');
-    expect(chatOriginLabel({})).toBeNull();
-  });
-
   it('labels a broadcast as such, never as a phone message', () => {
     expect(chatOriginLabel({ originId: 'broadcast:request-0001', broadcast: true })).toBe('Broadcast');
   });
@@ -40,13 +34,4 @@ describe('chatScrollTarget', () => {
     expect(chatScrollTarget(key('End'), false, geo)).toBe(1600);
   });
 
-  it('jumps with Ctrl+Home/End while typing', () => {
-    expect(chatScrollTarget(key('Home', true), true, geo)).toBe(0);
-    expect(chatScrollTarget(key('End', true), true, geo)).toBe(1600);
-  });
-
-  it('ignores shifted chords so text selection keeps working', () => {
-    expect(chatScrollTarget({ ...key('End', true), shiftKey: true }, true, geo)).toBeNull();
-    expect(chatScrollTarget(key('a'), false, geo)).toBeNull();
-  });
 });

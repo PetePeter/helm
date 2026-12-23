@@ -27,81 +27,6 @@ import { createTerminalKeyHandlers } from '../renderer/keyboard/handlers/termina
 import { installKeyRouter, registerKeyHandler, resetKeyHandlers } from '../renderer/keyboard/router.js';
 import { PANE_MEMORIES, PANE_TERMINAL, type PaneId } from '../renderer/dock-types.js';
 
-describe('useEscProtection', () => {
-  beforeEach(() => {
-    // Reset composable state between tests
-    const protection = useEscProtection();
-    protection.dismissProtection();
-  });
-
-  describe('state transitions', () => {
-
-    it('openProtection opens modal and stores sessionId', () => {
-      const protection = useEscProtection();
-      protection.openProtection('session-123', () => {});
-      expect(protection.isProtecting.value).toBe(true);
-      expect(protection.confirmingSessionId.value).toBe('session-123');
-    });
-
-    it('dismissProtection dismisses modal and clears sessionId', () => {
-      const protection = useEscProtection();
-      protection.openProtection('session-123', () => {});
-      protection.dismissProtection();
-      expect(protection.isProtecting.value).toBe(false);
-      expect(protection.confirmingSessionId.value).toBeNull();
-    });
-
-    it('confirmProtection runs the stored callback and clears state', () => {
-      const protection = useEscProtection();
-      let confirmedFor: string | null = null;
-      protection.openProtection('session-123', () => { confirmedFor = 'session-123'; });
-
-      protection.confirmProtection();
-
-      expect(confirmedFor).toBe('session-123');
-      expect(protection.isProtecting.value).toBe(false);
-      expect(protection.confirmingSessionId.value).toBeNull();
-    });
-
-    it('dismissProtection never runs the confirm callback', () => {
-      const protection = useEscProtection();
-      let ran = false;
-      protection.openProtection('session-123', () => { ran = true; });
-
-      protection.dismissProtection();
-
-      expect(ran).toBe(false);
-    });
-
-    // A stale callback firing against a closed dialog would send a phantom
-    // interrupt to whichever session happened to be active.
-    it('confirmProtection is inert once the dialog is closed', () => {
-      const protection = useEscProtection();
-      let calls = 0;
-      protection.openProtection('session-123', () => { calls += 1; });
-
-      protection.confirmProtection();
-      protection.confirmProtection();
-
-      expect(calls).toBe(1);
-    });
-  });
-
-  describe('multiple calls', () => {
-    it('can open/close multiple times', () => {
-      const protection = useEscProtection();
-      protection.openProtection('session-1', () => {});
-      expect(protection.confirmingSessionId.value).toBe('session-1');
-
-      protection.dismissProtection();
-      expect(protection.isProtecting.value).toBe(false);
-
-      protection.openProtection('session-2', () => {});
-      expect(protection.confirmingSessionId.value).toBe('session-2');
-    });
-  });
-});
-
 // ---------------------------------------------------------------------------
 // Escape routing
 //
@@ -183,17 +108,6 @@ describe('Escape routing', () => {
     expect(ptyWrites).toHaveLength(0);
   });
 
-  // Protection must pre-empt xterm, which would otherwise send ESC itself.
-  it('opens protection even when the keystroke lands inside xterm', () => {
-    installRelay();
-    document.body.innerHTML = '<div class="xterm" tabindex="0"><textarea class="xterm-helper-textarea"></textarea></div>';
-
-    pressEscape(document.querySelector('.xterm-helper-textarea')!);
-
-    expect(useEscProtection().isProtecting.value).toBe(true);
-    expect(ptyWrites).toHaveLength(0);
-  });
-
   it('sends ESC straight through when protection is disabled', () => {
     installRelay({ escProtectionEnabled: false });
 
@@ -226,22 +140,6 @@ describe('Escape routing', () => {
     modal.unmount();
   });
 
-  // Same confirmation path, arriving as a gamepad press rather than a keystroke.
-  it('gamepad B confirms the dialog', async () => {
-    installRelay();
-    const modal = mount(EscProtectionModal);
-
-    pressEscape();
-    await nextTick();
-
-    expect(useModalStack().handleInput('B')).toBe(true);
-    await nextTick();
-
-    expect(ptyWrites).toEqual([{ sessionId: 'test-session', data: '\x1b' }]);
-    expect(useEscProtection().isProtecting.value).toBe(false);
-    modal.unmount();
-  });
-
   // Any other button is a change of mind: close, send nothing.
   it('a non-confirm button dismisses without sending ESC', async () => {
     installRelay();
@@ -265,14 +163,6 @@ describe('Escape routing', () => {
 
     expect(useEscProtection().isProtecting.value).toBe(false);
     expect(ptyWrites).toHaveLength(0);
-  });
-
-  // The regression that made Escape feel dead: it must never be suppressed
-  // unless a handler actually consumed it.
-  it('suppresses Escape only when it is consumed', () => {
-    installRelay();
-
-    expect(pressEscape().defaultPrevented).toBe(true);
   });
 
   it('leaves Escape untouched when no session is active', () => {

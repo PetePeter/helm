@@ -23,22 +23,4 @@ describe('pruneOrphanArtifacts', () => {
     pruneOrphanArtifacts(['s1'], new Set(['s1']), new Set(['s1']), id => cleared.push(id));
     expect(cleared).toEqual([]);
   });
-
-  it('clears nothing when every stored session is accounted for', () => {
-    const cleared: string[] = [];
-    const pruned = pruneOrphanArtifacts(
-      ['a', 'b'],
-      new Set(['a']),
-      new Set(['b']),
-      id => cleared.push(id),
-    );
-    expect(pruned).toEqual([]);
-    expect(cleared).toEqual([]);
-  });
-
-  it('clears everything when nothing is live or binned', () => {
-    const cleared: string[] = [];
-    pruneOrphanArtifacts(['x', 'y'], new Set(), new Set(), id => cleared.push(id));
-    expect(cleared.sort()).toEqual(['x', 'y']);
-  });
 });

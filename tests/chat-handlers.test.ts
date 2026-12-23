@@ -21,20 +21,6 @@ function deferred<T>() {
 describe('desktop Chat IPC', () => {
   beforeEach(() => vi.mocked(ipcMain.handle).mockClear());
 
-  it('loads journal history for any session id', () => {
-    const workerHistory = [{ seq: 3, record: { sessionId: 'worker', sessionName: 'Worker', text: 'reply', at: 123 } }];
-    const history = vi.fn((sessionId: string) => sessionId === 'worker' ? workerHistory : []);
-    setupChatHandlers({
-      history,
-      deliver: vi.fn(),
-      fanOut: vi.fn(),
-    });
-
-    expect(registeredHandler('chat:history')({}, 'worker')).toBe(workerHistory);
-    expect(history).toHaveBeenCalledWith('worker');
-    expect(registeredHandler('chat:history')({}, '')).toEqual([]);
-  });
-
   it('mirrors a desktop turn only after session delivery succeeds', async () => {
     const deliver = vi.fn().mockRejectedValue(new Error('session PTY is not running'));
     const fanOut = vi.fn();

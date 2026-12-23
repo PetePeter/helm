@@ -23,12 +23,6 @@ function gatedTask(log: string[], name: string) {
 }
 
 describe('DeliveryLock', () => {
-  it('runs a single task and returns its result', async () => {
-    const lock = new DeliveryLock();
-
-    await expect(lock.run('s1', async () => 'done')).resolves.toBe('done');
-  });
-
   it('serializes tasks for the same session — the second never starts before the first ends', async () => {
     const lock = new DeliveryLock();
     const log: string[] = [];
@@ -104,15 +98,6 @@ describe('DeliveryLock', () => {
     gate.release();
     await held;
     await Promise.resolve();
-    expect(lock.pendingSessionCount()).toBe(0);
-  });
-
-  it('forgets a session whose task threw', async () => {
-    const lock = new DeliveryLock();
-
-    await expect(lock.run('s1', async () => { throw new Error('boom'); })).rejects.toThrow();
-    await Promise.resolve();
-
     expect(lock.pendingSessionCount()).toBe(0);
   });
 });

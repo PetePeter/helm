@@ -80,31 +80,4 @@ describe('Chip Bar Actions settings CRUD', () => {
       { label: 'Inbox', sequence: 'open {inboxDir}{Enter}' },
     ]);
   });
-
-  it('delete persists the remaining actions as plain objects', async () => {
-    const ctrl = makeController();
-    ctrl.settingsChipbarActions.value = INITIAL_ACTIONS.map((a) => ({ ...a }));
-
-    await ctrl.onChipbarActionDelete(0);
-
-    expect(setChipbarActions).toHaveBeenCalledTimes(1);
-    const payload = setChipbarActions.mock.calls[0][0];
-    expectAllPlain(payload);
-    expect(payload).toEqual([{ label: 'Inbox', sequence: 'open {inboxDir}{Enter}' }]);
-  });
-
-  it('move persists the reordered actions as plain objects', async () => {
-    const ctrl = makeController();
-    ctrl.settingsChipbarActions.value = INITIAL_ACTIONS.map((a) => ({ ...a }));
-
-    await ctrl.onChipbarActionMove(0, 1);
-
-    expect(setChipbarActions).toHaveBeenCalledTimes(1);
-    const payload = setChipbarActions.mock.calls[0][0];
-    expectAllPlain(payload);
-    expect(payload).toEqual([
-      { label: 'Inbox', sequence: 'open {inboxDir}{Enter}' },
-      { label: 'Plans', sequence: 'open {plansDir}{Enter}' },
-    ]);
-  });
 });

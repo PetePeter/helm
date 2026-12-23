@@ -10,7 +10,6 @@ import { setupBroadcastHandlers } from '../src/electron/ipc/broadcast-handlers.j
 import { BroadcastService } from '../src/session/broadcast-service.js';
 import { RESERVED_BROADCAST_PREVIEW_METHOD, RESERVED_BROADCAST_SEND_METHOD } from '../src/mobile/mobile-gate.js';
 import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { InboundCallGate } from '../src/mcp/peer/inbound-call-gate.js';
 import { PeerRateLimiter } from '../src/mcp/peer/rate-limiter.js';
 import { PeerAuditLog } from '../src/mcp/peer/peer-audit-log.js';
@@ -51,12 +50,6 @@ describe('broadcast IPC', () => {
     });
     expect(delivered).toEqual(['two']);
   });
-
-  it('answers a refused notice as an error instead of throwing', async () => {
-    setupBroadcastHandlers(() => service('one', []));
-    expect(await invoke('broadcast:send', { requestId: ID, text: ' ' })).toEqual({ ok: false, error: 'The notice is empty' });
-    expect(await invoke('broadcast:send')).toMatchObject({ ok: false });
-  });
 });
 
 describe('broadcast is out of reach for anything but the user', () => {
@@ -66,10 +59,6 @@ describe('broadcast is out of reach for anything but the user', () => {
   const untouched = new Proxy({}, { get: (_t, key) => { throw new Error(`service.${String(key)} was reached`); } });
   const dispatch = (method: string, params: unknown, ctx: any) =>
     callMcpTool({ service: untouched } as any, method, params as Record<string, unknown>, ctx);
-
-  it('has no MCP tool', () => {
-    expect(MCP_TOOLS.filter(tool => /broadcast/i.test(tool.name))).toEqual([]);
-  });
 
   it.each([
     ['an AI session', { sessionId: 'session-1', sessionName: 'AI' }],

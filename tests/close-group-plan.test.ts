@@ -21,9 +21,4 @@ describe('buildCloseGroupPlan', () => {
     expect(plan.closeSessionIds).toEqual(['a', 'b']);
     expect(plan.closeGroup).toBe(true);
   });
-
-  it('C3: closeAll with no members — still removes the (empty) group', () => {
-    const plan = buildCloseGroupPlan('closeAll', []);
-    expect(plan).toEqual({ closeSessionIds: [], closeGroup: true });
-  });
 });

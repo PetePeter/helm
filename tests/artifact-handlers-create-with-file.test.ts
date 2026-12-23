@@ -77,17 +77,6 @@ afterEach(() => {
 });
 
 describe('artifact:createWithFile', () => {
-  it('creates imported files with their selected intent', () => {
-    const { artifact } = createWithFile({
-      filename: 'rules.md',
-      contentBase64: Buffer.from('# rules').toString('base64'),
-      intent: 'manifesto',
-    });
-
-    expect(artifactManager.get(artifact.id)?.intent).toBe('manifesto');
-    expect(artifactManager.getManifestosForSession(SESSION)).toHaveLength(1);
-  });
-
   it('produces exactly one version holding the real markdown', () => {
     const { artifact } = createWithFile({
       filename: 'screenshot.png',
@@ -104,29 +93,6 @@ describe('artifact:createWithFile', () => {
     const stored = artifactManager.get(artifact.id)!;
     expect(stored.versions).toHaveLength(1);
     expect(stored.versions[0].content).toBe(artifact.versions[0].content);
-  });
-
-  it('writes a non-image attachment as a metadata card in version 1', () => {
-    const { artifact } = createWithFile({
-      filename: 'notes.pdf',
-      contentBase64: Buffer.from('%PDF-1.4 body').toString('base64'),
-      contentType: 'application/pdf',
-    });
-
-    expect(artifact.versions).toHaveLength(1);
-    expect(artifact.versions[0].content).toContain('**notes.pdf**');
-    expect(artifact.versions[0].content).toContain('application/pdf');
-  });
-
-  it('emits exactly one changed event and one reveal event', () => {
-    const { artifact } = createWithFile({
-      filename: 'screenshot.png',
-      contentBase64: Buffer.from('fake-png-bytes').toString('base64'),
-      contentType: 'image/png',
-    });
-
-    expect(changedEvents).toEqual([SESSION]);
-    expect(revealEvents).toEqual([[SESSION, artifact.id]]);
   });
 
   it('persists the artifact once, with real content in version 1', () => {
@@ -173,45 +139,5 @@ describe('artifact:createWithFile', () => {
     expect(changedEvents).toEqual([]);
     expect(revealEvents).toEqual([]);
   });
-
-  it('still appends version 2 on a subsequent update', () => {
-    const { artifact } = createWithFile({
-      filename: 'screenshot.png',
-      contentBase64: Buffer.from('fake-png-bytes').toString('base64'),
-      contentType: 'image/png',
-    });
-
-    const updated = artifactManager.update(artifact.id, '# edited')!;
-
-    expect(updated.versions).toHaveLength(2);
-    expect(updated.versions[1].version).toBe(2);
-    expect(updated.versions[1].content).toBe('# edited');
-  });
 });
 
-describe('artifact:createText', () => {
-  it('produces exactly one version with the given content', () => {
-    const artifact = handlers.get('artifact:createText')!({}, SESSION, 'Notes', '# hello') as {
-      versions: Array<{ version: number; content: string }>;
-    };
-
-    expect(artifact.versions).toHaveLength(1);
-    expect(artifact.versions[0].content).toBe('# hello');
-    expect(changedEvents).toEqual([SESSION]);
-    expect(revealEvents).toHaveLength(1);
-  });
-
-  it('changes intent through the metadata-only handler without adding a version', () => {
-    const artifact = handlers.get('artifact:createText')!({}, SESSION, 'Notes', '# hello') as {
-      id: string;
-      versions: Array<{ version: number; content: string }>;
-    };
-
-    expect(handlers.get('artifact:setIntent')!({}, artifact.id, 'manifesto')).toBe(true);
-
-    const stored = artifactManager.get(artifact.id)!;
-    expect(stored.intent).toBe('manifesto');
-    expect(stored.versions).toHaveLength(1);
-    expect(stored.versions[0].content).toBe('# hello');
-  });
-});

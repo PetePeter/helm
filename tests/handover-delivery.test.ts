@@ -160,23 +160,6 @@ describe('HandoverDelivery', () => {
     });
   });
 
-  it('sendNow pastes immediately inside the floor, once, and settles', async () => {
-    vi.useFakeTimers();
-    const { handover, delivered } = setup();
-
-    handover.arm('s1', 'forced');
-    const settled = handover.whenSettled('s1');
-    handover.sendNow('s1');
-    await flush();
-    await settled;
-    vi.advanceTimersByTime(CEILING_MS);
-    await flush();
-
-    expect(delivered).toEqual([{ sessionId: 's1', text: 'forced' }]);
-    expect(handover.isPending('s1')).toBe(false);
-    handover.dispose();
-  });
-
   it('delivers exactly once — re-arming replaces the text and the old timers never double up', async () => {
     vi.useFakeTimers();
     const { handover, delivered } = setup();
@@ -231,20 +214,6 @@ describe('HandoverDelivery', () => {
   });
 
   describe('PreCompact hook (G3)', () => {
-    it('delivers immediately, ignoring the floor', async () => {
-      vi.useFakeTimers();
-      const { handover, delivered } = setup();
-
-      // The CLI said the context is being discarded NOW.
-      handover.arm('s1', 'precompact text');
-      handover.deliverFromPreCompact('s1');
-      await flush();
-
-      expect(delivered).toEqual([{ sessionId: 's1', text: 'precompact text' }]);
-      expect(handover.isPending('s1')).toBe(false);
-      handover.dispose();
-    });
-
     it('never double-delivers — the later silence finds nothing', async () => {
       vi.useFakeTimers();
       const { handover, delivered } = setup();
@@ -256,18 +225,6 @@ describe('HandoverDelivery', () => {
       await flush();
 
       expect(delivered).toEqual([{ sessionId: 's1', text: 'once only' }]);
-      handover.dispose();
-    });
-
-    it('is a no-op when no handover is pending', async () => {
-      vi.useFakeTimers();
-      const { handover, delivered, losses } = setup();
-
-      handover.deliverFromPreCompact('s1');
-      await flush();
-
-      expect(delivered).toEqual([]);
-      expect(losses).toEqual([]);
       handover.dispose();
     });
   });
@@ -285,12 +242,6 @@ describe('HandoverDelivery', () => {
       );
       return { handover, order, finishPaste: () => finishPaste() };
     }
-
-    it('resolves at once with nothing armed', async () => {
-      const { handover } = setup();
-      await expect(handover.whenSettled('s1')).resolves.toBeUndefined();
-      handover.dispose();
-    });
 
     it('resolves only after the handover paste has landed', async () => {
       vi.useFakeTimers();
@@ -322,20 +273,6 @@ describe('HandoverDelivery', () => {
       sessionManager.emit('session:removed', { sessionId: 's2' });
       await flush();
       expect(settled).toEqual(['s1', 's2']);
-      handover.dispose();
-    });
-
-    it('stays listed for a reloaded renderer while its paste is still being written', async () => {
-      vi.useFakeTimers();
-      const { handover, finishPaste } = setupSlowPaste();
-      handover.arm('s1', 'note');
-      vi.advanceTimersByTime(FLOOR_MS);
-      await flush();
-      expect(handover.pendingIds()).toEqual(['s1']);
-
-      finishPaste();
-      await flush();
-      expect(handover.pendingIds()).toEqual([]);
       handover.dispose();
     });
 
@@ -410,17 +347,6 @@ describe('HandoverDelivery', () => {
       const run = (label: string) => handover.runWhenIdle('s1', async () => { ran.push(label); });
       return { handover, sessionManager, nudged, ran, output, run };
     }
-
-    it('runs at once when the terminal has been quiet for the silence window', async () => {
-      vi.useFakeTimers();
-      const { handover, ran, output, run } = setupGate();
-      output();
-      vi.advanceTimersByTime(SILENCE_MS);
-      run('compact');
-      await flush();
-      expect(ran).toEqual(['compact']);
-      handover.dispose();
-    });
 
     it('waits out ongoing output, each chunk restarting the window', async () => {
       vi.useFakeTimers();

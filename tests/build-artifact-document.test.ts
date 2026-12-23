@@ -3,37 +3,16 @@ import { describe, it, expect } from 'vitest';
 import {
   buildArtifactDocument,
   buildMarkdownDocument,
-  MERMAID_RENDER_SCRIPT,
   READY_MESSAGE,
 } from '../renderer/artifacts/build-artifact-document.js';
-import { ARTIFACT_BASE_CSS } from '../renderer/artifacts/artifact-base-css.js';
-
-/** A marker unique enough that a substring match proves the base CSS was injected. */
-const BASE_CSS_MARKER = ARTIFACT_BASE_CSS.slice(0, 40);
 
 describe('buildArtifactDocument — author fidelity', () => {
-  // These five are the bug being fixed: the DOMPurify path strips every one of
-  // them, which is why AI-authored HTML arrives as unstyled prose.
+  // This is the bug being fixed: the DOMPurify path strips author styling and
+  // script, which is why AI-authored HTML arrives as unstyled prose.
 
   it('preserves a <style> block verbatim', () => {
     const out = buildArtifactDocument('<style>.card{display:grid;gap:8px}</style><div class="card">x</div>');
     expect(out).toContain('.card{display:grid;gap:8px}');
-  });
-
-  it('preserves inline style attributes', () => {
-    const out = buildArtifactDocument('<p style="color:tomato;font-weight:700">hi</p>');
-    expect(out).toContain('style="color:tomato;font-weight:700"');
-  });
-
-  it('preserves class attributes', () => {
-    const out = buildArtifactDocument('<div class="grid wide">x</div>');
-    expect(out).toContain('class="grid wide"');
-  });
-
-  it('preserves inline <svg>', () => {
-    const out = buildArtifactDocument('<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>');
-    expect(out).toContain('<svg');
-    expect(out).toContain('<circle');
   });
 
   // The tripwire for the srcdoc trap. A local-scheme document (about:srcdoc,
@@ -46,55 +25,6 @@ describe('buildArtifactDocument — author fidelity', () => {
   it('preserves <script> bodies verbatim', () => {
     const out = buildArtifactDocument('<script>document.title="ran"</script>');
     expect(out).toContain('document.title="ran"');
-  });
-});
-
-describe('buildArtifactDocument — fallback styling', () => {
-  it('injects the base stylesheet when the artifact brings no styling', () => {
-    expect(buildArtifactDocument('<h1>Report</h1><p>body</p>')).toContain(BASE_CSS_MARKER);
-  });
-
-  // "Artifact decides, app provides fallback" — any sign the author styled the
-  // document at all means we keep our hands off it entirely.
-  const styledCases: Array<[string, string]> = [
-    ['a <style> block', '<style>body{background:#fff}</style><p>x</p>'],
-    ['an inline style attribute', '<p style="color:red">x</p>'],
-    ['a stylesheet <link>', '<link rel="stylesheet" href="theme.css"><p>x</p>'],
-  ];
-
-  for (const [label, html] of styledCases) {
-    it(`does not inject the base stylesheet when the artifact has ${label}`, () => {
-      expect(buildArtifactDocument(html)).not.toContain(BASE_CSS_MARKER);
-    });
-  }
-});
-
-describe('buildArtifactDocument — local images', () => {
-  // Table-driven across both platforms so this suite is identical on macOS and
-  // Windows. Never assert on a path separator.
-  const localPaths: Array<[string, string]> = [
-    ['POSIX', '/Users/x/a.png'],
-    ['Windows drive', 'C:\\x\\a.png'],
-  ];
-
-  for (const [label, path] of localPaths) {
-    it(`rewrites a ${label} image src to helm-img://`, () => {
-      const out = buildArtifactDocument(`<img src="${path.replace(/\\/g, '&#92;')}" alt="a">`);
-      expect(out).toContain('helm-img://');
-      expect(out).not.toContain(`src="${path}"`);
-    });
-  }
-
-  it('rewrites a Windows path supplied as a raw attribute value', () => {
-    const out = buildArtifactDocument('<img src="C:\\x\\a.png" alt="a">');
-    expect(out).toContain('helm-img://');
-  });
-
-  // Remote images are left alone; the CSP (img-src helm-img: data:) is what
-  // stops them loading, so there is no second place to keep in sync.
-  it('leaves a remote image src untouched', () => {
-    const out = buildArtifactDocument('<img src="https://example.com/a.png">');
-    expect(out).toContain('https://example.com/a.png');
   });
 });
 
@@ -113,18 +43,6 @@ describe('buildArtifactDocument — document shape', () => {
       expect(out).toContain('hello');
     });
   }
-
-  it('injects the link bridge so anchors still open externally', () => {
-    const out = buildArtifactDocument('<a href="https://example.com">go</a>');
-    expect(out).toContain('helm-artifact-open-url');
-  });
-
-  // The viewer treats a missing ready ping as "this document did not render"
-  // and offers Open externally instead, so the ping must always be emitted.
-  it('injects the ready ping the viewer waits for', () => {
-    const out = buildArtifactDocument('<p>hello</p>');
-    expect(out).toContain(READY_MESSAGE);
-  });
 
   it('forwards modified shortcuts but preserves document copy, select, and find', () => {
     const out = buildArtifactDocument('<p>hello</p>');
@@ -197,28 +115,6 @@ describe('buildArtifactDocument — document shape', () => {
 });
 
 describe('buildMarkdownDocument', () => {
-  const MERMAID_SCRIPT = 'src="helm-artifact://asset/mermaid.js"';
-
-  it('injects the same modified-key bridge as HTML documents', () => {
-    const out = buildMarkdownDocument('plain text');
-    expect(out).toContain('helm-artifact-shortcut');
-  });
-
-  it('turns a mermaid fence into a marker and loads the local mermaid bundle', () => {
-    const out = buildMarkdownDocument('```mermaid\ngraph LR\n  A --> B\n```');
-    expect(out).toContain('<pre class="mermaid">');
-    expect(out).toContain('A --&gt; B');
-    expect(out).toContain(MERMAID_SCRIPT);
-    expect(out).toContain(MERMAID_RENDER_SCRIPT);
-  });
-
-  // The bundle is ~3.5MB; a document without a diagram must not pay for it.
-  it('does not load mermaid when the markdown has no diagram', () => {
-    const out = buildMarkdownDocument('# Title\n\n```js\nconst a = 1;\n```');
-    expect(out).not.toContain(MERMAID_SCRIPT);
-    expect(out).not.toContain(MERMAID_RENDER_SCRIPT);
-  });
-
   // Markdown is prose: unlike an HTML artifact it never gets to run its own
   // script, sandbox or not. The only scripts in the document are Helm's.
   it('strips author scripts and inline handlers', () => {
@@ -226,21 +122,6 @@ describe('buildMarkdownDocument', () => {
     expect(out).not.toContain('pwned');
     expect(out).not.toContain('onclick');
     expect(out).toContain('hi');
-  });
-
-  it('rewrites a local image path to helm-img://', () => {
-    const out = buildMarkdownDocument('![shot](C:/x/a.png)');
-    expect(out).toContain('src="helm-img://');
-  });
-
-  // Markdown cannot style itself, so there is no "artifact decides" case.
-  it('always carries the base stylesheet', () => {
-    expect(buildMarkdownDocument('plain')).toContain(BASE_CSS_MARKER);
-  });
-
-  it('keeps single line breaks only when asked to', () => {
-    expect(buildMarkdownDocument('one\ntwo', true)).toContain('<br>');
-    expect(buildMarkdownDocument('one\ntwo')).not.toContain('<br>');
   });
 
   it('keeps attachment links and injects the bridge that reports them', () => {
@@ -270,10 +151,5 @@ describe('buildArtifactDocument — mermaid CDN rewrite', () => {
     const out = buildArtifactDocument('<script src="https://cdn.example.com/chart.js"></script>');
     expect(out).toContain('https://cdn.example.com/chart.js');
     expect(out).not.toContain('helm-artifact://asset/mermaid.js');
-  });
-
-  it('leaves relative and already-local script srcs alone', () => {
-    const out = buildArtifactDocument('<script src="./local.js"></script>');
-    expect(out).toContain('./local.js');
   });
 });

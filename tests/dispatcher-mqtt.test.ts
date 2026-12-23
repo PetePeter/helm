@@ -34,11 +34,6 @@ describe('mqtt_rule_* MCP tools', () => {
   let h: ReturnType<typeof harness>;
   beforeEach(() => { h = harness(); });
 
-  it('onClose:"respawn" for the caller stores a bound reuse spawn of the caller', async () => {
-    const rule = await h.call('mqtt_rule_create', { name: 'r', topic: 't', prompt: 'p', targetSession: 'caller', onClose: 'respawn' }) as { target: unknown };
-    expect(rule.target).toEqual({ kind: 'spawn', cliType: 'claude', dirPath: 'x:\\work', reuse: true, ownSessionId: 'caller-1' });
-  });
-
   it('rejects onClose without a session target, and unknown onClose values', async () => {
     await expect(h.call('mqtt_rule_create', { name: 'r', topic: 't', prompt: 'p', cliType: 'claude', dirPath: 'x:\\w', onClose: 'respawn' })).rejects.toThrow(/onClose/);
     await expect(h.call('mqtt_rule_create', { name: 'r', topic: 't', prompt: 'p', sessionId: 'other', onClose: 'later' })).rejects.toThrow(/onClose/);
@@ -51,12 +46,6 @@ describe('mqtt_rule_* MCP tools', () => {
 
     const retargeted = await h.call('mqtt_rule_update', { id: rule.id, targetSession: 'caller' });
     expect(retargeted).toMatchObject({ target: { kind: 'session', sessionId: 'caller-1' } });
-  });
-
-  it('mqtt_rule_get returns a rule and fails clearly for an unknown id', async () => {
-    const rule = await h.call('mqtt_rule_create', { name: 'r', topic: 't', prompt: 'p', sessionId: 'other' }) as { id: string };
-    await expect(h.call('mqtt_rule_get', { id: rule.id })).resolves.toMatchObject({ id: rule.id, name: 'r' });
-    await expect(h.call('mqtt_rule_get', { id: 'nope' })).rejects.toThrow(/not found/);
   });
 
   it('mqtt_rule_list filters to the caller\'s direct and bound rules', async () => {

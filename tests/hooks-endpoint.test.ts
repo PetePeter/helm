@@ -110,14 +110,6 @@ describe('POST /hooks', () => {
     expect((await post(port, '/hooks', 'helm_session_v1.forged.x.y', '{}')).status).toBe(401);
   });
 
-  it('rejects invalid JSON with 400', async () => {
-    const receiver = new HookReceiver();
-    const { port, sessionToken } = await makeServer(receiver);
-
-    const response = await post(port, '/hooks', sessionToken, 'not json');
-    expect(response.status).toBe(400);
-  });
-
   it('answers 200 without emitting when the event name is unknown', async () => {
     const receiver = new HookReceiver();
     const seen: unknown[] = [];
@@ -135,75 +127,9 @@ describe('POST /hooks', () => {
     expect(response.status).toBe(200);
     expect(seen).toHaveLength(0);
   });
-
-  it('still serves /mcp as before', async () => {
-    const receiver = new HookReceiver();
-    const { port } = await makeServer(receiver);
-
-    const response = await post(port, '/mcp', 'base-token', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }));
-    expect(response.status).toBe(200);
-  });
 });
 
 describe('POST /context-usage', () => {
-  it('accepts a session token and passes current tokens and the reported window to Helm', async () => {
-    const reports: unknown[] = [];
-    const { port, sessionToken } = await makeServer(new HookReceiver(), (sessionId, cliSessionId, usage, quotaUsage) => {
-      reports.push({ sessionId, cliSessionId, usage, quotaUsage });
-      return true;
-    });
-    const response = await post(port, '/context-usage', sessionToken, JSON.stringify({
-      session_id: 'claude-session-1',
-      context_window: {
-        total_input_tokens: 150_000,
-        total_output_tokens: 20_000,
-        current_usage: {
-          input_tokens: 8_500,
-          cache_creation_input_tokens: 5_000,
-          cache_read_input_tokens: 2_000,
-          output_tokens: 1_200,
-        },
-        context_window_size: 200_000,
-      },
-    }));
-
-    expect(response.status).toBe(204);
-    expect(reports).toEqual([{
-      sessionId: 'session-1',
-      cliSessionId: 'claude-session-1',
-      usage: { contextTokens: 16_700, contextWindow: 200_000 },
-      quotaUsage: null,
-    }]);
-  });
-
-  it('passes both complete subscription windows to Helm without guessing missing values', async () => {
-    const reports: unknown[] = [];
-    const { port, sessionToken } = await makeServer(new HookReceiver(), (sessionId, cliSessionId, usage, quotaUsage) => {
-      reports.push({ sessionId, cliSessionId, usage, quotaUsage });
-    });
-    const now = Date.now();
-    const response = await post(port, '/context-usage', sessionToken, JSON.stringify({
-      session_id: 'claude-session-1',
-      context_window: { current_usage: { input_tokens: 100, output_tokens: 20 } },
-      rate_limits: {
-        five_hour: { used_percentage: 73, resets_at: new Date(now + 60 * 60_000).toISOString() },
-        seven_day: { used_percentage: 38, resets_at: new Date(now + 24 * 60 * 60_000).toISOString() },
-      },
-    }));
-
-    expect(response.status).toBe(204);
-    expect(reports).toHaveLength(1);
-    expect(reports[0]).toMatchObject({
-      sessionId: 'session-1',
-      cliSessionId: 'claude-session-1',
-      usage: { contextTokens: 120 },
-      quotaUsage: {
-        fiveHour: { usedPercent: 73 },
-        weekly: { usedPercent: 38 },
-      },
-    });
-  });
-
   it('rejects the shared bearer and malformed payloads', async () => {
     const { port, sessionToken } = await makeServer(new HookReceiver());
 

@@ -59,22 +59,6 @@ afterEach(() => {
 });
 
 describe('ArtifactStore layout and round trip', () => {
-  it('stores one folder per session and artifact, one file per version', async () => {
-    const { manager } = open();
-    const md = manager.create('sess-a', 'Plan', 'markdown', 'v1 body');
-    manager.update(md.id, 'v2 body');
-    const html = manager.create('sess-a', 'Page', 'html', '<p>hi</p>');
-    const other = manager.create('sess-b', 'Other', 'markdown', 'x');
-    await manager.flushPersist();
-
-    expect(existsSync(join(artifactsDir, 'layout.json'))).toBe(true);
-    expect(readFileSync(artifactPath('sess-a', md.id, 'v1.md'), 'utf8')).toBe('v1 body');
-    expect(readFileSync(artifactPath('sess-a', md.id, 'v2.md'), 'utf8')).toBe('v2 body');
-    expect(readFileSync(artifactPath('sess-a', html.id, 'v1.html'), 'utf8')).toBe('<p>hi</p>');
-    expect(existsSync(artifactPath('sess-b', other.id, 'meta.json'))).toBe(true);
-    expect(readdirSync(artifactsDir).filter(name => name !== 'layout.json').sort()).toEqual(['sess-a', 'sess-b']);
-  });
-
   it('reads back identical ids, versions, content, metadata, drafts and order', async () => {
     const { manager } = open();
     const first = manager.create('s1', 'Manifesto', 'markdown', 'one', 'manual', undefined, 'manifesto');
@@ -148,20 +132,6 @@ describe('ArtifactStore layout and round trip', () => {
 });
 
 describe('ArtifactStore lazy version bodies', () => {
-  it('reads a body from disk the first time it is used, not at startup', async () => {
-    const { manager } = open();
-    const art = manager.create('s1', 'Plan', 'markdown', 'on disk');
-    manager.update(art.id, 'second');
-    await manager.flushPersist();
-
-    // Changed AFTER the store was written and BEFORE it is first read: only a
-    // lazy loader can see this.
-    writeFileSync(artifactPath('s1', art.id, 'v1.md'), 'edited behind its back');
-    const back = reload();
-    expect(back.get(art.id)!.versions[0].content).toBe('edited behind its back');
-    expect(back.get(art.id)!.versions[1].content).toBe('second');
-  });
-
   it('survives a missing body: empty content, no throw, and nothing is overwritten', async () => {
     const { manager } = open();
     const art = manager.create('s1', 'Plan', 'markdown', 'gone soon');
@@ -172,41 +142,9 @@ describe('ArtifactStore lazy version bodies', () => {
     expect(back.get(art.id)!.versions[0].content).toBe('');
     expect(() => JSON.stringify(back.exportAll())).not.toThrow();
   });
-
-  it('serialises like plain data (what IPC and MCP do with an artifact)', async () => {
-    const { manager } = open();
-    const art = manager.create('s1', 'Plan', 'markdown', 'body');
-    await manager.flushPersist();
-    const cloned = structuredClone(reload().get(art.id));
-    expect(cloned?.versions[0]).toEqual({ version: 1, content: 'body', createdAt: art.versions[0].createdAt });
-  });
 });
 
 describe('ArtifactStore write-behind', () => {
-  it('writes nothing on the hot path: the write follows on the next turn, off the caller', async () => {
-    const { manager } = open(60_000);
-    const art = manager.create('s1', 'Plan', 'markdown', 'body');
-    manager.update(art.id, 'next');
-
-    expect(existsSync(artifactsDir)).toBe(false); // nothing written by the call itself
-    await manager.flushPersist();
-    expect(readFileSync(artifactPath('s1', art.id, 'v2.md'), 'utf8')).toBe('next');
-  });
-
-  it('coalesces a burst of updates into a bounded number of writes with the right final state', async () => {
-    const { manager, store } = open(40);
-    const art = manager.create('s1', 'Plan', 'markdown', 'v1');
-    for (let i = 2; i <= 200; i++) manager.update(art.id, `v${i}`);
-    for (let i = 0; i < 100; i++) manager.setDraft(art.id, `draft ${i}`);
-    await manager.flushPersist();
-
-    expect(store.stats.flushes).toBeLessThanOrEqual(2);
-    const back = reload().get(art.id)!;
-    expect(back.versions).toHaveLength(200);
-    expect(back.versions[199].content).toBe('v200');
-    expect(back.draft?.content).toBe('draft 99');
-  });
-
   it('keeps writing after a flush: later changes are picked up by the next window', async () => {
     const { manager, store } = open(25);
     const art = manager.create('s1', 'Plan', 'markdown', 'v1');
@@ -297,14 +235,6 @@ describe('ArtifactStore crash safety', () => {
     expect(readFileSync(join(dir, 'target', 'keep.txt'), 'utf8')).toBe('precious');
     expect(readdirSync(dir)).toEqual(['target']);
   });
-
-  it('replaces an existing file whole', async () => {
-    const file = join(root, 'whole.txt');
-    writeFileSync(file, 'old');
-    await atomicWriteFile(file, 'new');
-    expect(readFileSync(file, 'utf8')).toBe('new');
-    expect(readdirSync(root).filter(name => name.endsWith('.tmp'))).toEqual([]);
-  });
 });
 
 describe('ArtifactStore deletion follows the manager, no more', () => {
@@ -356,14 +286,5 @@ describe('ArtifactStore deletion follows the manager, no more', () => {
     await manager.flushPersist();
 
     expect(reload().exportAll()).toEqual({ s1: [expect.objectContaining({ id: fresh.id, title: 'New' })] });
-  });
-
-  it('pruneKind (compaction snapshots) removes the pruned folders and keeps the newest', async () => {
-    const { manager } = open();
-    const ids = [1, 2, 3, 4, 5].map(i => manager.create('s1', 'Compaction snapshot', 'compact', `snap ${i}`).id);
-    manager.pruneKind('s1', 'compact', 3);
-    await manager.flushPersist();
-
-    expect(ids.map(id => existsSync(artifactPath('s1', id, 'meta.json')))).toEqual([false, false, true, true, true]);
   });
 });

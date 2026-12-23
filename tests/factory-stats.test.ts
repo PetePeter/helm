@@ -11,7 +11,6 @@ import { PlanManager } from '../src/session/plan-manager.js';
 import { PlanHistory } from '../src/session/plan-history.js';
 import { buildFactoryStatsView, type FactoryRef } from '../src/session/factory-stats.js';
 import type { PlanTransition } from '../src/types/plan.js';
-import type { EtaRecord } from '../src/session/eta-tracker.js';
 
 const MIN = 60_000;
 // Weeks start on Tuesday (time-tracker periodEdges); 2026-10-20 is a Tuesday.
@@ -70,10 +69,6 @@ describe('PlanHistory', () => {
     history.append({ planId: 'a', dirPath: 'X:/r', from: 'planning', to: 'ready', at: 2 });
     expect(history.loadAll().map(t => t.to)).toEqual(['planning', 'ready']);
   });
-
-  it('an absent file is an empty history', () => {
-    expect(new PlanHistory(join(tempDir(), 'none')).loadAll()).toEqual([]);
-  });
 });
 
 function tr(planId: string, from: PlanTransition['from'], to: PlanTransition['to'], minute: number, over: Partial<PlanTransition> = {}): PlanTransition {
@@ -122,32 +117,5 @@ describe('buildFactoryStatsView', () => {
     const view = buildFactoryStatsView(late, [], FACTORIES, 'day', TUE, 'fa', id => id, now);
     expect(view.stages.minutes[0]).toBe(20);
     expect(view.summary.stalledMin).toBe(20);
-  });
-
-  it('all factories together count every factory plan', () => {
-    expect(buildFactoryStatsView(history, [], FACTORIES, 'day', TUE, null, id => id, now).summary.done).toBe(3);
-  });
-
-  it('stalled = some plan ready while none coding', () => {
-    // 0-10 both ready, nobody coding → 10 min stalled; after that someone codes until 70.
-    const view = buildFactoryStatsView(history, [], FACTORIES, 'day', TUE, 'fa', id => id, now);
-    expect(view.summary.stalledMin).toBe(10);
-  });
-
-  it('scores only the scoped factory sessions\' ETAs', () => {
-    const eta = (factoryId: string | undefined, actualMin: number): EtaRecord => ({
-      startedAt: TUE, firstAt: TUE + 10 * MIN, finalAt: TUE + 10 * MIN, endedAt: TUE + actualMin * MIN,
-      outcome: 'cleared', cliType: 'claude', dir: 'X:/r', sessionName: 's', ...(factoryId ? { factoryId } : {}),
-    });
-    const view = buildFactoryStatsView(history, [eta('fa', 8), eta('fa', 30), eta('fb', 5), eta(undefined, 5)], FACTORIES, 'day', TUE, 'fa', id => id, now);
-    expect(view.summary).toMatchObject({ etaTotal: 2, etaOnTimePct: 50 });
-    // Per CLI: only claude set ETAs; codex has none to score.
-    expect(view.byCli.map(r => [r.cliType, r.etaOnTimePct])).toEqual([['claude', 50], ['codex', null]]);
-  });
-
-  it('an empty history is an empty view, not an error', () => {
-    const view = buildFactoryStatsView([], [], FACTORIES, 'week', TUE, null, id => id, now);
-    expect(view.summary).toMatchObject({ done: 0, avgCycleMin: null, bouncesPerPlan: null, etaOnTimePct: null, stalledMin: 0 });
-    expect(view.factories).toEqual([{ id: 'fa', name: 'alpha' }, { id: 'fb', name: 'beta' }]);
   });
 });

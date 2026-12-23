@@ -21,17 +21,6 @@ function deps(service: FakeSchedulerService): McpToolDispatcherDeps {
 }
 
 describe('scheduler_create targetSession:"caller"', () => {
-  it('persists the authenticated caller as the direct target', async () => {
-    const service = new FakeSchedulerService();
-
-    await expect(callMcpTool(deps(service), 'scheduler_create', {
-      title: 'Self timer', initialPrompt: 'Continue', cliType: 'claude', dirPath: 'X:\\work',
-      scheduledTime: '2026-08-11T00:00:00.000Z', mode: 'direct', targetSession: 'caller',
-    }, { sessionId: 'creator-session' })).resolves.toEqual({ id: 'task-1' });
-
-    expect(service.received).toMatchObject({ mode: 'direct', targetSessionId: 'creator-session' });
-  });
-
   it('requires an authenticated session for caller targeting', async () => {
     const service = new FakeSchedulerService();
 

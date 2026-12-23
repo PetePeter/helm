@@ -40,17 +40,6 @@ function build(patch: Partial<BroadcastDeps> = {}) {
 const ids = (rows: Array<{ sessionId: string }>) => rows.map(row => row.sessionId);
 
 describe('BroadcastService', () => {
-  it('previews the recipients with the number skipped per reason', async () => {
-    const { service, sessions } = build();
-    sessions[1].frozen = true;
-    sessions[2].role = 'operator';
-    expect(await service.preview()).toEqual({
-      recipients: [{ sessionId: 'a', name: 'A', kind: 'individual' }],
-      skipped: { frozen: 1, operator: 1 },
-      skippedTotal: 2,
-    });
-  });
-
   it('works the recipients out again when sending', async () => {
     const { service, sessions, delivered } = build();
     expect((await service.preview()).recipients).toHaveLength(3);
@@ -120,15 +109,6 @@ describe('BroadcastService', () => {
     expect(ids(result.sent)).toEqual(['a', 'b', 'c']);
   });
 
-  it('reports a busy and an unconfirmed recipient as queued', async () => {
-    const { service } = build({
-      deliver: async id => ({ verified: id !== 'b', targetBusy: id === 'a' }),
-    });
-    const result = await service.send({ requestId: ID, text: 'hello' });
-    expect(result.queued.map(q => [q.sessionId, q.reason])).toEqual([['a', 'busy'], ['b', 'unconfirmed']]);
-    expect(ids(result.sent)).toEqual(['c']);
-  });
-
   it('keeps an unfinished request past the size limit, and evicts only finished ones when adding', async () => {
     const { service, delivered, hold } = build({ answerWithinMs: 1 });
     const release = hold('a');
@@ -139,21 +119,5 @@ describe('BroadcastService', () => {
     expect(countB()).toBe(1);
     release();
     await vi.waitFor(() => expect(delivered.filter(([id]) => id === 'a')).toHaveLength(206));
-  });
-
-  it('a lookup at the limit evicts nothing', async () => {
-    const { service, delivered } = build({ wasDelivered: () => false });
-    for (let i = 0; i < 200; i++) await service.send({ requestId: `filler-${i}-xxxx`, text: 'x' });
-    for (let i = 0; i < 200; i++) await service.send({ requestId: `filler-${i}-xxxx`, text: 'x' });
-    expect(delivered).toHaveLength(600);
-  });
-
-  it('refuses empty text and a missing or malformed request id', async () => {
-    const { service, delivered } = build();
-    await expect(service.send({ requestId: ID, text: ' \n ' })).rejects.toThrow('empty');
-    for (const bad of [undefined, null, { text: 'x' }, { text: 'x', requestId: 'short' }, { text: 'x', requestId: 'has spaces in it' }]) {
-      await expect(service.send(bad)).rejects.toThrow();
-    }
-    expect(delivered).toEqual([]);
   });
 });

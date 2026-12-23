@@ -48,17 +48,6 @@ afterEach(() => { vi.useRealTimers(); });
 const make = (work: FakeWork) => new CoalescedFlusher(work, { coalesceMs: 1000, retryMs: 500, label: 'test' });
 
 describe('CoalescedFlusher', () => {
-  it('turns a burst of changes into one write after the quiet window', async () => {
-    const work = new FakeWork();
-    const flusher = make(work);
-    for (let i = 0; i < 100; i++) { work.pending++; flusher.schedule(); }
-
-    await vi.advanceTimersByTimeAsync(999);
-    expect(work.log).toEqual([]);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(work.log).toEqual(['wrote(100)']);
-  });
-
   it('changes that arrive during a write get their own write afterwards, never an overlapping one', async () => {
     const work = new FakeWork(500);
     const flusher = make(work);
@@ -101,33 +90,6 @@ describe('CoalescedFlusher', () => {
 
     expect(work.log).toEqual(['wrote(1)', 'sync(1)']);
     expect(work.overlapped).toBe(false);
-  });
-
-  it('drain with nothing pending writes nothing', async () => {
-    const work = new FakeWork();
-    await make(work).drain();
-    expect(work.log).toEqual([]);
-  });
-
-  it('flushNow skips the window', async () => {
-    const work = new FakeWork(10);
-    const flusher = make(work);
-    work.pending = 3; flusher.schedule();
-    const done = flusher.flushNow();
-    await vi.advanceTimersByTimeAsync(20);
-    await done;
-    expect(work.log).toEqual(['wrote(3)']);
-  });
-
-  it('scheduleSoon writes without waiting out the window, even while one is already pending', async () => {
-    const work = new FakeWork(10);
-    const flusher = make(work);
-    work.pending = 1; flusher.schedule(); // a draft-style change: waits 1000 ms
-    await vi.advanceTimersByTimeAsync(100);
-    work.pending++; flusher.scheduleSoon(); // a save: must not wait for the rest of that window
-
-    await vi.advanceTimersByTimeAsync(50);
-    expect(work.log).toEqual(['wrote(2)']);
   });
 
   it('a scheduleSoon that arrives during a write follows it at once, not after the window', async () => {

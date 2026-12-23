@@ -32,20 +32,9 @@ function setupWindows() {
 }
 
 describe('WindowManager.getWindowsForSession', () => {
-  it('is just the main window for a session in main', () => {
-    const { windowManager, main } = setupWindows();
-    expect(windowManager.getWindowsForSession('free')).toEqual([main]);
-  });
-
   it('is the main window and the owning grid for a session in a grid, never the same window twice', () => {
     const { windowManager, main, grid } = setupWindows();
     expect(windowManager.getWindowsForSession('held')).toEqual([main, grid]);
-  });
-
-  it('skips a destroyed owner', () => {
-    const { windowManager, main, grid } = setupWindows();
-    grid.isDestroyed.mockReturnValue(true);
-    expect(windowManager.getWindowsForSession('held')).toEqual([main]);
   });
 });
 

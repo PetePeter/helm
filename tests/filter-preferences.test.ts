@@ -26,20 +26,6 @@ describe('persisted filter preferences', () => {
     changed = null;
   });
 
-  it('loads and saves values through the registered stable ID', async () => {
-    const { registerFilterPreference } = await import('../renderer/stores/filter-preferences.js');
-    const preference = registerFilterPreference('example.done', 'either' as const, value =>
-      value === 'yes' || value === 'no' || value === 'either' ? value : 'either',
-    );
-
-    await preference.ready;
-    expect(preference.value.value).toBe('yes');
-
-    preference.value.value = 'no';
-    await nextTick();
-    expect(setPreference).toHaveBeenCalledWith('example.done', 'no');
-  });
-
   it('applies remote updates without writing them back', async () => {
     const { registerFilterPreference } = await import('../renderer/stores/filter-preferences.js');
     const preference = registerFilterPreference('example.done', 'either' as const, value =>

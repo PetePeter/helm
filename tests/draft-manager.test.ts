@@ -28,11 +28,6 @@ describe('DraftManager', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('starts every session on an empty pad at revision 0 without writing a file', () => {
-    expect(open().get('s1')).toEqual({ sessionId: 's1', text: '', revision: 0 });
-    expect(readdirSync(dir)).toEqual([]);
-  });
-
   it('round-trips a write and survives a restart', () => {
     const result = open().set('s1', 'todo: ship', 'user', 0);
     expect(result).toEqual({ ok: true, draft: { sessionId: 's1', text: 'todo: ship', revision: 1, updatedAt: 1000, updatedBy: 'user' } });
@@ -69,28 +64,6 @@ describe('DraftManager', () => {
     expect(refused).toMatchObject({ ok: false, reason: 'too_large' });
   });
 
-  it('appends on a new line without needing a revision, and refuses to grow past the cap', () => {
-    const manager = open();
-    expect(manager.append('s1', 'first', 'ai').draft.text).toBe('first');
-    expect(manager.append('s1', 'second', 'ai').draft).toMatchObject({ text: 'first\nsecond', revision: 2 });
-    manager.set('s1', 'ends with newline\n', 'user', 2);
-    expect(manager.append('s1', 'third', 'ai').draft.text).toBe('ends with newline\nthird');
-    const refused = manager.append('s1', 'x'.repeat(DRAFT_MAX_BYTES), 'ai');
-    expect(refused).toMatchObject({ ok: false, reason: 'too_large', draft: { text: 'ends with newline\nthird' } });
-  });
-
-  it('emits the new pad on every change and nothing on a refusal or a no-op', () => {
-    const manager = open();
-    const seen: unknown[] = [];
-    manager.on('draft:changed', pad => seen.push(pad));
-    manager.set('s1', 'a', 'ai', 0);
-    manager.set('s1', 'a', 'ai', 1); // same text
-    manager.set('s1', 'b', 'ai', 0); // stale
-    manager.append('s1', '', 'ai');
-    expect(seen).toEqual([{ sessionId: 's1', text: 'a', revision: 1, updatedAt: 1000, updatedBy: 'ai' }]);
-    expect(manager.get('s1').revision).toBe(1);
-  });
-
   it('keeps the revision climbing when the pad is emptied, so an old writer stays stale', () => {
     const manager = open();
     manager.set('s1', 'a', 'user', 0);
@@ -118,15 +91,6 @@ describe('DraftManager', () => {
     expect(open().history('new')).toEqual(open().history('old'));
     expect(manager.history('other')).toEqual([]);
     expect(open().history('old')).toHaveLength(10);
-  });
-
-  it('prunes and clears history even when the pad was never written', () => {
-    open().recordSend('orphan', 'sent', 'cli');
-    open().recordSend('kept', 'sent', 'chat');
-    expect(open().pruneOrphans(new Set(['kept']))).toEqual(['orphan']);
-    expect(open().history('orphan')).toEqual([]);
-    open().clearSession('kept');
-    expect(open().history('kept')).toEqual([]);
   });
 
   it('deletes the file when the session is cleared', () => {

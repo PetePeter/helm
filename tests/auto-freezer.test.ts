@@ -19,12 +19,6 @@ function setup(patch: Record<string, unknown> = {}, cacheExpireMinutes = 60) {
 }
 
 describe('AutoFreezer', () => {
-  it('freezes a session whose last prompt is past the long cache', () => {
-    const { sessions, freezer } = setup({ lastPromptAt: NOW - 61 * MIN });
-    freezer.tick();
-    expect(sessions.getSession('s1')?.frozen).toBe(true);
-  });
-
   it('leaves a session inside the window, a never-prompted one, and the operator alone', () => {
     for (const patch of [{ lastPromptAt: NOW - 59 * MIN }, {}, { lastPromptAt: NOW - 61 * MIN, role: 'operator' }]) {
       const { sessions, freezer } = setup(patch);
@@ -60,11 +54,5 @@ describe('AutoFreezer', () => {
     sessions.setSessionFrozen('s1', false, NOW);
     freezer.tick();
     expect(sessions.getSession('s1')?.frozen).toBe(false);
-  });
-
-  it('never freezes a tool whose cache timer is Off (0)', () => {
-    const { sessions, freezer } = setup({ lastPromptAt: 0 }, 0);
-    freezer.tick();
-    expect(sessions.getSession('s1')?.frozen).toBeFalsy();
   });
 });

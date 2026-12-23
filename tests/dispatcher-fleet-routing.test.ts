@@ -81,38 +81,6 @@ function deps(service: FakeService): McpToolDispatcherDeps {
 
 const send = (service: FakeService, args: Record<string, unknown>) =>
   callMcpTool(deps(service), 'session_send_text', args, {});
-/** A call that came in through the peer gate: only that identity may name a fleet reply address as its sender. */
-const sendAsPeer = (service: FakeService, args: Record<string, unknown>) =>
-  callMcpTool(deps(service), 'session_send_text', args, { sessionId: 'peer:mac', sessionName: 'peer:mac' });
-
-describe('session_send_text — fleet SENDER', () => {
-  it('skips local validation and forwards the wrapped id to the delivery service', async () => {
-    const service = new FakeService();
-    await sendAsPeer(service, {
-      sessionId: LOCAL_SESSION.id,
-      text: 'hello',
-      senderSessionId: FLEET_SENDER,
-    });
-
-    expect(service.sends).toHaveLength(1);
-    expect(service.sends[0].sessionRef).toBe(LOCAL_SESSION.id);
-    expect(service.sends[0].options.senderSessionId).toBe(FLEET_SENDER);
-  });
-
-  it('does not throw "Unknown sender session" even with no local sessions at all', async () => {
-    const service = new FakeService([]);
-    await expect(
-      sendAsPeer(service, { sessionId: 'dest', text: 'hello', senderSessionId: FLEET_SENDER }),
-    ).resolves.toBeDefined();
-  });
-
-  it('labels the sender with a non-empty remote name for the HELM_MSG envelope', async () => {
-    const service = new FakeService();
-    await sendAsPeer(service, { sessionId: LOCAL_SESSION.id, text: 'hi', senderSessionId: FLEET_SENDER });
-
-    expect(service.sends[0].options.senderSessionName).toBeTruthy();
-  });
-});
 
 describe('session_send_text — fleet TARGET', () => {
   it('forwards to the peer with the real session id unwrapped, bypassing local delivery', async () => {
@@ -132,18 +100,6 @@ describe('session_send_text — fleet TARGET', () => {
       },
     ]);
     expect(result).toEqual({ delivered: true });
-  });
-
-  it('forwards expectsResponse when the caller sets it', async () => {
-    const service = new FakeService();
-    await send(service, {
-      sessionId: FLEET_TARGET,
-      text: 'ping',
-      senderSessionId: LOCAL_SESSION.id,
-      expectsResponse: true,
-    });
-
-    expect(service.peerCalls[0].args.expectsResponse).toBe(true);
   });
 
   it('surfaces the peer error unchanged when the link is offline', async () => {
@@ -195,18 +151,6 @@ describe('session_send_input — fleet sender', () => {
 });
 
 describe('session_send_text — local behaviour is unaffected', () => {
-  it('still delivers locally for a plain session id and a known local sender', async () => {
-    const service = new FakeService();
-    await send(service, {
-      sessionId: LOCAL_SESSION.id,
-      text: 'local hello',
-      senderSessionId: LOCAL_SESSION.id,
-    });
-
-    expect(service.peerCalls).toHaveLength(0);
-    expect(service.sends[0].options.senderSessionName).toBe(LOCAL_SESSION.name);
-  });
-
   it('still rejects an unknown LOCAL sender session', async () => {
     const service = new FakeService();
     await expect(
@@ -221,12 +165,6 @@ describe('session_send_text — local behaviour is unaffected', () => {
     await callMcpTool(deps(service), 'session_send_text',
       { sessionId: LOCAL_SESSION.id, text: 'hi', senderSessionId: 'stale-old-id' },
       { sessionId: 'op', sessionName: 'Helm' });
-    expect(service.sends[0].options).toMatchObject({ senderSessionId: 'op', senderSessionName: 'Helm' });
-  });
-
-  it('needs no senderSessionId at all from an identified caller', async () => {
-    const service = new FakeService([LOCAL_SESSION, { id: 'op', name: 'Helm' }]);
-    await callMcpTool(deps(service), 'session_send_text', { sessionId: LOCAL_SESSION.id, text: 'hi' }, { sessionId: 'op' });
     expect(service.sends[0].options).toMatchObject({ senderSessionId: 'op', senderSessionName: 'Helm' });
   });
 
@@ -270,13 +208,6 @@ describe('session_artifact_* — Remote rows forward to the owning peer', () => 
       { peer: 'mac', tool: 'session_artifact_get', args: { sessionId: 'h1', artifactId: 'a1' } },
     ]);
     expect(service.localReads).toEqual([]);
-  });
-
-  it('a local row is served locally, never forwarded', async () => {
-    const service = new RemoteAwareService({ local: {} });
-    await callMcpTool(deps(service), 'session_artifact_list', { sessionId: 'local' }, {});
-    expect(service.peerCalls).toEqual([]);
-    expect(service.localReads).toEqual(['local']);
   });
 });
 

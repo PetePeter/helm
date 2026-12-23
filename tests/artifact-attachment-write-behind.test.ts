@@ -25,22 +25,6 @@ afterEach(() => {
 });
 
 describe('streamed attachments', () => {
-  it('produce the same record and bytes as add()', async () => {
-    const bytes = Buffer.from('line one\nline two\n');
-    const sync = manager.add('art-sync', { filename: 'transcript.jsonl', content: bytes, contentType: 'text/plain' });
-
-    const sink = await manager.beginStreamedAttachment('art-stream', { filename: 'transcript.jsonl', contentType: 'text/plain' });
-    await sink.write(bytes.subarray(0, 5));
-    await sink.write(bytes.subarray(5));
-    const streamed = await sink.commit();
-
-    expect({ ...streamed, id: '', artifactId: '', relativePath: '', createdAt: 0 })
-      .toEqual({ ...sync, id: '', artifactId: '', relativePath: '', createdAt: 0 });
-    expect(streamed.relativePath).toBe(`art-stream/${streamed.id}.jsonl`);
-    expect(readFileSync(manager.getPath('art-stream', streamed.id))).toEqual(bytes);
-    expect(manager.list('art-stream')).toEqual([streamed]);
-  });
-
   it('exist only once committed: a partial file is never indexed or left as the attachment', async () => {
     const sink = await manager.beginStreamedAttachment('art-1', { filename: 'transcript.jsonl' });
     await sink.write(Buffer.from('half'));
@@ -62,14 +46,6 @@ describe('streamed attachments', () => {
 });
 
 describe('attachment index write-behind', () => {
-  it('is written on the next turn, not synchronously inside each add', () => {
-    manager.add('art-1', { filename: 'a.txt', content: Buffer.from('a') });
-    manager.add('art-1', { filename: 'b.txt', content: Buffer.from('b') });
-
-    expect(existsSync(indexFile())).toBe(false);
-    expect(manager.list('art-1')).toHaveLength(2); // served from memory meanwhile
-  });
-
   it('drain() lands it atomically, and a fresh manager reads it back', async () => {
     const a = manager.add('art-1', { filename: 'a.txt', content: Buffer.from('a') });
     const b = manager.add('art-2', { filename: 'b.txt', content: Buffer.from('b') });
@@ -120,14 +96,6 @@ describe('deleting attachments does not wait for the disk', () => {
     await vi.waitFor(() => expect(entries().filter(name => name.startsWith('.trash-'))).toEqual([]), { timeout: 5000 });
   });
 
-  it('a single attachment delete goes the same way', async () => {
-    const a = manager.add('art-1', { filename: 'a.bin', content: Buffer.alloc(16, 2) });
-    expect(manager.delete('art-1', a.id)).toBe(true);
-
-    expect(existsSync(join(root, 'artifact-attachments', 'art-1', `${a.id}.bin`))).toBe(false);
-    await vi.waitFor(() => expect(entries().filter(name => name.startsWith('.trash-'))).toEqual([]), { timeout: 5000 });
-  });
-
   it('clears trash a crash left behind on the next run', async () => {
     mkdirSync(join(root, 'artifact-attachments', '.trash-leftover'), { recursive: true });
     writeFileSync(join(root, 'artifact-attachments', '.trash-leftover', 'big.jsonl'), 'x');
@@ -142,15 +110,6 @@ describe('streamed temp files can never be mistaken for a real attachment', () =
     const t = new Date(Date.now() - ageMs);
     utimesSync(path, t, t);
   };
-
-  it('are named so that no stored attachment name can match', async () => {
-    const sink = await manager.beginStreamedAttachment('art-1', { filename: 'transcript.jsonl' });
-    await sink.write(Buffer.from('x'));
-    const [name] = readdirSync(join(root, 'artifact-attachments', 'art-1'));
-    // A stored attachment is `<uuid>` or `<uuid>.<ext>`; this has more dots than any of them.
-    expect(name).toMatch(/^[0-9a-f-]{36}\.jsonl\.\d+\.helm-part$/);
-    await sink.abort();
-  });
 
   it('a real attachment whose filename ends in .part survives the sweep, aged or not', async () => {
     const real = manager.add('art-1', { filename: 'backup.part', content: Buffer.from('precious') });

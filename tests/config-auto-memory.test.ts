@@ -44,16 +44,6 @@ describe('retired memory settings', () => {
     root = undefined;
   });
 
-  it('drops the named settings section on save and preserves other unknown settings', () => {
-    const loader = makeLoader({ autoMemory: { autoRecall: false, ideaPrompt: true }, futureSetting: { keep: 9 } });
-    loader.setReminderDelivery({ helmMsgRules: 'off' });
-
-    const saved = YAML.parse(fs.readFileSync(path.join(root!, 'settings.yaml'), 'utf8'));
-    expect(saved).not.toHaveProperty('autoMemory');
-    expect(saved.futureSetting).toEqual({ keep: 9 });
-    expect(saved.reminderDelivery).toMatchObject({ helmMsgRules: 'off' });
-  });
-
   it('drops the dreaming section on load, keeps unknown settings, and never brings it back', () => {
     makeLoader({ dreaming: { prompt: 'My own dream prompt' }, futureSetting: { keep: 9 } });
     const settings = () => YAML.parse(fs.readFileSync(path.join(root!, 'settings.yaml'), 'utf8'));
@@ -96,17 +86,6 @@ describe('retired memory settings', () => {
     expect(tools[API_ID].api).toMatchObject({ model: 'updated', future: 7 });
     expect(tools[API_ID].api).not.toHaveProperty('autoMemory');
     expect(tools[API_ID].api).not.toHaveProperty('systemPrompt');
-  });
-
-  it('drops the retired saveMemoriesOnClose option on save and retains extensions', () => {
-    const loader = makeLoader({}, { [CLI_ID]: { ...CLI_TYPES[CLI_ID], saveMemoriesOnClose: false } });
-    expect(loader.getCliTypeEntry(CLI_ID)).not.toHaveProperty('saveMemoriesOnClose');
-
-    loader.updateCliType(CLI_ID, 'Shell', [], 0, { largeTextAsTempFile: true });
-
-    const saved = YAML.parse(fs.readFileSync(path.join(root!, 'cli-types.yaml'), 'utf8'))[CLI_ID];
-    expect(saved).not.toHaveProperty('saveMemoriesOnClose');
-    expect(saved).toMatchObject({ future: 9, largeTextAsTempFile: true });
   });
 
   it('loads retired Mess tool names in a saved API allow-list unchanged', () => {

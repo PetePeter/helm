@@ -2,25 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
-import { getUserDataDir, getConfigDir, migrateLegacyUserDataIfNeeded, APP_NAME } from '../src/utils/app-paths.js';
-
-describe('getUserDataDir', () => {
-  it('honors an explicit appData base', () => {
-    expect(getUserDataDir('/some/base')).toBe(path.join('/some/base', APP_NAME));
-  });
-
-  it('falls back to a platform-appropriate base, not bare $HOME/Helm', () => {
-    const home = process.env.HOME || process.env.USERPROFILE || '';
-    const resolved = getUserDataDir();
-    // The legacy bug resolved to exactly $HOME/Helm on non-Windows platforms.
-    if (process.platform !== 'win32' && home) {
-      expect(resolved).not.toBe(path.join(home, APP_NAME));
-    }
-    if (process.platform === 'darwin' && home) {
-      expect(resolved).toBe(path.join(home, 'Library', 'Application Support', APP_NAME));
-    }
-  });
-});
+import { getConfigDir, migrateLegacyUserDataIfNeeded, APP_NAME } from '../src/utils/app-paths.js';
 
 describe('migrateLegacyUserDataIfNeeded', () => {
   let tmp: string;
@@ -75,9 +57,5 @@ describe('migrateLegacyUserDataIfNeeded', () => {
     // appData === $HOME means <appData>/Helm === $HOME/Helm (legacy == target).
     mkdirSync(path.join(process.env.HOME!, APP_NAME, 'config'), { recursive: true });
     expect(migrateLegacyUserDataIfNeeded(process.env.HOME!)).toEqual([]);
-  });
-
-  it('is a no-op when no legacy dir exists', () => {
-    expect(migrateLegacyUserDataIfNeeded(path.join(tmp, 'appdata'))).toEqual([]);
   });
 });

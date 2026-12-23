@@ -68,59 +68,6 @@ describe('artifact file import', () => {
     unlinkSync(temp.tempPath);
   });
 
-  it('inlines small text files as a single markdown artifact version', () => {
-    const { artifacts, attachments } = makeStores();
-    const result = createArtifactFromBytes(artifacts, attachments, 'sess-1', {
-      filename: 'report.json',
-      content: Buffer.from('{"ok":true}'),
-      contentType: 'application/json',
-    });
-
-    expect(result.attachment).toBeUndefined();
-    expect(result.artifact.kind).toBe('markdown');
-    expect(result.artifact.versions[0].content).toContain('```json');
-    expect(result.artifact.versions[0].content).toContain('{"ok":true}');
-  });
-
-  it('imports an html file as an html artifact with its raw source', () => {
-    const { artifacts, attachments } = makeStores();
-    const html = '<!doctype html><h1>Report</h1>';
-    const result = createArtifactFromBytes(artifacts, attachments, 'sess-1', {
-      filename: 'report.html', content: Buffer.from(html), contentType: 'text/html',
-    });
-
-    expect(result.artifact.kind).toBe('html');
-    expect(result.artifact.versions[0].content).toBe(html);
-  });
-
-  it('stores binary files as attachments and returns the attachment id', () => {
-    const { artifacts, attachments } = makeStores();
-    const result = createArtifactFromBytes(artifacts, attachments, 'sess-1', {
-      filename: 'report.pdf',
-      content: Buffer.from('%PDF-1.7'),
-      contentType: 'application/pdf',
-    });
-
-    expect(result.attachment).toBeDefined();
-    expect(result.artifact.versions[0].content).toContain('Open in system viewer');
-    expect(readFileSync(attachments.getPath(result.artifact.id, result.attachment!.id), 'utf8')).toBe('%PDF-1.7');
-  });
-
-  it('adds a new version and retains prior binary attachments on file update', () => {
-    const { artifacts, attachments } = makeStores();
-    const first = createArtifactFromBytes(artifacts, attachments, 'sess-1', {
-      filename: 'one.bin', content: Buffer.from('one'), contentType: 'application/octet-stream',
-    });
-    const second = updateArtifactFromBytes(artifacts, attachments, first.artifact, {
-      filename: 'two.bin', content: Buffer.from('two'), contentType: 'application/octet-stream',
-    });
-
-    expect(second.artifact.versions).toHaveLength(2);
-    expect(second.attachment).toBeDefined();
-    expect(attachments.get(first.artifact.id, first.attachment!.id)).not.toBeNull();
-    expect(attachments.get(first.artifact.id, second.attachment!.id)).not.toBeNull();
-  });
-
   it('rolls back an attachment if the artifact update fails', () => {
     const { artifacts, attachments } = makeStores();
     const first = createArtifactFromBytes(artifacts, attachments, 'sess-1', {

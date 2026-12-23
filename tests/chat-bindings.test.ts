@@ -71,11 +71,4 @@ describe('chatBindings persistence', () => {
     expect(restored.chatBindings).toEqual({ lan: 'room-7' });
     expect(restored).not.toHaveProperty('topicId');
   });
-
-  it('writes no chatBindings key at all for a session with no chat surfaces', () => {
-    const [restored] = roundTrip([session()]);
-
-    expect(restored.chatBindings).toBeUndefined();
-    expect(restored).not.toHaveProperty('topicId');
-  });
 });

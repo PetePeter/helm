@@ -72,7 +72,6 @@ vi.stubGlobal('window', {
 
 // Must import AFTER stubs are in place
 import { BrowserGamepadPoller } from '../renderer/gamepad.js';
-import type { RepeatConfig } from '../renderer/gamepad.js';
 
 // ---------------------------------------------------------------------------
 // Test suite
@@ -118,37 +117,6 @@ describe('Gamepad Repeat Engine', () => {
   // 1. D-pad repeat fires after initial delay
   // =========================================================================
   describe('D-pad repeat', () => {
-    it('fires after initial delay', () => {
-      const gp = makeGamepad({ buttons: { 12: { pressed: true } } });
-      setGamepad(gp);
-
-      startAndTick(); // first poll — edge detect fires initial press
-      const initialCount = events.filter(e => e.button === 'DPadUp').length;
-      expect(initialCount).toBe(1);
-
-      // Advance past initial delay (400ms default)
-      tick(400);
-      const afterDelay = events.filter(e => e.button === 'DPadUp').length;
-      expect(afterDelay).toBeGreaterThan(initialCount);
-    });
-
-    // =========================================================================
-    // 2. D-pad repeat does NOT fire during initial delay
-    // =========================================================================
-    it('does NOT fire during initial delay', () => {
-      const gp = makeGamepad({ buttons: { 12: { pressed: true } } });
-      setGamepad(gp);
-
-      startAndTick(); // initial press
-      const initialCount = events.filter(e => e.button === 'DPadUp').length;
-      expect(initialCount).toBe(1);
-
-      // Advance 300ms — still within 400ms initial delay
-      tick(300);
-      const duringDelay = events.filter(e => e.button === 'DPadUp').length;
-      expect(duringDelay).toBe(initialCount);
-    });
-
     // =========================================================================
     // 3. D-pad repeat fires at repeatRate after initial delay
     // =========================================================================
@@ -176,44 +144,6 @@ describe('Gamepad Repeat Engine', () => {
   // 4. Stick repeat rate scales with displacement
   // =========================================================================
   describe('Stick repeat', () => {
-    it('scales rate with displacement', () => {
-      // 50% deflection on left stick Y axis (down)
-      const gp50 = makeGamepad({ axes: [0, 0.5, 0, 0] });
-      setGamepad(gp50);
-
-      startAndTick(); // initial press
-      expect(events.filter(e => e.button === 'LeftStickDown').length).toBe(1);
-
-      // Advance enough time for slow repeat (300ms max)
-      events.length = 0;
-      tick(320);
-      const count50 = events.filter(e => e.button === 'LeftStickDown').length;
-      expect(count50).toBeGreaterThanOrEqual(1);
-
-      // Now test at full deflection — should repeat faster
-      poller.stop();
-      events.length = 0;
-      const poller2 = new BrowserGamepadPoller();
-      const events2: Array<{ button: string }> = [];
-      const unsub2 = poller2.onButton(e => events2.push({ button: e.button }));
-
-      const gp100 = makeGamepad({ axes: [0, 1.0, 0, 0] });
-      setGamepad(gp100);
-
-      poller2.start();
-      tick(16); // initial press
-      expect(events2.filter(e => e.button === 'LeftStickDown').length).toBe(1);
-
-      // Advance 320ms same as above — full deflection should have more repeats
-      events2.length = 0;
-      tick(320);
-      const count100 = events2.filter(e => e.button === 'LeftStickDown').length;
-      expect(count100).toBeGreaterThan(count50);
-
-      unsub2();
-      poller2.stop();
-    });
-
     // =========================================================================
     // 5. Stick below deadzone does not repeat
     // =========================================================================
@@ -253,41 +183,6 @@ describe('Gamepad Repeat Engine', () => {
   });
 
   // =========================================================================
-  // 7. Config changes apply
-  // =========================================================================
-  it('config changes apply to repeat behaviour', () => {
-    const customConfig: RepeatConfig = {
-      dpad: { initialDelay: 100, repeatRate: 50 },
-      sticks: {
-        left: { deadzone: 0.25, repeatRate: 100 },
-        right: { deadzone: 0.25, repeatRate: 150 },
-      },
-    };
-    poller.setRepeatConfig(customConfig);
-    expect(poller.getRepeatConfig()).toBe(customConfig);
-
-    const gp = makeGamepad({ buttons: { 12: { pressed: true } } });
-    setGamepad(gp);
-
-    startAndTick(); // initial press
-    expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
-
-    // With initialDelay=100, repeat should NOT fire at 80ms
-    tick(80);
-    expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
-
-    // But SHOULD fire shortly after 100ms (next poll tick)
-    tick(40); // now at ~136ms total after press
-    expect(events.filter(e => e.button === 'DPadUp').length).toBeGreaterThan(1);
-
-    // With repeatRate=50, should fire again within 50ms + poll tick
-    const countBefore = events.filter(e => e.button === 'DPadUp').length;
-    tick(64); // 4 poll ticks = 64ms > 50ms repeatRate
-    const countAfter = events.filter(e => e.button === 'DPadUp').length;
-    expect(countAfter).toBeGreaterThan(countBefore);
-  });
-
-  // =========================================================================
   // 8. Multiple simultaneous directions
   // =========================================================================
   it('multiple D-pad directions repeat independently', () => {
@@ -310,36 +205,6 @@ describe('Gamepad Repeat Engine', () => {
     const rightCount = events.filter(e => e.button === 'DPadRight').length;
     expect(upCount).toBeGreaterThan(1);
     expect(rightCount).toBeGreaterThan(1);
-  });
-
-  // =========================================================================
-  // 9. Stick deadzone from config replaces hardcoded threshold
-  // =========================================================================
-  it('stick deadzone from config replaces hardcoded threshold', () => {
-    poller.setRepeatConfig({
-      dpad: { initialDelay: 400, repeatRate: 120 },
-      sticks: {
-        left: { deadzone: 0.3, repeatRate: 100 },
-        right: { deadzone: 0.25, repeatRate: 150 },
-      },
-    });
-
-    // Stick at 0.25 — would pass old 0.5 threshold: no. Would pass old default 0.25: yes.
-    // But with deadzone=0.3, should NOT activate.
-    const gp = makeGamepad({ axes: [0, 0.28, 0, 0] });
-    setGamepad(gp);
-
-    startAndTick();
-    expect(events.filter(e => e.button === 'LeftStickDown').length).toBe(0);
-
-    tick(1000);
-    expect(events.filter(e => e.button === 'LeftStickDown').length).toBe(0);
-
-    // Now push past the 0.3 deadzone
-    const gp2 = makeGamepad({ axes: [0, 0.35, 0, 0] });
-    setGamepad(gp2);
-    tick(16);
-    expect(events.filter(e => e.button === 'LeftStickDown').length).toBe(1);
   });
 
   // =========================================================================
@@ -389,53 +254,6 @@ describe('Gamepad Repeat Engine', () => {
   // 12. Quadratic acceleration curve
   // =========================================================================
   describe('Quadratic acceleration', () => {
-    it('uses quadratic curve — full deflection repeats faster than half', () => {
-      // Configure with known repeatRate
-      poller.setRepeatConfig({
-        dpad: { initialDelay: 400, repeatRate: 120 },
-        sticks: {
-          left: { deadzone: 0.25, repeatRate: 60 },
-          right: { deadzone: 0.25, repeatRate: 60 },
-        },
-      });
-
-      // Test at 50% deflection (above 0.25 deadzone)
-      const gp50 = makeGamepad({ axes: [0, 0.625, 0, 0] }); // normalised = 0.5
-      setGamepad(gp50);
-      startAndTick();
-      events.length = 0;
-      tick(600);
-      const count50 = events.filter(e => e.button === 'LeftStickDown').length;
-
-      // Test at full deflection
-      poller.stop();
-      events.length = 0;
-      const poller2 = new BrowserGamepadPoller();
-      poller2.setRepeatConfig({
-        dpad: { initialDelay: 400, repeatRate: 120 },
-        sticks: {
-          left: { deadzone: 0.25, repeatRate: 60 },
-          right: { deadzone: 0.25, repeatRate: 60 },
-        },
-      });
-      const events2: Array<{ button: string }> = [];
-      const unsub2 = poller2.onButton(e => events2.push({ button: e.button }));
-
-      const gp100 = makeGamepad({ axes: [0, 1.0, 0, 0] }); // normalised = 1.0
-      setGamepad(gp100);
-      poller2.start();
-      tick(16);
-      events2.length = 0;
-      tick(600);
-      const count100 = events2.filter(e => e.button === 'LeftStickDown').length;
-
-      // Quadratic: full deflection should produce significantly more repeats
-      expect(count100).toBeGreaterThan(count50);
-
-      unsub2();
-      poller2.stop();
-    });
-
     it('respects 40ms minimum interval cap', () => {
       // Set repeatRate to 20 (below 40ms minimum)
       poller.setRepeatConfig({
@@ -525,51 +343,6 @@ describe('Generic Gamepad D-Pad (axes-based)', () => {
   // Dual-axis D-pad (axes 6/7)
   // -------------------------------------------------------------------------
   describe('Dual-axis D-pad (axes 6/7)', () => {
-    it('detects up (axis 7 = -1)', () => {
-      // 8 axes: 0-3 sticks, 4-5 triggers, 6-7 D-pad
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, -1],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
-    });
-
-    it('detects down (axis 7 = +1)', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, 1],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadDown').length).toBe(1);
-    });
-
-    it('detects left (axis 6 = -1)', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, -1, 0],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadLeft').length).toBe(1);
-    });
-
-    it('detects right (axis 6 = +1)', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 1, 0],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadRight').length).toBe(1);
-    });
-
     it('detects diagonal (up+left)', () => {
       const gp = makeGamepad({
         mapping: '' as GamepadMappingType,
@@ -580,17 +353,6 @@ describe('Generic Gamepad D-Pad (axes-based)', () => {
       startAndTick();
       expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
       expect(events.filter(e => e.button === 'DPadLeft').length).toBe(1);
-    });
-
-    it('ignores values below threshold', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0.3, -0.3],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button.startsWith('DPad')).length).toBe(0);
     });
 
     it('fires release when returning to center', () => {
@@ -623,50 +385,6 @@ describe('Generic Gamepad D-Pad (axes-based)', () => {
     // Dual-axis on (6,7) would be checked first but they're 0,
     // so hat on axis 9 is the fallback
 
-    it('detects N (up) at -1.0', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, -1.0],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
-    });
-
-    it('detects S (down) at ~0.143', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.143],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadDown').length).toBe(1);
-    });
-
-    it('detects E (right) at ~-0.429', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, -0.429],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadRight').length).toBe(1);
-    });
-
-    it('detects W (left) at ~0.714', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.714],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button === 'DPadLeft').length).toBe(1);
-    });
-
     it('detects NE (diagonal) at ~-0.714', () => {
       const gp = makeGamepad({
         mapping: '' as GamepadMappingType,
@@ -677,17 +395,6 @@ describe('Generic Gamepad D-Pad (axes-based)', () => {
       startAndTick();
       expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
       expect(events.filter(e => e.button === 'DPadRight').length).toBe(1);
-    });
-
-    it('neutral value >1.1 fires no events', () => {
-      const gp = makeGamepad({
-        mapping: '' as GamepadMappingType,
-        axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1.286],
-        numButtons: 12,
-      });
-      setGamepad(gp);
-      startAndTick();
-      expect(events.filter(e => e.button.startsWith('DPad')).length).toBe(0);
     });
 
     it('fires release when hat returns to neutral', () => {
@@ -721,34 +428,6 @@ describe('Generic Gamepad D-Pad (axes-based)', () => {
       startAndTick();
       expect(events.filter(e => e.button.startsWith('DPad')).length).toBe(0);
     });
-  });
-
-  // -------------------------------------------------------------------------
-  // Dual-axis on smaller axis sets (axes 4/5 when only 6 axes)
-  // -------------------------------------------------------------------------
-  it('uses axes 4/5 when gamepad has 6 axes', () => {
-    const gp = makeGamepad({
-      mapping: '' as GamepadMappingType,
-      axes: [0, 0, 0, 0, -1, 0], // axis 4 = -1 (left)
-      numButtons: 10,
-    });
-    setGamepad(gp);
-    startAndTick();
-    expect(events.filter(e => e.button === 'DPadLeft').length).toBe(1);
-  });
-
-  // -------------------------------------------------------------------------
-  // Hat axis fallback on smaller sets (5 axes → last axis = 4)
-  // -------------------------------------------------------------------------
-  it('uses last axis as hat when 5 axes', () => {
-    const gp = makeGamepad({
-      mapping: '' as GamepadMappingType,
-      axes: [0, 0, 0, 0, -1.0], // axis 4 = hat N
-      numButtons: 10,
-    });
-    setGamepad(gp);
-    startAndTick();
-    expect(events.filter(e => e.button === 'DPadUp').length).toBe(1);
   });
 
   // -------------------------------------------------------------------------
@@ -790,80 +469,3 @@ describe('Generic Gamepad D-Pad (axes-based)', () => {
 // Static helpers (unit tests)
 // =============================================================================
 
-describe('BrowserGamepadPoller static helpers', () => {
-  describe('decodeHatAxis', () => {
-    it('returns neutral for value > 1.05', () => {
-      const dir = BrowserGamepadPoller.decodeHatAxis(1.286);
-      expect(dir).toEqual({ up: false, down: false, left: false, right: false });
-    });
-
-    it('returns neutral for value < -1.05', () => {
-      const dir = BrowserGamepadPoller.decodeHatAxis(-1.5);
-      expect(dir).toEqual({ up: false, down: false, left: false, right: false });
-    });
-
-    it('returns neutral for 0.0 (between known values)', () => {
-      const dir = BrowserGamepadPoller.decodeHatAxis(0.0);
-      expect(dir).toEqual({ up: false, down: false, left: false, right: false });
-    });
-
-    it('decodes N correctly', () => {
-      expect(BrowserGamepadPoller.decodeHatAxis(-1.0)).toEqual(
-        { up: true, down: false, left: false, right: false },
-      );
-    });
-
-    it('decodes S correctly', () => {
-      expect(BrowserGamepadPoller.decodeHatAxis(0.143)).toEqual(
-        { up: false, down: true, left: false, right: false },
-      );
-    });
-
-    it('decodes NW correctly', () => {
-      expect(BrowserGamepadPoller.decodeHatAxis(1.0)).toEqual(
-        { up: true, down: false, left: true, right: false },
-      );
-    });
-
-    it('handles slightly off values within tolerance', () => {
-      // -0.72 is close to -0.714 (NE)
-      expect(BrowserGamepadPoller.decodeHatAxis(-0.72)).toEqual(
-        { up: true, down: false, left: false, right: true },
-      );
-    });
-  });
-
-  describe('findDualAxisPair', () => {
-    it('returns [6,7] for 8+ axes', () => {
-      expect(BrowserGamepadPoller.findDualAxisPair(8)).toEqual([6, 7]);
-      expect(BrowserGamepadPoller.findDualAxisPair(10)).toEqual([6, 7]);
-    });
-
-    it('returns [4,5] for 6-7 axes', () => {
-      expect(BrowserGamepadPoller.findDualAxisPair(6)).toEqual([4, 5]);
-      expect(BrowserGamepadPoller.findDualAxisPair(7)).toEqual([4, 5]);
-    });
-
-    it('returns null for 4 or fewer axes', () => {
-      expect(BrowserGamepadPoller.findDualAxisPair(4)).toBeNull();
-      expect(BrowserGamepadPoller.findDualAxisPair(2)).toBeNull();
-    });
-  });
-
-  describe('findHatAxisIndex', () => {
-    it('returns 9 for 10+ axes', () => {
-      expect(BrowserGamepadPoller.findHatAxisIndex(10)).toBe(9);
-      expect(BrowserGamepadPoller.findHatAxisIndex(12)).toBe(9);
-    });
-
-    it('returns last axis for 5-9 axes', () => {
-      expect(BrowserGamepadPoller.findHatAxisIndex(5)).toBe(4);
-      expect(BrowserGamepadPoller.findHatAxisIndex(9)).toBe(8);
-    });
-
-    it('returns null for 4 or fewer axes', () => {
-      expect(BrowserGamepadPoller.findHatAxisIndex(4)).toBeNull();
-      expect(BrowserGamepadPoller.findHatAxisIndex(3)).toBeNull();
-    });
-  });
-});

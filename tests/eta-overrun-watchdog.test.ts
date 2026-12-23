@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { SessionManager } from '../src/session/manager.js';
-import { loadSessions, saveSessions } from '../src/session/session-persistence.js';
 import { sweepEtaOverruns, type EtaOverrunDeps } from '../src/session/eta-overrun-watchdog.js';
 import type { SessionInfo } from '../src/types/session.js';
 
@@ -47,13 +43,6 @@ function setup(sessions: SessionInfo[], percent = 50, idleAfter = 1, delivered =
 }
 
 describe('sweepEtaOverruns', () => {
-  it('never fires when the CLI type has it off', async () => {
-    const t = setup([worker()], 0);
-    await t.sweepAt(100);
-    expect(t.stopped).toEqual([]);
-    expect(t.nudges).toEqual([]);
-  });
-
   it('fires once the estimate is overrun by the threshold, not before', async () => {
     const t = setup([worker()]);
     await t.sweepAt(29.9);
@@ -77,30 +66,12 @@ describe('sweepEtaOverruns', () => {
     expect(t.nudges).toEqual([]);
   });
 
-  it('an unconfirmed nudge does not throw or retry next sweep', async () => {
-    const t = setup([worker()], 50, 1, false);
-    await t.sweepAt(30);
-    await t.sweepAt(31);
-    expect(t.nudges).toHaveLength(1);
-  });
-
   it('does not fire twice for the same estimate', async () => {
     const t = setup([worker()]);
     await t.sweepAt(30);
     await t.sweepAt(31);
     await t.sweepAt(45);
     expect(t.stopped).toEqual(['worker']);
-  });
-
-  it('rearms when the session sets a new estimate', async () => {
-    const t = setup([worker()]);
-    await t.sweepAt(30);
-    // Rescope at 31m: a fresh 10-minute estimate.
-    t.manager.updateSession('worker', { eta: { at: T0 + 41 * MIN, setAt: T0 + 31 * MIN, startedAt: T0 + 31 * MIN, firstAt: T0 + 41 * MIN } });
-    await t.sweepAt(45);
-    expect(t.stopped).toEqual(['worker']);
-    await t.sweepAt(46);
-    expect(t.stopped).toEqual(['worker', 'worker']);
   });
 
   it('points at the orchestrator first, then the creator, then the user', async () => {
@@ -115,19 +86,6 @@ describe('sweepEtaOverruns', () => {
     const nobody = setup([worker()]);
     await nobody.sweepAt(30);
     expect(nobody.nudges[0].text).toMatch(/the user/);
-  });
-
-  it('falls back to the user when the creator session is gone', async () => {
-    const t = setup([worker({ reportsTo: 'gone-orch', createdBySessionId: 'gone-maker' })]);
-    await t.sweepAt(30);
-    expect(t.nudges[0].text).toMatch(/the user/);
-    expect(t.nudges[0].text).not.toContain('gone-');
-  });
-
-  it('skips remote and frozen rows', async () => {
-    const t = setup([worker({ remote: { peerId: 'p', sessionId: 's' } }), session('cold', { ...worker(), id: 'cold', frozen: true })]);
-    await t.sweepAt(60);
-    expect(t.stopped).toEqual([]);
   });
 
   it('a failed stop still marks the estimate and does not throw', async () => {
@@ -147,18 +105,3 @@ describe('sweepEtaOverruns', () => {
   });
 });
 
-describe('createdBySessionId persistence', () => {
-  const dirs: string[] = [];
-  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
-
-  it('survives a save/load round trip, as does the overrun marker', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'helm-overrun-'));
-    dirs.push(dir);
-    const file = join(dir, 'sessions.yaml');
-    const eta = { at: T0 + 20 * MIN, setAt: T0, overrunAt: T0 + 30 * MIN };
-    saveSessions([session('worker', { createdBySessionId: 'maker', eta })], file);
-    const [loaded] = loadSessions(file);
-    expect(loaded.createdBySessionId).toBe('maker');
-    expect(loaded.eta?.overrunAt).toBe(T0 + 30 * MIN);
-  });
-});

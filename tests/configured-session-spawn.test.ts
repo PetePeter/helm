@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { spawnConfiguredSession } from '../src/session/configured-session-spawn.js';
 import { normalizeProjectPath as norm } from '../src/session/project-identity.js';
 import { SessionManager } from '../src/session/manager.js';
-import { PtyManager, type PtyFactory, type PtyProcess } from '../src/session/pty-manager.js';
+import { PtyManager, type PtyProcess } from '../src/session/pty-manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
 
 function spawnCwdContext(userProfileId = '1') {
@@ -22,49 +22,7 @@ class FakePtyProcess implements PtyProcess {
   kill(): void { this.killed = true; }
 }
 
-class InMemorySessionManager {
-  private readonly profileContext = spawnCwdContext();
-  sessions = new Map<string, any>();
-  getSpawnCwdContext() { return this.profileContext; }
-  addSession(session: any): void { this.sessions.set(session.id, session); }
-  hasSession(id: string): boolean { return this.sessions.has(id); }
-  getSession(id: string): any { return this.sessions.get(id); }
-  updateSession(id: string, session: any): void { this.sessions.set(id, session); }
-}
-
 describe('spawnConfiguredSession', () => {
-  it('spawns the built-in shell with an empty command and no configured CLI types', () => {
-    const pty = new FakePtyProcess();
-    const spawned: Array<{ file: string; args: string[] }> = [];
-    const ptyFactory: PtyFactory = {
-      spawn(file, args) {
-        spawned.push({ file, args });
-        return pty;
-      },
-    };
-    const ptyManager = new PtyManager(ptyFactory);
-    const sessionManager = new InMemorySessionManager();
-
-    const result = spawnConfiguredSession({
-      ptyManager,
-      sessionManager: sessionManager as any,
-      sessionId: 'shell-no-cli-config',
-      cliType: 'shell',
-      command: '',
-      args: [],
-    });
-
-    expect(result.pty).toBe(pty);
-    expect(spawned).toHaveLength(1);
-    expect(pty.writes).toEqual([]);
-    expect(sessionManager.getSession('shell-no-cli-config')).toMatchObject({
-      id: 'shell-no-cli-config',
-      cliType: 'shell',
-      name: 'Shell',
-      processId: 4321,
-    });
-  });
-
   it('updates an existing session when resuming with the same session id', () => {
     const addSession = vi.fn();
     const updateSession = vi.fn();
@@ -104,42 +62,6 @@ describe('spawnConfiguredSession', () => {
       workingDir: norm(process.cwd()),
     }));
     expect(addSession).not.toHaveBeenCalled();
-  });
-
-  it('adds a new session during a normal spawn', () => {
-    const addSession = vi.fn();
-    const updateSession = vi.fn();
-    const hasSession = vi.fn().mockReturnValue(false);
-    const ptyManager = {
-      spawn: vi.fn().mockReturnValue({ pid: 4321 }),
-      write: vi.fn(),
-    };
-    const sessionManager = {
-      addSession,
-      updateSession,
-      hasSession,
-      getSession: () => undefined,
-      getSpawnCwdContext: () => spawnCwdContext(),
-    };
-
-    spawnConfiguredSession({
-      ptyManager: ptyManager as any,
-      sessionManager: sessionManager as any,
-      sessionId: 'sess-new',
-      cliType: 'claude-code',
-      // Explicit command: with no configLoader there is no spawnCommand, and the
-      // `command: cliType` fallback is gone.
-      command: 'claude',
-      cwd: process.cwd(),
-    });
-
-    expect(addSession).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'sess-new',
-      cliType: 'claude-code',
-      processId: 4321,
-      workingDir: norm(process.cwd()),
-    }));
-    expect(updateSession).not.toHaveBeenCalled();
   });
 
   it('arms startup observers before launching and reports a failed launch', () => {

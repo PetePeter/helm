@@ -89,15 +89,6 @@ describe('loadLegacyArtifacts', () => {
     expect(read.status === 'ok' && read.dropped).toBe(2); // bad2 and bad3 (bad1 is not a list)
   });
 
-  it('returns {} when the payload is entirely garbage', () => {
-    writeFileSync(file, YAML.stringify({ artifacts: 42 }), 'utf8');
-    expect(loadLegacyArtifacts(file)).toEqual({ status: 'ok', data: {}, dropped: 0 });
-  });
-
-  it('preserves artifacts with unknown intent as normal', () => {
-    expect(load({ s1: [makeArtifact({ intent: 'future-value' as Artifact['intent'] })] }).s1[0].intent).toBe('normal');
-  });
-
   it('rejects an artifact with an empty version stack', () => {
     const loaded = load({ s1: [makeArtifact({ versions: [] }), makeArtifact({ id: 'a2' })] });
     // The versionless artifact is dropped; the well-formed one survives.

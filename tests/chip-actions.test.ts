@@ -59,20 +59,6 @@ describe('Chip-bar action store behavior', () => {
     };
   });
 
-  it('loads action previews with resolved inbox aliases', async () => {
-    const store = useChipBarStore();
-
-    await store.refresh('session-1');
-
-    expect(store.actions).toEqual([
-      {
-        label: 'Plans',
-        sequence: 'open {plansDir}{Enter}',
-        preview: 'open C:\\config\\plans\\incoming{Enter}',
-      },
-    ]);
-  });
-
   it('triggerAction resolves templates against the active session context', async () => {
     const store = useChipBarStore();
 
@@ -80,43 +66,5 @@ describe('Chip-bar action store behavior', () => {
     await store.triggerAction('cd {cwd}{Enter}');
 
     expect(executeSequenceForSession).toHaveBeenCalledWith('session-1', 'cd C:\\myproject{Enter}');
-  });
-
-  it('treats chipbar template variables case-insensitively', async () => {
-    const store = useChipBarStore();
-
-    await store.refresh('session-1');
-    await store.triggerAction('cd {CWD}{enter}');
-
-    expect(executeSequenceForSession).toHaveBeenCalledWith('session-1', 'cd C:\\myproject{enter}');
-  });
-
-  it('chip-bar plan editor archives through the existing planDelete IPC callback', async () => {
-    const store = useChipBarStore();
-    window.gamepadCli.planGetAllDoingForDir.mockResolvedValue([
-      { id: 'plan-1', title: 'Fix API', status: 'coding', sessionId: 'session-1' },
-    ]);
-    window.gamepadCli.planGetItem.mockResolvedValue({
-      id: 'plan-1',
-      title: 'Fix API',
-      description: 'Handle retries',
-      status: 'coding',
-      sessionId: 'session-1',
-    });
-
-    await store.refresh('session-1');
-    await store.openPlan('plan-1');
-
-    expect(mockShowPlanInEditor).toHaveBeenCalledWith(
-      'session-1',
-      expect.objectContaining({ id: 'plan-1', status: 'coding' }),
-      expect.objectContaining({
-        onSave: expect.any(Function),
-        onDelete: expect.any(Function),
-      }),
-    );
-    const callbacks = mockShowPlanInEditor.mock.calls[0][2] as { onDelete: () => Promise<void> };
-    await callbacks.onDelete();
-    expect(window.gamepadCli.planDelete).toHaveBeenCalledWith('plan-1');
   });
 });

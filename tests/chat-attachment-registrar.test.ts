@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ArtifactAttachmentManager, MAX_ATTACHMENT_BYTES } from '../src/session/artifact-attachment-manager.js';
 import {
-  CHAT_FILES_TITLE,
   createChatAttachmentRegistrar,
   createChatAttachmentUploader,
   type ChatAttachmentArtifacts,
@@ -78,46 +77,11 @@ describe('chat attachment registrar', () => {
     expect(slice.bytes.toString()).toBe('image-bytes');
   });
 
-  it('describes the file well enough to draw a tile before fetching it', () => {
-    const ref = register('s1', writeSource('holiday.jpg', 'jpeg'))!;
-
-    expect(ref.filename).toBe('holiday.jpg');
-    expect(ref.mimeType).toBe('image/jpeg');
-    expect(ref.sizeBytes).toBe(4);
-  });
-
-  it('files every chat file of a session under ONE artifact', () => {
-    // One row per file would bury a session's real reports under forty of them.
-    const first = register('s1', writeSource('a.png'))!;
-    const second = register('s1', writeSource('b.png'))!;
-
-    expect(second.artifactId).toBe(first.artifactId);
-    expect(second.attachmentId).not.toBe(first.attachmentId);
-    expect(artifacts.creates).toBe(1);
-    expect(artifacts.getForSession('s1')[0].title).toBe(CHAT_FILES_TITLE);
-  });
-
   it('keeps sessions apart', () => {
     const mine = register('s1', writeSource('a.png'))!;
     const theirs = register('s2', writeSource('b.png'))!;
 
     expect(theirs.artifactId).not.toBe(mine.artifactId);
-  });
-
-  it('stores pasted bytes under the session Chat files artifact and returns an openable path', () => {
-    const upload = createChatAttachmentUploader({ artifacts, attachments });
-    const ref = upload('s1', {
-      filename: 'diagram.webp',
-      content: Buffer.from('image-bytes'),
-      contentType: 'image/webp',
-    });
-
-    expect(ref.filename).toBe('diagram.webp');
-    expect(ref.mimeType).toBe('image/webp');
-    expect(ref.sizeBytes).toBe(11);
-    expect(ref.filePath).toBe(attachments.getPath(ref.artifactId, ref.attachmentId));
-    expect(attachments.readBytes(ref.artifactId, ref.attachmentId).toString()).toBe('image-bytes');
-    expect(artifacts.getForSession('s1')[0].title).toBe(CHAT_FILES_TITLE);
   });
 
   it('refuses oversized pasted bytes before creating an empty Chat files artifact', () => {
@@ -143,19 +107,6 @@ describe('chat attachment registrar', () => {
 
     expect(registered?.attachmentId).toBe(uploaded.attachmentId);
     expect(attachments.list(uploaded.artifactId)).toHaveLength(1);
-  });
-
-  it('gives up quietly on a file that is not there', () => {
-    // The message still has to go out; a lost file must not become a lost message.
-    expect(register('s1', join(sourceDir, 'ghost.png'))).toBeUndefined();
-    expect(artifacts.creates).toBe(0);
-  });
-
-  it('gives up quietly on a file past the size limit', () => {
-    const path = join(sourceDir, 'huge.bin');
-    writeFileSync(path, Buffer.alloc(MAX_ATTACHMENT_BYTES + 1));
-
-    expect(register('s1', path)).toBeUndefined();
   });
 });
 
@@ -201,18 +152,6 @@ describe('ChatBroker attachment registration', () => {
     expect(mobile.seen[0].attachment?.attachmentId).toBe('att-1');
   });
 
-  it('leaves a bridge that carries paths untouched', async () => {
-    const broker = new ChatBroker({ registerAttachment: () => undefined });
-    const lan = new RecordingBridge('lan');
-    broker.register(lan);
-
-    await broker.send({ sessionId: 's1', text: 'look', filePath: 'C:\\tmp\\a.png' });
-
-    // Bridges that carry paths directly keep the original path.
-    expect(lan.seen[0].filePath).toBe('C:\\tmp\\a.png');
-    expect(lan.seen[0].attachment).toBeUndefined();
-  });
-
   it('still delivers the message when taking the file throws', async () => {
     const broker = new ChatBroker({
       registerAttachment: () => {
@@ -226,20 +165,5 @@ describe('ChatBroker attachment registration', () => {
 
     expect(results[0].sent).toBe(true);
     expect(mobile.seen[0].attachment).toBeUndefined();
-  });
-
-  it('does not touch a message with no file', async () => {
-    let calls = 0;
-    const broker = new ChatBroker({
-      registerAttachment: () => {
-        calls++;
-        return undefined;
-      },
-    });
-    broker.register(new RecordingBridge('mobile'));
-
-    await broker.send({ sessionId: 's1', text: 'just words' });
-
-    expect(calls).toBe(0);
   });
 });

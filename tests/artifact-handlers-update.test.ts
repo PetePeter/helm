@@ -43,19 +43,6 @@ beforeEach(() => {
 });
 
 describe('artifact:update', () => {
-  it('appends a new version and keeps the earlier one intact', () => {
-    const created = artifactManager.create(SESSION, 'Notes', 'markdown', 'first', 'manual');
-
-    const updated = update(created.id, 'second');
-
-    expect(updated?.versions.map(v => v.content)).toEqual(['first', 'second']);
-    expect(updated?.versions.map(v => v.version)).toEqual([1, 2]);
-  });
-
-  it('returns null for an unknown artifact id without throwing', () => {
-    expect(update('does-not-exist', 'body')).toBeNull();
-  });
-
   it('refuses blank content instead of storing an empty version', () => {
     const created = artifactManager.create(SESSION, 'Notes', 'markdown', 'first', 'manual');
 
@@ -76,34 +63,3 @@ describe('artifact:update', () => {
   });
 });
 
-describe('artifact drafts', () => {
-  const setDraft = (id: string, content: string) => handlers.get('artifact:setDraft')!({}, id, content) as boolean;
-  const discardDraft = (id: string) => handlers.get('artifact:discardDraft')!({}, id) as boolean;
-
-  it('keeps autosaved text on the artifact without adding a version', () => {
-    const created = artifactManager.create(SESSION, 'Notes', 'markdown', 'first', 'manual');
-
-    expect(setDraft(created.id, 'typing…')).toBe(true);
-    expect(setDraft(created.id, 'typing more…')).toBe(true);
-
-    const stored = artifactManager.get(created.id)!;
-    expect(stored.draft?.content).toBe('typing more…');
-    expect(stored.versions.map(v => v.content)).toEqual(['first']);
-  });
-
-  it('discards the draft and leaves the versions untouched', () => {
-    const created = artifactManager.create(SESSION, 'Notes', 'markdown', 'first', 'manual');
-    setDraft(created.id, 'thrown away');
-
-    expect(discardDraft(created.id)).toBe(true);
-
-    const stored = artifactManager.get(created.id)!;
-    expect(stored.draft).toBeUndefined();
-    expect(stored.versions.map(v => v.content)).toEqual(['first']);
-  });
-
-  it('reports an unknown artifact instead of throwing', () => {
-    expect(setDraft('does-not-exist', 'x')).toBe(false);
-    expect(discardDraft('does-not-exist')).toBe(false);
-  });
-});

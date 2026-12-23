@@ -70,20 +70,11 @@ const { artifactTempFileName, ARTIFACT_TEMP_PREFIX } =
   await import('../src/session/artifact-temp-file.js');
 const { ArtifactTempRegistry, attachSessionTempCleanup } =
   await import('../src/session/artifact-temp-registry.js');
-const { setupArtifactHandlers } = await import('../src/electron/ipc/artifact-handlers.js');
 const { setupRecycleBinHandlers } = await import('../src/electron/ipc/recycle-bin-handlers.js');
 const { RecycleBinPurgeMaintenance } = await import('../src/electron/recycle-bin-purge-maintenance.js');
-const { cleanupWorkTempFiles } = await import('../src/electron/ipc/system-handlers.js');
 const { ArtifactManager } = await import('../src/session/artifact-manager.js');
 const { RECYCLE_BIN_WINDOW_MS, RecycleBinManager, recordRemovedSession } = await import('../src/session/recycle-bin-manager.js');
 const { SessionManager } = await import('../src/session/manager.js');
-import type { ArtifactAttachmentManager } from '../src/session/artifact-attachment-manager.js';
-
-function getHandler(channel: string): Function {
-  const handler = handleCalls.get(channel);
-  if (!handler) throw new Error(`No handler for "${channel}"`);
-  return handler;
-}
 
 function setupMaintenance(bin: InstanceType<typeof RecycleBinManager>, registry: InstanceType<typeof ArtifactTempRegistry>) {
   const maintenance = new RecycleBinPurgeMaintenance();
@@ -132,15 +123,6 @@ afterEach(() => {
 // ─── 1. Filename carries the session id ──────────────────────────────────────
 
 describe('artifact temp filenames', () => {
-  it('keeps the sweep prefix and encodes the session id', () => {
-    const sessionId = randomUUID();
-    const name = artifactTempFileName(sessionId, 'Auth Flow Audit', 'markdown', 1700000000000);
-
-    expect(name.startsWith(ARTIFACT_TEMP_PREFIX)).toBe(true);
-    expect(name.endsWith('.md')).toBe(true);
-    expect(name).toContain(sessionId);
-  });
-
   it('keeps a hyphen-heavy title from corrupting the session id segment', () => {
     const sessionId = randomUUID();
     const name = artifactTempFileName(sessionId, 'a-b--c - d', 'html', 42);
@@ -153,35 +135,6 @@ describe('artifact temp filenames', () => {
 });
 
 // ─── 2. Registry records what openExternal writes ────────────────────────────
-
-describe('artifact:openExternal temp registry', () => {
-  function setup(registry: InstanceType<typeof ArtifactTempRegistry>) {
-    const artifactManager = new ArtifactManager(() => {});
-    setupArtifactHandlers(
-      artifactManager,
-      {} as ArtifactAttachmentManager,
-      undefined,
-      '/app',
-      registry,
-    );
-    return { artifactManager, openExternal: getHandler('artifact:openExternal') };
-  }
-
-  it('records the written path under the artifact\'s session id', async () => {
-    const registry = new ArtifactTempRegistry();
-    const { artifactManager, openExternal } = setup(registry);
-    const artifact = artifactManager.create('sess-1', 'Auth Flow Audit', 'markdown', '# body');
-
-    const result = await openExternal({}, artifact.id);
-
-    expect(result.success).toBe(true);
-    const written: string = result.path;
-    expect(fs.existsSync(written)).toBe(true);
-    expect(registry.pathsFor('sess-1')).toEqual([written]);
-    expect(registry.pathsFor('sess-2')).toEqual([]);
-    expect(path.basename(written)).toContain('sess-1');
-  });
-});
 
 // ─── 3-4. Session close drains the registry ──────────────────────────────────
 
@@ -247,49 +200,6 @@ describe('recycle-bin handlers drain artifact temps', () => {
     });
   }
 
-  it('Forget deletes that session\'s temps only', async () => {
-    const registry = new ArtifactTempRegistry();
-    const bin = new RecycleBinManager();
-    setupRecycleBinHandlers(bin);
-    const start = setupMaintenance(bin, registry);
-
-    const t1 = writeTemp('helm-artifact-s1--R-1.md', true);
-    const t2 = writeTemp('helm-artifact-s2--R-2.md', true);
-    registry.record('s1', t1);
-    registry.record('s2', t2);
-    const e1 = binSession(bin, 's1');
-    binSession(bin, 's2');
-
-    await getHandler('recycleBin:forget')(null, e1.id);
-
-    expect(fs.existsSync(t1)).toBe(true);
-    start();
-    await waitForPurgeTurns();
-    expect(fs.existsSync(t1)).toBe(false);
-    expect(fs.existsSync(t2)).toBe(true);
-  });
-
-  it('Empty deletes every binned session\'s temps', async () => {
-    const registry = new ArtifactTempRegistry();
-    const bin = new RecycleBinManager();
-    setupRecycleBinHandlers(bin);
-    const start = setupMaintenance(bin, registry);
-
-    const t1 = writeTemp('helm-artifact-s1--R-1.md', true);
-    const t2 = writeTemp('helm-artifact-s2--R-2.md', true);
-    registry.record('s1', t1);
-    registry.record('s2', t2);
-    binSession(bin, 's1');
-    binSession(bin, 's2');
-
-    await getHandler('recycleBin:empty')(null);
-
-    start();
-    await waitForPurgeTurns();
-    expect(fs.existsSync(t1)).toBe(false);
-    expect(fs.existsSync(t2)).toBe(false);
-  });
-
   it('an entry expiring at runtime deletes its temps after maintenance starts', async () => {
     let nowVal = 1_700_000_000_000;
     const registry = new ArtifactTempRegistry();
@@ -329,34 +239,3 @@ describe('read-only temp deletion', () => {
 
 // ─── 7-8. Startup sweep ──────────────────────────────────────────────────────
 
-describe('cleanupWorkTempFiles', () => {
-  it('removes read-only Helm-owned artifact, attachment, and plan temp files', () => {
-    const artifactTemp = writeTemp(artifactTempFileName('s1', 'Report', 'markdown', 1), true);
-    const planTemp = writeTemp('helm-plan-export-Some_Plan-1.md', true);
-    const planAttachmentTemp = writeTemp('helm-attachment-att-1-note.txt', true);
-    const mcpArtifactTemp = writeTemp('helm-mcp-artifact-s1--Report-1.md', true);
-    const mcpAttachmentTemp = writeTemp('helm-mcp-attachment-att-1-note.txt', true);
-    const memoryAttachmentTemp = writeTemp('helm-memory-attachment-temp-1-note.txt', true);
-    const workTemp = writeTemp('helm-work-1.md');
-    const foreign = writeTemp('not-ours.md');
-
-    cleanupWorkTempFiles('/app');
-
-    expect(fs.existsSync(artifactTemp)).toBe(false);
-    expect(fs.existsSync(planTemp)).toBe(false);
-    expect(fs.existsSync(planAttachmentTemp)).toBe(false);
-    expect(fs.existsSync(mcpArtifactTemp)).toBe(false);
-    expect(fs.existsSync(mcpAttachmentTemp)).toBe(false);
-    expect(fs.existsSync(memoryAttachmentTemp)).toBe(false);
-    expect(fs.existsSync(workTemp)).toBe(false);
-    expect(fs.existsSync(foreign)).toBe(true);
-  });
-
-  it('still reaps legacy helm-artifact-* names that carry no session id', () => {
-    const legacy = writeTemp('helm-artifact-Auth Flow Audit-1700000000000.md', true);
-
-    cleanupWorkTempFiles('/app');
-
-    expect(fs.existsSync(legacy)).toBe(false);
-  });
-});

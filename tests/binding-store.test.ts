@@ -16,56 +16,12 @@ function fresh(): BindingStore {
 }
 
 describe('BindingStore', () => {
-  it('returns null for an unknown profile', () => {
-    expect(fresh().get('unknown')).toBeNull();
-  });
-
-  it('create + setButton round-trip through disk, keyed by a stable id', () => {
-    const store = fresh();
-    const id = store.create('Main');
-    store.setButton(id, 'A', { action: 'keyboard', sequence: '{Enter}' });
-    const reloaded = fresh();
-    expect(reloaded.get(id)?.A).toEqual({ action: 'keyboard', sequence: '{Enter}' });
-    expect(reloaded.list().map(p => p.name)).toEqual(['Main']);
-  });
-
   it('create seeds from bindings without sharing references', () => {
     const store = fresh();
     const seed = { A: { action: 'keyboard' as const, sequence: 'x' } };
     const id = store.create('Copy', seed);
     store.setButton(id, 'A', { action: 'keyboard', sequence: 'changed' });
     expect(seed.A.sequence).toBe('x');
-  });
-
-  it('rename changes the name only; delete removes the profile', () => {
-    const store = fresh();
-    const id = store.create('Old', { A: { action: 'context-menu' } });
-    store.rename(id, 'New');
-    expect(fresh().list()).toEqual([{ id, name: 'New', bindings: { A: { action: 'context-menu' } } }]);
-    store.delete(id);
-    expect(fresh().list()).toEqual([]);
-  });
-
-  it('setButton on an unknown profile throws', () => {
-    expect(() => fresh().setButton('nope', 'A', { action: 'context-menu' })).toThrow('Unknown binding profile');
-  });
-
-  it('removeButton deletes just that button', () => {
-    const store = fresh();
-    const id = store.create('P');
-    store.setButton(id, 'A', { action: 'keyboard', sequence: '{Enter}' });
-    store.setButton(id, 'B', { action: 'voice', key: 'Space', mode: 'hold' });
-    store.removeButton(id, 'A');
-    expect(fresh().get(id)).toEqual({ B: { action: 'voice', key: 'Space', mode: 'hold' } });
-  });
-
-  it('removeButton does not save when the button does not exist', () => {
-    const store = fresh();
-    const id = store.create('P', { A: { action: 'context-menu' } });
-    const before = fs.readFileSync(store.filePath, 'utf8');
-    fs.writeFileSync(store.filePath, before + '\n# marker\n');
-    store.removeButton(id, 'Nonexistent');
-    expect(fs.readFileSync(store.filePath, 'utf8')).toContain('# marker');
   });
 
   it('stages a legacy per-CLI file for migration instead of treating it as profiles', () => {

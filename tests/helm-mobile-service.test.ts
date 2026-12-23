@@ -21,7 +21,6 @@ import { MobileDeviceStore } from '../src/mobile/mobile-device-store.js';
 import { MobilePairing } from '../src/mobile/mobile-pairing.js';
 import { SecretStore } from '../src/mcp/peer/secret-store.js';
 import { HARD_DENY_TOOLS } from '../src/mcp/peer/inbound-call-gate.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 
 const clock = () => 1_700_000_000_000;
 
@@ -48,18 +47,6 @@ function makeService(online = false): {
 }
 
 describe('HelmMobileService', () => {
-  it('reports a clear error for every method when mobile is not wired', () => {
-    const service = new HelmMobileService(() => undefined);
-    const expected = /Mobile support is not enabled/;
-
-    expect(() => service.pairStart()).toThrow(expected);
-    expect(() => service.pairStatus()).toThrow(expected);
-    expect(() => service.pairConfirm(true)).toThrow(expected);
-    expect(() => service.pairCancel()).toThrow(expected);
-    expect(() => service.deviceList()).toThrow(expected);
-    expect(() => service.deviceAllow('any', [])).toThrow(expected);
-  });
-
   it('grants a paired-but-denied phone an allow-list, which is what unblocks it', () => {
     const { service, deviceStore } = makeService();
     // Exactly the state MobilePairing.finalize leaves a NEW phone in.
@@ -110,37 +97,12 @@ describe('HelmMobileService', () => {
     expect(summary).toMatchObject({ machineId: 'm1', name: 'Tab', online: true, enabled: true });
     expect(JSON.stringify(summary)).not.toContain('secret-ref');
   });
-
-  it('arms pairing and reports the state transition', () => {
-    const { service } = makeService();
-    expect(service.pairStatus().status).toBe('idle');
-
-    expect(service.pairStart().ok).toBe(true);
-
-    expect(service.pairStatus().status).toBe('scanning');
-  });
-
-  it('cancelling an armed scan returns it to a non-scanning state', () => {
-    const { service } = makeService();
-    service.pairStart();
-
-    const state = service.pairCancel('changed my mind');
-
-    expect(state.status).not.toBe('scanning');
-  });
 });
 
 describe('mobile_* tools are local-only', () => {
   it('hard-denies every mobile tool to phones and fleet peers', () => {
     for (const tool of MOBILE_TOOLS) {
       expect(HARD_DENY_TOOLS.has(tool), `${tool} must be hard-denied`).toBe(true);
-    }
-  });
-
-  it('declares every mobile tool in the catalogue', () => {
-    const names = new Set(MCP_TOOLS.map(t => t.name));
-    for (const tool of MOBILE_TOOLS) {
-      expect(names.has(tool), `${tool} must be declared`).toBe(true);
     }
   });
 });

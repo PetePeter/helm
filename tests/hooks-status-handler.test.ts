@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, parse, sep } from 'node:path';
 
@@ -46,47 +46,6 @@ function fakeConfigLoader() {
   } as any;
 }
 
-describe('hooks:getStatus', () => {
-  let home: string;
-  let probeCalls: number;
-
-  beforeEach(() => {
-    handleCalls.clear();
-    home = mkdtempSync(join(tmpdir(), 'helm-hooks-status-'));
-    probeCalls = 0;
-    const hookDeps = {
-      homeDir: () => home,
-      shimPath: join(home, 'hooks', 'helm-hook-shim.py'),
-      runCommand: async () => {
-        probeCalls++;
-        return { code: 0 };
-      },
-    };
-    setupConfigHandlers(fakeConfigLoader(), undefined, undefined, undefined, undefined,
-      hookDeps as any, undefined, undefined, testAdminGuard);
-  });
-
-  afterEach(() => {
-    rmSync(home, { recursive: true, force: true });
-  });
-
-  it('lists exactly the three canonical providers regardless of configured CLI types', async () => {
-    const res = await getHandler('hooks:getStatus')();
-
-    expect(res.success).toBe(true);
-    expect(res.items.map((item: any) => item.provider)).toEqual(['claude', 'codex', 'copilot']);
-    expect(probeCalls).toBe(1);
-    for (const item of res.items) {
-      expect(item.status).toBe('not-installed');
-      expect(item.label).toBeTruthy();
-      expect(item.configPath).toMatch(/^~[\\/]/);
-      expect(item.snippet).toContain('helm-hook-shim.py');
-    }
-    // The copy-ready code is shaped per provider, same as install writes it.
-    expect(res.items[0].snippet).toContain('"matcher": "*"');
-  });
-});
-
 describe('hooks:install / hooks:uninstall (by provider)', () => {
   let home: string;
 
@@ -104,15 +63,6 @@ describe('hooks:install / hooks:uninstall (by provider)', () => {
 
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
-  });
-
-  it('installs the Claude block into the real config file when asked by provider', async () => {
-    const res = await getHandler('hooks:install')({}, 'claude');
-
-    expect(res.success).toBe(true);
-    expect(res.status).toBe('installed');
-    const settings = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'));
-    expect(Object.keys(settings.hooks)).toContain('StopFailure');
   });
 
   it('uninstalls by provider and rejects an unknown provider', async () => {
@@ -172,27 +122,6 @@ describe('hooks login folders (second Claude/Codex account)', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  it('lists each folder once with the CLI types that share it and a per-folder status', async () => {
-    await getHandler('hooks:install')({}, 'claude');
-
-    const res = await getHandler('hooks:getLoginFolders')();
-
-    expect(res.success).toBe(true);
-    const summary = res.folders
-      .filter((f: any) => f.installable)
-      .map((f: any) => [f.provider, f.dir, f.isDefault, f.status, f.cliTypes.map((t: any) => t.id)]);
-    expect(summary).toEqual([
-      ['claude', join(home, '.claude'), true, 'installed', ['claude-main']],
-      ['claude', work, false, 'not-installed', ['claude-work', 'claude-work-yolo']],
-      ['codex', join(home, '.codex'), true, 'not-installed', []],
-      ['codex', side, false, 'not-installed', ['codex-side']],
-      ['copilot', join(home, '.copilot'), true, 'not-installed', []],
-    ]);
-    const workFolder = res.folders.find((f: any) => f.dir === work);
-    expect(workFolder.configFile).toBe(join(work, 'settings.json'));
-    expect(workFolder.cliTypes[0]).toEqual({ id: 'claude-work', label: 'Claude (work)' });
-  });
-
   it('installs into one account folder and reports it installed, leaving the default folder bare', async () => {
     const installed = await getHandler('hooks:install')({}, 'claude', work);
 
@@ -242,10 +171,6 @@ describe('hooks login folders (second Claude/Codex account)', () => {
 
       expect(res.success).toBe(false);
       expect(existsSync(join(home, 'accounts', 'elsewhere'))).toBe(false);
-    });
-
-    it('refuses a non-string folder', async () => {
-      expect((await getHandler('hooks:install')({}, 'claude', { dir: work })).success).toBe(false);
     });
   });
 

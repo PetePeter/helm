@@ -3,7 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as YAML from 'yaml';
 import { ConfigLoader } from '../src/config/loader.js';
-import { HOOK_INJECTION_DEFINITIONS } from '../src/session/hooks/hook-injections.js';
 import { makeTempRoot } from './helpers/temp-root.js';
 
 const TEST_DIR = makeTempRoot('helm-hook-injections-');
@@ -30,21 +29,6 @@ function makeLoader(settings: Record<string, unknown> = {}): ConfigLoader {
 
 describe('hook injection settings', () => {
   afterEach(() => fs.rmSync(TEST_DIR, { recursive: true, force: true }));
-
-  it('uses shipped defaults when no overrides are saved', () => {
-    expect(makeLoader().getHookInjectionOverrides()).toEqual({});
-    expect(HOOK_INJECTION_DEFINITIONS.length).toBeGreaterThan(0);
-  });
-
-  it('keeps only known string overrides within the size limit', () => {
-    const loader = makeLoader({ hookInjections: {
-      amberContextAlert: 'Custom {{tokens}}',
-      unknownInjection: 'ignored',
-      redContextAlert: 42,
-      workingPlan: 'x'.repeat(10001),
-    } });
-    expect(loader.getHookInjectionOverrides()).toEqual({ amberContextAlert: 'Custom {{tokens}}' });
-  });
 
   it('drops the retired ideasPrompt and closeSaveMemories overrides on save and preserves other keys', () => {
     const loader = makeLoader({

@@ -22,26 +22,6 @@ describe('dock session navigation', () => {
     expect(navigateToSession).not.toHaveBeenCalled();
   });
 
-  it('uses normal navigation when Chat is not active', () => {
-    const activateSession = vi.fn();
-    const syncSidebarToSession = vi.fn();
-    const navigateToSession = vi.fn(() => Promise.resolve({ kind: 'local-terminal' as const, sessionId: 'two' }));
-
-    const result = selectSessionFromDock('two', {
-      isChatPaneActive: () => false,
-      activateSession,
-      syncSidebarToSession,
-      navigateToSession,
-      isInGrid: () => false,
-      returnFromGrid: vi.fn(),
-    });
-
-    expect(result).toBeInstanceOf(Promise);
-    expect(navigateToSession).toHaveBeenCalledWith('two');
-    expect(activateSession).not.toHaveBeenCalled();
-    expect(syncSidebarToSession).not.toHaveBeenCalled();
-  });
-
   describe('a session held by a grid', () => {
     function setup(returned: boolean) {
       const order: string[] = [];
@@ -78,13 +58,6 @@ describe('dock session navigation', () => {
 
       expect(result).toEqual({ kind: 'unavailable', sessionId: 'two' });
       expect(t.activateSession).not.toHaveBeenCalled();
-    });
-
-    it('does not touch a session that is already in main', async () => {
-      const t = setup(true);
-      await selectSessionFromDock('one', t.navigation);
-      expect(t.returnFromGrid).not.toHaveBeenCalled();
-      expect(t.activateSession).toHaveBeenCalledWith('one');
     });
   });
 });

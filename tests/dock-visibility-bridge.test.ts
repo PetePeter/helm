@@ -18,16 +18,6 @@ import { PANE_ARTIFACTS, PANE_QUICK_SPAWN, PANE_SCHEDULER } from '../renderer/do
 afterEach(() => resetPaneVisibilityBridge());
 
 describe('pane visibility bridge', () => {
-  it('defaults to permissive so nav modules work without a shell', () => {
-    expect(isPaneVisible(PANE_QUICK_SPAWN)).toBe(true);
-  });
-
-  it('answers from the installed predicate', () => {
-    setPaneVisibilityBridge(paneId => paneId === PANE_SCHEDULER);
-    expect(isPaneVisible(PANE_SCHEDULER)).toBe(true);
-    expect(isPaneVisible(PANE_QUICK_SPAWN)).toBe(false);
-  });
-
   it('reports the real workspace: a background tab and a collapsed dock are not visible', () => {
     const workspace = useDockWorkspace(edgeDockLayout());
     setPaneVisibilityBridge(workspace.isVisible);

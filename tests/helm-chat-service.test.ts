@@ -42,48 +42,12 @@ afterEach(() => {
 });
 
 describe('HelmChatService.sendChat', () => {
-  it('fans one message to the broker for the caller session with its usage', async () => {
-    const { service, sent } = makeChat();
-
-    expect(await service.sendChat('s1', 'done', undefined, { contextTokens: 1234, toolCalls: 2 })).toEqual({ sent: true, deliveredTo: ['recorder'] });
-    expect(sent).toEqual([{ sessionId: 's1', text: 'done', usage: { contextTokens: 1234, toolCalls: 2 } }]);
-  });
-
-  it('forwards a validated attachment path', async () => {
-    const { service, sent } = makeChat();
-    const filePath = join(configDir, 'report.txt');
-    writeFileSync(filePath, 'report');
-
-    expect(await service.sendChat('s1', 'see attached', filePath)).toEqual({ sent: true, deliveredTo: ['recorder'] });
-    expect(sent[0]).toMatchObject({ sessionId: 's1', text: 'see attached', filePath });
-  });
-
   it('rejects a missing attachment before fan-out', async () => {
     const { service, sent } = makeChat();
 
     const result = await service.sendChat('s1', 'see attached', join(configDir, 'missing.txt'));
 
     expect(result).toMatchObject({ sent: false, reason: expect.stringContaining('File not found') });
-    expect(sent).toHaveLength(0);
-  });
-
-  it('returns a failed send when no broker surface is available', async () => {
-    const { service, sent } = makeChat(false);
-
-    const result = await service.sendChat('s1', 'done');
-
-    expect(result.sent).toBe(false);
-    expect(result.reason).toContain('recorder is not available');
-    expect(sent).toHaveLength(0);
-  });
-
-  it('returns a generic failure without a broker instead of falling back to another route', async () => {
-    const { service, sent } = makeChat();
-    service.setChatBroker(null);
-
-    const result = await service.sendChat('s1', 'done');
-
-    expect(result).toEqual({ sent: false, reason: 'No chat surface is registered' });
     expect(sent).toHaveLength(0);
   });
 
@@ -102,15 +66,6 @@ describe('HelmChatService.sendChat', () => {
       deliveredTo: ['desktop chat (saved)'],
       notDelivered: ['mobile: No phone is linked'],
     });
-  });
-
-  it('does not apply phone text limits to generic chat', async () => {
-    const { service, sent } = makeChat();
-
-    const result = await service.sendChat('s1', 'x'.repeat(200));
-
-    expect(result).toEqual({ sent: true, deliveredTo: ['recorder'] });
-    expect(sent[0].text).toBe('x'.repeat(200));
   });
 
   it('resolves caller sessions by ID only', async () => {

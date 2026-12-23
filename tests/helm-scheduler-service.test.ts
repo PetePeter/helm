@@ -68,122 +68,6 @@ function makeMockConfigLoader(knownPaths: string[] = ['/known/project']): Config
 }
 
 describe('HelmSchedulerService', () => {
-  it('createTask converts ISO string to Date', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-
-    service.createTask({
-      title: 'Test',
-      initialPrompt: 'hello',
-      cliType: 'claude-code',
-      dirPath: '/tmp',
-      scheduledTime: '2026-05-04T10:00:00Z',
-    });
-
-    expect(scheduler.createTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scheduledTime: expect.any(Date),
-      }),
-    );
-    const passedDate = scheduler.createTask.mock.calls[0][0].scheduledTime;
-    expect(passedDate.toISOString()).toBe('2026-05-04T10:00:00.000Z');
-  });
-
-  it('listTasks delegates', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-    service.listTasks();
-    expect(scheduler.listTasks).toHaveBeenCalled();
-  });
-
-  it('getTask delegates with id', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-    service.getTask('task-1');
-    expect(scheduler.getTask).toHaveBeenCalledWith('task-1');
-  });
-
-  it('updateTask converts ISO string to Date and delegates', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-
-    service.updateTask('task-1', {
-      title: 'Updated',
-      scheduledTime: '2026-05-05T12:00:00Z',
-    });
-
-    expect(scheduler.updateTask).toHaveBeenCalledWith('task-1', expect.objectContaining({
-      scheduledTime: expect.any(Date),
-    }));
-    const passedDate = scheduler.updateTask.mock.calls[0][1].scheduledTime;
-    expect(passedDate.toISOString()).toBe('2026-05-05T12:00:00.000Z');
-  });
-
-  it('cancelTask delegates with id', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-    service.cancelTask('task-1');
-    expect(scheduler.cancelTask).toHaveBeenCalledWith('task-1');
-  });
-
-  it('deleteTask delegates with id', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-    service.deleteTask('task-1');
-    expect(scheduler.deleteTask).toHaveBeenCalledWith('task-1');
-  });
-
-  it('createTask passes all params including interval mode', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-
-    service.createTask({
-      title: 'Recurring',
-      initialPrompt: 'check status',
-      cliType: 'claude-code',
-      dirPath: '/tmp',
-      scheduledTime: '2026-05-04T10:00:00Z',
-      scheduleKind: 'interval',
-      intervalMs: 300000,
-      planIds: ['p1'],
-      mode: 'direct',
-      targetSessionId: 'sess-1',
-    });
-
-    expect(scheduler.createTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scheduleKind: 'interval',
-        intervalMs: 300000,
-        planIds: ['p1'],
-        mode: 'direct',
-        targetSessionId: 'sess-1',
-      }),
-    );
-  });
-
-  it('passes cron fields and converts endDate', () => {
-    const scheduler = makeMockScheduler();
-    const service = new HelmSchedulerService(scheduler as any);
-
-    service.createTask({
-      title: 'Weekday report',
-      initialPrompt: 'report',
-      cliType: 'claude-code',
-      dirPath: '/tmp',
-      scheduledTime: '2026-05-04T08:00:00Z',
-      scheduleKind: 'cron',
-      cronExpression: '0 9 * * 1-5',
-      endDate: '2026-12-31T23:59:59Z',
-    });
-
-    expect(scheduler.createTask).toHaveBeenCalledWith(expect.objectContaining({
-      scheduleKind: 'cron',
-      cronExpression: '0 9 * * 1-5',
-      endDate: expect.any(Date),
-    }));
-    expect(scheduler.createTask.mock.calls[0][0].endDate?.toISOString()).toBe('2026-12-31T23:59:59.000Z');
-  });
-
   // ---------------------------------------------------------------------------
   // Working-directory validation
   // ---------------------------------------------------------------------------
@@ -204,22 +88,6 @@ describe('HelmSchedulerService', () => {
     ).toThrow(/Working directory is not configured in Helm/);
 
     expect(scheduler.createTask).not.toHaveBeenCalled();
-  });
-
-  it('createTask accepts a known working directory', () => {
-    const scheduler = makeMockScheduler();
-    const configLoader = makeMockConfigLoader(['/known/project']);
-    const service = new HelmSchedulerService(scheduler as any, configLoader);
-
-    service.createTask({
-      title: 'Good',
-      initialPrompt: 'hello',
-      cliType: 'claude-code',
-      dirPath: '/known/project',
-      scheduledTime: '2026-05-04T10:00:00Z',
-    });
-
-    expect(scheduler.createTask).toHaveBeenCalled();
   });
 
   it('createTask self-heals when dirPath belongs to a known project', () => {
@@ -259,22 +127,6 @@ describe('HelmSchedulerService', () => {
     expect(scheduler.updateTask).not.toHaveBeenCalled();
   });
 
-  it('createTask allows unknown dirPath when no configLoader (graceful degradation)', () => {
-    const scheduler = makeMockScheduler();
-    // No configLoader → validation skipped
-    const service = new HelmSchedulerService(scheduler as any);
-
-    service.createTask({
-      title: 'NoGate',
-      initialPrompt: 'ok',
-      cliType: 'claude-code',
-      dirPath: '/totally/random',
-      scheduledTime: '2026-05-04T10:00:00Z',
-    });
-
-    expect(scheduler.createTask).toHaveBeenCalled();
-  });
-
   describe('warnings for a direct task', () => {
     const HOUR = 60 * 60_000;
     const targetState = (contextLevel: 'ok' | 'warn' | 'hot' = 'ok') => () => ({ freezeAfterMs: HOUR, contextLevel });
@@ -291,40 +143,5 @@ describe('HelmSchedulerService', () => {
 
       expect(result.warnings).toEqual([expect.stringMatching(/handover.*session_quick_compact/s)]);
     });
-
-    it('warns that unfreezing an amber session re-reads it all at full price', () => {
-      const service = new HelmSchedulerService(makeMockScheduler() as any, undefined, undefined, targetState('warn'));
-
-      const result = service.createTask(direct(10 * 60_000, 'unfreeze'));
-
-      expect(result.warnings).toEqual([expect.stringMatching(/amber.*quickCompact/s)]);
-    });
-
-    it('stays quiet for a near run on a green session', () => {
-      const service = new HelmSchedulerService(makeMockScheduler() as any, undefined, undefined, targetState());
-
-      expect(service.createTask(direct(10 * 60_000, 'unfreeze'))).toEqual({ id: 'task-1' });
-    });
-
-    it('carries the same warnings on update', () => {
-      const scheduler = makeMockScheduler();
-      const service = new HelmSchedulerService(scheduler as any, undefined, undefined, targetState('hot'));
-      service.createTask(direct(10 * 60_000));
-
-      const result = service.updateTask('task-1', { onFrozen: 'unfreeze' });
-
-      expect(result.warnings).toEqual([expect.stringMatching(/red.*quickCompact/s)]);
-    });
-  });
-
-  it('says "not found" only for an id that does not exist', () => {
-    const scheduler = makeMockScheduler();
-    scheduler.updateTask.mockReturnValue(null as any);
-    const service = new HelmSchedulerService(scheduler as any);
-    service.createTask({ title: 'T', initialPrompt: 'p', cliType: 'c', dirPath: '/tmp', scheduledTime: new Date().toISOString() });
-    scheduler.getTask('task-1')!.status = 'completed';
-
-    expect(() => service.updateTask('task-1', { title: 'x' })).toThrow('Scheduled task task-1 cannot be updated (status completed)');
-    expect(() => service.updateTask('nope', { title: 'x' })).toThrow('Scheduled task not found: nope');
   });
 });

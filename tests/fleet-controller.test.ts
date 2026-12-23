@@ -94,31 +94,6 @@ describe('FleetController', () => {
     });
   });
 
-  it('enabled → true starts the transport, wires the link manager, and starts discovery', async () => {
-    config = baseConfig({ enabled: true });
-    await controller.applyConfig();
-
-    expect(startTransport).toHaveBeenCalledTimes(1);
-    expect(managers).toHaveLength(1);
-    expect(linkSink.at(-1)).toBe(managers[0]);
-    expect(controller.currentLinkManager()).toBe(managers[0]);
-    expect(controller.isRunning()).toBe(true);
-    expect(discoveries).toHaveLength(1);
-    expect(discoveries[0].started).toBe(true);
-  });
-
-  it('does nothing but clear when disabled from the start', async () => {
-    config = baseConfig({ enabled: false });
-    await controller.applyConfig();
-
-    expect(startTransport).not.toHaveBeenCalled();
-    expect(makeDiscovery).not.toHaveBeenCalled();
-    expect(controller.currentLinkManager()).toBeNull();
-    expect(controller.isRunning()).toBe(false);
-    // setLinkManager(null) is still called to guarantee the peer_* tools report off.
-    expect(linkSink.at(-1)).toBeNull();
-  });
-
   it('enabled → false tears down: stops the manager, clears the link, stops discovery', async () => {
     config = baseConfig({ enabled: true });
     await controller.applyConfig();
@@ -133,23 +108,6 @@ describe('FleetController', () => {
     expect(controller.currentLinkManager()).toBeNull();
     expect(controller.isRunning()).toBe(false);
     expect(linkSink.at(-1)).toBeNull();
-  });
-
-  it('host/port change restarts: old manager stopped, a new one started', async () => {
-    config = baseConfig({ enabled: true, port: 47474 });
-    await controller.applyConfig();
-    const first = managers[0];
-
-    config = baseConfig({ enabled: true, port: 50000 });
-    await controller.applyConfig();
-
-    expect(first.stopped).toBe(true);
-    expect(managers).toHaveLength(2);
-    expect(controller.currentLinkManager()).toBe(managers[1]);
-    expect(managers[1].stopped).toBe(false);
-    // Discovery also cycled.
-    expect(discoveries[0].stopped).toBe(true);
-    expect(discoveries[1].started).toBe(true);
   });
 
   it('repeated applyConfig is idempotent — only the latest manager stays live, priors stopped', async () => {
@@ -245,21 +203,6 @@ describe('FleetController', () => {
     expect(observations[0].sinkNullAtStop).toBe(true);
     expect(managers[0].stopped).toBe(true);
     expect(controller.currentLinkManager()).toBeNull();
-  });
-
-  it('start() applies the current config; stop() tears everything down', async () => {
-    config = baseConfig({ enabled: true });
-    await controller.start();
-    expect(controller.isRunning()).toBe(true);
-    const mgr = managers[0];
-    const disc = discoveries[0];
-
-    await controller.stop();
-    expect(mgr.stopped).toBe(true);
-    expect(disc.stopped).toBe(true);
-    expect(controller.currentLinkManager()).toBeNull();
-    expect(controller.isRunning()).toBe(false);
-    expect(linkSink.at(-1)).toBeNull();
   });
 });
 

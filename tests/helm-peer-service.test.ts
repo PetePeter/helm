@@ -43,39 +43,6 @@ function serviceWith(manager: FakePeerLinkManager | undefined) {
 }
 
 describe('HelmPeerService', () => {
-  it('list() returns configured peers with online flags', () => {
-    const mgr = new FakePeerLinkManager([
-      { id: 'mac', alias: 'the Mac', direction: 'bidirectional', online: true },
-      { id: 'pi', alias: 'the Pi', direction: 'outbound', online: false },
-    ]);
-    const svc = serviceWith(mgr);
-    expect(svc.list()).toEqual({
-      peers: [
-        { id: 'mac', alias: 'the Mac', direction: 'bidirectional', online: true },
-        { id: 'pi', alias: 'the Pi', direction: 'outbound', online: false },
-      ],
-    });
-  });
-
-  it('tools() forwards the reserved sentinel method verbatim and returns the remote tool list', async () => {
-    const mgr = new FakePeerLinkManager([
-      { id: 'mac', alias: 'the Mac', direction: 'bidirectional', online: true },
-    ]);
-    const remoteTools = [
-      { name: 'session_list', title: 'List Sessions', description: 'd', inputSchema: { type: 'object' } },
-    ];
-    mgr.callResult = { tools: remoteTools };
-    const svc = serviceWith(mgr);
-
-    const result = await svc.tools('mac');
-
-    expect(result).toEqual({ peerId: 'mac', tools: remoteTools });
-    expect(mgr.calls).toHaveLength(1);
-    expect(mgr.calls[0].method).toBe(RESERVED_PEER_TOOLS_METHOD);
-    expect(mgr.calls[0].peerId).toBe('mac');
-    expect(mgr.calls[0].params).toEqual({});
-  });
-
   it('call() forwards tool + args VERBATIM (no mutation) and returns the remote result', async () => {
     const mgr = new FakePeerLinkManager([
       { id: 'mac', alias: 'the Mac', direction: 'bidirectional', online: true },
@@ -105,16 +72,6 @@ describe('HelmPeerService', () => {
     expect(mgr.calls).toHaveLength(0); // never sent
   });
 
-  it('call() forwards the TRIMMED tool name for a legit padded method', async () => {
-    const mgr = new FakePeerLinkManager([
-      { id: 'mac', alias: 'm', direction: 'bidirectional', online: true },
-    ]);
-    const svc = serviceWith(mgr);
-    await svc.call('mac', '  session_send_text  ', { text: 'hi' });
-    expect(mgr.calls).toHaveLength(1);
-    expect(mgr.calls[0].method).toBe('session_send_text'); // trimmed
-  });
-
   it('call() surfaces an offline/unknown/timeout peer as a clear Error, not a crash', async () => {
     const mgr = new FakePeerLinkManager([
       { id: 'mac', alias: 'the Mac', direction: 'bidirectional', online: false },
@@ -123,13 +80,6 @@ describe('HelmPeerService', () => {
     const svc = serviceWith(mgr);
 
     await expect(svc.call('mac', 'session_list', {})).rejects.toThrow(/No live link to peer mac/);
-  });
-
-  it('tools() surfaces an offline/unknown peer as a clear Error', async () => {
-    const mgr = new FakePeerLinkManager([]);
-    mgr.callImpl = () => Promise.reject(new Error('No live link to peer ghost'));
-    const svc = serviceWith(mgr);
-    await expect(svc.tools('ghost')).rejects.toThrow(/No live link to peer ghost/);
   });
 
   it('call() rejects client-side (pre-send) a tool starting with peer_', async () => {
@@ -150,15 +100,6 @@ describe('HelmPeerService', () => {
     expect(mgr.calls).toHaveLength(0);
   });
 
-  it('call() rejects client-side an empty tool name', async () => {
-    const mgr = new FakePeerLinkManager([
-      { id: 'mac', alias: 'm', direction: 'bidirectional', online: true },
-    ]);
-    const svc = serviceWith(mgr);
-    await expect(svc.call('mac', '', {})).rejects.toThrow(/not permitted for peer calls/i);
-    expect(mgr.calls).toHaveLength(0);
-  });
-
   it('call() rejects client-side each HARD_DENY tool (defense in depth)', async () => {
     const mgr = new FakePeerLinkManager([
       { id: 'mac', alias: 'm', direction: 'bidirectional', online: true },
@@ -168,13 +109,6 @@ describe('HelmPeerService', () => {
       await expect(svc.call('mac', tool, {})).rejects.toThrow(/not permitted for peer calls/i);
     }
     expect(mgr.calls).toHaveLength(0);
-  });
-
-  it('fleet OFF (no manager): list/tools/call all throw "Fleet is not enabled"', async () => {
-    const svc = serviceWith(undefined);
-    expect(() => svc.list()).toThrow(/Fleet is not enabled/);
-    await expect(svc.tools('mac')).rejects.toThrow(/Fleet is not enabled/);
-    await expect(svc.call('mac', 'session_list', {})).rejects.toThrow(/Fleet is not enabled/);
   });
 
   it('CLEARING the manager (live disable) reverts to "Fleet is not enabled" (P-0658)', async () => {

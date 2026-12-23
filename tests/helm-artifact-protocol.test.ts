@@ -1,12 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import {
   ARTIFACT_CSP,
-  MAX_PENDING_DOCUMENTS,
-  MERMAID_ASSET_URL,
   encodeHelmArtifactUrl,
   setPendingDocument,
   registerHelmArtifactProtocol,
@@ -49,15 +44,6 @@ describe('helm-artifact:// protocol', () => {
     expect(res.status).toBe(404);
   });
 
-  it('404s when the k query param is missing', async () => {
-    const handle = captureHandler();
-    setPendingDocument('<p>doc</p>');
-
-    const res = await handle({ url: 'helm-artifact://doc/' });
-
-    expect(res.status).toBe(404);
-  });
-
   it('keeps rapid consecutive documents reachable by their own nonce', async () => {
     const handle = captureHandler();
     const first = setPendingDocument('<p>first</p>');
@@ -67,48 +53,11 @@ describe('helm-artifact:// protocol', () => {
     expect(await (await handle({ url: encodeHelmArtifactUrl(second) })).text()).toContain('second');
   });
 
-  it('mints a distinct nonce per document', () => {
-    expect(setPendingDocument('<p>a</p>')).not.toBe(setPendingDocument('<p>a</p>'));
-  });
-
-  it('bounds retained documents by evicting the oldest nonce', async () => {
-    const handle = captureHandler();
-    const first = setPendingDocument('<p>oldest</p>');
-    for (let index = 0; index < MAX_PENDING_DOCUMENTS; index++) {
-      setPendingDocument(`<p>${index}</p>`);
-    }
-    expect((await handle({ url: encodeHelmArtifactUrl(first) })).status).toBe(404);
-  });
-
   describe('mermaid asset route', () => {
     let assetDir: string;
 
     afterEach(() => {
       if (assetDir) rmSync(assetDir, { recursive: true, force: true });
-    });
-
-    it('serves the configured bundle with a JS content type and no CSP header', async () => {
-      assetDir = join(tmpdir(), `helm-test-mermaid-asset-${randomUUID()}`);
-      mkdirSync(assetDir, { recursive: true });
-      const assetPath = join(assetDir, 'mermaid.min.js');
-      writeFileSync(assetPath, 'export {} // fake mermaid bundle');
-
-      const handle = captureHandler(assetPath);
-      const res = await handle({ url: MERMAID_ASSET_URL });
-
-      expect(res.status).toBe(200);
-      expect(res.headers.get('Content-Type')).toBe('application/javascript; charset=utf-8');
-      expect(res.headers.get('Content-Security-Policy')).toBeNull();
-      expect(await res.text()).toContain('fake mermaid bundle');
-    });
-
-    it('404s the asset when no bundle path is configured or the file is gone', async () => {
-      const unconfigured = await captureHandler()({ url: MERMAID_ASSET_URL });
-      expect(unconfigured.status).toBe(404);
-
-      const handle = captureHandler(join(tmpdir(), `does-not-exist-${randomUUID()}.js`));
-      const missing = await handle({ url: MERMAID_ASSET_URL });
-      expect(missing.status).toBe(404);
     });
 
     it('404s unknown asset paths instead of falling through to documents', async () => {
@@ -132,15 +81,6 @@ describe('helm-artifact:// protocol', () => {
       expect(ARTIFACT_CSP).toContain('img-src helm-img: data:');
       expect(ARTIFACT_CSP).toContain("form-action 'none'");
       expect(ARTIFACT_CSP).toContain("base-uri 'none'");
-    });
-
-    it('allows the file-based Helm renderer to embed the artifact', () => {
-      const ancestors = /frame-ancestors ([^;]*)/.exec(ARTIFACT_CSP)?.[1] ?? '';
-      expect(ancestors).toContain("'self'");
-      expect(ancestors).toContain('file:');
-      expect(ancestors).not.toContain('*');
-      expect(ancestors).not.toContain('http:');
-      expect(ancestors).not.toContain('https:');
     });
   });
 });

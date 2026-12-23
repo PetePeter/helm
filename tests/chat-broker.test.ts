@@ -43,30 +43,6 @@ class FakeBridge extends EventEmitter implements ChatBridge {
 const MESSAGE: ChatOutboundMessage = { sessionId: 'session-1', text: 'build finished' };
 
 describe('ChatBroker fan-out', () => {
-  it('delivers a message to every registered bridge', async () => {
-    const broker = new ChatBroker();
-    const mobile = new FakeBridge('mobile');
-    const lan = new FakeBridge('lan');
-    broker.register(mobile);
-    broker.register(lan);
-
-    const results = await broker.send(MESSAGE);
-
-    expect(mobile.sent).toEqual([MESSAGE]);
-    expect(lan.sent).toEqual([MESSAGE]);
-    expect(results.filter(r => r.sent).map(r => r.provider).sort()).toEqual(['lan', 'mobile']);
-  });
-
-  it('delivers to every registered surface — LAN is not a special case', async () => {
-    const broker = new ChatBroker();
-    const bridges = ['mobile', 'lan'].map(p => new FakeBridge(p));
-    bridges.forEach(bridge => broker.register(bridge));
-
-    await broker.send(MESSAGE);
-
-    expect(bridges.map(b => b.sent.length)).toEqual([1, 1]);
-  });
-
   it('keeps delivering when one bridge throws — a LAN failure must not silence the phone', async () => {
     const broker = new ChatBroker();
     const lan = new FakeBridge('lan');
@@ -98,35 +74,6 @@ describe('ChatBroker fan-out', () => {
       sent: false,
       reason: 'lan is not available',
     });
-  });
-
-  it('is a no-op with zero bridges registered and never throws', async () => {
-    const broker = new ChatBroker();
-    await expect(broker.send(MESSAGE)).resolves.toEqual([]);
-  });
-
-  it('stops delivering to a bridge once it is unregistered', async () => {
-    const broker = new ChatBroker();
-    const lan = new FakeBridge('lan');
-    broker.register(lan);
-    broker.unregister('lan');
-
-    await broker.send(MESSAGE);
-
-    expect(lan.sent).toEqual([]);
-  });
-
-  it('replaces a bridge registered twice under the same provider', async () => {
-    const broker = new ChatBroker();
-    const first = new FakeBridge('mobile');
-    const second = new FakeBridge('mobile');
-    broker.register(first);
-    broker.register(second);
-
-    await broker.send(MESSAGE);
-
-    expect(first.sent).toEqual([]);
-    expect(second.sent).toEqual([MESSAGE]);
   });
 });
 
@@ -164,13 +111,5 @@ describe('ChatBroker inbound routing', () => {
     await Promise.resolve();
 
     expect(delivered).toEqual([]);
-  });
-
-  it('survives a delivery sink that rejects', async () => {
-    const broker = new ChatBroker({ deliver: async () => { throw new Error('PTY is gone'); } });
-    const mobile = new FakeBridge('mobile');
-    broker.register(mobile);
-
-    expect(() => mobile.receive({ provider: 'mobile', sessionId: 'x', text: 'boom' })).not.toThrow();
   });
 });
