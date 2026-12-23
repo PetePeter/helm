@@ -98,6 +98,17 @@ describe('retired memory settings', () => {
     expect(tools[API_ID].api).not.toHaveProperty('systemPrompt');
   });
 
+  it('drops the retired saveMemoriesOnClose option on save and retains extensions', () => {
+    const loader = makeLoader({}, { [CLI_ID]: { ...CLI_TYPES[CLI_ID], saveMemoriesOnClose: false } });
+    expect(loader.getCliTypeEntry(CLI_ID)).not.toHaveProperty('saveMemoriesOnClose');
+
+    loader.updateCliType(CLI_ID, 'Shell', [], 0, { largeTextAsTempFile: true });
+
+    const saved = YAML.parse(fs.readFileSync(path.join(root!, 'cli-types.yaml'), 'utf8'))[CLI_ID];
+    expect(saved).not.toHaveProperty('saveMemoriesOnClose');
+    expect(saved).toMatchObject({ future: 9, largeTextAsTempFile: true });
+  });
+
   it('loads retired Mess tool names in a saved API allow-list unchanged', () => {
     makeLoader();
     const retiredNames = ['mess_check', 'mess_post'];

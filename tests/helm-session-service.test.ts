@@ -313,19 +313,41 @@ describe('HelmSessionService.spawnCli profile cwd', () => {
 });
 
 describe('HelmSessionService.closeSession', () => {
-  it('a session saving its memories is gone from session_list (phone, other LLMs)', async () => {
+  function setupClose(patch: Record<string, unknown> = {}) {
     const sessionManager = new SessionManager();
     vi.spyOn(sessionManager as any, 'persistSessions').mockImplementation(() => {});
-    sessionManager.addSession({ id: 's1', name: 'worker', cliType: 'claude-code', lastPromptAt: 1 } as any, true);
-    const ptyManager = { has: vi.fn(() => true), getTerminalTail: vi.fn(() => ({ raw: [], stripped: [] })), kill: vi.fn(), write: vi.fn() };
+    sessionManager.addSession({ id: 's1', name: 'worker', cliType: 'claude-code', lastPromptAt: 1, activityLevel: 'active', ...patch } as any, true);
+    const ptyManager = {
+      ...makePtyManager(),
+      kill: vi.fn(),
+      write: vi.fn(),
+      deliverText: vi.fn(async () => undefined),
+    };
     const service = new HelmSessionService(sessionManager, ptyManager as any, makeConfigLoader() as any, makePlanManager() as any);
-    sessionManager.updateSession('s1', { retiringAt: 1 });
+    return { sessionManager, ptyManager, service };
+  }
 
-    expect(service.listSessions()).toEqual([]);
-    // The phone (the user) still sees the row, flagged so it shows the red X.
-    expect(service.listSessions(undefined, undefined, { includeRetiring: true })).toEqual([
-      expect.objectContaining({ id: 's1', retiring: true }),
-    ]);
+  it('closes a prompted, working session at once and sends it nothing', async () => {
+    const { sessionManager, ptyManager, service } = setupClose();
+
+    expect(await service.closeSession('s1')).toEqual({ ok: true });
+
+    expect(sessionManager.hasSession('s1')).toBe(false);
+    expect(ptyManager.kill).toHaveBeenCalledWith('s1');
+    expect(ptyManager.write).not.toHaveBeenCalled();
+    expect(ptyManager.deliverText).not.toHaveBeenCalled();
+  });
+
+  it('refuses a locked session and one the close gate holds', async () => {
+    const locked = setupClose({ locked: true });
+    await expect(locked.service.closeSession('s1')).rejects.toThrow(/is locked/);
+    expect(locked.sessionManager.hasSession('s1')).toBe(true);
+
+    const gated = setupClose();
+    gated.service.setCloseGate(() => 'land it with factory_merge');
+    await expect(gated.service.closeSession('s1')).rejects.toThrow(/factory_merge/);
+    expect(gated.sessionManager.hasSession('s1')).toBe(true);
+    expect(gated.ptyManager.kill).not.toHaveBeenCalled();
   });
 
   it('succeeds when killing the PTY synchronously removes its session', async () => {
@@ -345,7 +367,7 @@ describe('HelmSessionService.closeSession', () => {
       makePlanManager() as any,
     );
 
-    expect(await service.closeSession('s1')).toEqual({ ok: true, closing: false });
+    expect(await service.closeSession('s1')).toEqual({ ok: true });
     expect(ptyManager.kill).toHaveBeenCalledWith('s1');
     expect(sessionManager.hasSession('s1')).toBe(false);
   });

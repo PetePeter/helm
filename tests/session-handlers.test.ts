@@ -131,25 +131,14 @@ describe('session IPC handlers', () => {
   });
 
   it('closes through the session service and drops the row', async () => {
-    const close = vi.fn(async () => ({ closing: false }));
+    const close = vi.fn(async () => undefined);
     setup({ 'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 } },
       { close, quickCompact: async () => undefined, switchCli: vi.fn(), clone: vi.fn() });
 
     const result = await electronMockState.handlers.get('session:close')!({}, 'sess-1');
 
     expect(close).toHaveBeenCalledWith('sess-1');
-    expect(result).toEqual({ success: true, closing: false });
-  });
-
-  it('keeps the row while the session saves its memories', async () => {
-    const close = vi.fn(async () => ({ closing: true }));
-    setup({ 'sess-1': { id: 'sess-1', name: 'Test', cliType: 'claude-code', processId: 9999 } },
-      { close, quickCompact: async () => undefined, switchCli: vi.fn(), clone: vi.fn() });
-
-    const result = await electronMockState.handlers.get('session:close')!({}, 'sess-1');
-
-    expect(result).toEqual({ success: true, closing: true });
-    expect(sessionManager.removeSession).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: true });
   });
 
   it('sets hidden state through session:setHidden', async () => {

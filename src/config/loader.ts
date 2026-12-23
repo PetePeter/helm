@@ -222,9 +222,6 @@ export interface CliTypeConfig {
    *  manifesto, and checking any in-flight
    *  worker sessions. */
   keepWarmPrompt?: string;
-  /** Closing a session first asks its LLM to save key memories, then it closes
-   *  itself (SessionRetirer, docs/session-close-memories.md). Default: true. */
-  saveMemoriesOnClose?: boolean;
   /**
    * Let the CLI enable xterm mouse tracking (DECSET 1000-1016). Default: false —
    * mouse modes are swallowed so plain click-drag selects text for copying.
@@ -1249,6 +1246,7 @@ export class ConfigLoader {
       if (isHookInjectionId(id)) delete merged[id];
     }
     delete merged.ideasPrompt;
+    delete merged.closeSaveMemories;
     Object.assign(merged, this.getHookInjectionOverrides());
     for (const [id, value] of Object.entries(updates)) {
       if (!isHookInjectionId(id)) continue;
@@ -1406,7 +1404,6 @@ export class ConfigLoader {
     if (options?.continueCommand) tool.continueCommand = options.continueCommand;
     if (options?.helmPreambleForInterSession !== undefined) tool.helmPreambleForInterSession = options.helmPreambleForInterSession;
     if (options?.largeTextAsTempFile === true) tool.largeTextAsTempFile = true;
-    if (options?.saveMemoriesOnClose === false) tool.saveMemoriesOnClose = false;
     if (options?.disabledHookInjections?.length) tool.disabledHookInjections = [...options.disabledHookInjections];
     if (options?.overrunStopPercent && options.overrunStopPercent > 0) tool.overrunStopPercent = options.overrunStopPercent;
     // Default (absent/null) is omitted; a ComfyUI tool defaults to Off (0).
@@ -1493,10 +1490,6 @@ export class ConfigLoader {
         } else {
           existing.largeTextAsTempFile = true;
         }
-      }
-      if (options.saveMemoriesOnClose !== undefined) {
-        if (options.saveMemoriesOnClose === true) delete existing.saveMemoriesOnClose;  // omit default from YAML
-        else existing.saveMemoriesOnClose = false;
       }
       if (options.disabledHookInjections !== undefined) {
         if (options.disabledHookInjections.length === 0) delete existing.disabledHookInjections;  // omit default from YAML

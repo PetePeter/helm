@@ -116,7 +116,6 @@ export type CliTypeOptions = {
   continueCommand?: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile?: boolean;
-  saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   /** ETA overrun watchdog threshold in percent; 0 clears it (off). */
   overrunStopPercent?: number;
@@ -247,6 +246,7 @@ export function normalizeToolConfig(tool: any): boolean {
 
   // Retire these keys on the next save without triggering a write on load.
   delete tool.headlessCommand;
+  delete tool.saveMemoriesOnClose;
   if (tool.api && typeof tool.api === 'object') delete tool.api.autoMemory;
 
   let changed = false;

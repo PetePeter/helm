@@ -46,11 +46,12 @@ describe('hook injection settings', () => {
     expect(loader.getHookInjectionOverrides()).toEqual({ amberContextAlert: 'Custom {{tokens}}' });
   });
 
-  it('drops the retired ideasPrompt override on save and preserves other keys', () => {
+  it('drops the retired ideasPrompt and closeSaveMemories overrides on save and preserves other keys', () => {
     const loader = makeLoader({
       futureSetting: { keep: 9 },
       hookInjections: {
         ideasPrompt: 'old prompt',
+        closeSaveMemories: 'old close prompt',
         sessionInstructions: 'custom instructions',
         futureHook: 'keep this unknown value',
       },

@@ -470,8 +470,7 @@ One chokepoint: `withDisabledHookInjections()` blanks disabled ids in the
 session's overrides, so every renderer yields `''` and the injector drops empty
 parts — a response with nothing left stays silent. Stop is the exception that
 is checked up front. A disabled nudge cannot block Stop. Changes take effect
-on the next hook call. `closeSaveMemories` is not in
-the table: it is a PTY prompt with its own *Save memories on close* toggle.
+on the next hook call.
 
 The encoders (`src/session/hooks/hook-encoder.ts`) matter: Claude and Codex
 silently IGNORE a top-level `additionalContext` — it must nest under

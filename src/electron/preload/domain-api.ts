@@ -837,7 +837,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       continueCommand?: string;
       helmPreambleForInterSession?: boolean;
       largeTextAsTempFile?: boolean;
-      saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
       overrunStopPercent?: number;
       cacheExpireMinutes?: number | null;
@@ -859,7 +858,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       continueCommand?: string;
       helmPreambleForInterSession?: boolean;
       largeTextAsTempFile?: boolean;
-      saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
       overrunStopPercent?: number;
       cacheExpireMinutes?: number | null;

@@ -218,6 +218,44 @@ describe('caller-profile MCP routing', () => {
     factory.dispose();
   });
 
+  it('answers a session that closes itself, with or without force, and force never passes a lock', async () => {
+    const { composition, ptyManager } = makeComposition();
+    const runtime = composition.getRequiredRuntime('1');
+    const service = createService(runtime, ptyManager);
+    const server = new LocalhostMcpServer(service, {
+      token: 'shared-secret',
+      port: 0,
+      resolveSessionIdentity: id => {
+        const session = runtime.sessionManager.getSession(id);
+        return session ? { id: session.id, name: session.name } : null;
+      },
+    }, ptyManager);
+    await server.start();
+    try {
+      for (const args of [{}, { force: true }]) {
+        const session = addSession(composition, '1', 'self');
+        runtime.sessionManager.updateSession('self', { lastPromptAt: Date.now() });
+        const response = await postMcp(
+          server.getAddress()!.port,
+          mintSessionAuthToken('shared-secret', session.id, session.name),
+          { name: 'session_close', arguments: { sessionId: 'self', ...args } },
+        );
+        expect(toolPayload(await response.json())).toEqual({ ok: true });
+        expect(runtime.sessionManager.hasSession('self')).toBe(false);
+      }
+      addSession(composition, '1', 'locked');
+      runtime.sessionManager.setSessionLocked('locked', true);
+      const refused = await postMcp(server.getAddress()!.port, 'shared-secret', {
+        name: 'session_close', arguments: { sessionId: 'locked', force: true },
+      });
+      expect(JSON.stringify(await refused.json())).toContain('is locked');
+      expect(runtime.sessionManager.hasSession('locked')).toBe(true);
+    } finally {
+      await server.close();
+      service.dispose();
+    }
+  });
+
   it('never falls back to profile one for an unknown session or unbound mobile identity', () => {
     const { composition } = makeComposition();
     const router = new ProfileMcpRouter(composition, { get: () => undefined } as never);

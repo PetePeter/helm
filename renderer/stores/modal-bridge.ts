@@ -361,7 +361,6 @@ export interface ToolEditorBridgeData {
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
-  saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
   /** The one cache timer: null = Default, 0 = Off, N = custom minutes. */
@@ -423,7 +422,6 @@ export function buildToolEditorOptions(values: Record<string, any>): {
   continueCommand?: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile?: boolean;
-  saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
   cacheExpireMinutes?: number | null;
@@ -461,7 +459,6 @@ export function buildToolEditorOptions(values: Record<string, any>): {
     env,
     helmPreambleForInterSession: values.helmPreambleForInterSession !== false,
     largeTextAsTempFile: Boolean(values.largeTextAsTempFile),
-    saveMemoriesOnClose: values.saveMemoriesOnClose !== false,
     disabledHookInjections: values.disabledHookInjections ?? [],
     overrunStopPercent: Number(values.overrunStopPercent) > 0 ? Number(values.overrunStopPercent) : 0,
     // Always stated: null = Default (clears the key), 0 = Off, N = custom minutes.

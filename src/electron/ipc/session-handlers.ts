@@ -15,8 +15,8 @@ import { keepWarmFor } from '../../session/keep-warmer.js';
 
 /** Helm's strip-and-reload actions, owned by the MCP control service (one implementation for MCP and UI). */
 export interface SessionActions {
-  /** The user's close: may first let the session save its memories (`closing: true`). */
-  close(sessionId: string): Promise<{ closing: boolean }>;
+  /** The user's close: at once, into the recycle bin. */
+  close(sessionId: string): Promise<unknown>;
   quickCompact(sessionId: string): Promise<unknown>;
   switchCli(sessionId: string, cliType: string): unknown;
   clone(sessionId: string, cliType?: string): unknown;
@@ -183,14 +183,13 @@ export function setupSessionHandlers(
       }
 
       if (!sessionActions) return { success: false, error: 'Session close is not available' };
-      // The one close path (HelmSessionService): it may first let the session save its memories.
-      const { closing } = await sessionActions.close(id);
-      if (closing) return { success: true, closing: true };
+      // The one close path (HelmSessionService), with its lock and factory checks.
+      await sessionActions.close(id);
 
       // A grid tile leaves with its session (GridController listens for the removal).
       if (sessionManager.hasSession(id)) sessionManager.removeSession(id);
 
-      return { success: true, closing: false };
+      return { success: true };
     } catch (error) {
       logger.error(`[Session] Close failed: ${error}`);
       return { success: false, error: String(error) };

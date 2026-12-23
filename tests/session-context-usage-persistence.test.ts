@@ -42,6 +42,20 @@ describe('session context usage persistence', () => {
     expect(loadSessions(file)[0]?.contextUsage).toBeUndefined();
   });
 
+  it('loads a record marked closing by an older version as a normal session and drops the mark on save', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'helm-session-retiring-'));
+    directories.push(directory);
+    const file = join(directory, 'sessions.yaml');
+    writeFileSync(file, YAML.stringify({ sessions: [{
+      id: 's1', name: 'worker', cliType: 'claude-code', processId: 1, lastPromptAt: 5, retiringAt: 7,
+    }] }));
+
+    const loaded = loadSessions(file);
+    expect(loaded).toEqual([expect.objectContaining({ id: 's1', name: 'worker', lastPromptAt: 5 })]);
+    saveSessions(loaded, file);
+    expect(YAML.parse(readFileSync(file, 'utf8')).sessions[0]).not.toHaveProperty('retiringAt');
+  });
+
   it('never persists or restores subscription quota snapshots', () => {
     const directory = mkdtempSync(join(tmpdir(), 'helm-session-quota-usage-'));
     directories.push(directory);

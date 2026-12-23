@@ -70,8 +70,6 @@ data class HelmSession(
     val locked: Boolean = false,
     /** Keep-warm pings run until switched off. */
     val keepWarm: Boolean = false,
-    /** Closing (saving memories before it exits): the row shows the red X, like the desktop. */
-    val retiring: Boolean = false,
     /** A pending direct scheduled task targets this session (desktop's 🕒). */
     val scheduled: Boolean = false,
     /** Desktop-clock epoch ms of the last prompt — the clock the cache windows count from. */
@@ -314,7 +312,6 @@ object SessionWire {
             frozen = summary.opt("frozen") == true,
             locked = summary.opt("locked") == true,
             keepWarm = summary.opt("keepWarm") == true,
-            retiring = summary.opt("retiring") == true,
             scheduled = summary.opt("scheduled") == true,
             lastPromptAtEpochMs = (summary.opt("lastPromptAtEpochMs") as? Number)?.toLong(),
             // 0 is Off, not the default; absent (an older desktop) is the 60 minute default.

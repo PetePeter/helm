@@ -349,7 +349,7 @@ describe('close gate', () => {
   it('refuses to close a branch session while its worktree exists, naming factory_merge', async () => {
     const { h, worker, sm } = await team();
     await expect(h.service.closeSession(worker.sessionId)).rejects.toThrow(/factory_merge/);
-    await expect(h.service.closeSession(sm.sessionId, { force: true })).rejects.toThrow(/worktree/);
+    await expect(h.service.closeSession(sm.sessionId)).rejects.toThrow(/worktree/);
     expect(h.sessions.has(worker.sessionId)).toBe(true);
   });
 
@@ -357,8 +357,8 @@ describe('close gate', () => {
     const { h, sm, plan, worker } = await team();
     const adhoc = h.service.spawnCli('claude-code', h.workDir, 'Plain', {});
     const reviewer = await h.service.factorySpawn(sm.sessionId, { planId: plan.humanId!, roleId: 'reviewer', cliTypeId: 'claude-code', reviewOf: worker.sessionId });
-    await expect(h.service.closeSession(adhoc.id, { force: true })).resolves.toMatchObject({ ok: true });
-    await expect(h.service.closeSession(reviewer.sessionId, { force: true })).resolves.toMatchObject({ ok: true });
+    await expect(h.service.closeSession(adhoc.id)).resolves.toMatchObject({ ok: true });
+    await expect(h.service.closeSession(reviewer.sessionId)).resolves.toMatchObject({ ok: true });
     // It stood in the worker's worktree: that stays.
     expect(existsSync(worker.worktree!.path)).toBe(true);
   });
@@ -368,6 +368,7 @@ describe('close gate', () => {
     const deps: McpToolDispatcherDeps = { service: h.service, setPlanStateWithValidation: () => ({}), completePlanWithValidation: () => ({}) };
     // The parent is inside the seal, so it reaches the close gate; a session outside the factory is stopped by the seal first.
     await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: sm.sessionId })).rejects.toThrow(/factory_merge/);
+    await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId, force: true }, { sessionId: sm.sessionId })).rejects.toThrow(/factory_merge/);
     await expect(callMcpTool(deps, 'session_close', { sessionId: worker.sessionId }, { sessionId: 'x' })).rejects.toThrow(/only its factory manager is reachable/);
   });
 });

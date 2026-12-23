@@ -124,7 +124,6 @@ describe('buildToolEditorOptions', () => {
       env: [{ name: 'API_KEY', value: 'secret', mode: 'append' }],
       helmPreambleForInterSession: false,
       largeTextAsTempFile: true,
-      saveMemoriesOnClose: true,
       disabledHookInjections: [],
       overrunStopPercent: 0,
       mouseTracking: true,

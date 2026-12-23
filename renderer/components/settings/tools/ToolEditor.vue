@@ -84,7 +84,6 @@ export interface ToolEditorData {
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
-  saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
   /** The one cache timer: absent/null = Default, 0 = Off, N = custom minutes. */
@@ -120,7 +119,6 @@ export interface ToolEditorValues {
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
-  saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
   /** null = Default (60), 0 = Off, N >= 1 = custom minutes. */
@@ -167,14 +165,10 @@ const helmPreambleForInterSession = ref(true);
 const largeTextAsTempFile = ref(false);
 /** Suggested ETA overrun threshold when the watchdog is first ticked. */
 const DEFAULT_OVERRUN_PERCENT = 50;
-const saveMemoriesOnClose = ref(true);
 const disabledHookInjections = ref<string[]>([]);
-/**
- * closeSaveMemories is a PTY prompt with its own toggle above, not a hook injection. A factory
- * variant has no row: its base injection's switch turns both wordings on and off.
- */
+/** A factory variant has no row: its base injection's switch turns both wordings on and off. */
 const FACTORY_VARIANT_IDS = new Set<string>(Object.values(FACTORY_VARIANTS));
-const HOOK_INJECTION_ROWS = HOOK_INJECTION_DEFINITIONS.filter(item => item.id !== 'closeSaveMemories' && !FACTORY_VARIANT_IDS.has(item.id));
+const HOOK_INJECTION_ROWS = HOOK_INJECTION_DEFINITIONS.filter(item => !FACTORY_VARIANT_IDS.has(item.id));
 const HOOK_INJECTION_GROUPS = [...new Set(HOOK_INJECTION_ROWS.map(item => item.group))]
   .map(group => ({ group, items: HOOK_INJECTION_ROWS.filter(item => item.group === group) }));
 function injectionOnCount(items: ReadonlyArray<{ id: string }>): number {
@@ -473,7 +467,6 @@ function initForm(): void {
   renameCommand.value = d.renameCommand ?? '';
   helmPreambleForInterSession.value = d.helmPreambleForInterSession !== false;
   largeTextAsTempFile.value = Boolean(d.largeTextAsTempFile);
-  saveMemoriesOnClose.value = d.saveMemoriesOnClose !== false;
   disabledHookInjections.value = [...(d.disabledHookInjections ?? [])];
   overrunWatchdog.value = (d.overrunStopPercent ?? 0) > 0;
   overrunPercent.value = d.overrunStopPercent || DEFAULT_OVERRUN_PERCENT;
@@ -578,7 +571,6 @@ function collectValues(): ToolEditorValues {
     renameCommand: renameCommand.value,
     ...(helmPreambleForInterSession.value !== true ? { helmPreambleForInterSession: helmPreambleForInterSession.value } : {}),
     largeTextAsTempFile: largeTextAsTempFile.value,
-    saveMemoriesOnClose: saveMemoriesOnClose.value,
     disabledHookInjections: [...disabledHookInjections.value],
     overrunStopPercent: overrunWatchdog.value && overrunPercent.value > 0 ? overrunPercent.value : 0,
     cacheExpireMinutes: cacheMode.value === 'off' ? 0 : cacheMode.value === 'custom' ? cacheMinutes.value : null,
@@ -753,9 +745,6 @@ onMounted(async () => {
 
         <fieldset class="te-section">
           <legend class="te-section__legend">Session behaviour</legend>
-          <ToggleRow v-model="saveMemoriesOnClose" label="Save memories when a session is closed">
-            <template #hint>Closing first asks the LLM to save key memories, then it closes itself (or after 5 minutes). Close it again to close at once.</template>
-          </ToggleRow>
           <ToggleRow v-model="overrunWatchdog" label="Stop a session that overruns its own ETA">
             <template #hint>Sends the Stop action (Esc burst) and asks whether it is stuck: if so, it asks its orchestrator, else the session that created it, else you. Once per estimate.</template>
           </ToggleRow>

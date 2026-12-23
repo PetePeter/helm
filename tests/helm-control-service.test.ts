@@ -1366,7 +1366,7 @@ describe('HelmControlService.closeSession', async () => {
 
     expect(ptyManager.kill).toHaveBeenCalledWith('s1');
     expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
-    expect(result).toEqual({ ok: true, closing: false });
+    expect(result).toEqual({ ok: true });
   });
 
   it('accepts both sessionId and session name', async () => {
@@ -1380,7 +1380,7 @@ describe('HelmControlService.closeSession', async () => {
 
     expect(ptyManager.kill).toHaveBeenCalledWith('s1');
     expect(sessionManager.removeSession).toHaveBeenCalledWith('s1', { skipCloseGuard: true });
-    expect(result).toEqual({ ok: true, closing: false });
+    expect(result).toEqual({ ok: true });
   });
 
   it('throws when session not found', async () => {
@@ -1409,7 +1409,7 @@ describe('HelmControlService.closeSession', async () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('Failed to kill PTY for session s1:'),
     );
-    expect(result).toEqual({ ok: true, closing: false });
+    expect(result).toEqual({ ok: true });
   });
 });
 

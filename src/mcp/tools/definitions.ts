@@ -1620,13 +1620,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_close',
     title: 'Close Session',
-    description: 'Close a session (it lands in the recycle bin). Accepts sessionId or session name. A CLI session whose type has "save memories on close" on is first asked to save key memories and close itself — the reply then says closing: true; closing it again, or force: true, closes it at once. Asked to save memories ([HELM_CLOSING])? Call this on your own session when done.',
+    description: 'Close a session at once (it lands in the recycle bin). Accepts sessionId or session name; you may close your own session. Refused for a locked session and for a factory member that still has its worktree.',
     inputSchema: {
       type: 'object',
       properties: {
         sessionId: { type: 'string' },
         name: { type: 'string' },
-        force: { type: 'boolean', description: 'Close now, skipping the save-memories step.' },
+        force: { type: 'boolean', description: 'Accepted for older callers; has no effect. Every close is immediate, and the lock and factory checks always apply.' },
       },
       required: [],
       additionalProperties: false,

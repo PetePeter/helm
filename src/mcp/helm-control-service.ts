@@ -219,8 +219,6 @@ export interface SessionSummary {
   locked?: boolean;
   /** Keep-warm is on (absent when off). */
   keepWarm?: boolean;
-  /** Closing (saving memories before it exits); only the user's own surfaces see such rows. */
-  retiring?: boolean;
   /** A pending direct scheduled task targets this session (absent when none). */
   scheduled?: boolean;
   /** The session's mission TL;DR, who set it, and when (epoch ms). */
@@ -1688,8 +1686,8 @@ export class HelmControlService extends EventEmitter {
   // Session lifecycle
   // ---------------------------------------------------------------------------
 
-  listSessions(dirPath?: string, projectId?: string, options?: { includeRetiring?: boolean }) {
-    return this.nameRemoteMachines(this.sessionService.listSessions(dirPath, projectId, options));
+  listSessions(dirPath?: string, projectId?: string) {
+    return this.nameRemoteMachines(this.sessionService.listSessions(dirPath, projectId));
   }
 
   /**
@@ -1702,11 +1700,10 @@ export class HelmControlService extends EventEmitter {
     cursor: SessionFeedCursor | null,
     dirPath?: string,
     projectId?: string,
-    options?: { includeRetiring?: boolean },
   ): SessionListChanges {
     const feed = this.sessionChangeFeed;
     const delta = feed.since(cursor);
-    const sessions = this.listSessions(dirPath, projectId, options);
+    const sessions = this.listSessions(dirPath, projectId);
     if (delta.full) return { epoch: feed.epoch, seq: feed.seq, full: true, sessions, removed: [] };
     const changed = new Set(delta.changed);
     return {
@@ -2205,8 +2202,8 @@ export class HelmControlService extends EventEmitter {
     return this.sessionService.renameSession(sessionRef, name);
   }
 
-  closeSession(sessionRef: string, options: { force?: boolean } = {}) {
-    return this.sessionService.closeSession(sessionRef, options);
+  closeSession(sessionRef: string) {
+    return this.sessionService.closeSession(sessionRef);
   }
 
   setSessionLocked(sessionRef: string, locked: boolean) {

@@ -81,8 +81,8 @@ function dropLegacyTelegramKeys(raw: Record<string, unknown>): boolean {
   return changed;
 }
 
-/** Drop the retired auto-memory and dreaming settings and hook text by their exact keys. */
-function dropRetiredMemoryKeys(raw: Record<string, unknown>): boolean {
+/** Drop retired settings and hook texts (auto memory, dreaming, save memories on close) by their exact keys. */
+function dropRetiredKeys(raw: Record<string, unknown>): boolean {
   let changed = false;
   for (const key of ['autoMemory', 'dreaming']) {
     if (!hasOwn(raw, key)) continue;
@@ -90,8 +90,9 @@ function dropRetiredMemoryKeys(raw: Record<string, unknown>): boolean {
     changed = true;
   }
   const hookInjections = asRecord(raw.hookInjections);
-  if (hasOwn(hookInjections, 'ideasPrompt')) {
-    delete hookInjections!.ideasPrompt;
+  for (const id of ['ideasPrompt', 'closeSaveMemories']) {
+    if (!hasOwn(hookInjections, id)) continue;
+    delete hookInjections![id];
     changed = true;
   }
   return changed;
@@ -113,7 +114,7 @@ export class SettingsManager {
     }
     const needsOnboardingMigration = settings.onboardingCompleted === undefined;
     const droppedLegacyKeys = dropLegacyTelegramKeys(settings as unknown as Record<string, unknown>);
-    const droppedRetiredKeys = dropRetiredMemoryKeys(settings as unknown as Record<string, unknown>);
+    const droppedRetiredKeys = dropRetiredKeys(settings as unknown as Record<string, unknown>);
     const normalized = this.normalize(settings);
     // Bundled fresh-install settings explicitly contain false. An older user
     // settings file does not, so migrate it as completed rather than showing a

@@ -31,9 +31,6 @@ import { describeQuotaUsage, type SessionQuotaUsageSnapshot } from '../../sessio
 import { sharedTranscriptUsageCache, type TranscriptUsageCache } from '../../session/transcript-usage-cache.js';
 import type { TranscriptUsageResult } from '../../session/transcript-usage.js';
 import { buildHelmMsgEnvelope } from '../../session/intersession-directive.js';
-import { SessionRetirer } from '../../session/session-retirer.js';
-import { deliverPromptSequenceToSession } from '../../session/sequence-delivery.js';
-import { renderHookInjection } from '../../session/hooks/hook-injections.js';
 import { ADHOC_ROLE_ID, type RoleManager } from '../../session/role-manager.js';
 import { TerminalReadLimiter } from '../terminal-read-limiter.js';
 import { isShellCliType } from '../../session/hooks/hook-providers.js';
@@ -64,7 +61,6 @@ export class HelmSessionService {
   private readonly gitBranchResolver = new GitBranchResolver();
   /** Runtime session groups (optional overlay on top of project grouping). */
   private runtimeGroupManager: RuntimeGroupManager | null = null;
-  private readonly retirer: SessionRetirer;
   private etaTracker: EtaTracker | null = null;
   private apiContextSizeLookup?: (sessionId: string) => ApiSessionContextSize;
   private sessionTodosLookup?: (sessionId: string) => SessionTodo[];
@@ -79,20 +75,12 @@ export class HelmSessionService {
     private readonly transcriptUsage: TranscriptUsageCache = sharedTranscriptUsageCache,
   ) {
     this.planService = new HelmSessionPlanService(sessionManager, planManager, configLoader);
-    this.retirer = new SessionRetirer({
-      sessionManager,
-      send: (sessionId, text) => deliverPromptSequenceToSession({ sessionId, text, ptyManager, sessionManager, configLoader }).then(() => undefined),
-      cliConfig: cliType => configLoader.getCliTypeEntry(cliType),
-      hardClose: session => this.killAndRemove(session),
-      prompt: () => renderHookInjection('closeSaveMemories', {}, configLoader.getHookInjectionOverrides()),
-    });
   }
 
   private readonly terminalReads = new TerminalReadLimiter();
 
   dispose(): void {
     this.unwatchContext();
-    this.retirer.dispose();
   }
 
   /**
@@ -229,13 +217,10 @@ export class HelmSessionService {
     return this.runtimeGroupManager;
   }
 
-  /** `includeRetiring` is for the user's own surfaces (the phone), which show a closing row with the red X. */
-  listSessions(dirPath?: string, projectId?: string, { includeRetiring = false } = {}): SessionSummary[] {
+  listSessions(dirPath?: string, projectId?: string): SessionSummary[] {
     return this.sessionManager
       .getAllSessions()
       .filter((session) => {
-        // Closing (saving its memories): gone for other LLMs, which must not address it.
-        if (session.retiringAt !== undefined && !includeRetiring) return false;
         if (!dirPath && !projectId) return true;
         if (projectId) return session.projectId === projectId;
         if (!dirPath) return false;
@@ -539,19 +524,18 @@ export class HelmSessionService {
   }
 
   /**
-   * The user's (and session_close's) close: a CLI session first saves its
-   * memories and closes itself — `closing: true` while it does. A second close,
-   * or `force`, closes at once (docs/session-close-memories.md).
+   * The user's (and session_close's) close: at once, into the recycle bin.
+   * Refused for a locked session or by the close gate (a factory member with a worktree).
    */
-  async closeSession(sessionRef: string, options: { force?: boolean } = {}): Promise<{ ok: true; closing: boolean }> {
+  async closeSession(sessionRef: string): Promise<{ ok: true }> {
     const session = this.requireClosable(sessionRef);
     const blocked = this.closeGate?.(session);
     if (blocked) throw new Error(blocked);
-    const outcome = await this.retirer.close(session, options);
-    return { ok: true, closing: outcome === 'retiring' };
+    this.killAndRemove(session);
+    return { ok: true };
   }
 
-  /** Kill and remove now — Helm's own closes (switch CLI, force restart) and the retirer's last step. */
+  /** Kill and remove now — Helm's own closes (switch CLI, force restart), which skip the close gate. */
   hardCloseSession(sessionRef: string): { ok: true } {
     this.killAndRemove(this.requireClosable(sessionRef));
     return { ok: true };
@@ -564,7 +548,7 @@ export class HelmSessionService {
       logger.warn(`[HelmControlService] Failed to kill PTY for session ${session.id}: ${killError}`);
     }
     if (this.sessionManager.hasSession(session.id)) {
-      // Helm's own close (merge, rollback, switch CLI, the retirer's last step): the user-facing guard already had its say.
+      // Helm's own close (merge, rollback, switch CLI), or a close the gate let through: the user-facing guard already had its say.
       this.sessionManager.removeSession(session.id, { skipCloseGuard: true });
     }
   }
@@ -719,7 +703,6 @@ export class HelmSessionService {
       ...(session.locked ? { locked: true } : {}),
       ...(session.frozen ? { frozen: true } : {}),
       ...(session.keepWarm ? { keepWarm: true } : {}),
-      ...(session.retiringAt !== undefined ? { retiring: true } : {}),
       ...(this.scheduledSessionLookup?.(session.id) ? { scheduled: true } : {}),
       ...(session.lastPromptAt != null ? { lastPromptAtEpochMs: session.lastPromptAt } : {}),
       // Phone wire: one timer; cacheWarnMinutes mirrors it for installed phone builds.

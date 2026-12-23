@@ -51,8 +51,6 @@ export interface Session {
   /** Hide from the local Session List while keeping the session alive. */
   hidden?: boolean;
   frozen?: boolean;
-  /** Saving its memories before it closes itself (SessionRetirer): struck through. */
-  retiringAt?: number;
   /** The session's mission TL;DR (docs/mission-statement.md). Untrusted when setBy is 'ai'. */
   mission?: { text: string; setBy: 'user' | 'ai'; setAt: number };
   /** Persisted mission-bar height in px. */

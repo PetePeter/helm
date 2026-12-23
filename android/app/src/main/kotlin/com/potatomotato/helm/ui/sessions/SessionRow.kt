@@ -131,14 +131,6 @@ fun SessionRow(
                             Text(text = it, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                         session.factory?.let { FactoryMarkers(it) }
-                        if (session.retiring) {
-                            Text(
-                                text = stringResource(R.string.session_retiring_glyph),
-                                color = HelmColors.Danger,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                            )
-                        }
                         // Age keeps a fixed width so times line up down the list.
                         Text(
                             text = age.orEmpty(),

@@ -710,11 +710,9 @@ export async function callMcpTool(
         const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
         // `since` present — even unreadable — asks for the delta shape; absent
         // keeps the plain array every existing caller expects.
-        // The phone is the user: it sees a closing row (red X); LLMs never do.
-        const options = { includeRetiring: isMobileSessionId(authContext.sessionId) };
         return args.since === undefined
-          ? service.listSessions(dirPath, projectId, options)
-          : service.listSessionChanges(parseSessionFeedCursor(args.epoch, args.since), dirPath, projectId, options);
+          ? service.listSessions(dirPath, projectId)
+          : service.listSessionChanges(parseSessionFeedCursor(args.epoch, args.since), dirPath, projectId);
       }
       case 'recycle_bin_search': {
         const limit = args.limit;
@@ -1039,7 +1037,7 @@ export async function callMcpTool(
           authContext.sessionId,
         );
       case 'session_close':
-        return service.closeSession(asString(args.sessionId ?? args.name, 'sessionId or name is required'), { force: args.force === true });
+        return service.closeSession(asString(args.sessionId ?? args.name, 'sessionId or name is required'));
       case 'helm_restart': {
         // Server-derived identity: the handover gate keys on the session that
         // is actually asking for the restart, never a client-supplied ref.

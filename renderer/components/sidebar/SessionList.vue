@@ -61,7 +61,6 @@ interface SessionListGroupSession {
   createdByPeerId?: string;
   locked?: boolean;
   frozen?: boolean;
-  retiringAt?: number;
   lastPromptAt?: number;
   keepWarm?: boolean;
   eta?: SessionEta;

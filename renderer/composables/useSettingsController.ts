@@ -245,7 +245,6 @@ export function useSettingsController(options: {
       contextLimits: value?.contextLimits ?? null,
       keepWarmPrompt: value?.keepWarmPrompt ?? '',
       bindingProfileId: value?.bindingProfileId ?? '',
-      saveMemoriesOnClose: value?.saveMemoriesOnClose !== false,
       disabledHookInjections: value?.disabledHookInjections ?? [],
       overrunStopPercent: value?.overrunStopPercent ?? 0,
       cacheExpireMinutes: value?.cacheExpireMinutes ?? null,
@@ -376,7 +375,6 @@ export function useSettingsController(options: {
       renameCommand: '',
       helmPreambleForInterSession: true,
       largeTextAsTempFile: false,
-      saveMemoriesOnClose: true,
       disabledHookInjections: [],
       overrunStopPercent: 0,
       // A ComfyUI tool has no prompt cache: its timer starts Off.
