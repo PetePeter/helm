@@ -27,6 +27,7 @@ import * as factoryGit from '../../session/factory-git.js';
 import { factoryRepoDir } from '../../session/factory-repos.js';
 import { huddleLeadFor, huddleWorkerBrief, joinedBranches, joinedBranchesWithWork, joinedBranchHasWork, joinedWorktreeRefusal, planHuddle } from '../../session/plan-huddle.js';
 import { noteTakenPart, PART_TEXT_MAX, settlePart, type Notebook } from '../../session/plan-notes/part-note.js';
+import { HuddleRequests } from '../../session/huddle-requests.js';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
@@ -111,6 +112,8 @@ export interface FactoryServiceDeps {
   factories: () => FactoryManager | null;
   resolveCliTypeId: (ref: string) => string | null;
   claimPlan: (sessionId: string, planId: string) => void;
+  /** Write one open question into the notebook of the session's plan; returns the note's id. */
+  addQuestion: (sessionId: string, question: string) => string;
   /** The plans' notebook, or null when this profile has none. */
   notebook: () => Notebook | null;
   /** Are the CLI type's hooks installed? Without them a role's path rules do not exist. */
@@ -190,7 +193,17 @@ export class HelmFactoryService {
   /** caller:child pairs already promised an idle notice, so a retry loop does not stack them. */
   private readonly idleNotices = new Set<string>();
 
+  /** Workers asking for a huddle: factory_huddle_request and factory_huddle_decline. */
+  readonly huddleRequests: HuddleRequests;
+
   constructor(private readonly deps: FactoryServiceDeps) {
+    this.huddleRequests = new HuddleRequests({
+      factories: deps.factories, planManager: deps.planManager, addQuestion: deps.addQuestion, message: deps.messageSession, now: deps.now,
+      getSession: id => deps.sessionManager.getSession(id), isWorker: session => this.isWorker(session),
+    });
+    const sweepHuddleRequests = () => this.huddleRequests.queueSweep();
+    (deps.planManager as { on?: PlanManager['on'] }).on?.('plan:changed', sweepHuddleRequests);
+    (deps.sessionManager as { on?: SessionManager['on'] }).on?.('sessions:restored', sweepHuddleRequests);
     // Every way a session goes (close, crash, merge, rollback) ends in this event.
     (deps.sessionManager as { on?: SessionManager['on'] }).on?.('session:removed', (event: SessionRemovedEvent) => {
       const session = event.session;
@@ -436,6 +449,7 @@ export class HelmFactoryService {
       at: Date.now(), kind: 'spawn', text: `${caller.name} started ${spawned} (${result.roleId})${params.stallReason ? ': ' + params.stallReason.trim() : ''}`,
       sessionId: result.sessionId, ...(result.planId ? { planId: result.planId } : {}),
     });
+    if (params.joinHuddle && result.planId) this.huddleRequests.joined(factory.id, result.planId);
     // A member working a sequence makes it the factory's: it stays counted after the member closes.
     const sequenceId = result.planId ? this.deps.planManager.getItem(result.planId)?.sequenceId : this.deps.sessionManager.getSession(result.sessionId)?.factorySequenceId;
     if (sequenceId && this.factories().addSequence(factory.id, sequenceId)) {

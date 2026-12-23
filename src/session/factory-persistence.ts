@@ -3,6 +3,7 @@ import * as YAML from 'yaml';
 import { logger } from '../utils/logger.js';
 import { FACTORY_PUSH_STATES, type Factory } from '../types/factory.js';
 import { isFactoryEvent } from './factory-event-log.js';
+import { isHuddleRequest } from './huddle-requests.js';
 import { atomicWriteFileSync, isRecord } from './persistence-utils.js';
 
 export function saveFactories(factories: readonly Factory[], filePath: string): void {
@@ -49,10 +50,10 @@ function isFactory(value: unknown): value is Factory {
     && (value.uatRounds === undefined || isRecord(value.uatRounds));
 }
 
-/** The ask, merge and event lists are display state: a malformed entry is dropped with a warning, never the factory with it. */
+/** The ask, huddle request, merge and event lists are display state: a malformed entry is dropped with a warning, never the factory with it. */
 function dropBadEntries(value: unknown): unknown {
   if (!isRecord(value)) return value;
-  const keep = (key: 'asks' | 'settledAsks' | 'merges' | 'events', valid: (entry: unknown) => boolean): Record<string, unknown> => {
+  const keep = (key: 'asks' | 'settledAsks' | 'huddleRequests' | 'merges' | 'events', valid: (entry: unknown) => boolean): Record<string, unknown> => {
     const list = value[key];
     if (list === undefined) return {};
     const good = Array.isArray(list) ? list.filter(valid) : [];
@@ -60,8 +61,8 @@ function dropBadEntries(value: unknown): unknown {
     if (dropped) logger.warn(`[Factory] Dropped ${dropped} malformed ${key} entr${dropped === 1 ? 'y' : 'ies'} of factory ${String(value.id)}`);
     return good.length ? { [key]: good } : {};
   };
-  const { asks: _asks, settledAsks: _settled, merges: _merges, events: _events, ...rest } = value;
-  return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled), ...keep('merges', isMerge), ...keep('events', isFactoryEvent) };
+  const { asks: _asks, settledAsks: _settled, huddleRequests: _huddles, merges: _merges, events: _events, ...rest } = value;
+  return { ...rest, ...keep('asks', isPending), ...keep('settledAsks', isSettled), ...keep('huddleRequests', isHuddleRequest), ...keep('merges', isMerge), ...keep('events', isFactoryEvent) };
 }
 
 /** Before conflicts were logged, every merge entry was a landed merge and carried no state. */

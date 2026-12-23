@@ -48,6 +48,7 @@ import { FACTORY_POOL_ROLES, type FactoryContextLimits, type FactoryPoolRole, ty
 import type { Factory, FactoryStatus, FactorySummary, QuotaAccountView, RoleDefinition, RoleUsage } from '../types/factory.js';
 import { quotaCapVerdict } from '../session/quota-cap.js';
 import { HelmFactoryService, type FactoryMergeResult, type FactorySyncResult, type FactorySpawnParams, type FactorySpawnResult } from './services/helm-factory-service.js';
+import type { HuddleDeclineGround, HuddleRequestInput } from '../session/huddle-requests.js';
 import { UNTRUSTED_PAYLOAD_NOTE } from '../session/mqtt-trigger.js';
 import type { CreateMqttRuleParams, MqttRule, MqttTopicInfo, UpdateMqttRuleParams } from '../types/mqtt-trigger.js';
 import { HelmProjectService } from './services/helm-project-service.js';
@@ -554,6 +555,7 @@ export class HelmControlService extends EventEmitter {
       factories: () => this.factoryManager,
       resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
+      addQuestion: (sessionId, question) => this.createMemory(sessionId, { kind: 'question', tldr: question, content: question }).id,
       notebook: () => this.memoryManager && this.notePool ? { memory: this.memoryManager, pool: this.notePool } : null,
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
@@ -2140,6 +2142,14 @@ export class HelmControlService extends EventEmitter {
 
   factoryAsk(callerSessionId: string | undefined, input: { question: string; why: string; options?: string[] }) {
     return this.factoryService.ask(callerSessionId, input);
+  }
+
+  factoryHuddleRequest(callerSessionId: string | undefined, input: HuddleRequestInput) {
+    return this.factoryService.huddleRequests.ask(callerSessionId, input);
+  }
+
+  factoryHuddleDecline(callerSessionId: string | undefined, input: { planId: string; because: HuddleDeclineGround; detail: string }) {
+    return this.factoryService.huddleRequests.decline(callerSessionId, input);
   }
 
   factoryAddSequence(callerSessionId: string | undefined, factoryId: string, sequenceId: string) {

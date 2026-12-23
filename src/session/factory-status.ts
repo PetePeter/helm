@@ -8,6 +8,7 @@ import type { SessionInfo } from '../types/session.js';
 import type { PlanItem } from '../types/plan.js';
 import { ADHOC_ROLE_ID, FACTORY_MANAGER_ROLE_ID, SEQUENCE_MANAGER_ROLE_ID } from './role-manager.js';
 import { samePath, worktreeRoot } from './factory-git.js';
+import { huddleRequestNodes } from './huddle-requests.js';
 import { factoryEvents } from './factory-event-log.js';
 import { worstFactoryCap, type FactoryCap } from './quota-cap.js';
 
@@ -71,6 +72,7 @@ function nodeFor(factory: Factory, source: FactoryStatusSource): FactoryNode {
     cap: worstFactoryCap(members.flatMap(s => source.accountCap?.(s) ?? [])),
     asks: (factory.asks ?? []).map(ask => ({ ...ask })),
     settledAsks: (factory.settledAsks ?? []).map(ask => ({ ...ask })),
+    ...huddleRequestNodes(factory, id => source.sessions.find(s => s.id === id)?.name),
     merges: (factory.merges ?? []).map(merge => ({ ...merge })),
     events: factoryEvents(factory, id => members.find(s => s.id === id)?.name),
     members: roots.map(memberNode),

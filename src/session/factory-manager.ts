@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { appendEvent } from './factory-event-log.js';
 import { normalizeToolPools } from './factory-tool-pools.js';
 import { normalizeFactoryContextLimits } from './context-limits.js';
-import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, MAX_UAT_EVERY, type Factory, type FactoryEvent, type FactoryMerge, type FactoryMergeLanded, type FactoryPending, type FactoryUatRound } from '../types/factory.js';
+import { DEFAULT_MAX_WORKERS, MAX_FACTORY_WORKERS, MAX_UAT_EVERY, type Factory, type FactoryEvent, type FactoryHuddleRequest, type FactoryMerge, type FactoryMergeLanded, type FactoryPending, type FactoryUatRound } from '../types/factory.js';
 
 /** The note on an ask the user answered without the asker calling factory_settle. */
 export const ANSWERED_OUTSIDE = 'answered outside factory_ask';
@@ -250,14 +250,22 @@ export class FactoryManager extends EventEmitter {
     return settled;
   }
 
-  /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. */
-  clearPendingForSession(sessionId: string): boolean {
-    return this.mapAsks(sessionId, () => null);
+  /** Replace the open huddle requests (session/huddle-requests.ts decides them); an empty list is not stored. */
+  setHuddleRequests(id: string, requests: readonly FactoryHuddleRequest[]): void {
+    const { huddleRequests: _old, ...rest } = this.mustGet(id);
+    this.put(requests.length ? { ...rest, huddleRequests: [...requests] } : rest);
   }
 
-  /** A session was replaced by another (CLI switch): the question it asked is the replacement's to settle. */
+  /** The session that asked has gone (closed, crashed, removed): it can never settle its ask, so the ask is dropped. Its huddle request goes with it. */
+  clearPendingForSession(sessionId: string): boolean {
+    const huddles = this.mapHuddleRequests(sessionId, () => []);
+    return this.mapAsks(sessionId, () => null) || huddles;
+  }
+
+  /** A session was replaced by another (CLI switch): the question or huddle request it made is the replacement's. */
   movePending(fromSessionId: string, toSessionId: string): boolean {
-    return this.mapAsks(fromSessionId, ask => ({ ...ask, sessionId: toSessionId }));
+    const huddles = this.mapHuddleRequests(fromSessionId, request => [{ ...request, sessionId: toSessionId }]);
+    return this.mapAsks(fromSessionId, ask => ({ ...ask, sessionId: toSessionId })) || huddles;
   }
 
   /** A factory with live sessions is still running work; deleting it would orphan them. */
@@ -302,6 +310,12 @@ export class FactoryManager extends EventEmitter {
     }
     if (touched) this.changed();
     return touched;
+  }
+
+  private mapHuddleRequests(sessionId: string, map: (request: FactoryHuddleRequest) => FactoryHuddleRequest[]): boolean {
+    const touched = [...this.factories.values()].filter(factory => factory.huddleRequests?.some(request => request.sessionId === sessionId));
+    for (const { id, huddleRequests } of touched) this.setHuddleRequests(id, huddleRequests!.flatMap(request => request.sessionId === sessionId ? map(request) : [request]));
+    return touched.length > 0;
   }
 
   private put(factory: Factory): Factory {

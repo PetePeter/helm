@@ -61,6 +61,8 @@ export interface Factory {
   asks?: FactoryPending[];
   /** The last few settled asks, oldest first (capped; see SETTLED_ASKS_KEPT). */
   settledAsks?: FactorySettledAsk[];
+  /** Workers waiting for their manager to add workers to their plan, at most one per plan, oldest first (session/huddle-requests.ts). */
+  huddleRequests?: FactoryHuddleRequest[];
   /** Paused by the user: factory_spawn and factory_merge are refused; running workers carry on. Separate from the quota cap. */
   paused?: boolean;
   /** The last few merges Helm made (factory_merge), oldest first (capped; see MERGES_KEPT). */
@@ -165,6 +167,21 @@ export interface FactoryPending {
   options?: string[];
 }
 
+/** A lead worker's open request for a huddle. Ends when answered, or when its plan or worker is gone. */
+export interface FactoryHuddleRequest {
+  planId: string;
+  /** The plan's P-id, what factory_spawn is called with. */
+  plan: string;
+  /** The worker that asked. */
+  sessionId: string;
+  /** How many workers it still waits for. */
+  workers: number;
+  why: string;
+  /** What there is to find out: notes in the plan's notebook. */
+  noteIds: string[];
+  at: number;
+}
+
 /** A settled ask: when, and the manager's note of the answer, if it gave one. */
 export interface FactorySettledAsk extends FactoryPending {
   settledAt: number;
@@ -254,6 +271,8 @@ export interface FactoryNode {
   /** Open asks, oldest first; empty when nobody is waiting. */
   asks: FactoryPending[];
   settledAsks: FactorySettledAsk[];
+  /** Open huddle requests with the name of who asked, oldest first; absent when there are none. */
+  huddleRequests?: Array<FactoryHuddleRequest & { askedBy: string }>;
   /** Recent merges, oldest first. */
   merges: FactoryMerge[];
   /** The event log, newest first: derived merge/ask events plus the recorded ones (capped; see EVENTS_KEPT). */

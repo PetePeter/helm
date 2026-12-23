@@ -4,6 +4,8 @@ import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
 import { TRIED_TEXT_MAX } from '../../session/plan-notes/note-pool.js';
 import { MEMORY_KINDS, MEMORY_READ_KINDS } from '../../types/memory.js';
 import { EVIDENCE_QUOTE_MAX, NOTE_FILES_MAX, NOTE_TEXT_MAX } from '../../session/memory-kind-policy.js';
+import { HUDDLE_DECLINE_GROUNDS } from '../../session/huddle-requests.js';
+import { HUDDLE_MAX_WORKERS } from '../../session/plan-huddle.js';
 
 const HANDOVER_HINT = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
 const PLAN_SIZE_HINT = PLAN_SIZES.map((size) => `${size} ${PLAN_SIZE_EFFORT[size]}`).join(', ');
@@ -2032,7 +2034,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_status',
     title: 'Factory Status',
-    description: 'The Software Factory tree as data: per factory its settings, worker and ready-plan counts, the question it is waiting on (if any), and its members nested by who spawned whom (factory manager -> sequence managers -> workers; attached ad hoc sessions are roots). Live state (activity, mission, ETA) is not repeated: look sessions up with session_get.',
+    description: 'The Software Factory tree as data: per factory its settings, worker and ready-plan counts, the question it is waiting on (if any), open huddle requests (who asked, why, how many workers are still wanted), and its members nested by who spawned whom (factory manager -> sequence managers -> workers; attached ad hoc sessions are roots). Live state (activity, mission, ETA) is not repeated: look sessions up with session_get.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' }, factoryId: { type: 'string' } },
@@ -2057,6 +2059,36 @@ export const MCP_TOOLS: McpTool[] = [
         options: { type: 'array', items: { type: 'string' }, description: 'Suggested answers, if there are clear ones.' },
       },
       required: ['question', 'why'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_huddle_request',
+    title: 'Ask for a Huddle',
+    description: 'Factory worker only, and only the lead (first) worker of a plan: ask your manager to put more workers on YOUR plan. It starts nothing by itself. The questions go into the plan\'s notebook as notes of kind question, and your manager gets one message. With no free worker slot the request waits in factory_status until it is answered. Keep working meanwhile. One open request per plan. Your manager declines only for limits, quota, or parts that edit the same files, and then tells you why.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        why: { type: 'string', description: 'Why one worker is not enough. The user sees this too.' },
+        workers: { type: 'integer', minimum: 1, maximum: HUDDLE_MAX_WORKERS - 1, description: `How many MORE workers; a plan takes at most ${HUDDLE_MAX_WORKERS} with you.` },
+        questions: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The open questions or separate parts, one each, so that each can be taken by one worker.' },
+      },
+      required: ['why', 'workers', 'questions'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'factory_huddle_decline',
+    title: 'Decline a Huddle',
+    description: 'For the manager of a worker that called factory_huddle_request: end its request and tell it why. Decline only on one of the listed grounds; with no free slot right now, leave the request waiting instead. To accept, there is nothing to call here: start each worker with factory_spawn joinHuddle true, and the request ends when all it asked for have joined.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        planId: { type: 'string', description: 'The plan of the request (P-id or UUID).' },
+        because: { type: 'string', enum: [...HUDDLE_DECLINE_GROUNDS] },
+        detail: { type: 'string', description: 'What the worker should know, e.g. which files both parts edit.' },
+      },
+      required: ['planId', 'because', 'detail'],
       additionalProperties: false,
     },
   },

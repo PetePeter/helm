@@ -17,6 +17,7 @@ import { deviceIdFromMobileSessionId, isMobileSessionId } from '../../mobile/mob
 import { parsePlanTask } from '../../session/operator-tasks.js';
 import { parseSessionFeedCursor } from '../../session/session-change-feed.js';
 import { requireOperatorTask, trackOperatorTask } from '../../session/operator-delegation.js';
+import { HUDDLE_DECLINE_GROUNDS } from '../../session/huddle-requests.js';
 import { MCP_TOOLS } from './definitions.js';
 import {
   asArtifactKind,
@@ -1212,6 +1213,18 @@ export async function callMcpTool(
           question: asString(args.question, 'question is required'),
           why: asString(args.why, 'why is required'),
           ...(args.options !== undefined ? { options: asStringArray(args.options, 'options must be a list of strings') } : {}),
+        });
+      case 'factory_huddle_request':
+        return service.factoryHuddleRequest(authContext.sessionId, {
+          why: asString(args.why, 'why is required'),
+          workers: asFiniteNumber(args.workers, 'workers must be a number'),
+          questions: asStringArray(args.questions, 'questions must be a list of strings'),
+        });
+      case 'factory_huddle_decline':
+        return service.factoryHuddleDecline(authContext.sessionId, {
+          planId: asString(args.planId, 'planId is required'),
+          because: asEnum(args.because, HUDDLE_DECLINE_GROUNDS, 'because'),
+          detail: asString(args.detail, 'detail is required'),
         });
       case 'factory_add_sequence':
         return service.factoryAddSequence(authContext.sessionId, asString(args.factoryId, 'factoryId is required'), asString(args.sequenceId, 'sequenceId is required'));

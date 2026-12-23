@@ -375,6 +375,36 @@ graph LR
 - **If the lead goes**, the next claimant leads by order but still may not land, and the lead's branch is
   kept. Handing the work over is not built yet.
 
+#### Asking for a huddle
+
+A worker cannot start sessions. The lead of a plan asks its manager with
+`factory_huddle_request {why, workers, questions}`: `workers` is how many more it wants, `questions` the open
+questions or separate parts. All of it is in `src/session/huddle-requests.ts`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting: factory_huddle_request
+    Waiting --> Waiting: a worker joins, more still wanted
+    Waiting --> [*]: the last one wanted joins (factory_spawn joinHuddle)
+    Waiting --> [*]: factory_huddle_decline
+    Waiting --> [*]: plan done, archived or deleted
+    Waiting --> [*]: the worker closed, or left the plan
+```
+
+- **It starts nothing.** Helm sends one message to the worker's manager, and to nobody else. The worker keeps
+  working. If the manager cannot be reached, the request still waits.
+- **The questions are notes** of kind `question` in the plan's notebook, where the workers take them from. The
+  request keeps only their ids. They stay when it ends.
+- **It waits on the factory** (`Factory.huddleRequests`, one per plan, saved in `factories.yaml`), so it survives
+  a restart. `factory_status` shows it as `huddleRequests`: plan, who asked (`askedBy`), why, how many workers
+  are still wanted, since when. The field is absent when there are none.
+- **Accepting** is adding the workers. With one free slot the manager adds one, and the rest keeps waiting.
+- **Declining** is for limits, quota, or parts that edit the same files (`because`), always with a `detail`. The
+  worker gets both. Only the worker's own manager or the factory manager can decline.
+- **Refused**, before any note is written: a session that is no worker, a joined worker, more workers than the
+  plan has room for, and a second request on the same plan.
+- A CLI switch hands the request to the worker's replacement.
+
 **Context limits per role and tool.** In ⚙ Settings and the New factory form, each member tool row (and the
 factory manager's tool) takes its own amber/red token limits (`Factory.contextLimits`, role → tool →
 `{amber, red}`); blank = the CLI type's own. They win over the CLI type's limits everywhere a member's
@@ -707,7 +737,7 @@ After Helm relaunches, each restored factory manager gets one message about two 
 `factory_status` (MCP) and `factory:status` (IPC) return one shape, `FactoryStatus` in
 `src/types/factory.ts`: per factory its settings, `workerCount`, `readyCount`
 (startable plans of the project), `intake` / `intakeCount` (see Intake below), `paused`,
-the open `asks` (oldest first) and the last few `settledAsks`, and `members` nested by who spawned whom (roots: the factory
+the open `asks` (oldest first) and the last few `settledAsks`, open `huddleRequests` (see Asking for a huddle), and `members` nested by who spawned whom (roots: the factory
 manager and attached ad hoc sessions). Live state (dot, mission, ETA, preview) is not
 repeated: the UI joins on `sessionId` with the session store. `factory:changed` pushes
 the same shape, debounced, when a factory or a member's session changes. The desktop uses
@@ -1066,7 +1096,7 @@ phones, and to any session that belongs to a factory, since a role is the confin
 takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
 `factory_get`, `factory_update`, `factory_delete`, `factory_close_check`, `factory_set_paused` (the mutators are local only too, except that a paired phone may pause and resume:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
-`factory_attach`, `factory_ask`, `factory_settle`, `factory_add_sequence` are hard-denied to peers and phones too.
+`factory_attach`, `factory_ask`, `factory_settle`, `factory_huddle_request`, `factory_huddle_decline`, `factory_add_sequence` are hard-denied to peers and phones too.
 `session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");
 a `worktree` role must be spawned by `factory_spawn` (it needs its own worktree), not into the
 shared checkout.
