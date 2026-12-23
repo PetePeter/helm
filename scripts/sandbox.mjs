@@ -22,6 +22,7 @@
 //
 // Options: --as=<sessionId> (call) --name=<n> --dir=<path> --build --no-seed --detach --wait --debug-port=<n>
 //          --port=<n> --allow-dir=<path> (repeatable) --enable=<svc,svc> --reseed
+//          --mock-clis (a new sandbox whose only CLIs are mocks: no login, no real CLI; tools/mock-cli)
 //          --mobile (own LAN phone bridge, loopback only, for an Android emulator at 10.0.2.2)
 //          --mobile-host=<ip> --mobile-port=<n>
 //
@@ -35,7 +36,8 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { assertSafeSandboxDir, realAppDataBase } from '../src/utils/sandbox-path-guard.mjs';
+import { assertSafeSandboxDir, isMockSandbox, prepareMockSandbox, realAppDataBase } from '../src/utils/sandbox-path-guard.mjs';
+import { installMockClis } from '../tools/mock-cli/cli-types.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME_FILE = 'sandbox.json';
@@ -249,8 +251,12 @@ export function findRunningSandboxes({ names = DEFAULT_PROCESS_NAMES } = {}) {
  * ONE sandbox at a time, machine-wide. The same dir already running is reused (never started twice);
  * a different sandbox running is a refusal that names it, so the caller stops it first.
  */
-export function decideLaunch(running, dir) {
+export function decideLaunch(running, dir, { mockClis = false } = {}) {
   const same = running.find((entry) => normalizePath(entry.dir) === normalizePath(dir));
+  if (same && mockClis && !isMockSandbox(dir)) {
+    return { action: 'refuse', pid: same.pid, dir: same.dir,
+      error: `already running (pid ${same.pid}) with other CLI types; --mock-clis needs a new sandbox (use another --name or --dir)` };
+  }
   if (same) return { action: 'reuse', pid: same.pid };
   if (running.length > 0) {
     const other = running[0];
@@ -298,7 +304,7 @@ export async function start({ flags, allowDirs = [] }) {
     process.stdout.write(`${JSON.stringify({ ok: false, error: error.message })}\n`);
     return 1;
   }
-  const decision = decideLaunch(findRunningSandboxes(), dir);
+  const decision = decideLaunch(findRunningSandboxes(), dir, { mockClis: flags['mock-clis'] === true });
   if (decision.action === 'reuse') {
     log(`already running (pid ${decision.pid}); reusing it, not starting a second copy`);
     process.stdout.write(`${JSON.stringify({ ...(readRuntime(dir) ?? { dir }), pid: decision.pid, reused: true })}\n`);
@@ -316,6 +322,19 @@ export async function start({ flags, allowDirs = [] }) {
     log(error);
     process.stdout.write(`${JSON.stringify({ ok: false, error, pid: recorded.pid, dir })}\n`);
     return 1;
+  }
+  if (flags['mock-clis'] === true || isMockSandbox(dir)) {
+    try {
+      // A seed copies the real CLI types over the mocks, also on a later start without the flag.
+      if (flags.reseed === true) throw new Error('a sandbox with mock CLIs cannot be seeded from the real install (--reseed)');
+      flags = { ...flags, 'no-seed': true };
+      if (flags['mock-clis'] === true) installMockClis(dir, realAppDataBase());
+      prepareMockSandbox(dir);
+    } catch (error) {
+      log(error.message);
+      process.stdout.write(`${JSON.stringify({ ok: false, error: error.message })}\n`);
+      return 1;
+    }
   }
   if (shouldBuild(flags, existsSync(join(REPO_ROOT, 'dist-electron', 'main.js')))) build();
 

@@ -6,4 +6,13 @@ export function canonicalPath(target: string, platform?: NodeJS.Platform): strin
 export function isPathInside(root: string, candidate: string, caseInsensitive?: boolean): boolean;
 export function pathsOverlap(a: string, b: string): boolean;
 export function assertSafeSandboxDir(dir: string, realBase: string): void;
+export const MOCK_SANDBOX_MARKER: string;
+export function isMockSandbox(sandboxDir: string): boolean;
+export function sandboxCliTypesFile(sandboxDir: string): string;
+export function assertNoLinksInMockSandbox(sandboxDir: string): void;
+export function prepareMockSandbox(sandboxDir: string): string;
+export function mockHomeDir(sandboxDir: string): string;
+export function realHomeDir(): string;
+export function assertOutsideRealCliFolders(target: string, home?: string): void;
+export function assertNoLinksBelow(root: string, target: string): void;
 export function assertSafeAllowDir(dir: string, realBase: string): void;

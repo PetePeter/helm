@@ -7,8 +7,8 @@
 // Why not just compare strings: `\\?\C:\x`, `\\localhost\C$\x`, an 8.3 short name and a junction are all the
 // same directory as `C:\x`. A lexical guard waves every one of them through.
 
-import { realpathSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { hostname, userInfo } from 'node:os';
 import * as path from 'node:path';
 
 /** The app's data folder under the app-data base. Mirrors APP_NAME in app-paths.ts (pinned by a test). */
@@ -94,6 +94,75 @@ export function assertSafeSandboxDir(dir, realBase) {
   if (pathsOverlap(realHelmDir, resolved)) {
     throw new Error(`Refusing sandbox dir "${dir}": it overlaps the real Helm data dir (${realHelmDir})`);
   }
+}
+
+/** Marks a sandbox made with --mock-clis (tools/mock-cli), for good. Beside the folders it is about, so it outlives them. */
+export const MOCK_SANDBOX_MARKER = 'mock-clis.json';
+
+export function isMockSandbox(sandboxDir) {
+  return lstatSync(path.join(sandboxDir, MOCK_SANDBOX_MARKER), { throwIfNoEntry: false }) !== undefined;
+}
+
+/** Where a sandbox keeps its CLI types. */
+export function sandboxCliTypesFile(sandboxDir) {
+  return path.join(sandboxDir, 'appdata', HELM_DIR_NAME, 'profiles', '1', 'config', 'cli-types.yaml');
+}
+
+/** The home folder of a mock sandbox: it uses this one, so neither Helm nor a mock looks into the real CLI folders. */
+export function mockHomeDir(sandboxDir) { return path.join(sandboxDir, 'mock-cli', 'home'); }
+
+/** The user's home as the OS knows it. Unlike os.homedir() it ignores the environment, which a mock sandbox changes. */
+export function realHomeDir() { return userInfo().homedir; }
+
+/** Refuse a folder that is, contains or lies in a real CLI folder (~/.claude, ~/.codex-work, …), by real location. */
+export function assertOutsideRealCliFolders(target, home = realHomeDir()) {
+  const [realHome, resolved] = [canonicalPath(home), canonicalPath(target)];
+  const below = isPathInside(realHome, resolved) ? path.relative(realHome, resolved) : '';
+  const linked = ['.claude', '.codex', '.copilot'].some(name => pathsOverlap(path.join(home, name), target));
+  if (linked || isPathInside(resolved, realHome) || /^\.(claude|codex|copilot)/i.test(below)) {
+    throw new Error(`Refusing "${target}": it overlaps a real CLI folder in ${home}`);
+  }
+}
+
+/** A symbolic link or junction, or a file that has a second name (hard link): writing to it changes another place. */
+function isLink(target) {
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  return stat !== undefined && (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1));
+}
+
+/** Refuse a path below `root` that passes through a link: writing there would land wherever the link points. */
+export function assertNoLinksBelow(root, target) {
+  if (!isPathInside(root, target)) throw new Error(`Refusing "${target}": it is outside ${root}`);
+  let current = path.resolve(root);
+  for (const part of path.relative(current, path.resolve(target)).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    if (isLink(current)) throw new Error(`Refusing "${target}": "${current}" is a link`);
+  }
+}
+
+/** Refuse any link among the places a mock sandbox is written to: its mock folders, its CLI types and its marker. */
+export function assertNoLinksInMockSandbox(sandboxDir) {
+  const mocks = path.join(sandboxDir, 'mock-cli');
+  for (const target of [path.join(sandboxDir, MOCK_SANDBOX_MARKER), sandboxCliTypesFile(sandboxDir), mocks]) assertNoLinksBelow(sandboxDir, target);
+  if (!lstatSync(mocks, { throwIfNoEntry: false })) return;
+  for (const entry of readdirSync(mocks, { recursive: true, withFileTypes: true })) {
+    const found = path.join(entry.parentPath, entry.name);
+    if (isLink(found)) throw new Error(`Refusing "${sandboxDir}": "${found}" is a link`);
+  }
+}
+
+/**
+ * Every start of a mock sandbox, by the script or directly, goes through here. Returns its home folder, made again
+ * when missing. Without its CLI types Helm would fall back to the shipped, real ones, so that start is refused.
+ */
+export function prepareMockSandbox(sandboxDir) {
+  assertNoLinksInMockSandbox(sandboxDir);
+  if (!lstatSync(sandboxCliTypesFile(sandboxDir), { throwIfNoEntry: false })) {
+    throw new Error(`Refusing "${sandboxDir}": its mock CLI types are missing; start it with --mock-clis`);
+  }
+  const home = mockHomeDir(sandboxDir);
+  mkdirSync(home, { recursive: true });
+  return home;
 }
 
 /** A directory the user lets sandbox sessions use must not expose the real Helm data dir either. */

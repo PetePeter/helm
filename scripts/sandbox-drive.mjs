@@ -10,6 +10,7 @@
 // Lifecycle (manages ONLY the sandbox process recorded in the sandbox dir's sandbox.json / sandbox.pid;
 // stop re-checks that pid's command line is still `--sandbox=<this dir>` before signalling it):
 //   launch [--seed] [--build] [--debug-port=N] [--enable=svc,..] [--allow-dir=P]…   start + wait until ready
+//          [--mock-clis]   new sandbox with mock CLIs only: no login, no real CLI (tools/mock-cli)
 //          [--mobile [--mobile-host=IP] [--mobile-port=N]]   also run the sandbox's own LAN phone bridge (loopback
 //          only; an Android emulator dials 10.0.2.2) — pair it with: mcp mobile_pair_start / _status / _confirm
 //   status                      pid / MCP / debug-port liveness

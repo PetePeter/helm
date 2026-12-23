@@ -18,8 +18,11 @@ import {
   assertSafeAllowDir,
   assertSafeSandboxDir,
   canonicalPath,
+  isMockSandbox,
   isPathInside,
   pathsOverlap,
+  prepareMockSandbox,
+  realHomeDir,
 } from './sandbox-path-guard.mjs';
 import {
   SANDBOX_SERVICES,
@@ -180,6 +183,22 @@ export function prepareSandboxEnvironment(context: SandboxContext, env: NodeJS.P
   env.TEMP = context.tempDir;
   env.TMP = context.tempDir;
   env.TMPDIR = context.tempDir;
+  useMockHome(context, env);
+}
+
+/**
+ * A sandbox made with --mock-clis gets its own home, on every start, so that no reader of the home folder
+ * (hook status, transcripts, a mock) sees the real CLI folders. Any other sandbox is unchanged.
+ */
+function useMockHome(context: SandboxContext, env: NodeJS.ProcessEnv): void {
+  if (!isMockSandbox(context.dir)) return;
+  const home = prepareMockSandbox(context.dir);
+  // Git still needs the user's name for commits in test repos.
+  const gitConfig = path.join(realHomeDir(), '.gitconfig');
+  if (!env.GIT_CONFIG_GLOBAL && fs.existsSync(gitConfig)) env.GIT_CONFIG_GLOBAL = gitConfig;
+  env.USERPROFILE = home;
+  env.HOME = home;
+  for (const key of ['HOMEDRIVE', 'HOMEPATH', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME']) delete env[key];
 }
 
 // ---------------------------------------------------------------------------
@@ -325,12 +344,14 @@ function writeSeedFile(target: string, content: string | Buffer): void {
  * Copy the real instance's settings into the sandbox. Read-only on the source:
  * every operation against `realAppDataBase` is a read, and the call refuses to
  * run if source and target overlap. Idempotent — a marker records the first seed
- * and later runs do nothing unless `force` (the `--sandbox-reseed` flag).
+ * and later runs do nothing unless `force` (the `--sandbox-reseed` flag). A mock
+ * sandbox is never seeded: the real CLI types would replace its mocks.
  */
 export function seedSandboxSettings(
   context: Pick<SandboxContext, 'dir' | 'appDataBase' | 'realAppDataBase'>,
   options: { force?: boolean } = {},
 ): SeedResult {
+  if (isMockSandbox(context.dir)) return { seeded: false, copied: [], redacted: 0, reason: 'mock sandbox' };
   const marker = path.join(context.dir, SANDBOX_SEED_MARKER);
   if (fs.existsSync(marker) && !options.force) return { seeded: false, copied: [], redacted: 0, reason: 'already seeded' };
 

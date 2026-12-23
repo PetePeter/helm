@@ -145,6 +145,36 @@ Two things a sandbox cannot isolate: your CLI types' own commands run as configu
 `codex-profiles load …` prefix switches the real Codex profile), and Claude itself records folder trust and
 transcripts for the workspace path under your real `~/.claude`.
 
+## Mock CLIs
+
+A real CLI in a sandbox still uses your real login folder. For tests, start a sandbox that has no real CLI at all:
+
+```bash
+npm run sandbox:drive -- launch --mock-clis --name=my-test
+```
+
+It needs a **new** sandbox: one that already has other CLI types is refused, and so is `--reseed`. A folder that is, or leads by a link into, a real CLI folder is refused too. Its CLI types are
+Mock Claude and Mock Codex (each also as *no hooks* and *unknown question*), Mock Copilot, and `cmd`.
+`tools/mock-cli/` is development only; the installer does not contain it.
+
+- **What it does:** folder trust, input box with bracketed paste, turns, a permission prompt, hooks (sent to the
+  sandbox's own `/hooks`), a conversation id, resume, `/clear` (Codex: `/new`), exit. Codex sends `SessionStart` only
+  with its first turn. On Windows a mock needs about a second to start. In a prompt, Enter picks the **marked** answer, as in the real CLI.
+- **Steering:** a message containing `mock:permission`, `mock:busy 20` (seconds) or `mock:exit 1` (code).
+- **What it received:** `<sandbox>/mock-cli/<type>/logs/<session id>.jsonl` has every read with its raw bytes and time,
+  what it meant, and which answer it chose.
+- **Its folders:** every mock type sets `CLAUDE_CONFIG_DIR` and `CODEX_HOME` to its folder in the sandbox. Keep that:
+  Helm itself writes folder trust for Codex factory sessions, and without `CODEX_HOME` that goes to the real `~/.codex`.
+- **It stays a mock sandbox:** `<sandbox>/mock-clis.json` marks it. Every later start, also a direct one without the flag,
+  refuses links among its mock folders and never seeds the real CLI types.
+- **Its home:** `<sandbox>/mock-cli/home`, made again when missing.
+  So Helm's hook status and its other home readers do not look into your real `~/.claude`, `~/.codex` or `~/.copilot`.
+- **Screens** (`screens.mjs`) come from recordings: Claude's trust prompts and main screen, the text of Codex's trust
+  prompt, and the text of Copilot's permission prompt. Everything else says *MOCK, not recorded*; do not add a screen
+  from memory. Such a placeholder shows what Helm does with its input, not that Helm knows the real screen.
+- **Not covered:** Copilot hooks, transcripts, status line, MCP calls. A report must say *tested with a mock CLI, not
+  the real one*.
+
 ## One at a time
 
 Sandbox windows must not pile up. The launcher enforces **one sandbox machine-wide**, from live process command
@@ -243,4 +273,5 @@ After pairing, the emulator reconnects to `10.0.2.2:<port>` (the sandbox adverti
 | `renderer/components/common/SandboxBadge.vue` | The marker |
 | `scripts/sandbox.mjs` | Launcher: guarded `start`, `status`, `call`, `list`, `stop` |
 | `scripts/sandbox-drive.mjs` | The agent driver |
+| `tools/mock-cli/` | The mock CLIs: script, screens, input parser, CLI types |
 | `tests/sandbox/` | Path isolation, seed, enforcement, guard, services, hooks, phone bridge, launcher, single-instance |
