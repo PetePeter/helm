@@ -14,6 +14,7 @@ import {
   RESERVED_RESTART_HELM_METHOD,
   RESERVED_RING_ANSWERED_METHOD,
   RESERVED_TIMESHEET_METHOD,
+  RESERVED_PC_STATS_METHOD,
   RESERVED_BROADCAST_PREVIEW_METHOD,
   RESERVED_BROADCAST_SEND_METHOD,
   RESERVED_DEVICE_INFO_METHOD,
@@ -29,6 +30,7 @@ import { isMobileSessionId, deviceIdFromMobileSessionId } from '../src/mobile/mo
 import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import type { AuthContext } from '../src/mcp/tools/types.js';
+import type { PcStats } from '../src/types/pc-stats.js';
 
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -55,6 +57,7 @@ function build(
     noRestart?: boolean;
     userProfileId?: string;
     name?: string;
+    pcStats?: () => PcStats;
     profileExists?: (userProfileId: string) => boolean;
     unbound?: boolean;
     sessionLookup?: {
@@ -105,6 +108,7 @@ function build(
     ...(opts.sessionLookupForProfile ? { sessionLookupForProfile: opts.sessionLookupForProfile } : {}),
     ringAnswered: (sessionId?: string) => { answeredRings.push(sessionId); },
     timesheet: (params: unknown) => ({ asked: params }),
+    ...(opts.pcStats ? { pcStats: opts.pcStats } : {}),
     broadcast: {
       preview: async (profileId: string) => ({ previewFor: profileId }),
       send: async (params: unknown, profileId: string) => ({ sentFor: profileId, params }),
@@ -452,6 +456,28 @@ describe('MobileGate — timesheet', () => {
   it('denies a disabled device', async () => {
     const { gate, deviceId } = build(['*'], { enabled: false });
     await expect(gate.handle(deviceId, RESERVED_TIMESHEET_METHOD, {})).rejects.toThrow(MOBILE_DENY_MESSAGE);
+  });
+});
+
+describe('MobileGate — PC stats', () => {
+  const stats: PcStats = { cpu: null, ram: null, disks: [{ name: 'C:', percent: 91, alert: true }] };
+  const listed = async ({ gate, deviceId }: Built) =>
+    ((await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as { tools: Array<{ name: string }> })
+      .tools.some(tool => tool.name === RESERVED_PC_STATS_METHOD);
+
+  it('lists and answers it for a trusted device with a narrow allow-list, without dispatching', async () => {
+    const phone = build(['session_list'], { pcStats: () => stats });
+    expect(await listed(phone)).toBe(true);
+    expect(await phone.gate.handle(phone.deviceId, RESERVED_PC_STATS_METHOD, {})).toEqual(stats);
+    expect(phone.calls).toHaveLength(0);
+  });
+
+  it('refuses a disabled device, and is neither listed nor answered without a source', async () => {
+    const disabled = build(['*'], { enabled: false, pcStats: () => stats });
+    await expect(disabled.gate.handle(disabled.deviceId, RESERVED_PC_STATS_METHOD, {})).rejects.toThrow(MOBILE_DENY_MESSAGE);
+    const without = build(['*']);
+    expect(await listed(without)).toBe(false);
+    await expect(without.gate.handle(without.deviceId, RESERVED_PC_STATS_METHOD, {})).rejects.toThrow(MOBILE_DENY_MESSAGE);
   });
 });
 

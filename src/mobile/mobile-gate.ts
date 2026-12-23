@@ -37,6 +37,7 @@ import { HARD_DENY_TOOLS } from '../mcp/peer/inbound-call-gate.js';
 import { PeerRateLimiter } from '../mcp/peer/rate-limiter.js';
 import { mobileAuthContext } from './mobile-identity.js';
 import type { MobileDeviceStore } from './mobile-device-store.js';
+import type { PcStats } from '../types/pc-stats.js';
 
 export { HARD_DENY_TOOLS };
 
@@ -107,6 +108,12 @@ export const RESERVED_TIMESHEET_METHOD = '__timesheet__';
  */
 export const RESERVED_BROADCAST_PREVIEW_METHOD = '__broadcast_preview__';
 export const RESERVED_BROADCAST_SEND_METHOD = '__broadcast_send__';
+
+/**
+ * How busy the PC is (docs/pc-stats.md). Read-only, so any device the registry trusts may ask.
+ * Listed in the `__mobile_tools__` answer, which is how the app tells an older desktop.
+ */
+export const RESERVED_PC_STATS_METHOD = '__pc_stats__';
 
 /** The allow-list name a phone's restart is granted under. */
 const RESTART_GRANT = 'helm_restart';
@@ -286,6 +293,8 @@ export interface MobileGateDeps {
   ringAnswered?: (sessionId?: string, deviceId?: string) => void;
   /** The phone's Time tab. Absent means the method is denied — the safe default. */
   timesheet?: (params: unknown, userProfileId?: string) => unknown;
+  /** The PC's stats. Absent means the method is neither listed nor answered. */
+  pcStats?: () => PcStats;
   /** The user's broadcast. Absent means both methods are denied, the safe default. */
   broadcast?: {
     preview: (userProfileId: string) => Promise<unknown>;
@@ -305,6 +314,7 @@ export class MobileGate {
   private readonly ringAnswered: MobileGateDeps['ringAnswered'];
   private readonly timesheet: MobileGateDeps['timesheet'];
   private readonly broadcast: MobileGateDeps['broadcast'];
+  private readonly pcStats: MobileGateDeps['pcStats'];
   private readonly profileExists: MobileGateDeps['profileExists'];
   private readonly adminGuard: MobileGateDeps['adminGuard'];
 
@@ -318,6 +328,7 @@ export class MobileGate {
     this.ringAnswered = deps.ringAnswered;
     this.timesheet = deps.timesheet;
     this.broadcast = deps.broadcast;
+    this.pcStats = deps.pcStats;
     this.profileExists = deps.profileExists;
     this.adminGuard = deps.adminGuard;
   }
@@ -338,10 +349,18 @@ export class MobileGate {
     // rate-limited so it cannot be probed for free.
     if (method === RESERVED_MOBILE_TOOLS_METHOD) {
       this.consumeOrThrow(deviceId, method);
-      const tools = MCP_TOOLS
+      const tools: Array<Pick<(typeof MCP_TOOLS)[number], 'name' | 'title' | 'description' | 'inputSchema'>> = MCP_TOOLS
         .filter(t => !isPhoneDeniedTool(t.name)
           && this.isToolAllowed(deviceId, t.name))
         .map(t => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema }));
+      if (this.pcStats) {
+        tools.push({
+          name: RESERVED_PC_STATS_METHOD,
+          title: 'PC Stats',
+          description: 'CPU, RAM and local disks of the PC.',
+          inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        });
+      }
       this.logOutcome(deviceId, method, 'ok');
       return { tools };
     }
@@ -402,6 +421,13 @@ export class MobileGate {
         this.logOutcome(deviceId, method, 'error', (err as { constructor?: { name?: string } })?.constructor?.name ?? 'Error');
         throw new GateError(JSONRPC_SERVER_ERROR, err instanceof Error ? err.message : String(err));
       }
+    }
+
+    if (method === RESERVED_PC_STATS_METHOD) {
+      if (!this.pcStats) return this.denied(deviceId, method);
+      this.consumeOrThrow(deviceId, method);
+      this.logOutcome(deviceId, method, 'ok');
+      return this.pcStats();
     }
 
     // 2b'''''. The user's broadcast. It delivers text, so it needs that grant.

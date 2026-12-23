@@ -479,6 +479,8 @@ export const PRELOAD_API_DOMAINS = {
     'onPushHeartbeat',
     'pushHeartbeatConfirm',
     'pushHeartbeatStatus',
+    'pcStatsGet',
+    'onPcStatsChanged',
   ],
 } as const;
 

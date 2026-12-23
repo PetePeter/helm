@@ -26,6 +26,7 @@ import { ChatBroker } from '../../session/chat/chat-broker.js';
 import { createProfileChatBrokerOptions } from '../../session/chat/profile-chat-broker-options.js';
 import { setupHandoverHandlers } from './handover-handlers.js';
 import { setupPushHeartbeatHandlers } from './push-heartbeat-handlers.js';
+import { setupPcStatsHandlers } from './pc-stats-handlers.js';
 import { RuntimeGroupManager } from '../../session/runtime-group-manager.js';
 import { saveRuntimeGroups, loadRuntimeGroups } from '../../session/runtime-group-persistence.js';
 import { artifactIdsToKeep, pruneOrphanArtifacts } from '../../session/artifact-orphan-prune.js';
@@ -766,6 +767,7 @@ export function registerIPCHandlers(
     profileComposition.handoverDeliveries.get(userProfileStore.getActiveProfileId()) ?? handoverDelivery);
   const cleanupHandover = setupHandoverHandlers(activeHandoverDelivery, windowManager);
   const cleanupPushHeartbeat = setupPushHeartbeatHandlers(windowManager);
+  const pcStats = setupPcStatsHandlers(windowManager);
 
   profileComposition.registerProfileServices({
     stateDetector,
@@ -1207,6 +1209,7 @@ export function registerIPCHandlers(
       return result;
     },
     rateLimiter: createDefaultMobileRateLimiter(),
+    pcStats: pcStats.get,
     sessionLookup: sessionManager,
     sessionLookupForProfile: id => profileComposition.getRequiredRuntime(id).sessionManager,
     restartHelm: (resume, profileId) => profileMcpServiceFactory.forProfile(profileId).service.restartHelm(resume),
@@ -1425,6 +1428,7 @@ export function registerIPCHandlers(
         cleanupTimeTracking();
         cleanupHandover();
         cleanupPushHeartbeat();
+        pcStats.dispose();
         operatorSessionManager.dispose();
         mobileChatBridge.stop();
         chatBroker.unregister(mobileChatBridge.provider);

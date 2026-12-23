@@ -7,6 +7,7 @@ import type { PlanItem } from '../../types/plan.js';
 import type { ArchiveRow } from '../../session/archive-list.js';
 import type { GridSnapshot, GridWindowInfo } from '../../types/grid.js';
 import type { PushStatus } from '../../types/push-heartbeat.js';
+import type { PcStats } from '../../types/pc-stats.js';
 import type { ScheduledTaskHistoryEntry } from '../../types/scheduled-task.js';
 import type { CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
 import type { CloseReadiness } from '../../session/factory-close.js';
@@ -560,6 +561,16 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Whether main's pushes to this window are late or lost. The first call tells main the window listens. */
   pushHeartbeatStatus: (): Promise<PushStatus> =>
     ipcRenderer.invoke('push-heartbeat:status'),
+
+  /** CPU, RAM and local disks of this PC (docs/pc-stats.md) */
+  pcStatsGet: (): Promise<PcStats> => ipcRenderer.invoke('pc-stats:get'),
+
+  /** Subscribe to PC stats; each update carries everything */
+  onPcStatsChanged: (callback: (stats: PcStats) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, stats: PcStats) => { callback(stats); };
+    ipcRenderer.on('pc-stats:changed', listener);
+    return () => ipcRenderer.removeListener('pc-stats:changed', listener);
+  },
 
   // ========================================================================
   // Compaction Handover
