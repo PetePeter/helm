@@ -2,12 +2,11 @@ import { PLAN_SIZES, SETTABLE_PLAN_STATUSES, isPlanSize, type PlanSize, type Set
 import type { ArtifactIntent, ArtifactKind } from '../../types/artifact.js';
 import { validateGraphDepth } from '../../session/memory-graph.js';
 import {
-  IDEA_STAGES,
   MEMORY_KINDS,
   type MemoryExportFormat,
 } from '../../types/memory.js';
 
-export { IDEA_STAGES, MEMORY_KINDS };
+export { MEMORY_KINDS };
 
 export const MEMORY_SORT_FIELDS = ['created', 'updated', 'accessed'] as const;
 export const MEMORY_SORT_ORDERS = ['asc', 'desc'] as const;

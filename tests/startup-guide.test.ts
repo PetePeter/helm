@@ -27,11 +27,6 @@ describe('buildStartupGuide', () => {
     expect(buildStartupGuide()).toContain('plan_get');
   });
 
-  it('keeps seed guidance on the kind=idea rule', () => {
-    const ideaRule = buildStartupGuide().split('\n').find((line) => line.includes('kind=idea'));
-    expect(ideaRule).toContain('stage seed');
-  });
-
   it('contains notify_user', () => {
     expect(buildStartupGuide()).toContain('notify_user');
   });

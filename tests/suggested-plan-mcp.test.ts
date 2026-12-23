@@ -3,8 +3,6 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempRoot } from './helpers/temp-root.js';
 import { ConfigLoader } from '../src/config/loader.js';
-import { MemoryManager } from '../src/session/memory-manager.js';
-import { MemoryPersistence } from '../src/session/memory-persistence.js';
 import { PlanAttachmentManager } from '../src/session/plan-attachment-manager.js';
 import { PlanManager } from '../src/session/plan-manager.js';
 import { ProjectStore } from '../src/session/project-store.js';
@@ -37,19 +35,8 @@ describe('suggested plan MCP surface', () => {
     root = makeTempRoot('helm-suggested-mcp-');
     const dirPath = join(root, 'project');
     const projects = new ProjectStore(join(root, 'projects.json'));
-    const projectId = projects.resolveForPath(dirPath).id;
+    projects.resolveForPath(dirPath);
     plans = new PlanManager(projects);
-    const memories = new MemoryManager({
-      persistence: new MemoryPersistence(join(root, 'memories.json')),
-      resolveSessionProject: () => projectId,
-    });
-    const idea = memories.createForSession('session-a', {
-      kind: 'idea',
-      tldr: 'A proposed feature',
-      content: 'Enough detail for a suggested plan.',
-    });
-    memories.update(idea.id, { ideaStage: 'suggested' });
-
     const config = new ConfigLoader(join(root, 'config'));
     mkdirSync(join(root, 'config'), { recursive: true });
     writeFileSync(join(root, 'config', 'settings.yaml'), 'hapticFeedback: true\nnotifications: true\nescProtectionEnabled: true\n', 'utf8');
@@ -62,7 +49,7 @@ describe('suggested plan MCP surface', () => {
       attachments,
       projects,
     );
-    service.setSuggestedPlanService(new SuggestedPlanService(plans, memories));
+    service.setSuggestedPlanService(new SuggestedPlanService(plans));
 
     const dispatcherService = {
       createPlan: (...args: Parameters<HelmPlanService['createPlan']>) => service.createPlan(...args),
@@ -82,52 +69,34 @@ describe('suggested plan MCP surface', () => {
       title: 'Implement idea',
       description: 'Build it.',
       status: 'suggested',
-      sourceIdeaId: idea.id,
       size: 'L',
     }, {}) as { id: string; humanId: string };
-    expect(plans.getItem(accepted.id)).toMatchObject({ status: 'suggested', sourceIdeaId: idea.id, size: 'L' });
+    expect(plans.getItem(accepted.id)).toMatchObject({ status: 'suggested', size: 'L' });
     expect(await callMcpTool(deps, 'plan_accept_suggestion', { uuid: accepted.humanId }, {})).toEqual({ ok: true });
     expect(plans.getItem(accepted.id)?.status).toBe('ready');
-    expect(memories.getRecord(idea.id)?.ideaStage).toBe('accepted');
 
-    const nextIdea = memories.createForSession('session-a', {
-      kind: 'idea',
-      tldr: 'Another proposed feature',
-      content: 'Enough detail for the second suggestion.',
-    });
-    memories.update(nextIdea.id, { ideaStage: 'suggested' });
     const rejected = await callMcpTool(deps, 'plan_create', {
       dirPath,
       title: 'Do not implement',
       description: 'Reject it.',
       status: 'suggested',
-      sourceIdeaId: nextIdea.id,
     }, {}) as { id: string };
     const rejectedAttachment = attachments.add(rejected.id, { filename: 'evidence.txt', content: Buffer.from('keep') });
     expect(await callMcpTool(deps, 'plan_reject_suggestion', { uuid: rejected.id, reason: '  not ready  ' }, {})).toEqual({ ok: true, deleted: true });
-    expect(memories.getRecord(nextIdea.id)?.ideaStage).toBe('rejected');
     expect(plans.getItem(rejected.id)).toMatchObject({
       status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number), rejectionReason: 'not ready',
     });
     expect(attachments.list(rejected.id)).toEqual([rejectedAttachment]);
     expect(await callMcpTool(deps, 'plan_reject_suggestion', { uuid: rejected.id }, {})).toEqual({ ok: true, deleted: false });
 
-    const deleteIdea = memories.createForSession('session-a', {
-      kind: 'idea',
-      tldr: 'A suggestion deleted through plan_delete',
-      content: 'Generic delete should reject this linked idea.',
-    });
-    memories.update(deleteIdea.id, { ideaStage: 'suggested' });
     const deletedSuggestion = await callMcpTool(deps, 'plan_create', {
       dirPath,
       title: 'Reject through generic delete',
       description: 'Deleting a suggestion means rejecting it.',
       status: 'suggested',
-      sourceIdeaId: deleteIdea.id,
     }, {}) as { id: string };
 
     expect(await callMcpTool(deps, 'plan_delete', { uuid: deletedSuggestion.id }, {})).toEqual({ deleted: true });
-    expect(memories.getRecord(deleteIdea.id)?.ideaStage).toBe('rejected');
     expect(plans.getItem(deletedSuggestion.id)).toMatchObject({ status: 'suggested', archivedAt: expect.any(Number), rejectedAt: expect.any(Number) });
 
     const ordinary = service.createPlan(dirPath, 'Archive through delete', 'Keep it by P-number.');

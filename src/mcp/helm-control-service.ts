@@ -406,7 +406,7 @@ export class HelmControlService extends EventEmitter {
   private artifactUploadService?: import('../mobile/mobile-artifact-upload.js').MobileArtifactUploadService;
   private memoryService?: HelmMemoryService;
   private memoryManager: MemoryManager | null = null;
-  private suggestedPlanService: SuggestedPlanService | null = null;
+  private readonly suggestedPlanService: SuggestedPlanService;
   private userTaskService?: HelmUserTaskService;
   private readonly schedulerService: HelmSchedulerService | null;
   private readonly projectService: HelmProjectService | null;
@@ -563,6 +563,8 @@ export class HelmControlService extends EventEmitter {
     this.sessionService.setCloseGate(session => this.factoryService.refuseClose(session));
     (sessionManager as { setCloseGuard?: SessionManager['setCloseGuard'] }).setCloseGuard?.(session => this.factoryService.refuseClose(session));
     this.planService = new HelmPlanService(planManager, configLoader, attachmentManager, projectStore);
+    this.suggestedPlanService = new SuggestedPlanService(planManager);
+    this.planService.setSuggestedPlanService(this.suggestedPlanService);
     this.planSequenceService = new HelmPlanSequenceService(planManager, configLoader, projectStore);
     this.planAttachmentService = new HelmPlanAttachmentService(planManager, attachmentManager);
     this.chatService = new HelmChatService(configLoader, sessionManager);
@@ -872,8 +874,6 @@ export class HelmControlService extends EventEmitter {
     tempRegistry?: import('../session/artifact-temp-registry.js').ArtifactTempRegistry,
   ): void {
     this.memoryManager = manager;
-    this.suggestedPlanService = new SuggestedPlanService(this.planManager, manager);
-    this.planService.setSuggestedPlanService(this.suggestedPlanService);
     this.memoryService = new HelmMemoryService(
       manager,
       attachmentManager,
@@ -881,7 +881,7 @@ export class HelmControlService extends EventEmitter {
     );
   }
 
-  getSuggestedPlanService(): SuggestedPlanService | null {
+  getSuggestedPlanService(): SuggestedPlanService {
     return this.suggestedPlanService;
   }
 
@@ -1486,10 +1486,9 @@ export class HelmControlService extends EventEmitter {
     description: string,
     type?: PlanType,
     status?: 'suggested',
-    sourceIdeaId?: string,
     size?: PlanSize,
   ): { id: string; humanId: string } {
-    return this.planService.createPlan(dirPath, title, description, type, status, sourceIdeaId, size);
+    return this.planService.createPlan(dirPath, title, description, type, status, size);
   }
 
   acceptSuggestedPlan(id: string): { ok: true } {

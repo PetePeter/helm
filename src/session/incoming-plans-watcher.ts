@@ -15,7 +15,6 @@ import chokidar from 'chokidar';
 import type { FSWatcher } from 'chokidar';
 import type { PlanManager } from './plan-manager.js';
 import type { PlanItem, PlanDependency } from '../types/plan.js';
-import type { SuggestedPlanService } from './suggested-plan-service.js';
 import { logger } from '../utils/logger.js';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
@@ -47,7 +46,6 @@ export class IncomingPlansWatcher extends EventEmitter {
 
   constructor(
     private planManager: PlanManager,
-    private suggestedPlanService: SuggestedPlanService,
     configDir: string,
   ) {
     super();
@@ -104,11 +102,10 @@ export class IncomingPlansWatcher extends EventEmitter {
   }
 
   /** Rebind the single desktop watcher after its active profile changes. */
-  async switchTo(planManager: PlanManager, suggestedPlanService: SuggestedPlanService, configDir: string): Promise<void> {
+  async switchTo(planManager: PlanManager, configDir: string): Promise<void> {
     const shouldRestart = this.watcher !== null;
     await this.close();
     this.planManager = planManager;
-    this.suggestedPlanService = suggestedPlanService;
     this.incomingDir = join(configDir, 'plans', 'incoming');
     this.failedFiles.clear();
     if (shouldRestart) this.start();
@@ -227,21 +224,9 @@ export class IncomingPlansWatcher extends EventEmitter {
     const rawStatus = (raw.status as string) ?? 'planning';
     if (!VALID_STATUSES.has(rawStatus)) return { ok: false, error: `Invalid status: ${rawStatus}` };
 
-    const hasSourceIdeaId = raw.sourceIdeaId !== undefined && raw.sourceIdeaId !== null;
-    if (hasSourceIdeaId && (typeof raw.sourceIdeaId !== 'string' || !raw.sourceIdeaId.trim())) {
-      return { ok: false, error: 'Invalid sourceIdeaId' };
-    }
-    const sourceIdeaId = typeof raw.sourceIdeaId === 'string' ? raw.sourceIdeaId : undefined;
-    if (sourceIdeaId) {
-      try {
-        this.suggestedPlanService.validateSuggestedSource(sourceIdeaId, raw.dirPath);
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
-      }
-    } else if (rawStatus === 'suggested') {
-      return { ok: false, error: 'Suggested imports must include a valid sourceIdeaId' };
-    }
-    const status = sourceIdeaId ? 'suggested' : rawStatus;
+    // Files from older versions could link an idea, which always meant "awaits triage".
+    // The link is retired, but no such file may skip the user's decision.
+    const status = 'sourceIdeaId' in raw ? 'suggested' : rawStatus;
 
     const now = Date.now();
     const item: PlanItem = {
@@ -251,7 +236,6 @@ export class IncomingPlansWatcher extends EventEmitter {
       title: raw.title as string,
       description: raw.description as string,
       status: status as PlanItem['status'],
-      ...(sourceIdeaId ? { sourceIdeaId } : {}),
       createdAt: (raw.createdAt as number) ?? now,
       stateUpdatedAt: (raw.stateUpdatedAt as number) ?? (raw.updatedAt as number) ?? now,
       updatedAt: now,

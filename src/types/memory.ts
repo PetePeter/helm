@@ -13,16 +13,16 @@ export type MemoryAttachmentMetadata = MemoryAttachment;
 export const MEMORY_KINDS = ['idea'] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 
-export const IDEA_STAGES = ['seed', 'growing', 'suggested', 'accepted', 'rejected'] as const;
-export type IdeaStage = (typeof IDEA_STAGES)[number];
-
 export function isMemoryKind(value: unknown): value is MemoryKind {
   return typeof value === 'string' && MEMORY_KINDS.includes(value as MemoryKind);
 }
 
-export function isIdeaStage(value: unknown): value is IdeaStage {
-  return typeof value === 'string' && IDEA_STAGES.includes(value as IdeaStage);
-}
+/**
+ * Stored record fields this version does not know, written back on every save.
+ * Keyed by a symbol so that copies carry them while JSON and IPC leave them
+ * out: they belong to the file and never reach an MCP reply or the renderer.
+ */
+export const UNKNOWN_MEMORY_FIELDS = Symbol('unknown memory fields');
 
 export interface MemoryRecord {
   id: string;
@@ -61,8 +61,6 @@ export interface MemoryRecord {
   lastRecallSessionId?: string;
   /** Forgotten but not erased: hidden from recall, restored by being read. */
   dormantSince?: number;
-  /** Project epoch at birth, so the grace period counts recall opportunities. */
-  createdAtEpoch?: number;
   /**
    * Written by an API-tool subagent run, not authored as project knowledge.
    * Lets recall treat run results apart from curated memory.
@@ -75,11 +73,8 @@ export interface MemoryRecord {
   summary?: boolean;
   /** An observation that may be developed into project knowledge. */
   kind?: MemoryKind;
-  /** Lifecycle for idea memories; absent for ordinary memories. */
-  ideaStage?: IdeaStage;
-  /** Last edit to the idea's tldr or evidence. */
-  lastExpandedAt?: number;
   attachments: MemoryAttachment[];
+  [UNKNOWN_MEMORY_FIELDS]?: Record<string, unknown>;
 }
 
 /** Renderer-safe list item; durable content is fetched only when selected. */
@@ -95,7 +90,6 @@ export interface MemorySummary {
   agentRun?: boolean;
   summary?: boolean;
   kind?: MemoryKind;
-  ideaStage?: IdeaStage;
   attachmentCount: number;
 }
 
@@ -136,20 +130,9 @@ export interface MemoryEdge {
   type?: MemoryEdgeType;
 }
 
-/**
- * A project's position in its own timeline, measured in sessions rather than
- * wall-clock time: an idle fortnight must not age out knowledge that nobody
- * had the opportunity to recall.
- */
-export interface MemoryProjectEpoch {
-  epoch: number;
-  lastSessionId: string;
-}
-
 export interface MemoryState {
   records: MemoryRecord[];
   edges: MemoryEdge[];
-  projectEpochs?: Record<string, MemoryProjectEpoch>;
 }
 
 export type MemoryTraversalStatus = 'record' | 'reference' | 'cycle' | 'missing' | 'depth-limit';
@@ -236,11 +219,6 @@ export function cloneMemoryState(state: MemoryState): MemoryState {
       attachments: record.attachments.map((attachment) => ({ ...attachment })),
     })),
     edges: state.edges.map((edge) => ({ ...edge })),
-    ...(state.projectEpochs
-      ? { projectEpochs: Object.fromEntries(
-          Object.entries(state.projectEpochs).map(([id, value]) => [id, { ...value }]),
-        ) }
-      : {}),
   };
 }
 
@@ -259,7 +237,6 @@ export function toMemorySummary(record: MemoryRecord): MemorySummary {
     ...(record.agentRun ? { agentRun: true } : {}),
     ...(record.summary ? { summary: true } : {}),
     ...(record.kind ? { kind: record.kind } : {}),
-    ...(record.ideaStage ? { ideaStage: record.ideaStage } : {}),
     attachmentCount: record.attachments.length,
   };
 }
@@ -298,18 +275,8 @@ export function validateMemoryState(state: MemoryState): void {
     if (record.kind !== undefined && !isMemoryKind(record.kind)) {
       throw new Error(`Memory ${record.id} has an invalid kind`);
     }
-    if (record.ideaStage !== undefined && (!isIdeaStage(record.ideaStage) || record.kind !== 'idea')) {
-      throw new Error(`Memory ${record.id} has an invalid ideaStage`);
-    }
-    if (record.lastExpandedAt !== undefined
-      && (!isFiniteNumber(record.lastExpandedAt) || record.kind !== 'idea')) {
-      throw new Error(`Memory ${record.id} has an invalid lastExpandedAt`);
-    }
     if (record.kind === 'idea' && !record.projectId) {
       throw new Error(`Idea memory ${record.id} must be project-scoped`);
-    }
-    if (record.kind === undefined && (record.ideaStage !== undefined || record.lastExpandedAt !== undefined)) {
-      throw new Error(`Memory ${record.id} has idea metadata without kind=idea`);
     }
     for (const field of ['projectId', 'planId', 'lastRecallSessionId'] as const) {
       const value = record[field];
@@ -317,7 +284,7 @@ export function validateMemoryState(state: MemoryState): void {
         throw new Error(`Memory ${record.id} has an invalid ${field}`);
       }
     }
-    for (const field of ['dormantSince', 'createdAtEpoch', 'recallSessionCount'] as const) {
+    for (const field of ['dormantSince', 'recallSessionCount'] as const) {
       const value = record[field];
       if (value !== undefined && !isFiniteNumber(value)) {
         throw new Error(`Memory ${record.id} has an invalid ${field}`);

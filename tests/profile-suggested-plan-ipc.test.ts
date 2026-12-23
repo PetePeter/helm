@@ -73,8 +73,8 @@ function createHarness(initialActiveProfileId: '1' | '2') {
     composition.registry.getRequiredRuntime(profiles.getActiveProfileId()),
   );
   const suggestionServices = new Map([
-    ['1', new SuggestedPlanService(runtimeOne.planManager, runtimeOne.memoryManager)],
-    ['2', new SuggestedPlanService(runtimeTwo.planManager, runtimeTwo.memoryManager)],
+    ['1', new SuggestedPlanService(runtimeOne.planManager)],
+    ['2', new SuggestedPlanService(runtimeTwo.planManager)],
   ]);
   let factoryReady = false;
   const profileOneControl = {

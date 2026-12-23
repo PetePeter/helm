@@ -1305,9 +1305,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     enabled?: boolean;
   }) => ipcRenderer.invoke('scheduled_task:update', id, updates),
 
-  /** Fire a pending scheduled task now as an extra run, leaving its schedule intact */
-  scheduledTaskRunNow: (id: string): Promise<boolean> => ipcRenderer.invoke('scheduled_task:runNow', id),
-
   /** Cancel a pending scheduled task */
   scheduledTaskCancel: (id: string) => ipcRenderer.invoke('scheduled_task:cancel', id),
 

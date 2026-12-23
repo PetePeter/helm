@@ -94,17 +94,21 @@ describe('PlanManager status persistence round trip', () => {
     expect(loaded?.stateInfo).toBe('Waiting on API key');
   });
 
-  it('preserves suggested status and source idea across a reload', () => {
+  it.each(['idea-1', '', 7, null, { nested: true }])('keeps an old suggestion and drops only its idea link (%j)', (link) => {
     const dir = `/tmp/plan-status-suggested-${randomUUID()}`;
     const paths = newPaths();
-    const pm = manager(paths);
-    const suggested = pm.createSuggested(dir, 'Suggested item', 'Awaiting triage', 'idea-1');
+    const suggested = manager(paths).createSuggested(dir, 'Suggested item', 'Awaiting triage');
+    const file = join(paths.plansDir, readdirSync(paths.plansDir).find(name => name.includes(suggested.id))!);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), sourceIdeaId: link, extension: { keep: true } }));
 
     const reloaded = manager(paths);
-
-    expect(reloaded.getItem(suggested.id)).toMatchObject({ status: 'suggested', sourceIdeaId: 'idea-1' });
+    expect(reloaded.getItem(suggested.id)).toMatchObject({ status: 'suggested', description: 'Awaiting triage' });
     expect(reloaded.getStartableForDirectory(dir)).toEqual([]);
-    pm.delete(suggested.id);
+
+    reloaded.updateWithType(suggested.id, { title: 'Edited' });
+    const stored = JSON.parse(readFileSync(file, 'utf8'));
+    expect(stored).toMatchObject({ title: 'Edited', extension: { keep: true } });
+    expect(stored).not.toHaveProperty('sourceIdeaId');
   });
 
   const retired = { autoImplement: true, completionRecap: true };

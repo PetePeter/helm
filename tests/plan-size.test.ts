@@ -47,7 +47,7 @@ describe('plan size', () => {
   });
 
   it('carries through suggested plans', () => {
-    expect(pm.createSuggested('/p', 'Idea', 'd', undefined, undefined, 'M').size).toBe('M');
+    expect(pm.createSuggested('/p', 'Idea', 'd', undefined, 'M').size).toBe('M');
   });
 
   it('MCP validator accepts the four sizes and null, rejects anything else', () => {

@@ -17,7 +17,7 @@ describe('MemoryPersistence', () => {
     if (root && existsSync(root)) rmSync(root, { recursive: true, force: true });
   });
 
-  it('round-trips a versioned envelope and ignores unknown record fields', () => {
+  it('round-trips a versioned envelope', () => {
     root = mkdtempSync(join(tmpdir(), 'helm-memory-persistence-'));
     const file = join(root, 'memories.json');
     const persistence = new MemoryPersistence(file);
@@ -25,8 +25,6 @@ describe('MemoryPersistence', () => {
 
     const raw = JSON.parse(readFileSync(file, 'utf8')) as { version: number; records: Array<Record<string, unknown>> };
     expect(raw.version).toBe(2);
-    raw.records[0].unknown = 'ignored';
-    writeFileSync(file, JSON.stringify(raw), 'utf8');
     expect(persistence.load().state).toEqual(sample);
   });
 
@@ -47,23 +45,18 @@ describe('MemoryPersistence', () => {
     expect(persistence.load().state?.edges[0]).toEqual({ fromId: 'm1', toId: 'm2' });
   });
 
-  it('round-trips idea metadata and rejects invalid idea enum values from disk', () => {
+  it('round-trips the idea kind and rejects an unknown one from disk', () => {
     root = mkdtempSync(join(tmpdir(), 'helm-memory-ideas-'));
     const file = join(root, 'memories.json');
     const persistence = new MemoryPersistence(file);
     const ideaState: MemoryState = {
-      records: [{ ...sample.records[0]!, projectId: 'project-a', kind: 'idea', ideaStage: 'growing', lastExpandedAt: 42 }],
+      records: [{ ...sample.records[0]!, projectId: 'project-a', kind: 'idea' }],
       edges: [],
     };
     persistence.save(ideaState);
     expect(persistence.load().state).toEqual(ideaState);
 
     const raw = JSON.parse(readFileSync(file, 'utf8')) as { records: Array<Record<string, unknown>> };
-    raw.records[0]!.ideaStage = 'forgotten';
-    writeFileSync(file, JSON.stringify(raw), 'utf8');
-    expect(persistence.load().diagnostic?.kind).toBe('invalid');
-
-    raw.records[0]!.ideaStage = 'growing';
     raw.records[0]!.kind = 'fact';
     writeFileSync(file, JSON.stringify(raw), 'utf8');
     expect(persistence.load().diagnostic?.kind).toBe('invalid');

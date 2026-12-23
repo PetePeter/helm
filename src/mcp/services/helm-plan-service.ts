@@ -139,17 +139,15 @@ export class HelmPlanService {
     description: string,
     type?: PlanType,
     status?: 'suggested',
-    sourceIdeaId?: string,
     size?: PlanSize,
   ): { id: string; humanId: string } {
     const normalizedDir = this.requireWorkingDirectory(dirPath).path;
-    if (status === 'suggested' || sourceIdeaId) {
+    if (status === 'suggested') {
       if (!this.suggestedPlanService) throw new Error('Suggested plan support is unavailable');
       const item = this.suggestedPlanService.createSuggested({
         dirPath: normalizedDir,
         title,
         description,
-        ...(sourceIdeaId ? { sourceIdeaId } : {}),
         type,
         size,
       });

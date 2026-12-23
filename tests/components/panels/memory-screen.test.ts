@@ -86,10 +86,10 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     wrapper.unmount();
   });
 
-  it('filters the list by kind, showing each idea with its stage', async () => {
+  it('filters the list by kind, labelling each idea', async () => {
     const records = [
       summary('plain', 'A plain memory', 1),
-      { ...summary('idea', 'An idea', 2), kind: 'idea', ideaStage: 'growing' },
+      { ...summary('idea', 'An idea', 2), kind: 'idea' },
     ];
     window.helm.memory.memoryList = vi.fn().mockResolvedValue(records);
     window.helm.memory.memoryGraphAll = vi.fn().mockResolvedValue({ records, edges: [] });
@@ -101,7 +101,7 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     const rows = wrapper.findAll('.memory-row');
     expect(rows).toHaveLength(1);
     expect(rows[0].text()).toContain('An idea');
-    expect(rows[0].find('.memory-row-kind').text()).toBe('idea · growing');
+    expect(rows[0].find('.memory-row-kind').text()).toBe('idea');
 
     await wrapper.find('select[aria-label="Memory kind"]').setValue('memory');
     expect(wrapper.findAll('.memory-row').map(row => row.text())).toEqual([expect.stringContaining('A plain memory')]);

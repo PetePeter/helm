@@ -154,23 +154,6 @@ describe('recall breadth', () => {
   });
 });
 
-describe('epochs and the grace period', () => {
-  it('advances the epoch on a different session, not on every call', () => {
-    const { manager } = makeManager();
-    const written = manager.createForSession(AUTHOR, { tldr: 'a', content: 'b' });
-    expect(manager.projectEpoch(PROJECT)).toBe(0);
-
-    manager.createForSession(AUTHOR, { tldr: 'again', content: 'b' });
-    expect(manager.projectEpoch(PROJECT)).toBe(0);
-
-    manager.getRecordForSession(LATER, written.id);
-    expect(manager.projectEpoch(PROJECT)).toBe(1);
-
-    manager.getRecordForSession(LATER, written.id);
-    expect(manager.projectEpoch(PROJECT)).toBe(1);
-  });
-});
-
 describe('dormancy', () => {
   function seedDormant() {
     const context = makeManager({ 'reader-1': PROJECT, 'reader-2': PROJECT, 'reader-3': PROJECT });

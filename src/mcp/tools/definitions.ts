@@ -1,7 +1,7 @@
 import { MAX_STEP_DESCRIPTION } from '../../types/walkthrough.js';
 import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
-import { IDEA_STAGES, MEMORY_KINDS } from '../../types/memory.js';
+import { MEMORY_KINDS } from '../../types/memory.js';
 
 const HANDOVER_HINT = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
 const PLAN_SIZE_HINT = PLAN_SIZES.map((size) => `${size} ${PLAN_SIZE_EFFORT[size]}`).join(', ');
@@ -244,7 +244,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_create',
     title: 'Create Plan',
-    description: `Create a plan item in a directory when follow-up work, later cleanup, or a blocking question should survive the current session. Optionally set type to "bug", "feature", or "research"; set size to the t-shirt effort estimate (${PLAN_SIZE_HINT}). To place work in the Suggestions queue, set status="suggested" and optionally sourceIdeaId to an idea memory at stage growing or suggested. The service advances a linked growing idea after plan creation and returns an existing live suggestion on retry. The description should include these sections: ${REQUIRED_PLAN_DESCRIPTION_SECTIONS.join(', ')}. For blocking questions, create a separate plan titled "QUESTION: ..." and link it to the original blocked plan with plan_nextplan_link so the question must be resolved first. Ordinary plans start in "planning" status and are recomputed to ready when unblocked. When you begin working on a ready plan, call session_plan_claim with your sessionId and the planId to claim it.`,
+    description: `Create a plan item in a directory when follow-up work, later cleanup, or a blocking question should survive the current session. Optionally set type to "bug", "feature", or "research"; set size to the t-shirt effort estimate (${PLAN_SIZE_HINT}). To place work in the Suggestions queue, set status="suggested"; it stays there until the user accepts or rejects it. The description should include these sections: ${REQUIRED_PLAN_DESCRIPTION_SECTIONS.join(', ')}. For blocking questions, create a separate plan titled "QUESTION: ..." and link it to the original blocked plan with plan_nextplan_link so the question must be resolved first. Ordinary plans start in "planning" status and are recomputed to ready when unblocked. When you begin working on a ready plan, call session_plan_claim with your sessionId and the planId to claim it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -254,7 +254,6 @@ export const MCP_TOOLS: McpTool[] = [
         type: { type: 'string', enum: ['bug', 'feature', 'research'] },
         size: { type: 'string', enum: [...PLAN_SIZES] },
         status: { type: 'string', enum: ['suggested'] },
-        sourceIdeaId: { type: 'string' },
       },
       required: ['dirPath', 'title', 'description'],
       additionalProperties: false,
@@ -294,7 +293,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_delete',
     title: 'Archive Plan',
-    description: 'Archive a plan item by UUID. It leaves live planning lists but remains available by id or P-number with its attachments. Deleting a suggested plan rejects it and updates its linked idea. Use plan_get_id to convert P-00xx format to UUID.',
+    description: 'Archive a plan item by UUID. It leaves live planning lists but remains available by id or P-number with its attachments. Deleting a suggested plan rejects it. Use plan_get_id to convert P-00xx format to UUID.',
     inputSchema: {
       type: 'object',
       properties: { uuid: { type: 'string' } },
@@ -321,7 +320,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_accept_suggestion',
     title: 'Accept Suggested Plan',
-    description: 'Accept a suggested plan. Its linked idea is marked accepted; dependency recomputation may make the plan ready immediately.',
+    description: 'Accept a suggested plan. Dependency recomputation may make the plan ready immediately.',
     inputSchema: {
       type: 'object',
       properties: { uuid: { type: 'string' } },
@@ -332,7 +331,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'plan_reject_suggestion',
     title: 'Reject Suggested Plan',
-    description: 'Reject a suggested plan. Its status stays suggested; it is archived with rejectedAt and an optional trimmed reason. Its linked idea is marked rejected. Confirm with the user before calling this tool.',
+    description: 'Reject a suggested plan. Its status stays suggested; it is archived with rejectedAt and an optional trimmed reason. Confirm with the user before calling this tool.',
     inputSchema: {
       type: 'object',
       properties: { uuid: { type: 'string' }, reason: { type: 'string', description: 'Optional reason for the rejection; leading and trailing whitespace is removed.' } },
@@ -2595,14 +2594,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_create',
     title: 'Create Memory',
-    description: 'Create a durable memory in your session\'s project (ownership is derived, never caller input). Write ONE idea per memory, with the tldr stating it; several small linked memories beat one essay. Set kind=idea for an observation to investigate; it starts at stage seed and is limited to 8192 UTF-8 bytes. The response lists `similar` memories (possibly from other projects): link each one that relates with memory_link and a type, or leave it. An `atomHint` means the content is probably several ideas; split it.',
+    description: 'Create a durable memory in your session\'s project (ownership is derived, never caller input). Write ONE idea per memory, with the tldr stating it; several small linked memories beat one essay. Set kind=idea for an observation to investigate; it is limited to 8192 UTF-8 bytes. The response lists `similar` memories (possibly from other projects): link each one that relates with memory_link and a type, or leave it. An `atomHint` means the content is probably several ideas; split it.',
     inputSchema: {
       type: 'object',
       properties: {
         tldr: { type: 'string', minLength: 1 },
         content: { type: 'string' },
         kind: { type: 'string', enum: MEMORY_KINDS },
-        ideaStage: { type: 'string', enum: ['seed'] },
       },
       required: ['tldr', 'content'],
       additionalProperties: false,
@@ -2620,7 +2618,6 @@ export const MCP_TOOLS: McpTool[] = [
         content: { type: 'string' },
         expectedUpdatedAt: { type: 'number' },
         kind: { type: 'string', enum: MEMORY_KINDS },
-        ideaStage: { type: 'string', enum: IDEA_STAGES },
       },
       required: ['id'],
       additionalProperties: false,

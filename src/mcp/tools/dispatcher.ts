@@ -30,7 +30,6 @@ import {
   asGraphDepth,
   MEMORY_SORT_FIELDS,
   MEMORY_SORT_ORDERS,
-  IDEA_STAGES,
   MEMORY_KINDS,
   asMemoryExportFormat,
   asPlanFilter,
@@ -45,7 +44,7 @@ import {
   requireBooleanResult,
   requireResult,
 } from './validation.js';
-import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT, type IdeaStage, type MemoryKind } from '../../types/memory.js';
+import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT, type MemoryKind } from '../../types/memory.js';
 import { compactNeighbours } from '../../session/memory-graph.js';
 import {
   projectDirectoryList,
@@ -489,16 +488,12 @@ export async function callMcpTool(
         if (args.status !== undefined && args.status !== 'suggested') {
           throw new Error('status must be suggested when supplied');
         }
-        const sourceIdeaId = args.sourceIdeaId === undefined
-          ? undefined
-          : asString(args.sourceIdeaId, 'sourceIdeaId must be a non-empty string');
         return service.createPlan(
           asString(args.dirPath, 'dirPath is required'),
           asString(args.title, 'title is required'),
           asString(args.description, 'description is required'),
           typeof args.type === 'string' ? (args.type as 'bug' | 'feature' | 'research') : undefined,
           args.status === 'suggested' ? 'suggested' : undefined,
-          sourceIdeaId,
           args.size === undefined ? undefined : asPlanSizeOrNull(args.size) ?? undefined,
         );
       case 'plan_update':
@@ -1557,16 +1552,14 @@ export async function callMcpTool(
           tldr: asString(args.tldr, 'tldr is required'),
           content: asStringValue(args.content, 'content is required'),
           ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_KINDS, 'kind') } : {}),
-          ...(args.ideaStage !== undefined ? { ideaStage: asEnum(args.ideaStage, IDEA_STAGES, 'ideaStage') } : {}),
         });
       }
       case 'memory_update': {
         const sessionId = requireCallerSession(authContext, 'memory_update');
-        const updates: { tldr?: string; content?: string; kind?: MemoryKind; ideaStage?: IdeaStage } = {};
+        const updates: { tldr?: string; content?: string; kind?: MemoryKind } = {};
         if (args.tldr !== undefined) updates.tldr = asString(args.tldr, 'tldr must be a non-empty string');
         if (args.content !== undefined) updates.content = asStringValue(args.content, 'content must be a string');
         if (args.kind !== undefined) updates.kind = asEnum(args.kind, MEMORY_KINDS, 'kind');
-        if (args.ideaStage !== undefined) updates.ideaStage = asEnum(args.ideaStage, IDEA_STAGES, 'ideaStage');
         if (Object.keys(updates).length === 0) throw new Error('Provide tldr and/or content to update');
         const expectedUpdatedAt = args.expectedUpdatedAt === undefined
           ? undefined

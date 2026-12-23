@@ -41,21 +41,19 @@ durable project note.
 Use `memory_create { kind: "idea", tldr, content }` to capture an odd,
 unexplained, or improvable observation for later investigation. Include what was
 noticed, why it matters, and the evidence; save one observation per idea and do
-not act on it while it is only a seed. Ideas start at `ideaStage: "seed"` and
-their content is limited to 8,192 UTF-8 bytes. Stages are `seed`, `growing`,
-`suggested`, `accepted`, and `rejected`; rejected ideas stay rejected.
+not act on it. Its content is limited to 8,192 UTF-8 bytes. A session that
+researches an idea adds the evidence, likely cost and risks to that same memory
+with `memory_update`.
 
 Ideas require a project-scoped session. They remain
 available through explicit `memory_list` and `memory_search` calls with
 `kind: "idea"`, then `memory_get` by the returned ID. Unfiltered list/search
 still include every kind. Ideas do not enter automatic prompt hints,
-ring reminders, or similar-on-write suggestions.
+ring reminders, or similar-on-write suggestions. In the Memories window the kind
+filter beside Regex shows only **Ideas**, or only the ordinary **Memories**.
 
-Before creating an idea or converting a normal memory into one, the manager
-compares its lowercased `tldr` tokens with rejected ideas in the same project.
-Tokens are split on non-alphanumeric characters and tokens of two characters
-or fewer are ignored. A Jaccard similarity of 0.6 or higher refuses the write
-and names the rejected idea ID.
+An idea has no lifecycle and no link to a plan. To propose work, create a
+suggested plan: see [directory-plans.md](directory-plans.md).
 
 ## Typed links
 
@@ -135,6 +133,13 @@ flowchart LR
 | `memory_list`, `memory_graph`, `memory_export`, `similar`, prompt hints | left out |
 
 ## Memories from older versions
+
+Ideas once had a stage (`ideaStage`) and an edit date for it (`lastExpandedAt`).
+Both are dropped on load, whatever they hold; every idea keeps its text, links
+and dates. The old per-project session counters (`projectEpochs`,
+`createdAtEpoch`) go the same way. Any other field of a memory that this version
+does not know stays in the file across saves, and is not returned by the memory
+tools.
 
 Older versions could save a memory that only its own session could see
 (`sessionBound`, with a `sourceTurn`). Both fields are dropped on load, so such a

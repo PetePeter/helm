@@ -8,7 +8,6 @@ import { getProfileConfigDir } from '../../utils/app-paths.js';
 import { ActiveProfileRuntimeView } from '../active-profile-runtime.js';
 import type { ProfileRuntimeComposition } from '../profile-runtime-composition.js';
 import type { WindowManager } from '../window-manager.js';
-import { SuggestedPlanService } from '../../session/suggested-plan-service.js';
 import type { IncomingPlansWatcher } from '../../session/incoming-plans-watcher.js';
 import { ProfileMcpServiceFactory, bindProfileMcpServicesToMobile, type ProfileMcpServiceSet } from '../../mcp/profile-mcp-service-factory.js';
 import type { ProfileMcpRouter } from '../../mcp/profile-mcp-router.js';
@@ -260,7 +259,6 @@ export function setupProfileRuntimeIpcHandlers(options: Omit<ProfileIpcControlle
       options.profileMcpServiceFactory.forProfile(id);
       await options.incomingWatcher.switchTo(
         runtime.planManager,
-        new SuggestedPlanService(runtime.planManager, runtime.memoryManager),
         runtime.configDir,
       );
     },

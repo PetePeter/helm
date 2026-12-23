@@ -5,7 +5,7 @@ import { MemoryPersistence } from './memory-persistence.js';
 import type { MemoryDiagnostic } from './memory-persistence.js';
 import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
-import { assertIdeaCreate, assertIdeaUpdate, isGeneralMemoryCandidate } from './memory-idea-policy.js';
+import { assertMemoryKindRules, isGeneralMemoryCandidate } from './memory-idea-policy.js';
 import {
   cloneMemoryRecord,
   cloneMemoryState,
@@ -14,7 +14,6 @@ import {
   type MemoryAttachmentInput,
   type MemoryEdgeType,
   type MemoryKind,
-  type IdeaStage,
   type MemorySearchHit,
   type MemoryForest,
   type MemoryListOptions,
@@ -60,7 +59,6 @@ export interface CreateMemoryInput {
   tldr: string;
   content: string;
   kind?: MemoryKind;
-  ideaStage?: IdeaStage;
   /** First-party flags (see MemoryRecord). */
   agentRun?: boolean;
   summary?: boolean;
@@ -70,7 +68,6 @@ export interface UpdateMemoryInput {
   tldr?: string;
   content?: string;
   kind?: MemoryKind;
-  ideaStage?: IdeaStage;
 }
 
 export class MemoryManager extends EventEmitter {
@@ -181,18 +178,6 @@ export class MemoryManager extends EventEmitter {
     return this.scopedRecords(sessionId, true).some((record) => record.id === id);
   }
 
-  /** The project's current epoch; 0 for a project that has never been touched. */
-  projectEpoch(projectId: string): number {
-    return this.state.projectEpochs?.[projectId]?.epoch ?? 0;
-  }
-
-  /** What the epoch becomes once this session touches the project. */
-  private epochAfterTouch(projectId: string, sessionId: string): number {
-    const current = this.state.projectEpochs?.[projectId];
-    if (!current) return 0;
-    return current.lastSessionId === sessionId ? current.epoch : current.epoch + 1;
-  }
-
   /**
    * Forget, or remember again. Deliberately not an update: it must not advance
    * `updatedAt`, or hiding a memory would make it look like the freshest thing
@@ -239,7 +224,7 @@ export class MemoryManager extends EventEmitter {
     // later — a plan's sessionId is overwritten by whoever claims it next.
     const projectId = sessionId ? this.resolveSessionProject?.(sessionId) ?? null : null;
     const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null;
-    assertIdeaCreate(input, projectId, this.state.records);
+    assertMemoryKindRules(input.kind, input.content, projectId);
     const timestamp = this.now();
     const record: MemoryRecord = {
       id: this.idFactory(),
@@ -248,19 +233,15 @@ export class MemoryManager extends EventEmitter {
       content: input.content,
       createdAt: timestamp,
       updatedAt: timestamp,
-      // Read the epoch this write lands in, not the one before it, or a memory
-      // would be born already a full epoch into its own grace period.
-      ...(projectId ? { projectId, createdAtEpoch: this.epochAfterTouch(projectId, sessionId!) } : {}),
+      ...(projectId ? { projectId } : {}),
       ...(planId ? { planId } : {}),
       ...(input.agentRun ? { agentRun: true } : {}),
       ...(input.summary ? { summary: true } : {}),
       ...(input.kind ? { kind: input.kind } : {}),
-      ...(input.kind === 'idea' ? { ideaStage: input.ideaStage ?? 'seed' } : {}),
       attachments: [],
     };
     this.mutate((candidate) => {
       candidate.records.push(record);
-      if (projectId && sessionId) advanceEpoch(candidate, projectId, sessionId);
       return { type: 'create', id: record.id, ...(sessionId ? { sessionId } : {}) };
     });
     return cloneMemoryRecord(record);
@@ -272,23 +253,14 @@ export class MemoryManager extends EventEmitter {
     if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
       throw new Error(`Memory ${id} was updated concurrently. Expected updatedAt=${expectedUpdatedAt}, current updatedAt=${current.updatedAt}. Re-read it before updating.`);
     }
-    assertIdeaUpdate(current, updates, this.state.records);
-    const timestamp = this.now();
     const kind = updates.kind ?? current.kind;
-    const ideaStage = updates.ideaStage
-      ?? (current.kind === undefined && kind === 'idea' ? 'seed' : current.ideaStage);
-    const textChanged = (updates.tldr !== undefined && updates.tldr !== current.tldr)
-      || (updates.content !== undefined && updates.content !== current.content);
+    assertMemoryKindRules(kind, updates.content ?? current.content, current.projectId ?? null);
     const next: MemoryRecord = {
       ...current,
       ...(updates.tldr !== undefined ? { tldr: updates.tldr } : {}),
       ...(updates.content !== undefined ? { content: updates.content } : {}),
       ...(kind ? { kind } : {}),
-      ...(ideaStage ? { ideaStage } : {}),
-      ...(kind === 'idea' && textChanged
-        ? { lastExpandedAt: timestamp }
-        : {}),
-      updatedAt: timestamp,
+      updatedAt: this.now(),
       attachments: current.attachments.map((attachment) => ({ ...attachment })),
     };
     this.mutate((candidate) => {
@@ -492,10 +464,10 @@ export class MemoryManager extends EventEmitter {
     const ownedIds = new Set(this.state.records
       .filter((record) => record.projectId === projectId)
       .map((record) => record.id));
-    return this.purgeIds(ownedIds, { type: 'project-purge', projectId, count: ownedIds.size }, projectId);
+    return this.purgeIds(ownedIds, { type: 'project-purge', projectId, count: ownedIds.size });
   }
 
-  private purgeIds(ownedIds: Set<string>, event: unknown, dropEpochFor?: string): number {
+  private purgeIds(ownedIds: Set<string>, event: unknown): number {
     if (ownedIds.size === 0) return 0;
     const transaction = this.attachmentManager?.stageDeleteForMemories(ownedIds);
     try {
@@ -503,7 +475,6 @@ export class MemoryManager extends EventEmitter {
       this.mutate((candidate) => {
         candidate.records = candidate.records.filter((record) => !ownedIds.has(record.id));
         candidate.edges = candidate.edges.filter((edge) => !ownedIds.has(edge.fromId) && !ownedIds.has(edge.toId));
-        if (dropEpochFor && candidate.projectEpochs) delete candidate.projectEpochs[dropEpochFor];
         return event;
       });
       transaction?.finalize();
@@ -666,7 +637,6 @@ export class MemoryManager extends EventEmitter {
       // Being read is retrieval succeeding — the opposite of being forgotten.
       delete record.dormantSince;
       if (readerSessionId === undefined) continue;
-      if (record.projectId) advanceEpoch(candidate, record.projectId, readerSessionId);
       // The author already holds the fact in context; re-reading it is not
       // evidence anyone else found it worth retrieving.
       if (record.sessionId === readerSessionId) continue;
@@ -709,26 +679,6 @@ export class MemoryManager extends EventEmitter {
       throw new Error(`${String(originalError)}; attachment rollback failed: ${String(rollbackError)}`);
     }
   }
-}
-
-/**
- * Move a project one step along its own timeline, but only when a *different*
- * session touches it. The epoch counts recall opportunities, not calls: a
- * single session hammering the store must not age out everything it wrote, and
- * an idle fortnight must not age out anything at all.
- *
- * The first session to touch a project establishes epoch 0 rather than
- * advancing to 1 — nothing has had a chance to be recalled yet.
- */
-function advanceEpoch(state: MemoryState, projectId: string, sessionId: string): void {
-  state.projectEpochs ??= {};
-  const current = state.projectEpochs[projectId];
-  if (!current) {
-    state.projectEpochs[projectId] = { epoch: 0, lastSessionId: sessionId };
-    return;
-  }
-  if (current.lastSessionId === sessionId) return;
-  state.projectEpochs[projectId] = { epoch: current.epoch + 1, lastSessionId: sessionId };
 }
 
 const SORT_FIELDS: Record<MemorySortField, keyof MemoryRecord> = {

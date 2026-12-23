@@ -76,8 +76,6 @@ export interface PlanItem {
   description: string;
   /** Current lifecycle status */
   status: PlanStatus;
-  /** Idea memory that produced this suggestion, when it came from an idea. */
-  sourceIdeaId?: string;
   /** Set when a suggested plan is rejected and archived. */
   rejectedAt?: number;
   /** Optional user supplied explanation for rejecting a suggestion. */

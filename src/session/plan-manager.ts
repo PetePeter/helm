@@ -156,13 +156,11 @@ export class PlanManager extends EventEmitter {
     dirPath: string,
     title: string,
     description: string,
-    sourceIdeaId?: string,
     type?: PlanType,
     size?: PlanSize,
   ): PlanItem {
     return this.createItem(dirPath, title, description, {
       status: 'suggested',
-      sourceIdeaId,
       type,
       size,
     });
@@ -172,7 +170,7 @@ export class PlanManager extends EventEmitter {
     dirPath: string,
     title: string,
     description: string,
-    options: { status?: 'planning' | 'suggested'; sourceIdeaId?: string; type?: PlanType; size?: PlanSize },
+    options: { status?: 'planning' | 'suggested'; type?: PlanType; size?: PlanSize },
   ): PlanItem {
     const now = Date.now();
     const item: PlanItem = {
@@ -183,7 +181,6 @@ export class PlanManager extends EventEmitter {
       title,
       description,
       status: options.status ?? 'planning',
-      ...(options.sourceIdeaId ? { sourceIdeaId: options.sourceIdeaId } : {}),
       type: options.type,
       ...(options.size ? { size: options.size } : {}),
       createdAt: now,
@@ -570,13 +567,6 @@ export class PlanManager extends EventEmitter {
   /** Get a single plan item by ID. */
   getItem(id: string): PlanItem | null {
     return this.items.get(id) ?? null;
-  }
-
-  /** Find a live suggested plan already linked to an idea, if one exists. */
-  getLiveSuggestedPlanForSourceIdea(sourceIdeaId: string): PlanItem | null {
-    return [...this.items.values()].find(item =>
-      !item.archivedAt && item.status === 'suggested' && item.sourceIdeaId === sourceIdeaId,
-    ) ?? null;
   }
 
   /** Resolve either a canonical UUID plan ID or a human-readable P-00xx plan ID. */

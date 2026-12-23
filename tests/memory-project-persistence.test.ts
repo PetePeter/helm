@@ -48,7 +48,6 @@ describe('v1 to v2 migration', () => {
       expect(loaded.version).toBe(1);
       expect(loaded.state.records.map((r) => r.id)).toEqual(['old-1', 'old-2']);
       expect(loaded.state.records[0].projectId).toBeUndefined();
-      expect(loaded.state.records[0].createdAtEpoch).toBeUndefined();
       expect(loaded.state.edges).toEqual([{ fromId: 'old-1', toId: 'old-2' }]);
     });
   });
@@ -67,7 +66,7 @@ describe('v1 to v2 migration', () => {
     });
   });
 
-  it('round-trips the new fields and the project epochs', () => {
+  it('round-trips the new fields', () => {
     withStore(V1_STORE, (filePath) => {
       const persistence = new MemoryPersistence(filePath);
       persistence.save({
@@ -75,10 +74,9 @@ describe('v1 to v2 migration', () => {
           id: 'm1', sessionId: 's1', projectId: 'p1', planId: 'plan-1',
           tldr: 'a', content: 'b', createdAt: 1, updatedAt: 2,
           lastAccessedAt: 3, recallSessionCount: 2, lastRecallSessionId: 's2',
-          dormantSince: 4, createdAtEpoch: 5, attachments: [],
+          dormantSince: 4, attachments: [],
         }],
         edges: [],
-        projectEpochs: { p1: { epoch: 7, lastSessionId: 's2' } },
       });
 
       const reloaded = new MemoryPersistence(filePath).load();
@@ -87,9 +85,8 @@ describe('v1 to v2 migration', () => {
       expect(reloaded.state.records[0]).toMatchObject({
         projectId: 'p1', planId: 'plan-1', lastAccessedAt: 3,
         recallSessionCount: 2, lastRecallSessionId: 's2',
-        dormantSince: 4, createdAtEpoch: 5,
+        dormantSince: 4,
       });
-      expect(reloaded.state.projectEpochs).toEqual({ p1: { epoch: 7, lastSessionId: 's2' } });
     });
   });
 

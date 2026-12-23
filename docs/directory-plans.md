@@ -17,8 +17,8 @@ graph LR
     end
 
     P -->|"deps completed<br/>(auto)"| S
-    SG -->|"Accept<br/>(idea accepted)"| P
-    SG -->|"Reject<br/>(idea rejected; plan archived)"| X[Rejected]
+    SG -->|"Accept"| P
+    SG -->|"Reject<br/>(plan archived)"| X[Rejected]
     S -->|"plan_set_state coding<br/>(claim)"| D
     D -->|"plan_set_state review"| R
     D -->|"plan_set_state blocked"| B
@@ -39,19 +39,15 @@ graph LR
 | `done` | Grey + strikethrough | `#555555` | Completed (dashed border on node) |
 | `suggested` | Purple | `#a06cff` | Awaiting one-tap Accept or confirmed Reject; never startable |
 
-`plan_create` may set `status="suggested"` and optionally `sourceIdeaId` to a
-suggested idea memory. `plan_accept_suggestion` marks the linked idea accepted,
-then transitions the plan through `planning`; normal dependency recomputation
-makes it `ready` when unblocked. `plan_reject_suggestion` marks the idea rejected
-and archives the plan with `rejectedAt` and an optional trimmed `rejectionReason`;
-its lifecycle status stays `suggested`. Both desktop and Android use the same
-main-process service.
+`plan_create` may set `status="suggested"`. `plan_accept_suggestion`
+transitions the plan through `planning`; normal dependency recomputation
+makes it `ready` when unblocked. `plan_reject_suggestion` archives the plan with
+`rejectedAt` and an optional trimmed `rejectionReason`; its lifecycle status
+stays `suggested`. Both desktop and Android use the same main-process service.
 
-The plan and memory stores persist independently. The decision service validates
-both records before writing the idea first and the plan second; retries finish a
-partially applied decision from the stored states. A process crash between those
-writes can still leave a partial cross-store result until the decision is retried.
-There is no cross-store transaction in the current storage architecture.
+Older versions could link a suggestion to an idea memory. That link is dropped
+when a plan file loads, and an incoming plan file that still carries one is
+imported as `suggested`, whatever its status, so it cannot skip triage.
 
 ## Architecture
 
@@ -95,7 +91,6 @@ interface PlanItem {
   title: string;        // Short title displayed on the node
   description: string;  // Longer description / prompt content
   status: PlanStatus;   // 'suggested' | 'planning' | 'ready' | 'coding' | 'review' | 'blocked' | 'done'
-  sourceIdeaId?: string;
   sessionId?: string;   // Legacy-compatible lead; equals sessionClaims[0].sessionId
   sessionClaims?: Array<{ sessionId: string; claimedAt: number }>; // Ordered by seniority; first is lead
   stateInfo?: string;   // Required context for blocked/question states

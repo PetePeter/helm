@@ -3,7 +3,7 @@ export function buildStartupGuide(): string {
     'Call notify_user when work completes, blocked for input, or error stops progress — Helm routes automatically.',
     'Before implementing a plan: use plan_get to review its ordered members and lead, then claim or join with session_plan_claim before editing. The first member leads; later claims do not replace anyone.',
     'Blocking questions: create QUESTION: plan, link to blocked plan via plan_nextplan_link, leave original intact.',
-    'Noticed something odd, unexplained, or improvable? Save one kind=idea memory at stage seed with the observation, why it matters, and evidence. Do not act on it.',
+    'Noticed something odd, unexplained, or improvable? Save one kind=idea memory with the observation, why it matters, and evidence. Do not act on it.',
     'Inter-LLM handoffs: session_send_text; Helm confirms delivery in the result. Then end your turn — the reply wakes you. Never poll terminals (reads are limited to one per target per 5 minutes).',
     'Just-in-time guidance: skill_get(type:"session-send-text"/"agent-plan"/"notification") only when needed.',
     'Call skill_list at task start; apply only matching skills; after applying one, submit feedback with skill_submit_feedback(stars, value_summary).',

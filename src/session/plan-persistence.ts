@@ -14,7 +14,6 @@ function isPlanItem(value: unknown): value is PlanItem {
     && isString(value.title)
     && isAnyString(value.description)
     && isString(value.status)
-    && (value.sourceIdeaId === undefined || isString(value.sourceIdeaId))
     && isNumber(value.createdAt)
     && isNumber(value.updatedAt);
 }
@@ -120,9 +119,9 @@ export function savePlanFile(item: PlanItem, plansDir?: string): void {
   }
 }
 
-/** Retire only the old switches. Preserve fields introduced by other versions. */
+/** Retire only the old switches and the old idea link. Preserve fields introduced by other versions. */
 export function withoutRetiredPlanFlags(item: PlanItem): PlanItem {
-  const { autoImplement: _auto, completionRecap: _recap, ...rest } = item as PlanItem & Record<string, unknown>;
+  const { autoImplement: _auto, completionRecap: _recap, sourceIdeaId: _idea, ...rest } = item as PlanItem & Record<string, unknown>;
   return rest;
 }
 

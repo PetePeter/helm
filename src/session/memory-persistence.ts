@@ -2,9 +2,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { atomicWriteFileSync } from './persistence-utils.js';
 import {
   isMemoryEdgeType,
-  isIdeaStage,
   isMemoryKind,
   cloneMemoryState,
+  UNKNOWN_MEMORY_FIELDS,
   type MemoryAttachment,
   type MemoryEdge,
   type MemoryRecord,
@@ -38,18 +38,24 @@ export interface MemoryPersistenceOptions {
 
 const EMPTY_STATE: MemoryState = { records: [], edges: [] };
 
-/** v1 was session-scoped only; v2 adds project scope, recall breadth and epochs. */
+/** v1 was session-scoped only; v2 adds project scope and recall breadth. */
 const STORE_VERSION = 2;
 
 /** Every field that is absent on a fresh record and must survive a round trip. */
-const OPTIONAL_NUMBERS = ['lastAccessedAt', 'recallSessionCount', 'dormantSince', 'createdAtEpoch', 'lastExpandedAt'] as const;
+const OPTIONAL_NUMBERS = ['lastAccessedAt', 'recallSessionCount', 'dormantSince'] as const;
 const OPTIONAL_STRINGS = ['projectId', 'planId', 'lastRecallSessionId'] as const;
-/**
- * First-party flags; only `true` is stored, absent means false.
- * The retired `sessionBound` and `sourceTurn` of older stores are left out, so
- * a memory once private to its session loads as ordinary project memory.
- */
+/** First-party flags; only `true` is stored, absent means false. */
 const OPTIONAL_FLAGS = ['agentRun', 'summary'] as const;
+/**
+ * Fields older versions stored, dropped by name whatever they hold. Without
+ * `sessionBound` and `sourceTurn` a memory once private to its session loads
+ * as ordinary project memory.
+ */
+const RETIRED_FIELDS = ['ideaStage', 'lastExpandedAt', 'sessionBound', 'sourceTurn', 'createdAtEpoch'] as const;
+const HANDLED_FIELDS: ReadonlySet<string> = new Set([
+  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'attachments',
+  ...OPTIONAL_NUMBERS, ...OPTIONAL_STRINGS, ...OPTIONAL_FLAGS, ...RETIRED_FIELDS,
+]);
 
 function optionalFields(record: MemoryRecord): Partial<MemoryRecord> {
   const out: Record<string, unknown> = {};
@@ -57,7 +63,6 @@ function optionalFields(record: MemoryRecord): Partial<MemoryRecord> {
   for (const field of OPTIONAL_STRINGS) if (record[field] !== undefined) out[field] = record[field];
   for (const field of OPTIONAL_FLAGS) if (record[field] === true) out[field] = true;
   if (record.kind !== undefined) out.kind = record.kind;
-  if (record.ideaStage !== undefined) out.ideaStage = record.ideaStage;
   return out as Partial<MemoryRecord>;
 }
 
@@ -113,10 +118,7 @@ export class MemoryPersistence {
       edges.push(normalized);
     }
 
-    const projectEpochs = normalizeProjectEpochs(parsed.projectEpochs);
-    if (projectEpochs === null) return this.fail('invalid', 'Memory store contains invalid project epochs', raw);
-
-    const state: MemoryState = { records, edges, ...(projectEpochs ? { projectEpochs } : {}) };
+    const state: MemoryState = { records, edges };
     try {
       validateMemoryState(state);
     } catch (error) {
@@ -131,6 +133,7 @@ export class MemoryPersistence {
     const envelope = {
       version: STORE_VERSION,
       records: state.records.map((record) => ({
+        ...record[UNKNOWN_MEMORY_FIELDS],
         id: record.id,
         ...(record.sessionId ? { sessionId: record.sessionId } : {}),
         tldr: record.tldr,
@@ -141,7 +144,6 @@ export class MemoryPersistence {
         attachments: record.attachments.map((attachment) => ({ ...attachment })),
       })),
       edges: state.edges.map((edge) => ({ ...edge })),
-      ...(state.projectEpochs ? { projectEpochs: state.projectEpochs } : {}),
     };
     const content = `${JSON.stringify(envelope, null, 2)}\n`;
     (this.options.atomicWrite ?? atomicWriteFileSync)(this.filePath, content);
@@ -209,10 +211,7 @@ function normalizeRecord(value: unknown): MemoryRecord | null {
     if (!isMemoryKind(value.kind)) return null;
     optional.kind = value.kind;
   }
-  if (value.ideaStage !== undefined) {
-    if (!isIdeaStage(value.ideaStage)) return null;
-    optional.ideaStage = value.ideaStage;
-  }
+  const unknown = Object.entries(value).filter(([field]) => !HANDLED_FIELDS.has(field));
   return {
     id: value.id,
     ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),
@@ -222,20 +221,8 @@ function normalizeRecord(value: unknown): MemoryRecord | null {
     updatedAt: value.updatedAt,
     ...optional,
     attachments,
+    ...(unknown.length > 0 ? { [UNKNOWN_MEMORY_FIELDS]: Object.fromEntries(unknown) } : {}),
   };
-}
-
-/** `null` signals a malformed block; `undefined` simply means none were stored. */
-function normalizeProjectEpochs(value: unknown): MemoryState['projectEpochs'] | null | undefined {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) return null;
-  const out: NonNullable<MemoryState['projectEpochs']> = {};
-  for (const [projectId, entry] of Object.entries(value)) {
-    if (!isRecord(entry) || !isFiniteNumber(entry.epoch)) return null;
-    if (typeof entry.lastSessionId !== 'string' || entry.lastSessionId.trim() === '') return null;
-    out[projectId] = { epoch: entry.epoch, lastSessionId: entry.lastSessionId };
-  }
-  return out;
 }
 
 function normalizeAttachment(value: unknown, memoryId: string): MemoryAttachment | null {

@@ -83,7 +83,6 @@ import { setDeliveryObserver } from '../../session/sequence-delivery.js';
 import { setupProjectHandlers } from './project-handlers.js';
 import { setupSkillHandlers } from './skill-handlers.js';
 import { IncomingPlansWatcher } from '../../session/incoming-plans-watcher.js';
-import { SuggestedPlanService } from '../../session/suggested-plan-service.js';
 import { WindowManager } from '../window-manager.js';
 import { HelmControlService } from '../../mcp/helm-control-service.js';
 import { LocalhostMcpServer } from '../../mcp/localhost-mcp-server.js';
@@ -351,7 +350,6 @@ export function registerIPCHandlers(
 
   const incomingWatcher = new IncomingPlansWatcher(
     planManager,
-    new SuggestedPlanService(planManager, memoryManager),
     activeRuntime.configDir,
   );
   // The shim is seeded into the user config dir alongside the other shipped
