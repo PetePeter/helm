@@ -1,6 +1,7 @@
 import type { MobileChatJournal } from '../mobile/mobile-chat-journal.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import { RecycleBinPurgeQueue, type ScheduleImmediate } from '../session/recycle-bin-purge-queue.js';
+import type { SessionTempCleanup } from '../session/session-temp-cleanup.js';
 import type { RecycleBinPurgeJob } from '../types/recycle-bin.js';
 import { logger } from '../utils/logger.js';
 
@@ -18,6 +19,7 @@ export class RecycleBinPurgeMaintenance {
   constructor(private readonly options: {
     chatJournal?: Pick<MobileChatJournal, 'pruneSession'>;
     scheduleImmediate?: ScheduleImmediate;
+    sessionTemp?: Pick<SessionTempCleanup, 'remove'>;
   } = {}) {}
 
   add(runtime: ProfileRuntime): void {
@@ -73,5 +75,8 @@ export class RecycleBinPurgeMaintenance {
     runtime.artifactTempRegistry.drain(sessionId);
     const remaining = runtime.artifactTempRegistry.pathsFor(sessionId).length;
     if (remaining > 0) throw new Error(`Could not delete ${remaining}/${tempPaths.length} temp copies`);
+
+    // Last, and not awaited: a locked folder must not hold up this job. The start-up sweep gets what is left.
+    void this.options.sessionTemp?.remove(sessionId, job.entry.id);
   }
 }

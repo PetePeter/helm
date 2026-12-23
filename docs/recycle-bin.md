@@ -163,6 +163,9 @@ Artifacts are ephemeral per-session reports, and their lifetime is bound to the 
 The session's [draft](draft.md) follows the same table: kept while the
 session is in the bin, deleted on Forget, Empty and expiry, reclaimed at startup.
 
+The session's [temp folder](session-temp-folder.md) does too, with stricter checks. It is deleted last, and a locked one
+does not keep the purge job open: the next start-up sweep removes it.
+
 Runtime expiry uses the same durable queue as Forget and Empty, so preserved data
 is eventually reclaimed even if the app exits while a purge is pending.
 

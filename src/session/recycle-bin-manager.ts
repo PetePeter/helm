@@ -109,6 +109,17 @@ export class RecycleBinManager extends EventEmitter {
     ]);
   }
 
+  /**
+   * Whether the bin still needs this session's data: a visible or expired row, or a waiting purge
+   * other than `exceptPurgeOf` (the entry being purged now).
+   */
+  retainsSession(sessionId: string, exceptPurgeOf?: string): boolean {
+    // Folder names ignore case on Windows, so ids that differ only in case share data there.
+    const wanted = sessionId.toLowerCase();
+    return this.entries.some(entry => entry.sessionId.toLowerCase() === wanted)
+      || this.pendingPurges.some(job => job.entry.id !== exceptPurgeOf && job.entry.sessionId.toLowerCase() === wanted);
+  }
+
   /** Reserve a recoverable row before restore awaits process startup. */
   beginRestore(id: string): RecycleBinEntry | null {
     if (this.pendingPurges.some(job => job.entry.id === id)) return null;

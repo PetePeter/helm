@@ -14,7 +14,10 @@ const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 /** Names Windows gives to devices, never to a folder. */
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 
-/** Holds session temp folders and nothing else. Follows the sandbox, like every app-data path. */
+/** Folders this run gave to a session that has not closed since. One is made before its process or session row exists. */
+const inUse = new Set<string>();
+
+/** Holds session temp folders, plus Helm's own dot files for cleaning them up. Follows the sandbox, like every app-data path. */
 export function getSessionTempRoot(): string {
   return join(getUserDataDir(), ROOT_NAME);
 }
@@ -31,13 +34,31 @@ export function ensureSessionTempDir(sessionId: string): string | null {
     const dir = sessionTempPath(sessionId);
     if (!dir) throw new Error('the session id is not a safe folder name');
     // Root first: creating both at once would follow a link at the root and make the folder outside Helm.
-    makeRealFolder(getSessionTempRoot());
+    ensureSessionTempRoot();
+    inUse.add(sessionId.toLowerCase());
     makeRealFolder(dir);
     return dir;
   } catch (error) {
     logger.warn(`[SessionTemp] No temp folder for session ${sessionId}: ${error}`);
     return null;
   }
+}
+
+/** Create the root when missing. Throws when a link is in its place. */
+export function ensureSessionTempRoot(): string {
+  const root = getSessionTempRoot();
+  makeRealFolder(root);
+  return root;
+}
+
+/** The session closed, or never started: its folder may be deleted once nothing else needs it. */
+export function releaseSessionTempDir(sessionId: string): void {
+  inUse.delete(sessionId.toLowerCase());
+}
+
+/** Whether this run gave the folder to a session that is starting or running. */
+export function isSessionTempDirInUse(sessionId: string): boolean {
+  return inUse.has(sessionId.toLowerCase());
 }
 
 /** A link would send the session's files, and a later clean-up, somewhere else. */

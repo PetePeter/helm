@@ -66,6 +66,8 @@ import { setupFactoryHandlers } from './factory-handlers.js';
 import { escalationOf, resolveRoleContext, roleSourcesOf } from '../../session/hooks/role-context.js';
 import { setupScheduledTaskHandlers } from './scheduled-task-handlers.js';
 import { setupRecycleBinHandlers } from './recycle-bin-handlers.js';
+import { SessionTempCleanup } from '../../session/session-temp-cleanup.js';
+import { forgetOwnHelmProcess, writeMissingSessionFiles, type SessionTempStartup } from '../../session/session-temp-startup.js';
 import { RecycleBinPurgeMaintenance } from '../recycle-bin-purge-maintenance.js';
 import { setupRuntimeGroupHandlers } from './runtime-group-handlers.js';
 import { setupArtifactHandlers } from './artifact-handlers.js';
@@ -178,6 +180,8 @@ const MCP_BIND_RETRY_DELAY_MS = 250;
 
 export interface IpcStartupOptions {
   startupDelayMs?: number;
+  /** What the sweep of session temp folders may rely on; without it there is no sweep. */
+  sessionTempStartup?: SessionTempStartup;
 }
 
 
@@ -638,7 +642,12 @@ export function registerIPCHandlers(
     }),
   });
   mobileChatJournal.hydrate(loadMobileChatJournal());
-  const recycleBinPurgeMaintenance = new RecycleBinPurgeMaintenance({ chatJournal: mobileChatJournal });
+  const sessionTempCleanup = new SessionTempCleanup({
+    profiles: () => registry.all(),
+    hasPty: sessionId => ptyManager.has(sessionId),
+    startup: options.sessionTempStartup,
+  });
+  const recycleBinPurgeMaintenance = new RecycleBinPurgeMaintenance({ chatJournal: mobileChatJournal, sessionTemp: sessionTempCleanup });
   for (const runtime of registry.all()) recycleBinPurgeMaintenance.add(runtime);
   const restoreRecycleBinEntry = createProfileRecycleBinRestorer({
     registry,
@@ -665,9 +674,10 @@ export function registerIPCHandlers(
     windowManager,
     restoreRecycleBinEntry,
   );
-  // Once the window shows: by then the sessions are restored, which the factory sweep relies on.
+  // Once the window shows: by then the sessions are restored, which both sweeps rely on.
   const startMaintenance = () => {
     recycleBinPurgeMaintenance.start();
+    void sessionTempCleanup.sweep();
     for (const { service } of profileMcpServiceFactory.all()) service.startFactorySweep();
   };
   setupRuntimeGroupHandlers(runtimeGroupManager, windowManager);
@@ -879,6 +889,7 @@ export function registerIPCHandlers(
     closeComfyUiSession: sessionId => getComfyUiSessionHost().closeSession(sessionId),
     abortComfyUiSession: sessionId => getComfyUiSessionHost().abortSession(sessionId),
     pruneMobileJournal: sessionId => mobileChatJournal.pruneSession(sessionId),
+    removeSessionTemp: sessionId => { void sessionTempCleanup.remove(sessionId); },
   });
   // Dual-path rules delivery (G9): every surface resolves each standing
   // reminder from the same settings + capability — the delivery services
@@ -1140,6 +1151,7 @@ export function registerIPCHandlers(
     incomingWatcher,
     onProfileAdded: id => {
       const runtime = profileComposition.getRequiredRuntime(id);
+      writeMissingSessionFiles(runtime.configDir);
       recycleBinPurgeMaintenance.add(runtime);
       mobileFactoryNotifier.add(runtime);
       wireSessionRestart(runtime);
@@ -1407,6 +1419,7 @@ export function registerIPCHandlers(
         clearInterval(etaSweepTimer);
         disposeRecycleBinHandlers();
         recycleBinPurgeMaintenance.dispose();
+        sessionTempCleanup.dispose();
         setDeliveryObserver(null);
         sweepSubagents();
         cleanupTimeTracking();
@@ -1436,6 +1449,7 @@ export function registerIPCHandlers(
         await fleetController?.stop();
         logger.info('[IPC] Cleanup complete');
       } finally {
+        forgetOwnHelmProcess();
         // Whatever the disposals above changed (or failed before reaching), the artifact data still lands.
         await drainArtifactStores();
       }

@@ -24,7 +24,7 @@ import { ensureCodexFolderTrusted } from './codex-folder-trust.js';
 import { resolveLoginDir } from './hooks/login-folders.js';
 import { inferCliProvider } from './hooks/hook-providers.js';
 import { ownsWorktree } from './role-enforcement.js';
-import { ensureSessionTempDir, sessionTempEnv } from './session-temp-dir.js';
+import { ensureSessionTempDir, releaseSessionTempDir, sessionTempEnv } from './session-temp-dir.js';
 import { mergeEnv } from '../utils/env-merge.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
@@ -226,6 +226,8 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
     } catch (removeError) {
       logger.error(`[ConfiguredSessionSpawn] Could not remove failed session ${sessionId}: ${removeError}`);
     }
+    // A failed start or restore must not keep the folder from a later Forget. A row that is still there keeps it.
+    if (!params.sessionManager.hasSession(sessionId)) releaseSessionTempDir(sessionId);
     rollbackSessionPreparation(preparation, sessionId);
     throw error;
   }

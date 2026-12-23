@@ -2,6 +2,7 @@ import type { ProfileRuntimeComposition } from './profile-runtime-composition.js
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import type { SessionRemovedEvent } from '../types/session.js';
 import { recordRemovedSession } from '../session/recycle-bin-manager.js';
+import { releaseSessionTempDir } from '../session/session-temp-dir.js';
 import { logger } from '../utils/logger.js';
 
 export interface ProfileSessionCleanupEffects {
@@ -13,6 +14,8 @@ export interface ProfileSessionCleanupEffects {
   abortComfyUiSession?: (sessionId: string) => void;
   /** Prune the shared journal once any profile's session is permanently gone. */
   pruneMobileJournal?: (sessionId: string) => void;
+  /** Delete the temp folder of a session that cannot be restored. */
+  removeSessionTemp?: (sessionId: string) => void;
 }
 
 /** Attach one owner-bound teardown path to every profile runtime. */
@@ -32,6 +35,7 @@ export function cleanupRemovedProfileSession(
   effects: ProfileSessionCleanupEffects = {},
 ): void {
   const { sessionId } = event;
+  releaseSessionTempDir(sessionId);
   effects.forgetSessionState?.(runtime, sessionId);
 
   if (event.reason === 'restore-rollback') {
@@ -90,4 +94,6 @@ export function cleanupRemovedProfileSession(
   } catch (error) {
     logger.error(`[IPC] Failed to prune the chat journal for removed session ${sessionId}: ${error}`);
   }
+  // A remote row's folder belongs to the peer that runs the session.
+  if (event.session && !event.session.remote) effects.removeSessionTemp?.(sessionId);
 }

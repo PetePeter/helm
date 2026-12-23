@@ -20,6 +20,8 @@ import { migrateProjects } from '../session/project-migration.js';
 import { migrateLegacyDraftStore } from '../session/draft-persistence.js';
 import { ConfigLoader } from '../config/loader.js';
 import { logger } from '../utils/logger.js';
+import { UserProfileStore } from '../config/user-profile-store.js';
+import { prepareSessionTempStartup } from '../session/session-temp-startup.js';
 import { sweepLargeTextTempFiles } from '../session/large-text-temp-file.js';
 import { getRendererHtmlPath, isPackaged, seedConfigIfNeeded, getConfigDir, getProfileConfigDir } from '../utils/app-paths.js';
 import { registerHelmImgProtocol } from './helm-img-protocol-handler.js';
@@ -381,6 +383,9 @@ app.whenReady().then(async () => {
     return;
   }
 
+  // Before anything below can rewrite these files.
+  const sessionTempStartup = prepareSessionTempStartup(() => ['1', ...new UserProfileStore(globalConfigDir).list().map(profile => profile.id)]);
+
   // The verified backup gate precedes this first profile move. Newly moved legacy paths
   // wait for the next version's backup proof.
   await cleanupRetiredProfileDataAtStartup({ appDataDir, globalConfigDir });
@@ -392,8 +397,9 @@ app.whenReady().then(async () => {
   seedConfigIfNeeded(bundled, globalConfigDir, {
     exclude: ['cli-types.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
   });
+  // Not sessions.yaml: a missing one gets its empty list after the restore, see session-temp-startup.ts.
   seedConfigIfNeeded(bundled, profileConfigDir, {
-    include: ['cli-types.yaml', 'scheduled-tasks.yaml', 'sessions.yaml', 'skills.yaml', 'skill-analytics.json'],
+    include: ['cli-types.yaml', 'scheduled-tasks.yaml', 'skills.yaml', 'skill-analytics.json'],
   });
   migrateLegacyDraftStore(profileConfigDir);
 
@@ -426,7 +432,7 @@ app.whenReady().then(async () => {
   }
 
   // Register IPC handlers (passes __dirname for temp file cleanup on startup)
-  const ipc = registerIPCHandlers(__dirname, configLoader, { startupDelayMs });
+  const ipc = registerIPCHandlers(__dirname, configLoader, { startupDelayMs, sessionTempStartup });
   cleanupIPC = ipc.cleanup;
   startMaintenance = ipc.startMaintenance;
   const windowManager = ipc.windowManager;
