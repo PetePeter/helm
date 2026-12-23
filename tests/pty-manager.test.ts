@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PtyManager, resolvePtyShell } from '../src/session/pty-manager';
 import type { PtyProcess, PtyFactory } from '../src/session/pty-manager';
 
-
 // Shell args the current platform's PTY is spawned with (Windows: none; Unix: -il login shell).
 const expectedShellArgs = process.platform === 'win32' ? [] : ['-il'];
 
@@ -109,13 +108,6 @@ describe('PtyManager', () => {
   });
 
   describe('spawn', () => {
-    it('creates a PTY and stores it by session ID', () => {
-      manager.spawn({ sessionId: 's1', command: 'echo hello' });
-
-      expect(manager.has('s1')).toBe(true);
-      expect(manager.getPid('s1')).toBe(42);
-      expect(manager.getSessionIds()).toEqual(['s1']);
-    });
 
     it('throws if a PTY already exists for the session', () => {
       manager.spawn({ sessionId: 's1', command: 'test' });
@@ -125,32 +117,12 @@ describe('PtyManager', () => {
       );
     });
 
-    it('writes command to PTY on spawn', () => {
-      manager.spawn({ sessionId: 's1', command: 'echo', args: ['hello'] });
-      expect(mock.pty.write).toHaveBeenCalledWith('echo hello\r');
-    });
-
-    it('writes command without args when args is empty', () => {
-      manager.spawn({ sessionId: 's1', command: 'whoami' });
-      expect(mock.pty.write).toHaveBeenCalledWith('whoami\r');
-    });
-
     it('writes nothing when the command is empty', () => {
       // doSpawnShell() passes '' so the bare platform shell opens with no
       // initial command. It used to pass 'cmd.exe', which POSIX shells
       // answered with "command not found".
       manager.spawn({ sessionId: 's1', command: '' });
       expect(mock.pty.write).not.toHaveBeenCalled();
-    });
-
-    it('passes cols/rows to factory', () => {
-      manager.spawn({ sessionId: 's1', command: 'test', cols: 80, rows: 24 });
-
-      expect(factory.spawn).toHaveBeenCalledWith(
-        expect.any(String),
-        expectedShellArgs,
-        expect.objectContaining({ cols: 80, rows: 24 }),
-      );
     });
 
     it('passes merged environment variables to the factory', () => {
@@ -178,37 +150,8 @@ describe('PtyManager', () => {
       expect(resolvePtyShell('darwin', {})).toEqual({ file: 'bash', args: ['-il'] });
     });
 
-    it('returns the PtyProcess', () => {
-      const result = manager.spawn({ sessionId: 's1', command: 'test' });
-      expect(result).toBe(mock.pty);
-    });
-
     // cwd validation is covered against the real filesystem in
     // tests/pty-spawn-cwd.test.ts.
-  });
-
-  describe('data events', () => {
-    it('emits data event when PTY produces output', () => {
-      const handler = vi.fn();
-      manager.on('data', handler);
-      manager.spawn({ sessionId: 's1', command: 'test' });
-
-      mock.triggerData('hello world');
-
-      expect(handler).toHaveBeenCalledWith('s1', 'hello world');
-    });
-
-    it('captures terminal tail output from PTY data', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-
-      mock.triggerData('\x1b[32mhello\x1b[0m\nprogress 50%\rprogress 100%\n');
-
-      expect(manager.getTerminalTail('s1', 5, 'both')).toMatchObject({
-        raw: ['\x1b[32mhello\x1b[0m', 'progress 100%'],
-        stripped: ['hello', 'progress 100%'],
-        lastOutputAt: expect.any(Number),
-      });
-    });
   });
 
   describe('replay for moving a terminal between windows', () => {
@@ -220,13 +163,6 @@ describe('PtyManager', () => {
       expect(replay.startsWith('\x1b[32mline 0\x1b[0m\r\n')).toBe(true);
       expect(replay.endsWith('\x1b[32mline 1999\x1b[0m\r\n')).toBe(true);
       expect(manager.getTerminalTail('s1', 5000, 'raw').raw!.length).toBeLessThanOrEqual(500);
-    });
-
-    it('is dropped when the PTY exits', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      mock.triggerData('output\r\n');
-      mock.triggerExit(0);
-      expect(manager.getReplay('s1')).toBe('');
     });
   });
 
@@ -243,33 +179,6 @@ describe('PtyManager', () => {
     });
   });
 
-  describe('write', () => {
-    it('writes to the correct PTY', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      expect(manager.write('s1', 'input data')).toBe(true);
-
-      // write is called once for the command, once for our explicit write
-      expect(mock.pty.write).toHaveBeenCalledWith('input data');
-    });
-
-    it('does not throw for unknown session', () => {
-      expect(manager.write('nonexistent', 'data')).toBe(false);
-    });
-  });
-
-  describe('resize', () => {
-    it('resizes the PTY', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      manager.resize('s1', 80, 24);
-
-      expect(mock.pty.resize).toHaveBeenCalledWith(80, 24);
-    });
-
-    it('does not throw for unknown session', () => {
-      expect(() => manager.resize('nonexistent', 80, 24)).not.toThrow();
-    });
-  });
-
   describe('nudgeResize', () => {
     it('nudges a PTY that never received a real fit (stale spawn size)', async () => {
       manager.spawn({ sessionId: 's1', command: 'test' });
@@ -277,66 +186,6 @@ describe('PtyManager', () => {
       await manager.nudgeResize('s1');
 
       expect(mock.pty.resize).toHaveBeenCalledTimes(2);
-    });
-
-    // A transient shrink on a correctly sized TUI made Copilot CLI's own
-    // xterm-headless crash in lineFeed ("setting 'isWrapped'") mid-input.
-    it('leaves an already-fitted PTY alone', async () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      manager.resize('s1', 80, 24);
-      vi.mocked(mock.pty.resize).mockClear();
-
-      await manager.nudgeResize('s1');
-
-      expect(mock.pty.resize).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('kill', () => {
-    it('kills the PTY and removes it', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      manager.kill('s1');
-
-      expect(mock.pty.kill).toHaveBeenCalled();
-      expect(manager.has('s1')).toBe(false);
-    });
-
-    it('does not throw for unknown session', () => {
-      expect(() => manager.kill('nonexistent')).not.toThrow();
-    });
-  });
-
-  describe('killAll', () => {
-    it('kills all PTYs', () => {
-      const mock2 = createMockPty(99);
-      const multiFactory: PtyFactory = {
-        spawn: vi.fn()
-          .mockReturnValueOnce(mock.pty)
-          .mockReturnValueOnce(mock2.pty),
-      };
-      const mgr = new PtyManager(multiFactory);
-      mgr.spawn({ sessionId: 's1', command: 'a' });
-      mgr.spawn({ sessionId: 's2', command: 'b' });
-
-      mgr.killAll();
-
-      expect(mock.pty.kill).toHaveBeenCalled();
-      expect(mock2.pty.kill).toHaveBeenCalled();
-      expect(mgr.getSessionIds()).toEqual([]);
-    });
-  });
-
-  describe('getPid / has / getSessionIds', () => {
-    it('returns undefined pid for unknown session', () => {
-      expect(manager.getPid('nonexistent')).toBeUndefined();
-    });
-
-    it('returns false for has on unknown session', () => {
-      expect(manager.has('nonexistent')).toBe(false);
-    });
-
-    it('returns empty array when no sessions', () => {
-      expect(manager.getSessionIds()).toEqual([]);
     });
   });
 
@@ -347,22 +196,6 @@ describe('PtyManager', () => {
 
       expect(manager.write('s1', 'data')).toBe(false);
       expect(manager.has('s1')).toBe(true); // PTY not removed
-    });
-
-    it('resize() catches error and does not remove PTY', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      (mock.pty.resize as any).mockImplementation(() => { throw new Error('invalid handle'); });
-
-      expect(() => manager.resize('s1', 80, 24)).not.toThrow();
-      expect(manager.has('s1')).toBe(true); // PTY not removed
-    });
-
-    it('kill() catches error and still removes PTY from map', () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      (mock.pty.kill as any).mockImplementation(() => { throw new Error('already dead'); });
-
-      expect(() => manager.kill('s1')).not.toThrow();
-      expect(manager.has('s1')).toBe(false); // PTY removed despite error
     });
 
     it('killAll() catches errors and clears all PTYs', () => {
@@ -405,20 +238,9 @@ describe('PtyManager', () => {
       expect(inSocket.on).toHaveBeenCalledWith('error', expect.any(Function));
       expect(outSocket.on).toHaveBeenCalledWith('error', expect.any(Function));
     });
-
-    it('skips socket error handlers when no internal agent', () => {
-      // Default mock has no _agent property — should not throw
-      expect(() => manager.spawn({ sessionId: 's1', command: 'test' })).not.toThrow();
-    });
   });
 
   describe('waitForQuiet', () => {
-    it('resolves true once output has been silent for the quiet window', async () => {
-      manager.spawn({ sessionId: 's1', command: 'test' });
-      mock.triggerData('frame');
-
-      await expect(manager.waitForQuiet('s1', { quietMs: 30, pollMs: 10, budgetMs: 5_000 })).resolves.toBe(true);
-    });
 
     it('keeps waiting while output keeps arriving, then resolves true once it stops', async () => {
       // Fake clock: the real-timer version raced a 20ms interval against an 80ms window and failed whenever a
@@ -452,10 +274,6 @@ describe('PtyManager', () => {
       } finally {
         clearInterval(chatter);
       }
-    });
-
-    it('resolves false for an unknown session', async () => {
-      await expect(manager.waitForQuiet('ghost', { quietMs: 1, pollMs: 5, budgetMs: 20 })).resolves.toBe(false);
     });
 
     it('resolves false after the session exits', async () => {

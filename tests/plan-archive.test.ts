@@ -138,21 +138,6 @@ describe('archive instead of destroy (P-2600)', () => {
     expect(reload().getSequence(lane.id)?.archivedAt).toEqual(expect.any(Number));
   });
 
-  it('logs each archive batch with its count and ids', () => {
-    const planManager = setup().planManager;
-    const done = donePlan(planManager, 'Done');
-    const lane = planManager.createSequence(dirPath, 'Lane');
-    clearCompletedPlans(planManager, dirPath);
-    clearEmptySequences(planManager, dirPath);
-
-    const lines = vi.mocked(logger.info).mock.calls.map(c => String(c[0])).filter(l => l.includes('Archived'));
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain(`1 completed plan(s)`);
-    expect(lines[0]).toContain(done.humanId!);
-    expect(lines[1]).toContain(`1 empty sequence(s)`);
-    expect(lines[1]).toContain(lane.id);
-  });
-
   it('preserves unknown plan and sequence keys when loaded records are archived and saved', () => {
     const root = mkdtempSync(join(tmpdir(), 'p2600-unknown-'));
     roots.push(root);

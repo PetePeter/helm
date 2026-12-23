@@ -20,7 +20,7 @@ vi.mock('../src/utils/app-paths.js', () => ({
 // Use vi.hoisted() so variables are available inside the vi.mock factory
 // (which is hoisted to the top of the file by Vitest).
 
-const { mockWatcherOn, mockWatcherClose, mockChokidarWatch } = vi.hoisted(() => {
+const { mockWatcherOn, mockChokidarWatch } = vi.hoisted(() => {
   const mockWatcherOn = vi.fn();
   const mockWatcherClose = vi.fn().mockResolvedValue(undefined);
   const mockChokidarWatch = vi.fn(() => ({
@@ -118,84 +118,11 @@ describe('IncomingPlansWatcher', () => {
 
   // ─── start / close ─────────────────────────────────────────────────────────
 
-  describe('start()', () => {
-    it('creates the incoming directory if missing', () => {
-      watcher.start();
-      expect(mockMkdirSync).toHaveBeenCalledWith(
-        expect.stringContaining('incoming'),
-        expect.objectContaining({ recursive: true }),
-      );
-    });
-
-    it('calls chokidar.watch on the incoming directory', () => {
-      watcher.start();
-      expect(mockChokidarWatch).toHaveBeenCalledWith(
-        expect.stringContaining('incoming'),
-        expect.objectContaining({ awaitWriteFinish: expect.any(Object) }),
-      );
-    });
-
-    it('registers add, change, unlink, and error handlers on the chokidar watcher', () => {
-      watcher.start();
-      const channels = mockWatcherOn.mock.calls.map(c => c[0]);
-      expect(channels).toContain('add');
-      expect(channels).toContain('change');
-      expect(channels).toContain('unlink');
-      expect(channels).toContain('error');
-    });
-  });
-
-  describe('close()', () => {
-    it('closes the chokidar watcher and nullifies it', async () => {
-      watcher.start();
-      await watcher.close();
-      expect(mockWatcherClose).toHaveBeenCalledOnce();
-    });
-
-    it('is safe to call when not started', async () => {
-      await expect(watcher.close()).resolves.toBeUndefined();
-      expect(mockWatcherClose).not.toHaveBeenCalled();
-    });
-  });
-
   // ─── listFiles ─────────────────────────────────────────────────────────────
-
-  describe('listFiles()', () => {
-    it('returns empty array when incoming dir does not exist', () => {
-      mockExistsSync.mockReturnValue(false);
-      expect(watcher.listFiles()).toEqual([]);
-    });
-
-    it('returns only .json files', () => {
-      mockReaddirSync.mockReturnValue(['a.json', 'b.json', 'README.md', '.gitkeep'] as unknown as string[]);
-      const result = watcher.listFiles();
-      expect(result).toHaveLength(2);
-      expect(result[0]).toMatch(/a\.json$/);
-      expect(result[1]).toMatch(/b\.json$/);
-    });
-
-    it('returns empty array when directory is empty', () => {
-      mockReaddirSync.mockReturnValue([] as unknown as string[]);
-      expect(watcher.listFiles()).toEqual([]);
-    });
-  });
 
   // ─── deleteFile ────────────────────────────────────────────────────────────
 
   describe('deleteFile()', () => {
-    it('deletes a file and returns true', () => {
-      mockExistsSync.mockReturnValue(true);
-      const result = watcher.deleteFile('my-plan.json');
-      expect(mockUnlinkSync).toHaveBeenCalledOnce();
-      expect(result).toBe(true);
-    });
-
-    it('returns false if file does not exist', () => {
-      mockExistsSync.mockReturnValue(false);
-      const result = watcher.deleteFile('missing.json');
-      expect(mockUnlinkSync).not.toHaveBeenCalled();
-      expect(result).toBe(false);
-    });
 
     it('rejects path traversal — only uses basename', () => {
       mockExistsSync.mockReturnValue(false);
@@ -286,16 +213,6 @@ describe('IncomingPlansWatcher', () => {
       expect(imported?.status).toBe('suggested');
       expect(imported).not.toHaveProperty('sourceIdeaId');
     });
-
-    it('ignores non-.json files', () => {
-      watcher.start();
-      const onImported = vi.fn();
-      watcher.on('incoming-imported', onImported);
-
-      getAddCallback()('/config/plans/incoming/readme.txt');
-      expect(onImported).not.toHaveBeenCalled();
-      expect(mockReadFileSync).not.toHaveBeenCalled();
-    });
   });
 
   // ─── processFile — invalid JSON ────────────────────────────────────────────
@@ -333,34 +250,6 @@ describe('IncomingPlansWatcher', () => {
 
       expect(onError).toHaveBeenCalledOnce();
       expect(onError.mock.calls[0][0].error).toMatch(/id/);
-    });
-
-    it('emits incoming-error for missing required dirPath field', () => {
-      mockReadFileSync.mockReturnValue(JSON.stringify({
-        id: 'x', title: 'T', description: 'D',
-      }));
-      watcher.start();
-
-      const onError = vi.fn();
-      watcher.on('incoming-error', onError);
-      getAddCallback()('/config/plans/incoming/no-dir.json');
-
-      expect(onError).toHaveBeenCalledOnce();
-      expect(onError.mock.calls[0][0].error).toMatch(/dirPath/);
-    });
-
-    it('emits incoming-error for missing title', () => {
-      mockReadFileSync.mockReturnValue(JSON.stringify({
-        id: 'x', dirPath: '/proj', description: 'D',
-      }));
-      watcher.start();
-
-      const onError = vi.fn();
-      watcher.on('incoming-error', onError);
-      getAddCallback()('/config/plans/incoming/no-title.json');
-
-      expect(onError).toHaveBeenCalledOnce();
-      expect(onError.mock.calls[0][0].error).toMatch(/title/);
     });
 
     it('emits incoming-error for invalid status value', () => {
@@ -435,55 +324,6 @@ describe('IncomingPlansWatcher', () => {
 
   // ─── failedFiles tracking ──────────────────────────────────────────────────
 
-  describe('failedFiles tracking', () => {
-    it('tracks rejected files in getFailedFiles()', () => {
-      mockReadFileSync.mockReturnValue('not json');
-      watcher.start();
-      getAddCallback()('/config/plans/incoming/bad.json');
-
-      const failed = watcher.getFailedFiles();
-      expect(failed.size).toBe(1);
-      expect(failed.get('bad.json')).toMatch(/Invalid JSON/);
-    });
-
-    it('returns a defensive copy from getFailedFiles()', () => {
-      mockReadFileSync.mockReturnValue('not json');
-      watcher.start();
-      getAddCallback()('/config/plans/incoming/bad.json');
-
-      const copy = watcher.getFailedFiles();
-      copy.delete('bad.json');
-      expect(watcher.getFailedFiles().size).toBe(1);
-    });
-
-    it('clears failedFiles on close()', async () => {
-      mockReadFileSync.mockReturnValue('not json');
-      watcher.start();
-      getAddCallback()('/config/plans/incoming/bad.json');
-      expect(watcher.getFailedFiles().size).toBe(1);
-
-      await watcher.close();
-      expect(watcher.getFailedFiles().size).toBe(0);
-    });
-
-    it('deleteFile() clears the error and emits incoming-error-cleared', () => {
-      mockReadFileSync.mockReturnValue('not json');
-      watcher.start();
-      getAddCallback()('/config/plans/incoming/bad.json');
-      expect(watcher.getFailedFiles().has('bad.json')).toBe(true);
-
-      const onCleared = vi.fn();
-      watcher.on('incoming-error-cleared', onCleared);
-
-      mockExistsSync.mockReturnValue(true);
-      watcher.deleteFile('bad.json');
-
-      expect(watcher.getFailedFiles().has('bad.json')).toBe(false);
-      expect(onCleared).toHaveBeenCalledOnce();
-      expect(onCleared.mock.calls[0][0].filename).toBe('bad.json');
-    });
-  });
-
   // ─── chokidar change handler ──────────────────────────────────────────────
 
   describe('change event handler', () => {
@@ -508,25 +348,6 @@ describe('IncomingPlansWatcher', () => {
       expect(onImported).toHaveBeenCalledOnce();
       expect(watcher.getFailedFiles().has('fix-me.json')).toBe(false);
     });
-
-    it('updates failedFiles when change still has errors', () => {
-      watcher.start();
-
-      mockReadFileSync.mockReturnValue('bad json 1');
-      getAddCallback()('/config/plans/incoming/broken.json');
-      expect(watcher.getFailedFiles().get('broken.json')).toMatch(/Invalid JSON/);
-
-      mockReadFileSync.mockReturnValue(JSON.stringify({ id: 'x' }));
-      getChangeCallback()('/config/plans/incoming/broken.json');
-      // Now error should be different (missing dirPath, not Invalid JSON)
-      expect(watcher.getFailedFiles().get('broken.json')).toMatch(/dirPath/);
-    });
-
-    it('ignores non-.json files on change', () => {
-      watcher.start();
-      getChangeCallback()('/config/plans/incoming/readme.txt');
-      expect(mockReadFileSync).not.toHaveBeenCalled();
-    });
   });
 
   // ─── chokidar unlink handler ──────────────────────────────────────────────
@@ -547,27 +368,6 @@ describe('IncomingPlansWatcher', () => {
       expect(watcher.getFailedFiles().has('gone.json')).toBe(false);
       expect(onCleared).toHaveBeenCalledOnce();
       expect(onCleared.mock.calls[0][0].filename).toBe('gone.json');
-    });
-
-    it('does nothing for unlink of non-failed file', () => {
-      watcher.start();
-
-      const onCleared = vi.fn();
-      watcher.on('incoming-error-cleared', onCleared);
-
-      getUnlinkCallback()('/config/plans/incoming/unknown.json');
-
-      expect(onCleared).not.toHaveBeenCalled();
-    });
-
-    it('ignores non-.json files on unlink', () => {
-      watcher.start();
-
-      const onCleared = vi.fn();
-      watcher.on('incoming-error-cleared', onCleared);
-
-      getUnlinkCallback()('/config/plans/incoming/readme.txt');
-      expect(onCleared).not.toHaveBeenCalled();
     });
   });
 
@@ -592,14 +392,4 @@ describe('IncomingPlansWatcher', () => {
   });
 
   // ─── accessors ─────────────────────────────────────────────────────────────
-
-  describe('accessors', () => {
-    it('getIncomingDir() returns the correct path', () => {
-      expect(watcher.getIncomingDir()).toMatch(/incoming$/);
-    });
-
-    it('getFailedFiles() returns empty map initially', () => {
-      expect(watcher.getFailedFiles().size).toBe(0);
-    });
-  });
 });

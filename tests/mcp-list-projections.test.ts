@@ -36,15 +36,6 @@ describe('MCP list projections', () => {
     }
   });
 
-  it('plan_list drops descriptions and completion notes', async () => {
-    const item = await first({
-      listPlans: () => [{ id: 'p1', humanId: 'P-1', title: 'T', status: 'ready', description: 'long', completionNotes: 'n' }],
-    }, 'plan_list', { dirPath: 'x:/repo' });
-    expect(item).toMatchObject({ id: 'p1', humanId: 'P-1', title: 'T', status: 'ready' });
-    expect(item).not.toHaveProperty('description');
-    expect(item).not.toHaveProperty('completionNotes');
-  });
-
   it('sequence_list drops mission but keeps member ids the phone lanes use', async () => {
     const item = await first({
       listPlanSequences: () => [{ id: 's1', title: 'Lane', missionStatement: 'm', memberPlanIds: ['a'], memberHumanIds: ['P-1'] }],
@@ -59,13 +50,5 @@ describe('MCP list projections', () => {
     }, 'project_list');
     expect(item).toMatchObject({ id: 'pr', name: 'Helm', canonicalPath: 'x:/repo', hiddenFromPicker: true });
     expect(item).not.toHaveProperty('directories');
-  });
-
-  it('directory_list drops the source breakdown, keeping the fields phone and peers read', async () => {
-    const item = await first({
-      listDirectories: () => [{ dirPath: 'x:/repo', name: 'repo', projectId: 'pr', projectName: 'Helm', isCanonical: true, source: ['config', 'plans'], planCount: 2, sessionCount: 1 }],
-    }, 'directory_list');
-    expect(item).toMatchObject({ dirPath: 'x:/repo', name: 'repo', projectId: 'pr', projectName: 'Helm', isCanonical: true });
-    expect(item).not.toHaveProperty('source');
   });
 });

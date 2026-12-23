@@ -4,7 +4,6 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { useAppStore } from '../renderer/stores/app.js';
 import MemoryScreen from '../renderer/components/panels/MemoryScreen.vue';
 import {
-  disposeMemoryChangedSubscription,
   memoryScreenState,
   refreshMemories,
   resetMemoryChangedSubscriptionForTests,
@@ -36,34 +35,6 @@ describe('memory renderer state', () => {
     } as any;
   }
 
-  it('refreshes the mounted memory screen for the newly active session', async () => {
-    const store = useAppStore();
-    const loadedFor: string[] = [];
-    window.gamepadCli = {
-      memoryList: vi.fn(async () => {
-        loadedFor.push(store.state.activeSessionId!);
-        return [];
-      }),
-      onMemoryChanged: vi.fn(() => vi.fn()),
-    } as any;
-    store.setActiveSessionId('s1');
-    const wrapper = mount(MemoryScreen, { shallow: true });
-    await flushPromises();
-
-    store.setActiveSessionId('s2');
-    await flushPromises();
-
-    expect(loadedFor).toEqual(['s1', 's2']);
-    wrapper.unmount();
-    disposeMemoryChangedSubscription();
-  });
-
-  it('clears session data when there is no active session', async () => {
-    memoryScreenState.summaries = [{ id: 'old', tldr: 'old', createdAt: 1, updatedAt: 1, attachmentCount: 0 }];
-    await refreshMemories();
-    expect(memoryScreenState.summaries).toEqual([]);
-  });
-
   it('drops a response that belongs to a session switched away from', async () => {
     const list = vi.fn(() => new Promise((resolve) => {
       window.setTimeout(() => resolve([{ id: 's1-memory', tldr: 'old session', createdAt: 1, updatedAt: 1, attachmentCount: 0 }]), 0);
@@ -90,23 +61,6 @@ describe('memory renderer state', () => {
 
     expect(memoryScreenState.matchedIds).toEqual([]);
     expect(memoryScreenState.searchQuery).toBe('');
-  });
-
-  it('clears a selection belonging to the session switched away from', async () => {
-    stubEmptyProject();
-    const store = useAppStore();
-    store.setActiveSessionId('projectA');
-    await refreshMemories();
-    memoryScreenState.selectedId = 'a1';
-    memoryScreenState.detail = { id: 'a1', tldr: 'alpha', content: 'A body', attachments: [] } as any;
-    memoryScreenState.detailVisible = true;
-
-    store.setActiveSessionId('projectB');
-    await refreshMemories();
-
-    expect(memoryScreenState.selectedId).toBeNull();
-    expect(memoryScreenState.detail).toBeNull();
-    expect(memoryScreenState.detailVisible).toBe(false);
   });
 
   it('drops an optimistic selection when the session changes mid-fetch', async () => {

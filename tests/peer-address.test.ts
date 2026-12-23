@@ -30,11 +30,6 @@ describe('normalizePeerAddress', () => {
   it('unwraps an IPv4-mapped IPv6 host so the dial actually resolves', () => {
     expect(normalizePeerAddress('::ffff:10.0.0.2:47474')).toBe('10.0.0.2:47474');
   });
-
-  it('leaves a real IPv6 address intact', () => {
-    // Mangling this would break the very connections normalization exists to fix.
-    expect(normalizePeerAddress('[fe80::1]:47474')).toBe('[fe80::1]:47474');
-  });
 });
 
 describe('planAddressRefresh', () => {

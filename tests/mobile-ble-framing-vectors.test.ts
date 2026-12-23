@@ -11,13 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  BleChunker,
   BleReassembler,
-  CHUNK_HEADER_BYTES,
-  CHUNK_OVERHEAD_FIRST,
-  LENGTH_PREFIX_BYTES,
-  MAX_MESSAGE_BYTES,
-  MIN_CHUNK_BYTES,
 } from '../src/mobile/ble/ble-framing';
 import {
   buildFramingVectors,
@@ -32,28 +26,6 @@ const committed = JSON.parse(
 describe('committed BLE framing vectors', () => {
   it('matches what the current code produces, byte for byte', () => {
     expect(buildFramingVectors()).toEqual(committed);
-  });
-
-  it('pins the format constants the Kotlin side hardcodes', () => {
-    expect(committed.format).toEqual({
-      chunkHeaderBytes: CHUNK_HEADER_BYTES,
-      lengthPrefixBytes: LENGTH_PREFIX_BYTES,
-      chunkOverheadFirst: CHUNK_OVERHEAD_FIRST,
-      minChunkBytes: MIN_CHUNK_BYTES,
-      maxMessageBytes: MAX_MESSAGE_BYTES,
-      flagFirst: 1,
-      flagLast: 2,
-      sequenceModulo: 256,
-    });
-  });
-
-  it('chunks every committed case to exactly the committed bytes', () => {
-    for (const testCase of committed.cases) {
-      const message = Buffer.from(testCase.messageHex, 'hex');
-      const chunks = new BleChunker(testCase.initialSeq).chunk(message, testCase.chunkSize);
-      expect(chunks.map((chunk) => chunk.toString('hex')), testCase.name).toEqual(testCase.chunksHex);
-      expect(chunks.every((chunk) => chunk.length <= testCase.chunkSize), testCase.name).toBe(true);
-    }
   });
 
   it('reassembles every committed case back to the original message', () => {

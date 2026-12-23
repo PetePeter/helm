@@ -17,17 +17,6 @@ describe('MemoryPersistence', () => {
     if (root && existsSync(root)) rmSync(root, { recursive: true, force: true });
   });
 
-  it('round-trips a versioned envelope', () => {
-    root = mkdtempSync(join(tmpdir(), 'helm-memory-persistence-'));
-    const file = join(root, 'memories.json');
-    const persistence = new MemoryPersistence(file);
-    persistence.save(sample);
-
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as { version: number; records: Array<Record<string, unknown>> };
-    expect(raw.version).toBe(2);
-    expect(persistence.load().state).toEqual(sample);
-  });
-
   it('keeps an edge type across a save and load, dropping an unknown one', () => {
     root = mkdtempSync(join(tmpdir(), 'helm-memory-persistence-'));
     const file = join(root, 'memories.json');

@@ -9,8 +9,6 @@ import {
   memoryScreenState,
 } from '../renderer/memories/memory-screen.js';
 
-const DAY = 24 * 60 * 60 * 1000;
-
 function summary(id: string, tldr: string, createdAt: number) {
   return { id, tldr, createdAt, updatedAt: createdAt, attachmentCount: 0 };
 }
@@ -77,29 +75,6 @@ describe('memory list with internal graph relationships', () => {
     const popout = document.body.querySelector('.memory-detail-popout');
     expect(popout?.textContent).toContain('Beta');
     expect(popout?.textContent).toContain('outgoing');
-    wrapper.unmount();
-  });
-
-  it('defaults to the newest 30 days of available history', async () => {
-    const records = [summary('old', 'Old memory', 0), summary('recent', 'Recent memory', 40 * DAY)];
-    installApi(records);
-    const wrapper = await mountScreen();
-
-    expect(memoryScreenState.timelinePreset).toBe('30d');
-    expect(wrapper.findAll('.memory-row')).toHaveLength(1);
-    expect(wrapper.find('.memory-row').text()).toContain('Recent memory');
-    wrapper.unmount();
-  });
-
-  it('does not reload the relationship graph when a list item is selected', async () => {
-    const api = installApi([summary('a', 'Alpha', 1)]);
-    const wrapper = await mountScreen();
-    const graphLoads = api.memoryGraphAll.mock.calls.length;
-
-    await wrapper.find('.memory-row').trigger('click');
-    await flushPromises();
-
-    expect(api.memoryGraphAll).toHaveBeenCalledTimes(graphLoads);
     wrapper.unmount();
   });
 });

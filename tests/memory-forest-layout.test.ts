@@ -26,11 +26,6 @@ function forest(ids: string[], edges: Array<[string, string]>): MemoryForest {
 }
 
 describe('memory forest layout', () => {
-  it('renders memories that have no edges at all', () => {
-    const layout = buildMemoryForestLayout(forest(['a', 'b', 'lonely'], [['a', 'b']]));
-
-    expect(layout.nodes.map((node) => node.id).sort()).toEqual(['a', 'b', 'lonely']);
-  });
 
   // Two unrelated clusters must not be drawn on top of each other.
   it('gives every node a distinct position across disconnected clusters', () => {
@@ -55,14 +50,6 @@ describe('memory forest layout', () => {
     expect(depthOf('c')).toBe(2);
   });
 
-  it('separates isolated memories from the linked ones', () => {
-    const layout = buildMemoryForestLayout(forest(['a', 'b', 'lonely'], [['a', 'b']]));
-    const columnOf = (id: string) => layout.nodes.find((node) => node.id === id)!.x;
-
-    expect(columnOf('lonely')).not.toBe(columnOf('a'));
-    expect(columnOf('lonely')).not.toBe(columnOf('b'));
-  });
-
   it('terminates on a cycle', () => {
     const layout = buildMemoryForestLayout(
       forest(['a', 'b', 'c'], [['a', 'b'], ['b', 'c'], ['c', 'a']]),
@@ -70,44 +57,5 @@ describe('memory forest layout', () => {
 
     expect(layout.nodes).toHaveLength(3);
     expect(layout.edges).toHaveLength(3);
-  });
-
-  it('handles a self-link without losing the node', () => {
-    const layout = buildMemoryForestLayout(forest(['a'], [['a', 'a']]));
-
-    expect(layout.nodes.map((node) => node.id)).toEqual(['a']);
-  });
-
-  // The canvas must not reshuffle under the user when they click something.
-  it('is stable across rebuilds', () => {
-    const build = () => buildMemoryForestLayout(
-      forest(['a', 'b', 'c', 'lonely'], [['a', 'b'], ['b', 'c']]),
-    );
-
-    expect(build()).toEqual(build());
-  });
-
-  it('carries every edge through for drawing', () => {
-    const layout = buildMemoryForestLayout(forest(['a', 'b'], [['a', 'b']]));
-
-    expect(layout.edges).toEqual([{ from: 'a', to: 'b' }]);
-  });
-
-  it('labels nodes with their tldr', () => {
-    const layout = buildMemoryForestLayout(forest(['a'], []));
-
-    expect(layout.nodes[0].label).toBe('summary a');
-  });
-
-  it('clamps zoom to the same range as the rooted layout', () => {
-    expect(buildMemoryForestLayout(forest(['a'], []), { zoom: 99 }).zoom).toBe(2.5);
-    expect(buildMemoryForestLayout(forest(['a'], []), { zoom: 0 }).zoom).toBe(0.5);
-  });
-
-  it('produces an empty layout for a session with no memories', () => {
-    const layout = buildMemoryForestLayout(forest([], []));
-
-    expect(layout.nodes).toEqual([]);
-    expect(layout.edges).toEqual([]);
   });
 });

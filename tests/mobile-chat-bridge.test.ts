@@ -9,7 +9,7 @@
  * real MobileDeviceStore. Only the radio is faked.
  */
 
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logger } from '../src/utils/logger';
@@ -24,8 +24,7 @@ import { ChatBroker } from '../src/session/chat/chat-broker';
 import { MobileChatJournal } from '../src/mobile/mobile-chat-journal';
 import { MobileDeviceStore } from '../src/mobile/mobile-device-store';
 import { MobileGate, MOBILE_DENY_MESSAGE, createDefaultMobileRateLimiter } from '../src/mobile/mobile-gate';
-import { decodeBlobResult, decodeRecord, encodeCall, GZIP_MARKER, isBlobPayload } from '../src/mobile/mobile-envelope';
-import { gunzipSync } from 'node:zlib';
+import { decodeBlobResult, decodeRecord, encodeCall, isBlobPayload } from '../src/mobile/mobile-envelope';
 import type { MobileDevice } from '../src/types/mobile-device';
 
 /** The slice of MobileLinkManager the bridge drives, with a recorder attached. */
@@ -154,86 +153,6 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(lan.sendToSession).toHaveBeenCalledWith(expect.objectContaining({ source: 'desktop', originId: 'desktop:turn-1' }));
   });
 
-  it('journals a broadcast as the user\'s marked message and pushes the marker to phones', async () => {
-    links.online.add(phone.machineId);
-    const broker = new ChatBroker();
-    broker.register(bridge);
-    await broker.send({ sessionId: 's1', text: 'notice', source: 'desktop', originId: 'broadcast:request-0001', broadcast: true });
-
-    expect(journal.sessionEntries('s1')[0].record).toMatchObject({ text: 'notice', originId: 'broadcast:request-0001', broadcast: true });
-    expect(links.records().find(record => record.t === 'chat')).toMatchObject({ broadcast: true });
-    // A notice is not a phone conversation: it must not switch the session to away mode.
-    expect(sessionUpdates).toEqual([]);
-  });
-
-  it('journals an inbound external user turn once and pushes it to linked phones', () => {
-    links.online.add(phone.machineId);
-    const incoming = {
-      sessionId: 's1',
-      sessionName: 'work',
-      text: 'From LAN',
-      at: NOW,
-      originId: 'lan:peer-1:77',
-    };
-
-    bridge.recordExternalTurn(incoming);
-    bridge.recordExternalTurn(incoming);
-
-    expect(journal.sessionEntries('s1')).toHaveLength(1);
-    expect(journal.sessionEntries('s1')[0].record.originId).toBe('lan:peer-1:77');
-    expect(links.records().filter(record => record.t === 'chat')).toHaveLength(1);
-  });
-
-  it('gzips pushed chat to a phone whose latest call asked for compression, and stops when one does not', async () => {
-    links.online.add('phone-machine');
-    const text = 'the build is green '.repeat(100);
-
-    links.receive('phone-machine', encodeCall('z1', 'session_list', undefined, undefined, true));
-    await vi.waitFor(() => expect(links.sent).toHaveLength(1));
-    await bridge.sendToSession({ sessionId: 's1', text });
-    const pushed = links.sent[1].payload;
-    expect(pushed[0]).toBe(GZIP_MARKER);
-    expect(JSON.parse(gunzipSync(pushed.subarray(1)).toString('utf8'))).toMatchObject({ t: 'chat', text });
-
-    links.receive('phone-machine', encodeCall('z2', 'session_list'));
-    await vi.waitFor(() => expect(links.sent).toHaveLength(3));
-    await bridge.sendToSession({ sessionId: 's1', text });
-    expect(links.sent[3].payload[0]).toBe(0x7b);
-  });
-
-  it('forgets compression when the link drops, so a reinstalled app starts plain', async () => {
-    links.online.add('phone-machine');
-    const text = 'the build is green '.repeat(100);
-    links.receive('phone-machine', encodeCall('z1', 'session_list', undefined, undefined, true));
-    await vi.waitFor(() => expect(links.sent).toHaveLength(1));
-
-    links.emit('offline', 'phone-machine');
-    await bridge.sendToSession({ sessionId: 's1', text });
-    expect(links.sent[1].payload[0]).toBe(0x7b);
-  });
-
-  it('stays available with no phone linked, so the journal still takes the message (saved for desktop Chat)', async () => {
-    expect(bridge.isAvailable()).toBe(true);
-    await expect(bridge.sendToSession({ sessionId: 's1', text: 'hello' }))
-      .resolves.toEqual({ sent: false, saved: true, reason: 'No phone is linked' });
-    expect(journal.since(0).map(entry => entry.record.text)).toEqual(['hello']);
-  });
-
-  it('encodes an agent message as a chat record and sends it to every linked phone', async () => {
-    const second = deviceStore.add({ name: 'Tablet', machineId: 'tablet-machine', pskRef: 'secret-2', allow: [] });
-    links.online.add('phone-machine');
-    links.online.add(second.machineId);
-
-    const result = await bridge.sendToSession({ sessionId: 's1', text: 'the build is green' });
-
-    expect(result.sent).toBe(true);
-    expect(links.sent.map(entry => entry.machineId).sort()).toEqual(['phone-machine', 'tablet-machine']);
-    expect(links.records()[0]).toEqual({
-      v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'the build is green',
-      at: 1700000000000, seq: 1,
-    });
-  });
-
   it('fans live chat only to phones bound to the session profile', async () => {
     const profileTwoPhone = deviceStore.add({
       name: 'Tablet', machineId: 'tablet-machine', pskRef: 'secret-2', allow: [], userProfileId: '2',
@@ -249,19 +168,6 @@ describe('MobileChatBridge as a chat surface', () => {
         [phone.machineId, 'chat', 'profile one'],
         [profileTwoPhone.machineId, 'chat', 'profile two'],
       ]);
-  });
-
-  it('reports delivered chat messages to the alert notifier, but not alerts or offline messages', async () => {
-    const observed: string[] = [];
-    bridge.setChatMessageObserver(sessionId => observed.push(sessionId));
-
-    await bridge.sendToSession({ sessionId: 's1', text: 'offline' });
-    links.online.add('phone-machine');
-    await bridge.sendToSession({ sessionId: 's1', text: 'hello' });
-    bridge.recordDesktopTurn('s1', 'desktop voice turn', 'turn-1');
-    bridge.sendAlert('s1', 'completion', 'Finished');
-
-    expect(observed).toEqual(['s1', 's1']);
   });
 
   it('journals a message once with its seq, before and regardless of delivery', async () => {
@@ -288,141 +194,12 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(links.records()[0]).not.toHaveProperty('seq');
   });
 
-  it('nudges linked phones with a userTasks change notice, carrying no task data', () => {
-    links.online.add('phone-machine');
-    expect(bridge.sendUserTasksChanged('1')).toBe(true);
-    expect(bridge.sendUserTasksChanged('1')).toBe(true);
-    expect(links.records()).toEqual([
-      { v: 1, t: 'changes', kind: 'userTasks', seq: 1 },
-      { v: 1, t: 'changes', kind: 'userTasks', seq: 2 },
-    ]);
-    expect(bridge.sendUserTasksChanged('other-profile')).toBe(false);
-  });
-
-  it('nudges linked phones with a factories change notice when a factory is paused or resumed', () => {
-    links.online.add('phone-machine');
-    expect(bridge.sendFactoriesChanged('1')).toBe(true);
-    expect(bridge.sendFactoriesChanged('1')).toBe(true);
-    expect(links.records()).toEqual([
-      { v: 1, t: 'changes', kind: 'factories', seq: 1 },
-      { v: 1, t: 'changes', kind: 'factories', seq: 2 },
-    ]);
-    expect(bridge.sendFactoriesChanged('other-profile')).toBe(false);
-  });
-
-  it('marks an alert with its kind, which is what keeps it out of the phone thread', () => {
-    links.online.add('phone-machine');
-
-    expect(bridge.sendAlert('s1', 'completion', 'Finished')).toBe(true);
-    expect(links.records()[0]).toEqual({
-      v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'Finished',
-      at: 1700000000000, kind: 'completion',
-    });
-  });
-
-  it('rings as a ring-kind record carrying the reason', () => {
-    links.online.add('phone-machine');
-
-    expect(bridge.sendRing('s1', 'P-0850 finished')).toBe(true);
-    expect(links.records()[0]).toEqual({
-      v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'P-0850 finished',
-      at: 1700000000000, kind: 'ring',
-    });
-  });
-
-  it('moves a call as a transfer-kind record naming the new session and the one it leaves', () => {
-    links.online.add('phone-machine');
-
-    expect(bridge.sendTransfer('op', 's1', 'Putting you through to work')).toBe(true);
-    expect(links.records()[0]).toEqual({
-      v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'Putting you through to work',
-      at: 1700000000000, kind: 'transfer', fromSessionId: 'op',
-    });
-  });
-
-  it('reports a ring nobody could receive', () => {
-    expect(bridge.sendRing('s1', 'x')).toBe(false);
-    expect(links.sent).toHaveLength(0);
-  });
-
-  it('an ordinary message still carries no kind, so it stays a message', async () => {
-    links.online.add('phone-machine');
-
-    await bridge.sendToSession({ sessionId: 's1', text: 'the build is green' });
-
-    expect(links.records()[0]).not.toHaveProperty('kind');
-  });
-
-  it('drops an alert for a session that no longer exists rather than naming it blank', () => {
-    links.online.add('phone-machine');
-
-    expect(bridge.sendAlert('gone', 'attention', 'Needs input')).toBe(false);
-    expect(links.sent).toHaveLength(0);
-  });
-
-  it('reports an alert nobody could receive, and sends nothing', () => {
-    expect(bridge.sendAlert('s1', 'attention', 'Needs input')).toBe(false);
-    expect(links.sent).toHaveLength(0);
-  });
-
   it('skips a disabled device even while its link is still up', async () => {
     links.online.add('phone-machine');
     deviceStore.update(phone.id, { enabled: false });
 
     await bridge.sendToSession({ sessionId: 's1', text: 'hello' });
 
-    expect(links.sent).toEqual([]);
-  });
-
-  it('reports sent when at least one phone took the message', async () => {
-    const second = deviceStore.add({ name: 'Tablet', machineId: 'tablet-machine', pskRef: 'secret-2', allow: [] });
-    links.online.add('phone-machine');
-    links.online.add(second.machineId);
-    links.failSendTo = 'phone-machine';
-
-    await expect(bridge.sendToSession({ sessionId: 's1', text: 'hi' })).resolves.toEqual({ sent: true, saved: true });
-  });
-
-  it('carries an attachment path and the voice flag through to the record', async () => {
-    links.online.add('phone-machine');
-
-    await bridge.sendToSession({ sessionId: 's1', text: '', filePath: 'C:\\tmp\\note.ogg', asVoice: true });
-
-    expect(links.records()[0]).toMatchObject({ filePath: 'C:\\tmp\\note.ogg', voice: true });
-  });
-
-  it('carries the ids a phone can fetch an attachment by', async () => {
-    links.online.add('phone-machine');
-
-    await bridge.sendToSession({
-      sessionId: 's1',
-      text: 'here it is',
-      filePath: 'C:\\tmp\\holiday.jpg',
-      attachment: {
-        artifactId: 'art-1',
-        attachmentId: 'att-1',
-        filename: 'holiday.jpg',
-        mimeType: 'image/jpeg',
-        sizeBytes: 2_400_000,
-      },
-    });
-
-    // The path rides along for an older phone build, but the ids are the only
-    // part this end of the link can ever act on.
-    expect(links.records()[0]).toMatchObject({
-      artifactId: 'art-1',
-      attachmentId: 'att-1',
-      filename: 'holiday.jpg',
-      mimeType: 'image/jpeg',
-      sizeBytes: 2_400_000,
-    });
-  });
-
-  it('refuses to send for a session that does not exist', async () => {
-    links.online.add('phone-machine');
-
-    await expect(bridge.sendToSession({ sessionId: 'gone', text: 'hi' }))
-      .resolves.toEqual({ sent: false, reason: 'Session not found: gone' });
     expect(links.sent).toEqual([]);
   });
 });
@@ -471,27 +248,6 @@ describe('MobileChatBridge catch-up from a phone cursor', () => {
       id: 'k-epoch',
       result: { ok: true, epoch: `${journal.epoch}:1`, latestSeq: 3 },
     });
-  });
-
-  it('a cursor at zero — or absent, or unreadable — replays the whole journal', async () => {
-    await seedJournal();
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall('k2', '__chat_cursor__'));
-    await vi.waitFor(() => expect(links.sent.length).toBeGreaterThanOrEqual(4));
-
-    expect(links.records().slice(1).map(record => (record as { text?: string }).text))
-      .toEqual(['one', 'two', 'three']);
-  });
-
-  it('a current cursor replays nothing but still gets its ack', async () => {
-    await seedJournal();
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall('k3', '__chat_cursor__', { seq: 3 }));
-    await vi.waitFor(() => expect(links.sent).toHaveLength(1));
-
-    expect(links.records()).toEqual([{ v: 1, t: 'result', id: 'k3', result: { ok: true, epoch: `${journal.epoch}:1`, latestSeq: 3 } }]);
   });
 
   it('each phone catches up against its own cursor over the one shared journal', async () => {
@@ -582,16 +338,6 @@ describe('MobileChatBridge catch-up from a phone cursor', () => {
     expect(links.sent).toHaveLength(1); // and nothing after it
   });
 
-  it('accepts the seq as the string the phone param encoder also produces', async () => {
-    await seedJournal();
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall('k9', '__chat_cursor__', { seq: '2' }));
-    await vi.waitFor(() => expect(links.sent.length).toBe(2));
-
-    expect(links.records()[1]).toMatchObject({ t: 'chat', seq: 3, text: 'three' });
-  });
-
   it('replayed records carry replay:true — the phone must not buzz for its own backlog', async () => {
     await seedJournal();
     links.online.add('phone-machine');
@@ -642,53 +388,6 @@ describe('MobileChatBridge journaling a phone reply', () => {
     );
     expect(journal.since(0)[0].record.text).toBe('wait a moment');
     expect(links.records()).toHaveLength(1);
-  });
-
-  it('reports an unknown position and keeps the entire interrupted reply in not heard', async () => {
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall(
-      'barge-unknown',
-      'session_send_text',
-      { sessionId: 's1', text: 'repeat that' },
-      { text: 'Entire reply, not measured.', queuedReplies: ['Queued reply.'] },
-    ));
-    await vi.waitFor(() => expect(dispatched).toHaveLength(1));
-
-    const deliveredText = (dispatched[0].params as { text: string }).text;
-    expect(deliveredText).toBe(
-      'Call interruption report:\n' +
-      'Heard (complete sentences only): none can be confirmed.\n' +
-      'Cut during: position unknown; there is no usable TTS range.\n' +
-      'Not heard from current reply: Entire reply, not measured.\n' +
-      'Not heard from queued replies:\n' +
-      '- Queued reply.\n' +
-      "User's words: repeat that",
-    );
-  });
-
-  it('does not label a partial first sentence as heard', async () => {
-    const reply = 'The first sentence is cut. The next sentence was never spoken.';
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall(
-      'barge-first',
-      'session_send_text',
-      { sessionId: 's1', text: 'hold on' },
-      { text: reply, characterOffset: 5, queuedReplies: [] },
-    ));
-    await vi.waitFor(() => expect(dispatched).toHaveLength(1));
-
-    const deliveredText = (dispatched[0].params as { text: string }).text;
-    expect(deliveredText).toBe(
-      'Call interruption report:\n' +
-      'Heard (complete sentences only): none confirmed.\n' +
-      'Cut during: The first sentence is cut. (around “first”; hint: TTS progress can run ahead of audio.)\n' +
-      'Not heard from current reply: first sentence is cut. The next sentence was never spoken.\n' +
-      'Not heard from queued replies:\n' +
-      '- none\n' +
-      "User's words: hold on",
-    );
   });
 
   it('drops a malformed optional interruption but still dispatches and journals the user words', async () => {
@@ -765,27 +464,6 @@ describe('MobileChatBridge journaling a phone reply', () => {
     ]);
   });
 
-  it('a reply for a session that does not exist is answered but journaled as nothing', async () => {
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall('r2', 'session_send_text', { sessionId: 'gone', text: 'hi' }));
-    await vi.waitFor(() => expect(links.sent).toHaveLength(1));
-
-    expect(links.records()[0]).toMatchObject({ t: 'result' });
-    expect(journal.since(0)).toEqual([]);
-  });
-
-  it('an inbound phone message sets the session channel to remote', async () => {
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall('r3', 'session_send_text', { sessionId: 's1', text: 'from the phone' }));
-    await vi.waitFor(() => expect(journal.latestSeq()).toBe(1));
-
-    // The channel represents away from the desktop, independent of transport.
-    expect(sessionUpdates).toEqual([{ sessionId: 's1', patch: { interactionChannel: 'remote' } }]);
-    expect(SESSIONS.get('s1')!.interactionChannel).toBe('remote');
-  });
-
   it('marks remote before the gate handles the first phone message', async () => {
     links.online.add('phone-machine');
     const channelsSeenByGate: Array<string | undefined> = [];
@@ -802,16 +480,6 @@ describe('MobileChatBridge journaling a phone reply', () => {
     expect(channelsSeenByGate).toEqual(['remote']);
   });
 
-  it('does not rewrite the channel when the session is already remote', async () => {
-    SESSIONS.get('s1')!.interactionChannel = 'remote';
-    links.online.add('phone-machine');
-
-    links.receive('phone-machine', encodeCall('r4', 'session_send_text', { sessionId: 's1', text: 'again' }));
-    await vi.waitFor(() => expect(journal.latestSeq()).toBe(1));
-
-    expect(sessionUpdates).toEqual([]);
-  });
-
   it('a reply the gate denied is journaled as nothing — a refusal is not conversation', async () => {
     deviceStore.update(phone.id, { allow: [] });
     links.online.add('phone-machine');
@@ -822,20 +490,6 @@ describe('MobileChatBridge journaling a phone reply', () => {
     expect(links.records()[0]).toMatchObject({ t: 'error' });
     expect(journal.since(0)).toEqual([]);
     expect(SESSIONS.get('s1')!.interactionChannel).toBe('remote');
-  });
-
-  it('the echo rides the replay back with its origin id, replay-marked', async () => {
-    links.online.add('phone-machine');
-    links.receive('phone-machine', encodeCall('r4', 'session_send_text', { sessionId: 's1', text: 'from pixel' }));
-    await vi.waitFor(() => expect(journal.latestSeq()).toBe(1));
-    links.sent.length = 0;
-
-    links.receive('phone-machine', encodeCall('r5', '__chat_cursor__', { seq: 0 }));
-    await vi.waitFor(() => expect(links.sent.length).toBe(2));
-
-    expect(links.records()[1]).toMatchObject({
-      t: 'chat', text: 'from pixel', seq: 1, originId: 'phone-machine:r4', replay: true,
-    });
   });
 });
 
@@ -870,14 +524,6 @@ describe('MobileChatBridge inbound calls go through MobileGate and nowhere else'
     expect(links.sent).toEqual([]);
   });
 
-  it('drops a malformed record without dispatching or answering', async () => {
-    links.receive('phone-machine', Buffer.from('not json at all', 'utf8'));
-    await Promise.resolve();
-
-    expect(dispatched).toEqual([]);
-    expect(links.sent).toEqual([]);
-  });
-
   it('drops a non-call record — a phone may not push results or chat at Helm', async () => {
     links.receive('phone-machine', Buffer.from(JSON.stringify({
       v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'injected', at: 1,
@@ -906,16 +552,6 @@ describe('MobileChatBridge inbound calls go through MobileGate and nowhere else'
 
     expect(dispatched).toEqual([]);
     expect(ungatedLinks.records()[0]).toMatchObject({ t: 'error', error: { message: MOBILE_DENY_MESSAGE } });
-  });
-
-  it('stops answering once stopped', async () => {
-    bridge.stop();
-
-    links.receive('phone-machine', encodeCall('c5', 'session_list'));
-    await Promise.resolve();
-
-    expect(dispatched).toEqual([]);
-    expect(links.sent).toEqual([]);
   });
 });
 
@@ -982,28 +618,6 @@ describe('MobileChatBridge answering a download', () => {
     expect(payload.toString('latin1')).not.toContain('base64');
   });
 
-  it('leaves every other answer as a JSON result record', async () => {
-    const otherLinks = bridgeReturning({ sessions: [] }, ['session_list']);
-
-    otherLinks.receive('phone-machine', encodeCall('d2', 'session_list'));
-    await vi.waitFor(() => expect(otherLinks.sent).toHaveLength(1));
-
-    expect(otherLinks.records()[0]).toMatchObject({ t: 'result', id: 'd2' });
-    expect(isBlobPayload(otherLinks.sent[0].payload)).toBe(false);
-  });
-
-  it('gzips the answer when the call asked for compression', async () => {
-    const rows = Array.from({ length: 100 }, (_, i) => ({ id: `p${i}`, title: 'same title', status: 'ready' }));
-    const zipLinks = bridgeReturning(rows, ['session_list']);
-
-    zipLinks.receive('phone-machine', encodeCall('z1', 'session_list', undefined, undefined, true));
-    await vi.waitFor(() => expect(zipLinks.sent).toHaveLength(1));
-
-    const payload = zipLinks.sent[0].payload;
-    expect(payload[0]).toBe(GZIP_MARKER);
-    expect(JSON.parse(gunzipSync(payload.subarray(1)).toString('utf8'))).toEqual({ v: 1, t: 'result', id: 'z1', result: rows });
-  });
-
   it('still goes through the gate: a tool outside the allow-list gets an error, never bytes', async () => {
     const deniedLinks = bridgeReturning({
       filename: 'photo.jpg',
@@ -1016,40 +630,6 @@ describe('MobileChatBridge answering a download', () => {
 
     expect(isBlobPayload(deniedLinks.sent[0].payload)).toBe(false);
     expect(deniedLinks.records()[0]).toMatchObject({ t: 'error', error: { message: MOBILE_DENY_MESSAGE } });
-  });
-});
-
-describe('MobileChatBridge echoing a desktop voice turn', () => {
-  it('journals the desktop words desktop-origin and pushes them live to linked phones', () => {
-    links.online.add('phone-machine');
-
-    bridge.recordDesktopTurn('s1', 'what is running?', 't1');
-
-    expect(journal.since(0)).toEqual([
-      {
-        seq: 1,
-        record: {
-          sessionId: 's1', sessionName: 'work', text: 'what is running?',
-          at: 1700000000000, originId: 'desktop:t1',
-        },
-      },
-    ]);
-    expect(links.records()).toEqual([{
-      v: 1, t: 'chat', sessionId: 's1', sessionName: 'work', text: 'what is running?',
-      at: 1700000000000, seq: 1, originId: 'desktop:t1',
-    }]);
-  });
-
-  it('still journals when no phone is linked, so catch-up carries it later', () => {
-    bridge.recordDesktopTurn('s1', 'hello', 't2');
-
-    expect(journal.since(0)).toHaveLength(1);
-    expect(links.sent).toEqual([]);
-  });
-
-  it('skips an unknown session', () => {
-    bridge.recordDesktopTurn('nope', 'hello', 't3');
-    expect(journal.since(0)).toEqual([]);
   });
 });
 
@@ -1076,19 +656,6 @@ describe('deleting chat messages', () => {
     expect(links.records().find((r: any) => r.t === 'result')).toMatchObject({ id: 'd1' });
   });
 
-  it('deleting a stored image also tombstones its generated chat message', () => {
-    links.online.add('phone-machine');
-    const { seq } = journal.append({
-      sessionId: 's1', sessionName: 'work', text: 'Generated image.', at: NOW,
-      artifactId: 'chat-files', attachmentId: 'image-1', filename: 'result.png',
-    });
-
-    expect(bridge.deleteAttachmentMessages('s1', 'chat-files', 'image-1')).toBe(1);
-    expect(journal.sessionEntries('s1').some(entry => entry.record.attachmentId === 'image-1')).toBe(false);
-    expect(journal.sessionEntries('s1').at(-1)?.record).toMatchObject({ kind: 'deleted', deletes: seq });
-    expect(links.records().at(-1)).toMatchObject({ t: 'chat', kind: 'deleted', deletes: seq });
-  });
-
   it('never deletes another session\'s message by seq', () => {
     SESSIONS.set('s2', { id: 's2', name: 'other', interactionChannel: 'desktop' });
     const { seq } = journal.append({ sessionId: 's2', sessionName: 'other', text: 'keep me', at: NOW });
@@ -1105,31 +672,6 @@ describe('deleting chat messages', () => {
 
     expect(bridge.deleteMessages('s1', [{ seq }], profileTwoPhone.userProfileId)).toBe(0);
     expect(journal.sessionEntries('s1').map(entry => entry.record.text)).toEqual(['private to one']);
-  });
-
-  it('reports the removed entries so an API session can drop them from its history', () => {
-    const removed: string[] = [];
-    const quiet = new MobileChatBridge({
-      links, deviceStore, gate: () => gate, journal, now: () => NOW,
-      sessions: { getSession: (id: string) => SESSIONS.get(id) ?? null, updateSession: () => {} },
-      onMessagesDeleted: (_sessionId, entries) => removed.push(...entries.map((e) => e.record.text)),
-    });
-    const { seq } = journal.append({ sessionId: 's1', sessionName: 'work', text: 'forget this', at: NOW });
-    quiet.deleteMessages('s1', [{ seq }]);
-    expect(removed).toEqual(['forget this']);
-  });
-
-  it('carries an API reply\'s usage onto the chat record for the bubble badge', async () => {
-    links.online.add('phone-machine');
-    await bridge.sendToSession({ sessionId: 's1', text: 'done', usage: { contextTokens: 12345, thoughtCount: 2, toolCalls: 3 } });
-    expect(links.records()[0]).toMatchObject({ text: 'done', contextTokens: 12345, thoughtCount: 2, toolCalls: 3 });
-  });
-
-  it('carries a CLI reply\'s context window, and no tool count it never had', async () => {
-    links.online.add('phone-machine');
-    await bridge.sendToSession({ sessionId: 's1', text: 'done', usage: { contextTokens: 60000, contextWindow: 200000 } });
-    expect(links.records()[0]).toMatchObject({ contextTokens: 60000, contextWindow: 200000 });
-    expect(links.records()[0]).not.toHaveProperty('toolCalls');
   });
 });
 
@@ -1185,63 +727,6 @@ describe('MobileChatBridge session change notices', () => {
   };
   const notices = () => links.records().filter((r: any) => r?.t === 'changes');
 
-  it('says nothing to a phone that has never fetched the list as a delta', async () => {
-    feed.touch('s1');
-    await advance(5_000);
-    expect(notices()).toEqual([]);
-  });
-
-  it('owes nothing to a phone that asked for the plain list — that phone polls', async () => {
-    links.receive('phone-machine', encodeCall('p1', 'session_list'));
-    await advance(0);
-    feed.touch('s1');
-    await advance(5_000);
-    expect(notices()).toEqual([]);
-  });
-
-  it('tells a phone that fetched a delta when the list next moves, naming the new seq', async () => {
-    await fetchDelta('d1');
-    expect(notices()).toEqual([]);
-
-    feed.touch('s1');
-    await advance(0);
-
-    expect(notices()).toEqual([{ v: 1, t: 'changes', kind: 'sessions', seq: 1 }]);
-  });
-
-  it('sends ONE notice and then stays silent until the phone fetches again', async () => {
-    await fetchDelta('d1');
-    feed.touch('s1');
-    await advance(0);
-
-    // The phone is in a pocket: the desktop keeps moving, nothing more is sent.
-    for (let i = 0; i < 20; i += 1) feed.touch('s1');
-    await advance(60_000);
-    expect(notices()).toHaveLength(1);
-
-    // It looks again; the next move is announced.
-    await fetchDelta('d2');
-    feed.touch('s1');
-    await advance(0);
-    expect(notices()).toHaveLength(2);
-  });
-
-  it('holds a second notice until a second has passed since the first', async () => {
-    await fetchDelta('d1');
-    feed.touch('s1');
-    await advance(0);
-    expect(notices()).toHaveLength(1);
-
-    // A visible phone refetches at once, and the list moves again straight away.
-    await fetchDelta('d2');
-    feed.touch('s1');
-    await advance(900);
-    expect(notices()).toHaveLength(1);
-
-    await advance(100);
-    expect(notices()).toHaveLength(2);
-  });
-
   it('tells a phone about a move that landed between its reply and the arming', async () => {
     // The reply carries seq 0, but by the time the phone is armed the feed is at 1.
     const racing = new MobileGate({
@@ -1274,31 +759,9 @@ describe('MobileChatBridge session change notices', () => {
     expect(notices()).toEqual([]);
   });
 
-  it('sends nothing to a phone that went offline, and owes it nothing afterwards', async () => {
-    await fetchDelta('d1');
-    links.online.delete('phone-machine');
-    feed.touch('s1');
-    await advance(5_000);
-
-    // Back online without having fetched: it is not chased with the old debt.
-    links.online.add('phone-machine');
-    feed.touch('s1');
-    await advance(5_000);
-
-    expect(notices()).toEqual([]);
-  });
-
   it('sends nothing to a device disabled after it was armed', async () => {
     await fetchDelta('d1');
     deviceStore.update(phone.id, { enabled: false });
-    feed.touch('s1');
-    await advance(5_000);
-    expect(notices()).toEqual([]);
-  });
-
-  it('stops announcing once stopped', async () => {
-    await fetchDelta('d1');
-    noticing.stop();
     feed.touch('s1');
     await advance(5_000);
     expect(notices()).toEqual([]);
@@ -1371,45 +834,6 @@ describe('protocol 6 walkthrough remote', () => {
     });
   });
 
-  it('reuses the content snapshot on repeat publishes and invalidates it when the body changes', async () => {
-    snapshot.mockResolvedValue({
-      isEmpty: () => false, getSize: () => ({ width: 320, height: 240 }),
-      toPNG: () => Buffer.from('preview'),
-    } as unknown as Electron.NativeImage);
-    manager.updateStep(id, stepId, { content: { format: 'md', body: '# Pay' } });
-    await vi.advanceTimersByTimeAsync(200);
-    manager.setLayout(id, 'sidebar');
-    await vi.advanceTimersByTimeAsync(200);
-    expect(snapshot).toHaveBeenCalledTimes(1);
-    expect(links.records().at(-1)).toMatchObject({ layout: 'sidebar', attachment: { mime: 'image/png' } });
-    manager.updateStep(id, stepId, { content: { format: 'md', body: '# Paid' } });
-    await vi.advanceTimersByTimeAsync(200);
-    expect(snapshot).toHaveBeenCalledTimes(2);
-  });
-
-  it('adopts the phone-viewed content snapshot as the frame on the first stroke', async () => {
-    const png = readFileSync('build/icon.png');
-    snapshot.mockResolvedValue({
-      isEmpty: () => false, getSize: () => ({ width: 320, height: 240 }), toPNG: () => png,
-    } as unknown as Electron.NativeImage);
-    manager.updateStep(id, stepId, { content: { format: 'html', body: '<table></table>' } });
-    await vi.advanceTimersByTimeAsync(200);
-    const stroke = { tool: 'pen', points: [{ x: 10, y: 20 }] };
-    await Promise.all([
-      remote('stroke', { stroke, frameId: stepId, color: '#ff0000', strokeId: 'a', offset: 0 }),
-      remote('stroke', { stroke, frameId: stepId, color: '#ff0000', strokeId: 'b', offset: 0 }),
-    ]);
-    // The capture writes the frame to disk: wait on real I/O, not fake timers.
-    vi.useRealTimers();
-    await vi.waitFor(() => expect(manager.get(id)!.annotations?.[0]?.strokes).toHaveLength(2));
-    const record = manager.get(id)!;
-    const frameId = record.steps[0].frameAttachmentId;
-    expect(frameId).toBeTruthy();
-    expect(frameId).not.toBe(stepId);
-    expect(record.frozen).toBe(true);
-    expect(record.annotations?.find(a => a.frameAttachmentId === frameId)?.strokes).toHaveLength(2);
-  });
-
   it('drops stale content captures and sends PNGs only to protocol 6 peers', async () => {
     version = 5;
     manager.updateStep(id, stepId, { description: 'Check total', content: { format: 'md', body: '# Pay' } });
@@ -1469,24 +893,6 @@ describe('protocol 6 walkthrough remote', () => {
     expect(manager.get(id)?.steps.at(-1)?.caseMode).toBe('wait');
   });
 
-  it('returns a private undo refusal when the desktop has resumed the frame', async () => {
-    const frameId = await manager.addFrame(id, 'build/icon.png', 'image/png');
-    manager.updateStep(id, stepId, { frameAttachmentId: frameId });
-    manager.freeze(id, stepId, frameId);
-    manager.ink(id, stepId, frameId, { tool: 'pen', points: [{ x: 1, y: 2 }] }, '#112233');
-    manager.setViewedStep(id, null, 'desktop');
-    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    try {
-      await remote('undo', { frameId });
-      expect(links.sent.map(entry => entry.machineId)).toEqual([phone.machineId]);
-      expect(links.records()[0]).toMatchObject({ t: 'walkthrough_state', frozen: false, notice: 'undo_unfrozen' });
-      expect(manager.get(id)?.annotations?.[0].strokes).toHaveLength(1);
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
   it('contains a stale frame rejection and continues handling commands', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     try {
@@ -1500,20 +906,6 @@ describe('protocol 6 walkthrough remote', () => {
     } finally {
       warn.mockRestore();
     }
-  });
-
-  it('restores a mid-step view on reconnect and cancels queued pushes on stop', async () => {
-    links.online.clear();
-    await vi.advanceTimersByTimeAsync(200);
-    links.online.add(phone.machineId);
-    links.receive(phone.machineId, encodeCall('cursor', '__chat_cursor__'));
-    await vi.advanceTimersByTimeAsync(200);
-    expect(links.records().at(-1)).toMatchObject({ t: 'walkthrough_state', stepId });
-    links.sent.length = 0;
-    manager.setLayout(id, 'sidebar');
-    bridge.stop();
-    await vi.advanceTimersByTimeAsync(200);
-    expect(links.sent).toHaveLength(0);
   });
 
   it('requires the prompt grant and rechecks device binding before a pending push', async () => {

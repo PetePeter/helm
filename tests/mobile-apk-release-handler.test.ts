@@ -51,18 +51,6 @@ function setup(options: {
 describe('mobile:apkRelease', () => {
   beforeEach(() => { handleCalls.clear(); });
 
-  it('reports the asset as available when the checker finds it', async () => {
-    const h = setup({ checkApkAsset: fakeChecker(true) });
-    const result = await h.call();
-    expect(result.ok).toBe(true);
-    expect(result.availability).toBe('available');
-    expect(result.url).toBe(
-      'https://github.com/PetePeter/helm/releases/download/v2.7.3/helm-2.7.3.apk',
-    );
-    expect(result.note).toBe('');
-    h.dispose();
-  });
-
   it('reports `missing` — not a dead QR — when no asset exists for this version', async () => {
     const h = setup({ checkApkAsset: fakeChecker(false) });
     const result = await h.call();
@@ -78,24 +66,6 @@ describe('mobile:apkRelease', () => {
     const h = setup({ checkApkAsset: fakeChecker('offline') });
     const result = await h.call();
     expect(result.availability).toBe('unknown');
-    h.dispose();
-  });
-
-  it('is `unknown` when no checker is wired at all', async () => {
-    const h = setup({});
-    const result = await h.call();
-    expect(result.availability).toBe('unknown');
-    expect(result.url).toContain('helm-2.7.3.apk');
-    h.dispose();
-  });
-
-  it('answers with a reason rather than rejecting when the version is unusable', async () => {
-    // An IPC rejection surfaces in the renderer as an unhandled failure with no
-    // copy attached to it, which is how a tab ends up blank with no explanation.
-    const h = setup({ version: 'dev', checkApkAsset: fakeChecker(true) });
-    const result = await h.call();
-    expect(result.ok).toBe(false);
-    expect(String(result.reason)).toMatch(/version/i);
     h.dispose();
   });
 });

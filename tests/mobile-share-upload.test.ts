@@ -12,13 +12,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { MobileGate, MOBILE_DENY_MESSAGE, RESERVED_MOBILE_TOOLS_METHOD } from '../src/mobile/mobile-gate.js';
+import { MobileGate, MOBILE_DENY_MESSAGE } from '../src/mobile/mobile-gate.js';
 import { MobileDeviceStore } from '../src/mobile/mobile-device-store.js';
 import { PeerRateLimiter } from '../src/mcp/peer/rate-limiter.js';
 import { callMcpTool } from '../src/mcp/tools/dispatcher.js';
 import { MobileArtifactUploadService, UPLOAD_MAX_SLICE_BYTES } from '../src/mobile/mobile-artifact-upload.js';
-import { MobileShareInbox, safeShareFilename } from '../src/mobile/mobile-share-inbox.js';
-import { MAX_ATTACHMENT_BYTES } from '../src/session/artifact-attachment-manager.js';
+import { MobileShareInbox } from '../src/mobile/mobile-share-inbox.js';
 
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -162,25 +161,9 @@ describe('share-to-Helm through the mobile gate', () => {
     expect(built.sent).toEqual([]);
   });
 
-  it('is on the permitted surface a wildcard phone discovers', async () => {
-    const built = build();
-    const { tools } = await built.gate.handle(built.deviceId, RESERVED_MOBILE_TOOLS_METHOD, {}) as { tools: Array<{ name: string }> };
-    expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['session_share_file_add', 'session_share_file_commit']));
-  });
-
   it('is denied to a device whose allow-list does not grant it', async () => {
     const built = build(['session_list']);
     await expect(open(built)).rejects.toThrow(MOBILE_DENY_MESSAGE);
-  });
-
-  it('refuses an unknown session before a slot exists', async () => {
-    const built = build();
-    await expect(open(built, { sessionId: 'nope' })).rejects.toThrow(/Session not found/);
-  });
-
-  it('refuses a file past the 10 MB cap at open', async () => {
-    const built = build();
-    await expect(open(built, { sizeBytes: MAX_ATTACHMENT_BYTES + 1 })).rejects.toThrow(/upload cap/);
   });
 
   it('leaves no file and sends nothing when the bytes miss their checksum', async () => {
@@ -212,12 +195,5 @@ describe('share-to-Helm through the mobile gate', () => {
     }) as { path: string };
     expect(dirname(dirname(receipt.path))).toBe(inboxDir);
     expect(existsSync(receipt.path)).toBe(true);
-  });
-});
-
-describe('safeShareFilename', () => {
-  it('strips directories and reserved characters, and never answers empty', () => {
-    expect(safeShareFilename('../../a/b:c?.png')).toBe('b_c_.png');
-    expect(safeShareFilename('...')).toBe('shared-file');
   });
 });

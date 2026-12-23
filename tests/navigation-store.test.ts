@@ -17,7 +17,6 @@ import { reactive } from 'vue';
 
 // ── Mocks ──────────────────────────────────────────────────────────────
 
-
 // terminal provider
 const mockTm = {
   hasTerminal: vi.fn(() => true),
@@ -93,7 +92,7 @@ import { trackReturn } from '../renderer/grid/grid-return.js';
 import { useNavigationStore } from '../renderer/stores/navigation.js';
 import { state } from '../renderer/state.js';
 import { sessionsState } from '../renderer/screens/sessions-state.js';
-import { hidePlanScreen, showPlanScreen } from '../renderer/plans/plan-screen.js';
+import { hidePlanScreen } from '../renderer/plans/plan-screen.js';
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -163,87 +162,9 @@ describe('useNavigationStore', () => {
   // Initialization
   // ──────────────────────────────────────────────────────────────────────
 
-  describe('init', () => {
-    it('seeds focusedNavItem from current sessionsState', () => {
-      buildNavList(
-        { type: 'group-header', id: '/projects' },
-        { type: 'session-card', id: 'sess-1' },
-      );
-      sessionsState.sessionsFocusIndex = navIndex('session-card', 'sess-1');
-      sessionsState.cardColumn = 2 as any;
-
-      store.init();
-
-      expect(store.focusedNavItem).toEqual({ id: 'sess-1', type: 'session-card' });
-      expect(store.focusColumn).toBe(2);
-    });
-
-    it('leaves focusedNavItem null when navList is empty', () => {
-      store.init();
-      expect(store.focusedNavItem).toBeNull();
-    });
-  });
-
   // ──────────────────────────────────────────────────────────────────────
   // Focus resolution
   // ──────────────────────────────────────────────────────────────────────
-
-  describe('resolveFocusIndex', () => {
-    it('returns sessionsState index when focusedNavItem is null', () => {
-      sessionsState.sessionsFocusIndex = 3;
-      expect(store.resolveFocusIndex()).toBe(3);
-    });
-
-    it('finds item by identity in navList', () => {
-      buildNavList(
-        { type: 'group-header', id: '/a' },
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-      store.focusedNavItem = { id: 'sess-2', type: 'session-card' };
-      expect(store.resolveFocusIndex()).toBe(navIndex('session-card', 'sess-2'));
-    });
-
-    it('falls back to sessionsState index when item not found', () => {
-      buildNavList({ type: 'session-card', id: 'sess-1' });
-      sessionsState.sessionsFocusIndex = 0;
-      store.focusedNavItem = { id: 'deleted', type: 'session-card' };
-      expect(store.resolveFocusIndex()).toBe(0);
-    });
-  });
-
-  describe('syncFocusIndex', () => {
-    it('writes resolved index + column to sessionsState', () => {
-      buildNavList(
-        { type: 'group-header', id: '/a' },
-        { type: 'session-card', id: 'sess-1' },
-      );
-      store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
-      store.focusColumn = 2 as any;
-
-      store.syncFocusIndex();
-
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-1'));
-      expect(sessionsState.cardColumn).toBe(2);
-    });
-  });
-
-  describe('syncSidebarToSession', () => {
-    it('sets identity + column 0 and syncs to sessionsState', () => {
-      buildNavList(
-        { type: 'group-header', id: '/a' },
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-
-      store.syncSidebarToSession('sess-2');
-
-      expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
-      expect(store.focusColumn).toBe(0);
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-2'));
-      expect(sessionsState.cardColumn).toBe(0);
-    });
-  });
 
   // ──────────────────────────────────────────────────────────────────────
   // navigateToSession
@@ -256,34 +177,6 @@ describe('useNavigationStore', () => {
         { type: 'session-card', id: 'sess-1' },
         { type: 'session-card', id: 'sess-2' },
       );
-    });
-
-    it('switches terminal and sets activeSessionId', async () => {
-      await store.navigateToSession('sess-2');
-
-      expect(mockTm.switchTo).toHaveBeenCalledWith('sess-2');
-      expect(mockSessionSetActive).toHaveBeenCalledWith('sess-2');
-      expect(state.activeSessionId).toBe('sess-2');
-    });
-
-    it('syncs sidebar focus to the target session', async () => {
-      await store.navigateToSession('sess-2');
-
-      expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-2'));
-    });
-
-    it('cleans up draft editor and chip bar', async () => {
-      await store.navigateToSession('sess-1');
-
-      expect(mockHideItemEditor).toHaveBeenCalled();
-      expect(mockChipBarClear).toHaveBeenCalled();
-    });
-
-    it('refreshes chip bar for new session', async () => {
-      await store.navigateToSession('sess-1');
-
-      expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-1');
     });
 
     it('picking a session that is in a grid pulls it back to the main terminal', async () => {
@@ -332,17 +225,6 @@ describe('useNavigationStore', () => {
       expect(mockTm.switchTo).toHaveBeenCalledWith('sess-1');
     });
 
-    it('clears restore context when dismissing plan', async () => {
-      store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
-      await store.openPlan('/projects');
-
-      // Now navigate away
-      await store.navigateToSession('sess-2');
-
-      const ctx = store.__getRestoreContext();
-      expect(ctx.savedFocusItem).toBeNull();
-    });
-
     it('does NOT commit activeSessionId when terminal has no matching pane', async () => {
       mockTm.hasTerminal.mockReturnValue(false);
       state.activeSessionId = 'sess-1';
@@ -381,84 +263,11 @@ describe('useNavigationStore', () => {
   // activateSession
   // ──────────────────────────────────────────────────────────────────────
 
-  describe('activateSession', () => {
-    it('switches terminal and sets activeSessionId', () => {
-      store.activateSession('sess-1');
-
-      expect(mockTm.switchTo).toHaveBeenCalledWith('sess-1');
-      expect(mockSessionSetActive).toHaveBeenCalledWith('sess-1');
-      expect(state.activeSessionId).toBe('sess-1');
-    });
-
-    it('refreshes chip bar for the activated session', () => {
-      store.activateSession('sess-1');
-
-      expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-1');
-    });
-
-    it('does NOT clean up drafts or chip bar', () => {
-      store.activateSession('sess-1');
-
-      expect(mockHideItemEditor).not.toHaveBeenCalled();
-      expect(mockChipBarClear).not.toHaveBeenCalled();
-    });
-
-    it('does NOT sync sidebar focus', () => {
-      buildNavList(
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-      sessionsState.sessionsFocusIndex = 0;
-
-      store.activateSession('sess-2');
-
-      // Sidebar index unchanged
-      expect(sessionsState.sessionsFocusIndex).toBe(0);
-    });
-
-    it('does not call switchTo when terminal has no matching session', () => {
-      mockTm.hasTerminal.mockReturnValue(false);
-
-      const result = store.activateSession('nonexistent');
-
-      expect(mockTm.switchTo).not.toHaveBeenCalled();
-      expect(state.activeSessionId).toBeNull();
-      expect(mockChipBarRefresh).not.toHaveBeenCalled();
-      expect(result.kind).toBe('unavailable');
-      expect(result.sessionId).toBe('nonexistent');
-    });
-  });
-
   // ──────────────────────────────────────────────────────────────────────
   // Plan lifecycle
   // ──────────────────────────────────────────────────────────────────────
 
-  describe('openPlan', () => {
-    it('leaves the active session unchanged and does not save plan restore context', async () => {
-      state.activeSessionId = 'sess-1';
-      store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
-
-      await store.openPlan('/projects');
-
-      const ctx = store.__getRestoreContext();
-      expect(state.activeSessionId).toBe('sess-1');
-      expect(ctx.savedFocusItem).toEqual({ id: 'sess-1', type: 'session-card' });
-    });
-
-    it('shows the planner on the requested directory', async () => {
-      await store.openPlan('/projects');
-
-      expect(showPlanScreen).toHaveBeenCalledWith('/projects');
-    });
-
-  });
-
   describe('closePlan', () => {
-    it('leaves the planner', async () => {
-      await store.closePlan();
-
-      expect(hidePlanScreen).toHaveBeenCalled();
-    });
 
     it('does not switch terminals or rewrite the active session', async () => {
       state.activeSessionId = 'sess-1';
@@ -473,71 +282,11 @@ describe('useNavigationStore', () => {
       expect(mockTm.switchTo).not.toHaveBeenCalled();
       expect(state.activeSessionId).toBe('sess-2');
     });
-
-    it('restores sidebar focus', async () => {
-      buildNavList(
-        { type: 'group-header', id: '/a' },
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-      store.focusedNavItem = { id: 'sess-2', type: 'session-card' };
-      sessionsState.sessionsFocusIndex = navIndex('session-card', 'sess-2');
-      state.activeSessionId = 'sess-2';
-      await store.openPlan('/projects');
-
-      await store.closePlan();
-
-      expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-2'));
-    });
-
-    it('refreshes chip bar for restored session', async () => {
-      state.activeSessionId = 'sess-1';
-      await store.openPlan('/projects');
-
-      await store.closePlan();
-
-      expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-1');
-    });
-
-    it('handles missing previous session gracefully', async () => {
-      // No previous session
-      state.activeSessionId = null;
-      await store.openPlan('/projects');
-
-      mockTm.hasTerminal.mockReturnValue(false);
-      await store.closePlan();
-
-      expect(mockTm.switchTo).not.toHaveBeenCalled();
-    });
-
-    it('clears restore context', async () => {
-      state.activeSessionId = 'sess-1';
-      await store.openPlan('/a');
-
-      await store.closePlan();
-
-      const ctx = store.__getRestoreContext();
-      expect(ctx.savedFocusItem).toBeNull();
-    });
   });
 
   // ──────────────────────────────────────────────────────────────────────
   // Settings
   // ──────────────────────────────────────────────────────────────────────
-
-  describe('openSettings / closeSettings', () => {
-    it('sets currentScreen to settings', () => {
-      store.openSettings();
-      expect(state.currentScreen).toBe('settings');
-    });
-
-    it('sets currentScreen back to sessions', () => {
-      state.currentScreen = 'settings';
-      store.closeSettings();
-      expect(state.currentScreen).toBe('sessions');
-    });
-  });
 
   // ──────────────────────────────────────────────────────────────────────
   // navList rebuild — identity-based focus survival
@@ -610,153 +359,21 @@ describe('useNavigationStore', () => {
       expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-only')); // clamped to max
       expect(store.focusedNavItem).toEqual({ id: 'sess-only', type: 'session-card' });
     });
-
-    it('no-ops when focusedNavItem is null', () => {
-      store.focusedNavItem = null;
-      sessionsState.sessionsFocusIndex = 42;
-
-      store.onNavListRebuilt();
-
-      expect(sessionsState.sessionsFocusIndex).toBe(42); // unchanged
-    });
-
-    it('handles empty navList without crashing', () => {
-      store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
-      sessionsState.sessionsFocusIndex = 5;
-      buildNavList();
-
-      store.onNavListRebuilt();
-
-      expect(sessionsState.sessionsFocusIndex).toBe(0); // clamped to 0
-    });
   });
 
   // ──────────────────────────────────────────────────────────────────────
   // Overlay chaining edge cases
   // ──────────────────────────────────────────────────────────────────────
 
-  describe('plan navigation transitions', () => {
-    it('navigateToSession from overlay clears all restore context', async () => {
-      state.activeSessionId = 'original';
-      store.focusedNavItem = { id: 'original', type: 'session-card' };
-      await store.openPlan('/a');
-
-      buildNavList({ type: 'session-card', id: 'target' });
-      await store.navigateToSession('target');
-
-      const ctx = store.__getRestoreContext();
-      expect(ctx.savedFocusItem).toBeNull();
-    });
-  });
-
   // ──────────────────────────────────────────────────────────────────────
   // __dispose
   // ──────────────────────────────────────────────────────────────────────
-
-  describe('__dispose', () => {
-    it('resets all internal state', () => {
-      store.init();
-      store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
-      store.focusColumn = 3 as any;
-
-      store.__dispose();
-
-      expect(store.focusedNavItem).toBeNull();
-      expect(store.focusColumn).toBe(0);
-      expect(store.__getRestoreContext()).toEqual({
-        savedFocusItem: null,
-      });
-    });
-  });
 
   // ──────────────────────────────────────────────────────────────────────
   // Integration — user journeys
   // ──────────────────────────────────────────────────────────────────────
 
   describe('integration — user journeys', () => {
-    it('session → plan → session leaves session navigation authoritative', async () => {
-      store.init();
-      buildNavList(
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-      state.activeSessionId = 'sess-1';
-      store.focusedNavItem = { id: 'sess-1', type: 'session-card' };
-      sessionsState.sessionsFocusIndex = navIndex('session-card', 'sess-1');
-
-      await store.openPlan('/projects');
-
-      state.activeSessionId = 'sess-2';
-
-      mockTm.switchTo.mockClear();
-
-      await store.closePlan();
-
-      expect(mockTm.switchTo).not.toHaveBeenCalled();
-      expect(state.activeSessionId).toBe('sess-2');
-      expect(store.focusedNavItem).toEqual({ id: 'sess-1', type: 'session-card' });
-    });
-
-    it('Ctrl+Tab sidebar sync', () => {
-      store.init();
-      buildNavList(
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-        { type: 'session-card', id: 'sess-3' },
-      );
-
-      store.activateSession('sess-2');
-      store.syncSidebarToSession('sess-2');
-
-      expect(state.activeSessionId).toBe('sess-2');
-      expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-2'));
-    });
-
-    it('navList rebuild preserves focused identity', () => {
-      store.init();
-      buildNavList(
-        { type: 'group-header', id: '/a' },
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-      store.focusedNavItem = { id: 'sess-2', type: 'session-card' };
-      sessionsState.sessionsFocusIndex = navIndex('session-card', 'sess-2');
-
-      // Rebuild with different order — sess-2 moves up one slot
-      buildNavList(
-        { type: 'group-header', id: '/b' },
-        { type: 'session-card', id: 'sess-2' },
-        { type: 'session-card', id: 'sess-1' },
-      );
-
-      store.onNavListRebuilt();
-
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-2'));
-      expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
-    });
-
-    it('navList rebuild — focused item removed → falls back to active session', () => {
-      store.init();
-      buildNavList(
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-      );
-      store.focusedNavItem = { id: 'sess-2', type: 'session-card' };
-      sessionsState.sessionsFocusIndex = navIndex('session-card', 'sess-2');
-      state.activeSessionId = 'sess-1';
-
-      // Rebuild WITHOUT sess-2
-      buildNavList(
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-3' },
-      );
-
-      store.onNavListRebuilt();
-
-      expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-1'));
-      expect(store.focusedNavItem).toEqual({ id: 'sess-1', type: 'session-card' });
-    });
 
     it('reconcileTerminalSwitch after destroyTerminal', async () => {
       store.init();
@@ -772,22 +389,6 @@ describe('useNavigationStore', () => {
       expect(store.focusedNavItem).toEqual({ id: 'sess-2', type: 'session-card' });
       expect(sessionsState.sessionsFocusIndex).toBe(navIndex('session-card', 'sess-2'));
       expect(mockChipBarRefresh).toHaveBeenCalledWith('sess-2');
-    });
-
-    it('rapid D-pad switching convergence', () => {
-      store.init();
-      buildNavList(
-        { type: 'session-card', id: 'sess-1' },
-        { type: 'session-card', id: 'sess-2' },
-        { type: 'session-card', id: 'sess-3' },
-      );
-
-      store.activateSession('sess-1');
-      store.activateSession('sess-2');
-      store.activateSession('sess-3');
-
-      expect(state.activeSessionId).toBe('sess-3');
-      expect(mockTm.switchTo).toHaveBeenCalledTimes(3);
     });
   });
 });

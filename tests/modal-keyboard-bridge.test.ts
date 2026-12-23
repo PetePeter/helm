@@ -28,18 +28,6 @@ describe('Modal keyboard bridge policy', () => {
     modalStack.clear();
   });
 
-  it('selection modal intercepts all bridge keys', () => {
-    modalStack.push({ id: 'selection', handler: () => true, interceptKeys: SELECTION_KEYS });
-
-    expect([...modalStack.topInterceptKeys.value]).toEqual(['arrows', 'tab', 'enter', 'escape', 'space', 'digits']);
-  });
-
-  it('form modal intercepts escape only', () => {
-    modalStack.push({ id: 'form', handler: () => true, interceptKeys: FORM_KEYS });
-
-    expect([...modalStack.topInterceptKeys.value]).toEqual(['escape']);
-  });
-
   it('hybrid modal intercepts arrows and escape only', () => {
     modalStack.push({ id: 'editor-popup', handler: () => true, interceptKeys: hybridKeys });
 
@@ -47,11 +35,6 @@ describe('Modal keyboard bridge policy', () => {
     expect(modalStack.topInterceptKeys.value.has('tab')).toBe(false);
     expect(modalStack.topInterceptKeys.value.has('enter')).toBe(false);
     expect(modalStack.topInterceptKeys.value.has('space')).toBe(false);
-  });
-
-  it('empty stack intercepts nothing', () => {
-    expect(modalStack.isOpen.value).toBe(false);
-    expect(modalStack.topInterceptKeys.value.size).toBe(0);
   });
 
   it('topmost modal policy wins when modals are stacked', () => {

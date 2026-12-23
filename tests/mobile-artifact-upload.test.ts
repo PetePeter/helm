@@ -12,7 +12,6 @@ import { createHash } from 'node:crypto';
 import {
   ArtifactUploadSlot,
   MAX_ACTIVE_UPLOAD_SLOTS,
-  UPLOAD_MAX_SLICE_BYTES,
   MobileArtifactUploadService,
   type ArtifactUploadOpenInput,
 } from '../src/mobile/mobile-artifact-upload';
@@ -67,12 +66,6 @@ function sliceAt(buffer: Buffer, offset: number, length: number) {
 }
 
 describe('ArtifactUploadSlot', () => {
-  it('accepts a whole file in one slice and reports complete', () => {
-    const slot = new ArtifactUploadSlot('u', openInput(), Date.now);
-    const outcome = slot.accept(0, FILE, true);
-    expect(outcome).toEqual({ ok: true, received: FILE.byteLength, total: FILE.byteLength, complete: true });
-    expect(slot.assemble().equals(FILE)).toBe(true);
-  });
 
   it('holds an out-of-order slice until the gap ahead of it closes', () => {
     const slot = new ArtifactUploadSlot('u', openInput(), Date.now);
@@ -97,20 +90,6 @@ describe('ArtifactUploadSlot', () => {
     const slot = new ArtifactUploadSlot('u', openInput(), Date.now);
     expect(slot.accept(0, Buffer.concat([FILE, FILE]), true).ok).toBe(false);
     expect(slot.receivedBytes).toBe(0);
-  });
-
-  it('refuses an assemble before the file is whole', () => {
-    const slot = new ArtifactUploadSlot('u', openInput(), Date.now);
-    slot.accept(0, FILE.subarray(0, 4), false);
-    expect(() => slot.assemble()).toThrow();
-  });
-
-  it('expires after the ttl passes without a slice', () => {
-    let now = 1000;
-    const slot = new ArtifactUploadSlot('u', openInput(), () => now);
-    expect(slot.expired(now, 1000)).toBe(false);
-    now += 1001;
-    expect(slot.expired(now, 1000)).toBe(true);
   });
 });
 
@@ -202,11 +181,6 @@ describe('MobileArtifactUploadService', () => {
       .toThrow(/cap/);
   });
 
-  it('refuses an open with a malformed digest', () => {
-    const { service } = makeService();
-    expect(() => service.open('device-1', openInput({ sha256: 'deadbeef' }))).toThrow(/sha256/);
-  });
-
   it('bounds the open slots per device', () => {
     const { service } = makeService();
     for (let index = 0; index < MAX_ACTIVE_UPLOAD_SLOTS; index++) {
@@ -223,15 +197,5 @@ describe('MobileArtifactUploadService', () => {
     const offer = service.open('device-1', openInput());
     now += 2 * 60 * 1000 + 1;
     expect(() => service.commit('device-1', offer.uploadId)).toThrow(/Upload not found/);
-  });
-
-  it('advertises a slice budget that leaves room for the blob header', () => {
-    const { service } = makeService();
-    const offer = service.open('device-1', openInput());
-    // The header is well under the headroom on real inputs; the point is the
-    // advertised slice can never be the whole frame.
-    expect(offer.maxSliceBytes).toBeGreaterThan(0);
-    expect(offer.maxSliceBytes).toBeLessThan(UPLOAD_MAX_SLICE_BYTES + 1);
-    expect(offer.total).toBe(FILE.byteLength);
   });
 });

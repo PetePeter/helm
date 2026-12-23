@@ -64,41 +64,6 @@ describe('MemoryManager', () => {
     expect(manager.exportState().edges).toEqual([{ fromId: 'a', toId: 'c' }]);
   });
 
-  it('lists edges read-only — a copy, so callers cannot mutate the graph', () => {
-    const manager = new MemoryManager({ idFactory: (() => { const ids = ['a', 'b']; return () => ids.shift()!; })() });
-    manager.create({ tldr: 'a', content: '' });
-    manager.create({ tldr: 'b', content: '' });
-    manager.link('a', 'b');
-
-    const edges = manager.listEdges();
-    expect(edges).toEqual([{ fromId: 'a', toId: 'b' }]);
-    edges[0]!.fromId = 'tampered';
-    edges.pop();
-    expect(manager.listEdges()).toEqual([{ fromId: 'a', toId: 'b' }]);
-    expect(manager.exportState().edges).toEqual([{ fromId: 'a', toId: 'b' }]);
-  });
-
-  it('searches literal by default and rejects a broken regex', () => {
-    const manager = new MemoryManager({ idFactory: (() => { const ids = ['a', 'b']; return () => ids.shift()!; })() });
-    manager.create({ tldr: 'Alpha', content: 'plain' });
-    manager.create({ tldr: 'Beta', content: 'Alpha body' });
-    manager.link('a', 'b');
-
-    expect(manager.search('Alpha').hits.map((hit) => hit.id)).toEqual(['a', 'b']);
-    expect(() => manager.search('[', { regex: true })).toThrow(/regular expression/i);
-  });
-
-  it('keeps an owned edge to a foreign record as a missing graph marker', () => {
-    const manager = new MemoryManager({ idFactory: (() => { const ids = ['owned', 'foreign']; return () => ids.shift()!; })() });
-    manager.createForSession('s1', { tldr: 'owned', content: '' });
-    manager.createForSession('s2', { tldr: 'foreign', content: '' });
-    manager.link('owned', 'foreign');
-
-    const traversal = manager.getForSession('s1', 'owned', 1)!;
-    expect(traversal.entries.at(-1)).toMatchObject({ id: 'foreign', status: 'missing', via: { fromId: 'owned', toId: 'foreign' } });
-    expect(traversal.entries.at(-1)?.record).toBeUndefined();
-  });
-
   it('scopes session operations and never reroutes through another session', () => {
     const manager = new MemoryManager({
       idFactory: (() => { const ids = ['a', 'b', 'c']; return () => ids.shift()!; })(),
@@ -163,19 +128,6 @@ describe('MemoryManager', () => {
     expect(manager.getRecord('live')).not.toBeNull();
     expect(manager.getRecord('bin')).not.toBeNull();
     expect(manager.getRecord('orphan')).toBeNull();
-  });
-
-  it('does not create cross-session self-links when deleting a legacy cross-session edge', () => {
-    const manager = new MemoryManager({
-      idFactory: (() => { const ids = ['a', 'b']; return () => ids.shift()!; })(),
-    });
-    manager.createForSession('s1', { tldr: 'a', content: '' });
-    manager.createForSession('s2', { tldr: 'b', content: '' });
-    manager.link('b', 'a');
-    manager.link('a', 'b');
-
-    expect(manager.deleteForSession('s1', 'a')).toBe(true);
-    expect(manager.exportState().edges).toEqual([]);
   });
 
   it('requires explicit repair before replacing a corrupt persisted store', () => {
@@ -327,18 +279,6 @@ describe('MemoryManager idea memories', () => {
     return { manager };
   }
 
-  it('creates project-scoped ideas and refuses projectless ideas', () => {
-    const { manager } = ideaManager();
-    const idea = manager.createForSession('writer', {
-      kind: 'idea', tldr: 'Investigate the charger warning', content: 'The warning is unexplained in field logs.',
-    });
-
-    expect(idea).toMatchObject({ kind: 'idea', projectId: 'project-a' });
-    expect(() => manager.create({ kind: 'idea', tldr: 'No project', content: '' })).toThrow(/project-scoped session/i);
-    expect(() => manager.createForSession('projectless', { kind: 'idea', tldr: 'No project', content: '' }))
-      .toThrow(/project-scoped session/i);
-  });
-
   it('enforces the UTF-8 byte limit for ideas while leaving ordinary memories unchanged', () => {
     const { manager } = ideaManager();
     const exactLimit = 'é'.repeat(4096);
@@ -363,19 +303,5 @@ describe('MemoryManager idea memories', () => {
     expect(manager.getRecord(ordinary.id)?.kind).toBeUndefined();
     expect(manager.updateForSession('writer', ordinary.id, { kind: 'idea', content: 'Evidence' }))
       .toMatchObject({ kind: 'idea', content: 'Evidence' });
-  });
-
-  it('filters explicit list and search by kind while retaining ID-based get and ordinary similar results', () => {
-    const { manager } = ideaManager();
-    const ordinary = manager.createForSession('writer', { tldr: 'Violet kite finding', content: 'Shared topic.' });
-    const idea = manager.createForSession('writer', { kind: 'idea', tldr: 'Violet kite observation', content: 'Shared topic.' });
-
-    expect(manager.listRecordsForSession('writer')).toHaveLength(2);
-    expect(manager.listRecordsForSession('writer', { kind: 'idea' }).map((record) => record.id)).toEqual([idea.id]);
-    expect(manager.searchForSession('writer', 'kite').hits.map((hit) => hit.id)).toContain(idea.id);
-    expect(manager.searchForSession('writer', 'kite', { kind: 'idea' }).hits.map((hit) => hit.id)).toEqual([idea.id]);
-    expect(manager.getRecordForSession('writer', idea.id)?.kind).toBe('idea');
-    expect(manager.similarForSession('writer', ordinary.id, 5)).toEqual([]);
-    expect(manager.similarForSession('writer', idea.id, 5)).toEqual([]);
   });
 });

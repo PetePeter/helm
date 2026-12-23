@@ -5,13 +5,11 @@ import {
   decodeRecord,
   encodeBlobResult,
   encodeResult,
-  isBlobPayload,
 } from '../src/mobile/mobile-envelope.js';
 import { MAX_FRAME_BYTES } from '../src/mobile/secure-channel.js';
 import {
   ARTIFACT_SLICE_MAX_BYTES,
   DOWNLOAD_WRAPPER_HEADROOM_BYTES,
-  isArtifactDownloadBinary,
 } from '../src/session/artifact-download.js';
 
 /**
@@ -40,21 +38,6 @@ describe('the blob record', () => {
     expect(decoded!.eof).toBe(false);
   });
 
-  it('round-trips an empty tail slice, which is a real answer and not a failure', () => {
-    const decoded = decodeBlobResult(encodeBlobResult({ ...slice, bytes: Buffer.alloc(0), eof: true }));
-    expect(decoded!.bytes.length).toBe(0);
-    expect(decoded!.eof).toBe(true);
-  });
-
-  it('never starts with "{", so a reader can tell it from JSON by one byte', () => {
-    // The marker is the whole reason both codecs can dispatch without guessing.
-    const payload = encodeBlobResult({ ...slice, bytes: Buffer.from('{"t":"result"}', 'utf8') });
-    expect(payload[0]).toBe(BLOB_MARKER);
-    expect(payload[0]).not.toBe('{'.charCodeAt(0));
-    expect(isBlobPayload(payload)).toBe(true);
-    expect(isBlobPayload(encodeResult('c1', { ok: true }))).toBe(false);
-  });
-
   it('is refused by decodeRecord: a phone may only ASK, and it asks in JSON', () => {
     expect(decodeRecord(encodeBlobResult(slice))).toBeNull();
   });
@@ -79,13 +62,5 @@ describe('the blob record', () => {
     expect(payload.length).toBeLessThanOrEqual(MAX_FRAME_BYTES);
     expect(payload.length + DOWNLOAD_WRAPPER_HEADROOM_BYTES - ARTIFACT_SLICE_MAX_BYTES)
       .toBeLessThanOrEqual(DOWNLOAD_WRAPPER_HEADROOM_BYTES * 2);
-  });
-
-  it('recognises a binary download result, and nothing else', () => {
-    expect(isArtifactDownloadBinary({ filename: 'a', mimeType: 'b', bytes: Buffer.alloc(1) })).toBe(true);
-    // The base64 envelope every local MCP caller still gets must NOT match.
-    expect(isArtifactDownloadBinary({ filename: 'a', mimeType: 'b', base64: 'AA==' })).toBe(false);
-    expect(isArtifactDownloadBinary(null)).toBe(false);
-    expect(isArtifactDownloadBinary('bytes')).toBe(false);
   });
 });

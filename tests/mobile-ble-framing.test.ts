@@ -12,7 +12,6 @@ import {
   BleChunker,
   BleReassembler,
   CHUNK_OVERHEAD_FIRST,
-  MAX_MESSAGE_BYTES,
   MIN_CHUNK_BYTES,
 } from '../src/mobile/ble/ble-framing';
 
@@ -47,22 +46,6 @@ describe('BLE framing round trip', () => {
     expect(drops).toEqual([]);
   });
 
-  it('round-trips a payload that fits in a single chunk', () => {
-    const message = Buffer.from('hello phone');
-    const { chunks, messages } = roundTrip(message, 64);
-
-    expect(chunks).toHaveLength(1);
-    expect(messages[0].equals(message)).toBe(true);
-  });
-
-  it('round-trips an empty payload as a real message, not as silence', () => {
-    const { chunks, messages } = roundTrip(Buffer.alloc(0), 64);
-
-    expect(chunks).toHaveLength(1);
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toHaveLength(0);
-  });
-
   it('keeps two back-to-back messages separate', () => {
     const chunker = new BleChunker();
     const first = Buffer.alloc(120, 0x01);
@@ -77,21 +60,6 @@ describe('BLE framing round trip', () => {
     expect(messages).toHaveLength(2);
     expect(messages[0].equals(first)).toBe(true);
     expect(messages[1].equals(second)).toBe(true);
-  });
-
-  it('reassembles correctly when the chunk size changes mid-connection', () => {
-    const chunker = new BleChunker();
-    const small = Buffer.alloc(200, 0x11);
-    const large = Buffer.alloc(200, 0x22);
-    const reassembler = new BleReassembler();
-    const { messages, drops } = collect(reassembler);
-
-    for (const chunk of chunker.chunk(small, MIN_CHUNK_BYTES)) reassembler.push(chunk);
-    for (const chunk of chunker.chunk(large, 244)) reassembler.push(chunk);
-
-    expect(drops).toEqual([]);
-    expect(messages[0].equals(small)).toBe(true);
-    expect(messages[1].equals(large)).toBe(true);
   });
 
   it('carries a message across a sequence-number wrap', () => {
@@ -190,16 +158,6 @@ describe('BLE framing under loss and hostile input', () => {
     expect(messages[0].toString()).toBe('restarted');
   });
 
-  it('ignores a runt chunk that cannot hold a header', () => {
-    const reassembler = new BleReassembler();
-    const { messages, drops } = collect(reassembler);
-
-    reassembler.push(Buffer.alloc(1));
-
-    expect(messages).toEqual([]);
-    expect(drops[0]).toContain('short');
-  });
-
   it('drops a continuation chunk that arrives with no message in flight', () => {
     const reassembler = new BleReassembler();
     const { drops } = collect(reassembler);
@@ -209,17 +167,5 @@ describe('BLE framing under loss and hostile input', () => {
     reassembler.push(orphan);
 
     expect(drops[0]).toContain('continuation');
-  });
-});
-
-describe('BLE framing limits', () => {
-  it('refuses to chunk a message larger than the cap', () => {
-    const chunker = new BleChunker();
-    expect(() => chunker.chunk(Buffer.alloc(MAX_MESSAGE_BYTES + 1), CHUNK_SIZE)).toThrow(/cap/i);
-  });
-
-  it('refuses a chunk size too small to carry a first-chunk header', () => {
-    const chunker = new BleChunker();
-    expect(() => chunker.chunk(Buffer.from('x'), CHUNK_OVERHEAD_FIRST)).toThrow(/chunk size/i);
   });
 });

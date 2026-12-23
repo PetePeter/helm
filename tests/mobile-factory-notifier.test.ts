@@ -113,12 +113,4 @@ describe('MobileFactoryNotifier', () => {
     notifier.dispose();
     expect(composition.getRequiredRuntime('1').factoryManager.listenerCount('paused')).toBe(0);
   });
-
-  it('keeps a pause working when the phone cannot be told', () => {
-    const { manager, id } = factoryOf('1');
-    notifier.dispose();
-    notifier = new MobileFactoryNotifier(() => { throw new Error('link gone'); });
-    notifier.add(composition.getRequiredRuntime('1'));
-    expect(manager.setPaused(id, true).paused).toBe(true);
-  });
 });

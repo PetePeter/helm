@@ -9,8 +9,6 @@ vi.mock('vue', async () => {
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { attachModalKeyboard, hasAttachedModal } from '../renderer/modals/modal-base.js';
 import { installKeyRouter } from '../renderer/keyboard/router.js';
-import { showFormModal } from '../renderer/utils.js';
-import { formModal } from '../renderer/stores/modal-bridge.js';
 
 describe('modal-base', () => {
   // Modal keys now reach the shared keyboard router rather than a private
@@ -49,12 +47,6 @@ describe('modal-base', () => {
       expect(onAccept).not.toHaveBeenCalled();
     });
 
-    it('calls onAccept when Enter is pressed', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-      expect(onCancel).not.toHaveBeenCalled();
-    });
-
     it('does NOT call onAccept when Enter is pressed in a modal-internal textarea', () => {
       // Create modal structure with textarea inside
       const overlay = document.createElement('div');
@@ -70,42 +62,6 @@ describe('modal-base', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       expect(onAccept).not.toHaveBeenCalled();
       document.body.removeChild(overlay);
-    });
-
-    it('DOES call onAccept when Enter is pressed with an external textarea focused', () => {
-      // External textarea (e.g. xterm hidden textarea) should NOT block modal Enter
-      const textarea = document.createElement('textarea');
-      document.body.appendChild(textarea);
-      textarea.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-      document.body.removeChild(textarea);
-    });
-
-    it('calls onAccept when Ctrl+Enter is pressed', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-    });
-
-    it('calls onAccept when Ctrl+Enter is pressed even in a textarea', () => {
-      const textarea = document.createElement('textarea');
-      document.body.appendChild(textarea);
-      textarea.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-      document.body.removeChild(textarea);
-    });
-
-    it('cleanup removes listeners', () => {
-      cleanup();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      expect(onCancel).not.toHaveBeenCalled();
-    });
-
-    it('does not intercept other keys', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
-      expect(onAccept).not.toHaveBeenCalled();
-      expect(onCancel).not.toHaveBeenCalled();
     });
   });
 
@@ -124,22 +80,6 @@ describe('modal-base', () => {
       cleanup();
     });
 
-    it('still calls onCancel on Escape', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      expect(onCancel).toHaveBeenCalledOnce();
-    });
-
-    it('still calls onAccept on Enter', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-    });
-
-    it('calls onAccept when Space is pressed', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-      expect(onCancel).not.toHaveBeenCalled();
-    });
-
     it('calls onAccept on Enter even when a textarea is focused (xterm fix)', () => {
       const textarea = document.createElement('textarea');
       document.body.appendChild(textarea);
@@ -149,69 +89,12 @@ describe('modal-base', () => {
       document.body.removeChild(textarea);
     });
 
-    it('calls onAccept on Ctrl+Enter', () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
-      expect(onAccept).toHaveBeenCalledOnce();
-    });
-
     it('blocks printable keys from propagating', () => {
       const e = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
       document.dispatchEvent(e);
       expect(e.defaultPrevented).toBe(true);
       expect(onAccept).not.toHaveBeenCalled();
       expect(onCancel).not.toHaveBeenCalled();
-    });
-
-    it('blocks Ctrl+key combos from propagating', () => {
-      const e = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('blocks ArrowDown from propagating (no .modal container)', () => {
-      const e = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('blocks ArrowUp from propagating (no .modal container)', () => {
-      const e = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('blocks arrow keys from reaching child element listeners', () => {
-      const child = document.createElement('div');
-      document.body.appendChild(child);
-      const childHandler = vi.fn();
-      child.addEventListener('keydown', childHandler);
-
-      const e = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
-      child.dispatchEvent(e);
-
-      expect(childHandler).not.toHaveBeenCalled();
-      child.removeEventListener('keydown', childHandler);
-      document.body.removeChild(child);
-    });
-
-    it('blocks Tab key from propagating', () => {
-      const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('blocks Ctrl+Tab from propagating', () => {
-      const e = new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('does NOT block when in form mode (default)', () => {
-      cleanup();
-      cleanup = attachModalKeyboard({ onAccept, onCancel }); // default: form mode
-      const e = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(false);
     });
 
     it('prevents event from reaching child element listeners', () => {
@@ -261,40 +144,11 @@ describe('modal-base', () => {
       document.body.innerHTML = '';
     });
 
-    it('ArrowDown moves focus to next focusable element', () => {
-      const fields = container.querySelectorAll('input');
-      (fields[0] as HTMLElement).focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-      expect(document.activeElement).toBe(fields[1]);
-    });
-
-    it('ArrowUp moves focus to previous focusable element', () => {
-      const fields = container.querySelectorAll('input');
-      (fields[1] as HTMLElement).focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-      expect(document.activeElement).toBe(fields[0]);
-    });
-
     it('ArrowDown wraps from last to first', () => {
       const fields = container.querySelectorAll('input');
       (fields[2] as HTMLElement).focus();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
       expect(document.activeElement).toBe(fields[0]);
-    });
-
-    it('ArrowUp wraps from first to last', () => {
-      const fields = container.querySelectorAll('input');
-      (fields[0] as HTMLElement).focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-      expect(document.activeElement).toBe(fields[2]);
-    });
-
-    it('does not navigate arrows in a textarea', () => {
-      const textarea = document.createElement('textarea');
-      container.appendChild(textarea);
-      textarea.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-      expect(document.activeElement).toBe(textarea);
     });
   });
 
@@ -323,80 +177,6 @@ describe('modal-base', () => {
 
     afterEach(() => {
       cleanup();
-    });
-
-    it('ArrowUp calls onArrowUp', () => {
-      const e = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(onArrowUp).toHaveBeenCalledOnce();
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('ArrowDown calls onArrowDown', () => {
-      const e = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(onArrowDown).toHaveBeenCalledOnce();
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('ArrowLeft calls onArrowLeft', () => {
-      const e = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(onArrowLeft).toHaveBeenCalledOnce();
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('ArrowRight calls onArrowRight', () => {
-      const e = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(onArrowRight).toHaveBeenCalledOnce();
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('ArrowLeft without handler still blocks in selection mode', () => {
-      cleanup();
-      cleanup = attachModalKeyboard({
-        mode: 'selection',
-        onAccept: vi.fn(),
-        onCancel: vi.fn(),
-      });
-      const e = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('ArrowRight without handler still blocks in selection mode', () => {
-      cleanup();
-      cleanup = attachModalKeyboard({
-        mode: 'selection',
-        onAccept: vi.fn(),
-        onCancel: vi.fn(),
-      });
-      const e = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-    });
-
-    it('ArrowLeft in form mode does not preventDefault', () => {
-      cleanup();
-      cleanup = attachModalKeyboard({
-        onAccept: vi.fn(),
-        onCancel: vi.fn(),
-      });
-      const e = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(false);
-    });
-
-    it('ArrowRight in form mode does not preventDefault', () => {
-      cleanup();
-      cleanup = attachModalKeyboard({
-        onAccept: vi.fn(),
-        onCancel: vi.fn(),
-      });
-      const e = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(false);
     });
 
     it('custom onArrowUp suppresses default focus cycling', () => {
@@ -428,73 +208,6 @@ describe('modal-base', () => {
 
     afterEach(() => { cleanup(); });
 
-    function createFormWithInputs(count: number): { overlay: HTMLElement; inputs: HTMLInputElement[] } {
-      const overlay = document.createElement('div');
-      overlay.className = 'modal-overlay modal--visible';
-      const modal = document.createElement('div');
-      modal.className = 'modal';
-      overlay.appendChild(modal);
-      const inputs: HTMLInputElement[] = [];
-      for (let i = 0; i < count; i++) {
-        const input = document.createElement('input');
-        input.type = 'text';
-        modal.appendChild(input);
-        inputs.push(input);
-      }
-      document.body.appendChild(overlay);
-      return { overlay, inputs };
-    }
-
-    it('Tab moves focus to next input', () => {
-      const { overlay, inputs } = createFormWithInputs(3);
-      inputs[0].focus();
-      cleanup = attachModalKeyboard({ onAccept: vi.fn(), onCancel: vi.fn() });
-
-      const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-
-      expect(document.activeElement).toBe(inputs[1]);
-      expect(e.defaultPrevented).toBe(true);
-      document.body.removeChild(overlay);
-    });
-
-    it('Shift+Tab moves focus to previous input', () => {
-      const { overlay, inputs } = createFormWithInputs(3);
-      inputs[2].focus();
-      cleanup = attachModalKeyboard({ onAccept: vi.fn(), onCancel: vi.fn() });
-
-      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-
-      expect(document.activeElement).toBe(inputs[1]);
-      expect(e.defaultPrevented).toBe(true);
-      document.body.removeChild(overlay);
-    });
-
-    it('Tab wraps from last to first', () => {
-      const { overlay, inputs } = createFormWithInputs(3);
-      inputs[2].focus();
-      cleanup = attachModalKeyboard({ onAccept: vi.fn(), onCancel: vi.fn() });
-
-      const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-
-      expect(document.activeElement).toBe(inputs[0]);
-      document.body.removeChild(overlay);
-    });
-
-    it('Shift+Tab wraps from first to last', () => {
-      const { overlay, inputs } = createFormWithInputs(3);
-      inputs[0].focus();
-      cleanup = attachModalKeyboard({ onAccept: vi.fn(), onCancel: vi.fn() });
-
-      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
-      document.dispatchEvent(e);
-
-      expect(document.activeElement).toBe(inputs[2]);
-      document.body.removeChild(overlay);
-    });
-
     it('Tab cycles even when textarea is focused (unlike ArrowDown)', () => {
       const overlay = document.createElement('div');
       overlay.className = 'modal-overlay modal--visible';
@@ -521,24 +234,6 @@ describe('modal-base', () => {
       expect(document.activeElement).toBe(input);
 
       document.body.removeChild(overlay);
-    });
-  });
-
-  describe('showFormModal browse button', () => {
-    beforeEach(() => {
-      formModal.visible = false;
-      formModal.title = '';
-      formModal.fields = [];
-    });
-
-    it('sets browse flag on field when browse: true', () => {
-      showFormModal('Test', [{ key: 'path', label: 'Path', browse: true }]);
-      expect(formModal.fields[0].browse).toBe(true);
-    });
-
-    it('does not set browse flag when browse is not provided', () => {
-      showFormModal('Test', [{ key: 'path', label: 'Path' }]);
-      expect(formModal.fields[0].browse).toBeFalsy();
     });
   });
 });

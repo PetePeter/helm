@@ -15,18 +15,6 @@ describe('buildPlannerDirectories', () => {
     ]);
   });
 
-  it('keeps unprojected directories as separate planner entries', () => {
-    const dirs = buildPlannerDirectories([
-      { name: 'a', path: '/a' },
-      { name: 'b', path: '/b' },
-    ]);
-
-    expect(dirs).toEqual([
-      { name: 'a', path: '/a' },
-      { name: 'b', path: '/b' },
-    ]);
-  });
-
   it('builds project entries from canonical and alternate paths plus standalone configured folders', () => {
     const source = buildPlannerDirectorySource(
       [

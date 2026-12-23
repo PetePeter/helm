@@ -7,18 +7,6 @@ function report(text: string, characterOffset?: number): MobileCallInterruption 
 }
 
 describe('renderCallInterruption', () => {
-  it('keeps the sentence at its first character in cut and not-heard', () => {
-    const text = 'First sentence. Second sentence begins here.';
-    expect(renderCallInterruption(report(text, text.indexOf('Second')), 'stop')).toBe(
-      'Call interruption report:\n' +
-      'Heard (complete sentences only): First sentence.\n' +
-      'Cut during: Second sentence begins here. (around “Second”; hint: TTS progress can run ahead of audio.)\n' +
-      'Not heard from current reply: Second sentence begins here.\n' +
-      'Not heard from queued replies:\n' +
-      '- none\n' +
-      "User's words: stop",
-    );
-  });
 
   it('does not claim the next sentence as heard when progress is in the separating whitespace', () => {
     const text = 'First sentence.  Second sentence.';

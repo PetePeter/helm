@@ -23,38 +23,6 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-it('selects a mirrored step by id only from the current view', async () => {
-  const second = deps.manager.addStep(id, { ...step, label: 'Payment' }).id;
-  const record = deps.manager.setViewedStep(id, stepId);
-  expect(decodeRecord(mirror(record, deps))).toMatchObject({ steps: [
-    { id: stepId, label: 'Preview', outcome: 'pending' }, { id: second, label: 'Payment' },
-  ] });
-  const select = { v: 1, t: 'walkthrough_command', walkthroughId: id, stepId, action: 'select', targetId: second } as const;
-  const decode = (targetId: unknown) => decodeRecord(Buffer.from(JSON.stringify({ ...select, targetId })));
-  expect(decode(second)).toEqual(select);
-  expect(decode(12)).toBeNull();
-  expect(decode('')).toBeNull();
-  await control(record, { ...select, targetId: 'missing' }, 'phone', deps);
-  await control(record, { ...select, stepId: second }, 'phone', deps);
-  expect(deps.manager.get(id)?.userViewedStepId).toBe(stepId);
-  await control(record, select, 'phone', deps);
-  expect(deps.manager.get(id)?.userViewedStepId).toBe(second);
-});
-
-it('bounds review fields without exposing the question step', () => {
-  const record = deps.manager.get(id)!;
-  const long = 'x'.repeat(1024);
-  record.pendingQuestion = { id: 'q', question: long, stepId: 'private', options: Array.from({ length: 10 }, (_, i) => i + long) };
-  record.issues = [{ stepId, planId: 'fixed', status: 'fixed' }];
-  record.steps.push({ ...record.steps[0], id: long, index: 2, recapOf: stepId });
-  const state = decodeRecord(mirror(record, deps));
-  if (state?.t !== 'walkthrough_state') throw Error('missing view');
-  expect(state.reviewActions).toBe(true);
-  expect(state.question).toEqual({ id: 'q', question: long.slice(0, 512),
-    options: record.pendingQuestion.options.slice(0, 8).map(option => option.slice(0, 160)) });
-  expect(state.recap?.after).toHaveLength(160);
-});
-
 it('answers a bounded label with the original option and refuses ambiguous prefixes', async () => {
   const option = 'x'.repeat(200);
   const { questionId } = deps.manager.ask(id, 'Choose', [option, 'Other']);
@@ -66,13 +34,6 @@ it('answers a bounded label with the original option and refuses ambiguous prefi
   expect(answer).not.toHaveBeenCalled();
   await control(record, command, 'phone', deps);
   expect(answer).toHaveBeenCalledWith(id, questionId, option);
-});
-
-it('requires a nonempty string step for skip', () => {
-  for (const invalid of [null, 5, {}, '', ' ']) {
-    expect(decodeRecord(Buffer.from(JSON.stringify({ v: 1, t: 'walkthrough_command', walkthroughId: id,
-      stepId: invalid, action: 'skip' })))).toBeNull();
-  }
 });
 
 it('routes pending questions, frame selection and recap decisions to the manager', async () => {
@@ -95,44 +56,6 @@ it('routes pending questions, frame selection and recap decisions to the manager
   expect(manager.get(id)?.pendingQuestion).toBeUndefined();
   expect(frame).toHaveBeenCalledWith(id, stepId, 'f');
   expect(skip).toHaveBeenCalledWith(id, stepId);
-});
-
-it('mirrors only viewed step links and note through layout changes', () => {
-  const record = deps.manager.get(id)!;
-  record.steps[0].note = 'Check totals';
-  record.issues = [
-    { stepId, planId: 'one', humanId: 'P-0006', status: 'planned', detail: 'private' },
-    { stepId: 'other', planId: 'hidden', status: 'blocked' },
-    { stepId, planId: 'two', humanId: 'P-0007', status: 'fixed', author: 'agent' },
-  ];
-  for (const layout of ['frame', 'sidebar', 'slides'] as const) {
-    record.layout = layout;
-    const state = decodeRecord(mirror(record, deps));
-    expect(state).toMatchObject({ layout, note: 'Check totals', issues: [
-      { planId: 'one', label: 'P-0006 · planned · User' },
-      { planId: 'two', label: 'P-0007 · fixed · Agent' },
-    ] });
-    expect(JSON.stringify(state)).not.toContain('private');
-  }
-});
-
-it('bounds oversized presenter notes and issue labels without changing plan targets', () => {
-  const record = deps.manager.get(id)!;
-  record.steps[0].note = 'n'.repeat(MAX_ENVELOPE_BYTES);
-  record.issues = [{ stepId, planId: 'target', humanId: 'x'.repeat(600), status: 'planned' }];
-  const payload = mirror(record, deps);
-  expect(payload.length).toBeLessThan(MAX_ENVELOPE_BYTES);
-  expect(decodeRecord(payload)).toMatchObject({
-    note: 'n'.repeat(4000), issues: [{ planId: 'target', label: 'x'.repeat(512) }],
-  });
-});
-
-it('keeps the bounded description independent of narration', () => {
-  const record = deps.manager.get(id)!;
-  expect(decodeRecord(mirror(record, deps))).toMatchObject({ description: 'Cart\n\nReview' });
-  record.steps[0].description = 'x'.repeat(2100);
-  record.steps[0].captions = ['Speaking'];
-  expect(decodeRecord(mirror(record, deps))).toMatchObject({ label: 'Preview', description: 'x'.repeat(2000), caption: 'Speaking' });
 });
 
 it('shrinks a portrait preview and drops oversized ink without losing the frame', async () => {

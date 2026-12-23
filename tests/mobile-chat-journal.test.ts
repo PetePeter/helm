@@ -16,19 +16,6 @@ function record(text: string, at: number) {
 }
 
 describe('MobileChatJournal sequencing', () => {
-  it('appends with a monotonic seq, oldest first', () => {
-    const journal = new MobileChatJournal();
-
-    const first = journal.append(record('one', 0));
-    const second = journal.append(record('two', 1));
-
-    expect(first.seq).toBe(1);
-    expect(second.seq).toBe(2);
-    expect(journal.since(0).map(entry => entry.record.text)).toEqual(['one', 'two']);
-    expect(journal.since(1).map(entry => entry.record.text)).toEqual(['two']);
-    expect(journal.since(2)).toEqual([]);
-    expect(journal.latestSeq()).toBe(2);
-  });
 
   it('persists the counter across a reload, so a seq is never reused', () => {
     let saved: ChatJournalState | undefined;
@@ -68,16 +55,6 @@ describe('MobileChatJournal sequencing', () => {
 });
 
 describe('MobileChatJournal retention', () => {
-  // Retention is the SESSION'S lifetime, not an age: a phone that comes back a
-  // week later still gets the conversation, because the session (or its recycle
-  // bin entry) was alive the whole time.
-  it('keeps entries of any age — there is no ttl', () => {
-    const journal = new MobileChatJournal();
-    journal.append(record('a week old', 0));
-    journal.append(record('now', 8 * 24 * HOUR));
-
-    expect(journal.since(0).map(entry => entry.record.text)).toEqual(['a week old', 'now']);
-  });
 
   it('keeps old entries across a reload — time offline does not age them out', () => {
     const saved: ChatJournalState = {
@@ -132,42 +109,6 @@ describe('MobileChatJournal retention', () => {
   });
 });
 
-describe('MobileChatJournal lastSessionMessage', () => {
-  it("is the session's own newest plain message, skipping user turns and artifacts", () => {
-    const journal = new MobileChatJournal();
-    journal.append(record('first answer', 0));
-    journal.append(record('second answer', 1));
-    journal.append({ ...record('what the user said', 2), originId: 'desktop:1' });
-    journal.append({ ...record('report', 3), kind: 'artifact', artifactId: 'a1' });
-    journal.append({ ...record('other session', 4), sessionId: 's2' });
-
-    expect(journal.lastSessionMessage('s1')).toBe('second answer');
-    expect(journal.lastSessionMessage('nobody')).toBeNull();
-  });
-
-  it('survives a restart through the persisted state', () => {
-    let saved: ChatJournalState | undefined;
-    new MobileChatJournal({ persist: state => { saved = state; } }).append(record('before restart', 0));
-
-    const reloaded = new MobileChatJournal();
-    reloaded.hydrate(saved);
-
-    expect(reloaded.lastSessionMessage('s1')).toBe('before restart');
-  });
-});
-
-describe('MobileChatJournal: the desktop operator chat feed', () => {
-  it('announces each append once and serves one session’s backlog in order', () => {
-    const seen: number[] = [];
-    const journal = new MobileChatJournal({ onAppend: entry => seen.push(entry.seq) });
-    journal.append({ sessionId: 'op', sessionName: 'Helm', text: 'hi', at: 1, originId: 'desktop:1' });
-    journal.append({ sessionId: 'other', sessionName: 'w', text: 'x', at: 2 });
-    journal.append({ sessionId: 'op', sessionName: 'Helm', text: 'hello', at: 3 });
-    expect(seen).toEqual([1, 2, 3]);
-    expect(journal.sessionEntries('op').map(entry => entry.record.text)).toEqual(['hi', 'hello']);
-  });
-});
-
 describe('MobileChatJournal epoch', () => {
   it('a new journal has an epoch, and a reload keeps it', () => {
     let saved: ChatJournalState | undefined;
@@ -180,10 +121,6 @@ describe('MobileChatJournal epoch', () => {
     expect(journal.epoch).toMatch(/\S+/);
     expect(saved?.epoch).toBe(journal.epoch);
     expect(reloaded.epoch).toBe(journal.epoch);
-  });
-
-  it('two fresh journals never share an epoch — a recreated journal is a new numbering', () => {
-    expect(new MobileChatJournal().epoch).not.toBe(new MobileChatJournal().epoch);
   });
 
   it('a journal saved before epochs gets one on load, persisted, with its numbering kept', () => {

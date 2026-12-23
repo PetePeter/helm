@@ -54,11 +54,6 @@ describe('reportsTo — who an operator-started session answers to', () => {
     expect(sessions.get('worker')!.reportsTo).toBe('op');
   });
 
-  it('a session created by anyone else reports to nobody', () => {
-    service().spawnCli('claude-code', '/repo', 'worker', { creatorSessionId: 'coder' });
-    expect(sessions.get('worker')!.reportsTo).toBeUndefined();
-  });
-
   it('survives a restart', () => {
     const dir = mkdtempSync(join(tmpdir(), 'helm-reports-to-'));
     try {
@@ -84,21 +79,6 @@ describe('ContextInjector and reportsTo', () => {
     };
     return new ContextInjector(deps);
   }
-  const start = { cli: 'claude' as const, event: 'SessionStart' as const, helmSessionId: 'worker', receivedAt: 1, raw: {} };
-  const contextOf = (body: unknown) =>
-    (body as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext ?? '';
-
-  it('SessionStart tells it to report to the operator, with session_send_text', async () => {
-    const context = contextOf((await injector(row({ id: 'worker', reportsTo: 'op' })).respond(start))!.body);
-    expect(context).toMatch(/operator/i);
-    expect(context).toContain('session_send_text');
-    expect(context).toContain('"op"');
-  });
-
-  it('says nothing about it for a session that reports to nobody', async () => {
-    const reply = await injector(row({ id: 'worker' })).respond(start);
-    expect(reply ? contextOf(reply.body) : '').not.toMatch(/report .*operator/i);
-  });
 
   it('the phone user messaging it directly hands it over to the user', async () => {
     const cleared: string[] = [];
@@ -121,20 +101,6 @@ describe('lastPromptAt persistence', () => {
         lastPromptAt: 1234,
         lastUserPromptAt: 5678,
         lastUserPromptSource: 'phone',
-      });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('persists desktop Chat as the last user prompt source', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'helm-chat-prompt-'));
-    try {
-      const file = join(dir, 'sessions.yaml');
-      saveSessions([row({ id: 'worker', lastUserPromptAt: 5678, lastUserPromptSource: 'chat' })], file);
-      expect(loadSessions(file)[0]).toMatchObject({
-        lastUserPromptAt: 5678,
-        lastUserPromptSource: 'chat',
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });

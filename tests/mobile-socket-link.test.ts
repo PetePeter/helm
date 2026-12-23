@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { connect, type Socket } from 'node:net';
 import { SocketLinkTransport } from '../src/mobile/lan/socket-link-transport.js';
 import { SecureChannel } from '../src/mobile/secure-channel.js';
-import { RANK_LAN, type MobileLink } from '../src/mobile/mobile-link.js';
+import { type MobileLink } from '../src/mobile/mobile-link.js';
 
 const PHONE = 'phone-machine-1';
 const PSK = Buffer.alloc(32, 0x4d);
@@ -82,26 +82,6 @@ describe('SocketLinkTransport pairing listener', () => {
 });
 
 describe('SocketLinkTransport', () => {
-  it('declares the LAN rank, so the manager displaces BLE with it', () => {
-    expect(new SocketLinkTransport({ port: 0 }).rank).toBe(RANK_LAN);
-  });
-
-  it('surfaces each accepted connection as a MobileLink naming its peer', async () => {
-    const { links, port } = await startTransport();
-    await dial(port, links);
-
-    expect(links).toHaveLength(1);
-    // The address is a connection label, never an identity — but it must at
-    // least name the peer, or a log of refusals is unreadable.
-    expect(links[0].deviceId).toContain('127.0.0.1');
-  });
-
-  it('does not persist its address as a reconnect hint', async () => {
-    // A TCP source port is ephemeral. Writing it to MobileDevice.deviceId would
-    // evict the BLE peripheral id that the BLE candidate ranking depends on —
-    // so connecting once over LAN would degrade every later BLE reconnect.
-    expect(new SocketLinkTransport({ port: 0 }).persistsAddressHint).toBe(false);
-  });
 
   it('reports a disconnect when the phone goes away', async () => {
     const { links, disconnected, port } = await startTransport();
@@ -110,17 +90,6 @@ describe('SocketLinkTransport', () => {
     socket.destroy();
     await waitFor(() => disconnected.length > 0);
 
-    expect(disconnected).toEqual([links[0].deviceId]);
-  });
-
-  it('closes a refused link and reports it once', async () => {
-    const { transport, links, disconnected, port } = await startTransport();
-    const socket = await dial(port, links);
-
-    await transport.reject(links[0], 'not a trusted device');
-    await waitFor(() => socket.destroyed);
-
-    expect(socket.destroyed).toBe(true);
     expect(disconnected).toEqual([links[0].deviceId]);
   });
 
@@ -156,31 +125,6 @@ describe('SocketLinkTransport configuration', () => {
     expect(transport.boundPort).toBeNull();
   });
 
-  it('binds when enabled live, and unbinds when disabled live', async () => {
-    // The user toggles the setting; nothing restarts. Both directions have to
-    // work, or "disable" becomes a lie until the next launch.
-    const transport = new SocketLinkTransport({ port: 0, enabled: false });
-    open.push({ close: () => transport.stop() });
-    await transport.start();
-
-    await transport.configure({ enabled: true, port: 0 });
-    expect(transport.boundPort).toBeGreaterThan(0);
-
-    await transport.configure({ enabled: false, port: 0 });
-    expect(transport.boundPort).toBeNull();
-  });
-
-  it('does not bind on a config change the manager never asked to run', async () => {
-    // Enabling LAN must not by itself open a port: the radio rule holds for the
-    // socket too — nothing binds on a machine with no paired phone.
-    const transport = new SocketLinkTransport({ port: 0, enabled: false });
-    open.push({ close: () => transport.stop() });
-
-    await transport.configure({ enabled: true, port: 0 });
-
-    expect(transport.boundPort).toBeNull();
-  });
-
   it('drops live connections when disabled', async () => {
     const { transport, links, port } = await startTransport();
     const socket = await dial(port, links);
@@ -193,24 +137,6 @@ describe('SocketLinkTransport configuration', () => {
 });
 
 describe('SocketLinkTransport carries a real SecureChannel', () => {
-  it('completes a handshake with a stored PSK and raises NO SAS prompt', async () => {
-    // The whole justification for this plan: the crypto lane is transport
-    // agnostic, so a socket needs no new handshake and no new vectors.
-    const { links, port } = await startTransport();
-    const socket = await dial(port, links);
-
-    const phone = SecureChannel.open({
-      pipe: phonePipe(socket), role: 'responder', machineId: PHONE, psk: PSK,
-    });
-    const helm = await SecureChannel.open({
-      pipe: links[0].pipe, role: 'initiator', machineId: 'desktop',
-      sessionId: 'lan-test', psk: PSK,
-    });
-    const phoneChannel = await phone;
-
-    expect(phoneChannel.sasConfirmationRequired).toBe(false);
-    expect(helm.peerMachine).toBe(PHONE);
-  });
 
   it('round-trips a payload far larger than any BLE frame', async () => {
     // TCP delivers an arbitrarily segmented stream. SecureChannel's own

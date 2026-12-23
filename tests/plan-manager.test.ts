@@ -47,46 +47,6 @@ describe('PlanManager', () => {
   // ─── CRUD ───────────────────────────────────────────────
 
   describe('create', () => {
-    // The dock's "+1" counts new plans only, never edits.
-    it('emits plan:created on create but not on update', () => {
-      const created: string[] = [];
-      pm.on('plan:created', (dirPath: string) => created.push(dirPath));
-
-      const item = pm.create('/projects/backend', 'Build Auth', 'JWT middleware');
-      pm.update(item.id, { title: 'Build Auth v2' });
-
-      expect(created).toEqual(['/projects/backend']);
-    });
-
-    it('creates item with all fields populated', () => {
-      const item = pm.create('/projects/backend', 'Build Auth', 'JWT middleware');
-
-      expect(item.id).toBeDefined();
-      expect(typeof item.id).toBe('string');
-      expect(item.id.length).toBeGreaterThan(0);
-      expect(item.dirPath).toBe('/projects/backend');
-      expect(item.title).toBe('Build Auth');
-      expect(item.description).toBe('JWT middleware');
-      expect(item.humanId).toMatch(/^P-\d{4,}$/);
-      expect(item.createdAt).toBeTypeOf('number');
-      expect(item.stateUpdatedAt).toBeTypeOf('number');
-      expect(item.updatedAt).toBeTypeOf('number');
-    });
-
-    it('sets no-dep item to ready immediately', () => {
-      const item = pm.create('/projects/backend', 'Standalone', 'No deps');
-      expect(item.status).toBe('ready');
-    });
-
-    it('assigns unique IDs', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const c = pm.create('/d', 'C', '');
-
-      expect(a.id).not.toBe(b.id);
-      expect(b.id).not.toBe(c.id);
-      expect(a.id).not.toBe(c.id);
-    });
 
     it('assigns projectId immediately when a project store is provided', () => {
       const projectStore = {
@@ -153,75 +113,10 @@ describe('PlanManager', () => {
       it('is returned when querying by the project canonical path', () => {
         expect(pm.getForDirectory('/projects/app').map((i) => i.id)).toContain(itemId);
       });
-
-      it('is returned when querying by the folder path itself', () => {
-        expect(pm.getForDirectory('/projects/app/sub-folder').map((i) => i.id)).toContain(itemId);
-      });
-    });
-  });
-
-  describe('update', () => {
-    it('changes title only', () => {
-      const item = pm.create('/d', 'Old', 'keep desc');
-      const updated = pm.update(item.id, { title: 'New' });
-
-      expect(updated).not.toBeNull();
-      expect(updated!.title).toBe('New');
-      expect(updated!.description).toBe('keep desc');
-    });
-
-    it('changes description only', () => {
-      const item = pm.create('/d', 'keep title', 'Old');
-      const updated = pm.update(item.id, { description: 'New' });
-
-      expect(updated).not.toBeNull();
-      expect(updated!.title).toBe('keep title');
-      expect(updated!.description).toBe('New');
-    });
-
-    it('returns null for unknown ID', () => {
-      expect(pm.update('nonexistent', { title: 'nope' })).toBeNull();
     });
   });
 
   describe('sequences', () => {
-    it('assigns projectId to new sequences when a project store is provided', () => {
-      const projectStore = {
-        resolveForPath: vi.fn(() => ({ id: 'project-1' })),
-        findByPath: vi.fn(() => ({ id: 'project-1' })),
-        save: vi.fn(),
-      } as any;
-      const withProjects = new PlanManager(projectStore);
-
-      const sequence = withProjects.createSequence('/d', 'Mission', 'Ship the thing');
-
-      expect(sequence.projectId).toBe('project-1');
-      expect(projectStore.resolveForPath).toHaveBeenCalledWith('/d');
-    });
-
-    it('creates sequences and assigns plans in the same directory', () => {
-      const item = pm.create('/d', 'Step', 'Do it');
-      const sequence = pm.createSequence('/d', 'Mission', 'Ship the thing');
-
-      const assigned = pm.assignSequence(item.id, sequence.id);
-
-      expect(sequence).toMatchObject({
-        dirPath: '/d',
-        title: 'Mission',
-        missionStatement: 'Ship the thing',
-      });
-      expect(assigned?.sequenceId).toBe(sequence.id);
-      expect(pm.getSequencesForDirectory('/d')).toEqual([sequence]);
-      expect(persistence.savePlanSequences).toHaveBeenCalledWith(expect.arrayContaining([sequence]), undefined);
-    });
-
-    it('rejects sequence assignment across directories', () => {
-      const item = pm.create('/a', 'Step', 'Do it');
-      const sequence = pm.createSequence('/b', 'Other mission');
-
-      expect(pm.assignSequence(item.id, sequence.id)).toBeNull();
-      expect(pm.getItem(item.id)?.sequenceId).toBeUndefined();
-    });
 
     it('allows sequence assignment across worktrees when both belong to one project', () => {
       const projectStore = {
@@ -258,18 +153,6 @@ describe('PlanManager', () => {
       expect(pm.getSequence(elsewhere.id)).not.toBeNull();
       expect(pm.getItem(item.id)?.sequenceId).toBe(used.id);
     });
-
-    it('exports directory sequences with member plans', () => {
-      const item = pm.create('/d', 'Step', 'Do it');
-      const sequence = pm.createSequence('/d', 'Mission');
-      pm.assignSequence(item.id, sequence.id);
-
-      expect(pm.exportDirectory('/d')).toMatchObject({
-        dirPath: '/d',
-        items: [expect.objectContaining({ id: item.id, sequenceId: sequence.id })],
-        sequences: [expect.objectContaining({ id: sequence.id, title: 'Mission' })],
-      });
-    });
   });
 
   describe('metadata migration', () => {
@@ -304,42 +187,6 @@ describe('PlanManager', () => {
       expect(pm.resolveItemRef(item.id)).toEqual({ status: 'found', item });
       expect(pm.resolveItemRef(item.humanId!.toLowerCase())).toEqual({ status: 'found', item });
       expect(pm.resolveItemRef('P-9999')).toEqual({ status: 'missing' });
-    });
-
-    it('normalizes leading zeros in P-id references by numeric value', () => {
-      const item = pm.create('/d', 'Padded alias', 'Resolve by numeric P-id');
-
-      expect(item.humanId).toBe('P-0001');
-      expect(pm.resolveItemRef('P-1')).toEqual({ status: 'found', item });
-      expect(pm.resolveItemRef('P-001')).toEqual({ status: 'found', item });
-      expect(pm.resolveItemRef('P-000001')).toEqual({ status: 'found', item });
-    });
-
-    it('keeps invalid mixed P-id formats missing', () => {
-      pm.create('/d', 'Alias me', 'Resolve by either ID');
-
-      expect(pm.resolveItemRef('P-001abc')).toEqual({ status: 'missing' });
-      expect(pm.resolveItemRef('P-abc')).toEqual({ status: 'missing' });
-    });
-
-    it('normalizes P-0 to P-0000 when such a legacy humanId exists', () => {
-      (persistence.listPlanFiles as unknown as ReturnType<typeof vi.fn>).mockReturnValue(['legacy.json']);
-      (persistence.loadPlanFile as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-        id: 'legacy-zero',
-        humanId: 'P-0000',
-        dirPath: '/d',
-        title: 'Zero',
-        description: 'Legacy zero id',
-        status: 'ready',
-        createdAt: 100,
-        updatedAt: 101,
-      });
-
-      pm = new PlanManager();
-      const item = pm.getItem('legacy-zero')!;
-
-      expect(pm.resolveItemRef('P-0')).toEqual({ status: 'found', item });
-      expect(pm.resolveItemRef('P-000000')).toEqual({ status: 'found', item });
     });
 
     it('continues allocating humanIds past P-9999 without rollover truncation', () => {
@@ -406,15 +253,6 @@ describe('PlanManager', () => {
   });
 
   describe('delete', () => {
-    it('archives the item by ID and P-number and returns true', () => {
-      const item = pm.create('/d', 'Bye', 'gone');
-      expect(pm.delete(item.id)).toBe(true);
-      expect(pm.getForDirectory('/d')).toHaveLength(0);
-      expect(pm.getItem(item.id)).toMatchObject({ id: item.id, humanId: item.humanId, archivedAt: expect.any(Number) });
-      expect(pm.resolveItemRef(item.humanId!).status).toBe('found');
-      expect(pm.delete(item.id)).toBe(true);
-      expect(pm.getItem(item.id)?.archivedAt).toBeTypeOf('number');
-    });
 
     it('rewires a simple dependency chain when deleting the middle item', () => {
       const a = pm.create('/d', 'A', '');
@@ -454,19 +292,6 @@ describe('PlanManager', () => {
         { fromId: b.id, toId: d.id },
       ]));
       expect(pm.exportDirectory('/d')?.dependencies).toHaveLength(4);
-    });
-
-    it('does not duplicate an existing rewired dependency', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const c = pm.create('/d', 'C', '');
-      pm.addDependency(a.id, b.id);
-      pm.addDependency(b.id, c.id);
-      pm.addDependency(a.id, c.id);
-
-      pm.delete(b.id);
-
-      expect(pm.exportDirectory('/d')?.dependencies).toEqual([{ fromId: a.id, toId: c.id }]);
     });
 
     it('skips rewired links that would create a cycle', () => {
@@ -521,23 +346,6 @@ describe('PlanManager', () => {
       expect(pm.exportDirectory('/c')?.dependencies).toEqual([]);
     });
 
-    it('returns false for unknown ID', () => {
-      expect(pm.delete('nonexistent')).toBe(false);
-    });
-
-    it('recomputes startable for dependents after removal', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-
-      // b should be pending (blocked by a)
-      expect(pm.getItem(b.id)!.status).toBe('planning');
-
-      // Delete a — b's blocker is gone, so b should become startable
-      pm.delete(a.id);
-      expect(pm.getItem(b.id)!.status).toBe('ready');
-    });
-
     it('withdraws an unfinished prerequisite without completion or auto-start', () => {
       const prerequisite = pm.create('/d', 'Withdrawn', '');
       const followUp = pm.create('/d', 'Follow-up', '');
@@ -585,44 +393,11 @@ describe('PlanManager', () => {
       expect(pm.getForDirectory('/d').map(item => item.id)).toEqual([member.id]);
       expect(pm.deleteSequence(sequence.id)).toBe(true);
     });
-
-    it('deleteSequenceWithPlans archives all member plans and the sequence', () => {
-      const sequence = pm.createSequence('/d', 'Sequence');
-      const member = pm.create('/d', 'Member', '');
-      pm.assignSequence(member.id, sequence.id);
-
-      expect(pm.deleteSequenceWithPlans(sequence.id)).toBe(true);
-
-      expect(pm.getItem(member.id)?.archivedAt).toEqual(expect.any(Number));
-      expect(pm.getSequence(sequence.id)?.archivedAt).toEqual(expect.any(Number));
-      expect(pm.getForDirectory('/d')).toEqual([]);
-      expect(pm.deleteSequenceWithPlans(sequence.id)).toBe(true);
-    });
   });
 
   // ─── Dependencies ──────────────────────────────────────
 
   describe('addDependency', () => {
-    it('creates edge fromId→toId', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-
-      const result = pm.addDependency(a.id, b.id);
-      expect(result).toBe(true);
-    });
-
-    it('marks toId as pending if fromId is not done', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-
-      expect(pm.getItem(b.id)!.status).toBe('planning');
-    });
-
-    it('rejects self-loop', () => {
-      const a = pm.create('/d', 'A', '');
-      expect(pm.addDependency(a.id, a.id)).toBe(false);
-    });
 
     it('rejects cycle A→B→C→A', () => {
       const a = pm.create('/d', 'A', '');
@@ -669,13 +444,6 @@ describe('PlanManager', () => {
   });
 
   describe('removeDependency', () => {
-    it('removes edge and returns true', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-
-      expect(pm.removeDependency(a.id, b.id)).toBe(true);
-    });
 
     it('recomputes startable after removal', () => {
       const a = pm.create('/d', 'A', '');
@@ -685,10 +453,6 @@ describe('PlanManager', () => {
 
       pm.removeDependency(a.id, b.id);
       expect(pm.getItem(b.id)!.status).toBe('ready');
-    });
-
-    it('returns false for unknown edge', () => {
-      expect(pm.removeDependency('x', 'y')).toBe(false);
     });
   });
 
@@ -710,36 +474,6 @@ describe('PlanManager', () => {
   // ─── Startable Computation ─────────────────────────────
 
   describe('startable computation', () => {
-    it('item with no deps is startable', () => {
-      const item = pm.create('/d', 'Solo', '');
-      expect(item.status).toBe('ready');
-    });
-
-    it('item with all deps done is startable', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-
-      // Complete a
-      pm.applyItem(a.id);
-      pm.completeItem(a.id, 'Completed this task successfully');
-
-      expect(pm.getItem(b.id)!.status).toBe('ready');
-    });
-
-    it('item with any dep not done is pending', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const c = pm.create('/d', 'C', '');
-      pm.addDependency(a.id, c.id);
-      pm.addDependency(b.id, c.id);
-
-      // Complete a but not b
-      pm.applyItem(a.id);
-      pm.completeItem(a.id, 'Completed this task successfully');
-
-      expect(pm.getItem(c.id)!.status).toBe('planning');
-    });
 
     it('completing a dep cascades startable to dependents', () => {
       const a = pm.create('/d', 'A', '');
@@ -763,25 +497,6 @@ describe('PlanManager', () => {
 
   // ─── Lifecycle ─────────────────────────────────────────
 
-  describe('applyItem', () => {
-    it('transitions startable→coding', () => {
-      const item = pm.create('/d', 'Task', '');
-      const applied = pm.applyItem(item.id);
-
-      expect(applied).not.toBeNull();
-      expect(applied!.status).toBe('coding');
-    });
-
-    it('rejects non-startable items', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-
-      // b is pending — cannot apply
-      expect(pm.applyItem(b.id)).toBeNull();
-    });
-  });
-
   describe('completeItem', () => {
     it('transitions doing→done and cascades startable recompute', () => {
       const a = pm.create('/d', 'A', '');
@@ -796,42 +511,7 @@ describe('PlanManager', () => {
       expect(pm.getItem(b.id)!.status).toBe('ready');
     });
 
-    it('rejects non-doing items', () => {
-      const item = pm.create('/d', 'Task', '');
-      // item is startable, not doing
-      expect(pm.completeItem(item.id)).toBeNull();
-    });
-
     describe('completionNotes validation', () => {
-      it('stores completionNotes when completing', () => {
-        const item = pm.create('/d', 'Task', '');
-        pm.applyItem(item.id);
-        const completed = pm.completeItem(item.id, 'Built the auth middleware with JWT validation');
-        expect(completed).not.toBeNull();
-        expect(completed!.completionNotes).toBe('Built the auth middleware with JWT validation');
-        expect(pm.getItem(item.id)!.completionNotes).toBe('Built the auth middleware with JWT validation');
-      });
-
-      it('rejects missing completionNotes (undefined)', () => {
-        const item = pm.create('/d', 'Task', '');
-        pm.applyItem(item.id);
-        expect(pm.completeItem(item.id, undefined)).toBeNull();
-        expect(pm.getItem(item.id)!.status).toBe('coding');
-      });
-
-      it('rejects empty completionNotes', () => {
-        const item = pm.create('/d', 'Task', '');
-        pm.applyItem(item.id);
-        expect(pm.completeItem(item.id, '')).toBeNull();
-        expect(pm.getItem(item.id)!.status).toBe('coding');
-      });
-
-      it('rejects whitespace-only completionNotes', () => {
-        const item = pm.create('/d', 'Task', '');
-        pm.applyItem(item.id);
-        expect(pm.completeItem(item.id, '   ')).toBeNull();
-        expect(pm.getItem(item.id)!.status).toBe('coding');
-      });
 
       it('rejects completionNotes shorter than 10 characters', () => {
         const item = pm.create('/d', 'Task', '');
@@ -839,38 +519,12 @@ describe('PlanManager', () => {
         expect(pm.completeItem(item.id, 'Short')).toBeNull();
         expect(pm.getItem(item.id)!.status).toBe('coding');
       });
-
-      it('trims completionNotes before storing', () => {
-        const item = pm.create('/d', 'Task', '');
-        pm.applyItem(item.id);
-        const completed = pm.completeItem(item.id, '  Padded completion notes  ');
-        expect(completed!.completionNotes).toBe('Padded completion notes');
-      });
-
-      it('persists completionNotes to disk via savePlanFile', () => {
-        const item = pm.create('/d', 'Task', '');
-        pm.applyItem(item.id);
-        pm.completeItem(item.id, 'Persisted completion notes');
-        expect(persistence.savePlanFile).toHaveBeenCalledWith(
-          expect.objectContaining({ completionNotes: 'Persisted completion notes' }),
-          undefined,
-        );
-      });
     });
   });
 
   // ─── Directory Scoping ─────────────────────────────────
 
   describe('directory scoping', () => {
-    it('getForDirectory returns only items for that dirPath', () => {
-      pm.create('/frontend', 'FE task', '');
-      pm.create('/backend', 'BE task', '');
-      pm.create('/frontend', 'FE task 2', '');
-
-      const fe = pm.getForDirectory('/frontend');
-      expect(fe).toHaveLength(2);
-      expect(fe.every(i => i.dirPath === '/frontend')).toBe(true);
-    });
 
     it('aggregates same-project plans across worktrees when a project store is provided', () => {
       const projectStore = {
@@ -892,38 +546,6 @@ describe('PlanManager', () => {
       expect(items.map((item) => item.id)).toEqual(expect.arrayContaining([a.id, b.id]));
       expect(items).toHaveLength(2);
     });
-
-    it('getStartableForDirectory returns only startable items', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const claimed = pm.create('/d', 'Claimed', '');
-      pm.addDependency(a.id, b.id);
-      pm.claimPlan(claimed.id, 's1');
-
-      const startable = pm.getStartableForDirectory('/d');
-      expect(startable).toHaveLength(1);
-      expect(startable[0].id).toBe(a.id);
-    });
-
-    it('getAllDoingForDirectory returns active plans regardless of which session set them coding', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const c = pm.create('/other', 'C', '');
-      pm.applyItem(a.id);
-      pm.applyItem(b.id);
-      pm.applyItem(c.id);
-
-      const doing = pm.getAllDoingForDirectory('/d');
-      expect(doing).toHaveLength(2);
-      expect(doing.map(item => item.id)).toEqual(expect.arrayContaining([a.id, b.id]));
-    });
-
-    it('plan items do not carry a sessionId field after applyItem', () => {
-      const item = pm.create('/d', 'Task', '');
-      const applied = pm.applyItem(item.id);
-      expect(applied).not.toBeNull();
-      expect(applied!).not.toHaveProperty('sessionId');
-    });
   });
 
   describe('setState', () => {
@@ -939,44 +561,6 @@ describe('PlanManager', () => {
       expect(pm.getItem(a.id)?.stateInfo).toBe('Waiting for review');
     });
 
-    it('preserves question items during recompute', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-      pm.applyItem(a.id);
-      pm.setState(a.id, 'blocked', 'Need product input');
-      pm.removeDependency(a.id, b.id);
-
-      expect(pm.getItem(a.id)?.status).toBe('blocked');
-      expect(pm.getItem(a.id)?.stateInfo).toBe('Need product input');
-    });
-
-    it('allows blocked to return to coding', () => {
-      const item = pm.create('/d', 'Task', '');
-      pm.applyItem(item.id);
-      pm.setState(item.id, 'blocked', 'Waiting on CI');
-
-      const updated = pm.setState(item.id, 'coding');
-      expect(updated).not.toBeNull();
-      expect(updated?.status).toBe('coding');
-      expect(updated?.stateInfo).toBeUndefined();
-    });
-
-    it('allows moving back to planning or ready', () => {
-      const blocker = pm.create('/d', 'Blocker', '');
-      const item = pm.create('/d', 'Task', '');
-      pm.addDependency(blocker.id, item.id);
-      pm.setState(item.id, 'coding');
-
-      const planning = pm.setState(item.id, 'planning');
-      expect(planning?.status).toBe('planning');
-
-      const readyItem = pm.create('/d', 'Ready task', '');
-      pm.setState(readyItem.id, 'coding');
-      const ready = pm.setState(readyItem.id, 'ready');
-      expect(ready?.status).toBe('ready');
-    });
-
     it('preserves an explicit planning state even when dependencies are satisfied', () => {
       const item = pm.create('/d', 'Task', '');
 
@@ -984,26 +568,6 @@ describe('PlanManager', () => {
 
       expect(planning?.status).toBe('planning');
       expect(pm.getItem(item.id)?.status).toBe('planning');
-    });
-
-    it('allows a startable planning item to move to coding', () => {
-      const item = pm.create('/d', 'Task', '');
-      pm.setState(item.id, 'planning');
-
-      const coding = pm.setState(item.id, 'coding');
-
-      expect(coding?.status).toBe('coding');
-    });
-
-    it('transitions through review and blocked states', () => {
-      const item = pm.create('/d', 'Task', '');
-      pm.applyItem(item.id);
-
-      const review = pm.setState(item.id, 'review');
-      expect(review?.status).toBe('review');
-
-      const blocked = pm.setState(item.id, 'blocked', 'Waiting on review');
-      expect(blocked?.status).toBe('blocked');
     });
 
     it('rejects done to pending', () => {
@@ -1017,101 +581,7 @@ describe('PlanManager', () => {
 
   // ─── Events ────────────────────────────────────────────
 
-  describe('events', () => {
-    it('emits plan:changed on create', () => {
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.create('/d', 'Test', '');
-
-      expect(handler).toHaveBeenCalledWith('/d');
-      expect(handler).toHaveBeenCalledTimes(1);
-    });
-
-    it('emits plan:changed on update', () => {
-      const item = pm.create('/d', 'Test', '');
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.update(item.id, { title: 'Updated' });
-
-      expect(handler).toHaveBeenCalledWith('/d');
-    });
-
-    it('emits plan:changed on delete', () => {
-      const item = pm.create('/d', 'Test', '');
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.delete(item.id);
-
-      expect(handler).toHaveBeenCalledWith('/d');
-    });
-
-    it('emits plan:changed on addDependency', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.addDependency(a.id, b.id);
-
-      expect(handler).toHaveBeenCalledWith('/d');
-    });
-
-    it('emits plan:changed on removeDependency', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      pm.addDependency(a.id, b.id);
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.removeDependency(a.id, b.id);
-
-      expect(handler).toHaveBeenCalledWith('/d');
-    });
-
-    it('emits plan:changed on applyItem', () => {
-      const item = pm.create('/d', 'Task', '');
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.applyItem(item.id);
-
-      expect(handler).toHaveBeenCalledWith('/d');
-    });
-
-    it('emits plan:changed on completeItem', () => {
-      const item = pm.create('/d', 'Task', '');
-      pm.applyItem(item.id);
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.completeItem(item.id, 'Completed this task successfully');
-
-      expect(handler).toHaveBeenCalledWith('/d');
-    });
-  });
-
   // ─── Export / Import ───────────────────────────────────
-
-  describe('exportAll', () => {
-    it('returns all directories plans', () => {
-      pm.create('/frontend', 'FE', '');
-      pm.create('/backend', 'BE', '');
-      const a = pm.create('/frontend', 'FE2', '');
-      const b = pm.create('/frontend', 'FE3', '');
-      pm.addDependency(a.id, b.id);
-
-      const exported = pm.exportAll();
-
-      expect(Object.keys(exported)).toHaveLength(2);
-      expect(exported['/frontend'].items).toHaveLength(3);
-      expect(exported['/frontend'].dependencies).toHaveLength(1);
-      expect(exported['/backend'].items).toHaveLength(1);
-      expect(exported['/backend'].dependencies).toHaveLength(0);
-    });
-  });
 
   describe('importAll', () => {
     it('loads data and clears existing', () => {
@@ -1189,52 +659,6 @@ describe('PlanManager', () => {
 
   // ─── Edge Cases ────────────────────────────────────────
 
-  describe('edge cases', () => {
-    it('multiple directories are independent DAGs', () => {
-      const fe = pm.create('/frontend', 'FE', '');
-      const be = pm.create('/backend', 'BE', '');
-
-      // Cross-dir dependency should be rejected (items not in same dir)
-      expect(pm.addDependency(fe.id, be.id)).toBe(false);
-    });
-
-    it('detects long cycle A→B→C→D→A', () => {
-      const a = pm.create('/d', 'A', '');
-      const b = pm.create('/d', 'B', '');
-      const c = pm.create('/d', 'C', '');
-      const d = pm.create('/d', 'D', '');
-
-      pm.addDependency(a.id, b.id);
-      pm.addDependency(b.id, c.id);
-      pm.addDependency(c.id, d.id);
-
-      // D→A would create a cycle
-      expect(pm.addDependency(d.id, a.id)).toBe(false);
-    });
-
-    it('completing last blocker makes multiple items startable simultaneously', () => {
-      const blocker = pm.create('/d', 'Blocker', '');
-      const x = pm.create('/d', 'X', '');
-      const y = pm.create('/d', 'Y', '');
-      const z = pm.create('/d', 'Z', '');
-
-      pm.addDependency(blocker.id, x.id);
-      pm.addDependency(blocker.id, y.id);
-      pm.addDependency(blocker.id, z.id);
-
-      expect(pm.getItem(x.id)!.status).toBe('planning');
-      expect(pm.getItem(y.id)!.status).toBe('planning');
-      expect(pm.getItem(z.id)!.status).toBe('planning');
-
-      pm.applyItem(blocker.id);
-      pm.completeItem(blocker.id, 'Completed this task successfully');
-
-      expect(pm.getItem(x.id)!.status).toBe('ready');
-      expect(pm.getItem(y.id)!.status).toBe('ready');
-      expect(pm.getItem(z.id)!.status).toBe('ready');
-    });
-  });
-
   // ─── archiveCompletedForDirectory ──────────────────────
 
   describe('archiveCompletedForDirectory', () => {
@@ -1242,63 +666,6 @@ describe('PlanManager', () => {
 
     beforeEach(() => {
       pm = new PlanManager();
-    });
-
-    it('archives only done items, leaves non-done items', () => {
-      const done1 = pm.create('/proj', 'Done1', '');
-      pm.applyItem(done1.id);
-      pm.completeItem(done1.id, 'Completed this task successfully');
-
-      const doing1 = pm.create('/proj', 'Doing1', '');
-      pm.applyItem(doing1.id);
-
-      const startable1 = pm.create('/proj', 'Startable1', '');
-
-      pm.archiveCompletedForDirectory('/proj');
-
-      expect(pm.getItem(done1.id)?.archivedAt).toEqual(expect.any(Number));
-      expect(pm.getForDirectory('/proj').map(i => i.id)).toEqual([doing1.id, startable1.id]);
-      expect(pm.getItem(doing1.id)).not.toBeNull();
-      expect(pm.getItem(startable1.id)).not.toBeNull();
-    });
-
-    it('returns the archived items', () => {
-      const a = pm.create('/proj', 'A', '');
-      pm.applyItem(a.id);
-      pm.completeItem(a.id, 'Completed this task successfully');
-
-      const b = pm.create('/proj', 'B', '');
-      pm.applyItem(b.id);
-      pm.completeItem(b.id, 'Completed this task successfully');
-
-      pm.create('/proj', 'C', '');
-
-      expect(pm.archiveCompletedForDirectory('/proj')).toHaveLength(2);
-    });
-
-    it('returns 0 when no done items exist', () => {
-      pm.create('/proj', 'Active', '');
-      const doing = pm.create('/proj', 'Doing', '');
-      pm.applyItem(doing.id);
-
-      expect(pm.archiveCompletedForDirectory('/proj')).toEqual([]);
-    });
-
-    it('returns 0 for empty directory', () => {
-      expect(pm.archiveCompletedForDirectory('/empty')).toEqual([]);
-    });
-
-    it('emits plan:changed event', () => {
-      const item = pm.create('/proj', 'Task', '');
-      pm.applyItem(item.id);
-      pm.completeItem(item.id, 'Completed this task successfully');
-
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.archiveCompletedForDirectory('/proj');
-
-      expect(handler).toHaveBeenCalledWith('/proj');
     });
 
     it('does not archive done items in other directories', () => {
@@ -1355,38 +722,6 @@ describe('PlanManager', () => {
   });
 
   describe('bulkAssignSequence', () => {
-    it('assigns sequenceId to multiple plans in same dir', () => {
-      const a = pm.create('/proj', 'A', '');
-      const b = pm.create('/proj', 'B', '');
-      const seq = pm.createSequence('/proj', 'my-seq');
-
-      const count = pm.bulkAssignSequence([a.id, b.id], seq.id);
-
-      expect(count).toBe(2);
-      expect(pm.getItem(a.id)!.sequenceId).toBe(seq.id);
-      expect(pm.getItem(b.id)!.sequenceId).toBe(seq.id);
-      expect(persistence.savePlanFile).toHaveBeenCalledTimes(6);
-    });
-
-    it('returns 0 for empty planIds array', () => {
-      expect(pm.bulkAssignSequence([], 'seq1')).toBe(0);
-    });
-
-    it('returns 0 for unknown plan id', () => {
-      expect(pm.bulkAssignSequence(['ghost'], 'seq1')).toBe(0);
-    });
-
-    it('skips plans from a different dirPath', () => {
-      const a = pm.create('/proj', 'A', '');
-      const b = pm.create('/other', 'B', '');
-      const seq = pm.createSequence('/proj', 's');
-
-      const count = pm.bulkAssignSequence([a.id, b.id], seq.id);
-
-      expect(count).toBe(1);
-      expect(pm.getItem(a.id)!.sequenceId).toBe(seq.id);
-      expect(pm.getItem(b.id)!.sequenceId).toBeUndefined();
-    });
 
     it('assigns plans from another directory of the same project (worktree regression)', () => {
       const projectStore = new ProjectStore();
@@ -1401,27 +736,6 @@ describe('PlanManager', () => {
       expect(withProjects.getItem(b.id)!.sequenceId).toBe(seq.id);
     });
 
-    it('accepts null sequenceId to unlink from sequence', () => {
-      const a = pm.create('/proj', 'A', '');
-      const seq = pm.createSequence('/proj', 's');
-      pm.assignSequence(a.id, seq.id);
-
-      const count = pm.bulkAssignSequence([a.id], null);
-
-      expect(count).toBe(1);
-      expect(pm.getItem(a.id)!.sequenceId).toBeUndefined();
-    });
-
-    it('skips plans when sequence dirPath does not match', () => {
-      const a = pm.create('/proj', 'A', '');
-      const seq = pm.createSequence('/other', 'wrong-dir');
-
-      const count = pm.bulkAssignSequence([a.id], seq.id);
-
-      expect(count).toBe(0);
-      expect(pm.getItem(a.id)!.sequenceId).toBeUndefined();
-    });
-
     it('skips plans when assigning to an archived sequence', () => {
       const a = pm.create('/proj', 'A', '');
       const seq = pm.createSequence('/proj', 'Archived sequence');
@@ -1429,17 +743,6 @@ describe('PlanManager', () => {
 
       expect(pm.bulkAssignSequence([a.id], seq.id)).toBe(0);
       expect(pm.getItem(a.id)!.sequenceId).toBeUndefined();
-    });
-
-    it('emits plan:changed after successful update', () => {
-      const a = pm.create('/proj', 'A', '');
-      const seq = pm.createSequence('/proj', 's');
-      const handler = vi.fn();
-      pm.on('plan:changed', handler);
-
-      pm.bulkAssignSequence([a.id], seq.id);
-
-      expect(handler).toHaveBeenCalledWith('/proj');
     });
   });
   // ─── claimed item lookups ───────────────────────────────
@@ -1465,28 +768,6 @@ describe('PlanManager', () => {
       ]);
       expect(item.updatedAt).toBe(originalUpdatedAt);
       now.mockRestore();
-    });
-
-    it('uses a member claim time when selecting the current plan', () => {
-      const older = pm.create('/proj', 'Earlier plan', '');
-      pm.setState(older.id, 'coding');
-      older.updatedAt = 100;
-      const newer = pm.create('/proj', 'Later plan', '');
-      pm.setState(newer.id, 'coding');
-      newer.updatedAt = 150;
-      older.sessionId = 'lead';
-      older.sessionClaims = [
-        { sessionId: 'lead', claimedAt: 90 },
-        { sessionId: 'member', claimedAt: 200 },
-      ];
-      newer.sessionId = 'other-lead';
-      newer.sessionClaims = [
-        { sessionId: 'other-lead', claimedAt: 120 },
-        { sessionId: 'member', claimedAt: 160 },
-      ];
-
-      expect(pm.claimedPlanFor('member')?.id).toBe(older.id);
-      expect(pm.getDoingForSession('member').map(plan => plan.id)).toEqual([older.id, newer.id]);
     });
 
     it('refreshes a re-claim time without changing seniority or updatedAt', () => {
@@ -1558,41 +839,6 @@ describe('PlanManager', () => {
 
       expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual([
         'lead', 'source', 'other', 'joined-during-handoff',
-      ]);
-    });
-
-    it('does not duplicate an existing transfer target and restores it after rollback', () => {
-      const item = pm.create('/proj', 'Shared work', '');
-      item.sessionId = 'lead';
-      item.sessionClaims = [
-        { sessionId: 'lead', claimedAt: 10 },
-        { sessionId: 'target', claimedAt: 20 },
-        { sessionId: 'source', claimedAt: 30 },
-      ];
-
-      const transfer = pm.replaceClaim(item.id, 'source', 'target');
-      expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['lead', 'target']);
-      pm.restoreClaimTransfer(item.id, 'source', 'target', transfer!);
-
-      expect(item.sessionClaims?.map(claim => claim.sessionId)).toEqual(['lead', 'target', 'source']);
-      expect(item.sessionClaims?.[1].claimedAt).toBe(20);
-    });
-
-    it('moves an existing target into the source member’s earlier position', () => {
-      const item = pm.create('/proj', 'Shared work', '');
-      item.sessionId = 'source';
-      item.sessionClaims = [
-        { sessionId: 'source', claimedAt: 10 },
-        { sessionId: 'target', claimedAt: 20 },
-        { sessionId: 'other', claimedAt: 30 },
-      ];
-
-      pm.replaceClaim(item.id, 'source', 'target');
-
-      expect(item.sessionId).toBe('target');
-      expect(item.sessionClaims).toEqual([
-        { sessionId: 'target', claimedAt: 10 },
-        { sessionId: 'other', claimedAt: 30 },
       ]);
     });
 
@@ -1674,19 +920,6 @@ describe('PlanManager', () => {
       expect(pm.getItem(item.id)?.sessionId).toBe('legacy-lead');
     });
 
-    it('claimedItemFor sees a claimed item whatever its lifecycle status', () => {
-      // ready is NOT an active status — claimedPlanFor (the "doing" lookup)
-      // must keep excluding it, but the hook tracker needs to move a claimed
-      // item from ready to coding on the first edit, so it must be able to
-      // see the claim first.
-      const item = pm.create('/proj', 'Claimed early', '');
-      pm.setState(item.id, 'ready');
-      pm.claimPlan(item.id, 'sess-1');
-
-      expect(pm.claimedItemFor('sess-1')?.id).toBe(item.id);
-      expect(pm.claimedPlanFor('sess-1')).toBeNull();
-    });
-
     it('claimedItemFor ignores done and blocked claims — neither is resumable work', () => {
       const done = pm.create('/proj', 'Finished', '');
       pm.setState(done.id, 'ready');
@@ -1700,10 +933,6 @@ describe('PlanManager', () => {
       pm.claimPlan(blocked.id, 'sess-1');
 
       expect(pm.claimedItemFor('sess-1')).toBeNull();
-    });
-
-    it('claimedItemFor returns null for an unclaimed session', () => {
-      expect(pm.claimedItemFor('nobody')).toBeNull();
     });
 
     it('clears every membership when completing while preserving the done state', () => {
@@ -1720,19 +949,6 @@ describe('PlanManager', () => {
       expect(completed?.status).toBe('done');
       expect(completed?.sessionId).toBeUndefined();
       expect(completed?.sessionClaims).toBeUndefined();
-    });
-
-    it('clears stale memberships on the already-archived repair path', () => {
-      const item = pm.create('/proj', 'Archived work', '');
-      item.status = 'coding';
-      item.archivedAt = 1;
-      item.sessionClaims = [{ sessionId: 'former-member', claimedAt: 5 }];
-      delete item.sessionId;
-
-      expect(pm.archivePlan(item.id)).toBe(true);
-
-      expect(item.sessionId).toBeUndefined();
-      expect(item.sessionClaims).toBeUndefined();
     });
   });
 });

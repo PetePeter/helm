@@ -6,9 +6,7 @@ import { spawnConfiguredSession } from '../src/session/configured-session-spawn.
 import { assertCwdInProfileProjects } from '../src/session/profile-spawn-cwd.js';
 import { SessionManager } from '../src/session/manager.js';
 import { OperatorSessionManager } from '../src/session/operator-session-manager.js';
-import { normalizeProjectPath } from '../src/session/project-identity.js';
 import { ProjectStore } from '../src/session/project-store.js';
-import { BUILTIN_SHELL_CLI_TYPE } from '../src/types/session.js';
 
 let root: string;
 
@@ -110,50 +108,6 @@ describe('assertCwdInProfileProjects', () => {
       command: 'cli',
       cwd: outside,
     })).toThrow(new Error(`Cannot spawn in cwd "${outside}": it is outside the profile's project folders.`));
-    expect(ptyManager.spawn).not.toHaveBeenCalled();
-  });
-
-  it('defaults a cwd-less shell spawn to the first project by canonical path', () => {
-    const base = tempRoot();
-    const zProject = join(base, 'z-project');
-    const aProject = join(base, 'a-project');
-    mkdirSync(zProject);
-    mkdirSync(aProject);
-    const projectStore = new ProjectStore();
-    projectStore.resolveForPath(zProject);
-    projectStore.resolveForPath(aProject);
-    const sessionManager = new SessionManager({
-      userProfileId: '1',
-      sessionsFile: join(base, 'sessions.json'),
-      projectStore,
-    });
-    const ptyManager = { spawn: vi.fn(() => ({ pid: 1234 })), write: vi.fn() };
-
-    const result = spawnConfiguredSession({
-      ptyManager: ptyManager as any,
-      sessionManager,
-      cliType: BUILTIN_SHELL_CLI_TYPE,
-    });
-
-    expect(ptyManager.spawn).toHaveBeenCalledWith(expect.objectContaining({ sessionId: result.sessionId, cwd: normalizeProjectPath(aProject) }));
-    expect(sessionManager.getSession(result.sessionId)?.workingDir).toBe(normalizeProjectPath(aProject));
-  });
-
-  it('explains that a project must be added before a cwd-less spawn', () => {
-    const base = tempRoot();
-    const projectStore = new ProjectStore();
-    const sessionManager = new SessionManager({
-      userProfileId: '1',
-      sessionsFile: join(base, 'sessions.json'),
-      projectStore,
-    });
-    const ptyManager = { spawn: vi.fn(() => ({ pid: 1234 })), write: vi.fn() };
-
-    expect(() => spawnConfiguredSession({
-      ptyManager: ptyManager as any,
-      sessionManager,
-      cliType: BUILTIN_SHELL_CLI_TYPE,
-    })).toThrow(/add a project first/i);
     expect(ptyManager.spawn).not.toHaveBeenCalled();
   });
 

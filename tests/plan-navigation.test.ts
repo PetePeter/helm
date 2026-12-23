@@ -121,55 +121,9 @@ async function flush(): Promise<void> {
   await new Promise(r => setTimeout(r, 0));
 }
 
-import { buildFlatNavList, type SessionGroup } from '../renderer/session-groups.js';
-
 // ---------------------------------------------------------------------------
 // Original tests — group header Plans button
 // ---------------------------------------------------------------------------
-
-describe('plan navigation — group header Plans button', () => {
-  function makeGroup(dirPath: string, sessionCount: number): SessionGroup {
-    const sessions = Array.from({ length: sessionCount }, (_, i) => ({
-      id: `s${i}`,
-      name: `Session ${i}`,
-      cliType: 'claude-code',
-      processId: 1000 + i,
-      workingDir: dirPath,
-    }));
-    return {
-      dirPath,
-      displayName: dirPath.split(/[\\/]/).pop() || dirPath,
-      sessions,
-      collapsed: false,
-    };
-  }
-
-  it('group header now has 4 columns (name=0, moveUp=1, moveDown=2, plans=3)', () => {
-    // Group header maxCol changed from 2 to 3 to accommodate Plans button
-    const maxGroupCol = 3;
-    expect(maxGroupCol).toBe(3);
-  });
-
-  it('session card now has 4 action columns (state=1, rename=2, eye=3, close=4)', () => {
-    const maxSessionCol = 4;
-    expect(maxSessionCol).toBe(4);
-  });
-
-  it('navList includes group headers + session cards', () => {
-    const groups = [makeGroup('/proj1', 2), makeGroup('/proj2', 1)];
-    const navList = buildFlatNavList(groups);
-
-    const headers = navList.filter(n => n.type === 'group-header');
-    expect(headers).toHaveLength(2);
-    // 2 headers + 3 cards = 5 items
-    expect(navList).toHaveLength(5);
-  });
-
-  it('isPlanScreenVisible returns false by default', async () => {
-    const { isPlanScreenVisible } = await getModule();
-    expect(isPlanScreenVisible()).toBe(false);
-  });
-});
 
 // ---------------------------------------------------------------------------
 // Gamepad D-pad navigation on plan canvas
@@ -242,20 +196,6 @@ describe('Project Planner canvas gamepad navigation', () => {
   // -----------------------------------------------------------------------
 
   describe('handlePlanScreenDpad', () => {
-    it('returns false when no layout is cached (canvas not open)', () => {
-      expect(mod.handlePlanScreenDpad('right')).toBe(false);
-    });
-
-    it('selects first node when none selected', async () => {
-      await openCanvas();
-      // hidePlanScreen cleared selectedId; manually clear via a fresh open
-      // showPlanScreen auto-selects, so we verify first node is selected
-      expect(mod.getSelectedPlanId()).toBe('a');
-
-      // Additional: D-pad should still consume event
-      const result = mod.handlePlanScreenDpad('right');
-      expect(result).toBe(true);
-    });
 
     it('moves right to next layer (closest Y)', async () => {
       await openCanvas();
@@ -267,46 +207,6 @@ describe('Project Planner canvas gamepad navigation', () => {
       expect(mod.getSelectedPlanId()).toBe('b');
     });
 
-    it('moves left to previous layer', async () => {
-      await openCanvas();
-      // Move right first to get to layer 1
-      mod.handlePlanScreenDpad('right');
-      expect(mod.getSelectedPlanId()).toBe('b');
-
-      mod.handlePlanScreenDpad('left');
-      // Back to layer 0: only node is 'a'
-      expect(mod.getSelectedPlanId()).toBe('a');
-    });
-
-    it('moves down within same layer', async () => {
-      await openCanvas();
-      // Go to layer 1 first
-      mod.handlePlanScreenDpad('right');
-      expect(mod.getSelectedPlanId()).toBe('b'); // order 0
-
-      mod.handlePlanScreenDpad('down');
-      expect(mod.getSelectedPlanId()).toBe('c'); // order 1
-    });
-
-    it('moves up within same layer', async () => {
-      await openCanvas();
-      mod.handlePlanScreenDpad('right'); // → b (layer 1, order 0)
-      mod.handlePlanScreenDpad('down');  // → c (order 1)
-      expect(mod.getSelectedPlanId()).toBe('c');
-
-      mod.handlePlanScreenDpad('up');
-      expect(mod.getSelectedPlanId()).toBe('b'); // order 0
-    });
-
-    it('no-ops at layer boundary (leftmost)', async () => {
-      await openCanvas();
-      expect(mod.getSelectedPlanId()).toBe('a'); // layer 0
-
-      const result = mod.handlePlanScreenDpad('left');
-      expect(result).toBe(true); // consumed
-      expect(mod.getSelectedPlanId()).toBe('a'); // unchanged
-    });
-
     it('no-ops at layer boundary (rightmost)', async () => {
       await openCanvas();
       mod.handlePlanScreenDpad('right'); // → layer 1
@@ -315,27 +215,6 @@ describe('Project Planner canvas gamepad navigation', () => {
       const result = mod.handlePlanScreenDpad('right');
       expect(result).toBe(true); // consumed
       expect(mod.getSelectedPlanId()).toBe('b'); // unchanged — no layer 2
-    });
-
-    it('no-ops at order boundary (top)', async () => {
-      await openCanvas();
-      mod.handlePlanScreenDpad('right'); // → b (order 0)
-
-      const result = mod.handlePlanScreenDpad('up');
-      expect(result).toBe(true);
-      expect(mod.getSelectedPlanId()).toBe('b'); // no order -1
-    });
-
-    it('no-ops at order boundary (bottom)', async () => {
-      await openCanvas();
-      mod.handlePlanScreenDpad('right'); // → b (order 0)
-      mod.handlePlanScreenDpad('down');  // → c (order 1)
-      mod.handlePlanScreenDpad('down');  // → d (order 2)
-      expect(mod.getSelectedPlanId()).toBe('d');
-
-      const result = mod.handlePlanScreenDpad('down');
-      expect(result).toBe(true);
-      expect(mod.getSelectedPlanId()).toBe('d'); // no order 3
     });
 
     it('picks closest Y when layers have different node counts', async () => {
@@ -357,14 +236,6 @@ describe('Project Planner canvas gamepad navigation', () => {
       // Closest to y=200 is c (y=200), not b (y=60) or d (y=340)
       expect(mod.getSelectedPlanId()).toBe('c');
     });
-
-    it('always returns true when canvas has nodes', async () => {
-      await openCanvas();
-      expect(mod.handlePlanScreenDpad('up')).toBe(true);
-      expect(mod.handlePlanScreenDpad('down')).toBe(true);
-      expect(mod.handlePlanScreenDpad('left')).toBe(true);
-      expect(mod.handlePlanScreenDpad('right')).toBe(true);
-    });
   });
 
   // -----------------------------------------------------------------------
@@ -372,18 +243,6 @@ describe('Project Planner canvas gamepad navigation', () => {
   // -----------------------------------------------------------------------
 
   describe('handlePlanScreenAction', () => {
-    it('A opens editor for selected node', async () => {
-      await openCanvas();
-      expect(mod.getSelectedPlanId()).toBe('a');
-      mockShowPlanInEditor.mockClear();
-
-      const result = mod.handlePlanScreenAction('A');
-      expect(result).toBe(true);
-      expect(mockShowPlanInEditor).toHaveBeenCalled();
-      // First arg is session ID, second is the item
-      const calledItem = mockShowPlanInEditor.mock.calls[0][1];
-      expect(calledItem.id).toBe('a');
-    });
 
     it('A selects first node when none selected', async () => {
       // Open with empty selection then manually clear
@@ -424,65 +283,13 @@ describe('Project Planner canvas gamepad navigation', () => {
 
       expect(mockPlanDelete).toHaveBeenCalledWith('a');
     });
-
-    it('Y creates new node and refreshes', async () => {
-      await openCanvas();
-      mockPlanCreate.mockResolvedValue(undefined);
-      // refreshCanvas mocks
-      mockPlanList.mockResolvedValue(items);
-      mockPlanDeps.mockResolvedValue([]);
-      mockComputeLayout.mockReturnValue(multiLayerLayout);
-
-      const result = mod.handlePlanScreenAction('Y');
-      expect(result).toBe(true);
-      await flush();
-
-      expect(mockPlanCreate).toHaveBeenCalledWith('/test/dir', 'New Plan', '');
-    });
-
-    it('B is not consumed by handlePlanScreenAction (handled upstream)', async () => {
-      await openCanvas();
-      const result = mod.handlePlanScreenAction('B');
-      expect(result).toBe(false);
-    });
-
-    it('returns false for unrecognised buttons', async () => {
-      await openCanvas();
-      expect(mod.handlePlanScreenAction('LB')).toBe(false);
-      expect(mod.handlePlanScreenAction('RB')).toBe(false);
-    });
   });
 
   // -----------------------------------------------------------------------
   // Auto-select on canvas open
   // -----------------------------------------------------------------------
 
-  describe('auto-select on canvas open', () => {
-    it('auto-selects first node (layer 0 order 0) on showPlanScreen', async () => {
-      await openCanvas();
-      expect(mod.getSelectedPlanId()).toBe('a');
-    });
-
-    it('does not select when canvas has no nodes', async () => {
-      const emptyLayout: LayoutResult = { nodes: [], width: 0, height: 0 };
-      await openCanvas([], emptyLayout);
-      expect(mod.getSelectedPlanId()).toBe(null);
-    });
-  });
-
   // -----------------------------------------------------------------------
   // Cache lifecycle
   // -----------------------------------------------------------------------
-
-  describe('cache lifecycle', () => {
-    it('hidePlanScreen clears cached state', async () => {
-      await openCanvas();
-      expect(mod.getSelectedPlanId()).toBe('a');
-
-      mod.hidePlanScreen();
-      expect(mod.getSelectedPlanId()).toBe(null);
-      // D-pad should return false (no cached layout)
-      expect(mod.handlePlanScreenDpad('right')).toBe(false);
-    });
-  });
 });

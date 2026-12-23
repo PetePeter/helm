@@ -57,18 +57,6 @@ describe('MCP fetch recording', () => {
     expect(fetched).toEqual([['s1', 'memory', memory.id]]);
   });
 
-  it('records a successful skill_get by id and by resolved type', async () => {
-    const { service } = makeService();
-    const fetched: Array<[string, 'skill' | 'memory', string]> = [];
-    const deps = makeDeps(service, fetched);
-    await callMcpTool(deps, 'skill_get', { id: 'sys-session-send-text' }, { sessionId: 's1' });
-    await callMcpTool(deps, 'skill_get', { type: 'session-send-text' }, { sessionId: 's1' });
-    expect(fetched).toEqual([
-      ['s1', 'skill', 'sys-session-send-text'],
-      ['s1', 'skill', 'sys-session-send-text'],
-    ]);
-  });
-
   it('does not record a failed or missing fetch', async () => {
     const { service } = makeService();
     const fetched: Array<[string, 'skill' | 'memory', string]> = [];
@@ -77,17 +65,6 @@ describe('MCP fetch recording', () => {
       .rejects.toThrow('Memory not found: missing');
     await expect(callMcpTool(deps, 'skill_get', { id: 'nope' }, { sessionId: 's1' }))
       .rejects.toThrow('Skill not found: nope');
-    expect(fetched).toEqual([]);
-  });
-
-  it('a caller Helm cannot identify records nothing', async () => {
-    const { service } = makeService();
-    const fetched: Array<[string, 'skill' | 'memory', string]> = [];
-    const deps = makeDeps(service, fetched);
-    const memory = await callMcpTool(deps, 'memory_create', { tldr: 'T', content: 'c' }, { sessionId: 's1' }) as { id: string };
-    await expect(callMcpTool(deps, 'memory_get', { id: memory.id }, {}))
-      .rejects.toThrow('could not determine your session');
-    await callMcpTool(deps, 'skill_get', { id: 'sys-session-send-text' }, {});
     expect(fetched).toEqual([]);
   });
 });

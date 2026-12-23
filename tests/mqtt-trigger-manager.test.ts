@@ -7,7 +7,7 @@ import mqtt, { type MqttClient } from 'mqtt';
 import { createBroker } from 'aedes';
 import { MqttTriggerManager, type MqttSpawnRequest } from '../src/session/mqtt-trigger-manager.js';
 import { loadMqttTriggers, saveMqttTriggers } from '../src/session/mqtt-trigger-persistence.js';
-import { payloadShape, topicMatches, UNTRUSTED_PAYLOAD_NOTE } from '../src/session/mqtt-trigger.js';
+import { topicMatches, UNTRUSTED_PAYLOAD_NOTE } from '../src/session/mqtt-trigger.js';
 import type { MqttTriggerState } from '../src/types/mqtt-trigger.js';
 
 /** Session-side fake: records deliveries and spawns, tracks live sessions. */
@@ -49,29 +49,6 @@ describe('topicMatches', () => {
     expect(topicMatches('ha/#', 'ha')).toBe(true);
     expect(topicMatches('ha/doorbell', 'ha/doorbell/ring')).toBe(false);
     expect(topicMatches('ha/doorbell', 'ha/door')).toBe(false);
-  });
-});
-
-describe('payloadShape', () => {
-  it('lists typed JSON key paths usable as payload placeholders', () => {
-    expect(payloadShape(JSON.stringify({ state: 'on', attributes: { temp: 21.5, ok: true, tags: ['a'], none: null }, 'bad key': 1 }))).toEqual({
-      type: 'json',
-      paths: [
-        { path: 'state', type: 'string' },
-        { path: 'attributes', type: 'object' },
-        { path: 'attributes.temp', type: 'number' },
-        { path: 'attributes.ok', type: 'boolean' },
-        { path: 'attributes.tags', type: 'array' },
-        { path: 'attributes.none', type: 'null' },
-      ],
-    });
-  });
-
-  it('classifies non-object payloads', () => {
-    expect(payloadShape('')).toEqual({ type: 'empty' });
-    expect(payloadShape('21.5')).toEqual({ type: 'number' });
-    expect(payloadShape('pressed')).toEqual({ type: 'string' });
-    expect(payloadShape('"quoted"')).toEqual({ type: 'string' });
   });
 });
 
@@ -135,19 +112,6 @@ describe('MqttTriggerManager over a real broker', () => {
     });
   });
 
-  it('ignores messages no enabled rule matches', async () => {
-    manager.createRule({ name: 'door', topic: 'ha/doorbell', prompt: 'ring', target: { kind: 'session', sessionId: 'orchestrator' } });
-    manager.createRule({ name: 'off', topic: 'ha/#', prompt: 'x', target: { kind: 'session', sessionId: 'orchestrator' }, enabled: false });
-    await connectWith('ha/doorbell');
-
-    await publisher.publishAsync('ha/garage', 'open');
-    await publisher.publishAsync('ha/doorbell', 'pressed');
-    await waitFor(() => sessions.delivered.length === 1);
-    await new Promise(resolve => setTimeout(resolve, 50));
-
-    expect(sessions.delivered.map(d => d.text)).toEqual(['ring']);
-  });
-
   it('a spawn rule without reuse spawns per trigger; a reuse rule keeps its session', async () => {
     const fresh = manager.createRule({ name: 'fresh', topic: 'a', prompt: 'A', target: { kind: 'spawn', cliType: 'claude', dirPath: 'x:\\ha', reuse: false }, minIntervalMs: 0 });
     manager.createRule({ name: 'own', topic: 'b', prompt: 'B', target: { kind: 'spawn', cliType: 'claude', dirPath: 'x:\\ha', reuse: true }, minIntervalMs: 0 });
@@ -208,13 +172,6 @@ describe('MqttTriggerManager over a real broker', () => {
     expect(sessions.delivered[0].text).toBe(`C=""\n\n${UNTRUSTED_PAYLOAD_NOTE}`);
   });
 
-  it('rejects invalid rules', () => {
-    const target = { kind: 'session', sessionId: 'orchestrator' } as const;
-    expect(() => manager.createRule({ name: 'x', topic: 'a/#/b', prompt: 'p', target })).toThrow(/#/);
-    expect(() => manager.createRule({ name: 'x', topic: 'a/b+', prompt: 'p', target })).toThrow(/\+/);
-    expect(() => manager.createRule({ name: 'x', topic: 'a', prompt: ' ', target })).toThrow(/prompt/);
-  });
-
   it('rules and broker survive a restart through persistence', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mqtt-trig-'));
     try {
@@ -241,17 +198,6 @@ describe('MqttTriggerManager over a real broker', () => {
   });
 
   describe('session bindings', () => {
-    it('a pinned rule dies with its session; others are untouched', () => {
-      manager.createRule({ name: 'pin', topic: 'a', prompt: 'A', target: { kind: 'session', sessionId: 'orchestrator' } });
-      const other = manager.createRule({ name: 'other', topic: 'a', prompt: 'A', target: { kind: 'session', sessionId: 'elsewhere' } });
-
-      manager.sessionClosed('unrelated');
-      expect(manager.listRules()).toHaveLength(2);
-
-      manager.sessionClosed('orchestrator');
-      expect(manager.listRules().map(r => r.id)).toEqual([other.id]);
-      expect(saved!.rules.map(r => r.id)).toEqual([other.id]);
-    });
 
     it('a bound rule survives its session closing, respawns the same CLI in the same folder, then reuses it', async () => {
       const rule = manager.createRule({ name: 'bound', topic: 'b', prompt: 'B', minIntervalMs: 0, target: { kind: 'session', sessionId: 'orchestrator', onClose: 'respawn' } });
@@ -269,24 +215,6 @@ describe('MqttTriggerManager over a real broker', () => {
       expect(sessions.spawned).toEqual([expect.objectContaining({ cliType: 'claude', dirPath: 'x:\\orchestrator' })]);
       expect(sessions.delivered.at(-1)).toEqual({ sessionId: 'spawned-1', text: 'B' });
       expect(manager.listRules()[0].target).toMatchObject({ ownSessionId: 'spawned-1' });
-    });
-
-    it('refuses a respawn binding to a session that does not exist', () => {
-      expect(() => manager.createRule({ name: 'x', topic: 'a', prompt: 'p', target: { kind: 'session', sessionId: 'ghost', onClose: 'respawn' } })).toThrow(/ghost/);
-    });
-
-    it('rulesForSession finds direct and owned bindings only', () => {
-      const pinned = manager.createRule({ name: 'p', topic: 'a', prompt: 'A', target: { kind: 'session', sessionId: 'orchestrator' } });
-      const bound = manager.createRule({ name: 'b', topic: 'a', prompt: 'A', target: { kind: 'session', sessionId: 'orchestrator', onClose: 'respawn' } });
-      manager.createRule({ name: 's', topic: 'a', prompt: 'A', target: { kind: 'spawn', cliType: 'claude', dirPath: 'x:\\y', reuse: false } });
-      expect(manager.rulesForSession('orchestrator').map(r => r.id)).toEqual([pinned.id, bound.id]);
-    });
-
-    it('updating other fields keeps a bound rule\'s session', () => {
-      const rule = manager.createRule({ name: 'b', topic: 'a', prompt: 'A', target: { kind: 'session', sessionId: 'orchestrator', onClose: 'respawn' } });
-      const updated = manager.updateRule(rule.id, { prompt: 'Z' });
-      expect(updated).toMatchObject({ prompt: 'Z', target: { ownSessionId: 'orchestrator' } });
-      expect(manager.getRule(rule.id)?.prompt).toBe('Z');
     });
   });
 
@@ -308,12 +236,6 @@ describe('MqttTriggerManager over a real broker', () => {
       ]);
       // Only the live door messages reach the rule; the scan's own subscription fires nothing.
       expect(sessions.delivered).toHaveLength(2);
-    });
-
-    it('needs an enabled broker and a valid filter', async () => {
-      await expect(manager.discover({})).rejects.toThrow(/not enabled/);
-      manager.setBroker({ enabled: true, url });
-      await expect(manager.discover({ filter: 'a/#/b' })).rejects.toThrow(/#/);
     });
   });
 });

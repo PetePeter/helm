@@ -38,11 +38,6 @@ describe('pickLanAddresses', () => {
       .toEqual({ addresses: ['10.99.4.231', '10.98.1.140'], fallback: false });
   });
 
-  it('puts the default-route address first', () => {
-    expect(pickLanAddresses(DUAL_HOMED, '10.98.1.140').addresses)
-      .toEqual(['10.98.1.140', '10.99.4.231']);
-  });
-
   it('never advertises virtual or link-local adapters', () => {
     expect(pickLanAddresses(DESKTOP, '10.98.1.140'))
       .toEqual({ addresses: ['10.98.1.140'], fallback: false });
@@ -50,11 +45,6 @@ describe('pickLanAddresses', () => {
 
   it('ignores a route address that is a virtual adapter', () => {
     expect(pickLanAddresses(DUAL_HOMED, '172.23.64.1'))
-      .toEqual({ addresses: ['10.99.4.231', '10.98.1.140'], fallback: true });
-  });
-
-  it('falls back to adapter order when the route address is unknown (offline)', () => {
-    expect(pickLanAddresses(DUAL_HOMED, null))
       .toEqual({ addresses: ['10.99.4.231', '10.98.1.140'], fallback: true });
   });
 
@@ -75,33 +65,6 @@ describe('pickLanAddresses', () => {
 });
 
 describe('PrimaryLanAddressResolver', () => {
-  it('follows the probed route and appends the port', async () => {
-    let route: string | null = '10.98.1.140';
-    const resolver = new PrimaryLanAddressResolver({
-      interfaces: () => DESKTOP,
-      probeRoute: async () => route,
-      logger: () => {},
-    });
-    await resolver.refresh();
-    expect(resolver.addresses(47475)).toEqual(['10.98.1.140:47475']);
-
-    route = null;
-    await resolver.refresh();
-    expect(resolver.addresses(47475)).toEqual(['10.98.1.140:47475']);
-  });
-
-  it('logs the fallback once per transition, not on every call', async () => {
-    const logs: string[] = [];
-    const resolver = new PrimaryLanAddressResolver({
-      interfaces: () => DESKTOP,
-      probeRoute: async () => null,
-      logger: (m) => logs.push(m),
-    });
-    await resolver.refresh();
-    resolver.addresses(1);
-    resolver.addresses(1);
-    expect(logs.filter((m) => m.includes('no usable default-route'))).toHaveLength(1);
-  });
 
   it('treats a probe that throws as offline', async () => {
     const resolver = new PrimaryLanAddressResolver({

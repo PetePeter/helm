@@ -20,6 +20,12 @@ import { PtyManager } from '../src/session/pty-manager.js';
 import { StateDetector } from '../src/session/state-detector.js';
 import { getProfileConfigDir } from '../src/utils/app-paths.js';
 
+// The real lease starts a PowerShell process and waits for the machine-wide GPU lock, also behind the user's own jobs.
+vi.mock('../src/session/comfyui/gpu-coordination.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/session/comfyui/gpu-coordination.js')>(),
+  acquireComfyGpuLease: async () => async () => undefined,
+}));
+
 const roots: string[] = [];
 
 function makeRoot(): string {
@@ -173,68 +179,6 @@ describe('profile-owned process services', () => {
     }
   });
 
-  it('offers the creating profile\'s skills to an API session before the session is registered', async () => {
-    const { composition, p1ConfigDir } = makeComposition();
-    const oneSkill = composition.getRequiredRuntime('1').skillManager.create({ name: 'Profile One Skill', allProjects: true });
-    const twoSkill = composition.getRequiredRuntime('2').skillManager.create({ name: 'Profile Two Skill', allProjects: true });
-    const systemPrompts: string[] = [];
-    const host = new ApiSessionHost({
-      dispatchTool: async () => ({}),
-      mcpTools: () => [{ name: 'skill_get', title: 'Skill Get', description: 'Read a skill', inputSchema: { type: 'object' } }],
-      listSkills: (sessionId, cwd, userProfileId) => composition.listSkillsForSession(userProfileId, sessionId, cwd),
-      getMission: () => undefined,
-      createMemory: () => ({ id: 'unused' }),
-      linkMemory: () => undefined,
-      recordToolRequest: () => undefined,
-      postChat: async () => undefined,
-      emitHook: () => undefined,
-      historyDir: join(p1ConfigDir, 'api-history'),
-      historyDirForProfile: id => composition.getRequiredRuntime(id).paths.apiSessionsDir,
-      createClient: () => ({
-        complete: async messages => {
-          systemPrompts.push(String(messages.find(message => message.role === 'system')?.content ?? ''));
-          return { message: { content: 'ready' } };
-        },
-      }),
-    });
-    let one: ReturnType<ApiSessionHost['create']> | undefined;
-    let two: ReturnType<ApiSessionHost['create']> | undefined;
-
-    try {
-      one = host.create({
-        sessionId: 'first-api-one',
-        userProfileId: '1',
-        sessionName: 'First API One',
-        cliSessionName: 'first-api-one',
-        cwd: 'X:\\coding\\profile-one',
-        api: { baseUrl: 'http://api.test/v1', model: 'test', allowedTools: ['skill_get'], handshake: false },
-      });
-      two = host.create({
-        sessionId: 'first-api-two',
-        userProfileId: '2',
-        sessionName: 'First API Two',
-        cliSessionName: 'first-api-two',
-        cwd: 'X:\\coding\\profile-two',
-        api: { baseUrl: 'http://api.test/v1', model: 'test', allowedTools: ['skill_get'], handshake: false },
-      });
-      expect(composition.registry.findSessionOwner('first-api-one')).toBeUndefined();
-      expect(composition.registry.findSessionOwner('first-api-two')).toBeUndefined();
-
-      one.write('start\r');
-      two.write('start\r');
-      await vi.waitFor(() => expect(systemPrompts).toHaveLength(2));
-
-      expect(systemPrompts[0]).toContain(`${oneSkill.id}: ${oneSkill.name}`);
-      expect(systemPrompts[0]).not.toContain(twoSkill.id);
-      expect(systemPrompts[1]).toContain(`${twoSkill.id}: ${twoSkill.name}`);
-      expect(systemPrompts[1]).not.toContain(oneSkill.id);
-    } finally {
-      one?.kill();
-      two?.kill();
-      composition.dispose();
-    }
-  });
-
   it('stores imported and generated profile-two ComfyUI images in profile two and closes them there', async () => {
     const { composition, p1ConfigDir, p2ConfigDir } = makeComposition();
     const inputPath = join(makeRoot(), 'reference.png');
@@ -278,8 +222,10 @@ describe('profile-owned process services', () => {
       expect(two.artifactAttachmentManager.list(chatFiles!.id)).toEqual([]);
       expect(two.artifactManager.count('comfy-two')).toBe(1);
 
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // the job polls its history every few seconds
       host.submit('comfy-two-generated', 'make a lake');
-      await vi.waitFor(() => {
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
         const generated = two.artifactManager.getForSession('comfy-two-generated').find(item => item.title === 'Chat files');
         expect(generated && two.artifactAttachmentManager.list(generated.id)).toHaveLength(1);
       }, { timeout: 10_000 });

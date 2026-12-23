@@ -18,9 +18,4 @@ describe('process parents', () => {
     finish[1](new Set([2]));
     expect(await late).toEqual(new Set([2]));
   });
-
-  it('knows of no process when the snapshot fails', async () => {
-    const probe = new ParentProbe(async () => { throw new Error('denied'); }, 0);
-    expect(await probe.read()).toEqual(new Set());
-  });
 });

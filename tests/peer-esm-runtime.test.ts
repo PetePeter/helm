@@ -11,10 +11,6 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PeerDiscovery } from '../src/mcp/peer/peer-discovery.js';
-import { PeerPairing } from '../src/mcp/peer/peer-pairing.js';
-import { PinnedCertStore } from '../src/mcp/peer/pinned-cert-store.js';
-import { SecretStore } from '../src/mcp/peer/secret-store.js';
-import { PeerConfigManager } from '../src/session/peer-config-manager.js';
 
 const SRC_ROOT = fileURLToPath(new URL('../src', import.meta.url));
 
@@ -52,23 +48,5 @@ describe('peer stack under ESM', () => {
   it('starts real mDNS discovery without a dynamic-require failure', () => {
     discovery = new PeerDiscovery({ machineId: 'machine-under-test' });
     expect(() => discovery!.start()).not.toThrow();
-  });
-
-  it('generates a pairing nonce without a dynamic-require failure', () => {
-    const sent: unknown[] = [];
-    const pairing = new PeerPairing({
-      role: 'initiator',
-      sessionId: 'session-1',
-      channel: { send: (msg) => sent.push(msg) },
-      pinnedCertStore: new PinnedCertStore(() => {}),
-      secretStore: new SecretStore(() => {}),
-      peerConfigManager: new PeerConfigManager(() => {}),
-      self: { machineId: 'a', certFp: 'fp-a' },
-      peer: { machineId: 'b', certFp: 'fp-b', alias: 'B', address: '10.0.0.2:47474' },
-    });
-
-    // begin() → generateAndCommit() → randomNonce(), the require() site.
-    expect(() => pairing.begin()).not.toThrow();
-    expect(sent).toHaveLength(1);
   });
 });

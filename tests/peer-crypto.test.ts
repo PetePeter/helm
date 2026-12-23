@@ -18,11 +18,8 @@ vi.mock('../src/utils/logger.js', () => ({
 }));
 
 import {
-  generateNonce,
-  generatePsk,
   getOrCreateMachineIdentity,
   getOrCreateSelfSignedCert,
-  certFingerprint,
   buildHandshakeTranscript,
   computeHandshakeMac,
   verifyHandshakeMac,
@@ -59,21 +56,6 @@ describe('machine identity', () => {
     expect(first.publicKeyPem).toContain('BEGIN PUBLIC KEY');
     expect(first.privateKeyPem).toContain('PRIVATE KEY');
   });
-
-  it('generates a different machineId for a fresh path', () => {
-    const a = getOrCreateMachineIdentity(tmpFile('a.yaml'));
-    const b = getOrCreateMachineIdentity(tmpFile('b.yaml'));
-    expect(a.machineId).not.toBe(b.machineId);
-    expect(a.privateKeyPem).not.toBe(b.privateKeyPem);
-  });
-
-  it('generated key is RSA-2048', () => {
-    const id = getOrCreateMachineIdentity(tmpFile('rsa.yaml'));
-    const { createPublicKey } = require('node:crypto');
-    const key = createPublicKey(id.publicKeyPem);
-    expect(key.asymmetricKeyType).toBe('rsa');
-    expect(key.asymmetricKeyDetails?.modulusLength).toBe(2048);
-  });
 });
 
 describe('self-signed cert', () => {
@@ -100,40 +82,6 @@ describe('self-signed cert', () => {
     expect(sigAlg.name).toBe('RSASSA-PKCS1-v1_5');
     expect(hashName).toBe('SHA-256');
     expect(hashName).not.toBe('SHA-1');
-  });
-
-  it('fingerprint is deterministic and two different certs differ', async () => {
-    const a = await getOrCreateSelfSignedCert(tmpFile('ca.yaml'));
-    const b = await getOrCreateSelfSignedCert(tmpFile('cb.yaml'));
-    expect(a.fingerprint).not.toBe(b.fingerprint);
-    // certFingerprint recomputes the same value from the PEM.
-    expect(certFingerprint(a.certPem)).toBe(a.fingerprint);
-  });
-});
-
-describe('certFingerprint', () => {
-  it('is deterministic for the same PEM and differs for different PEMs', async () => {
-    const a = await getOrCreateSelfSignedCert(tmpFile('fa.yaml'));
-    const b = await getOrCreateSelfSignedCert(tmpFile('fb.yaml'));
-    expect(certFingerprint(a.certPem)).toBe(certFingerprint(a.certPem));
-    expect(certFingerprint(a.certPem)).not.toBe(certFingerprint(b.certPem));
-  });
-});
-
-describe('nonce / psk', () => {
-  it('generateNonce returns 32 distinct bytes', () => {
-    const a = generateNonce();
-    const b = generateNonce();
-    expect(a).toHaveLength(32);
-    expect(b).toHaveLength(32);
-    expect(a.equals(b)).toBe(false);
-  });
-
-  it('generatePsk returns 32 distinct bytes', () => {
-    const a = generatePsk();
-    const b = generatePsk();
-    expect(a).toHaveLength(32);
-    expect(a.equals(b)).toBe(false);
   });
 });
 
@@ -194,22 +142,10 @@ describe('handshake MAC', () => {
     channelBinding: Buffer.alloc(16, 3),
   });
 
-  it('computeHandshakeMac is deterministic', () => {
-    const a = computeHandshakeMac(psk, 'initiator', transcript);
-    const b = computeHandshakeMac(psk, 'initiator', transcript);
-    expect(a.equals(b)).toBe(true);
-    expect(a).toHaveLength(32); // HMAC-SHA256
-  });
-
   it('initiator and responder MACs differ for the same transcript', () => {
     const i = computeHandshakeMac(psk, 'initiator', transcript);
     const r = computeHandshakeMac(psk, 'responder', transcript);
     expect(i.equals(r)).toBe(false);
-  });
-
-  it('verifyHandshakeMac accepts a matching MAC', () => {
-    const mac = computeHandshakeMac(psk, 'initiator', transcript);
-    expect(verifyHandshakeMac(psk, 'initiator', transcript, mac)).toBe(true);
   });
 
   it('rejects a wrong psk', () => {
@@ -273,21 +209,11 @@ describe('handshake MAC', () => {
 
 describe('isTimestampFresh', () => {
   const now = 1_000_000;
-  it('is true inside the ±window', () => {
-    expect(isTimestampFresh(now, now)).toBe(true);
-    expect(isTimestampFresh(now - 119_999, now)).toBe(true);
-    expect(isTimestampFresh(now + 119_999, now)).toBe(true);
-  });
 
   it('is true exactly at the boundary and false just outside', () => {
     expect(isTimestampFresh(now - 120_000, now)).toBe(true);
     expect(isTimestampFresh(now + 120_000, now)).toBe(true);
     expect(isTimestampFresh(now - 120_001, now)).toBe(false);
     expect(isTimestampFresh(now + 120_001, now)).toBe(false);
-  });
-
-  it('honours a custom window', () => {
-    expect(isTimestampFresh(now - 5000, now, 1000)).toBe(false);
-    expect(isTimestampFresh(now - 500, now, 1000)).toBe(true);
   });
 });

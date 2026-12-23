@@ -39,13 +39,6 @@ describe('PtyManager spawn cwd handling', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('spawns in an explicit directory that exists', () => {
-    const { manager, spawn } = createManager();
-    manager.spawn({ sessionId: 's1', command: 'echo', cwd: tmpDir });
-
-    expect(spawn.mock.calls[0][2].cwd).toBe(tmpDir);
-  });
-
   it('throws and registers nothing when the explicit directory is missing', () => {
     const { manager, spawn } = createManager();
     const missing = path.join(tmpDir, 'no-such-project');

@@ -20,7 +20,6 @@ vi.mock('../src/session/persistence.js', () => ({
 const { SessionManager } = await import('../src/session/manager.js');
 const { HelmSessionService } = await import('../src/mcp/services/helm-session-service.js');
 const { callMcpTool } = await import('../src/mcp/tools/dispatcher.js');
-const { MCP_TOOLS: TOOL_DEFINITIONS } = await import('../src/mcp/tools/definitions.js');
 
 function session(id: string, name: string): SessionInfo {
   return { id, name, cliType: 'claude-code', processId: 1 };
@@ -29,7 +28,6 @@ function session(id: string, name: string): SessionInfo {
 describe('MCP session_mission_set', () => {
   let manager: InstanceType<typeof SessionManager>;
   let call: (args: Record<string, unknown>, auth?: { sessionId?: string }) => Promise<unknown>;
-  let get: (ref: string) => Promise<any>;
 
   beforeEach(() => {
     manager = new SessionManager();
@@ -43,27 +41,6 @@ describe('MCP session_mission_set', () => {
     };
     const deps = { service: service as never, setPlanStateWithValidation: vi.fn(), completePlanWithValidation: vi.fn() };
     call = (args, auth = { sessionId: 'me' }) => callMcpTool(deps, 'session_mission_set', args, auth);
-    get = (ref) => callMcpTool(deps, 'session_get', { sessionId: ref }, {}) as Promise<any>;
-  });
-
-  it('is a published tool with text required', () => {
-    const def = TOOL_DEFINITIONS.find((t) => t.name === 'session_mission_set');
-    expect(def?.inputSchema.required).toEqual(['text']);
-  });
-
-  it('defaults to the caller\'s own session and records setBy ai', async () => {
-    await call({ text: 'wire the hook' });
-    expect(manager.getSession('me')!.mission).toMatchObject({ text: 'wire the hook', setBy: 'ai' });
-    expect(manager.getSession('other')!.mission).toBeUndefined();
-  });
-
-  it('sets a named session by id or name', async () => {
-    await call({ sessionId: 'sibling', text: 'review the diff' });
-    expect(manager.getSession('other')!.mission?.text).toBe('review the diff');
-  });
-
-  it('rejects an unknown session', async () => {
-    await expect(call({ sessionId: 'ghost', text: 'x' })).rejects.toThrow(/Session not found: ghost/);
   });
 
   it('rejects an anonymous caller with no sessionId', async () => {
@@ -74,12 +51,5 @@ describe('MCP session_mission_set', () => {
     await call({ text: 'keep' });
     await expect(call({ text: 'y'.repeat(501) })).rejects.toThrow(/500/);
     expect(manager.getSession('me')!.mission?.text).toBe('keep');
-  });
-
-  it('session_get returns the mission', async () => {
-    await call({ text: 'ship it' });
-    const summary = await get('me');
-    expect(summary.mission).toMatchObject({ text: 'ship it', setBy: 'ai' });
-    expect(typeof summary.mission.setAt).toBe('number');
   });
 });

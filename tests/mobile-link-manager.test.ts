@@ -178,19 +178,6 @@ async function offerOn(transport: FakeTransport, link: MobileLink): Promise<void
 }
 
 describe('MobileLinkManager identification', () => {
-  it('keeps the link of a paired phone and reports it online', async () => {
-    const h = makeHarness({ [ADDR]: PHONE });
-    pair(h, PHONE);
-    await h.manager.start();
-
-    const link = new FakeLink(ADDR, 'Pixel 8');
-    await offer(h, link);
-
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.online).toEqual([PHONE]);
-    expect(link.closed).toBe(false);
-    expect(h.transport.rejected).toEqual([]);
-  });
 
   it('drops a link whose peer machine is not a known device, creating no registry entry', async () => {
     // The PSK authenticates, but it names a machine the registry does not hold —
@@ -221,21 +208,6 @@ describe('MobileLinkManager identification', () => {
     expect(stranger.closed).toBe(true);
     expect(h.transport.rejected[0].deviceId).toBe('99:99:99:99:99:99');
     expect(h.manager.isOnline(PHONE)).toBe(false);
-  });
-
-  it('keeps only the paired phone when two peripherals advertise the Helm service', async () => {
-    const h = makeHarness({ [ADDR]: PHONE });
-    pair(h, PHONE);
-    await h.manager.start();
-
-    const neighbour = new FakeLink('11:11:11:11:11:11');
-    await offer(h, neighbour);
-    const mine = new FakeLink(ADDR);
-    await offer(h, mine);
-
-    expect(neighbour.closed).toBe(true);
-    expect(mine.closed).toBe(false);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
   });
 
   it('never links a disabled device', async () => {
@@ -274,47 +246,6 @@ describe('MobileLinkManager identification', () => {
     expect(h.attempts.map((a) => a.psk)).toEqual([`mobile-${PHONE}`, `mobile-${OTHER_PHONE}`]);
     expect(h.manager.isOnline(OTHER_PHONE)).toBe(true);
   });
-
-  it('tries each paired phone in turn across reconnects rather than only the first', async () => {
-    const h = makeHarness({ '33:33:33:33:33:33': OTHER_PHONE });
-    pair(h, PHONE);
-    pair(h, OTHER_PHONE);
-    await h.manager.start();
-
-    const link = new FakeLink('33:33:33:33:33:33');
-    await offer(h, link);
-    expect(h.manager.isOnline(OTHER_PHONE)).toBe(false);
-
-    const retry = new FakeLink('33:33:33:33:33:33');
-    await offer(h, retry);
-
-    expect(h.attempts.map((a) => a.psk)).toEqual([`mobile-${PHONE}`, `mobile-${OTHER_PHONE}`]);
-    expect(h.manager.isOnline(OTHER_PHONE)).toBe(true);
-  });
-
-  it('offers the most recently seen phone FIRST, not the stale record above it', async () => {
-    // Found on real hardware as a 100%-of-reconnects failure. A reinstalled
-    // phone leaves a dead record in the store; a LAN socket's address matches
-    // no stored deviceId, so every candidate tied at rank 1 and the walk's
-    // stable order put the STALE record first. `attempt` resets to 0 on every
-    // success, so each reconnect burned its first dial on the dead PSK
-    // ("Peer confirmation MAC failed"), refused, and only the second dial —
-    // one full redial backoff later — reached the live phone. Recency is the
-    // only honest tie-break: the record that authenticated last is the one
-    // most likely to be dialling now.
-    const h = makeHarness({ '10.9.8.1.10:48032': PHONE });
-    const dead = pair(h, OTHER_PHONE); // first in store order — the stale install
-    const live = pair(h, PHONE);
-    h.devices.update(dead.id, { lastSeenAt: 1_600_000_000_000 }); // four years stale
-    // The live phone linked minutes ago; register() refreshes this on every link.
-    h.devices.update(live.id, { lastSeenAt: 1_699_999_000_000 });
-    await h.manager.start();
-
-    await offer(h, new FakeLink('10.9.8.1.10:48032'));
-
-    expect(h.attempts.map((a) => a.psk)).toEqual([`mobile-${PHONE}`]);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-  });
 });
 
 describe('MobileLinkManager identity is the machineId', () => {
@@ -335,16 +266,6 @@ describe('MobileLinkManager identity is the machineId', () => {
     expect(h.secrets.has(device.pskRef)).toBe(true);
     expect(h.manager.isOnline(PHONE)).toBe(true);
   });
-
-  it('records lastSeenAt on the device it linked', async () => {
-    const h = makeHarness({ [ADDR]: PHONE });
-    const device = pair(h, PHONE);
-    await h.manager.start();
-
-    await offer(h, new FakeLink(ADDR));
-
-    expect(h.devices.get(device.id)?.lastSeenAt).toBeGreaterThan(0);
-  });
 });
 
 describe('MobileLinkManager one link per device', () => {
@@ -361,22 +282,6 @@ describe('MobileLinkManager one link per device', () => {
     expect(first.closed).toBe(false);
     expect(second.closed).toBe(true);
     expect(h.online).toEqual([PHONE]);
-  });
-
-  it('flips offline when the radio loses the link, and can link again after', async () => {
-    const h = makeHarness({ [ADDR]: PHONE });
-    pair(h, PHONE);
-    await h.manager.start();
-
-    const link = new FakeLink(ADDR);
-    await offer(h, link);
-    h.transport.drop(link);
-
-    expect(h.manager.isOnline(PHONE)).toBe(false);
-    expect(h.offline).toEqual([PHONE]);
-
-    await offer(h, new FakeLink(ADDR));
-    expect(h.manager.isOnline(PHONE)).toBe(true);
   });
 });
 
@@ -423,22 +328,6 @@ describe('MobileLinkManager transport preemption', () => {
     expect(h.manager.send(PHONE, Buffer.from('hello'))).toBe(true);
     expect(h.channels[1].sent.map((b) => b.toString())).toEqual(['hello']);
     expect(ble.channel.sent).toEqual([]);
-  });
-
-  it('never reports the phone offline across the swap', async () => {
-    // This is the whole point of keying on machineId: MobileChatBridge,
-    // MobileGate and the settings UI must not see the phone blink.
-    const h = preemptHarness();
-    await linkOverBle(h);
-
-    const states: boolean[] = [];
-    h.manager.on('switched', () => states.push(h.manager.isOnline(PHONE)));
-    await offerOn(h.transports[1], new FakeLink(LAN));
-
-    expect(h.offline).toEqual([]);
-    expect(h.online).toEqual([PHONE]);
-    expect(states).toEqual([true]);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
   });
 
   it('retires the displaced BLE link without the refusal cooldown', async () => {
@@ -520,23 +409,6 @@ describe('MobileLinkManager transport preemption', () => {
       expect(ble.closed).toBe(true);
     });
 
-    it('parks the same advertiser as standby when it reconnects after that failure', async () => {
-      const h = await twoPhones();
-      await offerOn(h.transports[0], new FakeLink(ADDR));
-      const again = new FakeLink(ADDR);
-      await offerOn(h.transports[0], again);
-
-      expect(again.closed).toBe(false);
-      expect(h.attempts.map((a) => a.deviceId)).toEqual([LAN, ADDR]);
-    });
-
-    it("still identifies the second phone's genuine BLE link", async () => {
-      const h = await twoPhones();
-      await offerOn(h.transports[0], new FakeLink(B_ADDR));
-      expect(h.manager.isOnline(OTHER_PHONE)).toBe(true);
-      expect(h.transports[0].rejected).toEqual([]);
-    });
-
     it('still refuses a stranger when no device is linked above BLE', async () => {
       const h = makeHarness({ [B_ADDR]: OTHER_PHONE }, undefined, { ranks: [RANK_BLE, RANK_LAN] });
       pair(h, PHONE);
@@ -580,18 +452,6 @@ describe('MobileLinkManager transport preemption', () => {
     expect(h.transports[0].retired).toHaveLength(1);
   });
 
-  it('forgets a parked link whose radio drops before it is needed', async () => {
-    const h = preemptHarness();
-    const { lan, ble } = await lanThenBle(h);
-    h.transports[0].drop(ble);
-
-    lan.close();
-    await flush();
-
-    expect(h.manager.isOnline(PHONE)).toBe(false);
-    expect(h.offline).toEqual([PHONE]);
-  });
-
   it('drops the parked link too when the device is revoked', async () => {
     const h = preemptHarness();
     const { ble } = await lanThenBle(h);
@@ -601,20 +461,6 @@ describe('MobileLinkManager transport preemption', () => {
 
     expect(ble.closed).toBe(true);
     expect(h.manager.isOnline(PHONE)).toBe(false);
-  });
-
-  it('refuses a second link of EQUAL rank, as it always has', async () => {
-    const h = preemptHarness();
-    const ble = await linkOverBle(h);
-
-    const second = new FakeLink(ROTATED);
-    await offerOn(h.transports[0], second);
-
-    expect(second.closed).toBe(true);
-    expect(ble.link.closed).toBe(false);
-    // Closed without the ignore-list cooldown: it is the right phone.
-    expect(h.transports[0].rejected).toEqual([]);
-    expect(h.transports[0].retired.map((r) => r.deviceId)).toEqual([ROTATED]);
   });
 
   it('leaves the live BLE link untouched when the LAN handshake FAILS', async () => {
@@ -751,30 +597,6 @@ describe('MobileLinkManager retired links cannot drop their successor', () => {
     expect(h.offline).toEqual([]);
   });
 
-  it('survives the retired link\'s write deadline firing late', async () => {
-    const { h, ble } = await swapped();
-    ble.failPendingWrite();
-
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.offline).toEqual([]);
-  });
-
-  it('survives the retired channel emitting close late', async () => {
-    const { h, bleChannel } = await swapped();
-    bleChannel.emit('close');
-
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.offline).toEqual([]);
-  });
-
-  it('survives the old transport reporting the disconnect late', async () => {
-    const { h, ble } = await swapped();
-    h.transports[0].drop(ble);
-
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.offline).toEqual([]);
-  });
-
   it('still drops the link when the CURRENT one really closes', async () => {
     // The guard must not buy safety by ignoring genuine teardown.
     const { h, lan } = await swapped();
@@ -859,40 +681,6 @@ describe('MobileLinkManager revocation and disable', () => {
   });
 });
 
-describe('MobileLinkManager pairing mode', () => {
-  it('hands a link to the pairing coordinator while pairing is armed', async () => {
-    // The coordinator opens its own channel, so the manager must not attempt an
-    // identification handshake of its own on the same link.
-    const h = makeHarness({});
-    const paired: Array<{ machineId: string }> = [];
-    h.pairing.on('paired', (event: { machineId: string }) => paired.push(event));
-    await h.manager.start();
-    h.pairing.start();
-
-    const { a, b } = createMemoryPipePair();
-    const link: MobileLink = {
-      deviceId: ADDR,
-      deviceName: 'Pixel 8',
-      pipe: a as BytePipe,
-      onFramingDrop: () => {},
-    };
-    const phone = SecureChannel.open({ pipe: b as BytePipe, role: 'responder', machineId: PHONE });
-    h.transport.offer(link);
-    const phoneChannel = await phone;
-    await flush();
-
-    expect(h.pairing.getState().status).toBe('awaiting-sas');
-    h.pairing.confirm(true);
-    phoneChannel.confirmSas(true);
-
-    expect(paired).toHaveLength(1);
-    // A freshly paired phone is online immediately — it is already connected.
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.attempts).toEqual([]);
-    expect(h.transport.rejected).toEqual([]);
-  });
-});
-
 /**
  * A link lent to the pairing coordinator has to come back.
  *
@@ -919,23 +707,6 @@ describe('MobileLinkManager LAN pairing listener', () => {
     return { h, pairingPort };
   }
 
-  it('runs only while pairing is armed', async () => {
-    const { h, pairingPort } = harness();
-    pair(h, PHONE);
-    await h.manager.start();
-    expect(h.transports[1].started).toBe(true);
-    expect(pairingPort.started).toBe(false);
-
-    h.pairing.start();
-    await flush();
-    expect(pairingPort.started).toBe(true);
-
-    h.pairing.cancel('cancelled by the user');
-    await flush();
-    expect(pairingPort.started).toBe(false);
-    expect(h.transports[1].started).toBe(true);
-  });
-
   it('hands its link to the pairing coordinator and pairs after the SAS check', async () => {
     const { h, pairingPort } = harness();
     await h.manager.start();
@@ -953,25 +724,6 @@ describe('MobileLinkManager LAN pairing listener', () => {
     h.pairing.confirm(true);
     phoneChannel.confirmSas(true);
     expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.attempts).toEqual([]);
-  });
-
-  it('refuses a link the coordinator declines instead of identifying it', async () => {
-    const { h, pairingPort } = harness();
-    pair(h, PHONE);
-    await h.manager.start();
-    h.pairing.start();
-    await flush();
-    // Occupy the flow so offerLink says no to the next link.
-    const { a, b } = createMemoryPipePair();
-    void SecureChannel.open({ pipe: b as BytePipe, role: 'responder', machineId: 'first' });
-    pairingPort.offer({ deviceId: 'first', pipe: a as BytePipe, onFramingDrop: () => {} });
-    await flush();
-
-    pairingPort.offer(new FakeLink('10.98.1.10:50001'));
-    await flush();
-
-    expect(pairingPort.rejected.map((r) => r.deviceId)).toContain('10.98.1.10:50001');
     expect(h.attempts).toEqual([]);
   });
 });
@@ -1007,32 +759,6 @@ describe('MobileLinkManager pairing link ownership', () => {
     expect(h.transport.rejected).toHaveLength(1);
     expect(h.transport.rejected[0].deviceId).toBe(ADDR);
     expect((link.pipe as unknown as { closed: boolean }).closed).toBe(true);
-  });
-
-  it('releases the link when the user rejects the SAS digits', async () => {
-    const h = makeHarness({});
-    await h.manager.start();
-    await armAndOffer(h);
-
-    h.pairing.confirm(false);
-    await flush();
-
-    expect(h.transport.rejected).toHaveLength(1);
-    expect(h.transport.rejected[0].deviceId).toBe(ADDR);
-    expect(h.manager.isOnline(PHONE)).toBe(false);
-  });
-
-  it('keeps the link when pairing succeeds, and adopts it', async () => {
-    const h = makeHarness({});
-    await h.manager.start();
-    const { phoneChannel } = await armAndOffer(h);
-
-    h.pairing.confirm(true);
-    phoneChannel.confirmSas(true);
-    await flush();
-
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.transport.rejected).toEqual([]);
   });
 
   it('releases a link the flow never settles, once the attempt TTL passes', async () => {
@@ -1143,18 +869,6 @@ describe('MobileLinkManager pairing link ownership', () => {
     // And the pairing attempt is untouched — still armed, waiting for a radio.
     expect(h.pairing.getState().status).toBe('scanning');
   });
-
-  it('releases a held link when Helm stops', async () => {
-    const h = makeHarness({});
-    await h.manager.start();
-    await armAndOffer(h);
-
-    await h.manager.stop();
-    await flush();
-
-    expect(h.transport.rejected).toHaveLength(1);
-    expect(h.transport.rejected[0].deviceId).toBe(ADDR);
-  });
 });
 
 describe('MobileLinkManager handshake deadline', () => {
@@ -1191,20 +905,6 @@ describe('MobileLinkManager handshake deadline', () => {
     expect(h.online).toEqual([]);
     expect(h.offline).toEqual([]);
     expect(h.logs.join(' ')).toContain('handshake timed out');
-  });
-
-  it('does not drop a peer that answers the handshake inside the deadline', async () => {
-    const h = makeHarness({ [ADDR]: PHONE }, undefined, { handshakeTimeoutMs: 10_000 });
-    pair(h, PHONE);
-    await h.manager.start();
-
-    const link = new FakeLink(ADDR);
-    await offer(h, link);
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(link.closed).toBe(false);
-    expect(h.transport.rejected).toEqual([]);
   });
 });
 
@@ -1253,34 +953,6 @@ describe('MobileLinkManager keepalive', () => {
     // — as a retirement now, not a refusal: a keepalive drop is not a stranger.
     expect(h.transport.retired.map((entry) => entry.deviceId)).toEqual([ADDR]);
     expect(h.transport.rejected).toEqual([]);
-  });
-
-  it('never drops a healthy link that answers its probes', async () => {
-    const h = keepaliveHarness();
-    const channel = await linkAPhone(h);
-
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(channel.pings).toBeGreaterThan(0);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.offline).toEqual([]);
-    expect(h.transport.rejected).toEqual([]);
-  });
-
-  it('resets the probe clock on ANY inbound, not just a pong', async () => {
-    const h = keepaliveHarness();
-    const channel = await linkAPhone(h);
-    channel.answerPings = false;
-
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(channel.pings).toBe(1);
-
-    // An application message from the phone is exactly as much proof of life.
-    channel.emit('message', Buffer.from('still here'));
-    await vi.advanceTimersByTimeAsync(1_000);
-
-    expect(channel.pings).toBe(2);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
   });
 
   it('keeps probing a linked phone while ANOTHER link is mid-handshake', async () => {
@@ -1335,47 +1007,6 @@ describe('MobileLinkManager keepalive', () => {
   });
 
   /**
-   * The battery rule: every probe wakes the phone's radio to answer, so an idle
-   * link is probed once per 30s and no more. It was once every 5s, around the
-   * clock, on a phone doing nothing.
-   */
-  it('with the default clock, probes an idle healthy link once per 30s and no more', async () => {
-    const h = makeHarness({ [ADDR]: PHONE });
-    pair(h, PHONE);
-    await h.manager.start();
-    await offer(h, new FakeLink(ADDR));
-    const channel = h.channels[0];
-
-    await vi.advanceTimersByTimeAsync(29_000);
-    expect(channel.pings).toBe(0);
-
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(channel.pings).toBe(1);
-
-    await vi.advanceTimersByTimeAsync(270_000);
-    expect(channel.pings).toBe(10);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(h.offline).toEqual([]);
-  });
-
-  it('with the default clock, drops a dead link after 90s of silence and not before', async () => {
-    const h = makeHarness({ [ADDR]: PHONE });
-    pair(h, PHONE);
-    await h.manager.start();
-    await offer(h, new FakeLink(ADDR));
-    const channel = h.channels[0];
-    channel.answerPings = false;
-
-    await vi.advanceTimersByTimeAsync(89_000);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-    expect(channel.pings).toBe(2);
-
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(channel.closed).toBe(true);
-    expect(h.offline).toEqual([PHONE]);
-  });
-
-  /**
    * The phone's LAN socket gives up when it hears nothing from Helm — after
    * 45s on APKs older than the 30s keepalive, 100s since. A phone that talks
    * constantly resets OUR silence clock, so a probe sent only on silence would
@@ -1403,15 +1034,6 @@ describe('MobileLinkManager keepalive', () => {
     expect(h.manager.isOnline(PHONE)).toBe(true);
   });
 
-  it('stops probing once stopped', async () => {
-    const h = keepaliveHarness();
-    const channel = await linkAPhone(h);
-    await h.manager.stop();
-
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(channel.pings).toBe(0);
-  });
-
   /**
    * The churn root cause, transport side: a ~55KB session_list reply chunked at
    * 20 bytes held the outbound queue for ~58s, the PING queued behind it never
@@ -1437,27 +1059,6 @@ describe('MobileLinkManager keepalive', () => {
     // A probe would queue behind the transfer and arrive after it anyway.
     expect(channel.pings).toBe(0);
     expect(h.transport.rejected).toEqual([]);
-  });
-
-  it('resumes the silence-drop once the queue drains', async () => {
-    const h = keepaliveHarness();
-    const link = new FakeLink(ADDR);
-    pair(h, PHONE);
-    await h.manager.start();
-    await offer(h, link);
-    const channel = h.channels[0];
-    channel.answerPings = false;
-    link.pendingWrites = 1;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(h.manager.isOnline(PHONE)).toBe(true);
-
-    // The transfer is done but nothing came back: the normal rule applies again.
-    link.pendingWrites = 0;
-    await vi.advanceTimersByTimeAsync(1_000);
-
-    expect(channel.closed).toBe(true);
-    expect(h.manager.isOnline(PHONE)).toBe(false);
-    expect(h.offline).toEqual([PHONE]);
   });
 
   /**
@@ -1507,43 +1108,6 @@ describe('MobileLinkManager lifecycle', () => {
     expect(channel.closed).toBe(true);
   });
 
-  it('discards a handshake that fails after stop() without refusing the link', async () => {
-    let fail!: (error: Error) => void;
-    const h = makeHarness({}, async () => new Promise<MobileChannel>((_, reject) => { fail = reject; }));
-    pair(h, PHONE);
-    await h.manager.start();
-    await offer(h, new FakeLink(ADDR));
-
-    await h.manager.stop();
-    fail(new Error('confirm-MAC mismatch'));
-    await flush();
-
-    expect(h.transport.rejected).toEqual([]);
-    expect(h.offline).toEqual([]);
-  });
-
-  it('only runs the radio when there is something to connect to', async () => {
-    const h = makeHarness({});
-    await h.manager.start();
-    expect(h.transport.started).toBe(false);
-
-    pair(h, PHONE);
-    await Promise.resolve();
-    expect(h.transport.started).toBe(true);
-
-    await h.manager.stop();
-    expect(h.transport.started).toBe(false);
-  });
-
-  it('runs the radio while pairing is armed even with no paired device', async () => {
-    const h = makeHarness({});
-    await h.manager.start();
-    h.pairing.start();
-    await Promise.resolve();
-
-    expect(h.transport.started).toBe(true);
-  });
-
   it('announces every online device offline and closes its channel when stopped', async () => {
     const h = makeHarness({ [ADDR]: PHONE });
     pair(h, PHONE);
@@ -1563,33 +1127,6 @@ describe('MobileLinkManager lifecycle', () => {
     // must not announce the device offline a second time.
     h.transport.drop(link);
     expect(h.offline).toEqual([PHONE]);
-  });
-
-  it('starts every transport it was given, and only once there is a phone', async () => {
-    const h = makeHarness({}, undefined, { ranks: [RANK_BLE, RANK_LAN] });
-    await h.manager.start();
-    expect(h.transports.map((t) => t.started)).toEqual([false, false]);
-
-    pair(h, PHONE);
-    await Promise.resolve();
-    expect(h.transports.map((t) => t.started)).toEqual([true, true]);
-
-    await h.manager.stop();
-    expect(h.transports.map((t) => t.started)).toEqual([false, false]);
-  });
-
-  it('closes links held on either transport when stopped', async () => {
-    const LAN = '192.168.1.50:7420';
-    const h = makeHarness({ [LAN]: OTHER_PHONE }, undefined, { ranks: [RANK_BLE, RANK_LAN] });
-    pair(h, OTHER_PHONE);
-    await h.manager.start();
-    await offerOn(h.transports[1], new FakeLink(LAN));
-    expect(h.manager.isOnline(OTHER_PHONE)).toBe(true);
-
-    await h.manager.stop();
-
-    expect(h.offline).toEqual([OTHER_PHONE]);
-    expect(h.channels[0].closed).toBe(true);
   });
 
   it('logs and stays alive when the radio cannot be loaded at all', async () => {

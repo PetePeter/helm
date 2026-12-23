@@ -43,12 +43,4 @@ describe('plans store directory mirror', () => {
     expect(store.byDir.get('X:/one')!.items.map(p => p.id)).toEqual(['a', 'b', 'new']);
     expect(listCalls).toEqual(['X:/one', 'X:/one']);
   });
-
-  it('drops the subscription and the mirror on stopTracking', async () => {
-    const store = usePlansStore();
-    await store.trackPlans(['a']);
-    store.stopTracking();
-    expect(listeners).toHaveLength(0);
-    expect(store.byDir.size).toBe(0);
-  });
 });

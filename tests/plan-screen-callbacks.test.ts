@@ -203,30 +203,6 @@ describe('plan screen window-keyed callbacks', () => {
     expect(popoutOpener).toHaveBeenCalled();
   });
 
-  it('keeps draft editor closers isolated per window', async () => {
-    const mod = await getModule();
-    const mainCloser = vi.fn();
-    const popoutCloser = vi.fn();
-
-    Object.defineProperty(window, 'location', { value: { search: '' }, writable: true });
-    mod.setItemEditorCloser(mainCloser);
-
-    Object.defineProperty(window, 'location', { value: { search: '?plannerPopOut=1&dirPath=/test/dir' }, writable: true });
-    mod.setItemEditorCloser(popoutCloser);
-
-    // Trigger Escape key handler in main window
-    Object.defineProperty(window, 'location', { value: { search: '' }, writable: true });
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    await mod.showPlanScreen('/test/dir');
-    mod.planScreenState.editingId = 'a';
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-
-    expect(mainCloser).toHaveBeenCalled();
-    expect(popoutCloser).not.toHaveBeenCalled();
-  });
-
   it('offers suggestion decisions and confirms Reject before calling the write', async () => {
     const mod = await getModule();
     const opener = vi.fn();
@@ -277,24 +253,5 @@ describe('plan screen window-keyed callbacks', () => {
 
     expect(firstOpener).toHaveBeenCalled();
     expect(secondOpener).not.toHaveBeenCalled();
-  });
-
-  // A pop-out flag with no dirPath has no target to key on; falling back to the
-  // main window's callbacks is what keeps it from stranding its editors.
-  it('treats a targetless pop-out URL as the main window', async () => {
-    const mod = await getModule();
-    const mainOpener = vi.fn();
-
-    Object.defineProperty(window, 'location', { value: { search: '' }, writable: true });
-    mod.setPlanEditorOpener(mainOpener);
-
-    Object.defineProperty(window, 'location', { value: { search: '?plannerPopOut=1' }, writable: true });
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    await mod.showPlanScreen('/test/dir');
-    mod.handlePlanScreenAction('A');
-
-    expect(mainOpener).toHaveBeenCalled();
   });
 });

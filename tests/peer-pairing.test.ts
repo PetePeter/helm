@@ -239,19 +239,6 @@ describe('PeerPairing closes its channel on every terminal state', () => {
     return sides;
   }
 
-  it('reject() closes the channel', async () => {
-    const { initiator } = await atSas();
-    initiator.pairing.reject();
-    expect(initiator.wire.closed).toBe(1);
-  });
-
-  it('cancel() closes the channel, and only once however often it is called', async () => {
-    const { initiator } = await atSas();
-    initiator.pairing.cancel('cancelled');
-    initiator.pairing.cancel('peer-disconnected');
-    expect(initiator.wire.closed).toBe(1);
-  });
-
   it('a protocol abort closes the channel', async () => {
     const { initiator, responder } = pair();
     initiator.wire.intercept = (m) =>

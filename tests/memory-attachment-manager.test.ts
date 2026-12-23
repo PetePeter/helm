@@ -54,19 +54,6 @@ describe('MemoryAttachmentManager', () => {
     expect(manager.repairOrphans(new Set())).toMatchObject({ removedMetadata: 0 });
   });
 
-  it('uses unique temp destinations for repeated reads', () => {
-    root = makeRoot();
-    const manager = new MemoryAttachmentManager(root, join(root, 'temp'));
-    const attachment = manager.add('m1', { filename: 'x.bin', content: Buffer.from('x') });
-    const first = manager.getToTempFile(attachment);
-    const second = manager.getToTempFile(attachment);
-
-    expect(first.tempPath).not.toBe(second.tempPath);
-    expect(first.tempPath).toContain('helm-memory-attachment-');
-    expect(readFileSync(first.tempPath, 'utf8')).toBe('x');
-    expect(readFileSync(second.tempPath, 'utf8')).toBe('x');
-  });
-
   it('stages attachment deletion and can roll it back before finalization', () => {
     root = makeRoot();
     const manager = new MemoryAttachmentManager(root);

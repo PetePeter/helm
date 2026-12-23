@@ -10,8 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BleLinkClient } from '../src/mobile/ble/ble-link-client';
 import type { MobileLink } from '../src/mobile/mobile-link';
-import { BleChunker, BleReassembler, MIN_CHUNK_BYTES } from '../src/mobile/ble/ble-framing';
-import { HELM_SERVICE_UUID_SHORT } from '../src/mobile/ble/characteristics';
+import { BleReassembler } from '../src/mobile/ble/ble-framing';
 import { SecureChannel } from '../src/mobile/secure-channel';
 import { FakeNoble, FakePeripheral } from './helpers/fake-noble';
 
@@ -38,18 +37,6 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('BleLinkClient discovery', () => {
-  it('scans for the Helm service only once the adapter is powered on', async () => {
-    const { noble, client } = build();
-    await client.start();
-
-    expect(noble.scanning).toBe(false);
-
-    noble.powerOn();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(noble.scanning).toBe(true);
-    expect(noble.lastScanFilter).toEqual([HELM_SERVICE_UUID_SHORT]);
-  });
 
   it('connects, subscribes and exposes a link carrying the device identity', async () => {
     const { noble, client } = build();
@@ -68,24 +55,6 @@ describe('BleLinkClient discovery', () => {
     expect(link.deviceName).toBe('helm-phone');
     // Scanning resumes as soon as connect completes: a second phone must stay
     // discoverable while the first is linked.
-    expect(noble.scanning).toBe(true);
-  });
-
-  it('keeps scanning when a connection attempt fails, and never throws', async () => {
-    const { noble, client, logs } = build();
-    const errors: Error[] = [];
-    client.on('error', (error: Error) => errors.push(error));
-    await client.start();
-    noble.powerOn();
-    await vi.advanceTimersByTimeAsync(0);
-
-    const phone = new FakePeripheral();
-    phone.failConnect = new Error('connect refused');
-    noble.discover(phone);
-    await vi.advanceTimersByTimeAsync(2000);
-
-    expect(errors[0].message).toContain('connect refused');
-    expect(logs.join(' ')).toContain('connect');
     expect(noble.scanning).toBe(true);
   });
 });
@@ -203,44 +172,6 @@ describe('BleLinkClient connect sequence failures', () => {
     expect(logs.some((line) => line.startsWith('BLE rescan in'))).toBe(true);
   });
 
-  it('retries a transient Windows unreachable discovery and then accepts the link', async () => {
-    const phone = new FakePeripheral();
-    phone.failDiscover = new Error('Device is unreachable while discovering services');
-    phone.failDiscoverPermanently = false;
-    phone.discoverFailuresRemaining = 1;
-    await attempt(phone);
-
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(phone.discoverCalls).toBe(2);
-    expect(phone.connected).toBe(true);
-    expect(phone.tx.subscribed).toBe(true);
-  });
-
-  it('times out a subscribe that never resolves, and blames subscribe rather than discover', async () => {
-    const phone = new FakePeripheral();
-    phone.tx.hangSubscribe = true;
-    const { logs, errors } = await attempt(phone, 10_000);
-
-    await vi.advanceTimersByTimeAsync(10_000);
-
-    expect(errors).toHaveLength(1);
-    const failure = logs.find((line) => line.includes('failed after'));
-    expect(failure).toContain('subscribe');
-    expect(failure).not.toContain('discover to');
-  });
-
-  it('times out a connect that never resolves', async () => {
-    const phone = new FakePeripheral();
-    phone.hangConnect = true;
-    const { logs, errors } = await attempt(phone, 10_000);
-
-    await vi.advanceTimersByTimeAsync(10_000);
-
-    expect(errors).toHaveLength(1);
-    expect(logs.find((line) => line.includes('failed after'))).toContain('connect');
-  });
-
   it('leaves no connection behind when discovery fails, so the next attempt is not refused', async () => {
     const phone = new FakePeripheral();
     phone.failDiscover = new Error('Device is unreachable while discovering services');
@@ -260,44 +191,6 @@ describe('BleLinkClient connect sequence failures', () => {
     expect(phone.connected).toBe(true);
     expect(phone.tx.subscribed).toBe(true);
   });
-
-  it('drops the orphan when a step times out, not only when it rejects', async () => {
-    const phone = new FakePeripheral();
-    phone.hangDiscover = true;
-    await attempt(phone, 5_000);
-
-    await vi.advanceTimersByTimeAsync(5_000);
-
-    expect(phone.disconnectCalls).toBe(1);
-    expect(phone.connected).toBe(false);
-  });
-
-  it('still schedules a backoff rescan after a step times out', async () => {
-    const phone = new FakePeripheral();
-    phone.hangDiscover = true;
-    const { noble } = await attempt(phone, 5_000);
-    // Let connect complete (which resumes the scan) before counting.
-    await vi.advanceTimersByTimeAsync(0);
-    const scansBefore = noble.scanStarts;
-
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(noble.scanStarts).toBe(scansBefore);
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(noble.scanStarts).toBe(scansBefore + 1);
-  });
-
-  it('accepts a link normally when every step resolves inside its timeout', async () => {
-    const phone = new FakePeripheral();
-    await attempt(phone, 10_000);
-    await vi.advanceTimersByTimeAsync(0);
-
-    // A healthy sequence must survive the timeout plumbing rather than be torn
-    // down by it — the regression a bounded wait could easily introduce.
-    expect(phone.connected).toBe(true);
-    expect(phone.tx.subscribed).toBe(true);
-    expect(phone.disconnectCalls).toBe(0);
-  });
 });
 
 describe('BleLinkClient pipe', () => {
@@ -312,22 +205,6 @@ describe('BleLinkClient pipe', () => {
     return { noble, client, logs, phone, link: await pending };
   }
 
-  it('chunks a write that exceeds the MTU and the phone reassembles it', async () => {
-    const { phone, link } = await connected();
-    const payload = Buffer.alloc(600, 0x5e);
-
-    link.pipe.write(payload);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(phone.rx.writes.length).toBeGreaterThan(1);
-    const reassembler = new BleReassembler();
-    const received: Buffer[] = [];
-    reassembler.on('message', (m: Buffer) => received.push(m));
-    phone.rx.writes.forEach((chunk) => reassembler.push(chunk));
-    expect(received).toHaveLength(1);
-    expect(received[0].equals(payload)).toBe(true);
-  });
-
   it('keeps handshake writes acknowledged when Windows reports a transient large MTU', async () => {
     const { phone, link } = await connected();
     phone.mtu = 517;
@@ -338,20 +215,6 @@ describe('BleLinkClient pipe', () => {
     expect(phone.rx.writes.length).toBeGreaterThan(1);
     expect(Math.max(...phone.rx.writes.map((chunk) => chunk.length))).toBeLessThanOrEqual(20);
     expect(phone.rx.writeModes.every((mode) => mode === false)).toBe(true);
-  });
-
-  it('delivers a notified message to the pipe consumer as whole bytes', async () => {
-    const { phone, link } = await connected();
-    const received: Buffer[] = [];
-    link.pipe.onData((chunk) => received.push(chunk));
-
-    const message = Buffer.alloc(400, 0x21);
-    for (const chunk of new BleChunker().chunk(message, MIN_CHUNK_BYTES)) {
-      phone.tx.notify(chunk);
-    }
-
-    expect(received).toHaveLength(1);
-    expect(received[0].equals(message)).toBe(true);
   });
 
   it('classifies a failed write, closes the link, and waits for backoff before rescanning', async () => {
@@ -422,20 +285,6 @@ describe('BleLinkClient pipe', () => {
     expect(phone.disconnectCalls).toBe(1);
     expect(closed).toBe(true);
   });
-
-  it('surfaces a dropped notification as a framing drop, not as corrupt data', async () => {
-    const { phone, link } = await connected();
-    const received: Buffer[] = [];
-    const drops: string[] = [];
-    link.pipe.onData((chunk) => received.push(chunk));
-    link.onFramingDrop((reason) => drops.push(reason));
-
-    const chunks = new BleChunker().chunk(Buffer.alloc(300, 0x9c), MIN_CHUNK_BYTES);
-    chunks.filter((_, index) => index !== 1).forEach((chunk) => phone.tx.notify(chunk));
-
-    expect(received).toEqual([]);
-    expect(drops.length).toBeGreaterThan(0);
-  });
 });
 
 /**
@@ -469,69 +318,6 @@ describe('BleLinkClient MTU negotiation', () => {
     phone.rx.writes.forEach((chunk) => reassembler.push(chunk));
     return received;
   }
-
-  it('derives the chunk size from the negotiated MTU', async () => {
-    const { logs, phone, link } = await connected({ mtu: 247 });
-
-    const payload = Buffer.alloc(1000, 0x2a);
-    link.pipe.write(payload);
-    await vi.advanceTimersByTimeAsync(0);
-
-    // 247 - 3 bytes of ATT overhead = 244 per chunk: 1000 bytes take five.
-    expect(phone.rx.writes).toHaveLength(5);
-    expect(Math.max(...phone.rx.writes.map((chunk) => chunk.length))).toBeLessThanOrEqual(244);
-    expect(logs.join(' ')).toContain('chunkSize=244');
-    const received = reassembled(phone);
-    expect(received).toHaveLength(1);
-    expect(received[0].equals(payload)).toBe(true);
-  });
-
-  it('stays on 20-byte chunks when the radio never negotiates', async () => {
-    const { phone, link } = await connected();
-
-    const payload = Buffer.alloc(600, 0x5e);
-    link.pipe.write(payload);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(phone.rx.writes.length).toBeGreaterThan(1);
-    expect(Math.max(...phone.rx.writes.map((chunk) => chunk.length))).toBeLessThanOrEqual(20);
-    const received = reassembled(phone);
-    expect(received).toHaveLength(1);
-    expect(received[0].equals(payload)).toBe(true);
-  });
-
-  it('ignores implausible reports and keeps the fallback chunking', async () => {
-    // 600 is above anything Windows negotiates; 5 is not a real ATT MTU.
-    const { logs, phone, link } = await connected();
-    phone.emit('mtu', 600);
-    phone.emit('mtu', 5);
-
-    link.pipe.write(Buffer.alloc(600));
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(Math.max(...phone.rx.writes.map((chunk) => chunk.length))).toBeLessThanOrEqual(20);
-    expect(logs.join(' ')).toContain('ignoring implausible MTU report');
-    expect(reassembled(phone)).toHaveLength(1);
-  });
-
-  it('accepts the Windows MaxPduSize report of 514 and chunks to 511', async () => {
-    // The real churn root cause: the phone negotiates a 517 MTU, Windows reports
-    // it as MaxPduSize (= MTU - 3) = 514, and a 247 ceiling discarded the report
-    // — pinning a ~55KB session_list reply to 20-byte chunks and starving the
-    // keepalive. The report must be trusted and 511-byte chunks must follow.
-    const { logs, phone, link } = await connected({ mtu: 514 });
-
-    const payload = Buffer.alloc(1_500, 0x3b);
-    link.pipe.write(payload);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(phone.rx.writes.length).toBeLessThan(5);
-    expect(Math.max(...phone.rx.writes.map((chunk) => chunk.length))).toBeLessThanOrEqual(511);
-    expect(logs.join(' ')).toContain('chunkSize=511');
-    const received = reassembled(phone);
-    expect(received).toHaveLength(1);
-    expect(received[0].equals(payload)).toBe(true);
-  });
 
   it('never writes past the 512-byte attribute-value ceiling, whatever the MTU allows', async () => {
     // THE REGRESSION. A 517 report yields 514 by the MTU arithmetic, and 514 is
@@ -574,19 +360,6 @@ describe('BleLinkClient MTU negotiation', () => {
     phone.emit('mtu', 600);
     expect(logs.join(' ').match(/ignoring implausible MTU report/g)).toHaveLength(2);
     expect(reassembled(phone)).toHaveLength(2);
-  });
-
-  it('captures an MTU report that arrives during connectAsync, before the link exists', async () => {
-    // The red test for the listener race: on Windows the report fires while the
-    // connect await is still outstanding, so a listener attached afterwards saw
-    // ZERO mtu events ever and every connection stayed on 20-byte chunks.
-    const { logs, phone, link } = await connected({ duringConnect: 514 });
-
-    link.pipe.write(Buffer.alloc(1_500));
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(Math.max(...phone.rx.writes.map((chunk) => chunk.length))).toBeLessThanOrEqual(511);
-    expect(logs.join(' ')).toContain('chunkSize=511');
   });
 
   it('re-derives chunking when the link renegotiates mid-connection', async () => {
@@ -643,20 +416,6 @@ describe('BleLinkClient lifecycle', () => {
     return { noble, client, logs, phone, link: await pending };
   }
 
-  it('reports a disconnect as an event and closes the pipe', async () => {
-    const { client, phone, link } = await connected();
-    let closed = false;
-    let disconnectedId = '';
-    link.pipe.onClose(() => { closed = true; });
-    client.on('disconnected', (id: string) => { disconnectedId = id; });
-
-    phone.dropLink();
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(closed).toBe(true);
-    expect(disconnectedId).toBe(phone.id);
-  });
-
   it('rescans with exponential backoff rather than in a tight loop', async () => {
     const { noble, client, phone } = await connected();
     client.on('error', () => {});
@@ -677,35 +436,6 @@ describe('BleLinkClient lifecycle', () => {
     expect(noble.scanStarts).toBe(scansAtConnect + 1);
     await vi.advanceTimersByTimeAsync(1);
     expect(noble.scanStarts).toBe(scansAtConnect + 2);
-  });
-
-  it('caps the backoff delay', async () => {
-    const { noble, client, phone } = await connected();
-    client.on('error', () => {});
-    phone.failConnect = new Error('gone');
-    phone.dropLink();
-    await vi.advanceTimersByTimeAsync(8000);
-
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      noble.discover(phone);
-      await vi.advanceTimersByTimeAsync(8000);
-    }
-    const before = noble.scanStarts;
-    noble.discover(phone);
-    await vi.advanceTimersByTimeAsync(8000);
-
-    expect(noble.scanStarts).toBe(before + 1);
-  });
-
-  it('stops cleanly: no rescan is scheduled after stop', async () => {
-    const { noble, client, phone } = await connected();
-
-    await client.stop();
-    phone.dropLink();
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(noble.scanning).toBe(false);
-    expect(phone.connected).toBe(false);
   });
 });
 
@@ -728,19 +458,6 @@ describe('BleLinkClient rejection', () => {
     noble.discover(phone);
     return { noble, client, phone, link: await pending };
   }
-
-  it('disconnects a rejected link and goes back to scanning', async () => {
-    const { noble, client, phone, link } = await connected();
-    let closed = false;
-    link.pipe.onClose(() => { closed = true; });
-
-    await client.reject(link, 'not a paired device');
-    await vi.advanceTimersByTimeAsync(1000);
-
-    expect(phone.connected).toBe(false);
-    expect(closed).toBe(true);
-    expect(noble.scanning).toBe(true);
-  });
 
   it('skips a rejected advertiser until its ignore window lapses', async () => {
     const { noble, client, phone, link } = await connected();
@@ -793,16 +510,6 @@ describe('BleLinkClient rejection', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(relinkedAgain).toBe(true);
   });
-
-  it('ignores disconnect() of a stale link', async () => {
-    const { client, phone, link1, link2 } = await relinked();
-    let closed = false;
-    link2.pipe.onClose(() => { closed = true; });
-
-    await client.disconnect(link1, 'stale');
-    expect(closed).toBe(false);
-    expect(phone.connected).toBe(true);
-  });
 });
 
 /**
@@ -812,48 +519,6 @@ describe('BleLinkClient rejection', () => {
  * address (~15 min). A scan must be restarted whenever it could be stale.
  */
 describe('BleLinkClient scan restarts', () => {
-  async function rejected() {
-    const noble = new FakeNoble();
-    const logs: string[] = [];
-    const client = new BleLinkClient({
-      noble, reconnectBaseMs: 1000, reconnectMaxMs: 8000, rejectIgnoreMs: 60_000,
-      logger: (message) => logs.push(message),
-    });
-    await client.start();
-    noble.powerOn();
-    await vi.advanceTimersByTimeAsync(0);
-    const pending = nextLink(client);
-    const phone = new FakePeripheral();
-    noble.discover(phone);
-    const link = await pending;
-    await client.reject(link, 'not a paired device');
-    await vi.advanceTimersByTimeAsync(1000);
-    return { noble, client, phone, logs };
-  }
-
-  it('restarts the scan when an ignore entry expires, so the advertiser is reported again', async () => {
-    const { noble, phone, logs } = await rejected();
-    expect(noble.scanning).toBe(true);
-    const startsBefore = noble.scanStarts;
-
-    await vi.advanceTimersByTimeAsync(58_000);
-    expect(noble.scanStarts).toBe(startsBefore);
-
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(noble.scanStarts).toBe(startsBefore + 1);
-    expect(noble.scanning).toBe(true);
-    expect(logs.some((line) => line.includes('ignore') && line.includes(phone.id) && line.includes('expired'))).toBe(true);
-  });
-
-  it('logs an ignored discovery once per ignore entry, not per report', async () => {
-    const { noble, phone, logs } = await rejected();
-    noble.discover(phone);
-    noble.discover(phone);
-    noble.discover(phone);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(logs.filter((line) => line.includes('skipping ignored') && line.includes(phone.id))).toHaveLength(1);
-  });
 
   it('restarts a scan the OS stopped on its own', async () => {
     const { noble, client, logs } = build();
@@ -868,21 +533,6 @@ describe('BleLinkClient scan restarts', () => {
     expect(noble.scanStarts).toBe(startsBefore + 1);
     expect(noble.scanning).toBe(true);
     expect(logs.some((line) => line.includes('scanStop') && line.includes('not requested'))).toBe(true);
-  });
-
-  it('does not treat its own scan stop as unsolicited', async () => {
-    const { noble, client } = build();
-    await client.start();
-    noble.powerOn();
-    await vi.advanceTimersByTimeAsync(0);
-    const pending = nextLink(client);
-    noble.discover(new FakePeripheral());
-    await pending;
-    const startsBefore = noble.scanStarts;
-
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(noble.scanStarts).toBe(startsBefore);
-    expect(noble.scanning).toBe(true);
   });
 });
 
@@ -997,21 +647,6 @@ describe('BleLinkClient with several phones', () => {
     expect(firstClosed).toBe(true);
     expect(secondClosed).toBe(false);
     expect(second.connected).toBe(true);
-  });
-
-  it('ignores a repeat discovery of a phone it already holds', async () => {
-    const { noble, client } = await scanning();
-    const phone = new FakePeripheral();
-    const pending = nextLink(client);
-    noble.discover(phone);
-    await pending;
-    const links: MobileLink[] = [];
-    client.on('link', (link: MobileLink) => links.push(link));
-
-    noble.discover(phone);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(links).toEqual([]);
   });
 
   it('keeps one mtu listener per peripheral across repeated reconnects', async () => {

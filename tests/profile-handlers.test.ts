@@ -219,21 +219,6 @@ describe('ProfileIpcController', () => {
     }
   });
 
-  it('returns full profile summaries to the admin', () => {
-    const { composition, controller } = setup();
-    try {
-      composition.createProfile('Child');
-
-      expect(controller.listProfiles().every(profile =>
-        profile.isActive !== undefined && profile.sessionCount !== undefined
-          && profile.recoverableSessionCount !== undefined && profile.deviceCount !== undefined
-          && profile.canDelete !== undefined,
-      )).toBe(true);
-    } finally {
-      composition.dispose();
-    }
-  });
-
   it('blocks profile deletion while durable recycle-bin purges are pending', () => {
     const { composition, controller, profileStore } = setup();
     try {

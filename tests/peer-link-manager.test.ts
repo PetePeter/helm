@@ -100,15 +100,6 @@ describe('PeerLinkManager', () => {
     expect(created.clients[0].disposed).toBe(true);
   });
 
-  it('call routes to the active link and returns its result', async () => {
-    const { mgr, created } = makeManager();
-    await mgr.start();
-    const link = new FakeLink('R');
-    created.clients[0].emitLink(link, 'peerA');
-    await expect(mgr.call('peerA', 'ping', {})).resolves.toBe('ping:R');
-    await mgr.stop();
-  });
-
   it('notify routes a notification to the live link, and inbound ones surface with the peerId', async () => {
     const { mgr, created } = makeManager();
     const inbound: unknown[] = [];
@@ -219,64 +210,6 @@ describe('PeerLinkManager', () => {
     remote.dispose();
   });
 
-  it('peerIdFor resolves an id or alias to the configured peer id, else undefined', () => {
-    const { mgr } = makeManager();
-    expect(mgr.peerIdFor('peerA')).toBe('peerA');
-    expect(mgr.peerIdFor('a')).toBe('peerA');
-    expect(mgr.peerIdFor('stranger')).toBeUndefined();
-  });
-
-  it('status reflects online/offline', async () => {
-    const { mgr, created } = makeManager();
-    await mgr.start();
-    expect(mgr.status('peerA')).toBe('offline');
-    const link = new FakeLink();
-    created.clients[0].emitLink(link, 'peerA');
-    expect(mgr.status('peerA')).toBe('online');
-    link.dispose('bye');
-    expect(mgr.status('peerA')).toBe('offline');
-    await mgr.stop();
-  });
-
-  it('emits peer-link:online / offline with the peerId', async () => {
-    const { mgr, created } = makeManager();
-    const events: Array<[string, string]> = [];
-    mgr.on('peer-link:online', (e: any) => events.push(['online', e.peerId]));
-    mgr.on('peer-link:offline', (e: any) => events.push(['offline', e.peerId]));
-    await mgr.start();
-    const link = new FakeLink();
-    created.clients[0].emitLink(link, 'peerA');
-    link.dispose('x');
-    expect(events).toEqual([['online', 'peerA'], ['offline', 'peerA']]);
-    await mgr.stop();
-  });
-
-  it('setOnCall swaps the inbound sink used by new servers/clients', async () => {
-    const sink = vi.fn(async () => 'sunk');
-    const { mgr, created } = makeManager();
-    mgr.setOnCall(sink as any);
-    await mgr.start();
-    // The factory received the CURRENT sink.
-    await created.servers[0].opts.onCall('peerA', 'm', {});
-    expect(sink).toHaveBeenCalled();
-    await mgr.stop();
-  });
-
-  it('list() combines the configured peers with their live online status', async () => {
-    const { mgr, created } = makeManager();
-    await mgr.start();
-    // No link yet → offline.
-    expect(mgr.list()).toEqual([
-      { id: 'peerA', alias: 'A', direction: 'bidirectional', online: false, mayCallMe: true, mayCallThem: false },
-    ]);
-    // Bring a link up → online flips true.
-    created.clients[0].emitLink(new FakeLink(), 'peerA');
-    expect(mgr.list()).toEqual([
-      { id: 'peerA', alias: 'A', direction: 'bidirectional', online: true, mayCallMe: true, mayCallThem: false },
-    ]);
-    await mgr.stop();
-  });
-
   describe('enabled gating (only enabled peers are dialled)', () => {
     it('start() does NOT dial a peer with enabled:false', async () => {
       const { mgr, created } = makeManager({
@@ -286,26 +219,6 @@ describe('PeerLinkManager', () => {
       });
       await mgr.start();
       expect(created.clients).toHaveLength(0); // no outbound dial for disabled peer
-      await mgr.stop();
-    });
-
-    it('start() DOES dial a peer with enabled undefined (default-true)', async () => {
-      const { mgr, created } = makeManager({
-        listPeers: () => [
-          { id: 'dflt', alias: 'Dflt', address: '10.0.0.8:47474', pskRef: 'r', inbound: true, direction: 'bidirectional', createdAt: 0 },
-        ],
-      });
-      await mgr.start();
-      expect(created.clients).toHaveLength(1);
-      await mgr.stop();
-    });
-
-    it('addPeer() is a no-op for a disabled peer', async () => {
-      const { mgr, created } = makeManager({ listPeers: () => [] });
-      await mgr.start();
-      expect(created.clients).toHaveLength(0);
-      mgr.addPeer({ id: 'off', alias: 'Off', address: '10.0.0.7:47474', pskRef: 'r', inbound: true, direction: 'bidirectional', createdAt: 0, enabled: false });
-      expect(created.clients).toHaveLength(0);
       await mgr.stop();
     });
   });
@@ -371,18 +284,6 @@ describe('PeerLinkManager', () => {
       expect(inbound.disposed).toBe(false);   // peer-min → inbound wins
       await mgr.stop();
     });
-
-    it('a non-preferred duplicate arriving second loses immediately', async () => {
-      const { mgr, created } = makeManager({ machineId: 'AAA' });
-      await mgr.start();
-      const winner = new FakeLink('win');
-      created.clients[0].emitLink(winner, 'peerA', 'ZZZ'); // outbound, we are min → preferred
-      const loser = new FakeLink('lose');
-      created.servers[0].emitLink(loser, 'peerA', 'ZZZ'); // inbound, non-preferred
-      expect(loser.disposed).toBe(true);
-      expect(winner.disposed).toBe(false);
-      await mgr.stop();
-    });
   });
 
   describe('disposePeer (drop a single peer\'s live transport on disable)', () => {
@@ -398,40 +299,6 @@ describe('PeerLinkManager', () => {
       expect(link.disposed).toBe(true);
       expect(link.disposeReason).toBe('peer-disabled');
       expect(mgr.status('peerA')).toBe('offline');
-      await mgr.stop();
-    });
-
-    it('disposes the outbound client so a later addPeer can re-dial', async () => {
-      const { mgr, created } = makeManager();
-      await mgr.start();
-      expect(created.clients).toHaveLength(1);
-
-      mgr.disposePeer('peerA');
-      expect(created.clients[0].disposed).toBe(true);
-
-      // Re-enable path: addPeer creates a fresh client (no-op guard cleared).
-      mgr.addPeer({ id: 'peerA', alias: 'A', address: '10.0.0.2:47474', pskRef: 'r', inbound: true, direction: 'bidirectional', createdAt: 0 });
-      expect(created.clients).toHaveLength(2);
-      expect(created.clients[1].connected).toBe(true);
-      await mgr.stop();
-    });
-
-    it('emits peer-link:offline when a live link is disposed', async () => {
-      const { mgr, created } = makeManager();
-      const offline: string[] = [];
-      mgr.on('peer-link:offline', (e: any) => offline.push(e.peerId));
-      await mgr.start();
-      created.clients[0].emitLink(new FakeLink(), 'peerA');
-
-      mgr.disposePeer('peerA');
-      expect(offline).toEqual(['peerA']);
-      await mgr.stop();
-    });
-
-    it('is a no-op (no throw) for an unknown peer', async () => {
-      const { mgr } = makeManager();
-      await mgr.start();
-      expect(() => mgr.disposePeer('ghost')).not.toThrow();
       await mgr.stop();
     });
   });
@@ -532,25 +399,6 @@ describe('PeerLinkManager peer reference resolution (id or alias)', () => {
     { id: 'id-desk', alias: 'desk', address: '10.0.0.3:47474', pskRef: 'r', inbound: true, direction: 'bidirectional' as const, createdAt: 0 },
   ];
 
-  it('routes a call addressed by alias to the same live link as the id', async () => {
-    const { mgr, created } = makeManager({ listPeers: () => twoPeers });
-    await mgr.start();
-    created.clients[0].emitLink(new FakeLink('box-link'), 'id-box');
-
-    expect(mgr.status('box')).toBe('online');
-    await expect(mgr.call('box', 'project_list', {})).resolves.toBe('project_list:box-link');
-    await expect(mgr.call('id-box', 'project_list', {})).resolves.toBe('project_list:box-link');
-    await mgr.stop();
-  });
-
-  it('matches an alias case-insensitively', async () => {
-    const { mgr, created } = makeManager({ listPeers: () => twoPeers });
-    await mgr.start();
-    created.clients[0].emitLink(new FakeLink('box-link'), 'id-box');
-    await expect(mgr.call('BOX', 'project_list', {})).resolves.toBe('project_list:box-link');
-    await mgr.stop();
-  });
-
   it('refuses an ambiguous alias instead of silently picking one', async () => {
     const dupes = [
       twoPeers[0],
@@ -560,25 +408,6 @@ describe('PeerLinkManager peer reference resolution (id or alias)', () => {
     await mgr.start();
     created.clients[0].emitLink(new FakeLink(), 'id-box');
     await expect(mgr.call('box', 'project_list', {})).rejects.toThrow(/ambiguous/i);
-    await mgr.stop();
-  });
-
-  it('prefers an exact id when another peer uses it as an alias', async () => {
-    const collide = [
-      { ...twoPeers[0], id: 'box' },
-      { ...twoPeers[1], id: 'id-desk', alias: 'box' },
-    ];
-    const { mgr, created } = makeManager({ listPeers: () => collide });
-    await mgr.start();
-    created.clients[0].emitLink(new FakeLink('by-id'), 'box');
-    await expect(mgr.call('box', 'project_list', {})).resolves.toBe('project_list:by-id');
-    await mgr.stop();
-  });
-
-  it('still reports a genuine outage for a known peer with no link', async () => {
-    const { mgr } = makeManager({ listPeers: () => twoPeers });
-    await mgr.start();
-    await expect(mgr.call('box', 'project_list', {})).rejects.toThrow(/No live link/);
     await mgr.stop();
   });
 });

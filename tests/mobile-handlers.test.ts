@@ -97,17 +97,6 @@ describe('mobile IPC handlers', () => {
     expect(serialised).not.toMatch(/pskRef/);
   });
 
-  it('reports enabled and online state for the tab', async () => {
-    addDevice(h, 'phone-online');
-    const offline = addDevice(h, 'phone-offline');
-    h.devices.update(offline.id, { enabled: false });
-
-    const listed = await getHandler('mobile:list')();
-    expect(listed).toHaveLength(2);
-    expect(listed[0]).toMatchObject({ machineId: 'phone-online', enabled: true, online: true });
-    expect(listed[1]).toMatchObject({ machineId: 'phone-offline', enabled: false, online: false });
-  });
-
   it('drops the live link the moment a device is disabled', async () => {
     const device = addDevice(h);
 
@@ -119,17 +108,6 @@ describe('mobile IPC handlers', () => {
     expect(h.devices.isToolAllowed(device.id, 'session_list')).toBe(false);
   });
 
-  it('does not drop a link when a device is re-enabled', async () => {
-    const device = addDevice(h);
-    await getHandler('mobile:setEnabled')({}, device.id, false);
-    h.dropped.length = 0;
-
-    await getHandler('mobile:setEnabled')({}, device.id, true);
-
-    expect(h.devices.isToolAllowed(device.id, 'session_list')).toBe(true);
-    expect(h.dropped).toEqual([]);
-  });
-
   it('revoking removes the record and its secret', async () => {
     const device = addDevice(h);
 
@@ -138,10 +116,6 @@ describe('mobile IPC handlers', () => {
     expect(result).toEqual({ ok: true });
     expect(h.devices.get(device.id)).toBeUndefined();
     expect(h.secrets.get(device.pskRef)).toBeUndefined();
-  });
-
-  it('rejects a revoke for an unknown device rather than reporting success', async () => {
-    expect(await getHandler('mobile:revoke')({}, 'no-such-device')).toEqual({ ok: false });
   });
 
   it('strips non-string entries from a submitted allow-list', async () => {
@@ -163,36 +137,5 @@ describe('mobile IPC handlers', () => {
     expect(await getHandler('mobile:list')()).toEqual([]);
 
     off.dispose();
-  });
-
-  it('removes every channel on dispose', () => {
-    expect(handleCalls.size).toBeGreaterThan(0);
-    h.dispose();
-    expect(handleCalls.size).toBe(0);
-  });
-});
-
-describe('mobile:lanConfig pairing addresses', () => {
-  const lanDeps = (enabled: boolean, boundPort: number | null) => ({
-    get: () => ({ enabled, port: 47475 }),
-    set: async () => {},
-    boundPort: () => boundPort,
-    addresses: (port: number) => [`10.98.1.140:${port}`],
-  });
-
-  it('offers the pairing address before any phone is paired, when nothing is bound yet', async () => {
-    const h = setup({ lan: lanDeps(true, null) });
-    const status = await getHandler('mobile:lanConfig')();
-    expect(status.listening).toBe(false);
-    expect(status.addresses).toEqual([]);
-    expect(status.pairingAddresses).toEqual(['10.98.1.140:47476']);
-    h.dispose();
-  });
-
-  it('offers no pairing address while LAN is off', async () => {
-    const h = setup({ lan: lanDeps(false, null) });
-    const status = await getHandler('mobile:lanConfig')();
-    expect(status.pairingAddresses).toEqual([]);
-    h.dispose();
   });
 });

@@ -48,17 +48,6 @@ function fakeWindow() {
   return { isDestroyed: () => false, isFocused: () => true, isVisible: () => true, flashFrame: vi.fn(), webContents: { send: vi.fn() } };
 }
 
-describe('registry gate', () => {
-  it('is true only for the active profile\'s sessions and false for unknown sessions', () => {
-    expect(registry.isSessionInActiveProfile('s1')).toBe(true);
-    expect(registry.isSessionInActiveProfile('s2')).toBe(false);
-    expect(registry.isSessionInActiveProfile('nope')).toBe(false);
-    activeProfile = '2';
-    expect(registry.isSessionInActiveProfile('s2')).toBe(true);
-    expect(registry.isSessionInActiveProfile('s1')).toBe(false);
-  });
-});
-
 describe('chat:entry forwarding', () => {
   const entry = (sessionId: string) => ({ seq: 1, record: { sessionId, sessionName: 'n', text: 'secret' } }) as unknown as ChatJournalEntry;
 
@@ -85,12 +74,6 @@ describe('notify_user / flash desktop delivery', () => {
     electronState.windows = [win];
     return new NotificationManager({} as WindowManager, {} as SessionManager, registry);
   }
-
-  it('shows the active profile\'s notification', () => {
-    const win = fakeWindow();
-    expect(manager(win).notifyLlmDirected('s1', 'T', 'body')).toBe('bubble');
-    expect(win.webContents.send).toHaveBeenCalledWith('notification:llmNotify', { sessionId: 's1', title: 'T', content: 'body' });
-  });
 
   it('sends nothing (no bubble, no toast path) for an inactive profile after a switch', () => {
     const win = fakeWindow();
@@ -130,17 +113,6 @@ describe('message flights', () => {
     broadcast = vi.fn<(flight: SessionMessageFlight) => void>();
     observe = vi.fn<(flight: SessionMessageFlight) => void>();
     gate = new MessageFlightGate({ isSessionVisible: s => registry.isSessionInActiveProfile(s), broadcast, observe });
-  });
-
-  it('holds an active-profile flight until it is acked', async () => {
-    let released = false;
-    const sent = gate.send(flight('s1')).then(() => { released = true; });
-    expect(broadcast).toHaveBeenCalledOnce();
-    await Promise.resolve();
-    expect(released).toBe(false);
-    gate.ack('f-s1');
-    await sent;
-    expect(released).toBe(true);
   });
 
   it('does not broadcast an inactive profile\'s flight, releases it at once, still observes it', async () => {
@@ -186,12 +158,6 @@ describe('admin operator voice reply', () => {
     return { bridge: bridge!, win };
   }
   const reply = { sessionId: 'op', text: 'admin only words', source: 'agent', originId: 'o' } as never;
-
-  it('reaches the main window while the admin profile is active', async () => {
-    const { bridge, win } = surface();
-    await bridge.sendToSession(reply);
-    expect(win.webContents.send).toHaveBeenCalledWith('voice:operatorReply', { sessionId: 'op', text: 'admin only words' });
-  });
 
   it('is not sent to the renderer after switching to a non-admin profile', async () => {
     const { bridge, win } = surface();

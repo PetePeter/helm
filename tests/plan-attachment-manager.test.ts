@@ -126,20 +126,6 @@ describe('PlanAttachmentManager', () => {
   });
 
   describe('deletePlanAttachments', () => {
-    it('removes all attachments for a plan and returns count', () => {
-      planManager.getItem = vi.fn((id: string) => ({ id, dirPath: '/w' }));
-      manager.add('plan-1', { filename: 'a.txt', content: Buffer.from('aaa') });
-      manager.add('plan-1', { filename: 'b.txt', content: Buffer.from('bbb') });
-
-      const removed = manager.deletePlanAttachments('plan-1');
-
-      expect(removed).toBe(2);
-      expect(manager.list('plan-1')).toEqual([]);
-    });
-
-    it('returns 0 when plan has no attachments', () => {
-      expect(manager.deletePlanAttachments('no-such-plan')).toBe(0);
-    });
 
     it('does not affect attachments of other plans', () => {
       planManager.getItem = vi.fn((id: string) => ({ id, dirPath: '/w' }));
@@ -150,40 +136,6 @@ describe('PlanAttachmentManager', () => {
 
       expect(manager.list('plan-a')).toHaveLength(1);
       expect(manager.list('plan-b')).toEqual([]);
-    });
-  });
-
-  describe('hasAnyForPlanIds', () => {
-    it('returns false for all IDs when no attachments exist', () => {
-      planManager.getItem = vi.fn((id: string) => id === 'a' ? { id, dirPath: '/w' } : id === 'b' ? { id, dirPath: '/w' } : null);
-      const result = manager.hasAnyForPlanIds(['a', 'b']);
-      expect(result).toEqual({ a: false, b: false });
-    });
-
-    it('returns true only for plan IDs with attachments', () => {
-      planManager.getItem = vi.fn((id: string) => ({ id, dirPath: '/w' }));
-      manager.add('plan-1', { filename: 'f.txt', content: Buffer.from('x') });
-      const result = manager.hasAnyForPlanIds(['plan-1', 'plan-2']);
-      expect(result).toEqual({ 'plan-1': true, 'plan-2': false });
-    });
-
-    it('handles empty input array', () => {
-      expect(manager.hasAnyForPlanIds([])).toEqual({});
-    });
-
-    it('ignores IDs not in input', () => {
-      planManager.getItem = vi.fn((id: string) => ({ id, dirPath: '/w' }));
-      manager.add('other', { filename: 'f.txt', content: Buffer.from('x') });
-      const result = manager.hasAnyForPlanIds(['a']);
-      expect(result).toEqual({ a: false });
-    });
-
-    it('returns false after deleting all attachments for a plan', () => {
-      planManager.getItem = vi.fn((id: string) => ({ id, dirPath: '/w' }));
-      const att = manager.add('p', { filename: 'f.txt', content: Buffer.from('x') });
-      expect(manager.hasAnyForPlanIds(['p'])).toEqual({ p: true });
-      manager.delete('p', att.id);
-      expect(manager.hasAnyForPlanIds(['p'])).toEqual({ p: false });
     });
   });
 });

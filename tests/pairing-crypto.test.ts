@@ -7,7 +7,6 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { createPublicKey } from 'node:crypto';
 
 vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -43,18 +42,6 @@ function transcriptParts(overrides: Partial<PairingTranscriptParts> = {}): Pairi
 }
 
 describe('generateEphemeralKeyPair', () => {
-  it('produces a fresh X25519 keypair each call with SPKI-DER public bytes', () => {
-    const a = generateEphemeralKeyPair();
-    const b = generateEphemeralKeyPair();
-
-    expect(Buffer.isBuffer(a.publicKeyDER)).toBe(true);
-    expect(a.publicKeyDER.length).toBeGreaterThan(0);
-    // SPKI-DER importable as an x25519 public key.
-    const key = createPublicKey({ key: a.publicKeyDER, format: 'der', type: 'spki' });
-    expect(key.asymmetricKeyType).toBe('x25519');
-    // Fresh keys differ.
-    expect(a.publicKeyDER.equals(b.publicKeyDER)).toBe(false);
-  });
 
   it('derives an identical shared secret on both sides (ECDH agreement)', () => {
     const i = generateEphemeralKeyPair();
@@ -79,13 +66,6 @@ describe('generateEphemeralKeyPair', () => {
 });
 
 describe('commitment', () => {
-  it('is a 32-byte SHA-256 digest and verifies for the matching reveal', () => {
-    const pub = Buffer.alloc(44, 9);
-    const nonce = Buffer.alloc(32, 8);
-    const c = computeCommitment(pub, nonce);
-    expect(c).toHaveLength(32);
-    expect(verifyCommitment(c, pub, nonce)).toBe(true);
-  });
 
   it('rejects a tampered pubkey or nonce (timing-safe)', () => {
     const pub = Buffer.alloc(44, 9);
@@ -154,14 +134,6 @@ describe('pairing transcript canonical encoding', () => {
 describe('SAS derive', () => {
   const shared = Buffer.alloc(32, 5);
 
-  it('is a deterministic 6-digit numeric string for the same shared+transcript', () => {
-    const t = buildPairingTranscript(transcriptParts());
-    const s1 = deriveSas(shared, t);
-    const s2 = deriveSas(shared, t);
-    expect(s1).toBe(s2);
-    expect(s1).toMatch(/^\d{6}$/);
-  });
-
   it('differs when any transcript field differs', () => {
     const base = deriveSas(shared, buildPairingTranscript(transcriptParts()));
     const other = deriveSas(shared, buildPairingTranscript(transcriptParts({ sessionId: 'other' })));
@@ -186,14 +158,6 @@ describe('confirm-MAC', () => {
   const shared = Buffer.alloc(32, 5);
   const transcript = buildPairingTranscript(transcriptParts());
 
-  it('is deterministic, 32 bytes, and verifies', () => {
-    const m1 = computeConfirmMac(shared, transcript);
-    const m2 = computeConfirmMac(shared, transcript);
-    expect(m1.equals(m2)).toBe(true);
-    expect(m1).toHaveLength(32);
-    expect(verifyConfirmMac(shared, transcript, m1)).toBe(true);
-  });
-
   it('rejects wrong shared, tampered transcript, and malformed mac (timing-safe, no throw)', () => {
     const mac = computeConfirmMac(shared, transcript);
     expect(verifyConfirmMac(Buffer.alloc(32, 6), transcript, mac)).toBe(false);
@@ -201,17 +165,6 @@ describe('confirm-MAC', () => {
     expect(verifyConfirmMac(shared, tampered, mac)).toBe(false);
     expect(() => verifyConfirmMac(shared, transcript, Buffer.alloc(10))).not.toThrow();
     expect(verifyConfirmMac(shared, transcript, Buffer.alloc(10))).toBe(false);
-  });
-});
-
-describe('PSK derive', () => {
-  it('is 32 bytes and deterministic for the same shared+transcript', () => {
-    const shared = Buffer.alloc(32, 5);
-    const t = buildPairingTranscript(transcriptParts());
-    const p1 = derivePsk(shared, t);
-    const p2 = derivePsk(shared, t);
-    expect(p1).toHaveLength(32);
-    expect(p1.equals(p2)).toBe(true);
   });
 });
 

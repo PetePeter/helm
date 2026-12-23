@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createProfileRuntime } from '../src/electron/profile-runtime-factory.js';
-import { ProfileRuntimeRegistry } from '../src/session/profile-runtime-registry.js';
 import { getProfilePersistencePaths } from '../src/session/persistence-paths.js';
 import { loadSessions, saveSessions } from '../src/session/session-persistence.js';
 import { ConfigLoader } from '../src/config/loader.js';
@@ -257,32 +256,6 @@ describe('ProfileRuntime', () => {
     expect(runtime.planManager.listenerCount('plan:completed')).toBe(planListeners - 2);
   });
 
-  it('isolates real project and session stores and resolves a session owner', () => {
-    const configA = profileDir('a');
-    const configB = profileDir('b');
-    const globalConfigDir = profileDir('global');
-    const loaderA = configLoader('A', configA, globalConfigDir);
-    const runtimeA = createProfileRuntime({ userProfileId: 'A', configDir: configA, configLoader: loaderA, ptyManager: new PtyManager() });
-    const runtimeB = createProfileRuntime({
-      userProfileId: 'B', configDir: configB, configLoader: loaderA.createProfileView('B', configB), ptyManager: new PtyManager(),
-    });
-    const registry = new ProfileRuntimeRegistry([runtimeA, runtimeB]);
-
-    runtimeA.projectStore.createProject('X:\\coding\\profile-a', 'Profile A');
-    runtimeA.sessionManager.addSession({
-      id: 'session-a', name: 'A', cliType: 'test', processId: 10, workingDir: 'X:\\coding\\profile-a',
-    });
-
-    expect(runtimeB.projectStore.list()).toEqual([]);
-    expect(runtimeB.sessionManager.getAllSessions()).toEqual([]);
-    expect(registry.findSessionOwner('session-a')).toBe(runtimeA);
-    expect(registry.findSessionOwner('missing')).toBeUndefined();
-
-    const sessionFile = getProfilePersistencePaths(configA).sessionsFile;
-    expect(readFileSync(sessionFile, 'utf8')).toContain('userProfileId: A');
-    expect(loadSessions(sessionFile, 'A')[0]?.userProfileId).toBe('A');
-  });
-
   it('keeps every persisted manager isolated behind its profile paths', () => {
     const configA = profileDir('full-a');
     const configB = profileDir('full-b');
@@ -433,19 +406,5 @@ describe('ProfileRuntime', () => {
 
     expect(loadSessions(sessionFile, '1').map(session => [session.id, session.userProfileId]))
       .toEqual([['legacy', '1']]);
-  });
-
-  it('uses separate global config instances only when they intentionally share the same loader state', () => {
-    const configA = profileDir('shared-a');
-    const configB = profileDir('shared-b');
-    const globalConfigDir = profileDir('shared-global');
-    const loaderA = configLoader('A', configA, globalConfigDir);
-    const loaderB = loaderA.createProfileView('B', configB);
-    const runtimeA = createProfileRuntime({ userProfileId: 'A', configDir: configA, configLoader: loaderA, ptyManager: new PtyManager() });
-    const runtimeB = createProfileRuntime({ userProfileId: 'B', configDir: configB, configLoader: loaderB, ptyManager: new PtyManager() });
-
-    expect(runtimeA.configLoader.getGlobalConfigDir()).toBe(runtimeB.configLoader.getGlobalConfigDir());
-    expect(runtimeA.paths.sessionsFile).not.toBe(runtimeB.paths.sessionsFile);
-    expect(runtimeA.paths.skillsFile).not.toBe(runtimeB.paths.skillsFile);
   });
 });

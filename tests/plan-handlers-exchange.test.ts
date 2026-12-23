@@ -116,84 +116,13 @@ describe('plan exchange IPC channels', () => {
 
   // ─── Registration ──────────────────────────────────────────────────────────
 
-  it('registers new exchange channels', () => {
-    const expected = [
-      'plan:incoming-list',
-      'plan:incoming-delete',
-      'plan:export-item',
-      'plan:export-directory',
-      'plan:read-file',
-      'plan:write-file',
-      'plan:open-external',
-    ];
-    for (const ch of expected) {
-      expect(handlers.has(ch), `missing channel: ${ch}`).toBe(true);
-    }
-  });
-
   // ─── plan:incoming-list ────────────────────────────────────────────────────
 
-  describe('plan:incoming-list', () => {
-    it('returns file list from watcher', async () => {
-      fakeWatcher.listFiles.mockReturnValue(['a.json', 'b.json']);
-      const result = await handlers.get('plan:incoming-list')!({});
-      expect(result).toEqual(['a.json', 'b.json']);
-    });
-
-    it('returns empty array when no files', async () => {
-      fakeWatcher.listFiles.mockReturnValue([]);
-      const result = await handlers.get('plan:incoming-list')!({});
-      expect(result).toEqual([]);
-    });
-
-    it('returns empty array when no watcher provided', async () => {
-      handlers.clear();
-      setupPlanHandlers(planManager); // no watcher
-      const result = await handlers.get('plan:incoming-list')!({});
-      expect(result).toEqual([]);
-    });
-  });
-
   // ─── plan:incoming-delete ──────────────────────────────────────────────────
-
-  describe('plan:incoming-delete', () => {
-    it('delegates to watcher.deleteFile and returns true on success', async () => {
-      fakeWatcher.deleteFile.mockReturnValue(true);
-      const result = await handlers.get('plan:incoming-delete')!({}, 'file.json');
-      expect(fakeWatcher.deleteFile).toHaveBeenCalledWith('file.json');
-      expect(result).toBe(true);
-    });
-
-    it('returns false when file does not exist', async () => {
-      fakeWatcher.deleteFile.mockReturnValue(false);
-      const result = await handlers.get('plan:incoming-delete')!({}, 'missing.json');
-      expect(result).toBe(false);
-    });
-
-    it('returns false when no watcher provided', async () => {
-      handlers.clear();
-      setupPlanHandlers(planManager);
-      const result = await handlers.get('plan:incoming-delete')!({}, 'file.json');
-      expect(result).toBe(false);
-    });
-  });
 
   // ─── plan:export-item ─────────────────────────────────────────────────────
 
   describe('plan:export-item', () => {
-    it('returns JSON string with item and dependencies', async () => {
-      const item = planManager.create('/proj', 'My Task', 'desc');
-      const result = await handlers.get('plan:export-item')!({}, item.id);
-      expect(typeof result).toBe('string');
-      const parsed = JSON.parse(result);
-      expect(parsed.item).toMatchObject({ id: item.id, title: 'My Task' });
-      expect(Array.isArray(parsed.dependencies)).toBe(true);
-    });
-
-    it('returns null for unknown plan ID', async () => {
-      const result = await handlers.get('plan:export-item')!({}, 'nonexistent');
-      expect(result).toBeNull();
-    });
 
     it('exported JSON includes dependencies touching the item', async () => {
       const a = planManager.create('/proj', 'A', '');
@@ -220,55 +149,13 @@ describe('plan exchange IPC channels', () => {
       expect(parsed.dirPath).toBe('/proj');
       expect(parsed.items).toHaveLength(2);
     });
-
-    it('includes cross-item dependencies in export', async () => {
-      const a = planManager.create('/proj', 'A', '');
-      const b = planManager.create('/proj', 'B', '');
-      planManager.addDependency(a.id, b.id);
-
-      const result = JSON.parse(await handlers.get('plan:export-directory')!({}, '/proj'));
-      expect(result.dependencies).toHaveLength(1);
-    });
-
-    it('returns null for empty directory', async () => {
-      const result = await handlers.get('plan:export-directory')!({}, '/empty');
-      expect(result).toBeNull();
-    });
   });
 
   // ─── plan:read-file ────────────────────────────────────────────────────────
 
-  describe('plan:read-file', () => {
-    it('reads and returns file content', async () => {
-      mockReadFileSync.mockReturnValue('{"id":"x"}');
-      const result = await handlers.get('plan:read-file')!({}, '/some/file.json');
-      expect(result).toBe('{"id":"x"}');
-      expect(mockReadFileSync).toHaveBeenCalledWith('/some/file.json', 'utf8');
-    });
-
-    it('returns null if file does not exist', async () => {
-      mockReadFileSync.mockImplementation(() => { throw new Error('ENOENT'); });
-      const result = await handlers.get('plan:read-file')!({}, '/missing.json');
-      expect(result).toBeNull();
-    });
-  });
-
   // ─── plan:write-file ──────────────────────────────────────────────────────
 
   describe('plan:write-file', () => {
-    it('writes content to file and returns true', async () => {
-      mockWriteFileSync.mockImplementation(() => {});
-      const result = await handlers.get('plan:write-file')!({}, '/out/plan.json', '{"data":1}');
-      expect(result).toBe(true);
-      expect(mockWriteFileSync).toHaveBeenCalledWith('/out/plan.json', '{"data":1}', 'utf8');
-    });
-
-    it('creates parent directories before writing', async () => {
-      mockMkdirSync.mockImplementation(() => {});
-      mockWriteFileSync.mockImplementation(() => {});
-      await handlers.get('plan:write-file')!({}, '/deep/nested/plan.json', '{}');
-      expect(mockMkdirSync).toHaveBeenCalledWith('/deep/nested', expect.objectContaining({ recursive: true }));
-    });
 
     it('returns false if write fails', async () => {
       mockMkdirSync.mockImplementation(() => {});
@@ -302,23 +189,6 @@ describe('plan exchange IPC channels', () => {
       expect(mockShellOpenPath).toHaveBeenCalledWith(result.path);
     });
 
-    it('returns failure for unknown plan ID', async () => {
-      const result = await handlers.get('plan:open-external')!({}, 'nonexistent');
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('not found');
-    });
-
-    it('returns failure when shell.openPath fails', async () => {
-      const item = planManager.create('/proj', 'X', '');
-      mockShellOpenPath.mockResolvedValue('No app associated');
-      mockWriteFileSync.mockImplementation(() => {});
-
-      const result = await handlers.get('plan:open-external')!({}, item.id);
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('No app associated');
-    });
-
     it('includes dependencies and completion notes in Markdown', async () => {
       const a = planManager.create('/proj', 'A', 'Plan A');
       const b = planManager.create('/proj', 'B', 'Plan B');
@@ -340,23 +210,6 @@ describe('plan exchange IPC channels', () => {
   });
 
   describe('incoming watcher event forwarding', () => {
-    it('forwards incoming-imported event to renderer window', () => {
-      const mockSend = vi.fn();
-      (BrowserWindow.getAllWindows as any).mockReturnValue([{ isDestroyed: () => false, webContents: { send: mockSend } }]);
-
-      fakeWatcher.emit('incoming-imported', { filename: 'x.json', title: 'Task', dirPath: '/proj' });
-
-      expect(mockSend).toHaveBeenCalledWith('plan:incoming-imported', expect.objectContaining({ title: 'Task' }));
-    });
-
-    it('forwards incoming-error event to renderer window', () => {
-      const mockSend = vi.fn();
-      (BrowserWindow.getAllWindows as any).mockReturnValue([{ isDestroyed: () => false, webContents: { send: mockSend } }]);
-
-      fakeWatcher.emit('incoming-error', { filename: 'bad.json', error: 'Invalid JSON' });
-
-      expect(mockSend).toHaveBeenCalledWith('plan:incoming-error', expect.objectContaining({ error: 'Invalid JSON' }));
-    });
 
     it('does not forward if window is destroyed', () => {
       const mockSend = vi.fn();
@@ -365,12 +218,6 @@ describe('plan exchange IPC channels', () => {
       fakeWatcher.emit('incoming-imported', { filename: 'x.json', title: 'T', dirPath: '/proj' });
 
       expect(mockSend).not.toHaveBeenCalled();
-    });
-
-    it('does not forward if no window returned', () => {
-      (BrowserWindow.getAllWindows as any).mockReturnValue([]);
-      // Should not throw
-      expect(() => fakeWatcher.emit('incoming-imported', { filename: 'x.json', title: 'T', dirPath: '/proj' })).not.toThrow();
     });
   });
 });

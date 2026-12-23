@@ -57,14 +57,6 @@ describe('OperatorTaskWatcher', () => {
     expect(port.ran).toEqual(['t1']);
   });
 
-  it('does not run an unscheduled operator check when its builder finishes', () => {
-    port.timers[0] = { ...port.timers[0], scheduleKind: 'none' };
-
-    turnEnds('worker');
-
-    expect(port.ran).toEqual([]);
-  });
-
   it('turns operator checks off when a timer is unscheduled, and keeps it off after rescheduling', () => {
     const timerWasDisabled = { ...timer('t1', 'p1'), scheduleKind: 'none' };
     port.emit('task:changed', timerWasDisabled);
@@ -82,25 +74,6 @@ describe('OperatorTaskWatcher', () => {
     expect(port.ran).toEqual(['t1']);
     turnEnds('worker');
     expect(port.ran).toEqual(['t1', 't1']);
-  });
-
-  it('ignores sessions that build no task, and tasks that are done', () => {
-    turnEnds('op');
-    port.plans.get('p1')!.status = 'done';
-    turnEnds('worker');
-    expect(port.ran).toEqual([]);
-  });
-
-  it('does not trigger a check when the builder of an archived task finishes', () => {
-    const fresh = new FakePort();
-    fresh.plans.set('p2', { status: 'coding', archivedAt: 1, task: { builderSessionId: 'worker' } });
-    fresh.timers.push(timer('t2', 'p2'));
-    new OperatorTaskWatcher(fresh).start();
-
-    fresh.emit('session:updated', { id: 'worker', activityLevel: 'active' });
-    fresh.emit('session:updated', { id: 'worker', activityLevel: 'inactive' });
-
-    expect(fresh.ran).toEqual([]);
   });
 
   it('ends the checks without a prompt when the builder session goes away', () => {

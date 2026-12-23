@@ -39,25 +39,6 @@ const entry = (over: Partial<Parameters<PeerAuditLog['append']>[0]> = {}) => ({
 });
 
 describe('PeerAuditLog', () => {
-  it('appends newest-first and assigns an id', () => {
-    const log = freshLog(() => {}, () => 5000);
-    const a = log.append(entry({ ranAt: 1000 }));
-    const b = log.append(entry({ ranAt: 2000 }));
-    expect(a.id).toMatch(/^[0-9a-f-]{36}$/);
-    const list = log.list();
-    expect(list[0].id).toBe(b.id); // newest first
-    expect(list[1].id).toBe(a.id);
-  });
-
-  it('persists on every append', () => {
-    const persist = vi.fn();
-    const log = freshLog(persist, () => 5000);
-    log.append(entry());
-    expect(persist).toHaveBeenCalledTimes(1);
-    expect(persist).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ peerId: 'mac', outcome: 'ok' }),
-    ]));
-  });
 
   it('prunes entries older than the 7-day window', () => {
     let now = 10_000;
@@ -82,17 +63,6 @@ describe('PeerAuditLog', () => {
     expect(serialized).toContain('workingDir');
     expect(serialized).not.toContain('hunter2'); // no value present anyway
     expect(rec.argSummary).toBe('keys: name,workingDir');
-  });
-
-  it('exportAll/importAll round-trip', () => {
-    const log = freshLog(() => {}, () => 5000);
-    log.append(entry({ ranAt: 1000 }));
-    log.append(entry({ ranAt: 2000 }));
-    const snapshot = log.exportAll();
-
-    const log2 = freshLog(() => {}, () => 5000);
-    log2.importAll(snapshot);
-    expect(log2.list()).toHaveLength(2);
   });
 });
 

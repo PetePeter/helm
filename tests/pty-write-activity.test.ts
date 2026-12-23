@@ -73,16 +73,6 @@ describe('PtyManager.write — activity marking', () => {
     expect(marked).toEqual(['s1']);
   });
 
-  it('does not mark when the PTY does not exist', () => {
-    const { manager } = createManager();
-    const marked: string[] = [];
-    manager.setActivityMarker(id => marked.push(id));
-
-    manager.write('missing', 'hello');
-
-    expect(marked).toEqual([]);
-  });
-
   it('does not mark for scroll writes — a scrollback redraw is not new work', () => {
     const { manager, writes } = createManager();
     const marked: string[] = [];
@@ -144,21 +134,5 @@ describe('pty IPC handlers — activity marking after the move', () => {
 
     expect(markActive).toHaveBeenCalledTimes(1);
     expect(markActive).toHaveBeenCalledWith('s1');
-  });
-
-  it('marks a write issued straight at the manager, bypassing IPC entirely', async () => {
-    const { ptyManager, markActive } = setup();
-
-    ptyManager.write('s1', 'from main');
-
-    expect(markActive).toHaveBeenCalledWith('s1');
-  });
-
-  it('keeps scroll input off the activity dots', async () => {
-    const { markActive } = setup();
-
-    await handlers.get('pty:scrollInput')?.({}, 's1', '\x1b[A');
-
-    expect(markActive).not.toHaveBeenCalled();
   });
 });

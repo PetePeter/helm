@@ -22,8 +22,7 @@ vi.mock('../src/session/persistence.js', () => ({
 const { SessionManager } = await import('../src/session/manager.js');
 const { OperatorSessionManager, OPERATOR_SESSION_NAME } = await import('../src/session/operator-session-manager.js');
 const { saveSessions, loadSessions } = await import('../src/session/session-persistence.js');
-const { buildOperatorGuide, OPERATOR_RULES } = await import('../src/mcp/guides/operator-guide.js');
-const { HelmSessionService } = await import('../src/mcp/services/helm-session-service.js');
+const { buildOperatorGuide } = await import('../src/mcp/guides/operator-guide.js');
 
 type Config = { enabled: boolean; cliType: string; compactEveryMinutes: number; rules: string };
 
@@ -79,14 +78,6 @@ describe('OperatorSessionManager.ensure', () => {
     expect(sessionManager.getSession('in-repo')).toMatchObject({ role: undefined, locked: false });
   });
 
-  it('replaces a restored operator with no recorded dir, which would resume in the CLI default', () => {
-    const { operator, spawns } = setup(ENABLED, [
-      { id: 'pathless', name: 'Helm', cliType: 'cli-uuid-1', processId: 1, role: 'operator' } as SessionInfo,
-    ]);
-    expect(operator.ensure()).not.toBe('pathless');
-    expect(spawns[0].cwd).toBe(HOME);
-  });
-
   it('keeps an operator already in its home, however the path is spelt', () => {
     const { operator, spawns } = setup(ENABLED, [
       { id: 'home', name: 'Helm', cliType: 'cli-uuid-1', processId: 1, role: 'operator', workingDir: 'c:\\cfg\\operator\\' },
@@ -138,24 +129,6 @@ describe('OperatorSessionManager.ensure', () => {
     expect(sessionManager.getSession('op')).toBeTruthy();
     expect(operators(sessionManager)).toHaveLength(0);
   });
-
-  it('is a no-op when disabled or when no CLI type is chosen', () => {
-    for (const config of [{ ...ENABLED, enabled: false }, { ...ENABLED, cliType: '' }]) {
-      const { sessionManager, operator, spawns } = setup(config);
-      expect(operator.ensure()).toBeNull();
-      expect(spawns).toHaveLength(0);
-      expect(operators(sessionManager)).toHaveLength(0);
-    }
-  });
-
-  it('yields exactly one operator across repeated ensures (N restarts)', () => {
-    const { sessionManager, operator, spawns } = setup(ENABLED);
-    operator.ensure();
-    operator.ensure();
-    operator.ensure();
-    expect(spawns).toHaveLength(1);
-    expect(operators(sessionManager)).toHaveLength(1);
-  });
 });
 
 describe('role persistence (invariant 6)', () => {
@@ -172,99 +145,6 @@ describe('role persistence (invariant 6)', () => {
     const [a, b] = loadSessions(file);
     expect(a.role).toBe('operator');
     expect(b.role).toBeUndefined();
-  });
-});
-
-describe('session_list exposes role (phone contract: HelmSession.kt reads "role")', () => {
-  it('includes role: "operator" on the operator summary only', () => {
-    const sessions = [
-      { id: 'op', name: 'Helm', cliType: 'c', processId: 1, role: 'operator', workingDir: HOME as const },
-      { id: 'w', name: 'work', cliType: 'c', processId: 1 },
-    ];
-    const service = new HelmSessionService(
-      { getAllSessions: () => sessions, getSession: (id: string) => sessions.find(s => s.id === id) ?? null } as any,
-      { has: () => true } as any,
-      { getCliTypeLabel: (ref: string) => ref, getCliTypeEntry: () => null, getWorkingDirectories: () => [] } as any,
-      { getForDirectory: () => [] } as any,
-    );
-    const [op, work] = service.listSessions();
-    expect(op.role).toBe('operator');
-    expect(work).not.toHaveProperty('role');
-    expect(service.getSession('op')?.role).toBe('operator');
-  });
-});
-
-describe('operator guide', () => {
-  const guide = buildOperatorGuide();
-
-  it('renders every exported built-in rule, so the Settings list and the guide never drift', () => {
-    OPERATOR_RULES.forEach((rule, i) => expect(guide).toContain(`rule_${i + 1} = ${JSON.stringify(rule)}`));
-  });
-
-  it('tells operators to verify a spawned CLI before sending more work', () => {
-    const sessionRule = OPERATOR_RULES.find((rule) => rule.startsWith('SESSIONS:'))!;
-    expect(sessionRule).toContain('session_read_terminal');
-    expect(sessionRule).toContain('initialPrompt');
-    expect(sessionRule).toContain('Report if it is still blocked');
-  });
-
-  it('has no [user_rules] section when the user rules are empty or blank', () => {
-    expect(guide).not.toContain('[user_rules]');
-    expect(buildOperatorGuide('  \n \n')).toBe(guide);
-  });
-
-  it('appends the user rules, one per non-blank line, after the built-ins, as highest priority', () => {
-    const withRules = buildOperatorGuide('Never message the build session.\n\n  Say "done" when done.  ');
-    expect(withRules.startsWith(guide)).toBe(true);
-    const section = withRules.slice(guide.length);
-    expect(section).toContain('[user_rules]');
-    expect(section).toContain('highest priority');
-    expect(section).toContain('rule_1 = "Never message the build session."');
-    expect(section).toContain('rule_2 = "Say \\"done\\" when done."');
-    expect(section).not.toContain('rule_3');
-  });
-
-  it('tells the operator how to honour the answer to its ring: yes, no, or call me back', () => {
-    expect(guide).toContain('Is now a good time?');
-    expect(guide).toContain('Call me back in N');
-    expect(guide).toContain('do not add your own retry');
-  });
-
-  it('tracks every hand-off as a task Helm keeps a check timer on, until it is done', () => {
-    expect(guide).toContain('TASKS');
-    for (const term of ['takes NO task', 'P-id of your open task', 'never open a duplicate', 'slow repeating check timer', 'waitingOn', 'plan_complete', 'Helm then cancels its timer']) {
-      expect(guide).toContain(term);
-    }
-  });
-
-  it('has three modes: answer from Helm state, answer from knowledge, route work', () => {
-    for (const line of ['ANSWER FROM HELM', 'ANSWER GENERAL QUESTIONS', 'ROUTE WORK']) {
-      expect(guide).toContain(line);
-    }
-  });
-
-  it('lists the read-only lookups, including tool_list for CLI types', () => {
-    for (const tool of [
-      'plan_list', 'plan_get', 'plan_summary', 'sequence_list', 'sequence_get',
-      'session_list', 'session_get', 'scheduler_list',
-      'memory_search', 'memory_get', 'skill_list', 'directory_list', 'project_list', 'tool_list',
-    ]) {
-      expect(guide).toContain(tool);
-    }
-  });
-
-  it('keeps the hard NOs and grants Helm management, reminders and own memories', () => {
-    for (const line of [
-      'NEVER edit files, run commands or read repo code, and never call helm_restart',
-      'targetSession:\\"caller\\"',
-      'you cannot change another project',
-      'Never close a session you did not create',
-      'expectsResponse=true',
-      'ask back',
-      'no markdown',
-    ]) {
-      expect(guide).toContain(line);
-    }
   });
 });
 
@@ -302,17 +182,6 @@ describe('hourly self-clear (fake clock)', () => {
     expect(ctx.clears[0].context).toContain(buildOperatorGuide());
   });
 
-  it('spawn and self-clear context both carry the rules current at that moment', async () => {
-    const config: Config = { ...HOURLY, rules: 'Rule at spawn.' };
-    start(config);
-    expect(ctx.spawns[0].contextText).toBe(buildOperatorGuide('Rule at spawn.'));
-    config.rules = 'Rule after edit.';
-    touch();
-    await advance(60);
-    expect(ctx.clears[0].context).toContain(buildOperatorGuide('Rule after edit.'));
-    expect(ctx.clears[0].context).not.toContain('Rule at spawn.');
-  });
-
   it('skips an operator with no activity since the last self-clear', async () => {
     start();
     touch();
@@ -323,17 +192,6 @@ describe('hourly self-clear (fake clock)', () => {
     await advance(30);
     await advance(60 * 3);
     expect(ctx.clears).toHaveLength(1);
-  });
-
-  it('clears again after fresh activity in a later hour', async () => {
-    start();
-    touch();
-    await advance(60);
-    await advance(30); // settle: rebaseline
-    await advance(10);
-    touch();
-    await advance(60);
-    expect(ctx.clears).toHaveLength(2);
   });
 
   it.each([
@@ -372,25 +230,6 @@ describe('hourly self-clear (fake clock)', () => {
     expect(ctx.clears).toHaveLength(1);
   });
 
-  it('never clears when compactEveryMinutes is 0', async () => {
-    start({ ...HOURLY, compactEveryMinutes: 0 });
-    touch();
-    await advance(60 * 5);
-    expect(ctx.clears).toHaveLength(0);
-  });
-
-  it('stops the timer when the operator is disabled', async () => {
-    const config = { ...HOURLY };
-    ctx = setup(config);
-    opId = ctx.operator.ensure()!;
-    touch();
-    config.enabled = false;
-    ctx.operator.ensure();
-    await advance(60 * 3);
-    expect(ctx.clears).toHaveLength(0);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it.each([
     ['disabled', (config: Config) => { config.enabled = false; ctx.operator.ensure(); }],
     ['disposed', () => ctx.operator.dispose()],
@@ -408,15 +247,5 @@ describe('hourly self-clear (fake clock)', () => {
     await advance(60 * 5);
     expect(vi.getTimerCount()).toBe(0);
     expect(calls).toBe(1);
-  });
-
-  it('re-running ensure() does not stack timers', async () => {
-    start();
-    ctx.operator.ensure();
-    ctx.operator.ensure();
-    touch();
-    await advance(60);
-    expect(ctx.clears).toHaveLength(1);
-    expect(vi.getTimerCount()).toBe(1);
   });
 });

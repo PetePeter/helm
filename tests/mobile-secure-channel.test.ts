@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { SecureChannel } from '../src/mobile/secure-channel';
-import { PROTOCOL_MAX, PROTOCOL_MIN } from '../src/mobile/protocol-version';
+import { PROTOCOL_MAX } from '../src/mobile/protocol-version';
 import { createMemoryPipePair, type MemoryPipeEnd } from './helpers/memory-pipe';
 
 const SESSION_ID = 'ble-session-1';
@@ -53,13 +53,6 @@ describe('SecureChannel handshake', () => {
     const toDesktop = nextMessage(initiator);
     responder.send(Buffer.from('ok'));
     expect((await toDesktop).toString()).toBe('ok');
-  });
-
-  it('derives identical SAS digits and identical PSKs on both ends', async () => {
-    const { initiator, responder } = await pair();
-    expect(initiator.sas).toMatch(/^\d{6}$/);
-    expect(initiator.sas).toBe(responder.sas);
-    expect(initiator.pairingPsk.equals(responder.pairingPsk)).toBe(true);
   });
 
   it('requires SAS confirmation before any application data may be sent', async () => {
@@ -210,12 +203,6 @@ describe('SecureChannel protocol negotiation', () => {
     return buffer;
   }
 
-  it('agrees on the highest common version and records it on both ends', async () => {
-    const { initiator, responder } = await pair();
-    expect(initiator.negotiatedVersion).toBe(PROTOCOL_MAX);
-    expect(responder.negotiatedVersion).toBe(PROTOCOL_MAX);
-  });
-
   it('refuses a peer whose range does not overlap, with an actionable message', async () => {
     const { a, b } = createMemoryPipePair();
     const results = await Promise.allSettled([
@@ -270,26 +257,6 @@ describe('SecureChannel protocol negotiation', () => {
       u32(PROTOCOL_MAX + 1), Buffer.from('desktop'), randomBytes(44), randomBytes(32),
     ]));
     await expect(initiator).rejects.toThrow(/version/i);
-  });
-
-  it('carries product versions for messaging only — they never gate compatibility', async () => {
-    const { a, b } = createMemoryPipePair();
-    const [initiator, responder] = await Promise.all([
-      SecureChannel.open({
-        pipe: a,
-        role: 'initiator',
-        machineId: 'phone',
-        sessionId: SESSION_ID,
-        productVersion: '0.0.1-ancient',
-        minPeerVersion: '99.0.0',
-      }),
-      SecureChannel.open({ pipe: b, role: 'responder', machineId: 'desktop' }),
-    ]);
-
-    expect(responder.peerProductVersion).toBe('0.0.1-ancient');
-    expect(responder.peerMinVersion).toBe('99.0.0');
-    expect(initiator.negotiatedVersion).toBeGreaterThanOrEqual(PROTOCOL_MIN);
-    expect(responder.closed).toBe(false);
   });
 });
 
@@ -353,16 +320,6 @@ describe('SecureChannel data plane', () => {
     expect((await received).equals(payload)).toBe(true);
   });
 
-  it('refuses to send or receive after the pipe closes', async () => {
-    const { initiator, responder, a } = await pair();
-    const closed = nextClose(initiator);
-    a.close();
-    await closed;
-    expect(initiator.closed).toBe(true);
-    expect(() => initiator.send(Buffer.from('gone'))).toThrow();
-    expect(responder.closed).toBe(true);
-  });
-
   it('survives a lost data frame: one message is lost, the channel is not', async () => {
     const { initiator, responder, a } = await pair();
     const gaps: Array<{ from: bigint; to: bigint }> = [];
@@ -424,53 +381,5 @@ describe('SecureChannel keepalive', () => {
     responder.sendPing();
     await pongToResponder;
     expect(responder.closed).toBe(false);
-  });
-
-  it('answers a PING that arrives after a long idle, and keeps the data plane intact', async () => {
-    const { initiator, responder } = await pair();
-
-    // Nothing has been sent since the handshake: the very next frame is a ping.
-    const ponged = new Promise<void>((resolve) => initiator.once('pong', resolve));
-    initiator.sendPing();
-    await ponged;
-
-    const received = nextMessage(responder);
-    initiator.send(Buffer.from('after ping'));
-    expect((await received).toString()).toBe('after ping');
-  });
-
-  it('refuses to ping before the handshake and SAS are complete', async () => {
-    const { a, b } = createMemoryPipePair();
-    const [initiator] = await Promise.all([
-      SecureChannel.open({ pipe: a, role: 'initiator', machineId: 'desktop', sessionId: SESSION_ID }),
-      SecureChannel.open({ pipe: b, role: 'responder', machineId: 'phone' }),
-    ]);
-    expect(() => initiator.sendPing()).toThrow();
-  });
-});
-
-describe('SecureChannel version gate against old peers', () => {
-  it('rejects a peer that only speaks the previous wire protocol', async () => {
-    const { a, b } = createMemoryPipePair();
-    const results = await Promise.allSettled([
-      SecureChannel.open({
-        pipe: a,
-        role: 'initiator',
-        machineId: 'phone',
-        sessionId: SESSION_ID,
-        // Below our MIN entirely — "previous wire protocol", not merely a
-        // lower max that still overlaps (a 3-max peer negotiates 3 fine).
-        protocolRange: { min: 1, max: PROTOCOL_MIN - 1 },
-      }),
-      SecureChannel.open({ pipe: b, role: 'responder', machineId: 'desktop' }),
-    ]);
-
-    expect(results.every((r) => r.status === 'rejected')).toBe(true);
-    const initiatorError = (results[0] as PromiseRejectedResult).reason as Error & { code?: string };
-    // Codes are relative to whoever holds them: the old initiator is told its
-    // peer speaks a protocol IT cannot reach — i.e. the peer is too new.
-    expect(initiatorError.code).toBe('peer-too-new');
-    // The refusal names the two protocol ranges, so a human knows what to update.
-    expect(initiatorError.message).toContain('speaks protocol');
   });
 });

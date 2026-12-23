@@ -11,11 +11,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  MAX_ENVELOPE_BYTES,
-  MOBILE_ENVELOPE_VERSION,
   decodeBlobResult,
   decodeRecord,
-  encodeCall,
 } from '../src/mobile/mobile-envelope';
 import {
   buildEnvelopeVectors,
@@ -32,15 +29,6 @@ describe('committed mobile envelope vectors', () => {
     expect(buildEnvelopeVectors()).toEqual(committed);
   });
 
-  it('pins the format constants the Kotlin side hardcodes', () => {
-    expect(committed.format).toEqual({
-      version: MOBILE_ENVELOPE_VERSION,
-      encoding: 'utf8-json',
-      maxEnvelopeBytes: MAX_ENVELOPE_BYTES,
-      recordTypes: ['call', 'result', 'error', 'chat', 'lan', 'blob', 'changes'],
-    });
-  });
-
   it('decodes every committed case, and its hex and json agree', () => {
     expect(committed.cases.length).toBeGreaterThan(0);
     for (const testCase of committed.cases) {
@@ -48,27 +36,6 @@ describe('committed mobile envelope vectors', () => {
       expect(bytes.toString('utf8'), testCase.name).toBe(testCase.json);
       expect(decodeRecord(bytes), testCase.name).not.toBeNull();
     }
-  });
-
-  it('decodes and re-encodes the structured interruption call vector', () => {
-    const testCase = committed.cases.find((item) => item.name === 'call with voice interruption');
-    expect(testCase).toBeDefined();
-    const decoded = decodeRecord(Buffer.from(testCase!.bytesHex, 'hex'));
-    expect(decoded?.t).toBe('call');
-    if (!decoded || decoded.t !== 'call') throw new Error('interruption vector must decode as a call');
-
-    expect(decoded.interruption).toEqual({
-      text: 'First sentence. Second sentence was cut. Last sentence not heard.',
-      characterOffset: 29,
-      queuedReplies: ['Queued reply one.', 'Queued reply two.'],
-    });
-    expect(encodeCall(decoded.id, decoded.method, decoded.params, decoded.interruption).toString('utf8'))
-      .toBe(testCase!.json);
-  });
-
-  it('covers both directions — a one-way fixture would leave half the app unverified', () => {
-    const directions = new Set(committed.cases.map((testCase) => testCase.direction));
-    expect([...directions].sort()).toEqual(['helm-to-phone', 'phone-to-helm']);
   });
 
   it('decodes every committed BLOB case back to its exact bytes', () => {

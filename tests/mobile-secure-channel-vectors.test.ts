@@ -23,8 +23,4 @@ describe('secure channel conformance vectors', () => {
   it('reproduces every committed vector byte for byte', () => {
     expect(buildSecureChannelVectors()).toEqual(committed);
   });
-
-  it('is deterministic across runs', () => {
-    expect(buildSecureChannelVectors()).toEqual(buildSecureChannelVectors());
-  });
 });

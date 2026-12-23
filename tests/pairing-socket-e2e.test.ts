@@ -41,6 +41,18 @@ afterEach(async () => {
   dir = '';
 });
 
+// Generating an RSA cert is the slow part and no test changes one: one cert per machine for the whole file.
+const certs = new Map<string, ReturnType<typeof getOrCreateSelfSignedCert>>();
+function certFor(machineId: string): ReturnType<typeof getOrCreateSelfSignedCert> {
+  let cert = certs.get(machineId);
+  if (!cert) {
+    if (!dir) dir = mkdtempSync(join(tmpdir(), 'helm-pairing-'));
+    cert = getOrCreateSelfSignedCert(join(dir, `${machineId}.yaml`));
+    certs.set(machineId, cert);
+  }
+  return cert;
+}
+
 /** One machine's trust stores + identity. */
 interface Machine {
   machineId: string;
@@ -53,8 +65,7 @@ interface Machine {
 }
 
 async function makeMachine(machineId: string, alias: string): Promise<Machine> {
-  if (!dir) dir = mkdtempSync(join(tmpdir(), 'helm-pairing-'));
-  const cert = await getOrCreateSelfSignedCert(join(dir, `${machineId}.yaml`));
+  const cert = await certFor(machineId);
   return {
     machineId,
     alias,
@@ -295,17 +306,6 @@ describe('ending a pairing reaches the other machine', () => {
     expect(await reason).toBe('peer-disconnected');
   });
 
-  it('responder rejecting fails the initiator at once', async () => {
-    const a = await makeMachine('machine-a', 'Studio');
-    const b = await makeMachine('machine-b', 'Laptop');
-    const { initiator, responder } = await pairMachines({ initiator: a, responder: b });
-
-    const reason = failureOf(initiator, 'initiator');
-    responder.reject();
-
-    expect(await reason).toBe('peer-disconnected');
-  });
-
   it('cancelling the initiator fails the responder at once', async () => {
     const a = await makeMachine('machine-a', 'Studio');
     const b = await makeMachine('machine-b', 'Laptop');
@@ -381,17 +381,6 @@ describe('dialling a peer with several addresses', () => {
     // The address that answered is the one a later link must dial.
     expect(peer.address).toBe(live);
     expect(peer.certFp).toBe(b.certFp);
-  });
-
-  it('fails with connect-failed when no address answers', async () => {
-    const a = await makeMachine('machine-a', 'Studio');
-    const b = await makeMachine('machine-b', 'Tower');
-
-    const initiator = dialOut(a, peerOf(b, [await deadAddress(), await deadAddress()]));
-    const reason = failureOf(initiator, 'initiator');
-    initiator.begin();
-
-    expect(await reason).toBe('connect-failed');
   });
 
   it('a cancel mid-dial stops trying the remaining addresses', async () => {

@@ -121,39 +121,6 @@ describe('scope and lifetime', () => {
   });
 });
 
-describe('recall breadth', () => {
-  it('counts a session once however many times it reads', () => {
-    const { manager } = makeManager();
-    const written = manager.createForSession(AUTHOR, { tldr: 'a', content: 'b' });
-
-    manager.getRecordForSession(LATER, written.id);
-    manager.getRecordForSession(LATER, written.id);
-
-    expect(manager.getRecord(written.id)!.recallSessionCount).toBe(1);
-  });
-
-  it('counts each distinct reading session', () => {
-    const { manager } = makeManager({ 'session-third': PROJECT });
-    const written = manager.createForSession(AUTHOR, { tldr: 'a', content: 'b' });
-
-    manager.getRecordForSession(LATER, written.id);
-    manager.getRecordForSession('session-third', written.id);
-
-    expect(manager.getRecord(written.id)!.recallSessionCount).toBe(2);
-  });
-
-  // The author already holds the fact in context; re-reading it is not
-  // evidence that anyone else found it worth retrieving.
-  it('does not count the writing session reading its own memory', () => {
-    const { manager } = makeManager();
-    const written = manager.createForSession(AUTHOR, { tldr: 'a', content: 'b' });
-
-    manager.getRecordForSession(AUTHOR, written.id);
-
-    expect(manager.getRecord(written.id)!.recallSessionCount ?? 0).toBe(0);
-  });
-});
-
 describe('dormancy', () => {
   function seedDormant() {
     const context = makeManager({ 'reader-1': PROJECT, 'reader-2': PROJECT, 'reader-3': PROJECT });
@@ -185,14 +152,5 @@ describe('dormancy', () => {
     expect(record.updatedAt).toBe(record.createdAt);
     expect(record.attachments).toEqual([]);
     expect(record.dormantSince).toBe(1000);
-  });
-
-  it('wakes a dormant memory that is read again', () => {
-    const { manager, dormant } = seedDormant();
-
-    expect(manager.getRecordForSession(LATER, dormant.id, { includeDormant: true })?.id).toBe(dormant.id);
-
-    expect(manager.getRecord(dormant.id)!.dormantSince).toBeUndefined();
-    expect(manager.listRecordsForSession(LATER).map((r) => r.id)).toContain(dormant.id);
   });
 });

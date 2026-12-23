@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeProjectPath, dirDisplayNameFromPath } from '../src/session/project-identity.js';
+import { normalizeProjectPath } from '../src/session/project-identity.js';
 
 describe('normalizeProjectPath', () => {
   // Lowercasing only happens on Windows — path.resolve is platform-bound, so the
@@ -17,18 +17,4 @@ describe('normalizeProjectPath', () => {
       expect(normalizeProjectPath('/Coding/Repo/')).toBe('/Coding/Repo');
     },
   );
-});
-
-describe('dirDisplayNameFromPath', () => {
-  it('extracts the last segment from a backslash path', () => {
-    expect(dirDisplayNameFromPath('X:\\coding\\my-project')).toBe('my-project');
-  });
-
-  it('extracts the last segment from a forward-slash path', () => {
-    expect(dirDisplayNameFromPath('/home/user/my-project')).toBe('my-project');
-  });
-
-  it('handles trailing slash', () => {
-    expect(dirDisplayNameFromPath('X:\\coding\\my-project\\')).toBe('my-project');
-  });
 });

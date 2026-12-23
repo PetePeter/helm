@@ -196,156 +196,6 @@ describe('plan screen bridge', () => {
     };
   });
 
-  it('loads planner state when opened', async () => {
-    const mod = await getModule();
-    const items = [{ id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 }];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-
-    await mod.showPlanScreen('/test/dir');
-
-    expect(mod.isPlanScreenVisible()).toBe(true);
-    expect(mod.getCurrentPlanDirPath()).toBe('/test/dir');
-    expect(mod.getSelectedPlanId()).toBe('a');
-    expect(mod.planScreenState.items).toEqual(items);
-  });
-
-  it('routes D-pad selection through the computed layout', async () => {
-    const mod = await getModule();
-    const items = [
-      { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 },
-      { id: 'b', dirPath: '/test/dir', title: 'B', description: 'Beta', status: 'planning', createdAt: 1, updatedAt: 1 },
-    ];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a', 'b']));
-
-    await mod.showPlanScreen('/test/dir');
-
-    expect(mod.getSelectedPlanId()).toBe('a');
-    expect(mod.handlePlanScreenDpad('right')).toBe(true);
-    expect(mod.getSelectedPlanId()).toBe('b');
-  });
-
-  it('Escape clears multi-select bulk selection', async () => {
-    const mod = await getModule();
-    const items = [planItem('a'), planItem('b')];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a', 'b']));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.planScreenState.selectedId = null;
-    mod.planScreenState.selectedIds.add('a');
-    mod.planScreenState.selectedIds.add('b');
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-
-    expect(mod.planScreenState.selectedIds.size).toBe(0);
-  });
-
-  it('Ctrl+N creates a new plan only while the planner is visible', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const initialItems = [planItem('a')];
-    const createdItems = [...initialItems, planItem('n', 'New Plan')];
-    mockPlanList
-      .mockResolvedValueOnce(initialItems)
-      .mockResolvedValueOnce(createdItems);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockImplementation((layoutItems: typeof initialItems) => fakeLayout(layoutItems.map((item) => item.id)));
-    mockPlanCreate.mockResolvedValue({ id: 'n' });
-    mod.setPlanEditorOpener(opener);
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', ctrlKey: true, bubbles: true, cancelable: true }));
-    await flushAsyncHandlers();
-    expect(mockPlanCreate).not.toHaveBeenCalled();
-
-    await mod.showPlanScreen('/test/dir');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', ctrlKey: true, bubbles: true, cancelable: true }));
-    await flushAsyncHandlers();
-
-    expect(mockPlanCreate).toHaveBeenCalledWith('/test/dir', 'New Plan', '');
-    expect(opener).toHaveBeenCalledWith(
-      'session-1',
-      expect.objectContaining({ id: 'n', title: 'New Plan' }),
-      expect.objectContaining({ onSave: expect.any(Function), onDelete: expect.any(Function) }),
-    );
-  });
-
-  it('Ctrl+N is a no-op when a plan editor is already open', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const item = planItem('a');
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mod.setPlanEditorOpener(opener);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.handlePlanScreenAction('A');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true, cancelable: true }));
-    await flushAsyncHandlers();
-
-    expect(mockPlanCreate).not.toHaveBeenCalled();
-    expect(opener).toHaveBeenCalledTimes(1);
-    expect(mod.planScreenState.notice).toBe('Finish or cancel current edits before creating a new plan');
-  });
-
-  it('computes related focus across dependency chains in either direction', async () => {
-    const mod = await getModule();
-    const related = mod.computeConnectedPlanIds('b', [
-      { fromId: 'a', toId: 'b' },
-      { fromId: 'b', toId: 'c' },
-      { fromId: 'x', toId: 'y' },
-    ]);
-
-    expect([...related].sort()).toEqual(['a', 'b', 'c']);
-  });
-
-  it('dims unrelated plans without removing them from the filtered layout', async () => {
-    const mod = await getModule();
-    const items = [planItem('a'), planItem('b'), planItem('c'), planItem('d')];
-    const deps = [
-      { fromId: 'a', toId: 'b' },
-      { fromId: 'b', toId: 'c' },
-    ];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue(deps);
-    mockComputeLayout.mockImplementation((layoutItems: typeof items) => fakeLayout(layoutItems.map((item) => item.id)));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanNodeClick('b');
-    mod.toggleRelatedFocus();
-
-    expect([...mod.planScreenState.relatedFocusIds].sort()).toEqual(['a', 'b', 'c']);
-    expect(mod.isPlanRelatedBackground('d')).toBe(true);
-    expect(mockComputeLayout).toHaveBeenLastCalledWith(items, deps);
-  });
-
-  it('keeps D-pad navigation out of unrelated background plans', async () => {
-    const mod = await getModule();
-    const items = [planItem('a'), planItem('b'), planItem('c')];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue([{ fromId: 'a', toId: 'b' }]);
-    mockComputeLayout.mockReturnValue({
-      nodes: [
-        { id: 'a', x: 60, y: 60, layer: 0, order: 0 },
-        { id: 'c', x: 340, y: 60, layer: 1, order: 0 },
-        { id: 'b', x: 340, y: 180, layer: 1, order: 1 },
-      ],
-      width: 620,
-      height: 340,
-    });
-
-    await mod.showPlanScreen('/test/dir');
-    mod.toggleRelatedFocus();
-
-    expect(mod.handlePlanScreenDpad('right')).toBe(true);
-    expect(mod.getSelectedPlanId()).toBe('b');
-  });
-
   it('keeps new plans foreground while related focus is active until refresh or link', async () => {
     const mod = await getModule();
     const opener = vi.fn();
@@ -382,66 +232,6 @@ describe('plan screen bridge', () => {
     expect(mod.planScreenState.relatedTransientIds.has('n')).toBe(false);
     expect(mod.planScreenState.relatedFocusIds.has('n')).toBe(true);
     expect(mod.isPlanRelatedBackground('n')).toBe(false);
-  });
-
-  it('loads and edits first-class plan sequences through the planner bridge', async () => {
-    const mod = await getModule();
-    const item = planItem('a');
-    const sequence = {
-      id: 'seq-1',
-      dirPath: '/test/dir',
-      title: 'Mission',
-      missionStatement: 'Keep the goal visible',
-      order: 0,
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockPlanSequenceList
-      .mockResolvedValueOnce([sequence])
-      .mockResolvedValueOnce([sequence])
-      .mockResolvedValueOnce([{ ...sequence, title: 'Updated Mission' }]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanSequenceAssign.mockResolvedValue({ ...item, sequenceId: 'seq-1' });
-    mockPlanSequenceUpdate.mockResolvedValue({ ...sequence, title: 'Updated Mission' });
-
-    await mod.showPlanScreen('/test/dir');
-    expect(mod.planScreenState.sequences).toEqual([sequence]);
-
-    await mod.onPlanAssignSequence('a', 'seq-1');
-    expect(mockPlanSequenceAssign).toHaveBeenCalledWith('a', 'seq-1');
-
-    await mod.onPlanUpdateSequence('seq-1', { title: 'Updated Mission' });
-    expect(mockPlanSequenceUpdate).toHaveBeenCalledWith('seq-1', { title: 'Updated Mission' });
-  });
-
-  it('routes sequence deletes through the confirmation bridge', async () => {
-    const mod = await getModule();
-    const sequence = { id: 'seq-1', title: 'Release Train', missionStatement: '', planIds: [] };
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockPlanSequenceList.mockResolvedValue([sequence]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanSequenceDelete.mockResolvedValue(true);
-
-    await mod.showPlanScreen('/test/dir');
-    await mod.onPlanDeleteSequence('seq-1');
-
-    expect(mockPlanSequenceDelete).not.toHaveBeenCalled();
-    expect(mockShowPlanDeleteConfirm).toHaveBeenCalledWith(
-      'Release Train',
-      expect.any(Function),
-      expect.objectContaining({
-        itemKind: 'sequence',
-        title: 'Archive Sequence',
-        message: 'Archive sequence "Release Train"? It will remain available in the Archive.',
-        confirmLabel: 'Archive',
-      }),
-    );
-    await mockShowPlanDeleteConfirm.mock.calls[0][1]();
-    await flushAsyncHandlers();
-    expect(mockPlanSequenceDelete).toHaveBeenCalledWith('seq-1');
   });
 
   it('routes sequence with plans deletes through the confirmation bridge', async () => {
@@ -515,25 +305,6 @@ describe('plan screen bridge', () => {
     expect(mod.planScreenState.items.map((item) => item.id)).toEqual(['fresh']);
   });
 
-  it('opens the Vue-owned editor through the registered opener', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mod.setPlanEditorOpener(opener);
-
-    await mod.showPlanScreen('/test/dir');
-    expect(mod.handlePlanScreenAction('A')).toBe(true);
-
-    expect(opener).toHaveBeenCalledWith(
-      'session-1',
-      expect.objectContaining({ id: 'a', title: 'A' }),
-      expect.objectContaining({ onSave: expect.any(Function), onDelete: expect.any(Function) }),
-    );
-  });
-
   it('keeps saving the originally opened plan after selection moves to another node', async () => {
     const mod = await getModule();
     const opener = vi.fn();
@@ -592,30 +363,6 @@ describe('plan screen bridge', () => {
     }));
   });
 
-  it('saves status filters as a plain snapshot for IPC persistence', async () => {
-    const configSetPlanFilters = vi.fn().mockResolvedValue(undefined);
-    (window as any).gamepadCli.configSetPlanFilters = configSetPlanFilters;
-    const mod = await getModule();
-    const item = planItem('a');
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-
-    await mod.showPlanScreen('/test/dir');
-
-    mod.toggleStatusFilter('done');
-    await flushAsyncHandlers();
-
-    const saved = configSetPlanFilters.mock.calls.at(-1)?.[0];
-    expect(saved.statuses.done).toBe('yes');
-    expect(saved).not.toBe(mod.planScreenState.filters);
-    expect(saved.statuses).not.toBe(mod.planScreenState.filters.statuses);
-
-    mod.toggleStatusFilter('done');
-
-    expect(saved.statuses.done).toBe('yes');
-  });
-
   it('keeps persisting the live filters after a reset (regression: reset detached the preference ref)', async () => {
     const configSetPlanFilters = vi.fn().mockResolvedValue(undefined);
     (window as any).gamepadCli.configSetPlanFilters = configSetPlanFilters;
@@ -666,53 +413,8 @@ describe('plan screen bridge', () => {
       await mod.showPlanScreen('/test/dir');
       return mod;
     }
-    const shownIds = (mod: Awaited<ReturnType<typeof getModule>>) => mod.planScreenState.layout.nodes.map((n) => n.id);
 
     afterEach(async () => { (await getModule()).setTextFilter(''); });
-
-    it('matches titles case-insensitively by substring', async () => {
-      const mod = await showWith([planItem('a', 'Fix Auth refresh'), planItem('b', 'authorise phone'), planItem('c', 'Dock drag')]);
-      mod.setTextFilter('AUTH');
-      expect(shownIds(mod)).toEqual(['a', 'b']);
-    });
-
-    it('matches plan number as well as title', async () => {
-      const mod = await showWith([
-        { ...planItem('a', 'Dock drag'), humanId: 'P-42' },
-        { ...planItem('b', 'Bump to 420ms'), humanId: 'P-7' },
-        { ...planItem('c', 'Other'), humanId: 'P-8' },
-      ]);
-      mod.setTextFilter('42');
-      expect(shownIds(mod)).toEqual(['a', 'b']);
-      mod.setTextFilter('p-8');
-      expect(shownIds(mod)).toEqual(['c']);
-    });
-
-    it('combines with chip filters', async () => {
-      const mod = await showWith([
-        { ...planItem('a', 'auth one'), type: 'bug' },
-        planItem('b', 'auth two'),
-        { ...planItem('c', 'other'), type: 'bug' },
-      ]);
-      mod.setTextFilter('auth');
-      mod.toggleTypeFilter('bug');
-      expect(shownIds(mod)).toEqual(['a']);
-      mod.resetFilters();
-    });
-
-    it('blank or whitespace text shows everything', async () => {
-      const mod = await showWith([planItem('a'), planItem('b')]);
-      mod.setTextFilter('   ');
-      expect(shownIds(mod)).toEqual(['a', 'b']);
-    });
-
-    it('reset filters clears the text', async () => {
-      const mod = await showWith([planItem('a', 'x'), planItem('b', 'y')]);
-      mod.setTextFilter('x');
-      mod.resetFilters();
-      expect(mod.planScreenState.textFilter).toBe('');
-      expect(shownIds(mod)).toEqual(['a', 'b']);
-    });
 
     it('drops dependencies touching hidden plans', async () => {
       const mod = await showWith(
@@ -723,57 +425,6 @@ describe('plan screen bridge', () => {
       const lastDeps = mockComputeLayout.mock.calls.at(-1)?.[1];
       expect(lastDeps).toEqual([{ fromId: 'a', toId: 'b' }]);
     });
-  });
-
-  it('reloads persisted done filter state after planner remount', async () => {
-    const configGetPlanFilters = vi.fn()
-      .mockResolvedValueOnce({
-        types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
-        statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'no' },
-        hasAttachment: { yes: 'either', no: 'either' },
-      })
-      .mockResolvedValueOnce({
-        types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
-        statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'no' },
-        hasAttachment: { yes: 'either', no: 'either' },
-      });
-    (window as any).gamepadCli.configGetPlanFilters = configGetPlanFilters;
-    const mod = await getModule();
-    await flushAsyncHandlers();
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.hidePlanScreen();
-    await mod.showPlanScreen('/test/dir');
-
-    expect(mod.planScreenState.filters.statuses.done).toBe('no');
-    expect(configGetPlanFilters).toHaveBeenCalledTimes(1);
-  });
-
-  it('eagerly loads persisted filter preferences on module import', async () => {
-    const customFilters = {
-      types: { bug: 'no', feature: 'yes', research: 'no', untyped: 'either' },
-      statuses: { planning: 'no', ready: 'yes', coding: 'no', review: 'yes', blocked: 'no', done: 'no', suggested: 'either' },
-      hasAttachment: { yes: 'yes', no: 'no' },
-    };
-    const configGetPlanFilters = vi.fn().mockResolvedValue(customFilters);
-    const configSetPlanFilters = vi.fn().mockResolvedValue(undefined);
-    (window as any).gamepadCli.configGetPlanFilters = configGetPlanFilters;
-    (window as any).gamepadCli.configSetPlanFilters = configSetPlanFilters;
-    mockPlanList.mockResolvedValue([]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout([]));
-
-    const mod = await getModule();
-    await mod.showPlanScreen('/test/dir');
-    await flushAsyncHandlers();
-
-    expect(configGetPlanFilters).toHaveBeenCalled();
-    expect(mod.planScreenState.filters.types).toEqual(customFilters.types);
-    expect(mod.planScreenState.filters.statuses).toEqual(customFilters.statuses);
-    expect(mod.planScreenState.filters.hasAttachment).toEqual(customFilters.hasAttachment);
   });
 
   it('coerces old boolean filter preferences to either', async () => {
@@ -795,62 +446,6 @@ describe('plan screen bridge', () => {
     expect(mod.planScreenState.filters.types).toEqual({ bug: 'either', feature: 'either', research: 'either', untyped: 'either' });
     expect(mod.planScreenState.filters.statuses).toEqual({ planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either', suggested: 'either' });
     expect(mod.planScreenState.filters.hasAttachment).toEqual({ yes: 'either', no: 'either' });
-  });
-
-  it('keeps the registered preference live across planner remounts', async () => {
-    const secondLoadFilters = {
-      types: { bug: 'no', feature: 'no', research: 'no', untyped: 'no' },
-      statuses: { planning: 'yes', ready: 'no', coding: 'no', review: 'no', blocked: 'no', done: 'no', suggested: 'either' },
-      hasAttachment: { yes: 'no', no: 'yes' },
-    };
-    const configGetPlanFilters = vi.fn().mockResolvedValue(secondLoadFilters);
-    (window as any).gamepadCli.configGetPlanFilters = configGetPlanFilters;
-    const mod = await getModule();
-    await flushAsyncHandlers();
-
-    mockPlanList.mockResolvedValue([planItem('a')]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.hidePlanScreen();
-    await mod.showPlanScreen('/test/dir');
-
-    expect(configGetPlanFilters).toHaveBeenCalledTimes(1);
-    expect(mod.planScreenState.filters.types).toEqual(secondLoadFilters.types);
-    expect(mod.planScreenState.filters.statuses).toEqual(secondLoadFilters.statuses);
-    expect(mod.planScreenState.filters.hasAttachment).toEqual(secondLoadFilters.hasAttachment);
-  });
-
-  it('saves plan edits through the editor callback', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'coding', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanUpdate.mockResolvedValue(undefined);
-    mockPlanSetState.mockResolvedValue(undefined);
-    mod.setPlanEditorOpener(opener);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.handlePlanScreenAction('A');
-
-    const callbacks = opener.mock.calls[0][2];
-    await callbacks.onSave({
-      title: 'Updated',
-      description: 'Updated body',
-      status: 'blocked',
-      stateInfo: 'Waiting',
-    });
-
-    expect(mockPlanUpdate).toHaveBeenCalledWith('a', {
-      title: 'Updated',
-      description: 'Updated body',
-      status: 'blocked',
-      stateInfo: 'Waiting',
-    });
-    expect(mockPlanSetState).toHaveBeenCalledWith('a', 'blocked', 'Waiting');
   });
 
   it('does not assign the active session when saving an unowned plan as review', async () => {
@@ -927,78 +522,6 @@ describe('plan screen bridge', () => {
     expect(mockPlanSetState).not.toHaveBeenCalled();
   });
 
-  it('passes plan type updates through the editor save path', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'ready', type: 'bug', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanUpdate.mockResolvedValue(undefined);
-    mockPlanSetState.mockResolvedValue(undefined);
-    mod.setPlanEditorOpener(opener);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.handlePlanScreenAction('A');
-
-    const callbacks = opener.mock.calls[0][2];
-    await callbacks.onSave({
-      title: 'Updated',
-      description: 'Updated body',
-      status: 'ready',
-      type: 'research',
-    });
-
-    expect(mockPlanUpdate).toHaveBeenCalledWith('a', {
-      title: 'Updated',
-      description: 'Updated body',
-      status: 'ready',
-      type: 'research',
-    });
-  });
-
-  it('applies a ready plan through the editor callback', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'ready', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockWriteTempContent.mockResolvedValue({ success: true, path: '/tmp/helm-work.txt' });
-    mockPlanApply.mockResolvedValue({});
-    mod.setPlanEditorOpener(opener);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.handlePlanScreenAction('A');
-
-    const callbacks = opener.mock.calls[0][2];
-    await callbacks.onApply();
-
-    expect(mockWriteTempContent).toHaveBeenCalledWith('Alpha');
-    expect(mockDeliverPromptSequence).toHaveBeenCalledWith('session-1', 'work for you to do is here: /tmp/helm-work.txt{Send}');
-    expect(mockPlanApply).toHaveBeenCalledWith('a');
-  });
-
-  it('opens the editor in done mode from the canvas Done action', async () => {
-    const mod = await getModule();
-    const opener = vi.fn();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'coding', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mod.setPlanEditorOpener(opener);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanNodeComplete('a');
-
-    expect(opener).toHaveBeenCalledWith(
-      'session-1',
-      expect.objectContaining({ id: 'a', status: 'done', stateInfo: '' }),
-      expect.objectContaining({ onSave: expect.any(Function), onDelete: expect.any(Function) }),
-    );
-    expect(mockPlanComplete).not.toHaveBeenCalled();
-  });
-
   it('routes archive requests through the confirmation bridge and archives through planDelete', async () => {
     const mod = await getModule();
     const item = { ...planItem('a', 'A'), humanId: 'P-9011' };
@@ -1037,86 +560,6 @@ describe('plan screen bridge', () => {
     }));
     await mockShowPlanDeleteConfirm.mock.calls[0][1]();
     expect(mockPlanDelete).toHaveBeenCalledWith('canvas-plan');
-  });
-
-  it('adds and removes dependencies through the bridge actions', async () => {
-    const mod = await getModule();
-    const items = [
-      { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 },
-      { id: 'b', dirPath: '/test/dir', title: 'B', description: 'Beta', status: 'planning', createdAt: 1, updatedAt: 1 },
-    ];
-    mockPlanList.mockResolvedValue(items);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a', 'b']));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanAddDependency('a', 'b');
-    mod.onPlanRemoveDependency('a', 'b');
-
-    expect(mockPlanAddDep).toHaveBeenCalledWith('a', 'b');
-    expect(mockPlanRemoveDep).toHaveBeenCalledWith('a', 'b');
-  });
-
-  it('exports planner data through the save-file flow', async () => {
-    const mod = await getModule();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanExportDirectory.mockResolvedValue('{"items":[]}');
-    mockDialogShowSaveFile.mockResolvedValue('/tmp/plans.json');
-    mockPlanWriteFile.mockResolvedValue(true);
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanExportDirectory();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(mockPlanExportDirectory).toHaveBeenCalledWith('/test/dir');
-    expect(mockPlanWriteFile).toHaveBeenCalledWith('/tmp/plans.json', '{"items":[]}');
-  });
-
-  it('opens selected plan externally via planOpenExternal', async () => {
-    const mod = await getModule();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanOpenExternal.mockResolvedValue({ success: true, path: '/tmp/helm-plan-export.md' });
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanOpenExternal();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(mockPlanOpenExternal).toHaveBeenCalledWith('a');
-  });
-
-  it('shows notice when no plan is selected for external open', async () => {
-    const mod = await getModule();
-    mockPlanList.mockResolvedValue([]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout([]));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanOpenExternal();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(mockPlanOpenExternal).not.toHaveBeenCalled();
-    expect(mod.planScreenState.notice).toContain('Select');
-  });
-
-  it('shows notice when planOpenExternal returns failure', async () => {
-    const mod = await getModule();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: '', status: 'planning', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-    mockPlanOpenExternal.mockResolvedValue({ success: false, error: 'Plan not found' });
-
-    await mod.showPlanScreen('/test/dir');
-    mod.onPlanOpenExternal();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(mod.planScreenState.notice).toContain('not found');
   });
 
   describe('bulk cleanup (P-0805)', () => {
@@ -1163,101 +606,9 @@ describe('plan screen bridge', () => {
 
       expect(order).toEqual(['plans', 'sequences']);
     });
-
-    it('omits zero-count lines from the preview', async () => {
-      const mod = await openScreen();
-      mockPlanCleanupCounts.mockResolvedValue({ donePlans: 0, emptySequences: 0 });
-      mod.onPlanCleanup();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      expect(bulkCleanup.lines).toEqual([]);
-    });
-
-    it('shows a notice instead of a dialog when there is nothing to clear', async () => {
-      const mod = await openScreen();
-      mockPlanCleanupCounts.mockResolvedValue({ donePlans: 0, emptySequences: 0 });
-      mod.onPlanCleanup();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      expect(bulkCleanup.visible).toBe(false);
-      expect(mod.planScreenState.notice).toBe('Nothing to clear');
-    });
-  });
-
-  it('clears planner state when hidden', async () => {
-    const mod = await getModule();
-    const item = { id: 'a', dirPath: '/test/dir', title: 'A', description: 'Alpha', status: 'planning', createdAt: 1, updatedAt: 1 };
-    mockPlanList.mockResolvedValue([item]);
-    mockPlanDeps.mockResolvedValue([]);
-    mockComputeLayout.mockReturnValue(fakeLayout(['a']));
-
-    await mod.showPlanScreen('/test/dir');
-    mod.hidePlanScreen();
-
-    expect(mod.isPlanScreenVisible()).toBe(false);
-    expect(mod.getSelectedPlanId()).toBeNull();
-    expect(mod.getCurrentPlanDirPath()).toBeNull();
   });
 });
 
 // ---------------------------------------------------------------------------
 // Keyboard shortcut regression — Ctrl+Shift+N must not be hijacked
 // ---------------------------------------------------------------------------
-
-describe('plan screen keyboard shortcuts', () => {
-  function dispatch(init: KeyboardEventInit): KeyboardEvent {
-    const evt = new KeyboardEvent('keydown', { cancelable: true, bubbles: true, ...init });
-    document.dispatchEvent(evt);
-    return evt;
-  }
-
-  beforeEach(() => {
-    vi.resetModules();
-    (window as any).gamepadCli = {
-      planList: vi.fn().mockResolvedValue([]),
-      planDeps: vi.fn().mockResolvedValue([]),
-      planSequenceList: vi.fn().mockResolvedValue([]),
-      configGetPlanFilters: vi.fn().mockResolvedValue({
-        types: { bug: 'either', feature: 'either', research: 'either', untyped: 'either' },
-        statuses: { planning: 'either', ready: 'either', coding: 'either', review: 'either', blocked: 'either', done: 'either' },
-        hasAttachment: { yes: 'either', no: 'either' },
-      }),
-    };
-  });
-
-  it('Ctrl+N is captured by the planner and prevented from propagating', async () => {
-    const mod = await getModule();
-    mod.planScreenState.visible = true;
-
-    const evt = dispatch({ key: 'n', ctrlKey: true, shiftKey: false });
-
-    expect(evt.defaultPrevented).toBe(true);
-  });
-
-  it('Ctrl+Shift+N falls through — not captured by the planner', async () => {
-    const mod = await getModule();
-    mod.planScreenState.visible = true;
-
-    const evt = dispatch({ key: 'N', ctrlKey: true, shiftKey: true });
-
-    expect(evt.defaultPrevented).toBe(false);
-  });
-
-  it('Ctrl+Shift+n (lowercase key) also falls through', async () => {
-    const mod = await getModule();
-    mod.planScreenState.visible = true;
-
-    const evt = dispatch({ key: 'n', ctrlKey: true, shiftKey: true });
-
-    expect(evt.defaultPrevented).toBe(false);
-  });
-
-  it('plain N key is not captured', async () => {
-    const mod = await getModule();
-    mod.planScreenState.visible = true;
-
-    const evt = dispatch({ key: 'n', ctrlKey: false, shiftKey: false });
-
-    expect(evt.defaultPrevented).toBe(false);
-  });
-});

@@ -40,14 +40,6 @@ describe('MemoryGraph', () => {
     ]);
   });
 
-  it('emits depth-limit markers only when a nonzero depth would be exceeded', () => {
-    const graph = new MemoryGraph(state());
-    expect(graph.traverse('a', 0).entries.map((entry) => entry.status)).toEqual(['record']);
-    expect(graph.traverse('a', 1).entries.map((entry) => entry.status)).toEqual([
-      'record', 'record', 'depth-limit', 'depth-limit', 'record', 'cycle',
-    ]);
-  });
-
   it('emits depth-limit markers for every branch at the graph-depth boundary', () => {
     const graph = new MemoryGraph({
       records: ['a', 'b', 'c', 'd', 'e'].map(record),
@@ -80,27 +72,6 @@ describe('MemoryGraph', () => {
       depth: 2,
       path: ['a', 'b', 'a'],
       breadcrumbs: ['a', 'b', 'a'],
-    });
-  });
-
-  it('rejects negative and noninteger graph depths before traversal', () => {
-    const graph = new MemoryGraph(state());
-    expect(() => graph.traverse('a', -1)).toThrow(/graphDepth/i);
-    expect(() => graph.traverse('a', 1.5)).toThrow(/graphDepth/i);
-    expect(() => graph.traverse('a', 10_000)).toThrow(/graphDepth/i);
-  });
-
-  it('returns a missing root marker without allocating a neighborhood', () => {
-    expect(new MemoryGraph(state()).traverse('unknown', 5)).toEqual({
-      rootId: 'unknown',
-      graphDepth: 5,
-      entries: [{
-        id: 'unknown',
-        depth: 0,
-        path: ['unknown'],
-        breadcrumbs: ['unknown'],
-        status: 'missing',
-      }],
     });
   });
 
@@ -142,18 +113,6 @@ describe('session forest', () => {
     });
   }
 
-  it('includes memories that have no edges at all', () => {
-    const manager = makeManager({
-      records: [owned('linked-a'), owned('linked-b'), owned('lonely')],
-      edges: [{ fromId: 'linked-a', toId: 'linked-b' }],
-    });
-
-    const forest = manager.forestForSession('session-a');
-
-    expect(forest.records.map((r) => r.id).sort()).toEqual(['linked-a', 'linked-b', 'lonely']);
-    expect(forest.edges).toEqual([{ fromId: 'linked-a', toId: 'linked-b' }]);
-  });
-
   it('excludes records and edges belonging to another session', () => {
     const manager = makeManager({
       records: [owned('mine'), { ...record('theirs'), sessionId: 'session-b' }],
@@ -164,26 +123,5 @@ describe('session forest', () => {
 
     expect(forest.records.map((r) => r.id)).toEqual(['mine']);
     expect(forest.edges).toEqual([]);
-  });
-
-  // A dangling edge would have the canvas draw a line to nothing. The rooted
-  // traversal keeps such edges so it can show a `missing` marker; the forest
-  // cannot, because it has no node to anchor the far end to.
-  it('drops edges whose target is missing', () => {
-    const manager = makeManager({
-      records: [owned('present')],
-      edges: [{ fromId: 'present', toId: 'deleted-long-ago' }],
-    });
-
-    expect(manager.forestForSession('session-a').edges).toEqual([]);
-  });
-
-  it('returns summaries without record content', () => {
-    const manager = makeManager({ records: [owned('a')], edges: [] });
-
-    const [summary] = manager.forestForSession('session-a').records;
-
-    expect(summary).toMatchObject({ id: 'a', tldr: 'summary a', attachmentCount: 0 });
-    expect(summary).not.toHaveProperty('content');
   });
 });

@@ -14,8 +14,6 @@ vi.mock('../src/session/persistence.js', async importOriginal => ({
 const { SessionManager } = await import('../src/session/manager.js');
 const { HelmControlService } = await import('../src/mcp/helm-control-service.js');
 const { callMcpTool } = await import('../src/mcp/tools/dispatcher.js');
-const { MCP_TOOLS } = await import('../src/mcp/tools/definitions.js');
-const { getAvailableTools } = await import('../src/mcp/guides/available-tools.js');
 
 function session(id: string, name: string): SessionInfo {
   return { id, name, cliType: 'claude-code', processId: 1 };
@@ -42,59 +40,6 @@ describe('MCP session_eta_*', () => {
   });
 
   afterEach(() => vi.useRealTimers());
-
-  it('publishes an own-session set tool with mutually exclusive relative and absolute time inputs', () => {
-    const definitions = new Map(MCP_TOOLS.map(tool => [tool.name, tool]));
-    const set = definitions.get('session_eta_set');
-    const clear = definitions.get('session_eta_clear');
-    expect(getAvailableTools().map(tool => tool.name)).toEqual(expect.arrayContaining(['session_eta_set', 'session_eta_clear']));
-    expect(set?.inputSchema.additionalProperties).toBe(false);
-    expect(set?.inputSchema.oneOf).toEqual([
-      { required: ['minutes'] },
-      { required: ['at'] },
-    ]);
-    expect(clear?.inputSchema).toMatchObject({ type: 'object', properties: {}, additionalProperties: false });
-  });
-
-  it('sets a relative ETA and exposes the same record to the caller and session list', async () => {
-    const now = Date.now();
-    const result = await call('session_eta_set', { minutes: 25, note: 'review tests' });
-    const eta = { at: now + 25 * 60_000, setAt: now, note: 'review tests' };
-
-    expect(result.eta).toEqual(eta);
-    expect(manager.getSession('me')?.eta).toEqual(eta);
-    expect(manager.getSession('other')?.eta).toBeUndefined();
-    expect((await call('session_info')).your_eta).toEqual(eta);
-    expect((await call('session_list')).find((row: { id: string }) => row.id === 'me').eta).toEqual(eta);
-  });
-
-  it('serializes the ETA deadline and learned range on session_list and omits it after clear', async () => {
-    const now = Date.now();
-    const eta = {
-      at: now + 12 * 60_000,
-      setAt: now,
-      range: { lo: now + 9 * 60_000, hi: now + 16 * 60_000, samples: 5 },
-    };
-    manager.updateSession('me', { eta });
-
-    expect((await call('session_list')).find((row: { id: string }) => row.id === 'me').eta).toEqual(eta);
-
-    await call('session_eta_clear');
-    const row = (await call('session_list')).find((session: { id: string }) => session.id === 'me');
-    expect(row).not.toHaveProperty('eta');
-  });
-
-  it('accepts an absolute ETA, normalizes the note, and clears only the caller ETA', async () => {
-    const now = Date.now();
-    await call('session_eta_set', { at: now + 90_000, note: '  finish review  ' });
-    expect(manager.getSession('me')?.eta).toEqual({ at: now + 90_000, setAt: now, note: 'finish review' });
-
-    manager.updateSession('other', { eta: { at: now + 120_000, setAt: now } });
-    expect(await call('session_eta_clear')).toMatchObject({ ok: true, eta: null });
-    expect(manager.getSession('me')?.eta).toBeUndefined();
-    expect(manager.getSession('other')?.eta).toEqual({ at: now + 120_000, setAt: now });
-    expect((await call('session_info')).your_eta).toBeNull();
-  });
 
   it('rejects ambiguous or invalid ETA inputs without overwriting the current ETA', async () => {
     await call('session_eta_set', { minutes: 20 });

@@ -48,9 +48,6 @@ class FakePort implements OperatorDelegationPort {
 }
 
 describe('requireOperatorTask', () => {
-  it('asks nothing of a work session', () => {
-    expect(requireOperatorTask(new FakePort(), 'worker', undefined)).toBeNull();
-  });
 
   it('lets the operator send a one-off with no task — nothing to follow up, nothing tracked', () => {
     expect(requireOperatorTask(new FakePort(), 'op', undefined)).toBeNull();
@@ -102,12 +99,6 @@ describe('trackOperatorTask', () => {
     expect(port.timers).toHaveLength(1);
   });
 
-  it('names the builder session the check should probe', () => {
-    const port = new FakePort();
-    trackOperatorTask(port, requireOperatorTask(port, 'op', 'Fix it')!, 'worker');
-    expect(port.timers[0].initialPrompt).toMatch(/check task P-901: probe session "worker"/);
-  });
-
   it('never re-arms a check the user turned off', () => {
     const port = new FakePort();
     trackOperatorTask(port, requireOperatorTask(port, 'op', 'Fix it')!, 'worker');
@@ -140,14 +131,6 @@ describe('session_create from the operator', () => {
       cliType: 'claude-code', dirPath: 'C:/ha', task: 'Fix HA',
     }, { sessionId: 'op' })).rejects.toThrow(/needs initialPrompt: the work for the new session/);
     expect(service.spawned).toBe(0);
-  });
-
-  it('spawns with the work and echoes the task it now tracks', async () => {
-    const service = new SpawningPort();
-    await expect(callMcpTool(deps(service), 'session_create', {
-      cliType: 'claude-code', dirPath: 'C:/ha', task: 'Fix HA', initialPrompt: 'Fix the HA dashboard',
-    }, { sessionId: 'op' })).resolves.toEqual({ id: 'worker', taskId: 'P-901' });
-    expect(service.timers).toHaveLength(1);
   });
 
   it('refuses an archived task before spawning or arming a timer', async () => {

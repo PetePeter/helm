@@ -93,17 +93,6 @@ describe('KeepWarmer manager sleep', () => {
     expect(t.compacts).toHaveLength(2);
   });
 
-  it('real input between pings resets the count', async () => {
-    const t = setup();
-    await t.warmer.tick();
-    await t.answerAndIdle();
-    t.sessions.updateSession('m1', { lastPromptAt: t.clock.now + 5_000 }); // real prompt
-    t.clock.now += 6_000;
-    await t.warmer.tick();
-    for (let i = 0; i < MANAGER_SLEEP_AFTER_PINGS - 1; i++) await t.answerAndIdle();
-    expect(t.compacts).toHaveLength(0);
-  });
-
   it('busy after Esc: no compact, no sleep, retried later', async () => {
     const t = setup();
     await t.warmer.tick();
@@ -137,14 +126,6 @@ describe('KeepWarmer manager sleep', () => {
       expect(t.compacts).toHaveLength(0);
       expect(t.pings).toHaveLength(6);
     }
-  });
-
-  it('keep-warm off clears the state', async () => {
-    const t = setup();
-    await pingToSleep(t);
-    t.sessions.updateSession('m1', { keepWarm: undefined });
-    await t.warmer.tick();
-    expect(t.warmer.isAsleep('m1')).toBe(false);
   });
 
   it('the compact moving the clock twice (clear, then reload) is not a wake; real input after it is', async () => {

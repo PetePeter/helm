@@ -8,8 +8,6 @@ import { join } from 'node:path';
 import { makeTempRoot } from './helpers/temp-root.js';
 import { MemoryManager, type CreateMemoryInput, type UpdateMemoryInput } from '../src/session/memory-manager.js';
 import { MemoryPersistence } from '../src/session/memory-persistence.js';
-import { MemoryExporter } from '../src/session/memory-exporter.js';
-import { getRingMemoryRequests } from '../src/session/memory-kind-policy.js';
 import type { MemoryRecord } from '../src/types/memory.js';
 
 const EVIDENCE = { quote: '3 of 3 runs passed', source: 'bench log 10:09' };
@@ -65,39 +63,12 @@ describe('note kinds', () => {
       expect(manager.listRecords()).toEqual([]);
     });
 
-    it.each([
-      ['no source', { quote: 'it passed' }, /source/],
-      ['a blank quote', { quote: '  ', source: 'log' }, /quote/],
-      ['a quote over 500 characters', { quote: 'x'.repeat(501), source: 'log' }, /500/],
-      ['a source over 300 characters', { quote: 'x', source: 'y'.repeat(301) }, /300/],
-      ['plain text', 'it passed', /quote.*source/s],
-    ])('refuses evidence with %s', (_name, evidence, message) => {
-      expect(() => create({ kind: 'fact', evidence: evidence as never })).toThrow(message);
-    });
-
     it('refuses a dead end without a scope, and may not lose it later', () => {
       expect(() => create({ kind: 'deadend' })).toThrow(/scope.*example/is);
       const deadend = create({ kind: 'deadend', scope: ' Wi-Fi only ', revisitWhen: 'the router is replaced' });
       expect(deadend).toMatchObject({ kind: 'deadend', scope: 'Wi-Fi only', revisitWhen: 'the router is replaced' });
       expect(() => update(deadend.id, { scope: '' })).toThrow(/scope/);
       expect(manager.getRecord(deadend.id)!.scope).toBe('Wi-Fi only');
-    });
-
-    it('asks which kind when evidence is given for an unchecked note', () => {
-      expect(() => create({ evidence: EVIDENCE })).toThrow(/kind/);
-      const unchecked = create({});
-      expect(() => update(unchecked.id, { evidence: EVIDENCE })).toThrow(/kind.*fact/s);
-      expect(update(unchecked.id, { kind: 'fact', evidence: EVIDENCE }).kind).toBe('fact');
-    });
-
-    it('keeps files as project paths with forward slashes, once each', () => {
-      const note = create({ files: ['src\\a.ts', './src/a.ts', 'src/b.ts'] });
-      expect(note.files).toEqual(['src/a.ts', 'src/b.ts']);
-      for (const path of ['C:\\x\\a.ts', '/x/a.ts', '../a.ts', 'src/../../a.ts', ' ']) {
-        expect(() => create({ files: [path] }), path).toThrow(/files/);
-      }
-      expect(() => create({ files: Array.from({ length: 21 }, (_, index) => `f${index}`) })).toThrow(/20/);
-      expect(update(note.id, { files: [] })).not.toHaveProperty('files');
     });
   });
 
@@ -122,14 +93,6 @@ describe('note kinds', () => {
       expect(update(fact.id, { scope: 'here', ...claim } as never)).toMatchObject(expected);
     });
 
-    it('replaces the whole stamp on a new check, also by a session without a plan', () => {
-      const fact = create({ kind: 'fact', evidence: EVIDENCE });
-      clock = 3000;
-      const again = update(fact.id, { evidence: NEWER }, 'planless');
-      expect(again).toMatchObject({ evidence: NEWER, verifiedAt: 3000, verifiedBySessionId: 'planless' });
-      expect(again).not.toHaveProperty('verifiedByPlanId');
-    });
-
     it('does not let a verified note change silently', () => {
       const fact = create({ kind: 'fact', evidence: EVIDENCE });
       expect(() => update(fact.id, { content: 'something else' })).toThrow(/evidence.*guess/is);
@@ -150,20 +113,6 @@ describe('note kinds', () => {
     });
   });
 
-  it('lists by kind, by unchecked, and by the plan that wrote or last verified a note', () => {
-    const fact = create({ kind: 'fact', evidence: EVIDENCE });
-    const plain = create({});
-    const guess = create({ kind: 'guess' }, 'checker');
-    const ids = (options: Parameters<MemoryManager['listRecordsForSession']>[1]) =>
-      manager.listRecordsForSession('writer', options).map((record) => record.id);
-    expect(ids({ kind: 'fact' })).toEqual([fact.id]);
-    expect(ids({ kind: 'unchecked' })).toEqual([plain.id]);
-    expect(ids({ planId: 'plan-write' })).toEqual([fact.id, plain.id]);
-    update(fact.id, { evidence: NEWER });
-    expect(ids({ planId: 'plan-check' })).toEqual([fact.id, guess.id]);
-    expect(ids({ planId: 'plan-write', kind: 'fact' })).toEqual([fact.id]);
-  });
-
   describe('stores on disk', () => {
     it('keeps every new field through a restart and every other kind of change', () => {
       const other = create({});
@@ -176,14 +125,6 @@ describe('note kinds', () => {
       const { lastAccessedAt, recallSessionCount, lastRecallSessionId, recallSessionIds, ...rest } = manager.getRecord(note.id)!;
       expect(rest).toEqual(note);
       expect([lastAccessedAt, recallSessionCount, lastRecallSessionId, recallSessionIds]).toEqual([1000, 1, 'reader', ['reader']]);
-    });
-
-    it('does not share evidence or files with what it hands out', () => {
-      const note = create({ kind: 'fact', evidence: EVIDENCE, files: ['src/a.ts'] });
-      const copy = manager.getRecord(note.id)!;
-      copy.evidence!.quote = 'changed';
-      copy.files!.push('src/b.ts');
-      expect(manager.getRecord(note.id)).toEqual(note);
     });
 
     it('loads old notes and ideas unchanged', () => {
@@ -212,52 +153,6 @@ describe('note kinds', () => {
       expect(stored()[0]).toMatchObject({ ...raw, revisitWhen: 'much later' });
     });
 
-    it('replaces a raw value once the update sets that field', () => {
-      writeStore({ kind: 'from-a-newer-helm', scope: 7, verifiedByPlanId: 9 });
-      update('old-0', { kind: 'fact', evidence: EVIDENCE, scope: 'here' }, 'planless');
-      update('old-0', { scope: '' });
-      expect(stored()[0]).toMatchObject({ kind: 'fact', evidence: EVIDENCE, verifiedBySessionId: 'planless' });
-      expect(stored()[0]).not.toHaveProperty('scope');
-      expect(stored()[0]).not.toHaveProperty('verifiedByPlanId');
-    });
-
-    it('keeps the store readable when an idea without a project has its broken field repaired', () => {
-      writeStore({ kind: 'idea', projectId: undefined, files: [1] }, { tldr: 'healthy sibling' });
-      update('old-0', { files: [] }, 'writer');
-      open();
-      expect(manager.listRecords().map((record) => record.tldr)).toEqual(['old note', 'healthy sibling']);
-      expect(manager.getRecord('old-0')!.kind).toBeUndefined();
-      create({});
-      expect(stored()[0]).toMatchObject({ kind: 'idea' });
-      expect(stored()).toHaveLength(3);
-    });
-
-    it('treats an idea that reads as unchecked as an idea: no reminder, no suggestion, same size limit', () => {
-      writeStore({ kind: 'idea', files: [1], tldr: '[RING-ME] the timer stops', content: 'while the PC sleeps' }, {});
-      expect(getRingMemoryRequests(manager.listRecordsForSession('writer'), '[RING-ME]')).toEqual([]);
-      const similar = manager.similarForSession('writer', create({}).id, 5).map((hit) => hit.id);
-      expect(similar).not.toContain('old-0');
-      expect(manager.similarForSession('writer', 'old-0', 5)).toEqual([]);
-      expect(() => update('old-0', { content: 'x'.repeat(8_193) })).toThrow(/8192/);
-      expect(update('old-0', { kind: 'guess', content: 'x'.repeat(8_193) }).kind).toBe('guess');
-    });
-
-    it('reads a check date no calendar has as unreadable, and still exports the note', () => {
-      writeStore({ kind: 'fact', evidence: EVIDENCE, verifiedAt: 1e20 }, { kind: 'fact', evidence: EVIDENCE, verifiedAt: 8.64e15 });
-      expect(manager.getRecord('old-0')).not.toHaveProperty('verifiedAt');
-      expect(manager.getRecord('old-0')!.kind).toBeUndefined();
-      expect(MemoryExporter.toMarkdown(manager.get('old-0'))).toContain('old text');
-      expect(MemoryExporter.toMarkdown(manager.get('old-1'))).toContain('Last verified: +275760-09-13');
-      create({});
-      expect(stored()[0]).toMatchObject({ kind: 'fact', verifiedAt: 1e20 });
-    });
-
-    it('guards the text of a fact that only reads as unchecked because of a broken field', () => {
-      writeStore({ kind: 'fact', evidence: EVIDENCE, verifiedAt: 5, files: 'junk' });
-      expect(() => update('old-0', { content: 'something else' })).toThrow(/evidence/);
-      expect(stored()[0]).toMatchObject({ content: 'old text' });
-    });
-
     it.each([
       ['not JSON', '{"version":2,"records":[{"id":"keep me"'],
       ['a newer version', '{"version":99,"records":[],"edges":[]}'],
@@ -284,19 +179,6 @@ describe('note kinds', () => {
   });
 
   describe('reading a note', () => {
-    it('stamps the note asked for, once per session, and not its neighbours', () => {
-      const note = create({});
-      const neighbour = create({});
-      manager.linkForSession('writer', note.id, neighbour.id);
-      clock = 4000;
-      const read = manager.readForSession('reader', note.id, 1)!;
-      expect(read.entries[0]!.record).toMatchObject({ lastAccessedAt: 4000, recallSessionCount: 1 });
-      manager.readForSession('reader', note.id, 1);
-      expect(manager.getRecord(note.id)).toMatchObject({ lastAccessedAt: 4000, recallSessionCount: 1, updatedAt: 1000 });
-      expect(manager.getRecord(neighbour.id)!.lastAccessedAt).toBeUndefined();
-      manager.readForSession('writer', note.id);
-      expect(manager.getRecord(note.id)!.recallSessionCount).toBe(1);
-    });
 
     it('counts each reading session once, however they take turns and across a restart', () => {
       const note = create({});

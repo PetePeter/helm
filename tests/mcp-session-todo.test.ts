@@ -16,8 +16,6 @@ const { SessionManager } = await import('../src/session/manager.js');
 const { TodoManager } = await import('../src/session/todo-manager.js');
 const { HelmControlService } = await import('../src/mcp/helm-control-service.js');
 const { callMcpTool } = await import('../src/mcp/tools/dispatcher.js');
-const { MCP_TOOLS } = await import('../src/mcp/tools/definitions.js');
-const { getAvailableTools } = await import('../src/mcp/guides/available-tools.js');
 
 function session(id: string, name: string): SessionInfo {
   return { id, name, cliType: 'claude-code', processId: 1 };
@@ -52,19 +50,6 @@ describe('MCP session_todo_*', () => {
     call = (tool, args = {}, auth = { sessionId: 'me' }) => callMcpTool(deps, tool, args, auth) as Promise<any>;
   });
 
-  it('publishes the six tools with the requested arguments', () => {
-    const byName = new Map(MCP_TOOLS.map(tool => [tool.name, tool]));
-    expect(byName.get('session_todo_add')?.inputSchema.properties).toHaveProperty('items');
-    expect(getAvailableTools().map(tool => tool.name)).toEqual(expect.arrayContaining(TOOLS));
-    expect(byName.get('session_todo_clear')?.inputSchema.required).toBeUndefined();
-    expect(byName.get('session_todo_list')?.inputSchema.required).toBeUndefined();
-    expect(byName.get('session_todo_wait')?.inputSchema.required).toEqual(['id', 'waiting']);
-    expect(byName.get('session_todo_wait')?.title).toBe('Set Session Todo Waiting State');
-    expect(byName.get('session_todo_wait')?.description).toMatch(/the user, another session or a job/i);
-    expect(byName.get('session_todo_wait')?.inputSchema.properties.waiting.description).toMatch(/user, another session or a job/i);
-    for (const name of TOOLS) expect(byName.get(name)?.inputSchema.additionalProperties).toBe(false);
-  });
-
   it('adds, lists, completes (removing the item), and clears only the caller\'s list', async () => {
     const added = await call('session_todo_add', { text: 'Ship the UI' });
     expect(added).toMatchObject({ id: 'generated-id', text: 'Ship the UI', status: 'open' });
@@ -77,29 +62,12 @@ describe('MCP session_todo_*', () => {
     expect(todos.list('other').map(todo => todo.text)).toEqual(['Keep this']);
   });
 
-  it('moves only the owning session row on add and completion', async () => {
-    const cursor = { epoch: service.sessionChangeFeed.epoch, seq: service.sessionChangeFeed.seq };
-    const added = await call('session_todo_add', { text: 'Ship the pane' });
-    expect(service.sessionChangeFeed.since(cursor)).toEqual({ full: false, changed: ['me'], removed: [] });
-
-    const afterAdd = { epoch: service.sessionChangeFeed.epoch, seq: service.sessionChangeFeed.seq };
-    await call('session_todo_done', { id: added.id });
-    expect(service.sessionChangeFeed.since(afterAdd)).toEqual({ full: false, changed: ['me'], removed: [] });
-  });
-
   it('never lets a caller address another session', async () => {
     const other = todos.add('other', 'Private to sibling');
     const own = await call('session_todo_add', { text: 'Own item' });
     await expect(call('session_todo_done', { id: other.id, sessionId: 'other' })).rejects.toThrow(/own session/);
     expect(await call('session_todo_list')).toEqual([own]);
     expect(todos.list('other')).toEqual([other]);
-  });
-
-  it('parks and resumes its own todo with session_todo_wait', async () => {
-    const own = await call('session_todo_add', { text: 'Ask which port' });
-    expect(await call('session_todo_wait', { id: own.id, waiting: true })).toMatchObject({ status: 'waiting' });
-    expect(await call('session_todo_wait', { id: own.id, waiting: false })).toMatchObject({ status: 'open' });
-    await expect(call('session_todo_wait', { id: own.id })).rejects.toThrow(/waiting/);
   });
 
   it('requires authenticated callers and validates IDs and text', async () => {

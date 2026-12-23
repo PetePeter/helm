@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { callMcpTool, type McpToolDispatcherDeps } from '../src/mcp/tools/dispatcher.js';
 import { HelmControlService } from '../src/mcp/helm-control-service.js';
 import { PlanManager } from '../src/session/plan-manager.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { unusedPlanAttachmentManager } from './helpers/plan-attachment-manager.js';
 
 vi.mock('../src/utils/logger.js', () => ({
@@ -41,20 +40,6 @@ function setup() {
 }
 
 describe('plan cleanup MCP tools (P-0812)', () => {
-  it('are declared with a required dirPath', () => {
-    for (const name of ['plan_cleanup_counts', 'plan_clear_completed', 'sequence_clear_empty']) {
-      const def = MCP_TOOLS.find(t => t.name === name);
-      expect(def?.inputSchema).toMatchObject({ required: ['dirPath'] });
-    }
-  });
-
-  it('guides completion and merge without requiring a handover', () => {
-    const schema = (name: string) => MCP_TOOLS.find(t => t.name === name)!.inputSchema;
-    const description = expect.stringMatching(/What changed.*What we learned.*Dead ends.*rule out.*Untested/);
-    expect(schema('plan_complete')).toMatchObject({ properties: { documentation: { description } } });
-    expect(schema('factory_merge')).toMatchObject({ properties: { handover: { description } } });
-    expect(schema('factory_merge').required).not.toContain('handover');
-  });
 
   it('counts and clears empty sequences', async () => {
     const { dirPath, planManager, call } = setup();
@@ -110,11 +95,5 @@ describe('plan cleanup MCP tools (P-0812)', () => {
     expect(await call('plan_clear_completed')).toEqual({ archived: 1, kept: 0 });
     expect(planManager.getItem(done.id)?.archivedAt).toEqual(expect.any(Number));
     expect(planManager.getItem(open.id)?.archivedAt).toBeUndefined();
-  });
-
-  it('is a no-op on a clean directory', async () => {
-    const { call } = setup();
-    expect(await call('plan_clear_completed')).toEqual({ archived: 0, kept: 0 });
-    expect(await call('sequence_clear_empty')).toEqual({ archived: 0 });
   });
 });

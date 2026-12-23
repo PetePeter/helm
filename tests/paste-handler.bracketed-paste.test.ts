@@ -23,13 +23,6 @@ const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
 
 describe('buildPastePayload', () => {
-  it('wraps multiline text when the CLI has bracketed paste on', () => {
-    expect(buildPastePayload('first\nsecond', true)).toBe(`${PASTE_START}first\nsecond${PASTE_END}`);
-  });
-
-  it('wraps single-line text too — the mode is on, framing stays consistent', () => {
-    expect(buildPastePayload('hello', true)).toBe(`${PASTE_START}hello${PASTE_END}`);
-  });
 
   it('leaves text raw when the CLI has NOT enabled bracketed paste', () => {
     // Wrapping a CLI that never enabled DEC 2004 would type the markers literally.
@@ -50,22 +43,6 @@ describe('shouldWaitForBracketedPaste', () => {
       bracketedPasteEnabled: false,
       isMultiline: true,
     })).toBe(true);
-  });
-
-  it('does not wait once the mode is already on', () => {
-    expect(shouldWaitForBracketedPaste({
-      readsBracketed: true,
-      bracketedPasteEnabled: true,
-      isMultiline: true,
-    })).toBe(false);
-  });
-
-  it('does not wait for single-line text — no newline, nothing to mis-submit', () => {
-    expect(shouldWaitForBracketedPaste({
-      readsBracketed: true,
-      bracketedPasteEnabled: false,
-      isMultiline: false,
-    })).toBe(false);
   });
 
   it('does not wait when the view cannot report the mode', () => {

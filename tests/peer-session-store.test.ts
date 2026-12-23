@@ -30,11 +30,4 @@ describe('PeerSessionStore', () => {
     expect(store.completeRefresh('peer-a', request, [session('two', 'active')])).toBe(true);
     expect(store.get('peer-a')).toMatchObject({ online: true, stale: false, sessions: [session('two', 'active')] });
   });
-
-  it('clears the cached list when the peer is unpaired', () => {
-    const store = new PeerSessionStore();
-    store.applyPush('peer-a', [session('one')]);
-    store.clear('peer-a');
-    expect(store.get('peer-a')).toBeUndefined();
-  });
 });

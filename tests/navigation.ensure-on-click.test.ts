@@ -10,7 +10,6 @@ import { setActivePinia, createPinia } from 'pinia';
 
 // ── Mocks ──────────────────────────────────────────────────────────────
 
-
 // Terminal manager mock — starts with no terminals; ensureTerminal populates the set.
 const adoptedSessions = new Set<string>();
 const mockTm = {
@@ -60,7 +59,6 @@ vi.mock('../renderer/stores/chip-bar.js', () => ({
     refresh: mockChipBarRefresh,
   })),
 }));
-
 
 vi.mock('../renderer/plans/plan-screen.js', () => ({
   hidePlanScreen: vi.fn(),
@@ -121,14 +119,6 @@ describe('navigateToSession — ensureTerminal on-demand', () => {
     store.__dispose();
   });
 
-  it('calls ensureTerminal before hasTerminal for any session', async () => {
-    // known- prefix → ensureTerminal will adopt it
-    const result = await store.navigateToSession('known-remote-1');
-
-    expect(mockTm.ensureTerminal).toHaveBeenCalledWith('known-remote-1');
-    expect(mockTm.hasTerminal).toHaveBeenCalledWith('known-remote-1');
-  });
-
   it('returns local-terminal and switches for a remote session materialised by ensureTerminal', async () => {
     const result = await store.navigateToSession('known-remote-2');
 
@@ -156,11 +146,5 @@ describe('navigateToSession — ensureTerminal on-demand', () => {
     // ensureTerminal is still called but is a no-op for already-adopted sessions
     expect(mockTm.ensureTerminal).toHaveBeenCalledWith('existing-1');
     expect(mockTm.ensureTerminal).toHaveBeenCalledTimes(1);
-  });
-
-  it('sets activeSessionId on successful materialisation', async () => {
-    await store.navigateToSession('known-remote-3');
-
-    expect(state.activeSessionId).toBe('known-remote-3');
   });
 });

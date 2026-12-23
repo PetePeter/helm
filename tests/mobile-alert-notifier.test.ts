@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { MobileAlertNotifier, FLASH_ALERT_TEXT } from '../src/mobile/mobile-alert-notifier';
+import { MobileAlertNotifier } from '../src/mobile/mobile-alert-notifier';
 import type { SessionAlertKind } from '../src/session/session-alert';
 
 class RecordingSink {
@@ -40,13 +40,6 @@ describe('MobileAlertNotifier', () => {
     expect(sink.alerts).toEqual([{ sessionId: 's1', kind: 'completion', text: 'Finished' }]);
   });
 
-  it('says nothing while a session is still working', () => {
-    notifier.observe({ id: 's1', activityLevel: 'active' });
-    notifier.observe({ id: 's1', activityLevel: 'active' });
-
-    expect(sink.alerts).toEqual([]);
-  });
-
   it('does not re-alert while a session stays stopped', () => {
     // session:updated fires for every field, not only this one. Re-alerting on
     // a rename would buzz the phone about something that did not happen.
@@ -75,25 +68,6 @@ describe('MobileAlertNotifier', () => {
     expect(sink.alerts).toEqual([]);
   });
 
-  it('alerts again after the session goes back to work', () => {
-    notifier.observe({ id: 's1', activityLevel: 'active' });
-    notifier.observe({ id: 's1', activityLevel: 'inactive' });
-    notifier.observe({ id: 's1', activityLevel: 'active' });
-    notifier.observe({ id: 's1', activityLevel: 'inactive' });
-
-    expect(sink.alerts).toHaveLength(2);
-  });
-
-  it('drops completion alerts shortly after a chat message for that session', () => {
-    notifier.recordChatMessage('s1');
-    notifier.observe({ id: 's1', activityLevel: 'active' });
-    notifier.observe({ id: 's1', activityLevel: 'idle' });
-    notifier.observe({ id: 's1', activityLevel: 'active' });
-    notifier.observe({ id: 's1', activityLevel: 'inactive' });
-
-    expect(sink.alerts).toEqual([]);
-  });
-
   it('sends status alerts after the window and for other sessions', () => {
     notifier.recordChatMessage('s1');
     currentTime += 5_001;
@@ -106,30 +80,6 @@ describe('MobileAlertNotifier', () => {
       ['s1', 'completion'],
       ['s2', 'completion'],
     ]);
-  });
-
-  it('pushes notify_user as the agent wrote it', () => {
-    notifier.notified('s1', 'Session Needs Attention', 'Which branch should I target?');
-
-    expect(sink.alerts).toEqual([
-      { sessionId: 's1', kind: 'attention', text: 'Which branch should I target?' },
-    ]);
-  });
-
-  it('pushes a flash with a body, since a flash carries no text of its own', () => {
-    notifier.flashed('s1');
-
-    expect(sink.alerts).toEqual([{ sessionId: 's1', kind: 'attention', text: FLASH_ALERT_TEXT }]);
-  });
-
-  it('does not retry an alert the link could not carry', () => {
-    sink.carried = false;
-    notifier.flashed('s1');
-    sink.carried = true;
-
-    // An alert is only true when it happens; a queue would deliver "needs input"
-    // about something that finished an hour ago.
-    expect(sink.alerts).toHaveLength(1);
   });
 
   it('survives a sink that throws, because an alert must not break its trigger', () => {

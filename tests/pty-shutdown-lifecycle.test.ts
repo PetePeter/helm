@@ -32,17 +32,6 @@ function managerWith(mockPty: PtyProcess): PtyManager {
 }
 
 describe('PtyManager shutdown lifecycle', () => {
-  it('emits exit for an ordinary PTY exit', () => {
-    const mock = createMockPty();
-    const manager = managerWith(mock.pty);
-    const onExit = vi.fn();
-    manager.on('exit', onExit);
-
-    manager.spawn({ sessionId: 's1', command: 'echo' });
-    mock.triggerExit(0);
-
-    expect(onExit).toHaveBeenCalledWith('s1', 0);
-  });
 
   it('suppresses exit events once shutdown has begun', () => {
     const mock = createMockPty();

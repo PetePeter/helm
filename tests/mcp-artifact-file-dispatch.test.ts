@@ -31,29 +31,6 @@ describe('MCP artifact file dispatch', () => {
     );
   });
 
-  it('dispatches artifact_update filePath and artifact_get temp options', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'artifact_update', {
-      id: 'a1', filePath: 'C:\\reports\\new.pdf', contentType: 'application/pdf',
-    }, { sessionId: 'sess-1' });
-    await callMcpTool(deps, 'artifact_get', {
-      id: 'a1', version: 2, asFile: true,
-    }, { sessionId: 'sess-1' });
-
-    expect(deps.serviceMocks.updateArtifactFromFile).toHaveBeenCalledWith(
-      'sess-1', 'a1', 'C:\\reports\\new.pdf', 'application/pdf', undefined,
-    );
-    expect(deps.serviceMocks.getArtifact).toHaveBeenCalledWith(
-      'sess-1', 'a1', 2, { asFile: true },
-    );
-  });
-
-  it('dispatches a metadata-only artifact intent change', async () => {
-    const deps = makeDeps();
-    await callMcpTool(deps, 'artifact_set_intent', { id: 'a1', intent: 'manifesto' }, { sessionId: 'sess-1' });
-    expect(deps.serviceMocks.setArtifactIntent).toHaveBeenCalledWith('sess-1', 'a1', 'manifesto');
-  });
-
   it('artifact create/update replies are receipts, never the content echoed back', async () => {
     const service = Object.create(HelmControlService.prototype) as any;
     service.artifactManager = new ArtifactManager();

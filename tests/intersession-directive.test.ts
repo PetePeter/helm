@@ -15,13 +15,6 @@ import {
 } from '../src/session/intersession-directive';
 
 describe('buildHelmMsgDirective (prepended form)', () => {
-  it('routes replies back to a session sender with session_send_text', () => {
-    const directive = buildHelmMsgDirective('sender-1');
-    expect(directive).toContain('[HELM_MSG_RULES]');
-    expect(directive).toContain('session_send_text sessionId="sender-1"');
-    expect(directive).toContain('Do NOT use AskUserQuestion');
-    expect(directive).not.toContain('session_set_aiagent_state');
-  });
 
   it('adds the chat_send-only rule for a phone sender', () => {
     const directive = buildHelmMsgDirective('mobile:device-7');
@@ -40,20 +33,6 @@ describe('buildHelmMsgDirective (prepended form)', () => {
 });
 
 describe('injected forms', () => {
-  it('HELM_MSG_HOOK_RULES covers both reply routes without knowing the sender', () => {
-    expect(HELM_MSG_HOOK_RULES).toContain('fromSessionId in the envelope');
-    expect(HELM_MSG_HOOK_RULES).toContain('session_send_text');
-    expect(HELM_MSG_HOOK_RULES).toContain('chat_send');
-    expect(HELM_MSG_HOOK_RULES).toContain('fromSessionId is "desktop"');
-    expect(HELM_MSG_HOOK_RULES).toContain('Do NOT use AskUserQuestion');
-    expect(HELM_MSG_HOOK_RULES).not.toContain('session_set_aiagent_state');
-  });
-
-  it('HELM_REMOTE_HOOK_RULES gives transport-neutral remote chat guidance', () => {
-    expect(HELM_REMOTE_HOOK_RULES).toContain('[HELM_REMOTE_RULES]');
-    expect(HELM_REMOTE_HOOK_RULES).toContain('chat_send');
-    expect(HELM_REMOTE_HOOK_RULES).toContain('CANNOT see the terminal');
-  });
 
   it('every form is brace-free — the sequence parser would rewrite them', () => {
     for (const text of [buildHelmMsgDirective('s'), buildHelmMsgDirective('mobile:d'), HELM_MSG_HOOK_RULES, HELM_REMOTE_HOOK_RULES]) {

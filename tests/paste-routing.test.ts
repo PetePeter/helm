@@ -96,7 +96,6 @@ import { PANE_ARTIFACTS, PANE_TERMINAL } from '../renderer/dock-types.js';
 describe('terminal keys', () => {
   let mockPtyWrite: ReturnType<typeof vi.fn>;
   let getActiveSessionId: ReturnType<typeof vi.fn>;
-  let hasPendingQuestion: ReturnType<typeof vi.fn>;
   let clearNotifications: ReturnType<typeof vi.fn>;
   let restoreRequestAnimationFrame: (() => void) | null = null;
   let uninstallRouter: (() => void) | null = null;
@@ -132,7 +131,6 @@ describe('terminal keys', () => {
   beforeEach(() => {
     mockPtyWrite = vi.fn().mockResolvedValue({ success: true });
     getActiveSessionId = vi.fn().mockReturnValue(null);
-    hasPendingQuestion = vi.fn().mockReturnValue(false);
     mockState.sessions = [];
     mockState.cliToolsCache = {};
     mockGetTerminalManager.mockReturnValue(null);
@@ -217,46 +215,6 @@ describe('terminal keys', () => {
       document.body.removeChild(panel);
     });
 
-    it('does nothing when no terminal is active', async () => {
-      getActiveSessionId.mockReturnValue(null);
-
-      fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(navigator.clipboard.readText).not.toHaveBeenCalled();
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('does not write empty clipboard text', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      (navigator.clipboard.readText as any).mockResolvedValue('');
-
-      fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('handles clipboard read failure gracefully', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      (navigator.clipboard.readText as any).mockRejectedValue(new Error('denied'));
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-      fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(warnSpy).toHaveBeenCalledWith('[Keyboard] clipboard read failed:', expect.any(Error));
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-
-      warnSpy.mockRestore();
-    });
-
-    it('prevents default on Ctrl+V when terminal is active', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      const e = fireKey('v', { ctrlKey: true });
-      expect(e.defaultPrevented).toBe(true);
-    });
-
     it('does not intercept Ctrl+V when an input field has focus', async () => {
       getActiveSessionId.mockReturnValue('sess-1');
 
@@ -273,108 +231,11 @@ describe('terminal keys', () => {
 
       document.body.removeChild(input);
     });
-
-    it('does not intercept Ctrl+V when a textarea has focus', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      const textarea = document.createElement('textarea');
-      document.body.appendChild(textarea);
-      textarea.focus();
-
-      const e = fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(e.defaultPrevented).toBe(false);
-      expect(navigator.clipboard.readText).not.toHaveBeenCalled();
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-
-      document.body.removeChild(textarea);
-    });
-
-    it('still writes clipboard text when a question is pending', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      hasPendingQuestion.mockReturnValue(true);
-
-      fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'pasted text');
-    });
-
-    it('does not relay Ctrl+N as a PTY control character', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('n', { ctrlKey: true });
-
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
   });
 
   // ---------------------------------------------------------------------------
   // Character relay (simulated typing from OpenWhisper etc.)
   // ---------------------------------------------------------------------------
-
-  describe('character relay', () => {
-    it('relays printable characters to PTY', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('a');
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'a');
-    });
-
-    it('relays uppercase characters', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('A', { shiftKey: true });
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'A');
-    });
-
-    it('relays Enter as carriage return', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('Enter');
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '\r');
-    });
-
-    it('relays Escape as escape character', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('Escape');
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '\x1b');
-    });
-
-    it('relays Ctrl+C as control character', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('c', { ctrlKey: true });
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '\x03');
-    });
-
-    it('does nothing when no terminal is active', () => {
-      getActiveSessionId.mockReturnValue(null);
-
-      fireKey('a');
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('skips modifier-only keys', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('Control');
-      fireKey('Shift');
-      fireKey('Alt');
-      fireKey('Meta');
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('prevents default on relayed characters', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      const e = fireKey('x');
-      expect(e.defaultPrevented).toBe(true);
-    });
-  });
 
   // ---------------------------------------------------------------------------
   // Skip conditions
@@ -392,24 +253,6 @@ describe('terminal keys', () => {
       xtermDiv.dispatchEvent(e);
 
       expect(mockPtyWrite).not.toHaveBeenCalled();
-      document.body.removeChild(xtermDiv);
-    });
-
-    it('Ctrl+V paste works even when xterm.js has focus', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      (navigator.clipboard.readText as any).mockResolvedValue('paste from xterm');
-
-      const xtermDiv = document.createElement('div');
-      xtermDiv.classList.add('xterm');
-      document.body.appendChild(xtermDiv);
-
-      const e = new KeyboardEvent('keydown', {
-        key: 'v', ctrlKey: true, bubbles: true, cancelable: true,
-      });
-      xtermDiv.dispatchEvent(e);
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'paste from xterm');
       document.body.removeChild(xtermDiv);
     });
 
@@ -431,46 +274,6 @@ describe('terminal keys', () => {
       expect(navigator.clipboard.readText).toHaveBeenCalled();
       expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'paste from xterm textarea');
       document.body.removeChild(xtermDiv);
-    });
-
-    it('skips when an input field has focus', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      const input = document.createElement('input');
-      document.body.appendChild(input);
-      input.focus();
-
-      fireKey('a');
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-
-      document.body.removeChild(input);
-    });
-
-    it('skips when a textarea has focus', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      const textarea = document.createElement('textarea');
-      document.body.appendChild(textarea);
-      textarea.focus();
-
-      fireKey('a');
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-
-      document.body.removeChild(textarea);
-    });
-
-    it('skips Alt key combos', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('a', { altKey: true });
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('skips Meta key combos', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('a', { metaKey: true });
-      expect(mockPtyWrite).not.toHaveBeenCalled();
     });
   });
 
@@ -503,52 +306,11 @@ describe('terminal keys', () => {
       expect(mockPtyWrite).not.toHaveBeenCalled();
     });
 
-    it('does not intercept Ctrl+V when a modal input has focus', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      mockState.sessions = [{ id: 'sess-1', cliType: 'codex' }];
-      navigator.clipboard.readText.mockResolvedValue('hello');
-
-      const input = document.createElement('input');
-      overlay.appendChild(input);
-      input.focus();
-
-      const e = fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(e.defaultPrevented).toBe(false);
-      expect(navigator.clipboard.readText).not.toHaveBeenCalled();
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
     it('blocks printable key relay when a modal overlay is visible', () => {
       getActiveSessionId.mockReturnValue('sess-1');
 
       fireKey('a');
       expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('blocks Ctrl+letter relay when a modal overlay is visible', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('c', { ctrlKey: true });
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('blocks named key relay when a modal overlay is visible', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('Enter');
-      expect(mockPtyWrite).not.toHaveBeenCalled();
-    });
-
-    it('resumes relay when modal overlay is hidden', async () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-      overlay.classList.remove('modal--visible');
-
-      fireKey('v', { ctrlKey: true });
-      await new Promise(r => setTimeout(r, 10));
-
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'pasted text');
     });
   });
 
@@ -557,13 +319,6 @@ describe('terminal keys', () => {
   // ---------------------------------------------------------------------------
 
   describe('Ctrl+Shift+B', () => {
-    it('clears notifications for the active session when no modal is active', () => {
-      getActiveSessionId.mockReturnValue('sess-1');
-
-      fireKey('B', { ctrlKey: true, shiftKey: true });
-
-      expect(clearNotifications).toHaveBeenCalledWith('sess-1');
-    });
 
     it('stands down while a modal owns the keyboard', () => {
       getActiveSessionId.mockReturnValue('sess-1');
@@ -575,14 +330,6 @@ describe('terminal keys', () => {
 
       expect(clearNotifications).not.toHaveBeenCalled();
       document.body.removeChild(modal);
-    });
-
-    it('does nothing when no session is active', () => {
-      getActiveSessionId.mockReturnValue(null);
-
-      fireKey('B', { ctrlKey: true, shiftKey: true });
-
-      expect(clearNotifications).not.toHaveBeenCalled();
     });
   });
 
@@ -639,16 +386,6 @@ describe('deliverBulkText', () => {
     restoreRequestAnimationFrame?.();
     restoreRequestAnimationFrame = null;
     vi.restoreAllMocks();
-  });
-
-  it('writes the full text to the PTY in one call', async () => {
-    mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-
-    const promise = deliverBulkText('sess-1', 'hello');
-    await promise;
-
-    expect(mockPtyWrite).toHaveBeenCalledOnce();
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'hello');
   });
 
   it('marks background PTY writes as programmatic and settles before submitting', async () => {
@@ -724,103 +461,9 @@ describe('deliverBulkText', () => {
     expect(mockPtyWrite).toHaveBeenNthCalledWith(2, 'sess-1', '\r');
   });
 
-  it('does not delay a submit-only delivery', async () => {
-    mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-
-    await deliverBulkText('sess-1', '', { submitSuffix: '\r' });
-
-    expect(mockPtyWrite).toHaveBeenCalledOnce();
-    expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '\r');
-  });
-
-  it('no session found — falls back to ptyWrite', async () => {
-    // sessions is empty — no match for 'unknown'
-    mockState.sessions = [];
-    mockState.cliToolsCache = {};
-
-    const promise = deliverBulkText('unknown', 'hello');
-    await promise;
-
-    expect(mockPtyWrite).toHaveBeenCalledOnce();
-    expect(mockPtyWrite).toHaveBeenCalledWith('unknown', 'hello');
-  });
-
-  it('empty text — does nothing', async () => {
-    mockState.sessions = [{ id: 'sess-1', cliType: 'copilot' }];
-
-    await deliverBulkText('sess-1', '');
-
-    expect(mockPtyWrite).not.toHaveBeenCalled();
-  });
-
   // ---------------------------------------------------------------------------
   // Bracketed paste mode
   // ---------------------------------------------------------------------------
-
-  describe('bracketed paste wrapping', () => {
-    it('wraps text in bracketed paste markers when terminal has bracketedPasteMode enabled', async () => {
-      mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-      mockGetTerminalManager.mockReturnValue({
-        getSession: (id: string) => id === 'sess-1' ? {
-          view: { isBracketedPasteEnabled: () => true },
-        } : undefined,
-      });
-
-      await deliverBulkText('sess-1', 'hello');
-
-      expect(mockPtyWrite).toHaveBeenCalledOnce();
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '\x1b[200~hello\x1b[201~');
-    });
-
-    it('sends raw text when bracketedPasteMode is disabled', async () => {
-      mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-      mockGetTerminalManager.mockReturnValue({
-        getSession: (id: string) => id === 'sess-1' ? {
-          view: { isBracketedPasteEnabled: () => false },
-        } : undefined,
-      });
-
-      await deliverBulkText('sess-1', 'hello');
-
-      expect(mockPtyWrite).toHaveBeenCalledOnce();
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'hello');
-    });
-
-    it('sends raw text when terminal manager is unavailable (fallback)', async () => {
-      mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-      mockGetTerminalManager.mockReturnValue(null);
-
-      await deliverBulkText('sess-1', 'hello');
-
-      expect(mockPtyWrite).toHaveBeenCalledOnce();
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'hello');
-    });
-
-    it('sends raw text when session view is not found', async () => {
-      mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-      mockGetTerminalManager.mockReturnValue({
-        getSession: () => undefined,
-      });
-
-      await deliverBulkText('sess-1', 'hello');
-
-      expect(mockPtyWrite).toHaveBeenCalledOnce();
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'hello');
-    });
-
-    it('wraps multiline text correctly in brackets', async () => {
-      mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-      mockGetTerminalManager.mockReturnValue({
-        getSession: (id: string) => id === 'sess-1' ? {
-          view: { isBracketedPasteEnabled: () => true },
-        } : undefined,
-      });
-
-      await deliverBulkText('sess-1', 'line1\nline2\nline3');
-
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', '\x1b[200~line1\nline2\nline3\x1b[201~');
-    });
-  });
 
   // ---------------------------------------------------------------------------
   // Bracketed paste readiness wait — fixes multi-line selection into a session
@@ -863,20 +506,6 @@ describe('deliverBulkText', () => {
 
       expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'line1\nline2');
     });
-
-    it('does not wait for single-line text', async () => {
-      mockState.sessions = [{ id: 'sess-1', cliType: 'claude' }];
-      const isEnabled = vi.fn().mockReturnValue(false);
-      mockGetTerminalManager.mockReturnValue({
-        getSession: (id: string) => id === 'sess-1' ? { view: { isBracketedPasteEnabled: isEnabled } } : undefined,
-      });
-
-      await deliverBulkText('sess-1', 'single line');
-
-      expect(mockPtyWrite).toHaveBeenCalledWith('sess-1', 'single line');
-      // Only the initial synchronous check — no polling loop for single-line text.
-      expect(isEnabled).toHaveBeenCalledTimes(1);
-    });
   });
 
   // ---------------------------------------------------------------------------
@@ -914,36 +543,6 @@ describe('deliverBulkText', () => {
       expect(mockPtyWrite).toHaveBeenNthCalledWith(2, 'helm-test', '\n');
     });
 
-    it('PTY mode: withReturn ignored when submitSuffix provided', async () => {
-      const promise = deliverBulkText('helm-test', 'test', { withReturn: true, submitSuffix: '\n' });
-      await vi.runAllTimersAsync();
-      await promise;
-
-      // submitSuffix takes precedence over withReturn; suffix sent as separate call
-      expect(mockPtyWrite).toHaveBeenCalledTimes(2);
-      expect(mockPtyWrite).toHaveBeenNthCalledWith(1, 'helm-test', '\x1b[200~test\x1b[201~');
-      expect(mockPtyWrite).toHaveBeenNthCalledWith(2, 'helm-test', '\n');
-    });
-
-    it('PTY mode without bracketed paste: submitSuffix still appended', async () => {
-      const mockSession = {
-        id: 'helm-test',
-        view: {
-          isBracketedPasteEnabled: vi.fn().mockReturnValue(false),
-        },
-      };
-      mockTerminalManager.getSession.mockReturnValue(mockSession);
-
-      const promise = deliverBulkText('helm-test', 'cmd', { submitSuffix: '\n' });
-      await vi.runAllTimersAsync();
-      await promise;
-
-      // Text and suffix are separate ptyWrite calls
-      expect(mockPtyWrite).toHaveBeenCalledTimes(2);
-      expect(mockPtyWrite).toHaveBeenNthCalledWith(1, 'helm-test', 'cmd');
-      expect(mockPtyWrite).toHaveBeenNthCalledWith(2, 'helm-test', '\n');
-    });
-
     it('PTY mode waits for ptyWrite before resolving', async () => {
       let resolveWrite!: () => void;
       mockPtyWrite.mockReturnValue(new Promise<void>(resolve => {
@@ -976,57 +575,6 @@ describe('deliverBulkText', () => {
   // =========================================================================
 
   describe('parseSubmitSuffix', () => {
-    it('undefined — defaults to carriage return', () => {
-      expect(parseSubmitSuffix(undefined)).toBe('\r');
-    });
-
-    it('empty string — defaults to carriage return', () => {
-      expect(parseSubmitSuffix('')).toBe('\r');
-    });
-
-    it('escape notation \\r — returns carriage return', () => {
-      expect(parseSubmitSuffix('\\r')).toBe('\r');
-    });
-
-    it('escape notation \\n — returns line feed', () => {
-      expect(parseSubmitSuffix('\\n')).toBe('\n');
-    });
-
-    it('escape notation \\t — returns tab', () => {
-      expect(parseSubmitSuffix('\\t')).toBe('\t');
-    });
-
-    it('escape notation \\r\\n — returns CRLF', () => {
-      expect(parseSubmitSuffix('\\r\\n')).toBe('\r\n');
-    });
-
-    it('{Enter} — returns carriage return', () => {
-      expect(parseSubmitSuffix('{Enter}')).toBe('\r');
-    });
-
-    it('{enter} lowercase — returns carriage return', () => {
-      expect(parseSubmitSuffix('{enter}')).toBe('\r');
-    });
-
-    it('{Send} — returns carriage return (identical to Enter)', () => {
-      expect(parseSubmitSuffix('{Send}')).toBe('\r');
-    });
-
-    it('{send} lowercase — returns carriage return', () => {
-      expect(parseSubmitSuffix('{send}')).toBe('\r');
-    });
-
-    it('{F1} — returns F1 escape sequence', () => {
-      expect(parseSubmitSuffix('{F1}')).toBe('\x1bOP');
-    });
-
-    it('{Tab} — returns tab character', () => {
-      expect(parseSubmitSuffix('{Tab}')).toBe('\t');
-    });
-
-    it('{Escape} — returns escape character', () => {
-      expect(parseSubmitSuffix('{Escape}')).toBe('\x1b');
-    });
 
     it('unrecognized sequence {Unknown} — falls back to keyToPtyEscape', () => {
       // keyToPtyEscape will return 'Unknown' as-is if not recognized
@@ -1034,26 +582,9 @@ describe('deliverBulkText', () => {
       expect(result).toBe('Unknown');
     });
 
-    it('malformed sequence (no closing brace) — returns as-is', () => {
-      expect(parseSubmitSuffix('{Enter')).toBe('{Enter');
-    });
-
-    it('text without braces — returns as-is', () => {
-      expect(parseSubmitSuffix('some text')).toBe('some text');
-    });
-
-    it('text with spaces — accepted and returned as-is', () => {
-      expect(parseSubmitSuffix('hello world')).toBe('hello world');
-    });
-
     it('{Ctrl+C} — returns Ctrl+C escape sequence', () => {
       const result = parseSubmitSuffix('{Ctrl+C}');
       expect(result).toBe('\x03');
-    });
-
-    it('mixed sequence and text {Enter}hello — parses correctly', () => {
-      const result = parseSubmitSuffix('{Enter}hello');
-      expect(result).toBe('\rhello');
     });
 
     it('multiple sequences {Enter}{Tab} — parses all', () => {

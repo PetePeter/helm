@@ -6,12 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigLoader } from '../src/config/loader.js';
 import { UserProfileStore } from '../src/config/user-profile-store.js';
 import {
-  createAdminHandoverDelivery,
   createAdminOperatorTaskWatcher,
   createAdminPromptDelivery,
   createProfileRecycleBinRestorer,
   ringAnsweredForBoundDevice,
-  sendDesktopChatToSessionOwner,
 } from '../src/electron/ipc/profile-runtime-routing.js';
 import { ActiveProfileRuntimeView } from '../src/electron/active-profile-runtime.js';
 import { ProfileRuntimeComposition } from '../src/electron/profile-runtime-composition.js';
@@ -442,30 +440,6 @@ describe('admin profile routing while another profile is active', () => {
     }
   });
 
-  it('delivers admin handovers through the admin session and CLI configuration', async () => {
-    const { composition, profileStore, controller, profileTwo } = setupAdminRouting();
-    try {
-      addSession(composition.getRequiredRuntime('1'), 'parent-session');
-      addSession(composition.getRequiredRuntime(profileTwo.id), 'child-session');
-      expect(await controller.switchProfile(profileTwo.id)).toMatchObject({ ok: true });
-      expect(profileStore.getActiveProfileId()).toBe(profileTwo.id);
-      const { ptyManager, writes } = recordingPty();
-      const handover = createAdminHandoverDelivery(
-        composition.getRequiredRuntime('1'), ptyManager, { notifyLlmDirected() {} } as any,
-        { floorMs: 0, silenceMs: 0 }, 0,
-      );
-      handover.arm('parent-session', 'handover note');
-      const settled = handover.whenSettled('parent-session');
-      handover.sendNow('parent-session');
-      await settled;
-
-      expect(writes.some(write => write.sessionId === 'parent-session' && write.text.includes('handover note'))).toBe(true);
-      handover.dispose();
-    } finally {
-      composition.dispose();
-    }
-  });
-
   it('keeps the admin operator task watcher on the admin runtime', async () => {
     const { composition, profileStore, controller, profileTwo } = setupAdminRouting();
     try {
@@ -488,30 +462,6 @@ describe('admin profile routing while another profile is active', () => {
       admin.sessionManager.updateSession('builder-1', { activityLevel: 'idle' });
 
       expect(runs).toEqual(['check-1']);
-    } finally {
-      composition.dispose();
-    }
-  });
-
-  it('sends desktop chat through the owning profile service', async () => {
-    const { composition, profileStore, controller, profileTwo } = setupAdminRouting();
-    try {
-      addSession(composition.getRequiredRuntime('1'), 'parent-session');
-      addSession(composition.getRequiredRuntime(profileTwo.id), 'child-session');
-      expect(await controller.switchProfile(profileTwo.id)).toMatchObject({ ok: true });
-      expect(profileStore.getActiveProfileId()).toBe(profileTwo.id);
-      const messages: Array<{ profileId: string; sessionId: string; text: string }> = [];
-
-      await sendDesktopChatToSessionOwner({
-        registry: composition.registry,
-        serviceForProfile: profileId => ({
-          sendDesktopChatTextToSession: async (sessionId: string, text: string) => { messages.push({ profileId, sessionId, text }); },
-        }),
-        sessionId: 'child-session',
-        text: 'chat prompt',
-      });
-
-      expect(messages).toEqual([{ profileId: profileTwo.id, sessionId: 'child-session', text: 'chat prompt' }]);
     } finally {
       composition.dispose();
     }

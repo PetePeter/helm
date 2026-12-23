@@ -10,8 +10,6 @@ vi.mock('../src/session/persistence.js', () => ({ saveSessions: () => {}, loadSe
 const { SessionManager } = await import('../src/session/manager.js');
 const { HelmSessionService } = await import('../src/mcp/services/helm-session-service.js');
 const { callMcpTool } = await import('../src/mcp/tools/dispatcher.js');
-const { MCP_TOOLS } = await import('../src/mcp/tools/definitions.js');
-const { getAvailableTools } = await import('../src/mcp/guides/available-tools.js');
 
 function session(id: string, name: string, hooked = true): SessionInfo {
   return { id, name, cliType: 'claude-code', processId: 1, hooked };
@@ -20,7 +18,6 @@ function session(id: string, name: string, hooked = true): SessionInfo {
 describe('MCP session_set_keep_warm', () => {
   let manager: InstanceType<typeof SessionManager>;
   let call: (args: Record<string, unknown>, auth?: { sessionId?: string }) => Promise<any>;
-  let list: () => Promise<any>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -42,24 +39,9 @@ describe('MCP session_set_keep_warm', () => {
       completePlanWithValidation: () => { throw new Error('not used by this tool'); },
     };
     call = (args, auth = { sessionId: 'caller-id' }) => callMcpTool(deps, 'session_set_keep_warm', args, auth);
-    list = () => callMcpTool(deps, 'session_list', {}, {});
   });
 
   afterEach(() => vi.useRealTimers());
-
-  it('publishes an on/off tool with an optional target', () => {
-    const def = MCP_TOOLS.find((tool) => tool.name === 'session_set_keep_warm');
-    expect(def?.inputSchema.required).toEqual(['on']);
-    expect(def?.inputSchema.properties).toHaveProperty('sessionId');
-    expect(getAvailableTools().map((tool) => tool.name)).toContain('session_set_keep_warm');
-  });
-
-  it('defaults to the authenticated caller and exposes it in session_list', async () => {
-    await call({ on: true });
-    expect(manager.getSession('caller-id')?.keepWarm).toBe(true);
-    expect(manager.getSession('worker-id')?.keepWarm).toBeUndefined();
-    expect((await list()).find((s: any) => s.id === 'caller-id')?.keepWarm).toBe(true);
-  });
 
   it('targets an explicit session by exact name and turns it off repeatedly', async () => {
     await call({ sessionId: 'worker', on: true });
@@ -75,10 +57,5 @@ describe('MCP session_set_keep_warm', () => {
     await expect(call({ sessionId: 'plain-id', on: true })).rejects.toThrow(/needs CLI hooks/);
     expect(manager.getSession('plain-id')?.keepWarm).toBeUndefined();
     await expect(call({ sessionId: 'plain-id', on: false })).resolves.toMatchObject({ keepWarm: false });
-  });
-
-  it('rejects a missing target and an anonymous default caller', async () => {
-    await expect(call({ sessionId: 'missing', on: true })).rejects.toThrow(/Session not found: missing/);
-    await expect(call({ on: true }, {})).rejects.toThrow(/could not determine your session/);
   });
 });

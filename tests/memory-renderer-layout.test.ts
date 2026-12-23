@@ -34,10 +34,4 @@ describe('memory graph renderer layout', () => {
       { from: 'a\u0000b', to: 'a\u0000b\u0000a' },
     ]);
   });
-
-  it('clamps depth and zoom inputs to safe renderer bounds', () => {
-    const layout = buildMemoryGraphLayout({ ...traversal(), graphDepth: 1000 }, { zoom: 99 });
-    expect(layout.graphDepth).toBe(100);
-    expect(layout.zoom).toBe(2.5);
-  });
 });

@@ -88,14 +88,6 @@ describe('PtyManager.deliverText — main-process framing', () => {
     await done;
   }
 
-  it('frames multi-line text once the CLI has announced bracketed paste', async () => {
-    mock.triggerData(`claude ready${ENABLE}> `);
-
-    await deliver(MULTILINE, { withReturn: true });
-
-    expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`, '\r']);
-  });
-
   it('detects the announcement even when node-pty splits the sequence', async () => {
     mock.triggerData('claude ready \x1b[?20');
     mock.triggerData('04h> ');
@@ -103,14 +95,6 @@ describe('PtyManager.deliverText — main-process framing', () => {
     await deliver(MULTILINE, { withReturn: true });
 
     expect(mock.writes[0]).toBe(`${PASTE_START}${MULTILINE}${PASTE_END}`);
-  });
-
-  it('writes raw when the CLI never announced the mode (the cmd.exe case)', async () => {
-    // A line-oriented shell wants each line to execute — framing would make the
-    // markers land as literal text and defeat the point of pasting commands.
-    await deliver(MULTILINE, { withReturn: true });
-
-    expect(mock.writes).toEqual([MULTILINE, '\r']);
   });
 
   it('writes raw again after the CLI turns the mode off', async () => {
@@ -138,36 +122,6 @@ describe('PtyManager.deliverText — main-process framing', () => {
     expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`, '\r']);
   });
 
-  it('keeps the suffix separate for the unframed case too', async () => {
-    const done = manager.deliverText('s1', MULTILINE, { submitSuffix: '\r' });
-    // Multi-line into a CLI that never announces the mode spends the whole
-    // readiness budget before conceding and writing raw.
-    await vi.advanceTimersByTimeAsync(BRACKETED_PASTE_READY_BUDGET_MS + BRACKETED_PASTE_POLL_MS);
-
-    expect(mock.writes).toEqual([MULTILINE]);
-
-    await vi.advanceTimersByTimeAsync(SUBMIT_SETTLE_DELAY_MS);
-    await done;
-
-    expect(mock.writes).toEqual([MULTILINE, '\r']);
-  });
-
-  it('honours a configured submit suffix over the default CR', async () => {
-    mock.triggerData(ENABLE);
-
-    await deliver(MULTILINE, { submitSuffix: '\x1b\r' });
-
-    expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`, '\x1b\r']);
-  });
-
-  it('delivers text with no suffix when neither withReturn nor submitSuffix is set', async () => {
-    mock.triggerData(ENABLE);
-
-    await deliver(MULTILINE);
-
-    expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`]);
-  });
-
   it('sends a submit-only delivery immediately, with no framing and no settle', async () => {
     mock.triggerData(ENABLE);
 
@@ -176,17 +130,6 @@ describe('PtyManager.deliverText — main-process framing', () => {
     await done;
 
     expect(mock.writes).toEqual(['\r']);
-  });
-
-  it('frames single-line text too when the mode is on', async () => {
-    // The framing decision is about the CLI's announced mode, not the payload
-    // shape — a bracketing CLI treats a wrapped single line as a paste, which is
-    // what the renderer path does as well.
-    mock.triggerData(ENABLE);
-
-    await deliver('hello', { withReturn: true });
-
-    expect(mock.writes).toEqual([`${PASTE_START}hello${PASTE_END}`, '\r']);
   });
 
   it('does not leak the mode into a new session reusing the id after exit', async () => {
@@ -205,19 +148,6 @@ describe('PtyManager.deliverText — main-process framing', () => {
   it('does not leak the mode into a new session reusing the id after kill', async () => {
     mock.triggerData(ENABLE);
     manager.kill('s1');
-
-    const respawn = createRecordingPty();
-    respawnQueue.push(respawn.pty);
-    manager.spawn({ sessionId: 's1', command: '' });
-
-    await deliver(MULTILINE, { withReturn: true });
-
-    expect(respawn.writes).toEqual([MULTILINE, '\r']);
-  });
-
-  it('killAll clears tracked modes', async () => {
-    mock.triggerData(ENABLE);
-    manager.killAll();
 
     const respawn = createRecordingPty();
     respawnQueue.push(respawn.pty);

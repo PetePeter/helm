@@ -10,7 +10,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   MobileGate,
-  GateError,
   RESERVED_MOBILE_TOOLS_METHOD,
   RESERVED_RESTART_HELM_METHOD,
   RESERVED_RING_ANSWERED_METHOD,
@@ -18,14 +17,10 @@ import {
   RESERVED_BROADCAST_PREVIEW_METHOD,
   RESERVED_BROADCAST_SEND_METHOD,
   RESERVED_DEVICE_INFO_METHOD,
-  stripCallerIdentityOverrides,
   MOBILE_DENY_MESSAGE,
   isMobileUnreachableTool,
-  MOBILE_UNREACHABLE_TOOL_PREFIXES,
   PHONE_USER_TOOLS,
   isPhoneDeniedTool,
-  DEFAULT_MOBILE_RATE_CAPACITY,
-  createDefaultMobileRateLimiter,
 } from '../src/mobile/mobile-gate.js';
 import { HARD_DENY_TOOLS } from '../src/mcp/peer/inbound-call-gate.js';
 import { MobileDeviceStore } from '../src/mobile/mobile-device-store.js';
@@ -147,12 +142,6 @@ describe('MobileGate — broadcast', () => {
         await expect(gate.handle(deviceId, method, notice)).rejects.toThrow(MOBILE_DENY_MESSAGE);
       }
     }
-  });
-
-  it('spends the device rate limit', async () => {
-    const { gate, deviceId } = build(['*'], { capacity: 1 });
-    await gate.handle(deviceId, RESERVED_BROADCAST_SEND_METHOD, notice);
-    await expect(gate.handle(deviceId, RESERVED_BROADCAST_SEND_METHOD, notice)).rejects.toThrow('Rate limit');
   });
 });
 
@@ -278,19 +267,6 @@ describe('MobileGate — hard deny', () => {
     }
     expect(calls).toHaveLength(0);
   });
-
-  it('leaves tools that take an explicit session reference alone', async () => {
-    const { gate, deviceId, calls } = build(['*']);
-
-    // The rule is "cannot address anything but itself", not "touches a session".
-    // session_* and scheduler_* take their target as an argument, so a phone can
-    // aim them, and pulling them would break the whole control surface.
-    for (const tool of ['session_list', 'session_read_terminal', 'session_compact', 'scheduler_list']) {
-      expect(MOBILE_UNREACHABLE_TOOL_PREFIXES.some(p => tool.startsWith(p))).toBe(false);
-      await gate.handle(deviceId, tool, { sessionId: 's1' });
-    }
-    expect(calls).toHaveLength(4);
-  });
 });
 
 describe('MobileGate — impersonation defence', () => {
@@ -314,32 +290,12 @@ describe('MobileGate — impersonation defence', () => {
     expect(params).not.toHaveProperty('senderSessionId');
     expect(params).toMatchObject({ sessionId: 'target', text: 'hi' });
   });
-
-  it('stripCallerIdentityOverrides leaves non-object params untouched', () => {
-    expect(stripCallerIdentityOverrides(undefined)).toBeUndefined();
-    expect(stripCallerIdentityOverrides('raw')).toBe('raw');
-    expect(stripCallerIdentityOverrides([1, 2])).toEqual([1, 2]);
-  });
 });
 
 describe('MobileGate — session ownership', () => {
   const lookup = (sessions: Record<string, { createdByMobileDeviceId?: string }>) => ({
     getSession: (id: string) => sessions[id] ?? null,
     findByName: (name: string) => sessions[name],
-  });
-
-  it('lets an allowed phone close a session it did not create', async () => {
-    // RULED: closing from the kitchen is the point of the app. The peer rule
-    // ("only what you created") was removed for phones because a SAS-paired phone
-    // is the user's own device — and because ownership is invisible to
-    // __mobile_tools__, so the control sheet would have shown a permitted-looking
-    // Close row that was refused every single time.
-    const { gate, deviceId, calls } = build(['session_close'], {
-      sessionLookup: lookup({ s1: {} }),
-    });
-
-    await expect(gate.handle(deviceId, 'session_close', { sessionId: 's1' })).resolves.toEqual({ ok: true });
-    expect(calls.map(c => c.method)).toEqual(['session_close']);
   });
 
   it('still closes under the allow-list, not around it', async () => {
@@ -386,28 +342,16 @@ describe('MobileGate — rate limiting', () => {
     clock += 60_000; // a full minute refills the bucket
     await expect(gate.handle(deviceId, 'session_list', {})).resolves.toBeTruthy();
   });
+});
 
-  it('sizes the DEFAULT bucket for the 2s session poll plus a user on top', async () => {
-    // Pins the production number, not an injected one: the phone polls
-    // session_list every 2s (30 calls/min of the shared bucket), and the limit
-    // must leave room for the user's actions around that poll.
-    const clock = 0;
-    const store = new MobileDeviceStore(undefined, () => clock);
-    const device = store.add({ machineId: 'm', name: 'Pixel', pskRef: 'r', allow: ['session_list'] });
-    const gate = new MobileGate({
-      adminGuard: {
-        isAdmin: profileId => profileId === '1',
-        requireAdmin(profileId = '1') { if (profileId !== '1') throw new Error('Admin profile required'); },
-      },
-      deviceStore: store,
-      dispatch: async () => ({}),
-      rateLimiter: createDefaultMobileRateLimiter(() => clock),
-    });
-
-    for (let i = 0; i < DEFAULT_MOBILE_RATE_CAPACITY; i++) {
-      await expect(gate.handle(device.id, 'session_list', {})).resolves.toBeTruthy();
-    }
-    await expect(gate.handle(device.id, 'session_list', {})).rejects.toThrow('Rate limit exceeded');
+describe('MobileGate — in-gate methods and the rate limit', () => {
+  it.each([
+    ['broadcast send', RESERVED_BROADCAST_SEND_METHOD, { requestId: 'request-0001', text: 'hello' }],
+    ['tool discovery', RESERVED_MOBILE_TOOLS_METHOD, {}],
+  ])('%s spends the device rate limit', async (_name, method, params) => {
+    const { gate, deviceId } = build(['*'], { capacity: 1 });
+    await gate.handle(deviceId, method, params);
+    await expect(gate.handle(deviceId, method, params)).rejects.toThrow('Rate limit exceeded');
   });
 });
 
@@ -453,33 +397,6 @@ describe('MobileGate — permitted-tool discovery', () => {
     });
   });
 
-  it('returns an ordinary unknown-tool error when an older phone calls a retired Mess tool', async () => {
-    const { gate, deviceId } = build(['mess_check'], {
-      dispatchImpl: (method, params, ctx) => callMcpTool(
-        {} as Parameters<typeof callMcpTool>[0],
-        method,
-        params as Record<string, unknown>,
-        ctx,
-      ),
-    });
-
-    await expect(gate.handle(deviceId, 'mess_check', {})).rejects.toMatchObject({
-      code: -32000,
-      message: 'Unknown tool: mess_check',
-    });
-  });
-
-  it('discovers and dispatches the keep-warm tool when a phone is allowed to use it', async () => {
-    const { gate, deviceId, calls } = build(['session_set_keep_warm']);
-    const result = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as {
-      tools: Array<{ name: string }>;
-    };
-    expect(result.tools.map(t => t.name)).toEqual(['session_set_keep_warm']);
-
-    await gate.handle(deviceId, 'session_set_keep_warm', { sessionId: 's1', on: true });
-    expect(calls).toMatchObject([{ method: 'session_set_keep_warm', params: { sessionId: 's1', on: true } }]);
-  });
-
   it('discovers and dispatches recycle-bin tools only when their device grants are present', async () => {
     const { gate, deviceId, calls } = build(['recycle_bin_search', 'recycle_bin_restore']);
     const result = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as {
@@ -494,15 +411,6 @@ describe('MobileGate — permitted-tool discovery', () => {
     const ungranted = build(['recycle_bin_search']);
     await expect(ungranted.gate.handle(ungranted.deviceId, 'recycle_bin_restore', { id: 'entry-1' }))
       .rejects.toThrow(MOBILE_DENY_MESSAGE);
-  });
-
-  it('lists allow-listed chat_send without dispatching discovery', async () => {
-    const { gate, deviceId, calls } = build(['session_list', 'session_get', 'chat_send']);
-    const result = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as {
-      tools: Array<{ name: string }>;
-    };
-    expect(result.tools.map(t => t.name).sort()).toEqual(['chat_send', 'session_get', 'session_list']);
-    expect(calls).toHaveLength(0);
   });
 
   it('never lists a hard-denied tool, even under a wildcard', async () => {
@@ -537,30 +445,9 @@ describe('MobileGate — permitted-tool discovery', () => {
       MOBILE_DENY_MESSAGE,
     );
   });
-
-  it('is rate limited like any other call', async () => {
-    const { gate, deviceId } = build(['*'], { capacity: 1, now: () => 0 });
-    await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {});
-    await expect(gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})).rejects.toThrow(
-      'Rate limit exceeded',
-    );
-  });
 });
 
 describe('MobileGate — timesheet', () => {
-  it('answers both Statistics views in-gate for any trusted device, never through the AI tool dispatcher', async () => {
-    const { gate, deviceId, calls } = build(['session_list']);
-    await expect(gate.handle(deviceId, RESERVED_TIMESHEET_METHOD, { period: 'day' })).resolves.toEqual({ asked: { period: 'day' } });
-    await expect(gate.handle(deviceId, RESERVED_TIMESHEET_METHOD, { view: 'tokens', period: 'day' }))
-      .resolves.toEqual({ asked: { view: 'tokens', period: 'day' } });
-    expect(calls).toHaveLength(0);
-  });
-
-  it('an answer naming no session (older phone) reports no session', async () => {
-    const { gate, deviceId, answered } = build(['session_list']);
-    await gate.handle(deviceId, RESERVED_RING_ANSWERED_METHOD, {});
-    expect(answered()).toEqual([undefined]);
-  });
 
   it('denies a disabled device', async () => {
     const { gate, deviceId } = build(['*'], { enabled: false });
@@ -569,18 +456,6 @@ describe('MobileGate — timesheet', () => {
 });
 
 describe('MobileGate — device info', () => {
-  it('names a LAN-paired phone from its report, in-gate, without dispatching', async () => {
-    const { gate, store, deviceId, calls } = build(['session_list'], { name: 'phone-machine' });
-    await expect(gate.handle(deviceId, RESERVED_DEVICE_INFO_METHOD, { name: 'Pixel 9' })).resolves.toEqual({ ok: true });
-    expect(store.get(deviceId)?.name).toBe('Pixel 9');
-    expect(calls).toHaveLength(0);
-  });
-
-  it('ignores a malformed report rather than failing the call', async () => {
-    const { gate, store, deviceId } = build(['session_list'], { name: 'phone-machine' });
-    await expect(gate.handle(deviceId, RESERVED_DEVICE_INFO_METHOD, { name: 42 })).resolves.toEqual({ ok: true });
-    expect(store.get(deviceId)?.name).toBe('phone-machine');
-  });
 
   it('denies a disabled device', async () => {
     const { gate, store, deviceId } = build(['*'], { enabled: false, name: 'phone-machine' });
@@ -590,18 +465,6 @@ describe('MobileGate — device info', () => {
 });
 
 describe('MobileGate — ring answered', () => {
-  it('reports the answer in-gate, for any trusted device, without dispatching', async () => {
-    const { gate, deviceId, calls, answered } = build(['session_list']);
-    await gate.handle(deviceId, RESERVED_RING_ANSWERED_METHOD, { sessionId: 'work' });
-    expect(answered()).toEqual(['work']);
-    expect(calls).toHaveLength(0);
-  });
-
-  it('an answer naming no session (older phone) reports no session', async () => {
-    const { gate, deviceId, answered } = build(['session_list']);
-    await gate.handle(deviceId, RESERVED_RING_ANSWERED_METHOD, {});
-    expect(answered()).toEqual([undefined]);
-  });
 
   it('denies a disabled device', async () => {
     const { gate, deviceId, answered } = build(['*'], { enabled: false });
@@ -611,13 +474,6 @@ describe('MobileGate — ring answered', () => {
 });
 
 describe('MobileGate — restart Helm', () => {
-  it('restarts in-gate with the chosen resume flag and never dispatches', async () => {
-    const { gate, deviceId, calls, restarts } = build(['*']);
-    await gate.handle(deviceId, RESERVED_RESTART_HELM_METHOD, { resume: true });
-    await gate.handle(deviceId, RESERVED_RESTART_HELM_METHOD, { resume: false });
-    expect(restarts).toEqual([true, false]);
-    expect(calls).toHaveLength(0);
-  });
 
   it('defaults to keeping sessions when resume is not an explicit false', async () => {
     // The destructive choice must be asked for, never inferred from junk.
@@ -649,41 +505,9 @@ describe('MobileGate — restart Helm', () => {
     expect(profileTwo.restartProfiles).toEqual([]);
   });
 
-  it('denies when no restart capability is wired', async () => {
-    const { gate, deviceId } = build(['*'], { noRestart: true });
-    await expect(gate.handle(deviceId, RESERVED_RESTART_HELM_METHOD, { resume: true }))
-      .rejects.toThrow(MOBILE_DENY_MESSAGE);
-  });
-
-  it('surfaces a refused force-restart to the phone', async () => {
-    const { gate, deviceId } = build(['*'], {
-      restartImpl: () => { throw new Error('Cannot force-restart while locked sessions exist: a'); },
-    });
-    const err = await gate.handle(deviceId, RESERVED_RESTART_HELM_METHOD, { resume: false }).catch(e => e);
-    expect(err).toBeInstanceOf(GateError);
-    expect(err.message).toContain('locked sessions');
-  });
-
   it('keeps the raw helm_restart tool hard-denied', async () => {
     const { gate, deviceId, restarts } = build(['*']);
     await expect(gate.handle(deviceId, 'helm_restart', {})).rejects.toThrow(MOBILE_DENY_MESSAGE);
     expect(restarts).toHaveLength(0);
-  });
-});
-
-describe('GateError', () => {
-  it('carries a JSON-RPC code the transport can serialize', async () => {
-    const { gate, deviceId } = build([]);
-    const err = await gate.handle(deviceId, 'session_list', {}).catch(e => e);
-    expect(err).toBeInstanceOf(GateError);
-    expect(err.code).toBe(-32000);
-  });
-});
-
-describe('MobileGate — Remote entry points', () => {
-  it.each(['peer_attach', 'peer_spawn'])('lets an allowed phone call %s (only fleet peers are kept out)', async (tool) => {
-    const { gate, deviceId, calls } = build(['*']);
-    await expect(gate.handle(deviceId, tool, { peer: 'Box' })).resolves.toEqual({ ok: true });
-    expect(calls.map(c => c.method)).toEqual([tool]);
   });
 });

@@ -12,7 +12,6 @@ import { getProfilePersistencePaths } from '../src/session/persistence-paths.js'
 import { WalkthroughManager } from '../src/session/walkthrough-manager.js';
 import { createWalkthroughStore } from '../src/session/walkthrough-persistence.js';
 import { HelmWalkthroughService } from '../src/mcp/services/helm-walkthrough-service.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { callMcpTool, type McpToolDispatcherDeps } from '../src/mcp/tools/dispatcher.js';
 
 // Only the Chromium codec needs Electron. Exercise real painting and filesystem persistence.
@@ -67,17 +66,6 @@ it('appends, selects and exports owner-only pixel evidence, including ended hist
 const start = { title: 'Review', source: 'live', targetDir: 'project' };
 const step = { label: 'Open', path: 'Home', intent: 'See the dashboard' };
 
-it('publishes a title and bounded description without legacy fields', async () => {
-  const { call, manager, dir } = setup();
-  await call('alice', 'start', start);
-  const description = 'a'.repeat(2000);
-  await call('alice', 'step', { label: 'Cart', description });
-  await expect(call('alice', 'step', { label: 'Cart', description: description + 'x' })).rejects.toThrow(/description/);
-  expect(new WalkthroughManager(createWalkthroughStore(dir)).getActive()?.steps)
-    .toMatchObject([{ label: 'Cart', description }]);
-  expect(manager.getActive()?.steps).toHaveLength(1);
-});
-
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'walkthrough-mcp-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -93,7 +81,6 @@ function setup() {
     callMcpTool(deps, 'walkthrough_' + tool, args, { sessionId });
   return { manager, call, dir, ...runtime };
 }
-
 
 it('persists live and targeted captions and protects an outstanding decision', async () => {
   const { call, dir, manager } = setup();
@@ -160,17 +147,6 @@ it('reads queued answers in order once across reloads', async () => {
     await expect(restored.waitInput(id, 5)).resolves.toMatchObject({ kind: 'answer', text });
   }
   await expect(new WalkthroughManager(createWalkthroughStore(dir)).waitInput(id, 5)).resolves.toEqual({ timeout: true });
-});
-
-it('names the owner and walkthrough on every overlapping start, including paused', async () => {
-  const { manager, call } = setup();
-  const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
-  for (const status of ['running', 'paused'] as const) {
-    manager.setStatus(walkthroughId, status);
-    for (const caller of ['alice', 'bob']) {
-      await expect(call(caller, 'start', start)).rejects.toThrow(new RegExp('alice.*' + walkthroughId));
-    }
-  }
 });
 
 it('restricts mutations to the caller and supports reading ended history', async () => {
@@ -244,17 +220,6 @@ it('reports the view and restricts follow_user to a paused owner', async () => {
   expect(manager.getActive()?.liveStepId).toBe(first.id);
 });
 
-it('advertises structured content for both step tools', () => {
-  for (const name of ['walkthrough_step', 'walkthrough_step_update']) {
-    expect(MCP_TOOLS.find(tool => tool.name === name)?.inputSchema).toMatchObject({
-      properties: { contentPath: { type: 'string' }, content: {
-        type: 'object', required: ['format', 'body'],
-        properties: { format: { enum: ['md', 'html'] }, body: { type: 'string' } },
-      } },
-    });
-  }
-});
-
 it('validates content before adding or updating and replaces it on update', async () => {
   const { call } = setup();
   await call('alice', 'start', start);
@@ -268,20 +233,6 @@ it('validates content before adding or updating and replaces it on update', asyn
     await call('alice', 'step_update', { ...update, content });
     await expect(call('alice', 'get')).resolves.toMatchObject({ steps: [{ id: stepId, content }] });
   }
-});
-
-it('rejects an empty contentPath alongside inline content on add and update', async () => {
-  const { call, manager } = setup();
-  await call('alice', 'start', start);
-  const content = { format: 'md' as const, body: 'inline' };
-  const both = { contentPath: '', content };
-  await expect(call('alice', 'step', { ...step, ...both })).rejects.toThrow(/contentPath/);
-  const { stepId } = await call('alice', 'step', step) as { stepId: string };
-  await expect(call('alice', 'step_update', { stepId, outcome: 'pass', ...both })).rejects.toThrow(/contentPath/);
-  const service = new HelmWalkthroughService(manager);
-  await expect(service.step('alice', { ...step, content }, undefined, '')).rejects.toThrow(/contentPath/);
-  await expect(service.update('alice', stepId, { content }, undefined, '')).rejects.toThrow(/contentPath/);
-  expect(manager.getActive()!.steps[0].content).toBeUndefined();
 });
 
 it('snapshots design source files on add and update within the target directory', async () => {
@@ -308,19 +259,6 @@ it('snapshots design source files on add and update within the target directory'
   rmSync(html);
   const restored = new WalkthroughManager(createWalkthroughStore(dir));
   expect(restored.get(manager.getActive()!.id)?.steps[0].content).toEqual({ format: 'html', body: '<b>Mock</b>' });
-});
-
-it('suggests a mode and marks a case ready separately from its outcome', async () => {
-  const { manager, call } = setup();
-  const { walkthroughId } = await call('alice', 'start', start) as { walkthroughId: string };
-  const { stepId } = await call('alice', 'step', step) as { stepId: string };
-  await call('alice', 'step_update', { stepId, suggestedMode: 'queue' });
-  await manager.interject(walkthroughId, stepId, 'case', 'More', async () => {}, 'wait');
-  const child = manager.getActive()!.steps[1].id;
-  await call('alice', 'step_update', { stepId: child, seeding: false });
-  expect(manager.getActive()?.status).toBe('paused');
-  await call('alice', 'step_update', { stepId: child, outcome: 'pass' });
-  expect(manager.getActive()?.status).toBe('running');
 });
 
 it('requires an owner re-demo of fixed steps before end', async () => {

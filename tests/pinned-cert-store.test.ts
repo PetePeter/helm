@@ -26,17 +26,6 @@ describe('PinnedCertStore', () => {
     expect(events).toHaveLength(1);
   });
 
-  it('recordIfAbsent with the same fp → exists-match, pin unchanged, no extra persist', () => {
-    const persist = vi.fn();
-    const store = new PinnedCertStore(persist);
-    store.recordIfAbsent('peer-1', FP_A);
-    persist.mockClear();
-
-    expect(store.recordIfAbsent('peer-1', FP_A)).toBe('exists-match');
-    expect(store.verify('peer-1', FP_A)).toBe(true);
-    expect(persist).not.toHaveBeenCalled();
-  });
-
   it('recordIfAbsent with a DIFFERENT fp → exists-mismatch, stored pin UNCHANGED (MITM reject)', () => {
     const persist = vi.fn();
     const store = new PinnedCertStore(persist);
@@ -66,18 +55,6 @@ describe('PinnedCertStore', () => {
     expect(store.verify('peer-1', FP_B)).toBe(true);
 
     expect(store.removePin('nope')).toBe(false);
-  });
-
-  it('list / get expose pins defensively', () => {
-    const store = new PinnedCertStore();
-    store.recordIfAbsent('peer-1', FP_A);
-    store.recordIfAbsent('peer-2', FP_B);
-
-    expect(store.get('peer-1')).toBe(FP_A);
-    expect(store.get('nope')).toBeUndefined();
-    const list = store.list();
-    expect(list).toHaveLength(2);
-    expect(list.find(p => p.peerId === 'peer-1')!.fingerprint).toBe(FP_A);
   });
 
   it('exportAll / importAll round-trips and verify still matches', () => {

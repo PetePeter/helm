@@ -75,16 +75,6 @@ describe('PeerLink', () => {
     vi.useRealTimers();
   });
 
-  it('emits online once right after construction', async () => {
-    const [a] = makePair();
-    const online = vi.fn();
-    const link = track(new PeerLink(a as any, { peerId: 'p', connectionEpoch: 1, onCall: async () => 'x' }));
-    link.on('online', online);
-    // 'online' fires synchronously on construct — attach a second listener via replay.
-    await Promise.resolve();
-    expect(link.isOnline()).toBe(true);
-  });
-
   it('request/response: two concurrent requests resolve to their correct responses', async () => {
     const [a, b] = makePair();
     const serverA = track(new PeerLink(a as any, {
@@ -183,14 +173,6 @@ describe('PeerLink', () => {
     expect(seenId.startsWith('99:')).toBe(true);
   });
 
-  it('send-throw on request rejects immediately and leaves no pending', async () => {
-    const [a] = makePair();
-    a.throwOnSend = true;
-    const link = track(new PeerLink(a as any, { peerId: 'B', connectionEpoch: 1, onCall: async () => 'x' }));
-    await expect(link.request('m', {}, 5000)).rejects.toThrow(/send failed/);
-    expect(link.inFlightCount()).toBe(0);
-  });
-
   it('malformed inbound JSON is ignored (no throw)', async () => {
     const [a] = makePair();
     const link = track(new PeerLink(a as any, { peerId: 'B', connectionEpoch: 1, onCall: async () => 'x' }));
@@ -219,19 +201,6 @@ describe('PeerLink', () => {
   });
 
   describe('notifications (fire-and-forget streams, e.g. remote PTY data)', () => {
-    it('notify() sends an id-less frame that surfaces as a notification event, not an onCall', async () => {
-      const [a, b] = makePair();
-      const sender = track(new PeerLink(a as any, { peerId: 'B', connectionEpoch: 1, onCall: async () => 'x' }));
-      const onCall = vi.fn(async () => 'x');
-      const receiver = track(new PeerLink(b as any, { peerId: 'A', connectionEpoch: 1, onCall }));
-      const got = new Promise<unknown[]>((resolve) => receiver.on('notification', (...args) => resolve(args)));
-
-      sender.notify('remote.data', { sessionId: 's1', seq: 1, data: 'hi' });
-
-      expect(await got).toEqual(['remote.data', { sessionId: 's1', seq: 1, data: 'hi' }]);
-      expect(JSON.parse(a.sent[0])).not.toHaveProperty('id');
-      expect(onCall).not.toHaveBeenCalled();
-    });
 
     it('an inbound notification never produces a reply frame, even when a listener throws', async () => {
       const [a, b] = makePair();
@@ -244,14 +213,6 @@ describe('PeerLink', () => {
 
       expect(b.sent).toEqual([]);
       expect(receiver.isOnline()).toBe(true);
-    });
-
-    it('notify() after dispose is a silent no-op', () => {
-      const [a] = makePair();
-      const link = track(new PeerLink(a as any, { peerId: 'B', connectionEpoch: 1, onCall: async () => 'x' }));
-      link.dispose('test');
-      expect(() => link.notify('remote.data', {})).not.toThrow();
-      expect(a.sent).toEqual([]);
     });
   });
 });

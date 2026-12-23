@@ -15,7 +15,7 @@ vi.mock('../src/utils/logger.js', () => ({
 
 // Import after mocks
 import { migrateOldPlans } from '../src/session/plan-migration.js';
-import { listPlanFiles, loadPlanFile, loadDependencies, encodeFilename } from '../src/session/persistence.js';
+import { loadPlanFile, loadDependencies, encodeFilename, listPlanFiles } from '../src/session/persistence.js';
 
 function writeTestPlansYaml(configDir: string, dirPlans: Record<string, DirectoryPlan>): void {
   fs.writeFileSync(
@@ -34,33 +34,6 @@ describe('migrateOldPlans (real I/O)', () => {
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it('is a no-op when plans.yaml does not exist', () => {
-    const result = migrateOldPlans(tmpDir);
-    expect(result).toEqual({ migratedPlans: 0, migratedDeps: 0 });
-    expect(fs.existsSync(path.join(tmpDir, 'plans'))).toBe(false);
-  });
-
-  it('converts plans.yaml to individual plan files', () => {
-    writeTestPlansYaml(tmpDir, {
-      '/proj': {
-        dirPath: '/proj',
-        items: [
-          { id: 'aaaa0001-0000-0000-0000-000000000001', dirPath: '/proj', title: 'Task A', description: 'Desc A', status: 'ready', createdAt: 100, updatedAt: 101 },
-          { id: 'aaaa0002-0000-0000-0000-000000000002', dirPath: '/proj', title: 'Task B', description: 'Desc B', status: 'planning', createdAt: 200, updatedAt: 201 },
-        ],
-        dependencies: [],
-      },
-    });
-
-    const result = migrateOldPlans(tmpDir);
-    expect(result.migratedPlans).toBe(2);
-    expect(result.migratedDeps).toBe(0);
-
-    const plansDir = path.join(tmpDir, 'plans');
-    const files = listPlanFiles(plansDir);
-    expect(files).toHaveLength(2);
   });
 
   it('preserves all plan item fields after migration', () => {
@@ -101,27 +74,29 @@ describe('migrateOldPlans (real I/O)', () => {
     });
   });
 
+  it('writes one file per plan for every directory and counts them all', () => {
+    const plan = (n: number, dirPath: string) => ({
+      id: `aaaa000${n}-0000-0000-0000-00000000000${n}`, dirPath, title: `Task ${n}`, description: '', status: 'ready' as const, createdAt: n, updatedAt: n,
+    });
+    const [x, y, z] = [plan(1, '/a'), plan(2, '/b'), plan(3, '/b')];
+    writeTestPlansYaml(tmpDir, {
+      '/a': { dirPath: '/a', items: [x], dependencies: [] },
+      '/b': { dirPath: '/b', items: [y, z], dependencies: [{ fromId: y.id, toId: z.id }] },
+    });
+
+    expect(migrateOldPlans(tmpDir)).toEqual({ migratedPlans: 3, migratedDeps: 1 });
+
+    const plansDir = path.join(tmpDir, 'plans');
+    expect(listPlanFiles(plansDir)).toHaveLength(3);
+    const saved = [x, y, z].map(item => loadPlanFile(encodeFilename(item.dirPath, item.id), plansDir));
+    expect(saved.map(item => [item?.id, item?.dirPath])).toEqual([[x.id, '/a'], [y.id, '/b'], [z.id, '/b']]);
+  });
+
   it('backs up plans.yaml and deletes the original', () => {
     writeTestPlansYaml(tmpDir, {});
     migrateOldPlans(tmpDir);
 
     expect(fs.existsSync(path.join(tmpDir, 'plans.yaml'))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, 'plans.yaml.bak'))).toBe(true);
-  });
-
-  it('returns correct counts for multiple directories', () => {
-    writeTestPlansYaml(tmpDir, {
-      '/a': { dirPath: '/a', items: [
-        { id: 'aaaa0001-0000-0000-0000-000000000001', dirPath: '/a', title: 'X', description: '', status: 'ready', createdAt: 1, updatedAt: 1 },
-      ], dependencies: [] },
-      '/b': { dirPath: '/b', items: [
-        { id: 'aaaa0002-0000-0000-0000-000000000002', dirPath: '/b', title: 'Y', description: '', status: 'ready', createdAt: 1, updatedAt: 1 },
-        { id: 'aaaa0003-0000-0000-0000-000000000003', dirPath: '/b', title: 'Z', description: '', status: 'planning', createdAt: 1, updatedAt: 1 },
-      ], dependencies: [{ fromId: 'aaaa0002-0000-0000-0000-000000000002', toId: 'aaaa0003-0000-0000-0000-000000000003' }] },
-    });
-
-    const result = migrateOldPlans(tmpDir);
-    expect(result.migratedPlans).toBe(3);
-    expect(result.migratedDeps).toBe(1);
   });
 });

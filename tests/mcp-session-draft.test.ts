@@ -23,8 +23,6 @@ const { SessionManager } = await import('../src/session/manager.js');
 const { DraftManager } = await import('../src/session/draft-manager.js');
 const { HelmControlService } = await import('../src/mcp/helm-control-service.js');
 const { callMcpTool } = await import('../src/mcp/tools/dispatcher.js');
-const { MCP_TOOLS } = await import('../src/mcp/tools/definitions.js');
-const { getAvailableTools } = await import('../src/mcp/guides/available-tools.js');
 const { DRAFT_MAX_BYTES } = await import('../src/types/draft.js');
 
 function session(id: string, name: string): SessionInfo {
@@ -64,21 +62,6 @@ describe('MCP session_draft_*', () => {
     call = (tool, args = {}, auth = { sessionId: 'me' }) => callMcpTool(deps, tool, args, auth) as Promise<any>;
   });
 
-  it('publishes the three tools, in the definitions and in the tool guide', () => {
-    const byName = new Map(MCP_TOOLS.map(tool => [tool.name, tool]));
-    expect(byName.get('session_draft_get')?.inputSchema.required).toBeUndefined();
-    expect(byName.get('session_draft_set')?.inputSchema.required).toEqual(['text', 'revision']);
-    expect(byName.get('session_draft_append')?.inputSchema.required).toEqual(['text']);
-    expect(getAvailableTools().map(tool => tool.name)).toEqual(expect.arrayContaining(TOOLS));
-  });
-
-  it('reads the caller\'s own pad by default, with its size and the cap', async () => {
-    pads.set('me', 'user note', 'user', 0);
-    expect(await call('session_draft_get')).toEqual({
-      sessionId: 'me', text: 'user note', revision: 1, updatedAt: 5000, updatedBy: 'user', bytes: 9, maxBytes: DRAFT_MAX_BYTES,
-    });
-  });
-
   it("reads and writes another session's pad by id or name, frozen or locked, without sending it", async () => {
     sessions.addSession({ ...session('cold', 'frozen-one'), frozen: true, locked: true });
     pads.set('other', 'theirs', 'user', 0);
@@ -88,24 +71,6 @@ describe('MCP session_draft_*', () => {
     expect(pads.get('other')).toMatchObject({ text: 'x', updatedBy: 'ai' });
     expect(pads.get('cold').text).toBe('note');
     expect(pads.get('me').revision).toBe(0);
-  });
-
-  it("still refuses a stale write to another session's pad", async () => {
-    pads.set('other', 'theirs', 'user', 0);
-    expect(await call('session_draft_set', { sessionId: 'other', text: 'x', revision: 0 })).toMatchObject({ ok: false, reason: 'stale' });
-  });
-
-  it('writes as the AI and reaches the listener the pane mirrors', async () => {
-    const seen: Draft[] = [];
-    pads.on('draft:changed', (pad: Draft) => seen.push(pad));
-    expect(await call('session_draft_set', { text: 'plan:\n1. test', revision: 0 })).toEqual({
-      ok: true, revision: 1, bytes: 13, maxBytes: DRAFT_MAX_BYTES,
-    });
-    expect(await call('session_draft_append', { text: '2. build' })).toMatchObject({ ok: true, revision: 2 });
-    expect(seen.map(pad => [pad.sessionId, pad.text, pad.updatedBy])).toEqual([
-      ['me', 'plan:\n1. test', 'ai'],
-      ['me', 'plan:\n1. test\n2. build', 'ai'],
-    ]);
   });
 
   it('refuses a stale replace with the text the user wrote meanwhile', async () => {

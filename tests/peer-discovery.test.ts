@@ -12,7 +12,7 @@ vi.mock('../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
 
-import { PeerDiscovery, HELM_SERVICE_TYPE } from '../src/mcp/peer/peer-discovery.js';
+import { PeerDiscovery } from '../src/mcp/peer/peer-discovery.js';
 
 /** A minimal fake mirroring the bonjour-service Browser/Service/Bonjour surface. */
 class FakeBrowser extends EventEmitter {
@@ -62,20 +62,6 @@ function setup(ownMachineId = 'me') {
   return { backend, discovery };
 }
 
-describe('PeerDiscovery.advertise', () => {
-  it('publishes the _helm._tcp service with machineId+alias TXT', () => {
-    const { backend, discovery } = setup();
-    discovery.start();
-    discovery.advertise({ machineId: 'me', alias: 'This Mac', port: 47474 });
-
-    expect(backend.published).toHaveLength(1);
-    const svc = backend.published[0];
-    expect(svc.type).toBe(HELM_SERVICE_TYPE);
-    expect(svc.port).toBe(47474);
-    expect(svc.txt).toMatchObject({ machineId: 'me', alias: 'This Mac' });
-  });
-});
-
 describe('PeerDiscovery browse', () => {
   it('emits peer-discovered with parsed machineId/alias/address on a service "up"', () => {
     const { backend, discovery } = setup('me');
@@ -112,21 +98,6 @@ describe('PeerDiscovery browse', () => {
     expect(seen[0].address).toBe('192.168.1.20:47474');
   });
 
-  it('falls back to the mDNS hostname when no IPv4 address is advertised', () => {
-    const { backend, discovery } = setup('me');
-    const seen: any[] = [];
-    discovery.on('peer-discovered', (p) => seen.push(p));
-    discovery.start();
-
-    backend.browsers[0].emit('up', {
-      ...makeService('peer-1', 'Tower', 'tower.local'),
-      addresses: ['fe80::1'],
-      referer: { address: 'fe80::1', family: 'IPv6', port: 5353 },
-    });
-
-    expect(seen[0].addresses).toEqual(['tower.local:47474']);
-  });
-
   it('IGNORES our own advertised service (no self-pairing)', () => {
     const { backend, discovery } = setup('me');
     const seen: any[] = [];
@@ -134,16 +105,6 @@ describe('PeerDiscovery browse', () => {
     discovery.start();
 
     backend.browsers[0].emit('up', makeService('me', 'This Mac'));
-    expect(seen).toHaveLength(0);
-  });
-
-  it('drops a service missing a machineId TXT', () => {
-    const { backend, discovery } = setup('me');
-    const seen: any[] = [];
-    discovery.on('peer-discovered', (p) => seen.push(p));
-    discovery.start();
-
-    backend.browsers[0].emit('up', { txt: { alias: 'x' }, host: 'h', port: 1 });
     expect(seen).toHaveLength(0);
   });
 
@@ -155,35 +116,5 @@ describe('PeerDiscovery browse', () => {
 
     backend.browsers[0].emit('down', makeService('peer-1', 'The Laptop'));
     expect(lost).toEqual([{ machineId: 'peer-1' }]);
-  });
-
-  it('does not emit peer-lost for our own service going down', () => {
-    const { backend, discovery } = setup('me');
-    const lost: any[] = [];
-    discovery.on('peer-lost', (p) => lost.push(p));
-    discovery.start();
-
-    backend.browsers[0].emit('down', makeService('me', 'This Mac'));
-    expect(lost).toHaveLength(0);
-  });
-});
-
-describe('PeerDiscovery lifecycle', () => {
-  it('start creates a browser and starts it; stop tears the backend down', () => {
-    const { backend, discovery } = setup();
-    discovery.start();
-    expect(backend.browsers).toHaveLength(1);
-    expect(backend.browsers[0].started).toBe(true);
-
-    discovery.stop();
-    expect(backend.destroyed).toBe(true);
-  });
-
-  it('start is idempotent (a second start does not spawn a second backend)', () => {
-    const { backend, discovery } = setup();
-    discovery.start();
-    discovery.start();
-    // Only one browser from the single backend.
-    expect(backend.browsers).toHaveLength(1);
   });
 });

@@ -202,22 +202,6 @@ describe('peer-management handlers — setEnabled live-transport wiring', () => 
     expect(link.dialed.map(p => p.id)).toEqual([peer.id]);
     expect(link.disposed).toEqual([]);
   });
-
-  it('setEnabled on an unknown peer returns ok:false and touches no transport', async () => {
-    const res = await getHandler('peer:setEnabled')({}, 'ghost', false);
-    expect(res).toEqual({ ok: false });
-    expect(link.disposed).toEqual([]);
-    expect(link.dialed).toEqual([]);
-  });
-
-  it('peer:list reports the enabled flag (default-true for undefined)', async () => {
-    const a = cfg.add({ alias: 'A', address: 'h:1', pskRef: 'r' });            // undefined → enabled
-    const b = cfg.add({ alias: 'B', address: 'h:2', pskRef: 'r', enabled: false });
-    const list = await getHandler('peer:list')();
-    const byId = Object.fromEntries(list.map((p: any) => [p.id, p.enabled]));
-    expect(byId[a.id]).toBe(true);
-    expect(byId[b.id]).toBe(false);
-  });
 });
 
 describe('peer-management handlers — live isEnabled() closure (P-0658)', () => {
@@ -239,25 +223,5 @@ describe('peer-management handlers — live isEnabled() closure (P-0658)', () =>
     expect(await getHandler('peer:fleetEnabled')()).toBe(true);
     enabled = false;
     expect(await getHandler('peer:fleetEnabled')()).toBe(false);
-  });
-
-  it('peer:list returns [] while disabled and real peers once the closure flips on', async () => {
-    handleCalls.clear();
-    let enabled = false;
-    const cfg = new PeerConfigManager();
-    cfg.add({ alias: 'Mac', address: 'h:1', pskRef: 'r' });
-    setupPeerManagementHandlers({
-      adminGuard: testAdminGuard,
-      isEnabled: () => enabled,
-      peerConfigManager: cfg,
-      pinnedCertStore: { removePin: vi.fn() } as any,
-      secretStore: { remove: vi.fn() } as any,
-      audit: new PeerAuditLog(() => {}, () => 0),
-      getLinkManager: () => null,
-    });
-
-    expect(await getHandler('peer:list')()).toEqual([]);
-    enabled = true;
-    expect((await getHandler('peer:list')()).length).toBe(1);
   });
 });

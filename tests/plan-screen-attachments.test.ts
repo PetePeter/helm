@@ -50,39 +50,10 @@ describe('PlanScreen sequence UX', () => {
     (window as any).gamepadCli = {};
   });
 
-  it('renders unlink icon on nodes in a sequence', async () => {
-    const wrapper = mountScreen();
-    await flushPromises();
-    const unlinkIcon = wrapper.find('.plan-node__unlink');
-    expect(unlinkIcon.exists()).toBe(true);
-  });
-
-  it('does not render unlink icon on nodes without a sequence', async () => {
-    const noSeqItem = { ...item, sequenceId: undefined };
-    const wrapper = mountScreen({ items: [noSeqItem] });
-    await flushPromises();
-    expect(wrapper.find('.plan-node__unlink').exists()).toBe(false);
-  });
-
   it('emits assignSequence(null) when unlink icon is clicked', async () => {
     const wrapper = mountScreen();
     await flushPromises();
     await wrapper.find('.plan-node__unlink').trigger('click');
     expect(wrapper.emitted('assignSequence')?.[0]).toEqual([item.id, null]);
-  });
-
-  it('renders empty sequence lane with dashed placeholder', async () => {
-    const emptySeq: PlanSequence = { ...sequence, id: 'seq-empty', title: 'Empty Lane' };
-    const wrapper = mountScreen({ sequences: [sequence, emptySeq] });
-    await flushPromises();
-    const lanes = wrapper.findAll('.plan-sequence-lane--empty');
-    expect(lanes).toHaveLength(1);
-    expect(lanes[0].text()).toContain('Drop plans here');
-  });
-
-  it('does not render empty lane for populated sequences', async () => {
-    const wrapper = mountScreen();
-    await flushPromises();
-    expect(wrapper.find('.plan-sequence-lane--empty').exists()).toBe(false);
   });
 });

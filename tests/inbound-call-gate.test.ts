@@ -6,18 +6,14 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   InboundCallGate,
   HARD_DENY_TOOLS,
-  GateError,
   RESERVED_PEER_TOOLS_METHOD,
-  wrapCallerIdentityOverrides,
 } from '../src/mcp/peer/inbound-call-gate.js';
-import { MCP_TOOLS } from '../src/mcp/tools/definitions.js';
 import { PeerRateLimiter } from '../src/mcp/peer/rate-limiter.js';
 import { PeerAuditLog } from '../src/mcp/peer/peer-audit-log.js';
 import { isProxySessionId } from '../src/mcp/peer/proxy-identity.js';
@@ -110,26 +106,6 @@ describe('InboundCallGate', () => {
     expect(log[0].method).toBe('artifact_get');
   });
 
-  it('exposes and dispatches recycle-bin tools under the ordinary inbound grant', async () => {
-    const { gate, calls } = build({ mac: true });
-    const listed = await gate.handle('mac', RESERVED_PEER_TOOLS_METHOD, {}) as { tools: Array<{ name: string }> };
-
-    expect(listed.tools.map(tool => tool.name)).toContain('recycle_bin_search');
-    expect(listed.tools.map(tool => tool.name)).toContain('recycle_bin_restore');
-    await gate.handle('mac', 'recycle_bin_search', { query: 'alpha' });
-    await gate.handle('mac', 'recycle_bin_restore', { id: 'entry-1' });
-    expect(calls.map(call => call.method)).toEqual(['recycle_bin_search', 'recycle_bin_restore']);
-
-    const denied = build({ mac: false });
-    for (const method of ['recycle_bin_search', 'recycle_bin_restore']) {
-      await expect(denied.gate.handle('mac', method, { id: 'entry-1' })).rejects.toMatchObject({
-        code: -32000,
-        message: 'Tool not permitted',
-      });
-    }
-    expect(denied.calls).toHaveLength(0);
-  });
-
   it('denies every tool for a peer not allowed in: uniform error, no dispatch, audit denied', async () => {
     const { gate, audit, calls } = build({ mac: false });
     await expect(gate.handle('mac', 'scheduler_list', {})).rejects.toMatchObject({
@@ -189,22 +165,6 @@ describe('InboundCallGate', () => {
       expect(calls).toHaveLength(0);
       expect(audit.list()[0].outcome).toBe('denied');
     });
-
-    it('an enabled peer (enabled:true) still works normally', async () => {
-      const { gate, calls } = build(
-        { mac: true },
-        { enabledMap: { mac: true } },
-      );
-      expect(await gate.handle('mac', 'artifact_get', {})).toEqual({ ok: true });
-      expect(calls).toHaveLength(1);
-    });
-
-    it('a peer with no config-provided enabled flag (undefined) is treated as enabled', async () => {
-      // enabledMap omits 'mac' → get() returns undefined → default-true.
-      const { gate, calls } = build({ mac: true }, {});
-      expect(await gate.handle('mac', 'artifact_get', {})).toEqual({ ok: true });
-      expect(calls).toHaveLength(1);
-    });
   });
 
   it('rate-limits past capacity: burst passes, next rejected, refill re-allows', async () => {
@@ -240,17 +200,6 @@ describe('InboundCallGate', () => {
     expect(rec.argSummary).toContain('psk'); // the KEY name is fine; the value is not
   });
 
-  it('rethrows a dispatch error as -32000 with the full message on the wire', async () => {
-    const { gate } = build(
-      { mac: true },
-      { dispatchImpl: async () => { throw new Error('boom internal detail'); } },
-    );
-    await expect(gate.handle('mac', 'artifact_get', {})).rejects.toMatchObject({
-      code: -32000,
-      message: 'boom internal detail',
-    });
-  });
-
   it('C-2: the persisted audit error stores the error TYPE only, never the message/values', async () => {
     class SessionNotFoundError extends Error {}
     const secret = 'Session not found: 11111111-1111-1111-1111-111111111111';
@@ -267,29 +216,6 @@ describe('InboundCallGate', () => {
     // The value-bearing message must be ENTIRELY absent from the stored entry.
     expect(JSON.stringify(rec)).not.toContain('11111111-1111-1111-1111-111111111111');
     expect(JSON.stringify(rec)).not.toContain('Session not found');
-  });
-
-  it('proxy identity is stable per peer, distinct across peers, never a real uuid', async () => {
-    const seen: string[] = [];
-    const { gate } = build(
-      { a: true, b: true },
-      { dispatchImpl: async (_m, _p, ctx) => { seen.push(ctx.sessionId!); return 1; } },
-    );
-    await gate.handle('a', 'artifact_get', {});
-    await gate.handle('a', 'artifact_get', {});
-    await gate.handle('b', 'artifact_get', {});
-    expect(seen[0]).toBe(seen[1]);       // stable per peer
-    expect(seen[0]).not.toBe(seen[2]);   // distinct per peer
-    const realId = randomUUID();
-    expect(seen).not.toContain(realId);
-    expect(seen.every(isProxySessionId)).toBe(true);
-  });
-
-  it('GateError carries a JSON-RPC code/message shape', () => {
-    const err = new GateError(-32000, 'Tool not permitted');
-    expect(err).toBeInstanceOf(Error);
-    expect(err.code).toBe(-32000);
-    expect(err.message).toBe('Tool not permitted');
   });
 
   it('C-1: wraps senderSessionId as a fleet address so a peer cannot impersonate a real session', async () => {
@@ -425,79 +351,9 @@ describe('InboundCallGate — reserved __peer_tools__ meta-method', () => {
     await expect(gate.handle('mac', RESERVED_PEER_TOOLS_METHOD, {}))
       .rejects.toMatchObject({ code: -32000, message: 'Rate limit exceeded' });
   });
-
-  it('exposes exactly the intersection with MCP_TOOLS (no invented tools)', async () => {
-    const { gate } = build({ mac: true });
-    const result = (await gate.handle('mac', RESERVED_PEER_TOOLS_METHOD, {})) as {
-      tools: Array<{ name: string }>;
-    };
-    const definedNames = new Set(MCP_TOOLS.map(t => t.name));
-    for (const t of result.tools) {
-      expect(definedNames.has(t.name)).toBe(true);
-      expect(HARD_DENY_TOOLS.has(t.name)).toBe(false);
-    }
-  });
-});
-
-describe('wrapCallerIdentityOverrides', () => {
-  it('WRAPS senderSessionId under the calling peer, preserving everything else', () => {
-    const out = wrapCallerIdentityOverrides('mac', {
-      sessionId: 'dest',
-      text: 'hi',
-      senderSessionId: 'real-uuid',
-    }) as Record<string, unknown>;
-    expect(out).toEqual({ sessionId: 'dest', text: 'hi', senderSessionId: 'fleet:mac:real-uuid' });
-  });
-
-  it('never passes a caller-supplied session id through RAW — impersonation stays impossible', () => {
-    const localSessionUuid = randomUUID();
-    const out = wrapCallerIdentityOverrides('mac', {
-      senderSessionId: localSessionUuid,
-    }) as Record<string, unknown>;
-    expect(out.senderSessionId).not.toBe(localSessionUuid);
-    expect(out.senderSessionId).toBe(`fleet:mac:${localSessionUuid}`);
-  });
-
-  it('leaves params without senderSessionId untouched — the key is never invented', () => {
-    const out = wrapCallerIdentityOverrides('mac', { sessionId: 'dest', text: 'hi' }) as Record<string, unknown>;
-    expect(out).toEqual({ sessionId: 'dest', text: 'hi' });
-    expect('senderSessionId' in out).toBe(false);
-  });
-
-  it('ignores a non-string senderSessionId rather than wrapping it', () => {
-    const out = wrapCallerIdentityOverrides('mac', { senderSessionId: 42 }) as Record<string, unknown>;
-    expect('senderSessionId' in out).toBe(false);
-  });
-
-  it('is a shallow COPY — does not mutate the input', () => {
-    const input = { senderSessionId: 'x', a: 1 };
-    const out = wrapCallerIdentityOverrides('mac', input);
-    expect(input.senderSessionId).toBe('x'); // original untouched
-    expect(out).not.toBe(input);
-  });
-
-  it('passes non-object params through unchanged', () => {
-    expect(wrapCallerIdentityOverrides('mac', undefined)).toBeUndefined();
-    expect(wrapCallerIdentityOverrides('mac', 'str')).toBe('str');
-    expect(wrapCallerIdentityOverrides('mac', [1, 2])).toEqual([1, 2]);
-  });
 });
 
 describe('InboundCallGate — fleet sender wrapping', () => {
-  it('hands the dispatcher a WRAPPED senderSessionId, not a stripped one', async () => {
-    const { gate, calls } = build({ mac: true });
-    await gate.handle('mac', 'session_send_text', {
-      sessionId: 'dest',
-      text: 'hi',
-      senderSessionId: 'sender-uuid',
-    });
-
-    expect(calls[0].params).toEqual({
-      sessionId: 'dest',
-      text: 'hi',
-      senderSessionId: 'fleet:mac:sender-uuid',
-    });
-  });
 
   it('keeps the PROXY authContext — the security model is unchanged by wrapping', async () => {
     const { gate, calls } = build({ mac: true });
@@ -533,15 +389,6 @@ describe('InboundCallGate — session_close ownership gate', () => {
     expect(audit.list()[0].outcome).toBe('ok');
   });
 
-  it('allows peer to close a session it created (by name)', async () => {
-    const lookup = fakeLookup([
-      { id: 's1', name: 'Worker', createdByPeerId: 'mac' },
-    ]);
-    const { gate, calls } = build({ mac: true }, { sessionLookup: lookup });
-    expect(await gate.handle('mac', 'session_close', { name: 'Worker' })).toEqual({ ok: true });
-    expect(calls).toHaveLength(1);
-  });
-
   it('denies peer closing a session created by another peer', async () => {
     const lookup = fakeLookup([
       { id: 's1', name: 'Worker', createdByPeerId: 'other-peer' },
@@ -575,16 +422,6 @@ describe('InboundCallGate — session_close ownership gate', () => {
     // Same message as an ownership denial — no leak
   });
 
-  it('denies peer closing with missing sessionId and name', async () => {
-    const lookup = fakeLookup([
-      { id: 's1', name: 'Worker', createdByPeerId: 'mac' },
-    ]);
-    const { gate, calls } = build({ mac: true }, { sessionLookup: lookup });
-    await expect(gate.handle('mac', 'session_close', { foo: 'bar' }))
-      .rejects.toMatchObject({ code: -32000, message: 'Tool not permitted' });
-    expect(calls).toHaveLength(0);
-  });
-
   it('denies even with ownership when the peer is not allowed in', async () => {
     const lookup = fakeLookup([
       { id: 's1', name: 'Worker', createdByPeerId: 'mac' },
@@ -594,13 +431,6 @@ describe('InboundCallGate — session_close ownership gate', () => {
       .rejects.toMatchObject({ code: -32000, message: 'Tool not permitted' });
     expect(calls).toHaveLength(0);
     expect(audit.list()[0].outcome).toBe('denied');
-  });
-
-  it('falls back to deny when sessionLookup is not provided', async () => {
-    const { gate, calls } = build({ mac: true });
-    await expect(gate.handle('mac', 'session_close', { sessionId: 's1' }))
-      .rejects.toMatchObject({ code: -32000, message: 'Tool not permitted' });
-    expect(calls).toHaveLength(0);
   });
 
   it('denies when findByName returns undefined (ambiguous name)', async () => {

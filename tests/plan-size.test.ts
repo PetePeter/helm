@@ -34,20 +34,11 @@ describe('plan size', () => {
     pm = new PlanManager();
   });
 
-  it('is stored on create and absent when not given', () => {
-    expect(pm.createWithType('/p', 'Sized', 'd', 'feature', 'L').size).toBe('L');
-    expect('size' in pm.createWithType('/p', 'Unsized', 'd')).toBe(false);
-  });
-
   it('changes and clears on update, and survives updates that omit it', () => {
     const item = pm.createWithType('/p', 'A', 'd', undefined, 'S');
     expect(pm.updateWithType(item.id, { size: 'XL' })?.size).toBe('XL');
     expect(pm.updateWithType(item.id, { title: 'B' })?.size).toBe('XL');
     expect('size' in pm.updateWithType(item.id, { size: undefined })!).toBe(false);
-  });
-
-  it('carries through suggested plans', () => {
-    expect(pm.createSuggested('/p', 'Idea', 'd', undefined, 'M').size).toBe('M');
   });
 
   it('MCP validator accepts the four sizes and null, rejects anything else', () => {

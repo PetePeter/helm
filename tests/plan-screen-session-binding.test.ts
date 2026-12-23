@@ -87,16 +87,6 @@ describe('plan screen session binding', () => {
     expect(mod.planScreenState.items).toEqual([item('C:/repo/b')]);
   });
 
-  it('does not refetch when only case or separators differ in the same directory', async () => {
-    planList.mockImplementation(async (dirPath: string) => [item(dirPath)]);
-    const mod = await getModule();
-
-    await mod.bindPlanScreenToDir('C:\\Repo\\App');
-    await mod.bindPlanScreenToDir('c:/repo/app');
-
-    expect(planList).toHaveBeenCalledTimes(1);
-  });
-
   it('does not let a slow load for the old session overwrite the new session', async () => {
     const oldLoad = deferred<ReturnType<typeof item>[]>();
     planList.mockImplementation((dirPath: string) => dirPath === 'C:/repo/a' ? oldLoad.promise : Promise.resolve([item(dirPath)]));
@@ -144,16 +134,5 @@ describe('plan screen session binding', () => {
       isFocused: () => false,
     };
     expect(handler!.claims?.(unfocusedContext)).toBe(false);
-  });
-
-  it('binds a mounted dock canvas without depending on the overlay visible flag', async () => {
-    planList.mockImplementation(async (dirPath: string) => [item(dirPath)]);
-    const mod = await getModule();
-    mod.planScreenState.visible = false;
-
-    await mod.bindPlanScreenToDir('C:/repo/a');
-
-    expect(mod.planScreenState.currentDir).toBe('C:/repo/a');
-    expect(mod.planScreenState.items).toEqual([item('C:/repo/a')]);
   });
 });

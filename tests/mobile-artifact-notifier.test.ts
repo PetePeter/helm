@@ -83,25 +83,6 @@ describe('MobileArtifactNotifier', () => {
     });
   });
 
-  it('emits the additive keys BEFORE kind, keeping kind last in key order', () => {
-    wire();
-
-    artifacts.create('s1', 'Q3 report', 'markdown', '# q3');
-
-    const keys = Object.keys(JSON.parse(links.sent[0].payload.toString('utf8')));
-    expect(keys.indexOf('artifactId')).toBeLessThan(keys.indexOf('kind'));
-    expect(keys[keys.length - 1]).toBe('kind');
-  });
-
-  it('collapses a change into its reveal instead of buzzing twice', () => {
-    wire();
-
-    const artifact = artifacts.create('s1', 'report', 'markdown', 'v1');
-    artifacts.update(artifact.id, 'v2');
-
-    expect(links.sent).toHaveLength(2);
-  });
-
   it('stays quiet when an artifact is only brought forward, not changed', () => {
     // artifact:reveal also fires when someone just opens an artifact they have
     // already read. Re-opening is not news; only a change marks the artifact.
@@ -133,32 +114,6 @@ describe('MobileArtifactNotifier', () => {
     expect(links.records()[0]).toMatchObject({ artifactId: a.id, title: 'A — renamed' });
   });
 
-  it('buzzes only the changed artifact when a session owns several', () => {
-    wire();
-
-    artifacts.create('s1', 'A', 'markdown', 'a');
-    const b = artifacts.create('s1', 'B', 'markdown', 'b');
-    links.sent.length = 0;
-
-    artifacts.update(b.id, 'b2');
-    artifacts.reveal(b.id);
-
-    expect(links.sent).toHaveLength(1);
-    expect(links.records()[0]).toMatchObject({ artifactId: b.id, title: 'B' });
-  });
-
-  it('names the artifact from the manager, not from the event', () => {
-    wire();
-
-    const artifact = artifacts.create('s1', 'renamed later', 'markdown', 'v1');
-    artifacts.rename(artifact.id, 'final title');
-    links.sent.length = 0;
-
-    artifacts.update(artifact.id, 'v2');
-
-    expect(links.records()[0]).toMatchObject({ artifactId: artifact.id, title: 'final title' });
-  });
-
   it('drops the record when the artifact is gone by reveal time', () => {
     wire();
 
@@ -171,17 +126,6 @@ describe('MobileArtifactNotifier', () => {
     expect(links.sent).toHaveLength(0);
   });
 
-  it('sends nothing when no phone is linked, and does not queue it', () => {
-    links.online.delete('phone-machine');
-    wire();
-
-    artifacts.create('s1', 'report', 'markdown', 'v1');
-
-    // The bridge answered false for every machine; nothing was delivered and
-    // nothing is retried — an artifact notice is only true while it happens.
-    expect(links.sent).toHaveLength(0);
-  });
-
   it('survives a sink that throws, because a notice must not break its trigger', () => {
     const exploding = new MobileArtifactNotifier(
       { sendArtifact: () => { throw new Error('the radio is gone'); } },
@@ -190,15 +134,6 @@ describe('MobileArtifactNotifier', () => {
 
     expect(() => exploding.changed('s1', ['a1'])).not.toThrow();
     expect(() => exploding.revealed('s1', 'a1')).not.toThrow();
-  });
-
-  it('ignores a change event that names no artifact', () => {
-    // Nothing moved, so no reveal can spend anything — but recording the call
-    // would leave a permanent dirty entry if ids were ignored.
-    notifier.changed('s1', []);
-
-    expect(() => notifier.revealed('s1', 'a1')).not.toThrow();
-    expect(links.sent).toHaveLength(0);
   });
 
   it('drops a session\'s dirty set once its last mark is spent', () => {

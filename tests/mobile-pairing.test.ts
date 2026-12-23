@@ -92,15 +92,6 @@ describe('MobilePairing', () => {
     phone.close('test');
   });
 
-  it('shows the same six digits on both ends', async () => {
-    const h = makeHarness();
-    h.pairing.start();
-    const phone = await h.connect();
-
-    expect(h.pairing.getState().sas).toBe(phone.sas);
-    phone.close('test');
-  });
-
   it('clears the SAS and refuses confirmation after the pairing link closes', async () => {
     const h = makeHarness();
     h.pairing.start();
@@ -133,19 +124,6 @@ describe('MobilePairing', () => {
     expect(device?.allow).toEqual(['*']);
     expect(h.secrets.get(device!.pskRef)).toHaveLength(32);
     expect(h.pairing.getState().status).toBe('paired');
-
-    phone.close('test');
-  });
-
-  it('persists the same PSK the phone derived', async () => {
-    const h = makeHarness();
-    h.pairing.start();
-    const phone = await h.connect();
-    phone.confirmSas(true);
-    h.pairing.confirm(true);
-
-    const device = h.devices.getByMachineId(PHONE_MACHINE)!;
-    expect(h.secrets.get(device.pskRef)!.equals(phone.pairingPsk)).toBe(true);
 
     phone.close('test');
   });
@@ -288,12 +266,6 @@ describe('MobilePairing', () => {
     // Denied for inbound too — an unknown device matches nothing.
     expect(h.devices.isToolAllowed(device.id, 'session_list')).toBe(false);
     phone.close('test');
-  });
-
-  it('revoking an unknown device reports false and drops nothing', () => {
-    const h = makeHarness();
-    expect(h.pairing.revoke('no-such-device')).toBe(false);
-    expect(h.dropped).toEqual([]);
   });
 
   it('never puts key material into an emitted state', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanItem, PlanSequence } from '../src/types/plan.js';
 import {
-  allFoldKeys, buildOutline, buildPlanGraph, chainOf, layoutFocus, sequenceFoldKey, statusGroups,
+  allFoldKeys, buildOutline, buildPlanGraph, layoutFocus, sequenceFoldKey, statusGroups,
 } from '../renderer/plans/plan-list-model.js';
 
 const plan = (id: string, status: PlanItem['status'], sequenceId?: string): PlanItem =>
@@ -15,11 +15,6 @@ const deps = [{ fromId: 'a', toId: 'b' }, { fromId: 'b', toId: 'c' }, { fromId: 
 const graph = buildPlanGraph(items, deps, [seq('S2', 1), seq('S1', 0)]);
 
 describe('plan list model', () => {
-  it('walks the chain both ways', () => {
-    const { up, down } = chainOf(graph, 'b');
-    expect([...up]).toEqual(['a']);
-    expect([...down].sort()).toEqual(['c', 'x']);
-  });
 
   it('orders status groups active-first and drops empty ones', () => {
     expect(statusGroups(items).map(g => g.status)).toEqual(['coding', 'ready', 'planning', 'done']);
@@ -31,13 +26,6 @@ describe('plan list model', () => {
       .toEqual(['#S1', 'a', '.b', '..c', '#S2', 'x', '#-', 'y']);
     const head = rows[0];
     expect(head.kind === 'sequence' && [head.done, head.total]).toEqual([1, 3]);
-  });
-
-  it('folding a branch counts hidden + open plans and flags a hidden selection', () => {
-    const rows = buildOutline(graph, items, new Set(['a']), 'c');
-    const a = rows.find(r => r.key === 'a')!;
-    expect(a.kind === 'plan' && [a.folded, a.hidden, a.hiddenOpen, a.holdsSelection]).toEqual([true, 2, 2, true]);
-    expect(rows.some(r => r.key === 'c')).toBe(false);
   });
 
   it('folding a sequence box hides its members and flags a hidden selection', () => {

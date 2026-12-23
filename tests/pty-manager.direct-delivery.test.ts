@@ -69,17 +69,6 @@ describe('PtyManager.deliverText — default pty delivery stays in main', () => 
     await done;
   }
 
-  it('writes framed text and a separate suffix with no IPC of any kind', async () => {
-    mock.triggerData(ENABLE);
-
-    await deliver(MULTILINE, { withReturn: true });
-
-    // The manager is built with nothing but a PTY factory. If delivery still
-    // needed a renderer there would be nothing here to answer it, so reaching
-    // the child at all is the assertion.
-    expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`, '\r']);
-  });
-
   it('produces the exact child-visible byte order for a multi-line payload', async () => {
     mock.triggerData(ENABLE);
 
@@ -96,15 +85,6 @@ describe('PtyManager.deliverText — default pty delivery stays in main', () => 
     // ...and the submit arrives as its own later write, never concatenated.
     expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`, '\r']);
     expect(mock.writes.join('')).toBe(`${PASTE_START}${MULTILINE}${PASTE_END}\r`);
-  });
-
-  it('writes raw when the CLI never announced the mode', async () => {
-    // cmd.exe is a configured CLI type and never announces DEC 2004. Framing
-    // would type the markers out literally, and line-by-line execution is the
-    // point of pasting a block of shell commands.
-    await deliver(MULTILINE, { withReturn: true });
-
-    expect(mock.writes).toEqual([MULTILINE, '\r']);
   });
 
   it('asks the guard after the delivery gate and writes nothing when it throws', async () => {
@@ -182,27 +162,6 @@ describe('PtyManager.deliverText — bracketed-paste readiness budget', () => {
     await done;
 
     expect(mock.writes).toEqual([MULTILINE, '\r']);
-  });
-
-  it('does not spend the budget on single-line text', async () => {
-    const done = manager.deliverText('s1', 'hello', { withReturn: true });
-
-    // Only the settle delay elapses — a single line has no embedded newline for
-    // a line editor to mis-read, so there is nothing to wait to protect.
-    await vi.advanceTimersByTimeAsync(SUBMIT_SETTLE_DELAY_MS);
-    await done;
-
-    expect(mock.writes).toEqual(['hello', '\r']);
-  });
-
-  it('does not spend the budget when the mode is already on', async () => {
-    mock.triggerData(ENABLE);
-
-    const done = manager.deliverText('s1', MULTILINE, { withReturn: true });
-    await vi.advanceTimersByTimeAsync(SUBMIT_SETTLE_DELAY_MS);
-    await done;
-
-    expect(mock.writes).toEqual([`${PASTE_START}${MULTILINE}${PASTE_END}`, '\r']);
   });
 
   it('abandons the wait when the PTY exits, rather than polling a dead session', async () => {

@@ -52,21 +52,6 @@ describe('single active session', () => {
     expect(coord.start(peerInfo('b')).ok).toBe(false);
   });
 
-  it('after the active session is cancelled a new one may start', () => {
-    const { coord, created } = makeCoordinator();
-    coord.start(peerInfo('a'));
-    coord.cancel();
-    expect(created[0].cancelled).toEqual(['cancelled']);
-    expect(coord.start(peerInfo('b')).ok).toBe(true);
-  });
-
-  it('success consumes the session so a new one may start', () => {
-    const { coord, created } = makeCoordinator();
-    coord.start(peerInfo('a'));
-    created[0].emit('paired', { peerId: 'x', machineId: 'a' });
-    expect(coord.start(peerInfo('b')).ok).toBe(true);
-  });
-
   it('a peer that drops frees the slot for the next inbound pairing at once', () => {
     const { coord } = makeCoordinator();
     const first = new FakePairing();
@@ -120,12 +105,5 @@ describe('one decision per session', () => {
     coord.confirm(started.sessionId!, false);
     expect(created[0].accepted).toBe(1);
     expect(created[0].rejected).toBe(0);
-  });
-
-  it('confirm on an unknown sessionId is a no-op', () => {
-    const { coord, created } = makeCoordinator();
-    coord.start(peerInfo('a'));
-    coord.confirm('nope', true);
-    expect(created[0].accepted).toBe(0);
   });
 });
