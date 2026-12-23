@@ -36,7 +36,7 @@ Every inbound call runs the same ordered checks:
 |---|-------|-------------|
 | 1 | Device enabled | the record has `enabled === false` |
 | 2 | Permitted-tool discovery | (answered in-gate, never dispatched) |
-| 3 | Hard deny | tool is in `HARD_DENY_TOOLS`, or is structurally unreachable — even under a wildcard `*` |
+| 3 | Hard deny | tool is in `HARD_DENY_TOOLS` (except `PHONE_USER_TOOLS`), or is structurally unreachable — even under a wildcard `*` |
 | 4 | Session ownership | (mechanism kept, set currently empty — see below) |
 | 5 | Allow-list | no `allow` glob matches the tool name |
 | 6 | Rate limit | the device's token bucket is empty |
@@ -60,6 +60,16 @@ message, since it is a retry signal rather than an authorisation answer.
 `helm_restart` and `session_group_close` are never invocable from a phone,
 whatever the allow-list says. The set is imported from the fleet gate — one list,
 one rationale. `session_close` is deliberately *not* in it.
+
+### The user's pause switch (`factory_set_paused`)
+
+`PHONE_USER_TOOLS` names the one hard-denied tool a phone may call. Pausing or
+resuming a factory is the user's decision, and a paired phone is the user's hand.
+The device's allow-list has to hold `*` or the exact name `factory_set_paused`; a
+narrower glob such as `factory_*` does not grant it, so a list written before the
+tool was reachable gains nothing. Without it the phone neither sees the tool in
+`__mobile_tools__` nor can call it. Fleet peers stay refused by
+the shared set, and sessions inside a factory by `requireNoFactoryRole`.
 
 ### The user's restart (`__restart_helm__`)
 

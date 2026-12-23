@@ -160,6 +160,8 @@ export class FactoryManager extends EventEmitter {
     const factory: Factory = { ...rest, ...(events ? { events } : {}), ...(paused ? { paused: true } : {}) };
     this.factories.set(id, factory);
     this.changed();
+    // Apart from 'changed', which also fires on every logged event: this one is worth waking a phone for.
+    if (moved) this.emit('paused', id);
     return { ...factory };
   }
 

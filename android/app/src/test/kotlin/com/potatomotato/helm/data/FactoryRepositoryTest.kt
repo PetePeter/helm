@@ -30,6 +30,25 @@ class FactoryRepositoryTest {
     }
 
     @Test
+    fun `paused is read as sent, and an older desktop that sends none stays unknown`() {
+        repo.arrived(JSONArray("""[{"factoryId":"on","paused":true},{"factoryId":"off","paused":false},{"factoryId":"old"}]"""))
+
+        assertEquals(listOf(true, false, null), repo.factories.value.map { it.paused })
+    }
+
+    @Test
+    fun `a refused switch keeps its reason over a poll that changed nothing, and drops it once the state moves`() {
+        repo.arrived(JSONArray("""[{"factoryId":"f","paused":true}]"""))
+        repo.switchFailed(repo.switching("f", paused = false, nowMs = 0L)!!, PauseCall.Refused)
+
+        repo.arrived(JSONArray("""[{"factoryId":"f","paused":true}]"""))
+        assertEquals(PauseCall.Refused, repo.factories.value.single().pauseCall)
+
+        repo.arrived(JSONArray("""[{"factoryId":"f","paused":false}]"""))
+        assertNull(repo.factories.value.single().pauseCall)
+    }
+
+    @Test
     fun `sequences and members land, with the ETA window only when both ends are sane`() {
         repo.arrived(JSONArray("""[{"factoryId":"f1",
             "sequences":[{"id":"s1","title":"Calc","done":1,"total":6},{"title":"no id"}],

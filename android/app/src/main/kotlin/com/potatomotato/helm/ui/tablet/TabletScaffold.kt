@@ -74,6 +74,7 @@ internal fun TabletScaffold(
                 com.potatomotato.helm.ui.factory.FactoryScreen(
                     factories = state.factories,
                     actions = actions.root.factory,
+                    capabilities = state.capabilities,
                     focusFactoryId = state.factoryFocusId,
                 )
             } else {

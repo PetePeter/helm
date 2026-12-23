@@ -299,6 +299,17 @@ describe('MobileChatBridge as a chat surface', () => {
     expect(bridge.sendUserTasksChanged('other-profile')).toBe(false);
   });
 
+  it('nudges linked phones with a factories change notice when a factory is paused or resumed', () => {
+    links.online.add('phone-machine');
+    expect(bridge.sendFactoriesChanged('1')).toBe(true);
+    expect(bridge.sendFactoriesChanged('1')).toBe(true);
+    expect(links.records()).toEqual([
+      { v: 1, t: 'changes', kind: 'factories', seq: 1 },
+      { v: 1, t: 'changes', kind: 'factories', seq: 2 },
+    ]);
+    expect(bridge.sendFactoriesChanged('other-profile')).toBe(false);
+  });
+
   it('marks an alert with its kind, which is what keeps it out of the phone thread', () => {
     links.online.add('phone-machine');
 

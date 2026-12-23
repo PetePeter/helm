@@ -219,6 +219,7 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             factory = com.potatomotato.helm.ui.factory.FactoryActions(
                 onOpenSession = home::selectSession,
                 onAnswer = { sessionId, text -> client.sessions.sendChat(sessionId, text) },
+                onSetPaused = client.sessions::setFactoryPaused,
             ),
             onLongPressSession = { session -> home.openSessionSheet(session.id) },
             onNewSession = home::openNewSessionForm,

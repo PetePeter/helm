@@ -195,6 +195,8 @@ export interface FactoryStatus {
 export interface FactorySummary {
   factoryId: string;
   name: string;
+  /** Paused by the user. Always sent: a phone reads its absence as a desktop too old to say, and offers no switch. */
+  paused: boolean;
   /** The factory manager's session, when one is live: tapping the factory opens its chat. */
   fmSessionId?: string;
   sequencesDone: number;

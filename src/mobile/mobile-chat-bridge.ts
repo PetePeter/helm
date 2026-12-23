@@ -73,6 +73,8 @@ const SESSION_LIST_METHOD = 'session_list';
 export const SESSIONS_CHANGE_KIND = 'sessions';
 /** The `changes` kind telling a phone its User Tasks board moved; it refetches. */
 export const USER_TASKS_CHANGE_KIND = 'userTasks';
+/** The `changes` kind telling a phone a factory was paused or resumed; it refetches factory_summary. */
+export const FACTORIES_CHANGE_KIND = 'factories';
 
 /**
  * The least time between two notices to one phone. A visible phone refetches
@@ -173,6 +175,7 @@ export class MobileChatBridge implements ChatBridge {
    * A phone is here from its delta fetch until its one notice goes out.
    */
   private userTaskSeq = 0;
+  private factorySeq = 0;
   private readonly sessionNoticeOwed = new Map<string, { profileId: string; seq: number }>();
   /** Notices waiting out the gap, so a burst of moves schedules one send. */
   private readonly sessionNoticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -437,6 +440,15 @@ export class MobileChatBridge implements ChatBridge {
    */
   sendUserTasksChanged(profileId: string): boolean {
     const payload = encodeChanges(USER_TASKS_CHANGE_KIND, ++this.userTaskSeq);
+    return this.linkedMachines(profileId).map(machineId => this.send(machineId, payload)).some(Boolean);
+  }
+
+  /**
+   * A factory of the profile was paused or resumed. No session row moves on that, so the session
+   * notice would never tell the phone. Same shape as the User Tasks one: a nudge, no data.
+   */
+  sendFactoriesChanged(profileId: string): boolean {
+    const payload = encodeChanges(FACTORIES_CHANGE_KIND, ++this.factorySeq);
     return this.linkedMachines(profileId).map(machineId => this.send(machineId, payload)).some(Boolean);
   }
 

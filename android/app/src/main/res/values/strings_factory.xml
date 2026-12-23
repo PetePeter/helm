@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pausing and resuming a factory. Same words as the desktop's Factory pane (FactoryFloor.vue). -->
+<resources>
+    <string name="factory_paused">⏸ Paused by you</string>
+    <string name="factory_pause">⏸ Pause factory</string>
+    <string name="factory_resume">▶ Resume factory</string>
+    <string name="factory_pausing">Pausing…</string>
+    <string name="factory_resuming">Resuming…</string>
+    <string name="factory_pause_ask">Pause this factory?</string>
+    <string name="factory_pause_explain">No new spawns or merges until you resume. Running workers carry on.</string>
+    <string name="factory_pause_cancel">Cancel</string>
+    <string name="factory_pause_failed">Could not pause: %1$s</string>
+    <string name="factory_resume_failed">Could not resume: %1$s</string>
+    <string name="factory_pause_unknown">No answer came, so it is not known whether the pause worked.</string>
+    <string name="factory_resume_unknown">No answer came, so it is not known whether the resume worked.</string>
+</resources>

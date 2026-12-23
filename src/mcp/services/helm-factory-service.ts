@@ -1172,6 +1172,7 @@ export class HelmFactoryService {
       return {
         factoryId: factory.id,
         name: factory.name,
+        paused: factory.paused === true,
         ...(fm ? { fmSessionId: fm.sessionId } : {}),
         sequencesDone: progress.done,
         sequencesTotal: progress.total,

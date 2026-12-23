@@ -4,6 +4,7 @@ import com.potatomotato.helm.data.isFrozenRefusal
 import com.potatomotato.helm.data.ChatRepository
 import com.potatomotato.helm.data.ControlRepository
 import com.potatomotato.helm.data.FactoryRepository
+import com.potatomotato.helm.data.PauseCall
 import com.potatomotato.helm.data.SessionAction
 import com.potatomotato.helm.data.SessionRepository
 import com.potatomotato.helm.data.SessionWire
@@ -29,6 +30,7 @@ class SessionClient internal constructor(
         // Whatever Helm owed this phone by way of a change notice went with the
         // link, so the list is stale until the next link is asked.
         sessionsStale = true
+        factories.moved()
         // The cursor belongs to the link: the next usable link must hear it
         // again, whether it arrives via the link-up hook or the session poll.
         // This is the TRANSPORT-loss half only; [onLinkUp] clears it per
@@ -62,6 +64,7 @@ class SessionClient internal constructor(
         val reported = reportChatCursorIfNeeded()
         // A new channel may be a restarted Helm that owes this phone no notice.
         sessionsStale = true
+        factories.moved()
         refreshStaleSessions()
         return reported
     }
@@ -145,7 +148,13 @@ class SessionClient internal constructor(
         // pass is its heir: a no-op while the report is fresh, and the one
         // request that still runs whenever a screen is up and the link usable.
         reportChatCursorIfNeeded()
-        if (sessionsStale) refreshSessions()
+        factories.expirePauses(core.now())
+        // With one under way a refresh only queues, and that one's answer may be lost.
+        val queues = sessionRefreshInFlight
+        val sent = sessionsStale && refreshSessions() && !queues
+        // A pause moves no session row, so a summary that is still owed is asked for by itself
+        // unless a session answer is now on its way to bring it along.
+        if (!sent && factories.summaryDue(core.now())) refreshFactories()
     }
 
     /**
@@ -190,7 +199,7 @@ class SessionClient internal constructor(
                 state.applyChanges(changes)
                 // Factory progress and asks ride the session poll: a refresh
                 // only when the list moved (an ask surfaces its manager's row).
-                if (changes.full || changes.sessions.isNotEmpty() || changes.removed.isNotEmpty()) refreshFactories()
+                if (factories.summaryDue(core.now()) || changes.full || changes.sessions.isNotEmpty() || changes.removed.isNotEmpty()) refreshFactories()
                 chats.retainSessions(state.sessions.value.mapTo(HashSet()) { it.id })
                 HelmLog.i(HelmLog.CLIENT, "the list holds ${state.sessions.value.size} after the merge")
             } finally {
@@ -201,10 +210,32 @@ class SessionClient internal constructor(
     }
 
     /** Ask for every factory's summary (factory_summary). A failure leaves the last list standing. */
-    fun refreshFactories(): Boolean =
-        core.call(HelmClient.METHOD_FACTORY_SUMMARY) { outcome ->
-            if (outcome is HelmClient.Outcome.Ok) factories.arrived(outcome.result)
+    fun refreshFactories(): Boolean {
+        val ask = factories.asking(core.now())
+        return core.call(HelmClient.METHOD_FACTORY_SUMMARY) { outcome ->
+            when (outcome) {
+                is HelmClient.Outcome.Ok -> factories.arrived(outcome.result, ask, core.now())
+                is HelmClient.Outcome.Failed ->
+                    factories.unanswered(ask, refused = outcome.message == HelmClient.MOBILE_DENY_MESSAGE)
+            }
         }
+    }
+
+    /**
+     * Pause or resume a factory: the user's own switch, which Helm gives a paired phone
+     * (docs/mobile-gate.md). How it went is said on the factory itself, in words when it failed.
+     */
+    fun setFactoryPaused(factoryId: String, paused: Boolean) {
+        val ask = factories.switching(factoryId, paused, core.now()) ?: return
+        core.call(METHOD_FACTORY_SET_PAUSED, linkedMapOf("factoryId" to factoryId, "paused" to paused)) { outcome ->
+            when {
+                outcome is HelmClient.Outcome.Ok -> if (factories.switched(ask, core.now())) refreshFactories()
+                (outcome as HelmClient.Outcome.Failed).message == HelmClient.MOBILE_DENY_MESSAGE ->
+                    factories.switchFailed(ask, PauseCall.Refused)
+                else -> factories.switchFailed(ask, PauseCall.Failed(pausing = paused, message = outcome.message))
+            }
+        }
+    }
 
     /**
      * `since` is ALWAYS sent: its presence is what selects the delta reply and
@@ -221,6 +252,11 @@ class SessionClient internal constructor(
      * A seq this phone already holds is its own fetch echoing back, not news.
      */
     internal fun onChanges(record: MobileRecord.Changes) {
+        if (record.kind == FACTORIES_CHANGE_KIND) {
+            factories.moved()
+            refreshFactories()
+            return
+        }
         if (record.kind != HelmClient.SESSIONS_CHANGE_KIND) return
         if (record.seq <= (state.cursor?.seq ?: -1L)) return
         sessionsStale = true
@@ -580,5 +616,12 @@ class SessionClient internal constructor(
         if (!sessionRefreshQueued) return
         sessionRefreshQueued = false
         refreshSessions()
+    }
+
+    private companion object {
+        const val METHOD_FACTORY_SET_PAUSED = "factory_set_paused"
+
+        /** The `changes` kind for a pause or resume; `FACTORIES_CHANGE_KIND` on the desktop. */
+        const val FACTORIES_CHANGE_KIND = "factories"
     }
 }

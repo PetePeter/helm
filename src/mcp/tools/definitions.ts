@@ -2081,7 +2081,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_set_paused',
     title: 'Pause or Resume Factory',
-    description: 'The user\'s switch: pause (paused=true) or resume a factory. While paused, factory_spawn and factory_merge are refused; running workers carry on. Survives a restart. Separate from the quota cap. Local-only; not available to a session inside a factory.',
+    description: 'The user\'s switch: pause (paused=true) or resume a factory. While paused, factory_spawn and factory_merge are refused; running workers carry on. Survives a restart. Separate from the quota cap. For the local user or a paired phone, never a peer; not available to a session inside a factory.',
     inputSchema: { type: 'object', properties: { factoryId: { type: 'string' }, paused: { type: 'boolean' } }, required: ['factoryId', 'paused'], additionalProperties: false },
   },
   {

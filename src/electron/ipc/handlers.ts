@@ -114,6 +114,7 @@ import { MobileChatJournal } from '../../mobile/mobile-chat-journal.js';
 import { MobileAddressAdvertiser } from '../../mobile/mobile-address-advertiser.js';
 import { PrimaryLanAddressResolver } from '../../mobile/primary-lan-address.js';
 import { MobileAlertNotifier } from '../../mobile/mobile-alert-notifier.js';
+import { MobileFactoryNotifier } from '../../mobile/mobile-factory-notifier.js';
 import { MobileArtifactNotifier } from '../../mobile/mobile-artifact-notifier.js';
 import { setupProfileRuntimeDomain } from './profile-handlers.js';
 import { restartSessionWithResume } from '../../session/session-restart.js';
@@ -1120,6 +1121,9 @@ export function registerIPCHandlers(
   const remoteServiceForRuntime = (runtime: typeof activeRuntime) => userProfileStore.isAdmin(runtime.userProfileId)
     ? remoteService
     : createRemoteServiceForRuntime(runtime);
+  // The bridge is built below; a factory can only flip once the app runs.
+  const mobileFactoryNotifier = new MobileFactoryNotifier(id => mobileChatBridge.sendFactoriesChanged(id));
+  for (const runtime of registry.all()) mobileFactoryNotifier.add(runtime);
   const profileDomain = setupProfileRuntimeDomain({
     profileStore: userProfileStore,
     composition: profileComposition,
@@ -1130,9 +1134,13 @@ export function registerIPCHandlers(
     onProfileAdded: id => {
       const runtime = profileComposition.getRequiredRuntime(id);
       recycleBinPurgeMaintenance.add(runtime);
+      mobileFactoryNotifier.add(runtime);
       wireSessionRestart(runtime);
     },
-    onProfileRemoved: id => recycleBinPurgeMaintenance.remove(id),
+    onProfileRemoved: id => {
+      recycleBinPurgeMaintenance.remove(id);
+      mobileFactoryNotifier.remove(id);
+    },
     router: profileMcpRouter,
     baseServices: { userProfileId: adminRuntime.userProfileId, service: helmControlService, uploads: artifactUploadService, remoteService },
     createServices: runtime => createProfileRuntimeMcpServiceSet(runtime, {
@@ -1402,6 +1410,7 @@ export function registerIPCHandlers(
         profileMcpServiceFactory.dispose();
         disposeArtifactNotifiers.forEach(dispose => dispose());
         disposeUserTaskNotifiers.forEach(dispose => dispose());
+        mobileFactoryNotifier.dispose();
         profileComposition.dispose();
         stateDetector.dispose();
         notificationManager.dispose();

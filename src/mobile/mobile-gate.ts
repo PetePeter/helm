@@ -7,7 +7,7 @@
  *   1. rejects explicitly disabled devices,
  *   2. answers (never dispatches) the reserved meta-methods — permitted tools,
  *      chat cursor, and the user's own restart,
- *   3. rejects hard-denied and structurally unreachable tools — even under a
+ *   3. rejects hard-denied (but for PHONE_USER_TOOLS) and structurally unreachable tools — even under a
  *      wildcard `*` allow-list,
  *   4. rejects ownership-gated tools on sessions the device did not create,
  *   5. rejects tools outside the device's allow-list,
@@ -139,6 +139,20 @@ export const MOBILE_UNREACHABLE_TOOL_PREFIXES: readonly string[] = [
 /** Whether `tool` is structurally unreachable for a phone. */
 export function isMobileUnreachableTool(tool: string): boolean {
   return MOBILE_UNREACHABLE_TOOL_PREFIXES.some(prefix => tool.startsWith(prefix));
+}
+
+/**
+ * Hard-denied tools a phone may still call, because they are the USER's own switch and a
+ * paired phone is the user's hand. Fleet peers stay refused (the shared set is untouched), and so
+ * does every session inside a factory (HelmControlService.requireNoFactoryRole). The device's
+ * allow-list has to hold the exact name or `*`: a glob such as `factory_*` was written when the
+ * tool was out of reach, so it is not read as consent to it.
+ */
+export const PHONE_USER_TOOLS: ReadonlySet<string> = new Set<string>(['factory_set_paused']);
+
+/** Whether no allow-list, not even `*`, can give a phone this tool. */
+export function isPhoneDeniedTool(tool: string): boolean {
+  return (HARD_DENY_TOOLS.has(tool) && !PHONE_USER_TOOLS.has(tool)) || isMobileUnreachableTool(tool);
 }
 
 /** Uniform, non-leaky deny message shared by EVERY deny reason. */
@@ -325,8 +339,7 @@ export class MobileGate {
     if (method === RESERVED_MOBILE_TOOLS_METHOD) {
       this.consumeOrThrow(deviceId, method);
       const tools = MCP_TOOLS
-        .filter(t => !HARD_DENY_TOOLS.has(t.name)
-          && !isMobileUnreachableTool(t.name)
+        .filter(t => !isPhoneDeniedTool(t.name)
           && this.isToolAllowed(deviceId, t.name))
         .map(t => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema }));
       this.logOutcome(deviceId, method, 'ok');
@@ -433,7 +446,7 @@ export class MobileGate {
     // 3. Hard-deny, and the structurally unreachable families with it: a tool
     // that can only return the proxy's own empty data must refuse legibly rather
     // than succeed emptily.
-    if (HARD_DENY_TOOLS.has(method) || isMobileUnreachableTool(method)) {
+    if (isPhoneDeniedTool(method)) {
       return this.denied(deviceId, method);
     }
 
@@ -474,6 +487,9 @@ export class MobileGate {
 
   /** Upload cancellation inherits the share-open grant: it can only reduce upload access. */
   private isToolAllowed(deviceId: string, method: string): boolean {
+    if (PHONE_USER_TOOLS.has(method)) {
+      return this.deviceStore.get(deviceId)?.allow.some(entry => entry === '*' || entry === method) === true;
+    }
     return this.deviceStore.isToolAllowed(deviceId, method)
       || (method === 'session_share_file_cancel'
         && this.deviceStore.isToolAllowed(deviceId, 'session_share_file_add'));

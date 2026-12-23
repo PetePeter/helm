@@ -22,6 +22,8 @@ import {
   MOBILE_DENY_MESSAGE,
   isMobileUnreachableTool,
   MOBILE_UNREACHABLE_TOOL_PREFIXES,
+  PHONE_USER_TOOLS,
+  isPhoneDeniedTool,
   DEFAULT_MOBILE_RATE_CAPACITY,
   createDefaultMobileRateLimiter,
 } from '../src/mobile/mobile-gate.js';
@@ -229,10 +231,38 @@ describe('MobileGate — allow-list matching', () => {
 describe('MobileGate — hard deny', () => {
   it('refuses hard-denied tools even under a wildcard allow-list', async () => {
     const { gate, deviceId, calls } = build(['*']);
-    for (const tool of HARD_DENY_TOOLS) {
+    for (const tool of [...HARD_DENY_TOOLS].filter(isPhoneDeniedTool)) {
       await expect(gate.handle(deviceId, tool, {})).rejects.toThrow(MOBILE_DENY_MESSAGE);
     }
     expect(calls).toHaveLength(0);
+  });
+
+  it('lets a phone make exactly one hard-denied call, the pause switch, under its own identity', async () => {
+    expect([...PHONE_USER_TOOLS]).toEqual(['factory_set_paused']);
+    const { gate, deviceId, calls } = build(['*']);
+    await gate.handle(deviceId, 'factory_set_paused', { factoryId: 'f1', paused: true });
+    expect(calls).toEqual([{
+      method: 'factory_set_paused', params: { factoryId: 'f1', paused: true }, ctx: expect.objectContaining({ sessionId: `mobile:${deviceId}` }),
+    }]);
+  });
+
+  it('keeps the pause switch from a phone whose list does not name it, in the call and in discovery', async () => {
+    const { gate, deviceId, calls } = build(['session_*', 'factory_summary']);
+    await expect(gate.handle(deviceId, 'factory_set_paused', { factoryId: 'f1', paused: true })).rejects.toThrow(MOBILE_DENY_MESSAGE);
+    const { tools } = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as { tools: Array<{ name: string }> };
+    expect(tools.map(t => t.name)).not.toContain('factory_set_paused');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('grants the pause switch by its own name or by "*", never through a narrower glob', async () => {
+    const outcome = async (allow: string[]) => {
+      const { gate, deviceId } = build(allow);
+      const { tools } = (await gate.handle(deviceId, RESERVED_MOBILE_TOOLS_METHOD, {})) as { tools: Array<{ name: string }> };
+      const called = await gate.handle(deviceId, 'factory_set_paused', { factoryId: 'f1', paused: true }).then(() => true, () => false);
+      return { listed: tools.some(t => t.name === 'factory_set_paused'), called };
+    };
+    for (const narrow of ['factory_*', '*_paused']) expect(await outcome([narrow]), narrow).toEqual({ listed: false, called: false });
+    for (const named of ['factory_set_paused', '*']) expect(await outcome(['factory_*', named]), named).toEqual({ listed: true, called: true });
   });
 
   it('refuses the structurally unreachable families rather than answering emptily', async () => {
@@ -482,8 +512,9 @@ describe('MobileGate — permitted-tool discovery', () => {
     };
     const names = result.tools.map(t => t.name);
     const unreachable = MCP_TOOLS.filter(t => isMobileUnreachableTool(t.name)).length;
-    expect(names.length).toBe(MCP_TOOLS.length - HARD_DENY_TOOLS.size - unreachable);
-    for (const denied of HARD_DENY_TOOLS) expect(names).not.toContain(denied);
+    expect(names.length).toBe(MCP_TOOLS.length - (HARD_DENY_TOOLS.size - PHONE_USER_TOOLS.size) - unreachable);
+    for (const denied of [...HARD_DENY_TOOLS].filter(isPhoneDeniedTool)) expect(names).not.toContain(denied);
+    expect(names).toContain('factory_set_paused');
   });
 
   it('never lists a tool that could only return the proxy\'s own empty data', async () => {

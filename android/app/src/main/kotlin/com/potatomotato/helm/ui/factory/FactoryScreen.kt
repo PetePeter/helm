@@ -17,9 +17,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -38,10 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.potatomotato.helm.R
+import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.FactoryAsk
 import com.potatomotato.helm.data.FactoryMember
 import com.potatomotato.helm.data.FactorySequence
 import com.potatomotato.helm.data.FactorySummary
+import com.potatomotato.helm.data.PauseCall
 import com.potatomotato.helm.ui.components.StateDot
 import com.potatomotato.helm.ui.components.ChipStyle
 import com.potatomotato.helm.ui.components.Hairline
@@ -58,6 +62,8 @@ internal data class FactoryActions(
     val onOpenSession: (String) -> Unit,
     /** Send a plain quick answer to the asking session. */
     val onAnswer: (sessionId: String, text: String) -> Unit,
+    /** Pause (true) or resume (false) a factory. */
+    val onSetPaused: (factoryId: String, paused: Boolean) -> Unit,
 )
 
 /**
@@ -65,7 +71,12 @@ internal data class FactoryActions(
  * tapping one opens its floor (managers, then workers with ETA bars). Any member row opens its chat.
  */
 @Composable
-internal fun FactoryScreen(factories: List<FactorySummary>, actions: FactoryActions, focusFactoryId: String? = null) {
+internal fun FactoryScreen(
+    factories: List<FactorySummary>,
+    actions: FactoryActions,
+    capabilities: Capabilities,
+    focusFactoryId: String? = null,
+) {
     if (factories.isEmpty()) {
         LoadNote(stringResource(R.string.factory_empty))
         return
@@ -74,7 +85,7 @@ internal fun FactoryScreen(factories: List<FactorySummary>, actions: FactoryActi
     val open = factories.firstOrNull { it.factoryId == openId }
     if (open != null) {
         BackHandler { openId = null }
-        FactoryDetail(open, actions, onBack = { openId = null })
+        FactoryDetail(open, actions, FactoryPage.switch(open, capabilities), onBack = { openId = null })
         return
     }
     val ordered = FactoryPage.ordered(factories)
@@ -112,6 +123,7 @@ private fun FactoryBlock(factory: FactorySummary, actions: FactoryActions, onOpe
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.weight(1f))
+                if (factory.paused == true) PausedBadge()
                 if (factory.asks.isNotEmpty()) {
                     Text(
                         text = pluralStringResource(R.plurals.factory_asks, factory.asks.size, factory.asks.size),
@@ -177,7 +189,7 @@ private fun Bar(fraction: Float, color: Color) {
 
 /** One factory's floor: back row, managers, then workers with ETA bars. */
 @Composable
-private fun FactoryDetail(factory: FactorySummary, actions: FactoryActions, onBack: () -> Unit) {
+private fun FactoryDetail(factory: FactorySummary, actions: FactoryActions, switch: FactoryPage.Switch?, onBack: () -> Unit) {
     val nowMs = rememberMinuteNow()
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "back") {
@@ -191,6 +203,7 @@ private fun FactoryDetail(factory: FactorySummary, actions: FactoryActions, onBa
                     .clickable(onClick = onBack)
                     .padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Lg),
             )
+            PauseRow(factory, switch, onSetPaused = { actions.onSetPaused(factory.factoryId, it) })
             factory.asks.forEach { AskCard(it, actions) }
         }
         items(FactoryPage.managers(factory), key = { it.sessionId }) { member ->
@@ -208,6 +221,76 @@ private fun FactoryDetail(factory: FactorySummary, actions: FactoryActions, onBa
         items(FactoryPage.workers(factory), key = { it.sessionId }) { member ->
             MemberRow(member, nowMs, actions, showEta = true)
         }
+    }
+}
+
+/** The desktop's "Paused by you" pill: warning tint, no accent. */
+@Composable
+private fun PausedBadge() {
+    Text(
+        text = stringResource(R.string.factory_paused),
+        color = HelmColors.State.Flash,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(HelmRadius.Pill))
+            .background(HelmColors.State.Flash.copy(alpha = 0.18f))
+            .padding(horizontal = HelmSpacing.Sm, vertical = HelmSpacing.Xs),
+    )
+}
+
+/** Paused or not, the switch, and why the last tap did not work. Pausing asks first; resuming is one tap. */
+@Composable
+private fun PauseRow(factory: FactorySummary, switch: FactoryPage.Switch?, onSetPaused: (Boolean) -> Unit) {
+    if (switch == null && factory.paused != true) return
+    // Keyed on the switch too: a question the desktop's own pause took away must not return with its resume.
+    var confirming by rememberSaveable(factory.factoryId, switch) { mutableStateOf(false) }
+    val sending = factory.pauseCall == PauseCall.Sending
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = HelmSpacing.Gutter, end = HelmSpacing.Gutter, bottom = HelmSpacing.Md),
+        verticalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm)) {
+            if (factory.paused == true) PausedBadge()
+            Spacer(Modifier.weight(1f))
+            when (switch) {
+                FactoryPage.Switch.Resume -> HelmChip(
+                    text = stringResource(if (sending) R.string.factory_resuming else R.string.factory_resume),
+                    selected = true,
+                    style = ChipStyle.Fill,
+                    onClick = if (sending) null else ({ onSetPaused(false) }),
+                )
+                FactoryPage.Switch.Pause -> HelmChip(
+                    text = stringResource(if (sending) R.string.factory_pausing else R.string.factory_pause),
+                    selected = false,
+                    onClick = if (sending) null else ({ confirming = true }),
+                )
+                null -> Unit
+            }
+        }
+        val problem = when (val call = factory.pauseCall) {
+            PauseCall.Refused -> stringResource(R.string.control_notice_refused)
+            is PauseCall.Failed ->
+                stringResource(if (call.pausing) R.string.factory_pause_failed else R.string.factory_resume_failed, call.message)
+            is PauseCall.Unknown ->
+                stringResource(if (call.pausing) R.string.factory_pause_unknown else R.string.factory_resume_unknown)
+            PauseCall.Sending, null -> null
+        }
+        problem?.let { Text(text = it, color = HelmColors.Danger, style = MaterialTheme.typography.bodyMedium) }
+    }
+    if (confirming && switch == FactoryPage.Switch.Pause) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.factory_pause_ask)) },
+            text = { Text(stringResource(R.string.factory_pause_explain)) },
+            confirmButton = {
+                TextButton(onClick = { confirming = false; onSetPaused(true) }) { Text(stringResource(R.string.factory_pause)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.factory_pause_cancel)) }
+            },
+        )
     }
 }
 

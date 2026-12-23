@@ -80,15 +80,8 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
             home.destination == Destination.Thread && home.homeTab == HomeTab.Helm
         }
 
-    // Only while sessions are actually on screen: the list, or an open session
-    // whose app bar follows the desktop. Never mid-transfer: a session_list
-    // between attachment slices made every slice two round trips instead of one.
-    val onList = home.selectedSessionId == null && home.destination == Destination.Thread && home.homeTab == HomeTab.Sessions
     val transferring = (state.pulls.values + state.artifactPulls.values).any { it is PullState.Pulling }
-    WatchSessions(
-        client,
-        active = onList || (home.selectedSessionId != null && home.destination == Destination.Thread && !transferring),
-    )
+    WatchSessions(client, active = watchesSessions(home, transferring))
 
     // A notification tap lands in that session's THREAD — or, for an artifact
     // row, in its ARTIFACTS. Neither adds a row to the thread: an alert is an

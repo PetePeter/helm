@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.factory
 
+import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.FactoryAsk
 import com.potatomotato.helm.data.FactoryMember
 import com.potatomotato.helm.data.FactoryRole
@@ -26,6 +27,17 @@ class FactoryPageTest {
         assertEquals(2f / 3f, FactoryPage.progress(FactorySequence("s", "S", 2, 3)), 0.0001f)
         assertEquals(0f, FactoryPage.progress(FactorySequence("s", "S", 0, 0)), 0f)
         assertEquals(1f, FactoryPage.progress(FactorySequence("s", "S", 5, 3)), 0f)
+    }
+
+    @Test fun `the switch offers the other state, and nothing when the desktop is too old or the list lacks the tool`() {
+        val allowed = Capabilities.Known(setOf("factory_set_paused"))
+        val running = factory("a").copy(paused = false)
+        assertEquals(FactoryPage.Switch.Pause, FactoryPage.switch(running, allowed))
+        assertEquals(FactoryPage.Switch.Resume, FactoryPage.switch(running.copy(paused = true), allowed))
+        assertEquals(null, FactoryPage.switch(running.copy(paused = null), allowed))
+        assertEquals(null, FactoryPage.switch(running, Capabilities.Known(setOf("factory_summary"))))
+        // Not known yet: offered, and a refusal is then said in words.
+        assertEquals(FactoryPage.Switch.Pause, FactoryPage.switch(running, Capabilities.Unknown))
     }
 
     private fun member(id: String, role: FactoryRole, plan: String? = null, start: Long? = null, end: Long? = null, last: Long? = null) =

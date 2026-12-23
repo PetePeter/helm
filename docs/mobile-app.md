@@ -202,7 +202,7 @@ removes.
   for a normal session, so additive (no protocol bump); the phone builds its
   factory groups from these without the factory tree.
 - **Factory summary** — `factory_summary` answers one row per factory:
-  `factoryId`, `name`, `fmSessionId`, `sequencesDone`/`sequencesTotal`,
+  `factoryId`, `name`, `paused`, `fmSessionId`, `sequencesDone`/`sequencesTotal`,
   `sequences` (`id`, `title`, plans `done`/`total`), `members` (`sessionId`,
   `name`, `roleId`, `planId`, `planTitle`, `activityLevel`, `lastActiveAt`, and
   the ETA window `etaStartedAt`/`etaAt`) and open `asks` (`askId` = the asking manager's session id, `fromSessionId`, `fromRole`,
@@ -218,6 +218,15 @@ removes.
   floor: FM and SM rows, then workers/reviewers, each with an elapsed-vs-estimate
   bar ("7m left", red "4m over"; no estimate → "no ETA set · idle Nm"). The bar
   ticks on a local minute clock; tapping a row opens that member's chat.
+- **Pausing a factory** — a paused factory shows "Paused by you" in the list and on
+  its floor, and the floor has the switch (`factory_set_paused`): pausing asks
+  first, resuming is one tap, a failure is said beneath it in words. No switch when
+  the desktop sends no `paused` (too old) or the device's list lacks the tool. A
+  flip made elsewhere arrives as a `changes` notice of kind `factories`, because a
+  pause moves no session row. A summary stays owed after a notice, a switch or a
+  lost link until a current one has arrived; one asked before that is dropped.
+  A summary or switch unanswered for 60 s is given up, however busy the link is:
+  the summary is asked again, the switch says its result is not known.
 - **Session sheet** — the per-session actions. Forbidden ones are greyed with
   "not permitted", read from the reserved `__mobile_tools__` meta-method and
   never a hardcoded list. Actions that are *reachable but meaningless* to a

@@ -119,6 +119,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                 HomeTab.Factory -> FactoryScreen(
                     factories = state.factories,
                     actions = actions.root.factory,
+                    capabilities = state.capabilities,
                     focusFactoryId = state.factoryFocusId,
                 )
 

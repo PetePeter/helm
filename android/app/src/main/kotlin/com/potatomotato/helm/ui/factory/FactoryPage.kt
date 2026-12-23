@@ -1,5 +1,6 @@
 package com.potatomotato.helm.ui.factory
 
+import com.potatomotato.helm.data.Capabilities
 import com.potatomotato.helm.data.FactoryMember
 import com.potatomotato.helm.data.FactoryRole
 import com.potatomotato.helm.data.FactorySequence
@@ -33,6 +34,23 @@ internal object FactoryPage {
     /** The factory row's one-line activity: busy workers over all workers. */
     fun activeWorkers(factory: FactorySummary): Pair<Int, Int> =
         workers(factory).let { all -> all.count { it.activity == SessionState.Active } to all.size }
+
+    /** What the header's switch does when tapped. */
+    enum class Switch { Pause, Resume }
+
+    /**
+     * The switch to offer, or null for none: an older desktop does not say whether the factory is
+     * paused, and a phone whose list lacks the tool would only be refused. An unanswered permission
+     * is no reason to hide it; a refusal is then said in words.
+     */
+    fun switch(factory: FactorySummary, capabilities: Capabilities): Switch? = when {
+        factory.paused == null -> null
+        capabilities is Capabilities.Known && SET_PAUSED_TOOL !in capabilities.tools -> null
+        factory.paused -> Switch.Resume
+        else -> Switch.Pause
+    }
+
+    private const val SET_PAUSED_TOOL = "factory_set_paused"
 
     /** Where a member stands against its estimate. */
     sealed interface Eta {

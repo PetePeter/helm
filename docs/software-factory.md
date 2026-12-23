@@ -727,14 +727,15 @@ stateDiagram-v2
 
 ### Pause
 
-The user pauses a factory with `factory_set_paused {factoryId, paused}` (MCP) or
+The user pauses a factory with `factory_set_paused {factoryId, paused}` (MCP; a paired phone
+may call it, see [mobile-gate.md](mobile-gate.md)) or
 `factorySetPaused` (IPC). While paused, `factory_spawn` and `factory_merge` are refused with a
 reason; running workers keep running, so nothing in flight is lost. Resuming clears it. The flag
 is stored on the factory (it survives a restart) and is shown as `paused` in status. On resume
 the factory manager is sent a notice (`FACTORY_RESUMED_NOTICE`), so a spawn it was refused while
 paused does not leave it idle. It is
 separate from the quota cap, which Helm decides by itself. Only the user flips it: it is refused
-to any session inside a factory (attached ad hoc ones included) and hard-denied to peers and phones.
+to any session inside a factory (attached ad hoc ones included) and to peers. A phone hears of a flip as a `factories` change notice.
 
 A send the messaging boundary refuses is an error returned to the sender, with the reason, and a
 log line; it is never silently dropped.
@@ -983,7 +984,7 @@ process, so on a factory member, or by one, they are for the user only.
 `role_list`, `role_get`, `role_set` (local only: hard-denied to Fleet peers and
 phones, and to any session that belongs to a factory, since a role is the confinement; it also
 takes `mcpAllow`, the foreign MCP tools the role may call). `factory_create`, `factory_list`,
-`factory_get`, `factory_update`, `factory_delete`, `factory_close_check`, `factory_set_paused` (the mutators are local only too:
+`factory_get`, `factory_update`, `factory_delete`, `factory_close_check`, `factory_set_paused` (the mutators are local only too, except that a paired phone may pause and resume:
 a factory decides what Helm pushes). `factory_spawn`, `factory_merge`, `factory_cleanup`,
 `factory_attach`, `factory_ask`, `factory_settle`, `factory_add_sequence` are hard-denied to peers and phones too.
 `session_create` accepts `roleId` and `factoryId` only from the user (see "Creating sessions");
