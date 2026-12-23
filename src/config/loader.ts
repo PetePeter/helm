@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { areNotePoolLimits, DEFAULT_NOTE_POOL_LIMITS, NOTE_POOL_MAX_MINUTES, type NotePoolLimits } from '../session/plan-notes/note-clock.js';
 import { isValidContextLimits, type ContextLimits } from '../session/context-limits.js';
 import { randomUUID } from 'crypto';
 import logger from '../utils/logger.js';
@@ -431,6 +432,8 @@ export interface SettingsConfig {
    * default, which reproduces today's behaviour exactly.
    */
   reminderDelivery?: Partial<Record<ReminderId, ReminderDeliveryMode>>;
+  /** How long a session may keep a plan note (docs/memory.md). Absent or invalid means the defaults. */
+  notePool?: NotePoolLimits;
   /** User-edited hook injection templates. Missing entries use shipped defaults. */
   hookInjections?: Partial<Record<HookInjectionId, string>>;
   /** Phone LAN transport (P-0752). Absent means the defaults, i.e. off. */
@@ -1208,6 +1211,20 @@ export class ConfigLoader {
       if (isReminderDeliveryMode(value)) merged[id] = value;
     }
     this.settings!.reminderDelivery = merged;
+    this.saveSettings();
+  }
+
+  getNotePoolLimits(): NotePoolLimits {
+    const raw = this.settings?.notePool;
+    return areNotePoolLimits(raw) ? { warnMinutes: raw.warnMinutes, releaseMinutes: raw.releaseMinutes } : { ...DEFAULT_NOTE_POOL_LIMITS };
+  }
+
+  setNotePoolLimits(limits: NotePoolLimits): void {
+    if (!areNotePoolLimits(limits)) {
+      throw new Error(`Use whole minutes, with the reminder before the return and at most ${NOTE_POOL_MAX_MINUTES}.`);
+    }
+    this.ensureLoaded();
+    this.settings!.notePool = { warnMinutes: limits.warnMinutes, releaseMinutes: limits.releaseMinutes };
     this.saveSettings();
   }
 

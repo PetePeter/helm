@@ -10,11 +10,13 @@ import { isCheckedKind, isOpenKind } from '../memory-kind-policy.js';
 import type { MemoryManager } from '../memory-manager.js';
 import type { MemoryKind, MemoryRecord, NoteTake } from '../../types/memory.js';
 import { GUESS_FIRST } from './independent-start.js';
+import { DEFAULT_NOTE_POOL_LIMITS, endTake, minutesLeft, STUCK_AFTER_RETURNS, type NotePoolLimits } from './note-clock.js';
 
 export const TRIED_TEXT_MAX = 1_000;
 
 export interface NoteHolder extends NoteTake {
   name: string;
+  minutesLeft: number;
 }
 
 export interface PoolItem {
@@ -26,6 +28,8 @@ export interface PoolItem {
   createdAt: number;
   taken?: NoteHolder;
   triedCount: number;
+  /** Not to be taken for now, see NoteStuck. */
+  stuck?: true;
 }
 
 export type TakeResult =
@@ -47,6 +51,8 @@ export class NotePool {
     private readonly membersOf: (planId: string) => readonly string[],
     private readonly nameOf: (sessionId: string) => string | undefined,
     private readonly now: () => number = Date.now,
+    private readonly limits: () => NotePoolLimits = () => DEFAULT_NOTE_POOL_LIMITS,
+    private readonly leadIdOf: (sessionId: string) => string | undefined = () => undefined,
   ) {}
 
   /** Every open note of a plan, free or taken. With a session, without the guesses held back from it. */
@@ -61,6 +67,7 @@ export class NotePool {
         createdAt: note.createdAt,
         ...(note.taken ? { taken: this.holderOf(note.taken) } : {}),
         triedCount: note.tried?.length ?? 0,
+        ...(note.stuck ? { stuck: true as const } : {}),
       }));
   }
 
@@ -83,21 +90,37 @@ export class NotePool {
 
     if (note.taken?.sessionId === sessionId) return { taken: true, note };
     if (note.taken) return this.refuse(sessionId, planId, 'held', note.taken);
+    if (note.stuck) {
+      throw new Error(`Stuck: it came back ${note.emptyReturns ?? STUCK_AFTER_RETURNS} times without new evidence. `
+        + 'It opens again with new evidence (memory_update), or when the lead or the user changes it. Take another one.');
+    }
     const other = this.memory.listRecords().find((record) => record.taken?.sessionId === sessionId);
     if (other) return { ...this.refuse(sessionId, planId, 'busy', other.taken!), holding: other.id };
 
-    this.memory.changePool([id], (record) => { record.taken = { sessionId, at: this.now() }; }, sessionId);
+    const lead = this.leadIdOf(sessionId);
+    this.memory.changePool([id], (record) => {
+      record.taken = { sessionId, at: this.now(), ...(lead ? { lead } : {}) };
+      record.released = record.released?.filter((release) => release.sessionId !== sessionId);
+      if (!record.released?.length) delete record.released;
+    }, sessionId);
     return { taken: true, note: this.memory.getRecord(id)! };
   }
 
-  /** Give a note back for anyone to take, with what was tried so nobody repeats it. */
+  /**
+   * Give a note back for anyone to take, with what was tried so nobody repeats it.
+   * After Helm took it back this only adds the update: by then another session may have the note.
+   */
   putBack(sessionId: string, id: string, tried: string): MemoryRecord {
-    this.requireHeld(sessionId, id);
+    const late = this.memory.getRecord(id)?.released?.some((release) => release.sessionId === sessionId) ?? false;
+    if (!late) this.requireHeld(sessionId, id);
     const text = tried.trim();
     if (!text) throw new Error('Say what you tried and saw, for example tried: "Killed the socket by hand: no change"');
     if (text.length > TRIED_TEXT_MAX) throw new Error(`tried is ${text.length} characters; at most ${TRIED_TEXT_MAX}. Shorten it and try again.`);
     this.memory.changePool([id], (record) => {
-      delete record.taken;
+      if (late) {
+        record.released = record.released!.filter((release) => release.sessionId !== sessionId);
+        if (record.released.length === 0) delete record.released;
+      } else endTake(record, this.now());
       record.tried = [...record.tried ?? [], { text, sessionId, at: this.now() }];
     }, sessionId);
     return this.memory.getRecord(id)!;
@@ -120,12 +143,20 @@ export class NotePool {
     return this.memory.getRecord(id)!;
   }
 
+  /** The user looked at a stuck note: sessions may take it again. */
+  reopen(id: string): void {
+    this.memory.changePool([id], (record) => {
+      delete record.stuck;
+      delete record.emptyReturns;
+    });
+  }
+
   /** Free every note whose holder is no longer on its plan. Returns what was freed. */
   returnAbandoned(): string[] {
     const ids = this.memory.listRecords()
       .filter(({ taken, planId }) => taken && !(planId && this.membersOf(planId).includes(taken.sessionId)))
       .map((record) => record.id);
-    if (ids.length > 0) this.memory.changePool(ids, (record) => { delete record.taken; });
+    if (ids.length > 0) this.memory.changePool(ids, (record) => endTake(record, this.now()));
     return ids;
   }
 
@@ -135,7 +166,7 @@ export class NotePool {
       taken: false,
       reason,
       holder: this.holderOf(taken),
-      free: this.poolOf(planId, sessionId).filter((item) => !item.taken),
+      free: this.poolOf(planId, sessionId).filter((item) => !item.taken && !item.stuck),
       ...(hidden ? { hint: GUESS_FIRST } : {}),
     };
   }
@@ -147,7 +178,7 @@ export class NotePool {
   }
 
   private holderOf(taken: NoteTake): NoteHolder {
-    return { ...taken, name: this.nameOf(taken.sessionId) ?? taken.sessionId };
+    return { ...taken, name: this.nameOf(taken.sessionId) ?? taken.sessionId, minutesLeft: minutesLeft(taken, this.limits(), this.now()) };
   }
 
   private openNotes(planId: string): MemoryRecord[] {

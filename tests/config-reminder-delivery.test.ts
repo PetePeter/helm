@@ -34,6 +34,26 @@ function makeLoader(settings: Record<string, unknown> = {}): ConfigLoader {
   return loader;
 }
 
+describe('note pool times', () => {
+  afterEach(() => {
+    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+  });
+
+  it.each([
+    [undefined], ['20'], [{ warnMinutes: 20 }], [{ warnMinutes: 30, releaseMinutes: 30 }],
+    [{ warnMinutes: 0, releaseMinutes: 30 }], [{ warnMinutes: 1.5, releaseMinutes: 30 }], [{ warnMinutes: 20, releaseMinutes: 5000 }],
+  ])('falls back to 20 and 30 for %j', (notePool) => {
+    expect(makeLoader({ notePool }).getNotePoolLimits()).toEqual({ warnMinutes: 20, releaseMinutes: 30 });
+  });
+
+  it('keeps valid times over a reload and refuses others', () => {
+    const loader = makeLoader();
+    loader.setNotePoolLimits({ warnMinutes: 5, releaseMinutes: 10 });
+    expect(() => loader.setNotePoolLimits({ warnMinutes: 10, releaseMinutes: 5 })).toThrow(/reminder before the return/);
+    expect(makeLoader(readYaml<Record<string, unknown>>('settings.yaml')).getNotePoolLimits()).toEqual({ warnMinutes: 5, releaseMinutes: 10 });
+  });
+});
+
 describe('reminderDelivery settings', () => {
   afterEach(() => {
     fs.rmSync(TEST_DIR, { recursive: true, force: true });

@@ -37,6 +37,28 @@ export interface MemoryEvidence {
 export interface NoteTake {
   sessionId: string;
   at: number;
+  /** Last new evidence while it was held; the time limits count from here. */
+  evidenceAt?: number;
+  /** Who answers for the holder, kept here because the holder may be gone when it is needed. */
+  lead?: string;
+  /** The holder was told that its time is running out. */
+  warnedAt?: number;
+}
+
+/** Helm took the note back from this session; its update is still welcome. */
+export interface NoteRelease {
+  sessionId: string;
+  at: number;
+  told?: true;
+}
+
+/** Returned too often without new evidence: not to be taken until its lead or the user looked at it. */
+export interface NoteStuck {
+  /** The last session that had it. */
+  by: string;
+  at: number;
+  lead?: string;
+  told?: true;
 }
 
 /** What a session tried before it put an open note back. */
@@ -124,6 +146,10 @@ export interface MemoryRecord {
   taken?: NoteTake;
   /** Oldest first; only ever added to. */
   tried?: NoteAttempt[];
+  released?: NoteRelease[];
+  /** Returns in a row without new evidence. */
+  emptyReturns?: number;
+  stuck?: NoteStuck;
   /** The checked note that answers this one. */
   answeredBy?: string;
   /** Who first wrote this as a guess; stays when the guess turns out to be a fact or a dead end. */
@@ -139,7 +165,8 @@ export interface MemoryNoteDetails
   kind: MemoryReadKind;
   evidenceSource?: string;
   /** The name is only there for sessions: they know each other by it. */
-  taken?: NoteTake & { name?: string };
+  taken?: NoteTake & { name?: string; minutesLeft?: number };
+  stuck?: true;
   /** How often it was put back; what was tried takes a full read. */
   triedCount?: number;
 }
@@ -319,6 +346,7 @@ export function toNoteDetails(record: MemoryRecord): MemoryNoteDetails {
     ...(record.verifiedBySessionId !== undefined ? { verifiedBySessionId: record.verifiedBySessionId } : {}),
     ...(record.disputedWith ? { disputedWith: [...record.disputedWith] } : {}),
     ...(record.taken ? { taken: { ...record.taken } } : {}),
+    ...(record.stuck ? { stuck: true as const } : {}),
     ...(record.tried ? { triedCount: record.tried.length } : {}),
     ...(record.answeredBy !== undefined ? { answeredBy: record.answeredBy } : {}),
   };
@@ -351,6 +379,8 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
     ...(record.disputedWith ? { disputedWith: [...record.disputedWith] } : {}),
     ...(record.taken ? { taken: { ...record.taken } } : {}),
     ...(record.tried ? { tried: record.tried.map((attempt) => ({ ...attempt })) } : {}),
+    ...(record.released ? { released: record.released.map((release) => ({ ...release })) } : {}),
+    ...(record.stuck ? { stuck: { ...record.stuck } } : {}),
     ...(record.recallSessionIds ? { recallSessionIds: [...record.recallSessionIds] } : {}),
     attachments: record.attachments.map((attachment) => ({ ...attachment })),
   };
@@ -379,6 +409,10 @@ export const POOL_FIELD_SHAPES = {
   taken: isTake,
   tried: (value) => Array.isArray(value) && value.length > 0
     && value.every((item) => isTake(item) && isFilledString((item as Partial<NoteAttempt>).text)),
+  released: (value) => Array.isArray(value) && value.length > 0 && value.every(isTake),
+  emptyReturns: (value) => Number.isInteger(value) && (value as number) > 0,
+  stuck: (value) => typeof value === 'object' && value !== null
+    && isFilledString((value as NoteStuck).by) && isDate((value as NoteStuck).at),
   answeredBy: isFilledString,
   guessedBySessionId: isFilledString,
 } satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
@@ -488,7 +522,8 @@ function validateMemoryAttachment(attachment: MemoryAttachment, memoryId: string
 
 function isTake(value: unknown): boolean {
   return typeof value === 'object' && value !== null
-    && isFilledString((value as NoteTake).sessionId) && isDate((value as NoteTake).at);
+    && isFilledString((value as NoteTake).sessionId) && isDate((value as NoteTake).at)
+    && ((value as NoteTake).evidenceAt === undefined || isDate((value as NoteTake).evidenceAt));
 }
 
 function isFilledString(value: unknown): value is string {

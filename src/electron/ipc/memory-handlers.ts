@@ -1,5 +1,6 @@
 /** Renderer-only memory IPC. Ownership is derived from the sending window. */
 import { BrowserWindow, ipcMain, shell } from 'electron';
+import type { NotePool } from '../../session/plan-notes/note-pool.js';
 import type { SessionManager } from '../../session/manager.js';
 import type { MemoryAttachmentManager } from '../../session/memory-attachment-manager.js';
 import type { MemoryManager } from '../../session/memory-manager.js';
@@ -77,13 +78,14 @@ function ownerResolver(sessionManager: SessionManager, windowManager: WindowMana
   };
 }
 
-/** Register the intentionally read-only renderer surface for durable memories. */
+/** The renderer surface for durable memories: it reads, deletes and reopens a stuck note, but never writes one. */
 export function setupMemoryHandlers(
   memoryManager: MemoryManager,
   attachmentManager: MemoryAttachmentManager,
   sessionManager: SessionManager,
   windowManager: WindowManager,
   tempRegistry: ArtifactTempRegistry,
+  notePool?: Pick<NotePool, 'reopen'>,
 ): void {
   const service = new HelmMemoryService(memoryManager, attachmentManager, tempRegistry);
   const resolveOwner = ownerResolver(sessionManager, windowManager);
@@ -118,6 +120,13 @@ export function setupMemoryHandlers(
     ));
   ipcMain.handle('memory:delete', (event, id: unknown, sessionId?: unknown) =>
     service.deleteMemory(requireOwner(event, sessionId), validateId(id, 'memoryId')));
+
+  ipcMain.handle('memory:reopen', (event, id: unknown, sessionId?: unknown) => {
+    const owner = requireOwner(event, sessionId);
+    const noteId = validateId(id, 'memoryId');
+    if (!memoryManager.getRecordForSession(owner, noteId)) throw new Error(`Memory not found: ${noteId}`);
+    notePool?.reopen(noteId);
+  });
 
   ipcMain.handle('memory:attachment-list', (event, memoryId: unknown, sessionId?: unknown) =>
     service.listMemoryAttachments(requireOwner(event, sessionId), validateId(memoryId, 'memoryId')));

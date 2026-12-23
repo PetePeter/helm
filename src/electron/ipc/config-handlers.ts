@@ -17,6 +17,7 @@ import { buildHookSnippet, hookConfigFile, installCliHooks, probeInterpreter, re
 import { HOOK_PROVIDERS, getHookProviderConfig } from '../../session/hooks/hook-providers.js';
 import { collectLoginFolderCliTypes, groupLoginFolders, loginDirKey } from '../../session/hooks/login-folders.js';
 import { PROMPT_INJECTION_PROVIDERS } from '../../session/hooks/context-injector.js';
+import type { NotePoolLimits } from '../../session/plan-notes/note-clock.js';
 import { REMINDER_IDS, isReminderDeliveryMode, type ReminderDeliveryMode, type ReminderId } from '../../session/reminder-delivery.js';
 import { summarizeSuggestionUsage, type SuggestionUsageItemResolver, type SuggestionUsageStore } from '../../session/hooks/suggestion-usage-store.js';
 import { isHookInjectionId, type HookInjectionOverrides } from '../../session/hooks/hook-injections.js';
@@ -745,6 +746,18 @@ export function setupConfigHandlers(
     } catch (error) {
       logger.error(`[IPC] Failed to set reminder delivery: ${error}`);
       return { success: false, error: String(error) };
+    }
+  });
+
+  ipcMain.handle('config:getNotePool', () => configLoader.getNotePoolLimits());
+
+  ipcMain.handle('config:setNotePool', (_event, limits: NotePoolLimits) => {
+    try {
+      configLoader.setNotePoolLimits(limits);
+      return { success: true };
+    } catch (error) {
+      logger.warn(`[IPC] Note pool times not saved: ${error}`);
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
 

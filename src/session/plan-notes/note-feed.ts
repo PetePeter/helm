@@ -11,7 +11,7 @@
  */
 import { isCheckedKind, isOpenKind } from '../memory-kind-policy.js';
 import type { MemoryWrite } from '../memory-manager.js';
-import { readKind, type MemoryRecord } from '../../types/memory.js';
+import { readKind, type MemoryRecord, type NoteTake } from '../../types/memory.js';
 import { logger } from '../../utils/logger.js';
 import { guesserOf } from './independent-start.js';
 import { byImportance, fitLines, renderNoteLine, type NoteLine } from './note-lines.js';
@@ -29,6 +29,7 @@ export interface NoteFeedDeps {
   notesOf(sessionId: string, planId: string): MemoryRecord[];
   getNote(id: string): MemoryRecord | null;
   nameOf(sessionId: string): string | undefined;
+  minutesLeft(taken: NoteTake): number;
   /** Whether the session has to write its own first guess on this plan. */
   mustGuessFirst(sessionId: string, planId: string): boolean;
   /** Whether the note is a guess the session may not see yet. */
@@ -54,6 +55,7 @@ function versionOf(note: MemoryRecord): string {
   const pool = [
     note.taken && `taken ${note.taken.sessionId} ${note.taken.at}`,
     note.tried && `tried ${note.tried.length}`,
+    note.stuck && 'stuck',
     note.answeredBy && `answered ${note.answeredBy}`,
   ].filter(Boolean).join('|');
   return pool ? `${text}${POOL_MARK}${pool}` : text;
@@ -69,7 +71,7 @@ function isNews(note: DueNote, toldVersion: string | undefined): boolean {
   return (note.kind === 'question' && toldVersion === undefined) || poolPart(note.version) !== poolPart(toldVersion);
 }
 
-function toDueNote(note: MemoryRecord, nameOf: NoteFeedDeps['nameOf'], toldVersion?: string): DueNote {
+function toDueNote(note: MemoryRecord, { nameOf, minutesLeft }: Pick<NoteFeedDeps, 'nameOf' | 'minutesLeft'>, toldVersion?: string): DueNote {
   const kind = readKind(note);
   return {
     id: note.id,
@@ -80,7 +82,8 @@ function toDueNote(note: MemoryRecord, nameOf: NoteFeedDeps['nameOf'], toldVersi
     ...(note.scope ? { scope: note.scope } : {}),
     ...(note.disputedWith ? { disputedWith: note.disputedWith } : {}),
     ...(isCheckedKind(toldVersion?.split('|')[0]) && !isCheckedKind(kind) ? { steppedDown: true } : {}),
-    ...(note.taken ? { takenBy: nameOf(note.taken.sessionId) ?? note.taken.sessionId } : {}),
+    ...(note.taken ? { takenBy: nameOf(note.taken.sessionId) ?? note.taken.sessionId, minutesLeft: minutesLeft(note.taken) } : {}),
+    ...(note.stuck ? { stuck: true } : {}),
     ...(note.answeredBy ? { answeredBy: note.answeredBy } : {}),
     ...(/(^|\|)(taken|answered) /.test(poolPart(toldVersion)) && !note.taken && !note.answeredBy && isOpenKind(kind) ? { freed: true } : {}),
     // A fact keeps what was tried before it, but is no longer there to be taken.
@@ -103,7 +106,7 @@ export class PlanNoteFeed {
         (told.plans.includes(plan.id) || told.plans.includes(guessFirstKey(plan.id))) === known));
       const missed = this.notesOf(sessionId, again).filter((note) => versionOf(note) !== told.notes[note.id]);
       const notes = [...new Map([...this.notesOf(sessionId, fresh), ...missed].map((note) => [note.id, note])).values()]
-        .map((note) => toDueNote(note, this.deps.nameOf)).sort(byImportance);
+        .map((note) => toDueNote(note, this.deps)).sort(byImportance);
       const guessFirst = joined.filter((plan) => owes.has(plan));
       const due: DueNotes = { mode: 'list', plans: joined, notes, ...(guessFirst.length > 0 ? { guessFirst } : {}) };
       if (notes.length > 0 || guessFirst.length > 0) return due;
@@ -112,7 +115,7 @@ export class PlanNoteFeed {
     const records = this.notesOf(sessionId, plans);
     const firstGuesses = this.unheardFirstGuesses(records, told);
     const notes = records
-      .map((note) => toDueNote(note, this.deps.nameOf, told.notes[note.id]))
+      .map((note) => toDueNote(note, this.deps, told.notes[note.id]))
       .filter((note) => firstGuesses.has(note.id) || isNews(note, told.notes[note.id]))
       .sort((a, b) => a.updatedAt - b.updatedAt);
     return notes.length > 0 ? { mode: 'news', plans, notes } : null;
@@ -155,7 +158,7 @@ export class PlanNoteFeed {
     try {
       if (this.deps.plansOf(sessionId).length === 0) return;
       const notes = noteIds.map((id) => this.deps.getNote(id)).filter((note) => note !== null);
-      this.markTold(sessionId, { mode: 'news', plans: [], notes: notes.map((note) => toDueNote(note, this.deps.nameOf)) });
+      this.markTold(sessionId, { mode: 'news', plans: [], notes: notes.map((note) => toDueNote(note, this.deps)) });
     } catch (error) {
       logger.warn(`[PlanNotes] Could not note what ${sessionId} wrote: ${String(error)}`);
     }

@@ -68,11 +68,17 @@ function overrunDueAt(eta: SessionEta, percent: number): number {
 }
 
 function escalationTarget(session: SessionInfo, sessions: EtaOverrunDeps['sessions']): string {
+  const lead = leadOf(session, sessions);
+  return lead ? `session "${lead.name}" (${lead.id}) with session_send_text` : 'the user';
+}
+
+/** Who answers for a session: its orchestrator, else the session that created it. Null means the user. */
+export function leadOf(session: SessionInfo, sessions: Pick<SessionManager, 'getSession'>): SessionInfo | null {
   for (const id of [session.reportsTo, session.createdBySessionId]) {
-    const target = id && id !== session.id ? sessions.getSession(id) : null;
-    if (target) return `session "${target.name}" (${target.id}) with session_send_text`;
+    const lead = id && id !== session.id ? sessions.getSession(id) : null;
+    if (lead) return lead;
   }
-  return 'the user';
+  return null;
 }
 
 function overrunNudge(session: SessionInfo, eta: SessionEta, now: number, percent: number, sessions: EtaOverrunDeps['sessions']): string {

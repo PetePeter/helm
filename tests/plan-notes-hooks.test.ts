@@ -2,7 +2,7 @@
  * Plan notes on the wire: a real profile runtime behind the real hook receiver,
  * fed with the payloads the CLIs send.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempRoot } from './helpers/temp-root.js';
@@ -41,6 +41,7 @@ describe('plan notes in hook replies', () => {
       getProjectIdForDirectory: () => null,
       suggest: () => releaseSuggest,
       getPlanNotes: () => runtime.planNotes,
+      getPoolNotices: (id) => runtime.noteDeadlines.dueFor(id),
       getHookInjectionOverrides: () => overrides,
       getDisabledHookInjections: () => disabled,
     });
@@ -77,6 +78,7 @@ describe('plan notes in hook replies', () => {
     for (const id of ['a', 'b']) expect(await toolUse(id)).toContain('Write your own first guess');
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     runtime.dispose();
     rmSync(root, { recursive: true, force: true });
   });
@@ -98,13 +100,24 @@ describe('plan notes in hook replies', () => {
     write('a', 'guess', 'the socket stays open');
     runtime.notePool.take('a', question);
     const text = await toolUse('b');
-    expect(text).toContain(`- question ${question} taken by "a": "is the battery saver involved?"`);
+    expect(text).toContain(`- question ${question} taken by "a", 30 min left: "is the battery saver involved?"`);
     expect(text).not.toContain('socket');
     write('b', 'guess', 'the router is at fault');
     expect(await toolUse('b')).toContain('the socket stays open');
     runtime.sessionManager.restoreSessions();
     runtime.sessionManager.removeSession('a');
     expect(await toolUse('b')).toContain(`${question} free again`);
+  });
+
+  it('says once that the time for a note is running out, with the user\'s own times', async () => {
+    const { id } = runtime.memoryManager.createForSession('a', { kind: 'question', tldr: 'is it {Enter} the router?', content: '' });
+    runtime.notePool.take('a', id);
+    runtime.configLoader.setNotePoolLimits({ warnMinutes: 5, releaseMinutes: 9 });
+    expect(await toolUse('b')).toContain(`${id} taken by "a", 9 min left`);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000);
+    expect(await toolUse('a', { agent_id: 'sub-1' })).toBe('');
+    expect(await toolUse('a')).toContain(`You still have question ${id} "is it (Enter) the router?", 4 min left`);
+    expect(await toolUse('a')).toBe('');
   });
 
   it('does not count a subagent as the session', async () => {

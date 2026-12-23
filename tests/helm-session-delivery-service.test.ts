@@ -493,6 +493,17 @@ describe('HelmSessionDeliveryService', () => {
     );
   });
 
+  it('interrupts a turn with one Esc, and with nothing once it is cancelled', async () => {
+    const { service, ptyManager, receiver } = makeDeps();
+    const sent = () => [...ptyManager.write.mock.calls, ...ptyManager.deliverText.mock.calls].map((call: unknown[]) => call[1]);
+
+    await service.interruptTurn(receiver.id, () => true);
+    expect(sent()).toEqual([]);
+    await service.interruptTurn(receiver.id, () => false);
+    // A second Esc, or an Enter, would empty the input box or send what is in it.
+    expect(sent()).toEqual(['\x1b']);
+  });
+
   describe('envelope framing (preamble=true)', () => {
     /**
      * The envelope, the user text and the directive used to be separated by

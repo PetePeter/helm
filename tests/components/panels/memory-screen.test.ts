@@ -141,6 +141,35 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     wrapper.unmount();
   });
 
+  it('shows the time a holder has left, and opens a stuck note for the shown session', async () => {
+    const at = Date.now();
+    const base = { id: 'q', kind: 'question', tldr: 'Why', content: '', createdAt: 1, updatedAt: 1, attachments: [] };
+    const memoryReopen = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue(undefined);
+    Object.assign(window.helm.memory, {
+      memoryReopen,
+      memoryList: vi.fn().mockResolvedValue([summary('q', 'Why')]),
+      memoryGet: vi.fn().mockResolvedValue({ ...base, taken: { sessionId: 'gone', at: at - 4 * 60_000 } }),
+    });
+    (window.helm as any).config = { configGetNotePool: vi.fn().mockResolvedValue({ warnMinutes: 5, releaseMinutes: 10 }) };
+    const wrapper = mountScreen();
+    await flushPromises();
+    await wrapper.find('.memory-row').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.memory-note').text()).toContain('Session gone, 6 min left');
+
+    memoryScreenState.detail = { ...base, emptyReturns: 3, stuck: { by: 'gone', at } } as any;
+    await nextTick();
+    const button = wrapper.findAll('.memory-note button').find((item) => item.text() === 'Let sessions take it again')!;
+    await button.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.memory-note [role="alert"]').exists()).toBe(true);
+    await button.trigger('click');
+    await flushPromises();
+    expect(memoryReopen).toHaveBeenLastCalledWith('q', 'session-1');
+    expect(wrapper.find('.memory-note [role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('names the session behind a check that had no plan', async () => {
     const record = {
       ...summary('fact', 'The timer stops'), kind: 'fact', content: 'body', attachments: [],

@@ -9,6 +9,7 @@ import type { ConfigLoader } from '../../config/loader.js';
 import { type SessionState, type SessionInfo, VALID_SESSION_STATES } from '../../types/session.js';
 import type { NotificationManager } from '../../session/notification-manager.js';
 import { spawnConfiguredSession } from '../../session/configured-session-spawn.js';
+import { unsentInput } from '../../session/unsent-input.js';
 import { logger } from '../../utils/logger.js';
 import type { WindowManager } from '../window-manager.js';
 import type { PtyWriteOptions } from '../../session/delivery-context.js';
@@ -169,6 +170,7 @@ export function setupPtyHandlers(
         return { success: false, error: 'PTY could not accept the input' };
       }
       if (inputOrigin === 'user') {
+        unsentInput.typed(sessionId, data);
         // Return to the desktop channel when the user types in terminal.
         const session = sessionManager.getSession(sessionId);
         if (session?.interactionChannel === 'remote') {

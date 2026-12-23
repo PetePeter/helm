@@ -2653,7 +2653,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_take',
     title: 'Take Note',
-    description: 'Take an open note (question, guess or idea) of a plan you are on, so nobody else works on it. One at a time. Returns {taken: true, note} with what others already tried, or {taken: false} with who has it and what is still free. Settle it: memory_update to kind=fact or deadend, or memory_release. Closing your session or leaving the plan returns it.',
+    description: 'Take an open note (question, guess or idea) of a plan you are on, so nobody else works on it. One at a time. Returns {taken: true, note} with what others already tried, or {taken: false} with who has it and what is still free. Settle it: memory_update to kind=fact or deadend, or memory_release. Your time is limited (taken.minutesLeft): after 30 minutes without new evidence on the note Helm gives it back, unless the user set another time; new evidence with memory_update starts the time again. Closing your session or leaving the plan returns it.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', minLength: 1 } },
@@ -2664,7 +2664,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_release',
     title: 'Release Note',
-    description: 'Give up a note you took. Pass exactly one: tried puts it back in the pool with what you tried and saw, so nobody repeats it; answeredBy settles it with the fact or deadend that answers it, and links the two.',
+    description: 'Give up a note you took. Pass exactly one: tried puts it back in the pool with what you tried and saw, so nobody repeats it, and is also how you add your update after Helm took the note back; answeredBy settles it with the fact or deadend that answers it, and links the two.',
     inputSchema: {
       type: 'object',
       properties: {

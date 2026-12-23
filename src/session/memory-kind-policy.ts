@@ -6,6 +6,7 @@ import {
   type MemoryKind,
   type MemoryRecord,
 } from '../types/memory.js';
+import { isNewEvidence, restartClock } from './plan-notes/note-clock.js';
 
 export const IDEA_CONTENT_MAX_BYTES = 8_192;
 export const EVIDENCE_QUOTE_MAX = 500;
@@ -102,6 +103,7 @@ export function writeNote(
   const evidence = input.evidence === undefined ? undefined : cleanEvidence(input.evidence);
   const next: MemoryRecord = {
     ...base,
+    ...(base.taken ? { taken: { ...base.taken } } : {}),
     tldr: input.tldr ?? base.tldr,
     content: input.content ?? base.content,
     ...(kind ? { kind } : {}),
@@ -125,9 +127,17 @@ export function writeNote(
   const set = (['kind', 'evidence', 'scope', 'revisitWhen', 'files'] as const).filter((field) => input[field] !== undefined);
   dropRawValues(next, [...set, ...(clearStamps ? STAMPS : [])]);
   if (kind === 'guess' && writer.sessionId) next.guessedBySessionId ??= writer.sessionId;
+  if (evidence && isNewEvidence(base.evidence, evidence)) restartClock(next, writer.at);
+  // A stuck note opens again when somebody who can judge it, its lead or the user, has changed it.
+  if (next.stuck && (!writer.sessionId || writer.sessionId === next.stuck.lead)) {
+    delete next.stuck;
+    delete next.emptyReturns;
+  }
   // Settling a note, by whoever does it, ends the work on it.
   if (checked) {
     delete next.taken;
+    delete next.stuck;
+    delete next.emptyReturns;
     delete next.answeredBy;
   }
   return next;

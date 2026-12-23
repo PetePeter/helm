@@ -54,6 +54,7 @@ import type { SessionTodo } from '../../types/todo.js';
 
 import type { PlanManager } from '../plan-manager.js';
 import type { PlanNoteFeed } from '../plan-notes/note-feed.js';
+import type { PoolNotice } from '../plan-notes/note-deadlines.js';
 
 type PlanHandovers = ReturnType<PlanManager['getHandovers']>;
 
@@ -80,6 +81,8 @@ export interface ContextInjectorDeps {
   getPlanHandovers?(sessionId: string): PlanHandovers;
   /** The notes shared between the sessions on a plan (docs/memory.md). */
   getPlanNotes?(sessionId: string): PlanNoteFeed | undefined;
+  /** Notes the session holds too long, or lost for that (docs/memory.md). */
+  getPoolNotices?(sessionId: string): PoolNotice[];
   /** The session's claimed plan, when one is claimed and not done. */
   getClaimedPlan(sessionId: string): ClaimedPlanSummary | null;
   /** A completed plan still awaiting this session's one-time completion notice. */
@@ -697,8 +700,31 @@ export class ContextInjector {
     return { statusCode: 200, body: encodeAdditionalContext(event, planNotes.text) };
   }
 
-  /** The plan notes this session is due, as one part of at most the per-source cap. */
+  /** All a session is due about its plans' notes: first what it has to act on, then the notes. */
   private planNotesPart(session: SessionInfo): PlanNotesPart | null {
+    const parts = [this.poolNoticesPart(session), this.planNoteListPart(session)].filter(part => part !== null);
+    if (parts.length === 0) return null;
+    return { text: parts.map(part => part.text).join('\n'), sent: () => { for (const part of parts) part.sent(); } };
+  }
+
+  private poolNoticesPart(session: SessionInfo): PlanNotesPart | null {
+    try {
+      const chosen: Array<{ text: string; notice: PoolNotice }> = [];
+      for (const notice of this.deps.getPoolNotices?.(session.id) ?? []) {
+        const text = this.injection(session, notice.id, notice.values).trim();
+        // What does not fit is still due at the next hook.
+        if (text && [...chosen.map(item => item.text), text].join('\n').length <= SOURCE_CAP_CHARS) chosen.push({ text, notice });
+      }
+      if (chosen.length === 0) return null;
+      return { text: chosen.map(item => item.text).join('\n'), sent: () => { for (const { notice } of chosen) notice.sent(); } };
+    } catch (error) {
+      logger.warn('[HookInject] Could not load note pool notices', { sessionId: session.id, error });
+      return null;
+    }
+  }
+
+  /** The plan notes this session is due, as one part of at most the per-source cap. */
+  private planNoteListPart(session: SessionInfo): PlanNotesPart | null {
     try {
       const feed = this.deps.getPlanNotes?.(session.id);
       let due = feed?.due(session.id);

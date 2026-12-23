@@ -43,6 +43,9 @@ import { SubagentTokenIngest } from '../session/subagent-token-ingest.js';
 import type { ChatBroker } from '../session/chat/chat-broker.js';
 import { getProfileConfigDir } from '../utils/app-paths.js';
 import { createProfileRuntime } from './profile-runtime-factory.js';
+import { promptSubmitSignal } from '../session/prompt-submit-signal.js';
+import { unsentInput } from '../session/unsent-input.js';
+import { renderHookInjection } from '../session/hooks/hook-injections.js';
 import { sweepEtaOverruns } from '../session/eta-overrun-watchdog.js';
 import type { ProfileRuntime } from '../session/profile-runtime.js';
 import { initializeMainProcessAdminGuard } from './ipc/admin-guard.js';
@@ -214,6 +217,29 @@ export class ProfileRuntimeComposition {
         }),
       });
     }
+  }
+
+  /** Plan notes held too long go back to their pool, in every profile (docs/memory.md). */
+  async sweepNotePools(): Promise<void> {
+    await Promise.all(this.registry.all().map(async runtime => {
+      const delivery = this.deliveryServices.get(runtime.userProfileId);
+      if (!delivery) return;
+      try {
+        await runtime.noteDeadlines.sweep({
+          isRunning: id => this.ptyManager.has(id),
+          hasCliExited: id => this.ptyManager.hasCliLeftShell(id),
+          hookSeen: id => promptSubmitSignal.lastAt(id) !== undefined,
+          hasUnsentInput: id => unsentInput.has(id),
+          readScreen: id => this.ptyManager.getTerminalViewport(id),
+          interrupt: (id, isCancelled) => delivery.interruptTurn(id, isCancelled),
+          prompt: (id, text, guard) => delivery.sendSystemReminder(id, text, { guard, literal: true }),
+          render: (_id, notice) => renderHookInjection(notice.id, notice.values, runtime.configLoader.getHookInjectionOverrides()),
+          tellUser: (id, title, text) => { this.profileServices?.notificationManager.notifyLlmDirected(id, title, text); },
+        });
+      } catch (error) {
+        logger.error(`[NotePool] Sweep failed for profile ${runtime.userProfileId}: ${String(error)}`);
+      }
+    }));
   }
 
   async quickCompactSession(sessionId: string, prompt: string): Promise<void> {

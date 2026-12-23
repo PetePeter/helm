@@ -733,6 +733,11 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   configSetReminderDelivery: (modes: Record<string, string>) =>
     ipcRenderer.invoke('config:setReminderDelivery', modes),
 
+  /** How long a session may keep a plan note, in minutes. */
+  configGetNotePool: (): Promise<{ warnMinutes: number; releaseMinutes: number }> => ipcRenderer.invoke('config:getNotePool'),
+  configSetNotePool: (limits: { warnMinutes: number; releaseMinutes: number }): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('config:setNotePool', limits),
+
   /** User-edited hook injection templates; omitted ids use shipped defaults. */
   configGetHookInjections: () => ipcRenderer.invoke('config:getHookInjections'),
   configSetHookInjections: (updates: Record<string, string | null>) =>
@@ -1193,6 +1198,7 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   memoryGraphAll: (sessionId?: string) => ipcRenderer.invoke('memory:graph-all', sessionId),
   memoryExport: (format: 'markdown' | 'json', rootId?: string, graphDepth?: number, sessionId?: string) =>
     ipcRenderer.invoke('memory:export', format, rootId, graphDepth, sessionId),
+  memoryReopen: (memoryId: string, sessionId?: string): Promise<void> => ipcRenderer.invoke('memory:reopen', memoryId, sessionId),
   memoryDelete: (memoryId: string, sessionId?: string): Promise<boolean> =>
     ipcRenderer.invoke('memory:delete', memoryId, sessionId),
   memoryAttachmentList: (memoryId: string, sessionId?: string) =>

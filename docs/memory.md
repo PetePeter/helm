@@ -219,6 +219,11 @@ stateDiagram-v2
     Free --> Taken: memory_take
     Taken --> Free: memory_release { tried }
     Taken --> Free: session closed, or left the plan
+    Taken --> Taken: 20 min: the holder is reminded
+    Taken --> Taken: new evidence: the time starts again
+    Taken --> Free: 30 min without new evidence
+    Taken --> Stuck: third return in a row without new evidence
+    Stuck --> Free: new evidence, a change by the lead, or the user
     Taken --> Settled: memory_update to fact or deadend
     Taken --> Settled: memory_release { answeredBy }
     Settled --> Free: the answering fact is deleted or no longer checked
@@ -247,6 +252,52 @@ memory_release { id, answeredBy: "<id of a fact or deadend>" }   // links the tw
 - A note without a plan is in no pool and behaves as before.
 
 Code: `src/session/plan-notes/note-pool.ts`.
+
+### Time limits
+
+**Why:** a session that is stuck on a note rarely notices it. Others get a chance,
+and what was tried is written down.
+
+| After | What happens |
+|-------|--------------|
+| 20 minutes | the holder is told once, at its next hook, how much time is left |
+| 30 minutes | Helm puts the note back, and asks the session what it tried |
+
+- **New evidence starts the time again:** `memory_update` with an `evidence` whose
+  quote or source differs from what the note had, from any session. Rewording the
+  note does not.
+- **The times are dates on the note** (`taken.at`, `taken.evidenceAt`), so they
+  survive a restart, and time while Helm is off counts.
+- **Release first, ask second.** The note is free before Helm contacts the session.
+  Nothing on it is lost or rewritten. The late update goes through
+  `memory_release { id, tried }` and is added even when another session has the note
+  by then; that session keeps it.
+- **Settings → CLI integrations → Plan questions** sets both times (`notePool` in
+  `settings.yaml`). Whole minutes, the reminder before the return, at most 1,440.
+
+**Asking the session.** Helm ends the running turn with one Esc (or the stop action
+of the CLI type), waits until the screen shows it is idle, and types the question. It
+does so only when all of this is true (`src/session/can-type-into.ts`):
+
+- the session runs, is not frozen, and is not stopped by a usage limit
+- it was heard from since Helm started, so nothing is typed into a session that is
+  still being restored
+- no permission question or other choice is on its screen
+- the user has no unsent text in its input box (`src/session/unsent-input.ts`)
+
+Otherwise, and for every note that ran out while Helm was off, the session hears it at
+its next hook. Until it was told, that is stored on the note (`released`).
+
+**Stuck.** After three returns in a row without new evidence nobody can take the note.
+Every return counts: put back, ran out, or the holder closed or left the plan. Helm
+tells the lead of the last holder, also when that holder is gone, or the user when there
+is no lead. A message to the user appears on the card of a session on the plan; without one,
+Helm waits until there is one. It opens again
+with new evidence, with a `memory_update` by the lead, or with **Let sessions take it
+again** in the Memories window.
+
+Code: `note-clock.ts` (the rules) and `note-deadlines.ts` (the sweep, once a minute) in
+`src/session/plan-notes/`.
 
 ### Independent start
 

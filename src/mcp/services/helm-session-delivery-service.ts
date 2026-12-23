@@ -659,7 +659,7 @@ export class HelmSessionDeliveryService {
   async sendSystemReminder(
     sessionRef: string,
     text: string,
-    options?: { onVerification?: (verified: boolean) => void },
+    options?: { onVerification?: (verified: boolean) => void; guard?: DeliveryGuard; literal?: boolean },
   ): Promise<void> {
     const session = this.requireRunningSession(sessionRef);
     if (!text || text.includes('\n') || text.includes('\r')) {
@@ -674,6 +674,8 @@ export class HelmSessionDeliveryService {
       configLoader: this.configLoader,
       deliveryContext: 'background',
       writeIntent: 'system',
+      ...(options?.guard ? { guard: options.guard } : {}),
+      ...(options?.literal ? { literal: true } : {}),
       verifyDelivery: {
         label: 'System reminder',
         delayMs: getDeliveryVerifyDelayMs(),
@@ -1047,8 +1049,18 @@ export class HelmSessionDeliveryService {
     await this.deliverActionSequence(session.id, stop || STOP_ESC_BURST);
   }
 
+  /**
+   * End the running turn and nothing else: one Esc, where stopSession also empties the input box.
+   * A stop action configured for the CLI type is the user's choice and goes first.
+   */
+  async interruptTurn(sessionRef: string, isCancelled: () => boolean): Promise<void> {
+    const session = this.requireRunningSession(sessionRef);
+    const stop = this.configLoader.getCliTypeEntry(session.cliType)?.helmActions?.stop?.trim();
+    await this.deliverActionSequence(session.id, stop || '{Esc}{NoSend}', isCancelled);
+  }
+
   /** Deliver an action sequence to a PTY with an implied submit ({NoSend} suppresses it). */
-  private async deliverActionSequence(sessionId: string, sequence: string): Promise<void> {
+  private async deliverActionSequence(sessionId: string, sequence: string, isCancelled?: () => boolean): Promise<void> {
     await deliverPromptSequenceToSession({
       sessionId,
       text: sequence,
@@ -1057,6 +1069,7 @@ export class HelmSessionDeliveryService {
       configLoader: this.configLoader,
       impliedSubmit: true,
       rawSequence: true,
+      ...(isCancelled ? { isCancelled } : {}),
     });
   }
 

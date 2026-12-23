@@ -20,7 +20,9 @@ import { createUserTaskStore } from '../session/user-task-persistence.js';
 import { MemoryPersistence } from '../session/memory-persistence.js';
 import { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
 import { MemoryManager } from '../session/memory-manager.js';
+import { leadOf } from '../session/eta-overrun-watchdog.js';
 import { NotePool } from '../session/plan-notes/note-pool.js';
+import { NoteDeadlines } from '../session/plan-notes/note-deadlines.js';
 import { normalizePlanClaims } from '../session/plan-persistence.js';
 import { ScheduledTaskHistoryManager } from '../session/scheduled-task-history-manager.js';
 import { ScheduledTaskManager, type ScheduledTaskManagerOptions } from '../session/scheduled-task-manager.js';
@@ -123,13 +125,18 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     membersOfPlan,
     isPlanClosed: planId => isPlanClosed(planManager.getItem(planId)),
   });
-  const notePool = new NotePool(memoryManager, membersOfPlan, id => sessionManager.getSession(id)?.name);
+  const noteLimits = () => configLoader.getNotePoolLimits();
+  const notePool = new NotePool(memoryManager, membersOfPlan, id => sessionManager.getSession(id)?.name, Date.now, noteLimits, id => {
+    const session = sessionManager.getSession(id);
+    return session ? leadOf(session, sessionManager)?.id : undefined;
+  });
+  const noteDeadlines = new NoteDeadlines({ memory: memoryManager, sessions: sessionManager, membersOf: membersOfPlan, limits: noteLimits });
   planManager.setNotesSource((plan, readerId) => (
     // A reader this profile does not know has no project to judge by, so it gets no notes.
     sessionManager.getSession(readerId)
       ? describePlanNotes(memoryManager.listPlanRecordsForSession(readerId, plan.id), plan.projectId)
       : ''));
-  const planNotes = attachPlanNotes({ toldFile: paths.planNotesToldFile, memoryManager, planManager, sessionManager });
+  const planNotes = attachPlanNotes({ toldFile: paths.planNotesToldFile, memoryManager, planManager, sessionManager, noteLimits });
   const skillManager = new SkillManager(paths.skillsFile);
   const skillAnalyticsManager = new SkillAnalyticsManager(paths.skillAnalyticsFile);
   const scheduledTaskHistoryManager = new ScheduledTaskHistoryManager(Date.now, paths.scheduledTaskHistoryFile);
@@ -207,6 +214,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const startReturningNotes = () => {
     sessionsRestored = true;
     returnAbandonedNotes();
+    noteDeadlines.start();
   };
   planManager.on('plan:changed', returnAbandonedNotes);
   sessionManager.on('sessions:restored', startReturningNotes);
@@ -314,6 +322,7 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     userTaskManager,
     memoryManager,
     notePool,
+    noteDeadlines,
     memoryPersistence,
     memoryAttachmentManager,
     planAttachmentManager,

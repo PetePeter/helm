@@ -54,6 +54,11 @@ vi.mock('../../../renderer/ipc/clients.js', () => ({
       resetInjectionCalls.push(1);
       return { success: true, overrides: {} };
     }),
+    configGetNotePool: vi.fn(async () => ({ warnMinutes: 20, releaseMinutes: 30 })),
+    configSetNotePool: vi.fn(async (limits: unknown) => {
+      setCalls.push(limits as Record<string, string>);
+      return { success: true };
+    }),
     configGetReminderDelivery: vi.fn(async () => ({ success: true, modes })),
     configSetReminderDelivery: vi.fn(async (updates: Record<string, string>) => {
       setCalls.push(updates);
@@ -86,6 +91,20 @@ function section(wrapper: Awaited<ReturnType<typeof factory>>, title: string) {
 function reminderRows(wrapper: Awaited<ReturnType<typeof factory>>) {
   return section(wrapper, 'Reminder delivery').findAll('.settings-list-item').filter(row => row.find('select').exists());
 }
+
+describe('CliIntegrationsTab — Plan questions', () => {
+  it('saves valid times and explains invalid ones instead of saving them', async () => {
+    setCalls.length = 0;
+    const wrapper = await factory();
+    const part = section(wrapper, 'Plan questions');
+    await part.find('#pool-warn').setValue('40');
+    expect(setCalls).toEqual([]);
+    expect(part.find('[role="alert"]').text()).toContain('reminder before the return');
+    await part.find('#pool-release').setValue('50');
+    expect(setCalls).toEqual([{ warnMinutes: 40, releaseMinutes: 50 }]);
+    expect(part.find('[role="alert"]').exists()).toBe(false);
+  });
+});
 
 describe('CliIntegrationsTab — Reminder delivery (G9)', () => {
   beforeEach(() => {

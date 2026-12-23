@@ -45,6 +45,7 @@ describe('plan notes', () => {
       notesOf: (sessionId, planId) => memory.listRecordsForSession(sessionId, { planId }),
       getNote: (id) => memory.getRecord(id),
       nameOf: (id) => `Worker ${id}`,
+      minutesLeft: () => 12,
       mustGuessFirst: (sessionId, planId) => memory.mustGuessFirst(sessionId, planId),
       isHeldBack: (sessionId, id) => memory.isHeldBack(sessionId, id),
     }, told);
@@ -230,7 +231,7 @@ describe('plan notes', () => {
       expect(hear('b')).toBe(`- question ${id}: "is the battery saver involved?"`);
       pool.take('b', id);
       expect(hear('b')).toBe('');
-      expect(hear('a')).toBe(`- question ${id} taken by "Worker b": "is the battery saver involved?"`);
+      expect(hear('a')).toBe(`- question ${id} taken by "Worker b", 12 min left: "is the battery saver involved?"`);
       pool.putBack('b', id, 'switched it off: no change');
       expect(hear('a')).toContain(`${id} free, tried 1x:`);
       pool.take('a', id);
@@ -244,7 +245,7 @@ describe('plan notes', () => {
     it('tells everyone when a session leaves and its note is free again', () => {
       const id = write('a', 'why?', question);
       pool.take('a', id);
-      expect(hear('b')).toContain('taken by "Worker a"');
+      expect(hear('b')).toContain('taken by "Worker a", 12 min left');
       plans.releaseClaim(plan, 'a');
       pool.returnAbandoned();
       expect(hear('b')).toBe(`- question ${id} free again: "why?"`);

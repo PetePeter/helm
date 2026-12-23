@@ -20,6 +20,12 @@ const CANCEL_HINT = /\besc(?:ape)?\s+(?:to\s+)?(?:cancel|go\s+back|back)\b/i;
 const KEY_HINT = /^(?:[\u00b7\u2022|]\s*)?(?:esc(?:ape)?|ctrl\s*\+\s*\w|tab|space|[\u2190-\u2193])(?=\W|$)/i;
 /** A working CLI's own hint, shown under its composer. */
 const BUSY_HINT = /\besc(?:ape)?\s+to\s+interrupt\b/i;
+
+/** Whether the CLI says it is working: its own "esc to interrupt" is on the screen. */
+export function showsBusyHint(rows: readonly string[]): boolean {
+  return rows.some(row => BUSY_HINT.test(row));
+}
+
 const MAX_HINT_LENGTH = 140;
 
 const stripBorders = (row: string): string => row.replace(/^[\s\u2502|]+|[\s\u2502|]+$/g, '');

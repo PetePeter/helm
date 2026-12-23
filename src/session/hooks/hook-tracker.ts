@@ -54,6 +54,7 @@ import type { ArtifactAttachmentManager, StreamedAttachment } from '../artifact-
 import { MAX_ATTACHMENT_BYTES } from '../artifact-attachment-manager.js';
 import { CooperativeSlicer, readFileChunks, stripTranscriptChunks } from '../transcript-strip.js';
 import { promptSubmitSignal, type PromptSubmitSignal } from '../prompt-submit-signal.js';
+import { unsentInput } from '../unsent-input.js';
 import { logger } from '../../utils/logger.js';
 
 /** Tools whose use means files are actually being changed (not just read). */
@@ -189,6 +190,7 @@ export class HookTracker {
       case 'UserPromptSubmit':
         this.getOrCreateFacts(sessionId).turns++;
         this.submitSignal.record(sessionId, this.now());
+        unsentInput.clear(sessionId);
         this.touchCache(sessionId, event.event);
         this.clearStall(sessionId);
         break;
@@ -289,6 +291,7 @@ export class HookTracker {
   private onSessionRemoved = (event: { sessionId: string }): void => {
     this.facts.delete(event.sessionId);
     this.submitSignal.forget(event.sessionId);
+    unsentInput.clear(event.sessionId);
   };
 
   // ---------- stall lifecycle --------------------------------------------

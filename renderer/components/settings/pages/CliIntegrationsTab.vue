@@ -28,7 +28,9 @@ import { configClient } from '../../../ipc/clients.js';
 import { useActiveProfileRole } from '../../../composables/useActiveProfileRole.js';
 import { useHookLoginFolders } from '../../../composables/useHookLoginFolders.js';
 import AdminOnlyHint from '../primitives/AdminOnlyHint.vue';
+import FieldRow from '../primitives/FieldRow.vue';
 import SectionHeader from '../primitives/SectionHeader.vue';
+import { areNotePoolLimits, DEFAULT_NOTE_POOL_LIMITS, NOTE_POOL_MAX_MINUTES, type NotePoolLimits } from '../../../../src/session/plan-notes/note-clock.js';
 import {
   DEFAULT_REMINDER_MODES,
   REMINDER_IDS,
@@ -190,6 +192,31 @@ function fallbackText(effective: ReminderDeliveryMode): string {
   );
 }
 
+const poolTimes = ref<NotePoolLimits>({ ...DEFAULT_NOTE_POOL_LIMITS });
+const poolTimesOk = computed(() => areNotePoolLimits(poolTimes.value));
+const poolSaveError = ref('');
+const poolError = computed(() => (poolTimesOk.value
+  ? poolSaveError.value
+  : `Use whole minutes, with the reminder before the return and at most ${NOTE_POOL_MAX_MINUTES}.`));
+
+async function loadPoolTimes(): Promise<void> {
+  try {
+    poolTimes.value = await configClient.configGetNotePool();
+  } catch {
+    poolSaveError.value = 'Could not read the saved times.';
+  }
+}
+
+async function savePoolTimes(): Promise<void> {
+  if (!poolTimesOk.value) return;
+  try {
+    const result = await configClient.configSetNotePool({ ...poolTimes.value });
+    poolSaveError.value = result.success ? '' : result.error ?? 'Could not save the times.';
+  } catch {
+    poolSaveError.value = 'Could not save the times.';
+  }
+}
+
 async function loadReminderModes(): Promise<void> {
   const result = await configClient.configGetReminderDelivery();
   if (result.success) reminderModes.value = result.modes ?? {};
@@ -282,6 +309,7 @@ onMounted(() => {
   void loadStatus();
   void loginFolders.refresh();
   void loadReminderModes();
+  void loadPoolTimes();
   void loadHookInjections();
 });
 
@@ -468,6 +496,20 @@ onUnmounted(() => {
     </div>
 
     <div class="tg-section settings-span">
+      <SectionHeader title="Plan questions" />
+      <p class="settings-form__hint">
+        A session works on one open note of its plan at a time. Without new evidence it is reminded, and later the note goes back for another session.
+      </p>
+      <FieldRow label="Remind after (minutes)" for="pool-warn">
+        <input id="pool-warn" v-model.number="poolTimes.warnMinutes" class="input focusable" type="number" min="1" step="1" :aria-invalid="!poolTimesOk" @change="savePoolTimes" />
+      </FieldRow>
+      <FieldRow label="Give back after (minutes)" for="pool-release">
+        <input id="pool-release" v-model.number="poolTimes.releaseMinutes" class="input focusable" type="number" min="2" step="1" :aria-invalid="!poolTimesOk" @change="savePoolTimes" />
+      </FieldRow>
+      <p v-if="poolError" class="settings-form__hint pool-times-error" role="alert">{{ poolError }}</p>
+    </div>
+
+    <div class="tg-section settings-span">
       <div class="hook-injection-heading">
         <div>
           <SectionHeader title="Hook injections" />
@@ -522,6 +564,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.pool-times-error { color: var(--danger); }
 .tg-btn-row {
   display: flex;
   gap: var(--spacing-sm);

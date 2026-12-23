@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /** What a note is, why it is believed, and the plans that wrote and last verified it. */
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { readKind, type MemoryRecord } from '../../../src/types/memory.js';
 import { useAppStore } from '../../stores/app.js';
-import { plansClient } from '../../ipc/clients.js';
+import { DEFAULT_NOTE_POOL_LIMITS, minutesLeft } from '../../../src/session/plan-notes/note-clock.js';
+import { configClient, memoryClient, plansClient } from '../../ipc/clients.js';
 import { MEMORY_KIND_LABELS } from '../../memories/memory-kinds.js';
 
 const props = defineProps<{ record: MemoryRecord }>();
@@ -15,6 +16,29 @@ const plans = ref<Record<string, PlanLink>>({});
 const kindLabel = computed(() => MEMORY_KIND_LABELS[readKind(props.record)].one);
 const appState = useAppStore().state;
 const sessionName = (id: string): string => appState.sessions.find((session) => session.id === id)?.name ?? `Session ${id}`;
+const limits = ref({ ...DEFAULT_NOTE_POOL_LIMITS });
+const now = ref(Date.now());
+const left = computed(() => (props.record.taken ? minutesLeft(props.record.taken, limits.value, now.value) : 0));
+let clock: ReturnType<typeof setInterval> | undefined;
+onMounted(async () => {
+  clock = setInterval(() => { now.value = Date.now(); }, 15_000);
+  try {
+    limits.value = await configClient.configGetNotePool();
+  } catch {
+    // The defaults stay when the setting can not be read.
+  }
+});
+onUnmounted(() => clearInterval(clock));
+watch(() => props.record, () => { now.value = Date.now(); });
+const reopenFailed = ref(false);
+async function reopen(): Promise<void> {
+  try {
+    await memoryClient.memoryReopen(props.record.id, appState.activeSessionId ?? undefined);
+    reopenFailed.value = false;
+  } catch {
+    reopenFailed.value = true;
+  }
+}
 const createdPlan = computed(() => planLink(props.record.planId));
 const verifiedPlan = computed(() => planLink(props.record.verifiedByPlanId));
 
@@ -47,7 +71,8 @@ watch(() => [props.record.planId, props.record.verifiedByPlanId], async (ids) =>
     <div v-if="record.scope"><dt>Applies to</dt><dd>{{ record.scope }}</dd></div>
     <div v-if="record.revisitWhen"><dt>Try again when</dt><dd>{{ record.revisitWhen }}</dd></div>
     <div v-if="record.files"><dt>Files</dt><dd><span v-for="file in record.files" :key="file" class="memory-note-file">{{ file }}</span></dd></div>
-    <div v-if="record.taken"><dt>Taken by</dt><dd>{{ sessionName(record.taken.sessionId) }}, since {{ new Date(record.taken.at).toLocaleString() }}</dd></div>
+    <div v-if="record.taken"><dt>Taken by</dt><dd>{{ sessionName(record.taken.sessionId) }}, {{ left }} min left</dd></div>
+    <div v-else-if="record.stuck"><dt>Stuck</dt><dd>Came back {{ record.emptyReturns }} times without new evidence. <button type="button" class="memory-note-plan" @click="reopen">Let sessions take it again</button><span v-if="reopenFailed" class="memory-note-failed" role="alert">That did not work. Try again.</span></dd></div>
     <div v-if="record.answeredBy"><dt>Answered by</dt><dd>{{ record.answeredBy }}</dd></div>
     <div v-if="record.tried">
       <dt>Tried</dt>
@@ -75,5 +100,6 @@ watch(() => [props.record.planId, props.record.verifiedByPlanId], async (ids) =>
 .memory-note-kind, .memory-note-evidence q { color: var(--text-primary); }
 .memory-note-evidence q { white-space: pre-wrap; }
 .memory-note-source, .memory-note-file, .memory-note-tried { display: block; }
+.memory-note-failed { display: block; color: var(--danger); }
 .memory-note-plan { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
 </style>

@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
 
 import { setupMemoryHandlers } from '../src/electron/ipc/memory-handlers.js';
 import { MemoryManager } from '../src/session/memory-manager.js';
+import { NotePool } from '../src/session/plan-notes/note-pool.js';
 
 describe('memory renderer IPC handlers', () => {
   beforeEach(async () => {
@@ -61,5 +62,25 @@ describe('memory renderer IPC handlers', () => {
     vi.mocked(BrowserWindow.fromWebContents).mockReturnValue({ id: 2, isDestroyed: () => false } as any);
 
     expect(() => handlers.get('memory:list')!({ sender: {} })).toThrow(/owning session window/i);
+  });
+
+  it('lets the user open a stuck note again, only in the project of the session', async () => {
+    const manager = new MemoryManager({
+      persist: () => {},
+      resolveSessionProject: (id) => `project of ${id}`,
+      resolveSessionPlan: () => 'plan',
+    });
+    const pool = new NotePool(manager, () => ['mine'], (id) => id);
+    const { id } = manager.createForSession('mine', { kind: 'question', tldr: 'why', content: 'body' });
+    manager.changePool([id], (record) => { record.stuck = { by: 'mine', at: 1 }; record.emptyReturns = 3; });
+    const sessionManager = { getActiveSession: () => null, getSession: (session: string) => ({ id: session }) } as any;
+    const windowManager = { getMainWindow: () => senderWindow, getSessionsInWindow: () => [] } as any;
+    setupMemoryHandlers(manager, {} as any, sessionManager, windowManager, {} as any, pool);
+    const reopen = handlers.get('memory:reopen')!;
+
+    expect(() => reopen({ sender: {} }, id, 'other')).toThrow(/not found/i);
+    expect(() => pool.take('mine', id)).toThrow(/stuck/i);
+    reopen({ sender: {} }, id, 'mine');
+    expect(pool.take('mine', id)).toMatchObject({ taken: true });
   });
 });

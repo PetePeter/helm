@@ -448,6 +448,11 @@ The text is built in one place, `src/session/plan-notes/note-lines.ts`;
   can not start a line or pass for a `[HELM_…]` marker.
 - **Off switch.** `planNotes` is the list, `planNotesNews` the news. With only the list
   off, what is on the plan at that moment counts as told.
+- **Time limits.** Ahead of the notes, on the same hooks, comes what the session has to
+  act on: `poolWarning` (its time with a note runs out), `poolReleased` (Helm took the
+  note back) and `poolStuck` (for the lead). Each is told once. `poolReleased` and
+  `poolStuck` may also be typed into the terminal; see
+  [memory.md](memory.md#time-limits).
 
 ### Context-pressure alerts and editable injections
 
@@ -878,7 +883,8 @@ API and ComfyUI tools need none. That top-level `provider` field is what
 thing startup-prompt rules and folder-trust answers go by; the
 shipped `cli-types.yaml` entries carry it up front so first load stays
 byte-pristine. IPC: `tools:setCliTypeProvider`.
-CLI integrations then has the **Reminder delivery** section (G9, above). **Hook injections**
+CLI integrations then has the **Reminder delivery** section (G9, above) and **Plan questions**, the
+[time limits](memory.md#time-limits) of a plan's open notes. **Hook injections**
 provides a master/detail editor for every hook-provided text, with autosave and
 reset to shipped defaults.
 
@@ -898,7 +904,7 @@ that value.
 | `src/session/hooks/hook-policy.ts` | PURE `(event, session, rules) -> allow / deny+reason`; fail open on everything unexpected |
 | `src/session/hooks/context-injector.ts` | SessionStart and prompt context, amber/red pressure alerts, nudges, one-shot Stop block |
 | `src/session/hooks/hook-injections.ts` | Shipped editable hook-injection templates and placeholder renderer |
-| `src/session/plan-notes/` | plan notes: `note-lines.ts` builds the text, `note-feed.ts` says what is due, `told-store.ts` keeps what was told |
+| `src/session/plan-notes/` | plan notes: `note-lines.ts` builds the text, `note-feed.ts` says what is due, `told-store.ts` keeps what was told, `note-deadlines.ts` the time limits |
 | `src/session/hooks/suggestion-scorer.ts` | G4 hint-only suggester: BM25, tuples only, caps + once-per-item ledger |
 | `src/session/hooks/suggestion-candidates.ts` | The suggester's candidate list: project skills and memories, plus the asking session's own bound memories |
 | `src/session/hooks/hook-encoder.ts` | per-CLI additionalContext nesting and the stop-block form |

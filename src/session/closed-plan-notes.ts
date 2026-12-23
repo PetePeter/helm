@@ -48,7 +48,8 @@ function section(heading: string, notes: readonly MemoryRecord[], max: number): 
   const more = notes.length - shown.length;
   return [
     heading,
-    ...shown.map((note) => renderNoteLine({ ...note, kind: readKind(note) })),
+    // Stuck is about taking a note, and nobody takes one from a closed plan.
+    ...shown.map((note) => renderNoteLine({ ...note, kind: readKind(note), stuck: false })),
     ...(more > 0 ? [`${more} more (memory_list with planId)`] : []),
   ];
 }

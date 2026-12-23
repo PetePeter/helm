@@ -11,6 +11,7 @@ import type { DraftManager } from './draft-manager.js';
 import type { EtaTracker } from './eta-tracker.js';
 import type { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import type { MemoryManager } from './memory-manager.js';
+import type { NoteDeadlines } from './plan-notes/note-deadlines.js';
 import type { NotePool } from './plan-notes/note-pool.js';
 import type { MemoryPersistence } from './memory-persistence.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
@@ -54,6 +55,7 @@ export interface ProfileRuntime {
   readonly userTaskManager: UserTaskManager;
   readonly memoryManager: MemoryManager;
   readonly notePool: NotePool;
+  readonly noteDeadlines: NoteDeadlines;
   readonly memoryPersistence: MemoryPersistence;
   readonly memoryAttachmentManager: MemoryAttachmentManager;
   readonly planAttachmentManager: PlanAttachmentManager;

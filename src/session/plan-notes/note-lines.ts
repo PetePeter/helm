@@ -19,6 +19,9 @@ export interface NoteLine {
   steppedDown?: boolean;
   /** Name of the session working on it. */
   takenBy?: string;
+  minutesLeft?: number;
+  /** Came back too often without new evidence. */
+  stuck?: boolean;
   answeredBy?: string;
   /** The session was told it was taken, and it no longer is. */
   freed?: boolean;
@@ -51,9 +54,10 @@ export function renderNoteLine(note: NoteLine): string {
   return `- ${note.kind} ${id(note.id)}${disputed}${poolState(note)}: "${cleanNoteText(note.tldr, NOTE_TITLE_MAX)}"${scope}${steppedDown}`;
 }
 
-function poolState({ takenBy, answeredBy, freed, tries }: NoteLine): string {
-  if (takenBy) return ` taken by "${cleanNoteText(takenBy, NOTE_ID_MAX)}"`;
+function poolState({ takenBy, minutesLeft, stuck, answeredBy, freed, tries }: NoteLine): string {
+  if (takenBy) return ` taken by "${cleanNoteText(takenBy, NOTE_ID_MAX)}"${minutesLeft === undefined ? '' : `, ${minutesLeft} min left`}`;
   if (answeredBy) return ` answered by ${cleanNoteText(answeredBy, NOTE_ID_MAX)}`;
+  if (stuck) return ` stuck, tried ${tries ?? 0}x`;
   if (tries) return ` free, tried ${tries}x`;
   return freed ? ' free again' : '';
 }

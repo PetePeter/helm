@@ -627,6 +627,7 @@ export function registerIPCHandlers(
   const etaSweepTimer = setInterval(() => {
     for (const runtime of registry.all()) sweepOverdueEtas(runtime.sessionManager, runtime.etaTracker);
     void profileComposition.sweepEtaOverruns();
+    void profileComposition.sweepNotePools();
   }, 60_000);
   const cleanupTimeTracking = setupTimeTrackingHandlers(timeTracker, whereIsDir, () => configLoader.getCliTypes(), id => configLoader.getCliTypeLabel(id), etaTracker,
     factoryStatsSource(activeRuntime.planHistory, activeRuntime.factoryManager));
@@ -692,7 +693,7 @@ export function registerIPCHandlers(
     (sessionId) => Boolean(sessionManager.getSession(sessionId)) || recycleBinManager.list().some(entry => entry.sessionId === sessionId),
   );
   setupUserTaskHandlers(userTaskManager, getTempDir(dirname ?? process.cwd()));
-  setupMemoryHandlers(memoryManager, memoryAttachmentManager, sessionManager, windowManager, artifactTempRegistry);
+  setupMemoryHandlers(memoryManager, memoryAttachmentManager, sessionManager, windowManager, artifactTempRegistry, activeRuntime.notePool);
 
   // Memory mutations can originate from MCP or another window. Route the
   // invalidation to the windows that show the changed session (the main window,
@@ -821,6 +822,7 @@ export function registerIPCHandlers(
       return manager && plan ? manager.getHandovers(plan.id, sessionId) : {};
     },
     getPlanNotes: sessionId => registry.findSessionOwner(sessionId)?.planNotes,
+    getPoolNotices: sessionId => registry.findSessionOwner(sessionId)?.noteDeadlines.dueFor(sessionId) ?? [],
     getStartablePlans: (dirPath, sessionId) => {
       const owner = sessionId ? registry.findSessionOwner(sessionId) : undefined;
       return owner?.planManager.getStartableForDirectory(dirPath).map((plan) => ({

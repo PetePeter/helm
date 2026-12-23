@@ -2,6 +2,7 @@ import type { SessionManager } from '../manager.js';
 import type { MemoryManager, MemoryWrite } from '../memory-manager.js';
 import type { PlanManager } from '../plan-manager.js';
 import type { SessionRemovedEvent } from '../../types/session.js';
+import { minutesLeft, type NotePoolLimits } from './note-clock.js';
 import { PlanNoteFeed } from './note-feed.js';
 import { ToldStore } from './told-store.js';
 
@@ -16,6 +17,7 @@ export function attachPlanNotes(options: {
   memoryManager: MemoryManager;
   planManager: PlanManager;
   sessionManager: SessionManager;
+  noteLimits: () => NotePoolLimits;
 }): PlanNotes {
   const { memoryManager, planManager, sessionManager } = options;
   const told = new ToldStore(options.toldFile);
@@ -29,6 +31,7 @@ export function attachPlanNotes(options: {
     notesOf: (sessionId, planId) => memoryManager.listRecordsForSession(sessionId, { planId }),
     getNote: (id) => memoryManager.getRecord(id),
     nameOf: (sessionId) => sessionManager.getSession(sessionId)?.name,
+    minutesLeft: (taken) => minutesLeft(taken, options.noteLimits(), Date.now()),
     mustGuessFirst: (sessionId, planId) => memoryManager.mustGuessFirst(sessionId, planId),
     isHeldBack: (sessionId, noteId) => memoryManager.isHeldBack(sessionId, noteId),
   }, told);
