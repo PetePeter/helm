@@ -229,7 +229,7 @@ describe('answerFactoryFolderTrust', () => {
   it.each([true, false])('ordinary session trusts only the displayed working directory (match %s)', async matches => {
     const screen = ['Trust this folder?', projectDir, 'Files here can run code without asking. Learn more', '',
       '  No, exit', '\u276f Yes, I trust this folder', '', 'Enter to confirm'].join('\r\n');
-    const tui = await fakeTui(screen, '\u276f', 1);
+    const tui = await fakeTui(screen, '\u276f', 1, { cols: 240, rows: SIZE.rows }); // a long temp path must not wrap
     const t = setup({ factoryId: undefined, workingDir: matches ? projectDir : elsewhere }, tui);
     await expect(t.answer()).resolves.toBe(matches);
     expect(t.writes).toEqual(matches ? [ENTER] : []);

@@ -19,7 +19,10 @@ const loadSessions = () => loadPersistedSessions(sessionsFile);
 // Mock fs so we never touch the real filesystem
 vi.mock('node:fs', () => ({
   readFileSync: vi.fn(),
-  writeFileSync: vi.fn(),
+  openSync: vi.fn(),
+  writeSync: vi.fn(),
+  fsyncSync: vi.fn(),
+  closeSync: vi.fn(),
   renameSync: vi.fn(),
   unlinkSync: vi.fn(),
   existsSync: vi.fn(),
@@ -64,7 +67,7 @@ describe('persistence', () => {
       };
       saveSessions([sessionWithName]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].cliSessionName).toBe('hub-session-1');
     });
@@ -76,7 +79,7 @@ describe('persistence', () => {
       };
       saveSessions([sessionWithPlan]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].currentPlanId).toBe('plan-123');
     });
@@ -88,7 +91,7 @@ describe('persistence', () => {
       };
       saveSessions([sessionWithProject]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].projectId).toBe('project-123');
     });
@@ -100,7 +103,7 @@ describe('persistence', () => {
       };
       saveSessions([sessionWithProjectPath]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].projectPath).toBe('X:\\coding\\repo-a');
     });
@@ -108,7 +111,7 @@ describe('persistence', () => {
     it('persists createdAt and lastActiveAt when present (epoch ms)', () => {
       saveSessions([{ ...mockSession1, createdAt: 1700000000000, lastActiveAt: 1700000123456 }]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].createdAt).toBe(1700000000000);
       expect(parsed.sessions[0].lastActiveAt).toBe(1700000123456);
@@ -117,7 +120,7 @@ describe('persistence', () => {
     it('persists createdByPeerId so a fleet-created session stays marked across restarts', () => {
       saveSessions([{ ...mockSession1, createdByPeerId: 'desktop-b' }]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].createdByPeerId).toBe('desktop-b');
     });
@@ -125,7 +128,7 @@ describe('persistence', () => {
     it('never persists a Remote view — it would be resume-spawned locally on restart', () => {
       saveSessions([mockSession1, { ...mockSession2, remote: { peerId: 'desktop-b', sessionId: 'h1' } }]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions.map((s: { id: string }) => s.id)).toEqual([mockSession1.id]);
     });
@@ -133,7 +136,7 @@ describe('persistence', () => {
     it('persists createdByMobileDeviceId so a phone still owns its session after a restart', () => {
       saveSessions([{ ...mockSession1, createdByMobileDeviceId: 'device-7' }]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0].createdByMobileDeviceId).toBe('device-7');
     });
@@ -142,7 +145,7 @@ describe('persistence', () => {
       const stale = { ...mockSession1, loopDriving: true, loopContinues: 3 } as unknown as SessionInfo;
       saveSessions([stale]);
 
-      const [, content] = (fs.writeFileSync as any).mock.calls[0];
+      const [, content] = (fs.writeSync as any).mock.calls[0];
       const parsed = YAML.parse(content);
       expect(parsed.sessions[0]).not.toHaveProperty('loopDriving');
       expect(parsed.sessions[0]).not.toHaveProperty('loopContinues');
@@ -206,8 +209,8 @@ describe('SessionManager persistence integration', () => {
   it('persists after addSession', () => {
     manager.addSession(mockSession1);
 
-    // saveSessions is called, which calls writeFileSync
-    expect(fs.writeFileSync).toHaveBeenCalled();
+    // saveSessions is called, which calls writeSync
+    expect(fs.writeSync).toHaveBeenCalled();
   });
 
   it('preserves persisted createdAt/lastActiveAt on restore (does not overwrite)', () => {
@@ -230,7 +233,7 @@ describe('SessionManager persistence integration', () => {
 
     manager.removeSession(mockSession1.id);
 
-    expect(fs.writeFileSync).toHaveBeenCalled();
+    expect(fs.writeSync).toHaveBeenCalled();
   });
 
   it('restoreSessions loads and adds sessions from disk', () => {
@@ -264,7 +267,7 @@ describe('SessionManager persistence integration', () => {
     manager.renameSession(mockSession1.id, 'Renamed Session');
 
     // Capture what was written to disk
-    const lastWrite = (fs.writeFileSync as any).mock.calls.at(-1);
+    const lastWrite = (fs.writeSync as any).mock.calls.at(-1);
     const savedYaml = YAML.parse(lastWrite[1]);
     expect(savedYaml.sessions[0].name).toBe('Renamed Session');
 

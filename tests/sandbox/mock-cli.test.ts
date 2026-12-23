@@ -67,7 +67,7 @@ afterEach(async () => {
 
 function start(args: string[], env: Record<string, string> = {}) {
   const id = `s${running.length}`;
-  const size = { cols: 120, rows: 30 };
+  const size = { cols: 240, rows: 30 };
   const buffer = new TerminalScreenBuffer();
   buffer.attach(id, size);
   let output = '';

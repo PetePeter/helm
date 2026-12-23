@@ -3,6 +3,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 
 const DOCUMENTED_DYNAMIC_RENDERER_EVENT_SENDERS = new Set([
+  'planChat:changed',
   // PipelineQueue sends this dynamically when auto-handoff occurs between sessions.
   'pty:handoff',
   // FleetController broadcasts these pairing/discovery events through an

@@ -334,6 +334,11 @@ export function registerIPCHandlers(
 
   // Reclaim profile-local data that lost its owning live or recoverable session.
   for (const runtime of registry.all()) {
+    // An unreadable or partly read list makes live sessions look like orphans: delete nothing then.
+    if (!runtime.sessionManager.hasCompleteSessionRestore) {
+      logger.warn(`[IPC] Session list of profile ${runtime.userProfileId} was not fully read, orphan clean-up skipped`);
+      continue;
+    }
     const liveSessionIds = new Set(runtime.sessionManager.getAllSessions().map(s => s.id));
     const binSessionIds = runtime.recycleBinManager.retainedSessionIds();
     try {

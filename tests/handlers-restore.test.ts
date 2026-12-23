@@ -9,11 +9,13 @@ import { join } from 'node:path';
 
 // We need to mock the SessionManager class to verify method calls
 const mockRestoreSessions = vi.fn().mockReturnValue([]);
+const restoreState = vi.hoisted(() => ({ complete: true }));
 const testConfigRoot = mkdtempSync(join(tmpdir(), 'helm-handlers-restore-'));
 
 vi.mock('../src/session/manager.js', () => ({
   SessionManager: vi.fn(function (this: any) {
     this.restoreSessions = mockRestoreSessions;
+    this.hasCompleteSessionRestore = restoreState.complete;
     this.on = vi.fn();
     this.getAllSessions = vi.fn().mockReturnValue([]);
     this.getSession = vi.fn();
@@ -276,6 +278,7 @@ vi.mock('electron', () => ({
   },
 }));
 
+import { MemoryManager } from '../src/session/memory-manager.js';
 import { registerIPCHandlers } from '../src/electron/ipc/handlers.js';
 import { ConfigLoader } from '../src/config/loader.js';
 import { logger } from '../src/utils/logger.js';
@@ -299,6 +302,19 @@ describe('registerIPCHandlers restore wiring', () => {
 
     const setupArgs = (setupPlanHandlers as any).mock.calls.at(-1);
     expect(typeof setupArgs[4]).toBe('function');
+  });
+
+  // Regression 2026-12-24: a damaged list made every live session an orphan and its artifacts were deleted.
+  it.each([[true, 1], [false, 0]])('cleans up orphans only after a complete restore (complete: %s)', (complete, calls) => {
+    const prune = vi.spyOn(MemoryManager.prototype, 'pruneOrphanedSessions');
+    restoreState.complete = complete;
+    try {
+      registerIPCHandlers(undefined, new ConfigLoader() as any);
+      expect(prune).toHaveBeenCalledTimes(calls);
+    } finally {
+      restoreState.complete = true;
+      prune.mockRestore();
+    }
   });
 
 });

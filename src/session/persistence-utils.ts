@@ -18,12 +18,24 @@ export function writeFileDurableSync(filePath: string, content: string | Buffer)
   }
 }
 
-export function atomicWriteFileSync(filePath: string, content: string, opts?: { mode?: number; durable?: boolean }): void {
+/** `backupPath` receives the file being replaced, so one older complete copy always exists. */
+export function atomicWriteFileSync(
+  filePath: string,
+  content: string,
+  opts?: { mode?: number; durable?: boolean; backupPath?: string },
+): void {
   mkdirSync(dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
     if (opts?.durable) writeFileDurableSync(tempPath, content);
     else writeFileSync(tempPath, content, { encoding: 'utf8', mode: opts?.mode });
+    if (opts?.backupPath && existsSync(filePath)) {
+      try {
+        renameWithRetrySync(filePath, opts.backupPath);
+      } catch (backupErr) {
+        logger.warn(`Failed to keep a backup of ${filePath}: ${backupErr}`);
+      }
+    }
     renameWithRetrySync(tempPath, filePath);
   } catch (err) {
     try {

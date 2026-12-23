@@ -71,7 +71,7 @@ Helm's own files in the root start with a dot, which a session id cannot:
 
 ## Limits
 
-- **A lost `sessions.yaml` must be put back before the next start.** Plan claims of its sessions survive the start that finds it
+- **A lost `sessions.yaml` without a `sessions.yaml.bak` must be put back before the next start.** Plan claims of its sessions survive the start that finds it
   missing. The next start reads the new, empty list and drops them.
 - A session can still write to a fixed path outside this folder.
 - **An older Helm writes no process file.** If one runs on the same data next to this version, its open shells look like

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import * as YAML from 'yaml';
 import { logger } from '../utils/logger.js';
 import {
@@ -103,29 +103,73 @@ function isUserPromptSource(value: unknown): value is UserPromptSource {
   return value === 'terminal' || value === 'phone' || value === 'chat';
 }
 
+/** The session list as it was one save ago; read when the list itself is missing or damaged. */
+function sessionsBackupFile(sessionsFile: string): string {
+  return `${sessionsFile}.bak`;
+}
+
 export function saveSessions(sessions: SessionInfo[], sessionsFile?: string): void {
   if (!sessionsFile) return;
   try {
     // Remote rows are reopened from their peer, and built-in shells have no
     // resumable CLI identity. Neither belongs in the restart session list.
     const persistable = sessions.filter(s => !s.remote && s.cliType !== BUILTIN_SHELL_CLI_TYPE);
-    atomicWriteFileSync(sessionsFile, YAML.stringify({ sessions: persistable.map(serializeSession) }));
+    atomicWriteFileSync(sessionsFile, YAML.stringify({ sessions: persistable.map(serializeSession) }), {
+      durable: true,
+      backupPath: sessionsBackupFile(sessionsFile),
+    });
   } catch (err) {
     logger.error(`Failed to save sessions: ${err}`);
   }
 }
 
+/** The raw rows, or null when the file holds no session list. Throws when it cannot be read. */
+function readSessionRows(file: string): unknown[] | null {
+  const text = readFileSync(file, 'utf8');
+  try {
+    const parsed = YAML.parse(text) as unknown;
+    return isRecord(parsed) && Array.isArray(parsed.sessions) ? parsed.sessions : null;
+  } catch (err) {
+    logger.error(`Failed to parse sessions from ${file}: ${err}`);
+    return null;
+  }
+}
+
+/**
+ * Rows from the list, else from its backup. A damaged list is moved aside: the next save would
+ * otherwise turn it into the backup and lose the last good copy.
+ */
+function readSessionRowsOrBackup(sessionsFile: string): { rows: unknown[]; fromBackup: boolean } | null {
+  if (existsSync(sessionsFile)) {
+    const rows = readSessionRows(sessionsFile);
+    if (rows) return { rows, fromBackup: false };
+    const aside = `${sessionsFile}.corrupt-${Date.now()}`;
+    logger.error(`Session list is damaged, moving it to ${aside}`);
+    try {
+      renameSync(sessionsFile, aside);
+    } catch (err) {
+      logger.error(`Failed to move the damaged session list: ${err}`);
+    }
+  }
+  const backup = sessionsBackupFile(sessionsFile);
+  if (!existsSync(backup)) return null;
+  const rows = readSessionRows(backup);
+  if (!rows) return null;
+  logger.warn(`Restoring ${rows.length} session(s) from ${backup}`);
+  return { rows, fromBackup: true };
+}
+
+/** `loaded` is false for a backup too: it can be one save behind, so nothing may be dropped for not being in it. */
 export function loadSessionsWithStatus(
   sessionsFile?: string,
   expectedProfileId?: string,
 ): { sessions: SessionInfo[]; loaded: boolean } {
   if (!sessionsFile) return { sessions: [], loaded: false };
   try {
-    if (!existsSync(sessionsFile)) return { sessions: [], loaded: false };
-    const parsed = YAML.parse(readFileSync(sessionsFile, 'utf8')) as unknown;
-    if (!isRecord(parsed) || !Array.isArray(parsed.sessions)) return { sessions: [], loaded: false };
-    const validRows = parsed.sessions.filter(isSessionInfo);
-    const loaded = validRows.length === parsed.sessions.length;
+    const source = readSessionRowsOrBackup(sessionsFile);
+    if (!source) return { sessions: [], loaded: false };
+    const validRows = source.rows.filter(isSessionInfo);
+    const loaded = !source.fromBackup && validRows.length === source.rows.length;
     const sessions = validRows
       .filter(session => session.cliType !== BUILTIN_SHELL_CLI_TYPE)
       .map(session => {
