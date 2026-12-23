@@ -48,7 +48,9 @@ describe('factory_merge merges the branch Helm recorded', () => {
 
   it('requires the child to be idle, and does not freeze one that is still working', async () => {
     const { h, sm, worker, merge } = await team();
-    h.sessions.set(worker.sessionId, { ...h.sessions.get(worker.sessionId)!, activityLevel: 'active' });
+    h.service.setFactoryMergeIdleWait(25);
+    h.sessionManager.updateSession(worker.sessionId, { activityLevel: 'active' });
+    expect(h.sessions.get(worker.sessionId)?.activityLevel).toBe('active');
     await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(/still working/);
     expect(h.sessions.get(worker.sessionId)?.frozen).toBeFalsy();
   });

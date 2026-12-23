@@ -4,10 +4,10 @@
  * temp dir, never the shared APPDATA), over an in-memory session table and a
  * recording PTY fake. `git: true` makes the project a real temp git repository.
  */
-import { afterEach, vi } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HelmControlService } from '../../src/mcp/helm-control-service.js';
@@ -23,6 +23,36 @@ import type { Factory, RoleDefinition } from '../../src/types/factory.js';
 
 const tempRoots: string[] = [];
 const services: HelmControlService[] = [];
+let gitSeed: { root: string; repo: string } | undefined;
+
+function prepareGitSeed(): string {
+  if (gitSeed) return gitSeed.repo;
+  const root = mkdtempSync(join(tmpdir(), 'helm-factory-seed-'));
+  const repo = join(root, 'repo');
+  try {
+    mkdirSync(repo);
+    sh(repo, 'init', '-q', '-b', 'main');
+    sh(repo, 'config', 'user.email', 'helm@test');
+    sh(repo, 'config', 'user.name', 'Helm Test');
+    sh(repo, 'config', 'core.autocrlf', 'false');
+    sh(repo, 'config', 'maintenance.auto', 'false');
+    sh(repo, 'config', 'gc.auto', '0');
+    writeFileSync(join(repo, 'a.txt'), 'one\n');
+    sh(repo, 'add', '-A');
+    sh(repo, 'commit', '-q', '-m', 'init');
+    gitSeed = { root, repo };
+    return repo;
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+afterAll(() => {
+  if (gitSeed) rmSync(gitSeed.root, { recursive: true, force: true });
+  gitSeed = undefined;
+});
+
 afterEach(async () => {
   // A member closing starts a background worktree sweep: let it finish before its repository goes.
   await Promise.all(services.map(service => service.factorySwept()));
@@ -38,14 +68,11 @@ export function makeFactoryHarness(options: { git?: boolean } = {}) {
   let workDir = process.cwd();
   if (options.git) {
     workDir = join(root, 'repo');
-    mkdirSync(workDir);
-    sh(workDir, 'init', '-q', '-b', 'main');
-    sh(workDir, 'config', 'user.email', 'helm@test');
-    sh(workDir, 'config', 'user.name', 'Helm Test');
-    sh(workDir, 'config', 'core.autocrlf', 'false');
-    writeFileSync(join(workDir, 'a.txt'), 'one\n');
-    sh(workDir, 'add', '-A');
-    sh(workDir, 'commit', '-q', '-m', 'init');
+    cpSync(prepareGitSeed(), workDir, { recursive: true });
+    const gitDir = lstatSync(join(workDir, '.git'));
+    if (!gitDir.isDirectory() || existsSync(join(workDir, '.git', 'objects', 'info', 'alternates'))) {
+      throw new Error('Factory test repository seed must be copied into its own .git directory');
+    }
   }
   const paths = getProfilePersistencePaths(join(root, 'config'));
   const savedRoles: RoleDefinition[][] = [];
