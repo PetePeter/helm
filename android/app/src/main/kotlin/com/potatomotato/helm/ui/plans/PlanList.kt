@@ -427,17 +427,11 @@ private fun PlanRow(
                         )
                     }
                     // Who is on it. Once a plan is done, the claim no longer matters.
-                    if (plan.sessionId != null && plan.status != PlanStatus.Done) {
-                        Text(
-                            text = plan.sessionName ?: stringResource(R.string.plans_claimed),
-                            color = HelmColors.State.Active,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
+                    val claim = PlanMembers.rowClaim(plan.members, plan.status)
+                    val shared = claim != null && claim.others > 0
+                    if (claim != null) ClaimText(claim, modifier = Modifier.weight(1f, fill = shared))
+                    // A shared claim takes the spacer's share too: name and count need the width.
+                    if (!shared) Spacer(modifier = Modifier.weight(1f))
                     CopyGlyphButton(text = HelmReferences.plan(plan))
                     // Its own target, beside copy: spawning is not opening the plan.
                     GlyphButton(
@@ -452,6 +446,30 @@ private fun PlanRow(
             }
         },
     )
+}
+
+/** The lead's name, and "+2" for the others. Two texts, so a long name shortens and the count stays. */
+@Composable
+private fun ClaimText(claim: PlanMembers.RowClaim, modifier: Modifier) {
+    val unnamed = if (claim.others == 0) R.string.plans_claimed else R.string.plan_member_unknown
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Xs)) {
+        Text(
+            text = claim.leadName ?: stringResource(unnamed),
+            color = HelmColors.State.Active,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (claim.others > 0) {
+            Text(
+                text = stringResource(R.string.plans_claimed_others, claim.others),
+                color = HelmColors.State.Active,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 /** Suggested plans wait for triage; being off the startable frontier does not mean they are blocked. */

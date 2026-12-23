@@ -630,6 +630,10 @@
     <string name="sequence_clear_confirm">Archive %1$s and %2$s? They remain in the Archive in Helm on the computer.</string>
     <string name="plans_blocked">blocked</string>
     <string name="plans_claimed">claimed</string>
+    <string name="plans_claimed_others">+%1$d</string>
+    <string name="plan_members_title">On this plan</string>
+    <string name="plan_member_lead">Lead</string>
+    <string name="plan_member_unknown">Unknown session</string>
 
     <!-- Voice call ("Call Helm") -->
     <string name="call_title">Call</string>

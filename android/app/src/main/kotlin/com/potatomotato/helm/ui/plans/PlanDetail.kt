@@ -138,9 +138,11 @@ private fun PlanBody(
         modifier = modifier,
     ) { shown ->
         val fields = PlanFields.of(shown)
+        val members = PlanMembers.detailLines(shown.members)
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             item(key = "head") { PlanHead(shown) }
             item(key = "actions") { PlanActionRow(shown.status, actions, onDialog) }
+            if (members.isNotEmpty()) item(key = "members") { PlanMembersBlock(members) }
             items(fields.size) { index -> DetailFieldBlock(fields[index]) }
         }
     }
@@ -212,6 +214,39 @@ private fun StateMoveChip(move: PlanStateAction, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Pill(text = label, color = color)
+    }
+}
+
+/** Everyone on a shared plan, laid out as [DetailFieldBlock] lays out a field. */
+@Composable
+private fun PlanMembersBlock(members: List<PlanMembers.DetailLine>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = HelmSpacing.Gutter, vertical = HelmSpacing.Sm),
+    ) {
+        Text(
+            text = stringResource(R.string.plan_members_title),
+            color = HelmColors.Faint,
+            style = MaterialTheme.typography.labelSmall,
+        )
+        for (member in members) {
+            Row(
+                modifier = Modifier.padding(top = HelmSpacing.Xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HelmSpacing.Sm),
+            ) {
+                Text(
+                    text = member.name ?: stringResource(R.string.plan_member_unknown),
+                    color = HelmColors.Txt,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (member.isLead) {
+                    Pill(text = stringResource(R.string.plan_member_lead), color = HelmColors.State.Active)
+                }
+            }
+        }
     }
 }
 

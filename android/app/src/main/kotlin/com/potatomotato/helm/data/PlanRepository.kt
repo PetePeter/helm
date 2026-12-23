@@ -55,6 +55,8 @@ enum class PlanStatus(val wire: String) {
  *
  * [sessionId] is the session that claimed the plan, and [sessionName] is that
  * session's display name. The name is absent when the session has gone.
+ *
+ * [members] is everyone on the plan, in the desktop's order: the first leads.
  */
 data class HelmPlanSummary(
     val id: String,
@@ -70,7 +72,11 @@ data class HelmPlanSummary(
     val sessionId: String? = null,
     val sessionName: String? = null,
     val task: HelmPlanTask? = null,
+    val members: List<HelmPlanMember> = emptyList(),
 )
+
+/** One session on a plan. [name] is absent when that session is closed or unknown to the desktop. */
+data class HelmPlanMember(val id: String, val name: String?)
 
 /**
  * Present when a plan is an OPERATOR TASK: an ask the operator is following
@@ -114,6 +120,8 @@ data class HelmPlan(
     val createdAtEpochMs: Long,
     val stateUpdatedAtEpochMs: Long?,
     val updatedAtEpochMs: Long,
+    /** Everyone on the plan, in the desktop's order: the first leads. */
+    val members: List<HelmPlanMember> = emptyList(),
 )
 
 /**
@@ -318,7 +326,25 @@ class PlanRepository {
             sessionId = entry.opt("sessionId") as? String,
             sessionName = entry.opt("sessionName") as? String,
             task = parseTask(entry.optJSONObject("task")),
+            members = parseMembers(entry),
         )
+    }
+
+    /**
+     * Who is on the plan. A Helm from before shared plans sends no `members`,
+     * only the one claiming session, which then stands as the only member.
+     */
+    private fun parseMembers(entry: JSONObject): List<HelmPlanMember> {
+        val array = entry.optJSONArray("members")
+            ?: return listOfNotNull(parseMember(entry, idKey = "sessionId", nameKey = "sessionName"))
+        return (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { parseMember(it, idKey = "id", nameKey = "name") }
+        }
+    }
+
+    private fun parseMember(from: JSONObject, idKey: String, nameKey: String): HelmPlanMember? {
+        val id = from.opt(idKey) as? String ?: return null
+        return HelmPlanMember(id, name = (from.opt(nameKey) as? String)?.takeIf { it.isNotBlank() })
     }
 
     private fun parseTask(task: JSONObject?): HelmPlanTask? = task?.let {
@@ -359,6 +385,7 @@ class PlanRepository {
             createdAtEpochMs = (entry.opt("createdAt") as? Number)?.toLong() ?: 0L,
             stateUpdatedAtEpochMs = (entry.opt("stateUpdatedAt") as? Number)?.toLong(),
             updatedAtEpochMs = (entry.opt("updatedAt") as? Number)?.toLong() ?: 0L,
+            members = parseMembers(entry),
         )
     }
 }

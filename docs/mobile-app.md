@@ -271,6 +271,12 @@ also write:
   `plan_clear_completed` then `sequence_clear_empty` — the same order and logic
   as the desktop planner (shared `src/session/plan-cleanup.ts`).
 
+Several sessions can be on one plan. The board row shows the lead and how many
+others there are ("name +2"); the plan detail then lists everyone under *On this
+plan* in the desktop's order, the lead first. A session Helm cannot name reads
+*Unknown session*, never its id. A plan with one session looks as before, and an
+older Helm that sends no `members` counts as one session.
+
 Writes never parse their answer into a cache: success re-pulls the small
 summary/list answers, a confirmed archive removes its row from active lists at
 once, and a failed write only sets the write line (`PlanWrites`) — every cache

@@ -276,6 +276,54 @@ class PlanRepositoryTest {
         assertEquals("p2", (repo.detail.value as PlanDetail.Ready).plan.id)
     }
 
+    // ------------------------------------------------------------------- members
+
+    @Test
+    fun `members keep the desktop's order, and one without a name stays unnamed`() {
+        val members = """"sessionId":"s1","sessionName":"lead","memberCount":3,"members":[""" +
+            """{"id":"s1","name":"lead","lead":true},{"id":"s2","lead":false},{"id":"s3","name":"third","lead":false}]"""
+        val expected = listOf(
+            HelmPlanMember("s1", "lead"),
+            HelmPlanMember("s2", null),
+            HelmPlanMember("s3", "third"),
+        )
+
+        assertEquals(expected, summaryMembers(members))
+        assertEquals(expected, detailMembers(members))
+    }
+
+    @Test
+    fun `an older Helm without members counts its one session as the only member`() {
+        assertEquals(listOf(HelmPlanMember("s1", "solo")), summaryMembers(""""sessionId":"s1","sessionName":"solo""""))
+        // An older plan_get names no session, only its id.
+        assertEquals(listOf(HelmPlanMember("s1", null)), detailMembers(""""sessionId":"s1""""))
+    }
+
+    @Test
+    fun `a plan nobody is on has no members`() {
+        assertEquals(emptyList<HelmPlanMember>(), summaryMembers(""""members":[],"memberCount":0"""))
+        assertEquals(emptyList<HelmPlanMember>(), summaryMembers(""""status":"ready""""))
+    }
+
+    @Test
+    fun `a blank member name is no name, and a member without an id is dropped`() {
+        assertEquals(
+            listOf(HelmPlanMember("s1", null)),
+            summaryMembers(""""members":[{"id":"s1","name":" "},{"name":"no id"}]"""),
+        )
+    }
+
+    private fun summaryMembers(fields: String): List<HelmPlanMember> {
+        assertTrue(repo.listArrived("/work", parse("""[{"id":"p1",$fields}]""")))
+        return repo.cachedPlans("/work").single().members
+    }
+
+    private fun detailMembers(fields: String): List<HelmPlanMember> {
+        repo.detailRequested("p1")
+        assertTrue(repo.detailArrived("p1", parse("""{"id":"p1",$fields}""")))
+        return (repo.detail.value as PlanDetail.Ready).plan.members
+    }
+
     /** The wire's answer as the envelope delivers it: PARSED, not text. */
     private fun parse(json: String): Any = org.json.JSONTokener(json).nextValue()
 
