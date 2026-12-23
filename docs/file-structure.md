@@ -162,7 +162,8 @@ renderer/
 │   │   ├── SortBar.vue         # Sort field dropdown + direction toggle
 │   │   ├── ContextSparkline.vue # Session context history and amber/red warning levels
 │   │   ├── PlansGrid.vue       # Per-directory plan buttons with badges
-│   │   ├── StatusStrip.vue     # Gamepad dot, count, profile badge
+│   │   ├── StatusStrip.vue     # Gamepad dot, session counts, PC stats on the right
+│   │   ├── PcStatsMeters.vue   # CPU, RAM (2 h graph) and disks; over 90% flashes (docs/pc-stats.md)
 │   │   └── OperatorSection.vue # Pinned "Helm" section above the session list: dot, last reply, Call/Hang up, live call transcript
 │   ├── settings/              # Full-screen settings (docs/settings.md)
 │   │   ├── settings-registry.ts # Pages, nav groups, icons, legacy tab-id mapping

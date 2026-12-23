@@ -39,6 +39,22 @@ main process serves all windows and phones. This page is the contract the screen
 
 Subscribe first, then read once. An update carries everything, so replace the old value.
 
+### On the screen
+
+On the right of the status strip in the main window: CPU and RAM with a graph and the percent,
+then each disk as letter and percent.
+
+- **Graph:** one notch per `history` entry, oldest left, fixed scale 0 to 100. A missing slot is
+  empty; a real 0 is a 1 px notch.
+- **Alert:** the item switches every second between red text with border and tint, and red text
+  only, for as long as the flag is set. A full disk therefore keeps flashing. The border is
+  always there but transparent, so nothing moves. With "reduce motion" on, it stays red with border.
+- **Why a timer for the flash and not a CSS animation:** a disk can stay full for days, and this
+  costs two repaints per cycle. It runs only while something is an alert.
+- **Narrow window:** the graphs give way first (the oldest notches go), then the items wrap to a
+  second line. The percents and the text on the left always stay.
+- **No data:** nothing is shown.
+
 ## Phone
 
 A read-only gate method, `__pc_stats__`, without parameters. It answers with `PcStats`. Any
@@ -76,3 +92,5 @@ enabled paired phone may call it; there is no AI tool for it.
 
 Code: `src/session/pc-stats-sampler.ts`, `src/session/fixed-disks.ts`,
 `src/electron/ipc/pc-stats-handlers.ts`, and `__pc_stats__` in `src/mobile/mobile-gate.ts`.
+Desktop screen: `renderer/composables/usePcStats.ts`,
+`renderer/components/sidebar/PcStatsMeters.vue`.

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /**
- * StatusStrip.vue — Gamepad connection indicator + profile badge.
+ * StatusStrip.vue — Gamepad connection indicator, session counts, PC stats.
  *
  * Shows a green/grey dot for gamepad connected/disconnected, the count of
- * connected gamepads, and the active profile name.
+ * connected gamepads, the session counts, and on the right CPU, RAM and disks.
  */
 import { computed } from 'vue';
+import PcStatsMeters from './PcStatsMeters.vue';
 
 const props = defineProps<{
   gamepadCount: number;
@@ -35,5 +36,12 @@ const dotTitle = computed(() =>
       </template>
     </span>
 
+    <PcStatsMeters />
   </div>
 </template>
+
+<style scoped>
+/* The PC stats give way in a narrow window, never this side. */
+.gamepad-status,
+.status-counts { flex-shrink: 0; white-space: nowrap; }
+</style>
