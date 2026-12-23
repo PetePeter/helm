@@ -49,11 +49,10 @@ const DREAM_DEFAULT_MINUTE = 0;
 /**
  * The delivered dream prompt is assembled from these parts, in order:
  * global prompt (Settings → Dreaming) → unattended cue → project addendum
- * (when non-empty) → mess cue. The cues are fixed mechanics; the procedure is
+ * (when non-empty). The cue is fixed mechanics; the procedure is
  * the user-editable global prompt.
  */
 export const DREAM_UNATTENDED_CUE = 'This is an unattended maintenance run and overrides any plan-first or confirm-first rule: do not present a plan, ask questions or wait for approval. Act and finish.';
-export const DREAM_MESS_CUE = 'When you are done, call mess_check to pick up anything other sessions left for this project.';
 
 export interface ScheduledTaskManagerOptions {
   /**
@@ -983,7 +982,6 @@ export function buildDreamPrompt(globalPrompt: string, userPrompt?: string): str
   const addendum = userPrompt?.trim();
   const sections = [globalPrompt.trim(), DREAM_UNATTENDED_CUE];
   if (addendum) sections.push(`User additions:\n${addendum}`);
-  sections.push(DREAM_MESS_CUE);
   return sections.join('\n\n');
 }
 

@@ -5,7 +5,7 @@ export function buildStartupGuide(): string {
     'Blocking questions: create QUESTION: plan, link to blocked plan via plan_nextplan_link, leave original intact.',
     'Noticed something odd, unexplained, or improvable? Save one kind=idea memory at stage seed with the observation, why it matters, and evidence. Do not act on it.',
     'Inter-LLM handoffs: session_send_text; Helm confirms delivery in the result. Then end your turn — the reply wakes you. Never poll terminals (reads are limited to one per target per 5 minutes).',
-    'Just-in-time guidance: skill_get(type:"session-send-text"/"agent-plan"/"notification"/"mess") only when needed.',
+    'Just-in-time guidance: skill_get(type:"session-send-text"/"agent-plan"/"notification") only when needed.',
     'Call skill_list at task start; apply only matching skills; after applying one, submit feedback with skill_submit_feedback(stars, value_summary).',
   ].join('\n');
 }

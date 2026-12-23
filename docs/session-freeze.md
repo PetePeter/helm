@@ -19,8 +19,6 @@ warning tier. The tool editor (Context & cache) offers it as one control:
 
 Past the timer: red banner, then `AutoFreezer` freezes the session. Off is for
 local models (ComfyUI tools start Off) or tools you do not want managed.
-Mess reminders are not on this timer at all: they fire on a session stopping
-with unread mail ([mess.md](mess.md#notifications)).
 
 **Migration.** The old short cache (`cacheWarnMinutes`) and the
 `noPromptCache` toggle were folded in on load (`normalizeToolConfig` in
@@ -28,8 +26,9 @@ with unread mail ([mess.md](mess.md#notifications)).
 dropped, and `noPromptCache: true` becomes `cacheExpireMinutes: 0`.
 
 The operator never shows a cache banner either. The clock is `lastPromptAt` (`src/session/prompt-staleness.ts`). The hook
-tracker restarts it on every context mutation: `UserPromptSubmit` (Mess pokes
-included), `PreToolUse`/`PostToolUse` (subagent results arrive here too), `SessionStart` (start/resume/clear/compact) and `PreCompact`.
+tracker restarts it on every context mutation: `UserPromptSubmit`,
+`PreToolUse`/`PostToolUse` (subagent results arrive here too), `SessionStart`
+(start/resume/clear/compact) and `PreCompact`.
 
 ```mermaid
 graph LR
@@ -40,8 +39,7 @@ graph LR
 
 ## What counts as a prompt
 
-- `UserPromptSubmit` hook — except a prompt starting `[HELM_MESS]`: a Mess
-  poke is Helm talking, and counting it would keep a stale session from ever expiring.
+- `UserPromptSubmit` hook.
 - Enter typed on the desktop (CLIs without hooks), unless the session is frozen.
 - A delivered `session_send_text` — the sender's message re-arms the recipient.
 - Thawing — so an auto-frozen session does not refreeze on the next tick.
@@ -52,13 +50,13 @@ graph LR
 missed:
 
 - **`PtyManager.write`** drops every non-scroll write — desktop keys, hook
-  output, Mess pokes, handover pastes. Mouse scroll still passes: reading is
+  output, handover pastes. Mouse scroll still passes: reading is
   not input.
 - **`deliverPromptSequenceToSession`** and **`sendTextToSession`** throw
   `Session "…" is frozen`, so programmatic senders (MCP, schedules, chat) get
   an error instead of a silent drop.
 
-`MessNotifier` skips frozen sessions. The operator is never auto-frozen. Neither is a factory member (`factoryId` set): frozen refuses all stdin, so a worker's report would never reach its SM and the factory would stall; the exemption is logged once at debug level.
+The operator is never auto-frozen. Neither is a factory member (`factoryId` set): frozen refuses all stdin, so a worker's report would never reach its SM and the factory would stall; the exemption is logged once at debug level.
 
 Ways to thaw: the row's ⋮ menu (or right-click the frozen terminal) →
 Unfreeze, the Unfreeze button on the terminal overlay, or MCP

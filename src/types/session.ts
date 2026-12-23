@@ -147,7 +147,7 @@ export interface SessionInfo {
    *  events alone move the dot and the cache timer, and keep-warm is offered.
    *  Runtime only — re-resolved from disk on every spawn. */
   hooked?: boolean;
-  /** Refuse ALL stdin — desktop keys, other sessions, schedules, chat, Mess
+  /** Refuse ALL stdin — desktop keys, other sessions, schedules, chat,
    *  pokes — until the user unfreezes it. Persists. */
   frozen?: boolean;
   /** Closing: asked to save its memories and close itself (SessionRetirer).

@@ -18,7 +18,6 @@ import SchedulerPane from './components/dock/SchedulerPane.vue';
 import QuickSpawnPane from './components/dock/QuickSpawnPane.vue';
 import PlanDirectoriesPane from './components/dock/PlanDirectoriesPane.vue';
 import ArtifactsPane from './components/dock/ArtifactsPane.vue';
-import MessPane from './components/dock/MessPane.vue';
 import TimesheetPane from './components/dock/TimesheetPane.vue';
 import DraftPane from './components/dock/DraftPane.vue';
 import TodosPane from './components/dock/TodosPane.vue';
@@ -38,7 +37,6 @@ import {
   PANE_CHAT,
   PANE_SESSIONS,
   PANE_TERMINAL,
-  PANE_MESS,
   PANE_TIMESHEET,
   dockPaneRegistry,
   type PaneId,
@@ -55,7 +53,6 @@ export const DOCK_PANE_COMPONENTS: Readonly<Record<PaneId, Component>> = Object.
   [PANE_QUICK_SPAWN]: QuickSpawnPane,
   [PANE_PLAN_DIRECTORIES]: PlanDirectoriesPane,
   [PANE_ARTIFACTS]: ArtifactsPane,
-  [PANE_MESS]: MessPane,
   [PANE_TIMESHEET]: TimesheetPane,
   [PANE_DRAFT]: DraftPane,
   [PANE_TODOS]: TodosPane,

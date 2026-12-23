@@ -141,7 +141,6 @@ export const PANE_SCHEDULER = 'scheduler';
 export const PANE_QUICK_SPAWN = 'quick-spawn';
 export const PANE_PLAN_DIRECTORIES = 'plan-directories';
 export const PANE_ARTIFACTS = 'artifacts';
-export const PANE_MESS = 'mess';
 export const PANE_TIMESHEET = 'timesheet';
 export const PANE_DRAFT = 'draft';
 export const PANE_TODOS = 'todos';
@@ -159,7 +158,6 @@ export const DOCK_PANES: readonly DockPaneDescriptor[] = Object.freeze([
   Object.freeze({ id: PANE_CHAT, kind: 'view', title: 'Chat', icon: '💬', shortcut: 'j', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_PLAN_SCREEN, kind: 'view', title: 'Plans', icon: '🗺', shortcut: 'p', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_MEMORIES, kind: 'view', title: 'Memories', icon: '🧠', shortcut: 'm', closable: true, home: 'center' }),
-  Object.freeze({ id: PANE_MESS, kind: 'view', title: 'Mess', icon: '🍽', shortcut: 'e', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_USER_TASKS, kind: 'view', title: 'User Tasks', icon: '📌', shortcut: 'u', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_TIMESHEET, kind: 'view', title: 'Statistics', icon: '📊', shortcut: 'l', closable: true, home: 'center' }),
   Object.freeze({ id: PANE_SESSIONS, kind: 'tool', title: 'Sessions', icon: '🗂', shortcut: 's', closable: true, home: 'left' }),

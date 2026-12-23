@@ -174,7 +174,7 @@ cancel the click that is about to select a session.
 
 Panes can declare a `Ctrl+Shift+<letter>` shortcut on their
 `DockPaneDescriptor` (`renderer/dock-types.ts`): T terminal, J Chat, P plans, M
-memories, E mess, L timesheet, S sessions, H scheduler, Q quick spawn, F
+memories, L timesheet, S sessions, H scheduler, Q quick spawn, F
 projects, A artifacts, D draft, K todos, U user tasks. The router and the visible tab key chip (also
 shown in the tooltip) read the descriptor through `paneShortcutHint` in
 `renderer/dock-shortcuts.ts`. These keys work from anywhere, text fields
@@ -221,7 +221,7 @@ falls back to plain ellipsis.
 
 ## New-item "+1"
 
-A new memory, Mess post, artifact or plan floats a `+1` over that pane's rail
+A new memory, artifact or plan floats a `+1` over that pane's rail
 button and tab, fading over 1.2 s; quick bursts stack. Only creations count —
 edits, links and new versions do not — so main emits dedicated `plan:created` /
 `artifact:created` events next to the generic `*:changed` invalidations, and
@@ -298,7 +298,7 @@ projection before normalizing the persisted tree.
 
 The Classic default is one horizontal root split with two tracks: a pinned
 left dock with Sessions and Scheduler as tabs, and a centre column split top
-and bottom: the view group (Terminal / Artifacts / Statistics / Mess /
+and bottom: the view group (Terminal / Artifacts / Statistics /
 Memories / Plans, Terminal active) above the [Draft](draft.md). Quick spawn
 and Plan directories start closed and come back from the restore menu. Dock
 behaviour tests use their own edge-dock fixture, so the default can change

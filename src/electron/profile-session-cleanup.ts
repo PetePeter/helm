@@ -64,12 +64,6 @@ export function cleanupRemovedProfileSession(
     projectRecord ? { id: projectRecord.id, name: projectRecord.name } : undefined,
   );
   runtime.runtimeGroupManager.removeSessionEverywhere(sessionId);
-  try {
-    runtime.messManager.onSessionClosed(sessionId, binned ? 'recoverable' : 'ephemeral');
-  } catch (error) {
-    logger.error(`[IPC] Failed to update the Mess cursor for removed session ${sessionId}: ${error}`);
-  }
-
   if (binned) return;
   try {
     runtime.memoryManager.purgeSession(sessionId);

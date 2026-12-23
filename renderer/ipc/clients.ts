@@ -28,7 +28,6 @@ export const configClient = domainClient('config');
 export const toolsClient = domainClient('tools');
 export const profileClient = domainClient('profiles');
 export const projectsClient = domainClient('projects');
-export const messClient = domainClient('mess');
 export const userTasksClient = domainClient('userTasks');
 export const timeClient = domainClient('time');
 export const skillsClient = domainClient('skills');

@@ -21,7 +21,7 @@ The first three steps offer a configured CLI, a project folder, and an editable 
 
 ## Configure hub
 
-The workspace guide has one row each for **Draft**, **Mission bar**, **Artifacts**, **Mess**, **Statistics** (Timesheet and Tokens), **Plans**, **Memory**, and **Freeze**. The first seven open their dock panes; Mission bar opens Terminal, where it lives. Freeze is a session action, so its row is informational.
+The workspace guide has one row each for **Draft**, **Mission bar**, **Artifacts**, **Statistics** (Timesheet and Tokens), **Plans**, **Memory**, and **Freeze**. The first six open their dock panes; Mission bar opens Terminal, where it lives. Freeze is a session action, so its row is informational.
 
 Setting topics open existing pages and are grouped under **Agent setup**, **Workflows**, **Connect**, and **Helm**.
 

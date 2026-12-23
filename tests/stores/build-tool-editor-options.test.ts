@@ -124,9 +124,6 @@ describe('buildToolEditorOptions', () => {
       env: [{ name: 'API_KEY', value: 'secret', mode: 'append' }],
       helmPreambleForInterSession: false,
       largeTextAsTempFile: true,
-      // Absent from the input and still present here: the default is on, and the
-      // options builder always states it so a CLI type cannot inherit silence.
-      messReminders: true,
       saveMemoriesOnClose: true,
       disabledHookInjections: [],
       overrunStopPercent: 0,

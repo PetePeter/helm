@@ -70,7 +70,6 @@ import { buildSessionSendTextGuide } from './guides/session-send-text-guide.js';
 import { buildAgentPlanGuide } from './guides/agent-plan-guide.js';
 import { buildNotificationGuide } from './guides/notification-guide.js';
 import { buildStartupGuide } from './guides/startup-guide.js';
-import { buildMessGuide } from './guides/mess-guide.js';
 import { buildMemoriseGuide } from './guides/memorise-guide.js';
 import { buildRecallGuide } from './guides/recall-guide.js';
 import type { ProjectStore } from '../session/project-store.js';
@@ -95,11 +94,8 @@ import { DRAFT_MAX_BYTES, draftBytes, type Draft, type DraftRefusal, type DraftW
 import type { CompletedSessionTodo, SessionTodo } from '../types/todo.js';
 import type { TodoManager } from '../session/todo-manager.js';
 import { HelmMemoryService, type MemoryExportResult, type WrittenMemory } from './services/helm-memory-service.js';
-import { HelmMessService } from './services/helm-mess-service.js';
 import { HelmUserTaskService } from './services/helm-user-task-service.js';
 import type { UserTaskManager } from '../session/user-task-manager.js';
-import { MessManager } from '../session/mess-manager.js';
-import { MessPersistence } from '../session/mess-persistence.js';
 import type { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
 import type { MemoryManager } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
@@ -415,9 +411,7 @@ export class HelmControlService extends EventEmitter {
   private memoryService?: HelmMemoryService;
   private memoryManager: MemoryManager | null = null;
   private suggestedPlanService: SuggestedPlanService | null = null;
-  private messService?: HelmMessService;
   private userTaskService?: HelmUserTaskService;
-  private messManager: MessManager | null = null;
   private readonly schedulerService: HelmSchedulerService | null;
   private readonly projectService: HelmProjectService | null;
   private readonly directoryService: HelmDirectoryService;
@@ -521,17 +515,6 @@ export class HelmControlService extends EventEmitter {
       source: 'system',
     });
     this.skillManager.registerSystemSkill({
-      id: 'sys-mess',
-      name: 'Mess Guide',
-      description: 'Agent-facing guidance for durable local project Mess. Fetch with skill_get(type: "mess").',
-      body: buildMessGuide(),
-      aiAmendable: false,
-      allProjects: true,
-      projectIds: [],
-      type: 'mess',
-      source: 'system',
-    });
-    this.skillManager.registerSystemSkill({
       id: 'sys-memorise',
       name: 'Memorising Guide',
       description: 'How to record durable project memories. Fetch with skill_get(type: "memorising").',
@@ -607,7 +590,7 @@ export class HelmControlService extends EventEmitter {
       })
       : null;
     this.projectService = projectStore
-      ? new HelmProjectService(projectStore, () => this.memoryManager, () => this.messManager)
+      ? new HelmProjectService(projectStore, () => this.memoryManager)
       : null;
     this.directoryService = new HelmDirectoryService(configLoader, sessionManager, planManager, projectStore);
     this.peerService = new HelmPeerService(() => this.peerLinkManager ?? undefined);
@@ -910,21 +893,6 @@ export class HelmControlService extends EventEmitter {
 
   getSuggestedPlanService(): SuggestedPlanService | null {
     return this.suggestedPlanService;
-  }
-
-  /** Wire the durable, authenticated-session-scoped Mess facade. */
-  setMessManager(manager: MessManager): void {
-    this.messManager = manager;
-    this.messService = new HelmMessService(manager, this.sessionManager);
-  }
-
-  getMessManager(): MessManager | null {
-    return this.messManager;
-  }
-
-  /** Deliver an app-owned Mess reminder without an inter-session envelope. */
-  sendSystemReminder(sessionRef: string, text: string, options?: { onVerification?: (verified: boolean) => void }): Promise<void> {
-    return this.sessionDelivery.sendSystemReminder(sessionRef, text, options);
   }
 
   /**
@@ -1427,30 +1395,6 @@ export class HelmControlService extends EventEmitter {
 
   unlinkMemory(sessionId: string, fromId: string, toId: string): boolean {
     return this.requireMemoryService().unlinkMemory(sessionId, fromId, toId);
-  }
-
-  // Mess (durable, authenticated-session-scoped project conversation)
-
-  private requireMessService(): HelmMessService {
-    if (!this.messService) throw new Error('Mess is not available: ProjectStore is not configured.');
-    return this.messService;
-  }
-
-  postMess(sessionId: string, text: string, targetSessionId?: string): { ok: true } {
-    if (targetSessionId) this.assertMayDeliver(sessionId, targetSessionId, { message: true });
-    return this.requireMessService().post(sessionId, text, targetSessionId);
-  }
-
-  checkMess(sessionId: string) {
-    return this.requireMessService().check(sessionId);
-  }
-
-  historyMess(sessionId: string, options: import('../session/mess-manager.js').MessHistoryOptions & { groupBy?: 'day' | 'month' }) {
-    return this.requireMessService().history(sessionId, options);
-  }
-
-  searchMess(sessionId: string, options: import('../session/mess-manager.js').MessSearchOptions & { groupBy?: 'day' | 'month' }) {
-    return this.requireMessService().search(sessionId, options);
   }
 
   addMemoryAttachment(
@@ -2529,7 +2473,7 @@ export class HelmControlService extends EventEmitter {
    *
    * Phase 1 (no handoverArtifactId) ALWAYS refuses: a restart destroys the
    * caller's own context, so the first call exists to be told the ritual —
-   * leave a mess pointer, write a handover artifact, come back with its id.
+   * message teammates, write a handover artifact, come back with its id.
    * Phase 2 proves the handover exists via the same ownership rule as every
    * other artifact read, and the artifact's latest content becomes the
    * self-resume prompt, so the relaunched app re-prompts this session with
@@ -2544,7 +2488,7 @@ export class HelmControlService extends EventEmitter {
     if (!handoverArtifactId) {
       throw new Error(
         'helm_restart refused — this is phase 1 of 2, and a restart destroys your own context. ' +
-          'Leave a handover first: (1) mess_post a short message pointing teammates at your handover doc, ' +
+          'Leave a handover first: (1) use session_send_text to point teammates at your handover doc, ' +
           '(2) artifact_create the handover itself — what was in flight, decisions made, the next concrete step — ' +
           '(3) call helm_restart again with handoverArtifactId set to that artifact id. ' +
           'Nothing has restarted yet.',

@@ -35,7 +35,6 @@ import {
   PANE_PLAN_DIRECTORIES,
   PANE_PLAN_SCREEN,
   PANE_MEMORIES,
-  PANE_MESS,
   PANE_TIMESHEET,
   PANE_QUICK_SPAWN,
   PANE_DRAFT,
@@ -94,7 +93,7 @@ describe('default Classic layout', () => {
           type: 'split',
           direction: 'vertical',
           children: [
-            { type: 'group', tabs: [PANE_TERMINAL, PANE_CHAT, PANE_ARTIFACTS, PANE_TIMESHEET, PANE_MESS, PANE_MEMORIES, PANE_PLAN_SCREEN, PANE_USER_TASKS, PANE_WALKTHROUGH], activeTab: PANE_TERMINAL },
+            { type: 'group', tabs: [PANE_TERMINAL, PANE_CHAT, PANE_ARTIFACTS, PANE_TIMESHEET, PANE_MEMORIES, PANE_PLAN_SCREEN, PANE_USER_TASKS, PANE_WALKTHROUGH], activeTab: PANE_TERMINAL },
             { type: 'group', tabs: [PANE_DRAFT, PANE_TODOS], activeTab: PANE_DRAFT },
           ],
         },
@@ -128,8 +127,8 @@ describe('active tab snapshots', () => {
 
     expect(findPaneGroup(restored.root, PANE_CHAT)?.activeTab).toBe(PANE_CHAT);
 
-    const closed = closePane(restored, PANE_MESS);
-    expect(applyActiveTabs(closed, [PANE_MESS, 'unknown-pane' as PaneId])).toBe(closed);
+    const closed = closePane(restored, PANE_DRAFT);
+    expect(applyActiveTabs(closed, [PANE_DRAFT, 'unknown-pane' as PaneId])).toBe(closed);
   });
 
   it('returns the original layout when the snapshot changes no active tabs', () => {
@@ -166,7 +165,6 @@ describe('edge dock layout', () => {
       PANE_CHAT,
       PANE_PLAN_SCREEN,
       PANE_MEMORIES,
-      PANE_MESS,
       PANE_USER_TASKS,
       PANE_WALKTHROUGH,
       PANE_TIMESHEET,
@@ -222,42 +220,42 @@ describe('movePane', () => {
       type: 'split',
       direction: 'horizontal',
       sizes: [0.5, 0.5],
-      children: [group([PANE_TERMINAL]), group([PANE_MESS])],
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT])],
     });
 
-    const next = movePane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'center' });
+    const next = movePane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'center' });
 
     // The emptied group is cleaned up and the single-child split collapses.
-    expect(next.root).toEqual({ type: 'group', tabs: [PANE_TERMINAL, PANE_MESS], activeTab: PANE_MESS });
+    expect(next.root).toEqual({ type: 'group', tabs: [PANE_TERMINAL, PANE_DRAFT], activeTab: PANE_DRAFT });
     expect(layout.root.type).toBe('split'); // input untouched
   });
 
   it('splits a new group before/after the target for edge drops', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS]));
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT]));
 
-    const right = movePane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'right' });
+    const right = movePane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'right' });
     expect(right.root).toEqual({
       type: 'split',
       direction: 'horizontal',
       sizes: [0.5, 0.5],
-      children: [group([PANE_TERMINAL]), group([PANE_MESS])],
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT])],
     });
 
-    const top = movePane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'top' });
+    const top = movePane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'top' });
     expect(top.root).toMatchObject({
       type: 'split',
       direction: 'vertical',
-      children: [group([PANE_MESS]), group([PANE_TERMINAL])],
+      children: [group([PANE_DRAFT]), group([PANE_TERMINAL])],
     });
   });
 
   it('restores a closed pane by moving it back into the tree', () => {
-    const layout = layoutOf(group([PANE_TERMINAL]), [PANE_MESS]);
+    const layout = layoutOf(group([PANE_TERMINAL]), [PANE_DRAFT]);
 
-    const next = movePane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'center' });
+    const next = movePane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'center' });
 
     expect(next.closed).toEqual([]);
-    expect(listPanes(next.root)).toEqual([PANE_TERMINAL, PANE_MESS]);
+    expect(listPanes(next.root)).toEqual([PANE_TERMINAL, PANE_DRAFT]);
   });
 
   it('rejects unknown panes, unknown targets and self-drops', () => {
@@ -277,23 +275,23 @@ describe('movePane', () => {
 
 describe('dockPaneToEdge', () => {
   it('moves the rest of the tree aside and gives the pane the outer-edge share', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS]));
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT]));
 
-    const left = dockPaneToEdge(layout, PANE_MESS, 'left');
+    const left = dockPaneToEdge(layout, PANE_DRAFT, 'left');
     expect(left.root).toEqual({
       type: 'split',
       direction: 'horizontal',
       sizes: [OUTER_EDGE_RATIO, 1 - OUTER_EDGE_RATIO],
-      children: [group([PANE_MESS]), group([PANE_TERMINAL])],
+      children: [group([PANE_DRAFT]), group([PANE_TERMINAL])],
     });
 
-    const bottom = dockPaneToEdge(layout, PANE_MESS, 'bottom');
+    const bottom = dockPaneToEdge(layout, PANE_DRAFT, 'bottom');
     expect(bottom.root).toMatchObject({
       type: 'split',
       direction: 'vertical',
-      children: [group([PANE_TERMINAL]), group([PANE_MESS])],
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT])],
     });
-    expect(layout.root).toEqual(group([PANE_TERMINAL, PANE_MESS])); // input untouched
+    expect(layout.root).toEqual(group([PANE_TERMINAL, PANE_DRAFT])); // input untouched
   });
 
   it('flattens into an existing same-direction root instead of nesting', () => {
@@ -301,20 +299,20 @@ describe('dockPaneToEdge', () => {
       type: 'split',
       direction: 'horizontal',
       sizes: [0.5, 0.5],
-      children: [group([PANE_TERMINAL]), group([PANE_MESS])],
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT])],
     });
 
-    const next = dockPaneToEdge(layout, PANE_MESS, 'right');
+    const next = dockPaneToEdge(layout, PANE_DRAFT, 'right');
     expect(next.root.type).toBe('split');
     expect((next.root as DockSplitNode).children).toHaveLength(2);
-    expect(listPanes(next.root)).toEqual([PANE_TERMINAL, PANE_MESS]);
+    expect(listPanes(next.root)).toEqual([PANE_TERMINAL, PANE_DRAFT]);
   });
 
   it('restores a closed pane straight to an edge', () => {
-    const layout = layoutOf(group([PANE_TERMINAL]), [PANE_MESS]);
-    const next = dockPaneToEdge(layout, PANE_MESS, 'top');
+    const layout = layoutOf(group([PANE_TERMINAL]), [PANE_DRAFT]);
+    const next = dockPaneToEdge(layout, PANE_DRAFT, 'top');
     expect(next.closed).toEqual([]);
-    expect(listPanes(next.root)).toEqual([PANE_MESS, PANE_TERMINAL]);
+    expect(listPanes(next.root)).toEqual([PANE_DRAFT, PANE_TERMINAL]);
   });
 
   it('rejects unknown panes, unknown sides and the last remaining pane', () => {
@@ -330,17 +328,17 @@ describe('drop validity', () => {
     type: 'split',
     direction: 'horizontal',
     sizes: [0.5, 0.5],
-    children: [group([PANE_TERMINAL, PANE_MESS]), group([PANE_ARTIFACTS])],
+    children: [group([PANE_TERMINAL, PANE_DRAFT]), group([PANE_ARTIFACTS])],
   });
 
   it('accepts a real move and rejects impossible or no-op drops', () => {
-    expect(canDropPane(layout, PANE_MESS, { paneId: PANE_ARTIFACTS, zone: 'center' })).toBe(true);
-    expect(canDropPane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'right' })).toBe(true);
+    expect(canDropPane(layout, PANE_DRAFT, { paneId: PANE_ARTIFACTS, zone: 'center' })).toBe(true);
+    expect(canDropPane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'right' })).toBe(true);
     // Already tabbed with the target — re-tabbing changes nothing.
-    expect(canDropPane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'center' })).toBe(false);
-    expect(canDropPane(layout, PANE_MESS, { paneId: PANE_MESS, zone: 'center' })).toBe(false);
+    expect(canDropPane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'center' })).toBe(false);
+    expect(canDropPane(layout, PANE_DRAFT, { paneId: PANE_DRAFT, zone: 'center' })).toBe(false);
     expect(canDropPane(layout, 'nope', { paneId: PANE_TERMINAL, zone: 'center' })).toBe(false);
-    expect(canDropPane(layout, PANE_MESS, { paneId: PANE_TERMINAL, zone: 'middle' as never })).toBe(false);
+    expect(canDropPane(layout, PANE_DRAFT, { paneId: PANE_TERMINAL, zone: 'middle' as never })).toBe(false);
     expect(canDropPane(layout, PANE_SCHEDULER, { paneId: PANE_TERMINAL, zone: 'center' })).toBe(false);
   });
 
@@ -348,49 +346,49 @@ describe('drop validity', () => {
     const solo = layoutOf(group([PANE_TERMINAL]));
     expect(canDropPane(solo, PANE_TERMINAL, { paneId: PANE_TERMINAL, zone: 'right' })).toBe(false);
     expect(canDockPaneToEdge(solo, PANE_TERMINAL, 'left')).toBe(false);
-    expect(canDockPaneToEdge(layout, PANE_MESS, 'left')).toBe(true);
-    expect(canDockPaneToEdge(layout, PANE_MESS, 'middle' as never)).toBe(false);
+    expect(canDockPaneToEdge(layout, PANE_DRAFT, 'left')).toBe(true);
+    expect(canDockPaneToEdge(layout, PANE_DRAFT, 'middle' as never)).toBe(false);
   });
 });
 
 describe('tab operations', () => {
   it('reorders a tab within its group', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS, PANE_PLAN_SCREEN], PANE_TERMINAL));
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT, PANE_PLAN_SCREEN], PANE_TERMINAL));
     const next = reorderTab(layout, PANE_PLAN_SCREEN, 0);
     expect(findPaneGroup(next.root, PANE_TERMINAL)?.tabs)
-      .toEqual([PANE_PLAN_SCREEN, PANE_TERMINAL, PANE_MESS]);
+      .toEqual([PANE_PLAN_SCREEN, PANE_TERMINAL, PANE_DRAFT]);
     expect(findPaneGroup(next.root, PANE_TERMINAL)?.activeTab).toBe(PANE_TERMINAL);
   });
 
   it('clamps a reorder index instead of dropping the tab', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS]));
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT]));
     expect(findPaneGroup(reorderTab(layout, PANE_TERMINAL, 99).root, PANE_TERMINAL)?.tabs)
-      .toEqual([PANE_MESS, PANE_TERMINAL]);
+      .toEqual([PANE_DRAFT, PANE_TERMINAL]);
     expect(canReorderTab(layout, PANE_TERMINAL, 99)).toBe(true);
     expect(canReorderTab(layout, PANE_TERMINAL, 0)).toBe(false);
     expect(canReorderTab(layout, 'missing', 0)).toBe(false);
   });
 
   it('activates a tab only within its own group', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS], PANE_TERMINAL));
-    expect(findPaneGroup(setActiveTab(layout, PANE_MESS).root, PANE_MESS)?.activeTab).toBe(PANE_MESS);
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT], PANE_TERMINAL));
+    expect(findPaneGroup(setActiveTab(layout, PANE_DRAFT).root, PANE_DRAFT)?.activeTab).toBe(PANE_DRAFT);
     expect(() => setActiveTab(layout, PANE_ARTIFACTS)).toThrow(/unknown pane/i);
   });
 });
 
 describe('close and restore', () => {
   it('closes a pane, picks a new active tab, and records it as recoverable', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS], PANE_MESS));
-    const next = closePane(layout, PANE_MESS);
-    expect(next.closed).toEqual([PANE_MESS]);
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT], PANE_DRAFT));
+    const next = closePane(layout, PANE_DRAFT);
+    expect(next.closed).toEqual([PANE_DRAFT]);
     expect(next.root).toEqual(group([PANE_TERMINAL], PANE_TERMINAL));
   });
 
   it('selects the next tab, then the previous tab, when closing the active tab', () => {
-    const layout = layoutOf(group([PANE_TERMINAL, PANE_MESS, PANE_PLAN_SCREEN], PANE_MESS));
-    expect(findPaneGroup(closePane(layout, PANE_MESS).root, PANE_TERMINAL)?.activeTab).toBe(PANE_PLAN_SCREEN);
-    const lastActive = layoutOf(group([PANE_TERMINAL, PANE_MESS], PANE_MESS));
-    expect(findPaneGroup(closePane(lastActive, PANE_MESS).root, PANE_TERMINAL)?.activeTab).toBe(PANE_TERMINAL);
+    const layout = layoutOf(group([PANE_TERMINAL, PANE_DRAFT, PANE_PLAN_SCREEN], PANE_DRAFT));
+    expect(findPaneGroup(closePane(layout, PANE_DRAFT).root, PANE_TERMINAL)?.activeTab).toBe(PANE_PLAN_SCREEN);
+    const lastActive = layoutOf(group([PANE_TERMINAL, PANE_DRAFT], PANE_DRAFT));
+    expect(findPaneGroup(closePane(lastActive, PANE_DRAFT).root, PANE_TERMINAL)?.activeTab).toBe(PANE_TERMINAL);
   });
 
   it('can close the final pane into the canonical empty root', () => {
@@ -439,16 +437,16 @@ describe('close and restore', () => {
   });
 
   it('restores a centre-homed view into the centre group, never a dock', () => {
-    const layout = closePane(edgeDockLayout(), PANE_MESS);
-    const restored = restorePane(layout, PANE_MESS);
-    expect(findDockSideOf(restored.root, PANE_MESS)).toBeNull();
-    expect(findPaneGroup(restored.root, PANE_MESS)?.tabs).toContain(PANE_TERMINAL);
+    const layout = closePane(edgeDockLayout(), PANE_TIMESHEET);
+    const restored = restorePane(layout, PANE_TIMESHEET);
+    expect(findDockSideOf(restored.root, PANE_TIMESHEET)).toBeNull();
+    expect(findPaneGroup(restored.root, PANE_TIMESHEET)?.tabs).toContain(PANE_TERMINAL);
   });
 
   it('refuses to restore or move a pane that is not closed', () => {
     const layout = edgeDockLayout();
     expect(() => restorePane(layout, PANE_ARTIFACTS)).toThrow(/not closed/i);
-    expect(() => movePane(layoutOf(group([PANE_TERMINAL])), PANE_MESS, {
+    expect(() => movePane(layoutOf(group([PANE_TERMINAL])), PANE_DRAFT, {
       paneId: PANE_TERMINAL,
       zone: 'center',
     })).toThrow(/neither docked nor closed/i);
@@ -462,8 +460,8 @@ describe('close and restore', () => {
   });
 
   it('rejects an explicit restore target that is not live', () => {
-    const layout = closePane(closePane(edgeDockLayout(), PANE_ARTIFACTS), PANE_MESS);
-    expect(() => restorePane(layout, PANE_ARTIFACTS, { paneId: PANE_MESS, zone: 'center' })).toThrow(/not docked/i);
+    const layout = closePane(closePane(edgeDockLayout(), PANE_ARTIFACTS), PANE_DRAFT);
+    expect(() => restorePane(layout, PANE_ARTIFACTS, { paneId: PANE_DRAFT, zone: 'center' })).toThrow(/not docked/i);
     expect(() => restorePane(layout, PANE_ARTIFACTS, { paneId: 'nope', zone: 'center' })).toThrow(/unknown pane/i);
   });
 
@@ -561,10 +559,10 @@ describe('split resizing', () => {
           type: 'split',
           direction: 'vertical',
           sizes: [0.25, 0.75],
-          children: [group([PANE_MESS]), group([PANE_PLAN_SCREEN])],
+          children: [group([PANE_DRAFT]), group([PANE_PLAN_SCREEN])],
         },
       ],
-    }, DOCK_PANES.filter(pane => ![PANE_TERMINAL, PANE_MESS, PANE_PLAN_SCREEN].includes(pane.id)).map(pane => pane.id));
+    }, DOCK_PANES.filter(pane => ![PANE_TERMINAL, PANE_DRAFT, PANE_PLAN_SCREEN].includes(pane.id)).map(pane => pane.id));
 
     const next = resizeSplit(layout, [1], [0.7, 0.3]);
 
@@ -584,8 +582,8 @@ describe('split resizing', () => {
       type: 'split',
       direction: 'horizontal',
       sizes: [0.5, 0.5],
-      children: [group([PANE_TERMINAL]), group([PANE_MESS])],
-    }, DOCK_PANES.filter(pane => ![PANE_TERMINAL, PANE_MESS].includes(pane.id)).map(pane => pane.id));
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT])],
+    }, DOCK_PANES.filter(pane => ![PANE_TERMINAL, PANE_DRAFT].includes(pane.id)).map(pane => pane.id));
 
     const sizes = resizeSplit(layout, [], [0, Number.NaN]).root;
     expect(sizes).toMatchObject({ type: 'split' });
@@ -660,12 +658,12 @@ describe('normalizeNode', () => {
           type: 'split',
           direction: 'horizontal',
           sizes: [0.5, 0.5],
-          children: [group([PANE_MESS]), group([PANE_PLAN_SCREEN])],
+          children: [group([PANE_DRAFT]), group([PANE_PLAN_SCREEN])],
         },
       ],
     };
     const flat = normalizeNode(node) as DockSplitNode;
-    expect(flat.children).toEqual([group([PANE_TERMINAL]), group([PANE_MESS]), group([PANE_PLAN_SCREEN])]);
+    expect(flat.children).toEqual([group([PANE_TERMINAL]), group([PANE_DRAFT]), group([PANE_PLAN_SCREEN])]);
     expect(flat.sizes).toEqual([0.5, 0.25, 0.25]);
   });
 
@@ -674,7 +672,7 @@ describe('normalizeNode', () => {
       type: 'split',
       direction: 'vertical',
       sizes: [3, -1],
-      children: [group([PANE_TERMINAL]), group([PANE_MESS])],
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT])],
     };
     const out = normalizeNode(node) as DockSplitNode;
     expect(out.sizes.every(size => size > 0)).toBe(true);
@@ -682,7 +680,7 @@ describe('normalizeNode', () => {
   });
 
   it('repairs an activeTab that is not in the group', () => {
-    expect(normalizeNode(group([PANE_TERMINAL], PANE_MESS))).toEqual(group([PANE_TERMINAL], PANE_TERMINAL));
+    expect(normalizeNode(group([PANE_TERMINAL], PANE_DRAFT))).toEqual(group([PANE_TERMINAL], PANE_TERMINAL));
   });
 
   it('returns null when the whole subtree is empty', () => {
@@ -694,7 +692,7 @@ describe('normalizeNode', () => {
       type: 'split',
       direction: 'horizontal',
       sizes: [Number.NaN, 0, -1],
-      children: [group([PANE_TERMINAL]), group([PANE_MESS]), group([PANE_PLAN_SCREEN])],
+      children: [group([PANE_TERMINAL]), group([PANE_DRAFT]), group([PANE_PLAN_SCREEN])],
     };
     const out = normalizeNode(node) as DockSplitNode;
     expect(out.sizes.every(size => size > 0)).toBe(true);
@@ -704,7 +702,7 @@ describe('normalizeNode', () => {
   it('detects panes hidden by an ancestor dock', () => {
     const node: DockNode = { type: 'dock', side: 'left', mode: 'hidden', child: group([PANE_TERMINAL]) };
     expect(isPaneHidden(node, PANE_TERMINAL)).toBe(true);
-    expect(isPaneHidden(node, PANE_MESS)).toBe(false);
+    expect(isPaneHidden(node, PANE_DRAFT)).toBe(false);
   });
 
   it('excludes both autohide and hidden descendants from the focus walk', () => {
@@ -715,7 +713,7 @@ describe('normalizeNode', () => {
       children: [
         group([PANE_TERMINAL]),
         { type: 'dock', side: 'right', mode: 'autohide', child: group([PANE_ARTIFACTS]) },
-        { type: 'dock', side: 'left', mode: 'hidden', child: group([PANE_MESS]) },
+        { type: 'dock', side: 'left', mode: 'hidden', child: group([PANE_DRAFT]) },
       ],
     };
     expect(listFocusablePanes(node)).toEqual([PANE_TERMINAL]);
@@ -752,7 +750,7 @@ describe('validateLayout', () => {
     ['unknown node type', { version: DOCK_LAYOUT_VERSION, root: { type: 'floating' }, closed: [] }],
     ['bad split arity', {
       version: DOCK_LAYOUT_VERSION,
-      root: { type: 'split', direction: 'horizontal', sizes: [1], children: [group([PANE_TERMINAL]), group([PANE_MESS])] },
+      root: { type: 'split', direction: 'horizontal', sizes: [1], children: [group([PANE_TERMINAL]), group([PANE_DRAFT])] },
       closed: [],
     }],
     ['bad dock side', {
@@ -762,13 +760,13 @@ describe('validateLayout', () => {
     }],
     ['negative split ratio', {
       version: DOCK_LAYOUT_VERSION,
-      root: { type: 'split', direction: 'horizontal', sizes: [-0.1, 1.1], children: [group([PANE_TERMINAL]), group([PANE_MESS])] },
-      closed: DOCK_PANES.filter(p => ![PANE_TERMINAL, PANE_MESS].includes(p.id)).map(p => p.id),
+      root: { type: 'split', direction: 'horizontal', sizes: [-0.1, 1.1], children: [group([PANE_TERMINAL]), group([PANE_DRAFT])] },
+      closed: DOCK_PANES.filter(p => ![PANE_TERMINAL, PANE_DRAFT].includes(p.id)).map(p => p.id),
     }],
     ['split ratios do not sum to one', {
       version: DOCK_LAYOUT_VERSION,
-      root: { type: 'split', direction: 'horizontal', sizes: [0.4, 0.4], children: [group([PANE_TERMINAL]), group([PANE_MESS])] },
-      closed: DOCK_PANES.filter(p => ![PANE_TERMINAL, PANE_MESS].includes(p.id)).map(p => p.id),
+      root: { type: 'split', direction: 'horizontal', sizes: [0.4, 0.4], children: [group([PANE_TERMINAL]), group([PANE_DRAFT])] },
+      closed: DOCK_PANES.filter(p => ![PANE_TERMINAL, PANE_DRAFT].includes(p.id)).map(p => p.id),
     }],
   ])('rejects a malformed layout: %s', (_label, bad) => {
     expect(() => validateLayout(bad)).toThrow();
@@ -785,6 +783,20 @@ describe('validateLayout', () => {
     expect(() => validateLayout(layoutOf(group([PANE_TERMINAL]), [PANE_TERMINAL]))).toThrow(/duplicate/i);
   });
 
+  it('prunes the retired Mess pane from a saved layout and preserves the remaining tabs', () => {
+    const open = [PANE_TERMINAL, PANE_CHAT, 'mess'];
+    const saved = {
+      version: DOCK_LAYOUT_VERSION,
+      root: group(open, 'mess'),
+      closed: DOCK_PANES.filter(pane => !open.includes(pane.id)).map(pane => pane.id),
+    };
+
+    const loaded = validateLayout(saved);
+
+    expect(loaded.root).toEqual(group([PANE_TERMINAL, PANE_CHAT], PANE_TERMINAL));
+    expect(loaded.closed).not.toContain('mess');
+  });
+
   it('rejects unknown pane ids', () => {
     expect(() => validateLayout(layoutOf(group(['mystery-pane'])))).toThrow(/unknown pane/i);
   });
@@ -797,7 +809,7 @@ describe('validateLayout', () => {
     const raw = JSON.parse(JSON.stringify(edgeDockLayout())) as any;
     const parsed = validateLayout(raw);
     const parsedTerminalTabs = findPaneGroup(parsed.root, PANE_TERMINAL)?.tabs;
-    raw.closed.push(PANE_MESS);
+    raw.closed.push(PANE_DRAFT);
     raw.root.children[1].tabs.push(PANE_ARTIFACTS);
     raw.root.children[1].tabs.splice(0, 1);
     expect(parsed.closed).toEqual([]);

@@ -9,9 +9,9 @@ import {
   serializeDockLayout,
   serializeDockWorkspace,
 } from '../renderer/dock-persistence';
-import { createDefaultLayout, listPanes } from '../renderer/dock-layout';
+import { createDefaultLayout, findPaneGroup, listPanes } from '../renderer/dock-layout';
 import { edgeDockLayout } from './helpers/dock-fixtures';
-import { PANE_ARTIFACTS, PANE_CHAT, PANE_MESS } from '../renderer/dock-types';
+import { PANE_ARTIFACTS, PANE_CHAT } from '../renderer/dock-types';
 
 function storage(values: Record<string, string>) {
   return {
@@ -81,13 +81,13 @@ describe('dock persistence', () => {
     expect(payload.sessionTabs.sessionA).not.toBe(sessionTabs.sessionA);
   });
 
-  it('keeps a saved layout from before a pane existed, offering the new pane as closed', () => {
-    const older = JSON.parse(JSON.stringify(createDefaultLayout(), (key, value) =>
-      key === 'tabs' && Array.isArray(value) ? value.filter((id: string) => id !== PANE_MESS) : value));
-    const result = loadDockLayout(older);
+  it('loads a saved layout while pruning the retired Mess pane', () => {
+    const saved = JSON.parse(JSON.stringify(createDefaultLayout()));
+    findPaneGroup(saved.root, PANE_CHAT)!.tabs.push('mess');
+    const result = loadDockLayout(saved);
 
     expect(result.source).toBe('persisted');
-    expect(result.layout.closed).toEqual([...createDefaultLayout().closed, PANE_MESS]);
+    expect(result.layout).toEqual(createDefaultLayout());
   });
 
   it('falls back to the Classic layout for an unsupported version', () => {

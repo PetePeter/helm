@@ -206,7 +206,7 @@ describe('MobileGate — hard deny', () => {
     // takes no session argument, so from the mobile: proxy they address nothing
     // the user meant. Refusing is the honest answer; dispatching would return an
     // empty artifact list that reads as "your artifacts are gone".
-    for (const tool of ['artifact_list', 'artifact_show', 'memory_search', 'mess_check']) {
+    for (const tool of ['artifact_list', 'artifact_show', 'memory_search']) {
       expect(isMobileUnreachableTool(tool)).toBe(true);
       await expect(gate.handle(deviceId, tool, { id: 'a1' })).rejects.toThrow(MOBILE_DENY_MESSAGE);
     }
@@ -384,6 +384,22 @@ describe('MobileGate — permitted-tool discovery', () => {
     await expect(gate.handle(deviceId, 'context_get', { id: 'legacy' })).rejects.toMatchObject({
       code: -32000,
       message: 'Unknown tool: context_get',
+    });
+  });
+
+  it('returns an ordinary unknown-tool error when an older phone calls a retired Mess tool', async () => {
+    const { gate, deviceId } = build(['mess_check'], {
+      dispatchImpl: (method, params, ctx) => callMcpTool(
+        {} as Parameters<typeof callMcpTool>[0],
+        method,
+        params as Record<string, unknown>,
+        ctx,
+      ),
+    });
+
+    await expect(gate.handle(deviceId, 'mess_check', {})).rejects.toMatchObject({
+      code: -32000,
+      message: 'Unknown tool: mess_check',
     });
   });
 

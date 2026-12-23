@@ -10,7 +10,6 @@ import { ProfileRuntimeRegistry } from '../session/profile-runtime-registry.js';
 import type { StateDetector } from '../session/state-detector.js';
 import { AutoFreezer } from '../session/auto-freezer.js';
 import { KeepWarmer } from '../session/keep-warmer.js';
-import { MessNotifier } from '../session/mess-notifier.js';
 import { SessionContextUsageTracker } from '../session/session-context-usage-tracker.js';
 import { SessionQuotaUsageTracker } from '../session/session-quota-usage-tracker.js';
 import { createQuotaHistoryStore } from '../session/quota-history-persistence.js';
@@ -82,7 +81,6 @@ export class ProfileRuntimeComposition {
   readonly quotaLedgers = new Map<string, QuotaLedger>();
   readonly autoFreezers = new Map<string, AutoFreezer>();
   readonly keepWarmers = new Map<string, KeepWarmer>();
-  readonly messNotifiers = new Map<string, MessNotifier>();
   readonly subagentIngestors = new Map<string, SubagentTokenIngest>();
 
   private readonly deliveryServices = new Map<string, HelmSessionDeliveryService>();
@@ -283,20 +281,6 @@ export class ProfileRuntimeComposition {
 
       const delivery = this.deliveryServices.get(userProfileId)!;
       this.registerStartupPromptWatcher(runtime, hookReceiver, notificationManager, delivery);
-      this.messNotifiers.set(userProfileId, new MessNotifier(
-        runtime.messManager,
-        runtime.sessionManager,
-        stateDetector,
-        delivery,
-        sessionId => this.ptyManager.has(sessionId),
-        sessionId => {
-          const session = runtime.sessionManager.getSession(sessionId);
-          if (session?.comfyUiTool) return false;
-          const entry = runtime.configLoader.getCliTypeEntry(session?.cliType ?? '');
-          return entry?.messReminders !== false && (!entry?.api || entry.api.allowedTools.includes('mess_check'));
-        },
-      ));
-
       const syncSessionFreeze = (session: { id: string; frozen?: boolean }) => {
         stateDetector.setSessionFrozen(session.id, session.frozen === true);
       };
@@ -510,7 +494,6 @@ export class ProfileRuntimeComposition {
     for (const ledger of this.quotaLedgers.values()) ledger.flush();
     for (const freezer of this.autoFreezers.values()) freezer.dispose();
     for (const warmer of this.keepWarmers.values()) warmer.dispose();
-    for (const notifier of this.messNotifiers.values()) notifier.dispose();
     for (const handover of this.handoverDeliveries.values()) handover.dispose();
     this.subagentIngestors.clear();
     for (const runtime of this.registry.all()) runtime.dispose();
@@ -532,7 +515,6 @@ export class ProfileRuntimeComposition {
     this.quotaLedgers.get(userProfileId)?.flush();
     this.autoFreezers.get(userProfileId)?.dispose();
     this.keepWarmers.get(userProfileId)?.dispose();
-    this.messNotifiers.get(userProfileId)?.dispose();
     this.handoverDeliveries.get(userProfileId)?.dispose();
     const runtime = this.registry.getRequiredRuntime(userProfileId);
     runtime.dispose();
@@ -542,7 +524,6 @@ export class ProfileRuntimeComposition {
     this.quotaLedgers.delete(userProfileId);
     this.autoFreezers.delete(userProfileId);
     this.keepWarmers.delete(userProfileId);
-    this.messNotifiers.delete(userProfileId);
     this.handoverDeliveries.delete(userProfileId);
     this.chatServices.delete(userProfileId);
     this.subagentIngestors.delete(userProfileId);

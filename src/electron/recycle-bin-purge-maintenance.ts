@@ -64,7 +64,6 @@ export class RecycleBinPurgeMaintenance {
   private purge(runtime: ProfileRuntime, job: RecycleBinPurgeJob): void {
     const { sessionId } = job.entry;
     runtime.memoryManager.purgeSession(sessionId);
-    runtime.messManager.onSessionClosed(sessionId, job.kind);
     this.options.chatJournal?.pruneSession(sessionId, true);
     runtime.artifactManager.clearSession(sessionId, true);
     runtime.draftManager.clearSession(sessionId, true);

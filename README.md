@@ -32,7 +32,7 @@ That's Helm: **a mission-control desktop app for people who run more AI coding a
 | 🖥️ **Every CLI, one cockpit** | Claude Code, Codex, Copilot CLI, Gemini and any shell run as embedded terminals, with live activity dots and 5-line previews of every session at a glance. |
 | 📱 **Pocket command center** | The Android companion has chat, plans, artifacts, push alerts and **live voice calls** with any session. You can also call **"Helm"**, an operator that routes your request to the right agent. |
 | 🧠 **Agents with a memory** | A project **knowledge graph** that agents write to and recall from automatically, plus nightly **"dreams"** that tidy it and research ideas while you sleep. |
-| 🤝 **Agents that work as a team** | Over Helm's MCP server, agents message each other, claim **plan DAG** items, post to a shared project log ("Mess"), and hand work to fresh workers. |
+| 🤝 **Agents that work as a team** | Over Helm's MCP server, agents message each other directly with `session_send_text`, claim **plan DAG** items, and hand work to fresh workers. |
 | 🌐 **Fleet** | Pair your desktop, laptop and server, then drive sessions on any machine from any other. Pairing uses SAS codes over TLS, and peers can never pose as a local session. |
 | 🛰️ **Event-driven agents** | Cron schedules, terminal-pattern rules and **MQTT triggers** (Home Assistant, sensors, phone systems) start or nudge agents when the world changes. |
 | ⏱️ **Agents that keep promises** | Every session pins a **mission**, a live **todo** list and an **ETA**. Helm scores each estimate, learns your agents' real pace, and tracks your timesheet and token spend. |
@@ -487,10 +487,10 @@ See [fleet.md](docs/fleet.md) for the transport, pairing protocol and security m
 
 Sessions store durable project knowledge as small linked memories through the Helm MCP `memory_*` tools. Each memory holds one idea, and Helm links related ones, so search returns precise hits.
 
-1. **Settings → Auto memory** — control hints about related memories and reminders to save ideas. Inspect or reset suggestion learning here.
-2. **Settings → Dreaming** — every project gets a disabled daily "dream", a scheduled run that prunes, merges and sharpens that project's memories and turns existing session-bound notes into project knowledge. Enable a project's row and set its CLI and time; the header controls apply to every row. All projects share one editable prompt, and each row can add a project-specific addendum. A dream posts its results to the project's mess channel and closes itself.
+1. **Settings → Skills → Suggestion learning** — inspect and reset learned skill suggestion usage.
+2. **Settings → Dreaming** — every project gets a disabled daily "dream", a scheduled run that prunes, merges and sharpens that project's memories and turns existing session-bound notes into project knowledge. Enable a project's row and set its CLI and time; the header controls apply to every row. All projects share one editable prompt, and each row can add a project-specific addendum. A dream maintains the project's memories, may send a one-line summary in Chat, and closes itself.
 
-See [docs/memory.md](docs/memory.md), [docs/auto-memory.md](docs/auto-memory.md) and [docs/dreaming.md](docs/dreaming.md).
+See [docs/memory.md](docs/memory.md) and [docs/dreaming.md](docs/dreaming.md).
 
 ## Missions, Todos, ETAs & Handover
 
@@ -586,7 +586,6 @@ User-facing docs are in `docs/`:
 | [apk-distribution.md](docs/apk-distribution.md) | Versioned Android APK release and signature verification |
 | [session-freeze.md](docs/session-freeze.md) | Prompt-cache status, session freezing, and keep-warm controls |
 | [memory.md](docs/memory.md) | Memory knowledge graph — links, ranking, cross-project search |
-| [auto-memory.md](docs/auto-memory.md) | Memory hints, idea prompts and suggestion learning |
 | [dreaming.md](docs/dreaming.md) | Scheduled memory-maintenance dreams and the Settings → Dreaming page |
 | [mission-statement.md](docs/mission-statement.md) | Per-session pinned mission |
 | [todos.md](docs/todos.md) | Per-session todo list, including items waiting on the user |

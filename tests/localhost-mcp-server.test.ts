@@ -317,7 +317,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
     expect(appVisibilityTool!.description).toContain('screen-lock');
     expect(restartHelmTool!.description).toContain('restart');
     expect(restartHelmTool!.description).toContain('handoverArtifactId');
-    expect(restartHelmTool!.description).toContain('mess_post');
+    expect(restartHelmTool!.description).toContain('session_send_text');
     expect(restartHelmTool!.inputSchema.required).toEqual([]);
     expect(skillsUpdateTool!.inputSchema.properties.aiAmendable).toEqual({ type: 'boolean' });
     expect(skillsUpdateTool!.inputSchema.properties.projectIds).toEqual({ type: 'array', items: { type: 'string' } });
@@ -440,7 +440,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       (_callerSessionId: string, handoverArtifactId: string | undefined) => {
         if (handoverArtifactId !== undefined) return { sessionsClosed: 0, resume: true };
         throw new Error(
-          'helm_restart refused — phase 1 of 2. mess_post a pointer, artifact_create the handover, ' +
+          'helm_restart refused — phase 1 of 2. session_send_text a pointer, artifact_create the handover, ' +
           'then re-call with handoverArtifactId. Nothing has restarted yet.',
         );
       },
@@ -465,7 +465,7 @@ function adminServer(service: HelmControlService): LocalhostMcpServer {
       'X-Helm-Session-Id': 'sender-1',
     });
     const json = await response.json();
-    expect(json.error.message).toContain('mess_post');
+    expect(json.error.message).toContain('session_send_text');
     expect(json.error.message).toContain('artifact_create');
     expect(json.error.message).toContain('handoverArtifactId');
     // The absent argument must reach the service as undefined, never coerced.

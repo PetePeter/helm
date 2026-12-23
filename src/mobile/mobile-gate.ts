@@ -109,8 +109,8 @@ const RESTART_GRANT = 'helm_restart';
  * These families resolve their subject from `authContext.sessionId` alone — they
  * take no session argument at all (see every `requireCallerSession` call site in
  * `mcp/tools/dispatcher.ts`). A phone's identity is the synthetic
- * `mobile:<deviceId>` proxy, which deliberately owns no artifacts, no memories
- * and no mess thread, so these can only ever address the proxy's OWN empty data.
+ * `mobile:<deviceId>` proxy, which deliberately owns no artifacts or memories,
+ * so these can only ever address the proxy's OWN empty data.
  *
  * That makes them worse than denied. `artifact_list` from a phone does not fail —
  * it SUCCEEDS with an empty array, and a user who can see three artifacts on the
@@ -126,7 +126,6 @@ const RESTART_GRANT = 'helm_restart';
 export const MOBILE_UNREACHABLE_TOOL_PREFIXES: readonly string[] = [
   'artifact_',
   'memory_',
-  'mess_',
 ];
 
 /** Whether `tool` is structurally unreachable for a phone. */

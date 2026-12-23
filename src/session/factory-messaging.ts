@@ -1,10 +1,10 @@
 /**
  * The factory's messaging boundary, in ONE function every inter-session send path
- * asks (send text/input, clear/compact, drafts, Mess pokes).
+ * asks (send text/input, clear/compact, drafts).
  *
  * A factory is sealed both ways: nothing outside may talk in, and its members may
- * not talk out, with one door for messages only (`{ message: true }`: send text or raw input, drafts, a
- * Mess poke): a session outside every factory may message any factory's factory manager, and
+ * not talk out, with one door for messages only (`{ message: true }`: send text or raw input, drafts):
+ * a session outside every factory may message any factory's factory manager, and
  * that manager may message any session outside every factory (the user's call: it starts conversations too); factory managers of different factories may message each other. Control (clear, close, rename...) keeps the full seal. Inside, role sessions speak freely; an attached ad hoc session (the
  * user's own way to reach the managers) may address only the factory manager or a
  * sequence manager, and only a manager may answer one: attached ad hoc and manager are the
@@ -55,7 +55,7 @@ export function canDeliver(
     // Factory managers coordinate cross-factory dependencies directly, without a relay.
     if (options.message && sender.factoryRoleId === FACTORY_MANAGER_ROLE_ID && target.factoryRoleId === FACTORY_MANAGER_ROLE_ID) return ALLOWED;
     if (target.factoryId) {
-      return deny(`"${target.name}" works in factory ${factoryName(target.factoryId)}: only its factory manager is reachable from outside factory ${factoryName(target.factoryId)}, and only by message (session_send_text, session_send_input, a draft, a Mess poke).`);
+      return deny(`"${target.name}" works in factory ${factoryName(target.factoryId)}: only its factory manager is reachable from outside factory ${factoryName(target.factoryId)}, and only by message (session_send_text, session_send_input, or a draft).`);
     }
     return deny(`You work in factory ${factoryName(sender.factoryId!)} and may only message sessions inside it ("${target.name}" is outside).`);
   }

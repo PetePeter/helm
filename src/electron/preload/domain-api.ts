@@ -19,14 +19,12 @@ import type { ArtifactAttachment } from '../../types/artifact-attachment.js';
 import type { Draft, DraftSend, DraftWriteResult } from '../../types/draft.js';
 import type { SessionTodo, SessionTodosChanged } from '../../types/todo.js';
 import type { UserTask, UserTaskAttachment, UserTaskPatch, UserTasksChanged } from '../../types/user-task.js';
-import type { MessEntry } from '../../types/mess.js';
 import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
 import type { FactoryStatsView } from '../../session/factory-stats.js';
 import type { ApiToolConfig as ApiToolOptions } from '../../config/loader.js';
 import type { VoiceConfig } from '../../config/loader.js';
-import type { MessHistoryOptions, MessHistoryResult } from '../../session/mess-manager.js';
 import type { ChatJournalEntry } from '../../mobile/mobile-chat-journal.js';
 import type { ChatUploadedAttachment } from '../../session/chat/chat-bridge.js';
 import type { ReleaseListResult } from '../../session/release-list.js';
@@ -768,17 +766,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   projectSetMainDir: (id: string, dirPath: string) =>
     ipcRenderer.invoke('project:setMainDir', id, dirPath),
 
-  /** Read bounded project Mess history without changing any session cursor. */
-  messHistory: (projectId: string, options?: MessHistoryOptions): Promise<MessHistoryResult> =>
-    ipcRenderer.invoke('mess:history', projectId, options),
-
-  /** Subscribe to project-scoped Mess appends. */
-  onMessAppended: (callback: (event: { projectId: string; entry: MessEntry }) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: { projectId: string; entry: MessEntry }) => { callback(data); };
-    ipcRenderer.on('mess:appended', listener);
-    return () => ipcRenderer.removeListener('mess:appended', listener);
-  },
-
   // ========================================================================
   // Time tracking
   // ========================================================================
@@ -855,7 +842,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       continueCommand?: string;
       helmPreambleForInterSession?: boolean;
       largeTextAsTempFile?: boolean;
-      messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
       overrunStopPercent?: number;
@@ -878,7 +864,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
       continueCommand?: string;
       helmPreambleForInterSession?: boolean;
       largeTextAsTempFile?: boolean;
-      messReminders?: boolean;
       saveMemoriesOnClose?: boolean;
       disabledHookInjections?: string[];
       overrunStopPercent?: number;

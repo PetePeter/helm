@@ -382,7 +382,7 @@ sequenceDiagram
     participant H as helm_restart
     S->>H: helm_restart {} (phase 1)
     H-->>S: refused — do the ritual first
-    Note over S: mess_post a pointer<br/>artifact_create the handover
+    Note over S: session_send_text a pointer<br/>artifact_create the handover
     S->>H: helm_restart { handoverArtifactId } (phase 2)
     H->>H: artifact exists + owned by you?
     H-->>S: restart approved (self-resume scheduled)
@@ -390,7 +390,7 @@ sequenceDiagram
 
 1. **Phase 1** — call without `handoverArtifactId`. It throws; nothing restarts.
    Follow the error's instructions:
-   - `mess_post` a short message pointing teammates at your handover doc.
+   - `session_send_text` a short message pointing teammates at your handover doc.
    - `artifact_create` the handover itself: what was in flight, key decisions,
      the next concrete step.
    - Re-call `helm_restart` with `handoverArtifactId` set to that artifact id.

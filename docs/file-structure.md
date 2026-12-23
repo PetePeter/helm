@@ -20,7 +20,6 @@ src/
 │       ├── chat-handlers.ts    # Desktop chat history/send IPC; deliver to the target before broker fan-out
 │       ├── draft-handlers.ts # draft:get / draft:set (the user's side of the session draft)
 │       ├── plan-handlers.ts   # 12 IPC channels (plan:list/create/update/delete/addDep/removeDep/apply/complete/startableForDir/doingForSession/deps/getItem) wired to PlanManager; startable/doing names are legacy ready/coding query names
-│       ├── mess-handlers.ts   # Cursor-neutral mess:history plus project-scoped mess:appended push; read-only renderer boundary
 │       ├── handover-handlers.ts # handover:cancel/pending + armed/delivered/lost forwarding for the compaction terminal lock
 │       ├── voice-handlers.ts   # voice:transcribe / voice:speak / voice:ask for desktop operator calls
 │       ├── peer-management-handlers.ts # Peer settings and peer:sessions / peer:sessions-changed renderer IPC
@@ -52,11 +51,8 @@ src/
 │   ├── draft-manager.ts   # Per-session draft shared by the user and the session's LLM (revision-checked writes, 64 KB cap)
 │   ├── draft-persistence.ts # Draft file store: one JSON file per session under config/drafts/
 │   ├── plan-manager.ts         # Per-directory plan DAG CRUD (EventEmitter, emits plan:changed, cycle prevention via DFS, ready-state computation, persisted to config/plans/*.json)
-│   ├── mess-manager.ts         # Project-scoped durable coordination, ordered unread cursors, bounded history, and mess:appended events
 │   ├── operator-session-manager.ts # Keeps exactly one locked role=operator "Helm" session (voice router); ensure() on startup + settings save
-│   ├── mess-persistence.ts     # Per-project JSONL log plus atomic cursor metadata, retention pruning, compaction recovery, and corruption diagnostics
-│   ├── mess-notifier.ts        # Best-effort reminders: once 1 min after a stop with unread Mess, once per new entry while idle; never frozen
-│   ├── persistence-paths.ts    # Stable per-user app-data paths, including the UUID-keyed Mess directory and log/cursor files
+│   ├── persistence-paths.ts    # Stable per-user app-data paths for persisted data
 │   ├── session-alert.ts        # States ONCE which session transitions are worth a buzz, and the `kind` each maps to. Used by desktop and phone notification paths
 │   ├── hooks/
 │   │   ├── context-injector.ts # Hook context, conditional reminders, mission lines, and amber/red context-pressure alerts
@@ -73,10 +69,8 @@ src/
 │   ├── peer/
 │   │   └── fleet-sessions.ts  # Shared fleet.sessions name and peer snapshot size limits
 │   ├── guides/
-│   │   ├── mess-guide.ts       # Agent-facing Mess tool rules and local-only/social-coordination constraints
 │   │   └── operator-guide.ts   # Route-only rules + speakable voice style, the operator session's initial prompt
 │   └── services/
-│       └── helm-mess-service.ts # Authenticated mess_post/check/history facade and compact wire-shape conversion
 ├── mobile/                      # The Helm half of the phone link. See docs/mobile-app.md
 │   ├── ble/
 │   │   ├── characteristics.ts  # GATT UUIDs, directions stated from HELM's POV (so they invert on the phone). CTL is declared and RESERVED-BUT-UNUSED
@@ -111,7 +105,6 @@ src/
 ├── types/
 │   ├── session.ts              # SessionInfo (includes cliSessionName for resume), SessionChangeEvent, AnalogEvent types
 │   ├── plan.ts                 # PlanItem, PlanDependency, PlanStatus ('planning'|'ready'|'coding'|'review'|'blocked'|'done'), DirectoryPlan, PlanSequence types
-│   ├── mess.ts                 # Durable project Mess Entry and ordered Cursor wire/domain types
 │   └── mobile-device.ts        # Persisted paired-phone record + pairing-state wire types. Carries pskRef only, never a PSK
 └── utils/
     └── logger.ts               # Winston logger (daily rotation, used everywhere)
@@ -181,7 +174,6 @@ renderer/
 │   │   ├── ChatPane.vue        # Top-level session journal conversations, context header, origin tags, and desktop composer
 │   │   ├── FactoryPane.vue     # Factory pane: FM → SM → worker tree, pending banner, quota meters, settings (docs/factory-pane.md)
 │   │   ├── PeerSessionsPane.vue # Per-peer Sessions list reusing SessionList with stale/offline and attach state
-│   │   ├── MessPane.vue        # Read-only project Mess observer pane
 │   │   ├── MissionBar.vue      # Session mission TL;DR bar above the terminal (edit, resize, plain-text render)
 │   │   ├── DraftPane.vue  # Draft tool window: plain textarea over the active session's pad
 │   │   └── TimesheetPane.vue   # Statistics: Timesheet and Tokens tabs with folder drilldown and CSV export
@@ -221,7 +213,6 @@ renderer/
 │   ├── useGamepad.ts           # Gamepad polling setup + connection events
 │   ├── usePanelResize.ts       # Splitter drag resize via template refs
 │   ├── useTerminals.ts         # Terminal create/switch/destroy lifecycle
-│   ├── useMessPane.ts          # Project-following Mess history, filters, append subscription, labels, and bounded backscroll
 │   ├── usePeerSessionPanes.ts  # Dynamic per-peer Sessions pane registration and lifecycle
 │   ├── useFactoryPane.ts       # Registers/docks the Factory tab while the backend reports a factory
 │   └── useMobileDevices.ts     # Module-singleton mirror for Settings → Mobile (paired phones, pairing state, APK release). Displays SAS digits — a KDF output; no PSK ever reaches the renderer
@@ -377,12 +368,6 @@ tests/
 ├── mobile-chat-journal.test.ts # Shared chat journal sequencing, persistence, and retention
 ├── draft-handlers.test.ts # Draft IPC: user authorship, stale hand-back, unknown session refused
 ├── mcp-session-draft.test.ts # session_draft_get/_set/_append through the dispatcher
-├── mess-manager.test.ts        # Project membership, ordered unread cursors, visibility, and cursor-neutral history
-├── mess-persistence.test.ts    # JSONL persistence, atomic metadata, sequence recovery, pruning, and diagnostics
-├── mess-notifier.test.ts       # Stop timer, new-entry pokes, once-per-stop, own-poke-turn exemption, frozen/opt-out gating, cleanup
-├── mess-mcp.test.ts            # Authenticated Mess service validation and compact wire responses
-├── mess-ipc.test.ts            # Renderer history bounds, project routing, and IPC cleanup
-├── mess-pane.test.ts           # Pure observer labels, unread projection, and filters
 ├── dock-dynamic-registry.test.ts # Runtime descriptor registration and unresolved layout slots
 ├── peer-session-store.test.ts   # Peer snapshots, pushes, offline state, and refresh generation guards
 ├── use-peer-session-panes.test.ts # Dynamic peer pane lifecycle, subscriptions, fetches, and persisted layout behavior
@@ -432,5 +417,4 @@ tests/
     ├── panels/
     │   └── panels.test.ts      # Vue SFC panel tests (@vue/test-utils — 79 tests)
     └── dock/
-        └── mess-pane.test.ts   # Mess pane project switching, live append, labels, and read-only rendering
 ```

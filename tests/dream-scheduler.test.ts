@@ -46,7 +46,6 @@ vi.mock('../src/session/configured-session-spawn.js', async (importOriginal) => 
 import {
   ScheduledTaskManager,
   DREAM_UNATTENDED_CUE,
-  DREAM_MESS_CUE,
 } from '../src/session/scheduled-task-manager.js';
 import { saveScheduledTasks } from '../src/session/persistence.js';
 import type { ScheduledTask } from '../src/types/scheduled-task.js';
@@ -304,7 +303,7 @@ describe('dream scheduled task', () => {
       expect(ptyManager.getWrites(sessionId).join('')).toContain(configLoader.dreamPrompt);
     });
 
-    it('orders the prompt as global prompt, unattended cue, project addendum, mess cue', () => {
+    it('orders the prompt as global prompt, unattended cue, and project addendum', () => {
       const dream = seedEnabledDream();
       manager.updateTask(dream.id, { userPrompt: 'Prioritise architecture notes.' });
 
@@ -315,7 +314,6 @@ describe('dream scheduled task', () => {
         prompt.indexOf(configLoader.dreamPrompt),
         prompt.indexOf(DREAM_UNATTENDED_CUE),
         prompt.indexOf('Prioritise architecture notes.'),
-        prompt.indexOf(DREAM_MESS_CUE),
       ];
       expect(positions.every((index) => index >= 0)).toBe(true);
       expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -340,7 +338,7 @@ describe('dream scheduled task', () => {
         .buildTaskPrompt(manager.getTask(dream.id)!);
 
       expect(prompt).not.toContain('User additions');
-      expect(prompt).toContain(DREAM_MESS_CUE);
+      expect(prompt).not.toContain('mess_check');
     });
   });
 });

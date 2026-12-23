@@ -27,7 +27,6 @@ const DEFAULT_DATA = {
   renameCommand: '',
   helmPreambleForInterSession: true,
   largeTextAsTempFile: false,
-  messReminders: true,
   submitSuffix: '\\r',
   helmActions: { clear: '', compact: '', export: '' },
   initialPrompt: [] as Array<{ label: string; sequence: string }>,
@@ -73,6 +72,15 @@ afterEach(() => {
 });
 
 describe('ToolEditor', () => {
+  it('does not show or save a retired Mess reminder setting from old config', async () => {
+    const w = factory({ initialData: { ...DEFAULT_DATA, messReminders: false } });
+    expect(w.text()).not.toContain('Mess');
+    await w.find('#te-name').setValue('Renamed');
+    await settle();
+
+    expect(lastSaved()).not.toHaveProperty('messReminders');
+  });
+
   it('opening a tool is not an edit: nothing is saved', async () => {
     factory({ initialData: { ...DEFAULT_DATA, spawnCommand: 'claude' } });
     await settle();
@@ -172,15 +180,6 @@ describe('ToolEditor', () => {
     });
   });
 
-  it('omits Mess reminders while on (the default) and saves false when turned off', async () => {
-    const w = factory();
-    await w.find('#te-name').setValue('x');
-    await settle();
-    expect(lastSaved()).not.toHaveProperty('messReminders');
-    await checkboxRow(w, 'Mess posts').setValue(false);
-    await settle();
-    expect(lastSaved()?.messReminders).toBe(false);
-  });
 
   it('manual context warnings: red <= amber is refused with an inline error, then saved once fixed', async () => {
     const w = factory();

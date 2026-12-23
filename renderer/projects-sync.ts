@@ -2,9 +2,8 @@
  * Project mirror — refreshes `state.projects` from the main process.
  *
  * Lives outside `useAppBootstrap` because the pop-out shell needs the project
- * list (the Mess pane derives its project from the active session) but must not
- * pull in the main-window bootstrap graph: terminal manager, gamepad polling and
- * the session screens all hang off that module.
+ * list but must not pull in the main-window bootstrap graph: terminal manager,
+ * gamepad polling and the session screens all hang off that module.
  */
 
 import { state } from './state.js';

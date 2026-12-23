@@ -5,7 +5,7 @@ import {
   startNewItemPulses,
   type NewItemSources,
 } from '../../renderer/composables/useNewItemPulse.js';
-import { PANE_ARTIFACTS, PANE_MEMORIES, PANE_MESS, PANE_PLAN_SCREEN } from '../../renderer/dock-types.js';
+import { PANE_ARTIFACTS, PANE_MEMORIES, PANE_PLAN_SCREEN } from '../../renderer/dock-types.js';
 
 /** A hand-driven event source: each `fire*` plays one IPC event. */
 function fakeSources() {
@@ -16,7 +16,6 @@ function fakeSources() {
   };
   const sources: NewItemSources = {
     onMemoryChanged: on('memory'),
-    onMessAppended: on('mess'),
     onArtifactCreated: on('artifact'),
     onPlanCreated: on('plan'),
   };
@@ -42,12 +41,10 @@ describe('new item pulse', () => {
 
   it('pulses the matching pane for each kind of new item', () => {
     fake.fire('memory', { type: 'create' });
-    fake.fire('mess');
     fake.fire('artifact');
     fake.fire('plan');
 
     expect(panePulses(PANE_MEMORIES)).toHaveLength(1);
-    expect(panePulses(PANE_MESS)).toHaveLength(1);
     expect(panePulses(PANE_ARTIFACTS)).toHaveLength(1);
     expect(panePulses(PANE_PLAN_SCREEN)).toHaveLength(1);
   });
@@ -59,16 +56,16 @@ describe('new item pulse', () => {
   });
 
   it('stacks quick pulses and drops each after the fade', () => {
-    fake.fire('mess');
+    fake.fire('artifact');
     vi.advanceTimersByTime(NEW_ITEM_PULSE_MS / 2);
-    fake.fire('mess');
-    expect(panePulses(PANE_MESS)).toHaveLength(2);
+    fake.fire('artifact');
+    expect(panePulses(PANE_ARTIFACTS)).toHaveLength(2);
 
     vi.advanceTimersByTime(NEW_ITEM_PULSE_MS / 2);
-    expect(panePulses(PANE_MESS)).toHaveLength(1);
+    expect(panePulses(PANE_ARTIFACTS)).toHaveLength(1);
 
     vi.advanceTimersByTime(NEW_ITEM_PULSE_MS / 2);
-    expect(panePulses(PANE_MESS)).toHaveLength(0);
+    expect(panePulses(PANE_ARTIFACTS)).toHaveLength(0);
   });
 
   it('unsubscribes every source on stop', () => {

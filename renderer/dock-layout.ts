@@ -17,7 +17,6 @@ import {
   PANE_PLAN_DIRECTORIES,
   PANE_PLAN_SCREEN,
   PANE_MEMORIES,
-  PANE_MESS,
   PANE_TIMESHEET,
   PANE_DRAFT,
   PANE_TODOS,
@@ -105,7 +104,7 @@ function createClassicLayout(): DockWorkspaceLayout {
     root: split('horizontal', [
       dock('left', 'pinned', group([PANE_SESSIONS, PANE_SCHEDULER], PANE_SESSIONS)),
       split('vertical', [
-        group([PANE_TERMINAL, PANE_CHAT, PANE_ARTIFACTS, PANE_TIMESHEET, PANE_MESS, PANE_MEMORIES, PANE_PLAN_SCREEN, PANE_USER_TASKS, PANE_WALKTHROUGH], PANE_TERMINAL),
+        group([PANE_TERMINAL, PANE_CHAT, PANE_ARTIFACTS, PANE_TIMESHEET, PANE_MEMORIES, PANE_PLAN_SCREEN, PANE_USER_TASKS, PANE_WALKTHROUGH], PANE_TERMINAL),
         group([PANE_DRAFT, PANE_TODOS], PANE_DRAFT),
       ], [0.8, 0.2]),
     ], [0.28, 0.72]),
@@ -836,7 +835,7 @@ function validateNode(raw: unknown, seen: Set<PaneId>): DockNode {
  * Keep the old preview-pane id so saved layouts can be pruned without losing
  * their remaining panes or relative geometry.
  */
-const RETIRED_PANE_IDS: ReadonlySet<string> = new Set(['overview']);
+const RETIRED_PANE_IDS: ReadonlySet<string> = new Set(['overview', 'mess']);
 
 /** Pane ids that were renamed; a saved layout keeps the pane under its new id. */
 const RENAMED_PANE_IDS: Readonly<Record<string, PaneId>> = { scratchpad: PANE_DRAFT };

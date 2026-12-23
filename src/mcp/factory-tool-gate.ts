@@ -76,7 +76,7 @@ export function assertFactoryToolAllowed(service: FactoryGateService, tool: stri
 }
 
 /** Tools that use the messaging boundary: an outside session may use them on any factory manager (and it back). */
-const MESSAGE_TOOLS = new Set(['session_send_text', 'session_send_input', 'session_draft_get', 'session_draft_set', 'session_draft_append', 'mess_post']);
+const MESSAGE_TOOLS = new Set(['session_send_text', 'session_send_input', 'session_draft_get', 'session_draft_set', 'session_draft_append']);
 
 /** The session this call names, run through the factory seal and the profile wall (the seal's message wins over any other refusal). */
 function assertSealed(service: FactoryGateService, caller: string, tool: string, args: Record<string, unknown>, roleHolderId: string | undefined): void {

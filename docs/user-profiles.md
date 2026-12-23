@@ -34,7 +34,7 @@ Writable data is split by who may see it:
 
 | Scope | Lives in | Holds |
 |-------|----------|-------|
-| Per profile | `<appData>/Helm/profiles/<id>/config` | CLI types, skills, sessions, projects, plans, scheduler, recycle bin, artifacts, drafts, todos, memories, mess, time tracking, API sessions |
+| Per profile | `<appData>/Helm/profiles/<id>/config` | CLI types, skills, sessions, projects, plans, scheduler, recycle bin, artifacts, drafts, todos, memories, time tracking, API sessions |
 | Machine-wide | `<appData>/Helm/config` | `user-profiles.yaml`, settings, input config, gamepad bindings, peers + pins + secrets, mobile devices + secrets + chat journal, hooks, operator |
 
 Stores take their paths explicitly (`getProfilePersistencePaths` / `getGlobalPersistencePaths`); nothing silently falls back to a process-wide profile path, which is what would let profile 2 write into profile 1's files.

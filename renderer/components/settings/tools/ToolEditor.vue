@@ -84,7 +84,6 @@ export interface ToolEditorData {
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
-  messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
@@ -121,7 +120,6 @@ export interface ToolEditorValues {
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
-  messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
@@ -169,7 +167,6 @@ const helmPreambleForInterSession = ref(true);
 const largeTextAsTempFile = ref(false);
 /** Suggested ETA overrun threshold when the watchdog is first ticked. */
 const DEFAULT_OVERRUN_PERCENT = 50;
-const messReminders = ref(true);
 const saveMemoriesOnClose = ref(true);
 const disabledHookInjections = ref<string[]>([]);
 /**
@@ -476,7 +473,6 @@ function initForm(): void {
   renameCommand.value = d.renameCommand ?? '';
   helmPreambleForInterSession.value = d.helmPreambleForInterSession !== false;
   largeTextAsTempFile.value = Boolean(d.largeTextAsTempFile);
-  messReminders.value = d.messReminders !== false;
   saveMemoriesOnClose.value = d.saveMemoriesOnClose !== false;
   disabledHookInjections.value = [...(d.disabledHookInjections ?? [])];
   overrunWatchdog.value = (d.overrunStopPercent ?? 0) > 0;
@@ -582,7 +578,6 @@ function collectValues(): ToolEditorValues {
     renameCommand: renameCommand.value,
     ...(helmPreambleForInterSession.value !== true ? { helmPreambleForInterSession: helmPreambleForInterSession.value } : {}),
     largeTextAsTempFile: largeTextAsTempFile.value,
-    ...(messReminders.value !== true ? { messReminders: messReminders.value } : {}),
     saveMemoriesOnClose: saveMemoriesOnClose.value,
     disabledHookInjections: [...disabledHookInjections.value],
     overrunStopPercent: overrunWatchdog.value && overrunPercent.value > 0 ? overrunPercent.value : 0,
@@ -758,9 +753,6 @@ onMounted(async () => {
 
         <fieldset class="te-section">
           <legend class="te-section__legend">Session behaviour</legend>
-          <ToggleRow v-model="messReminders" label="Nudge about unread Mess posts when the session goes quiet">
-            <template #hint>Turn off for tools that are not an LLM: the nudge is prose typed into stdin.</template>
-          </ToggleRow>
           <ToggleRow v-model="saveMemoriesOnClose" label="Save memories when a session is closed">
             <template #hint>Closing first asks the LLM to save key memories, then it closes itself (or after 5 minutes). Close it again to close at once.</template>
           </ToggleRow>

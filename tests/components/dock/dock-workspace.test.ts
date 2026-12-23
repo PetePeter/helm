@@ -9,12 +9,14 @@ import { defineComponent, h, nextTick, ref } from 'vue';
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import DockWorkspace from '../../../renderer/components/dock/DockWorkspace.vue';
+import { validateLayout } from '../../../renderer/dock-layout.js';
 import type { DockWorkspaceLayout } from '../../../renderer/dock-types';
 import {
   DOCK_LAYOUT_VERSION,
+  DOCK_PANES,
   PANE_ARTIFACTS,
   PANE_CHAT,
-  PANE_MESS,
+  PANE_DRAFT,
   PANE_PLAN_SCREEN,
   PANE_TERMINAL,
 } from '../../../renderer/dock-types';
@@ -41,6 +43,26 @@ function layout(root: DockWorkspaceLayout['root']): DockWorkspaceLayout {
 }
 
 describe('DockWorkspace', () => {
+  it('renders an old saved layout without its retired Mess pane', () => {
+    const open = ['terminal', 'chat', 'mess'];
+    const saved = validateLayout({
+      version: DOCK_LAYOUT_VERSION,
+      root: { type: 'group', tabs: open, activeTab: 'mess' },
+      closed: DOCK_PANES.filter(pane => !open.includes(pane.id)).map(pane => pane.id),
+    });
+    const wrapper = mount(DockWorkspace, {
+      props: {
+        layout: saved,
+        focusedPaneId: PANE_TERMINAL,
+        paneComponents: { [PANE_CHAT]: PaneStub, [PANE_TERMINAL]: PaneStub },
+      },
+    });
+
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-controls')))
+      .toEqual(['dock-pane-terminal', 'dock-pane-chat']);
+    expect(wrapper.find('[data-dock-pane-id="mess"]').exists()).toBe(false);
+  });
+
   it('shows a visible shortcut chip on tabs that declare a shortcut', () => {
     const wrapper = mount(DockWorkspace, {
       props: {
@@ -80,12 +102,12 @@ describe('DockWorkspace', () => {
             direction,
             sizes: [0.7, 0.3],
             children: [
-              { type: 'group', tabs: [PANE_TERMINAL, PANE_MESS], activeTab: PANE_TERMINAL },
+              { type: 'group', tabs: [PANE_TERMINAL, PANE_DRAFT], activeTab: PANE_TERMINAL },
               { type: 'group', tabs: [PANE_ARTIFACTS, PANE_PLAN_SCREEN], activeTab, ...(collapsed ? { collapsed: true as const } : {}) },
             ],
           }),
           focusedPaneId: PANE_TERMINAL,
-          paneComponents: { [PANE_TERMINAL]: PaneStub, [PANE_MESS]: PaneStub, [PANE_ARTIFACTS]: PaneStub, [PANE_PLAN_SCREEN]: PaneStub },
+          paneComponents: { [PANE_TERMINAL]: PaneStub, [PANE_DRAFT]: PaneStub, [PANE_ARTIFACTS]: PaneStub, [PANE_PLAN_SCREEN]: PaneStub },
         },
       });
     }
@@ -126,9 +148,9 @@ describe('DockWorkspace', () => {
     it('double tap on a workspace-filling group does nothing', async () => {
       const wrapper = mount(DockWorkspace, {
         props: {
-          layout: layout({ type: 'group', tabs: [PANE_TERMINAL, PANE_MESS], activeTab: PANE_TERMINAL }),
+          layout: layout({ type: 'group', tabs: [PANE_TERMINAL, PANE_DRAFT], activeTab: PANE_TERMINAL }),
           focusedPaneId: PANE_TERMINAL,
-          paneComponents: { [PANE_TERMINAL]: PaneStub, [PANE_MESS]: PaneStub },
+          paneComponents: { [PANE_TERMINAL]: PaneStub, [PANE_DRAFT]: PaneStub },
         },
       });
       await tap(wrapper, PANE_TERMINAL, 1);
@@ -157,12 +179,12 @@ describe('DockWorkspace', () => {
         direction: 'horizontal',
         sizes: [0.65, 0.35],
         children: [
-          { type: 'group', tabs: [PANE_TERMINAL, PANE_MESS], activeTab: PANE_TERMINAL },
+          { type: 'group', tabs: [PANE_TERMINAL, PANE_DRAFT], activeTab: PANE_TERMINAL },
           { type: 'dock', side: 'right', mode: 'pinned', child: { type: 'group', tabs: [PANE_ARTIFACTS, PANE_PLAN_SCREEN], activeTab: PANE_ARTIFACTS } },
         ],
       }), focusedPaneId: PANE_TERMINAL, paneComponents: {
         [PANE_TERMINAL]: PaneStub,
-        [PANE_MESS]: PaneStub,
+        [PANE_DRAFT]: PaneStub,
         [PANE_ARTIFACTS]: PaneStub,
         [PANE_PLAN_SCREEN]: PaneStub,
       } },
@@ -172,10 +194,10 @@ describe('DockWorkspace', () => {
     expect(wrapper.findAll('.dock-node--dock')).toHaveLength(1);
     expect(wrapper.findAll('[role="tab"]')).toHaveLength(4);
     expect(wrapper.findAll('.dock-pane[data-dock-pane-id]')).toHaveLength(4);
-    expect(wrapper.find('.dock-pane[data-dock-pane-id="mess"]').attributes('style')).toContain('display: none');
+    expect(wrapper.find('.dock-pane[data-dock-pane-id="draft"]').attributes('style')).toContain('display: none');
 
-    await wrapper.find('[role="tab"][aria-controls="dock-pane-mess"]').trigger('click');
-    expect(wrapper.emitted('focus-pane')?.at(-1)).toEqual([PANE_MESS, 'tab:mess']);
+    await wrapper.find('[role="tab"][aria-controls="dock-pane-draft"]').trigger('click');
+    expect(wrapper.emitted('focus-pane')?.at(-1)).toEqual([PANE_DRAFT, 'tab:draft']);
   });
 
   it('exposes keyboard tab semantics and an accessible splitter', async () => {
@@ -185,12 +207,12 @@ describe('DockWorkspace', () => {
         direction: 'vertical',
         sizes: [0.5, 0.5],
         children: [
-          { type: 'group', tabs: [PANE_TERMINAL, PANE_MESS], activeTab: PANE_TERMINAL },
+          { type: 'group', tabs: [PANE_TERMINAL, PANE_DRAFT], activeTab: PANE_TERMINAL },
           { type: 'group', tabs: [PANE_ARTIFACTS], activeTab: PANE_ARTIFACTS },
         ],
       }), focusedPaneId: PANE_TERMINAL, paneComponents: {
         [PANE_TERMINAL]: PaneStub,
-        [PANE_MESS]: PaneStub,
+        [PANE_DRAFT]: PaneStub,
         [PANE_ARTIFACTS]: PaneStub,
       } },
     });
@@ -198,7 +220,7 @@ describe('DockWorkspace', () => {
     const splitter = wrapper.find('[role="separator"]');
     expect(splitter.attributes('aria-orientation')).toBe('vertical');
     await wrapper.find('[role="tab"][aria-controls="dock-pane-terminal"]').trigger('keydown', { key: 'ArrowRight' });
-    expect(wrapper.emitted('focus-pane')?.at(-1)).toEqual([PANE_MESS, 'tab:mess']);
+    expect(wrapper.emitted('focus-pane')?.at(-1)).toEqual([PANE_DRAFT, 'tab:draft']);
     await splitter.trigger('keydown', { key: 'ArrowDown' });
     expect(wrapper.emitted('resize-split')).toBeTruthy();
     expect(wrapper.emitted('resize-split')?.at(-1)?.[1]).toEqual([0.55, 0.45]);
@@ -241,22 +263,22 @@ describe('DockWorkspace', () => {
           type: 'dock',
           side: 'right',
           mode: 'autohide',
-          child: { type: 'group', tabs: [PANE_ARTIFACTS, PANE_MESS], activeTab: PANE_ARTIFACTS },
+          child: { type: 'group', tabs: [PANE_ARTIFACTS, PANE_DRAFT], activeTab: PANE_ARTIFACTS },
         }),
         focusedPaneId: PANE_TERMINAL,
         revealedPaneIds: [],
-        paneComponents: { [PANE_ARTIFACTS]: PaneStub, [PANE_MESS]: PaneStub },
+        paneComponents: { [PANE_ARTIFACTS]: PaneStub, [PANE_DRAFT]: PaneStub },
       },
     });
 
     const rail = wrapper.get('[data-dock-rail="right"]');
     const buttons = rail.findAll('[data-dock-rail-pane]');
-    expect(buttons.map(b => b.attributes('data-dock-rail-pane'))).toEqual([PANE_ARTIFACTS, PANE_MESS]);
-    expect(buttons.map(b => b.attributes('title'))).toEqual(['Artifacts', 'Mess']);
+    expect(buttons.map(b => b.attributes('data-dock-rail-pane'))).toEqual([PANE_ARTIFACTS, PANE_DRAFT]);
+    expect(buttons.map(b => b.attributes('title'))).toEqual(['Artifacts', 'Draft']);
 
     // Clicking an icon opens that pane, not the dock's first one.
     await buttons[1].trigger('click');
-    expect(wrapper.emitted('reveal-pane')).toEqual([[PANE_MESS]]);
+    expect(wrapper.emitted('reveal-pane')).toEqual([[PANE_DRAFT]]);
   });
 
   // A pinned dock has no collapse affordance: its rail rendered as a blank

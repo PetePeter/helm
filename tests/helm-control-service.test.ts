@@ -1679,7 +1679,7 @@ describe('HelmControlService.restartHelmGated (helm_restart two-phase gate)', ()
     service.on('restart-requested', listener);
 
     expect(() => service.restartHelmGated('caller-1', undefined))
-      .toThrow(/mess_post[\s\S]*artifact_create[\s\S]*handoverArtifactId/);
+      .toThrow(/session_send_text[\s\S]*artifact_create[\s\S]*handoverArtifactId/);
     expect(listener).not.toHaveBeenCalled();
   });
 

@@ -408,6 +408,10 @@ describe('ScheduledTaskManager', () => {
       expect(otherDream.projectId).toBe(other.id);
       expect((manager as any).buildTaskPrompt({ ...otherDream, userPrompt: 'Keep this addition.' })).toContain('User additions');
       expect((manager as any).buildTaskPrompt({ ...otherDream, userPrompt: 'Keep this addition.' })).toContain('Keep this addition.');
+      const oldUserText = 'Keep the saved user-authored instruction to call mess_check unchanged.';
+      const prompt = (manager as any).buildTaskPrompt({ ...otherDream, userPrompt: oldUserText });
+      expect(prompt).toContain(oldUserText);
+      expect(prompt).not.toContain('call mess_check to pick up anything other sessions left');
     });
   });
 

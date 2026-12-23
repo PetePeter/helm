@@ -87,4 +87,17 @@ describe('retired auto-memory data', () => {
     expect(tools[API_ID].api).not.toHaveProperty('autoMemory');
     expect(tools[API_ID].api).not.toHaveProperty('systemPrompt');
   });
+
+  it('loads retired Mess tool names in a saved API allow-list unchanged', () => {
+    makeLoader();
+    const retiredNames = ['mess_check', 'mess_post'];
+    const file = path.join(root!, 'cli-types.yaml');
+    const cliTypes = YAML.parse(fs.readFileSync(file, 'utf8'));
+    cliTypes[API_ID].api.allowedTools = retiredNames;
+    writeYaml('cli-types.yaml', cliTypes);
+
+    const loaded = reload();
+
+    expect(loaded.getCliTypeEntry(API_ID)?.api?.allowedTools).toEqual(retiredNames);
+  });
 });

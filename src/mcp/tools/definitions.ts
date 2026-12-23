@@ -1591,7 +1591,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'session_set_frozen',
     title: 'Set Session Freeze',
-    description: 'Freeze or thaw a Helm session. A frozen session accepts NO input — keys, session_send_text, schedules, chat, Mess reminders — until thawed. Sessions auto-freeze once their last prompt is older than their CLI type\'s long cache (default 60 min). Thawing restarts that clock. Accepts sessionId or exact session name.',
+    description: 'Freeze or thaw a Helm session. A frozen session accepts NO input — keys, session_send_text, schedules, chat — until thawed. Sessions auto-freeze once their last prompt is older than their CLI type\'s long cache (default 60 min). Thawing restarts that clock. Accepts sessionId or exact session name.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1635,7 +1635,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'helm_restart',
     title: 'Restart Helm (two-phase, handover-gated)',
-    description: 'Restart the Helm application through a deliberate two-phase ritual. Phase 1 — call WITHOUT handoverArtifactId: ALWAYS refused; the error tells you the ritual. Do it in order: (1) mess_post a short message pointing teammates at your handover doc, (2) artifact_create the handover itself — what was in flight, key decisions, the next concrete step, (3) re-call helm_restart with handoverArtifactId set to that artifact id. Phase 2 — the id must name an artifact YOUR session created; its latest content becomes the self-resume prompt, re-delivered to this session ~2 minutes after relaunch, so the restart never strands your work. Returns the resumeTaskId so you can scheduler_cancel it if the restart turns out unnecessary. resume defaults to true (sessions preserved and auto-resumed); resume:false closes every session first — refuses while any session is locked, and schedules no self-resume since your session is closed too.',
+    description: 'Restart the Helm application through a deliberate two-phase ritual. Phase 1 — call WITHOUT handoverArtifactId: ALWAYS refused; the error tells you the ritual. Do it in order: (1) use session_send_text to point teammates at your handover doc, (2) artifact_create the handover itself — what was in flight, key decisions, the next concrete step, (3) re-call helm_restart with handoverArtifactId set to that artifact id. Phase 2 — the id must name an artifact YOUR session created; its latest content becomes the self-resume prompt, re-delivered to this session ~2 minutes after relaunch, so the restart never strands your work. Returns the resumeTaskId so you can scheduler_cancel it if the restart turns out unnecessary. resume defaults to true (sessions preserved and auto-resumed); resume:false closes every session first — refuses while any session is locked, and schedules no self-resume since your session is closed too.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1996,7 +1996,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'factory_attach',
     title: 'Attach Session to Factory',
-    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Without attaching, a session outside every factory may still message (session_send_text, session_send_input, drafts, a Mess poke) the factory manager of any factory, and that manager may answer it; nothing else in the factory is reachable from outside.',
+    description: 'Attach an existing ad hoc session to a factory, so the user can talk to its factory manager from a normal session. The session keeps full write access, gets no worktree and no close gate, and cannot spawn factory roles; it may message only the factory manager or a sequence manager of that factory. Callable by the user (UI or phone) or a manager of that same factory. Without attaching, a session outside every factory may still message (session_send_text, session_send_input, or drafts) the factory manager of any factory, and that manager may answer it; nothing else in the factory is reachable from outside.',
     inputSchema: {
       type: 'object',
       properties: { sessionId: { type: 'string', description: 'Ad hoc session (id or name).' }, factoryId: { type: 'string' } },
@@ -2777,61 +2777,6 @@ export const MCP_TOOLS: McpTool[] = [
         attachmentId: { type: 'string', minLength: 1 },
       },
       required: ['memoryId', 'attachmentId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'mess_post',
-    title: 'Post Mess',
-    description: 'Store a bounded coordination message in the authenticated local session\'s project. Omit to for a project broadcast; pass a same-project session label (or exact id) for a direct message. This is social coordination only and never touches a PTY.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', minLength: 1, maxLength: 4000 },
-        to: { type: 'string', minLength: 1, description: 'Optional target session label or exact id in the same project.' },
-      },
-      required: ['text'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'mess_check',
-    title: 'Check Mess',
-    description: 'Read the authenticated local session\'s bounded unread project Mess delta in sequence order. An empty poll returns exactly {new:0}; history is cursor-neutral and peer proxy callers are rejected.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'mess_history',
-    title: 'Read Mess History',
-    description: 'Read the last N project Mess notes without advancing the authenticated session cursor, grouped under date labels (newest group first, chronological within a group). Omit sinceHours to read the whole retained window; coordination remains social convention only.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        sinceHours: { type: 'number', minimum: 0, description: 'Optional age limit. Omit for the full retained window.' },
-        limit: { type: 'integer', minimum: 1, maximum: 100 },
-        groupBy: { type: 'string', enum: ['day', 'month'], description: 'Date grouping for the result. Defaults to day.' },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'mess_search',
-    title: 'Search Mess',
-    description: 'Find project Mess notes containing literal text, with optional surrounding context. The query is LITERAL and case-insensitive, never a regular expression, so "." and "*" match themselves. Searches the whole retained log, not just recent mail, and never advances the caller cursor.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', minLength: 1, maxLength: 200, description: 'Literal text to find. Not a pattern.' },
-        before: { type: 'integer', minimum: 0, maximum: 20, description: 'Notes to include before each match.' },
-        after: { type: 'integer', minimum: 0, maximum: 20, description: 'Notes to include after each match.' },
-        limit: { type: 'integer', minimum: 1, maximum: 100 },
-        groupBy: { type: 'string', enum: ['day', 'month'] },
-      },
-      required: ['query'],
       additionalProperties: false,
     },
   },

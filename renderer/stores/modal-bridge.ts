@@ -361,7 +361,6 @@ export interface ToolEditorBridgeData {
   renameCommand: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile: boolean;
-  messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
@@ -424,7 +423,6 @@ export function buildToolEditorOptions(values: Record<string, any>): {
   continueCommand?: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile?: boolean;
-  messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   overrunStopPercent?: number;
@@ -463,7 +461,6 @@ export function buildToolEditorOptions(values: Record<string, any>): {
     env,
     helmPreambleForInterSession: values.helmPreambleForInterSession !== false,
     largeTextAsTempFile: Boolean(values.largeTextAsTempFile),
-    messReminders: values.messReminders !== false,
     saveMemoriesOnClose: values.saveMemoriesOnClose !== false,
     disabledHookInjections: values.disabledHookInjections ?? [],
     overrunStopPercent: Number(values.overrunStopPercent) > 0 ? Number(values.overrunStopPercent) : 0,

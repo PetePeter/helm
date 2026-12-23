@@ -30,6 +30,15 @@ function normalizeIdentity(key: string, config: CliTypeConfig | undefined, mintI
   return changed;
 }
 
+/** Remove only the retired setting; keep extension fields this version does not know. */
+function dropRetiredSettings(config: CliTypeConfig | undefined): boolean {
+  if (!config) return false;
+  const record = config as unknown as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(record, 'messReminders')) return false;
+  delete record.messReminders;
+  return true;
+}
+
 /** Remove only the retired idea prompt id; other per-tool injection ids survive. */
 function dropRetiredDisabledHookInjection(config: CliTypeConfig | undefined): boolean {
   const disabled = config?.disabledHookInjections;
@@ -85,6 +94,8 @@ export class CliTypeStore {
     for (const key of Object.keys(this.data)) {
       if (normalizeToolConfig(this.data[key])) anyChanged = true;
       if (normalizeIdentity(key, this.data[key], false)) anyChanged = true;
+      // Retired settings are removed by name; leave every unrelated extension intact.
+      if (dropRetiredSettings(this.data[key])) anyChanged = true;
       if (dropRetiredDisabledHookInjection(this.data[key])) anyChanged = true;
       // Provider migration: a CLI tool must name its provider, so one without
       // gets it inferred from its own fields, else Other / plain shell (null).
@@ -215,6 +226,10 @@ export class CliTypeStore {
 
   save(): void {
     this.revisionCount++;
+    for (const config of Object.values(this.data)) {
+      dropRetiredSettings(config);
+      dropRetiredDisabledHookInjection(config);
+    }
     saveYaml(this.filePath, this.data);
   }
 }

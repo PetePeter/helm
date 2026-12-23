@@ -116,7 +116,6 @@ export type CliTypeOptions = {
   continueCommand?: string;
   helmPreambleForInterSession?: boolean;
   largeTextAsTempFile?: boolean;
-  messReminders?: boolean;
   saveMemoriesOnClose?: boolean;
   disabledHookInjections?: string[];
   /** ETA overrun watchdog threshold in percent; 0 clears it (off). */

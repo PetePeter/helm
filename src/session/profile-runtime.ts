@@ -12,7 +12,6 @@ import type { EtaTracker } from './eta-tracker.js';
 import type { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import type { MemoryManager } from './memory-manager.js';
 import type { MemoryPersistence } from './memory-persistence.js';
-import type { MessManager } from './mess-manager.js';
 import type { PlanAttachmentManager } from './plan-attachment-manager.js';
 import type { PlanManager } from './plan-manager.js';
 import type { ProjectStore } from './project-store.js';
@@ -43,7 +42,6 @@ export interface ProfileRuntime {
   readonly mqttTriggerManager: MqttTriggerManager;
   readonly roleManager: RoleManager;
   readonly factoryManager: FactoryManager;
-  readonly messManager: MessManager;
   readonly recycleBinManager: RecycleBinManager;
   readonly runtimeGroupManager: RuntimeGroupManager;
   readonly artifactManager: ArtifactManager;

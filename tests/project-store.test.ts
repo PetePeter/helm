@@ -25,9 +25,7 @@ describe('ProjectStore', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  // The per-project Mess poke cooldown was removed with the stop/entry rework;
-  // projects.json files written before that still carry it.
-  it('loads a legacy projects.json that still has messPokeCooldownMinutes', () => {
+  it('drops retired Mess settings and preserves unrelated unknown fields on save', () => {
     fs.writeFileSync(projectsFile, JSON.stringify({
       projects: [{
         id: 'legacy-project',
@@ -37,13 +35,20 @@ describe('ProjectStore', () => {
         updatedAt: 2,
         messRetentionDays: 7,
         messPokeCooldownMinutes: 5,
+        futureProjectField: { retained: true },
       }],
     }));
 
     const store = new ProjectStore(projectsFile);
+    store.save();
+    const saved = JSON.parse(fs.readFileSync(projectsFile, 'utf8')) as { projects: Array<Record<string, unknown>> };
 
     expect(store.list().map(project => project.id)).toEqual(['legacy-project']);
-    expect(store.getById('legacy-project')?.messRetentionDays).toBe(7);
+    expect(store.getById('legacy-project')).not.toHaveProperty('messRetentionDays');
+    expect(store.getById('legacy-project')).not.toHaveProperty('messPokeCooldownMinutes');
+    expect(saved.projects[0]).not.toHaveProperty('messRetentionDays');
+    expect(saved.projects[0]).not.toHaveProperty('messPokeCooldownMinutes');
+    expect(saved.projects[0].futureProjectField).toEqual({ retained: true });
     expect(store.resolveForPath('X:\\coding\\legacy').id).toBe('legacy-project');
   });
 

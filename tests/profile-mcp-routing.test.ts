@@ -127,7 +127,6 @@ function createService(
   service.setTodoManager(runtime.todoManager);
   service.setRuntimeGroupManager(runtime.runtimeGroupManager);
   service.setEtaTracker(runtime.etaTracker);
-  service.setMessManager(runtime.messManager);
   service.setChatBroker(chatBroker ?? null);
   service.sessionChangeFeed.attach(runtime.sessionManager);
   return service;

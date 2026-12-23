@@ -34,7 +34,6 @@ export interface ProfilePersistencePaths {
   artifactAttachmentsDir: string;
   memoriesFile: string;
   memoryAttachmentsDir: string;
-  messDir: string;
   timeTrackingDir: string;
 }
 
@@ -91,7 +90,6 @@ export function getProfilePersistencePaths(configDir: string): ProfilePersistenc
     artifactAttachmentsDir: join(configDir, 'artifact-attachments'),
     memoriesFile: join(configDir, 'memories.json'),
     memoryAttachmentsDir: join(configDir, 'memory-attachments'),
-    messDir: join(configDir, 'mess'),
     timeTrackingDir: join(configDir, 'time-tracking'),
   };
 }
@@ -116,20 +114,3 @@ export const MOBILE_DEVICES_FILE = globalPaths.mobileDevicesFile;
 export const MOBILE_SECRETS_FILE = globalPaths.mobileSecretsFile;
 /** Rolling record of chat messages fanned out to phones; catch-up replays from it. */
 export const MOBILE_CHAT_JOURNAL_FILE = globalPaths.mobileChatJournalFile;
-
-function assertSafeProjectId(projectId: string): void {
-  if (!/^[A-Za-z0-9_-]+$/.test(projectId)) {
-    throw new Error('Mess project id must be a safe immutable identifier');
-  }
-}
-
-/** The immutable project UUID, rather than its name or path, owns these files. */
-export function getMessLogPath(projectId: string, directory: string): string {
-  assertSafeProjectId(projectId);
-  return join(directory, `${projectId}.jsonl`);
-}
-
-export function getMessCursorPath(projectId: string, directory: string): string {
-  assertSafeProjectId(projectId);
-  return join(directory, `${projectId}.cursors.json`);
-}

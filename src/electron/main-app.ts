@@ -33,6 +33,7 @@ import { spawn } from 'node:child_process';
 import { EXIT_WATCHDOG_MS, exitWatchdogCommand, restartApp } from './restart.js';
 import { writeStartupDiagnostics as forwardStartupDiagnostics } from './startup-diagnostics.js';
 import type { StartupDiagnostic } from './startup-diagnostics.js';
+import { cleanupRetiredProfileDataAtStartup } from './retired-profile-data-cleanup.js';
 
 const sandbox = getActiveSandbox();
 const appDataDir = sandbox ? sandbox.appDataBase : app.getPath('appData');
@@ -379,6 +380,10 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+
+  // The verified backup gate precedes this first profile move. Newly moved legacy paths
+  // wait for the next version's backup proof.
+  await cleanupRetiredProfileDataAtStartup({ appDataDir, globalConfigDir });
 
   // Seed shared and profile defaults independently after migration succeeds.
   const bundled = isPackaged(__dirname)

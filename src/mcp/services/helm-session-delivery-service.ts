@@ -578,7 +578,7 @@ export class HelmSessionDeliveryService {
   }
 
   /**
-   * Deliver one app-owned Mess reminder without an inter-session envelope.
+   * Deliver one app-owned system reminder without an inter-session envelope.
    * This deliberately has no sender identity: it is local Helm system input,
    * not a message pretending to come from another session.
    */
@@ -601,7 +601,7 @@ export class HelmSessionDeliveryService {
       deliveryContext: 'background',
       writeIntent: 'system',
       verifyDelivery: {
-        label: 'Mess system reminder',
+        label: 'System reminder',
         delayMs: getDeliveryVerifyDelayMs(),
         retrySubmit: true,
         background: true,

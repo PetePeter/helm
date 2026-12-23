@@ -8,7 +8,6 @@ function makeRuntime(profileId: string, purged: Array<[string, string]>): Profil
     userProfileId: profileId,
     recycleBinManager: new RecycleBinManager(),
     memoryManager: { purgeSession: (id: string) => { purged.push([profileId, id]); } },
-    messManager: { onSessionClosed: () => undefined },
     artifactManager: { clearSession: () => undefined },
     artifactTempRegistry: { pathsFor: () => [], drain: () => undefined },
     draftManager: { clearSession: () => undefined },

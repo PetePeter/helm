@@ -20,8 +20,6 @@ import { MemoryAttachmentManager } from '../session/memory-attachment-manager.js
 import { MemoryManager } from '../session/memory-manager.js';
 import { ScheduledTaskHistoryManager } from '../session/scheduled-task-history-manager.js';
 import { ScheduledTaskManager, type ScheduledTaskManagerOptions } from '../session/scheduled-task-manager.js';
-import { MessManager } from '../session/mess-manager.js';
-import { MessPersistence } from '../session/mess-persistence.js';
 import { RecycleBinManager } from '../session/recycle-bin-manager.js';
 import { RuntimeGroupManager } from '../session/runtime-group-manager.js';
 import { saveRuntimeGroups, loadRuntimeGroups } from '../session/runtime-group-persistence.js';
@@ -133,9 +131,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     options.scheduledTaskOptions,
     paths.scheduledTasksFile,
   );
-  const messManager = new MessManager(sessionManager, projectStore, {
-    persistenceFactory: projectId => new MessPersistence(projectId, { directory: paths.messDir }),
-  });
   const planAttachmentManager = new PlanAttachmentManager(planManager, configDir);
   const timeTracker = new TimeTracker({
     persistence: new TimePersistence(paths.timeTrackingDir),
@@ -279,7 +274,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     mqttTriggerManager,
     roleManager,
     factoryManager,
-    messManager,
     recycleBinManager,
     runtimeGroupManager,
     artifactManager,

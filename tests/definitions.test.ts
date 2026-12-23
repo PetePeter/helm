@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { MCP_TOOLS } from '../src/mcp/tools/definitions';
 
 describe('MCP_TOOLS', () => {
+  it('does not expose retired Mess tools', () => {
+    expect(MCP_TOOLS.map(tool => tool.name).filter(name => name.startsWith('mess_'))).toEqual([]);
+  });
+
   describe('notify_user tool definition', () => {
     const getNotifyUserTool = () => {
       const tool = MCP_TOOLS.find((t) => t.name === 'notify_user');

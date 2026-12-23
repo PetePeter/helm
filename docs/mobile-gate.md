@@ -82,7 +82,7 @@ flowchart LR
 
 ### Structurally unreachable tools
 
-`MOBILE_UNREACHABLE_TOOL_PREFIXES` — `artifact_`, `memory_`, `mess_` — are denied
+`MOBILE_UNREACHABLE_TOOL_PREFIXES` — `artifact_` and `memory_` — are denied
 alongside the hard-deny set and filtered out of `__mobile_tools__`.
 
 Every tool in those families resolves its subject from `authContext.sessionId`

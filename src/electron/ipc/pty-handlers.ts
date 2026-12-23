@@ -139,8 +139,8 @@ export function setupPtyHandlers(
   // delivered from the main process (MCP, chat, pattern-matcher) must move
   // the dots too. See PtyManager.write.
   ptyManager.setActivityMarker(sessionId => stateDetector.markActive(sessionId));
-  // Freeze is enforced at the write itself so no path — desktop keys, hooks,
-  // Mess pokes, handover pastes — can wake a frozen session.
+  // Freeze is enforced at the write itself: no write path (desktop keys, hooks,
+  // handover pastes or system prompts) can wake a frozen session.
   ptyManager.setWriteGate(sessionId => {
     const ownerManager = managerFor(sessionId);
     return !!ownerManager && !ownerManager.getSession(sessionId)?.frozen;

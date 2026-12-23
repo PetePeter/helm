@@ -75,7 +75,6 @@ function setupPurgeMaintenance(
     userProfileId: 'test-profile',
     recycleBinManager: bin,
     memoryManager: { purgeSession: () => undefined },
-    messManager: { onSessionClosed: () => undefined },
     artifactManager: artifacts,
     artifactTempRegistry: new ArtifactTempRegistry(),
     draftManager: options.draftManager ?? { clearSession: () => undefined },

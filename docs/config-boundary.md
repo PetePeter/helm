@@ -229,6 +229,22 @@ version is recorded so the next same-version start does not make a false backup.
 
 `<appData>/Helm/config` is now the **machine-wide** root (settings, bindings, peers, mobile devices, `user-profiles.yaml`). Each user profile's data lives in `<appData>/Helm/profiles/<id>/config`, resolved by `getProfileConfigDir` (the id must be one safe path segment). The boundary rule is unchanged: both roots are under app data in dev and packaged mode, and the first launch after upgrade moves the legacy tree into profile 1 before any seeding. Details: [user-profiles.md](user-profiles.md).
 
+At startup, after that move and before profile data is loaded, Helm removes the retired
+`mess/` directory and the exact `plan-contexts.json` and `plan-context-bindings.json`
+files only when the current process has verified each exact path in its startup backup.
+For `mess/`, Helm checks every regular file against that backup and unlinks only backed-up
+files. Files added after the backup stay with their containing directories. Links are
+left in place and logged; Helm does not follow or remove them. Empty backed-up directories
+are removed deepest first with non-recursive directory removal. A failed file removal is
+logged, does not block removal of other backed-up files, and does not stop startup.
+
+The verified backup gate runs before the first profile move. Retired paths moved from the
+legacy config into profile 1 therefore have no backup proof at their new paths during that
+startup, so they safely stay until a later version creates and verifies a backup of the
+moved paths. A same-version restart creates no new backup and cannot retry a failed or
+unproven deletion; a later version that creates and verifies a new backup can try again.
+Memory files are not part of this cleanup.
+
 ## Key modules
 
 | File | Role |

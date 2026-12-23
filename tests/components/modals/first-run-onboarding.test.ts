@@ -54,7 +54,6 @@ describe('FirstRunOnboarding workspace guide', () => {
       ['mission-bar', 'Mission bar', 'terminal'],
       ['draft', 'Draft', 'draft'],
       ['artifacts', 'Artifacts', 'artifacts'],
-      ['mess', 'Mess', 'mess'],
       ['statistics', 'Statistics (Timesheet + Tokens)', 'timesheet'],
       ['plans', 'Plans', 'plan-screen'],
       ['memory', 'Memory', 'memories'],

@@ -73,7 +73,6 @@ import { setupTodoHandlers } from './todo-handlers.js';
 import { setupUserTaskHandlers } from './user-task-handlers.js';
 import type { UserTasksChanged } from '../../types/user-task.js';
 import { setupMemoryHandlers } from './memory-handlers.js';
-import { setupMessHandlers } from './mess-handlers.js';
 import { phoneActivityTarget, setupTimeTrackingHandlers, statisticsQuery } from './time-tracking-handlers.js';
 import { TimeTracker, SLOT_MS, SUBMIT_WEIGHT } from '../../session/time-tracker.js';
 import { TimePersistence } from '../../session/time-persistence.js';
@@ -238,7 +237,6 @@ export function registerIPCHandlers(
     runtimeGroupManager,
     skillManager,
     skillAnalyticsManager,
-    messManager: activeMessManager,
     timeTracker,
     etaTracker,
     patternMatcher,
@@ -627,10 +625,6 @@ export function registerIPCHandlers(
   }, 60_000);
   const cleanupTimeTracking = setupTimeTrackingHandlers(timeTracker, whereIsDir, () => configLoader.getCliTypes(), id => configLoader.getCliTypeLabel(id), etaTracker,
     factoryStatsSource(activeRuntime.planHistory, activeRuntime.factoryManager));
-  // Keep lightweight handler fixtures (and embedders that do not enable
-  // project services) compatible with the optional Mess surface.
-  const messManager = activeMessManager;
-  helmControlService.setMessManager(messManager);
   // Created here (not in the mobile block far below) so the recycle bin's
   // purge paths can prune it — the journal's retention is the session's
   // lifetime, and a purged session's replay dies with it.
@@ -892,7 +886,6 @@ export function registerIPCHandlers(
   helmControlService.setReminderDelivery(reminderDelivery);
   helmControlService.setEscalation(session => escalationOf(roleContextOf(session)));
 
-  const cleanupMess = setupMessHandlers(messManager, projectStore, windowManager, sessionManager);
 
   sessionManager.on('session:added', async (event) => {
     // Push to renderer so it can adopt externally-spawned terminals.
@@ -1411,7 +1404,6 @@ export function registerIPCHandlers(
         cleanupSession();
         cleanupProfiles();
         cancelAllPrompts();
-        cleanupMess();
         clearInterval(timeTrackerTimer);
         clearInterval(subagentSweepTimer);
         clearInterval(etaSweepTimer);

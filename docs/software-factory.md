@@ -563,12 +563,12 @@ since the hook policy denies a CLI its worktree's git metadata.
 A factory is **sealed both ways**, with one door for messages, by one function (`canDeliver`, in
 `factory-messaging.ts`) that every inter-session send asks: `session_send_text`,
 `session_send_input`, `session_clear` / `compact` / `quick_compact`, another
-session's draft, and a Mess poke to a named session.
+session's draft, and session_send_text to a named session.
 
 | Sender | Target | Result |
 |---|---|---|
 | the user (desktop, phone, chat, scheduler) | anyone | allowed: the user is not a session |
-| outside any factory | its factory manager (any factory) | allowed by text, raw terminal input, draft or Mess poke; clear, compact, close, rename and the like stay refused |
+| outside any factory | its factory manager (any factory) | allowed by text, raw terminal input or draft; clear, compact, close, rename and the like stay refused |
 | factory manager | a session outside every factory | allowed by message or raw terminal input, unprompted; control (close, clear, rename...) stays sealed |
 | any factory member | a shell outside every factory | allowed, control and close included: a shell is a tool, not a party to the seal |
 | factory manager | another factory's factory manager | allowed by message or raw terminal input. Managers coordinate cross-factory dependencies directly |

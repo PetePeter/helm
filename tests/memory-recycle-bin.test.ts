@@ -44,7 +44,6 @@ async function waitForQueue(turns = 8): Promise<void> {
 
 function setupMaintenance(recycleBin: EventEmitter & Record<string, any>, services: {
   memoryManager: { purgeSession: (id: string) => void };
-  messManager: { onSessionClosed: (id: string, kind: 'expired' | 'forgotten') => void };
   artifactManager: { clearSession: (id: string, requireDurable?: boolean) => void };
   tempRegistry: { pathsFor: (id: string) => string[]; drain: (id: string) => void };
 }) {
@@ -53,7 +52,6 @@ function setupMaintenance(recycleBin: EventEmitter & Record<string, any>, servic
     userProfileId: 'test-profile',
     recycleBinManager: recycleBin,
     memoryManager: services.memoryManager,
-    messManager: services.messManager,
     artifactManager: services.artifactManager,
     artifactTempRegistry: services.tempRegistry,
     draftManager: { clearSession: () => undefined },
@@ -73,11 +71,10 @@ describe('per-session store lifecycle in recycle-bin handlers', () => {
       { id: 'bin-2', sessionId: 's2' },
     ]);
     const memoryManager = { purgeSession: vi.fn() };
-    const messManager = { onSessionClosed: vi.fn() };
     const artifactManager = { clearSession: vi.fn() };
     const tempRegistry = { pathsFor: vi.fn(() => []), drain: vi.fn() };
     setupRecycleBinHandlers(recycleBin as any, undefined, async id => recycleBin.peek(id) as any);
-    const start = setupMaintenance(recycleBin, { memoryManager, messManager, artifactManager, tempRegistry });
+    const start = setupMaintenance(recycleBin, { memoryManager, artifactManager, tempRegistry });
 
     expect(await handlers.get('recycleBin:forget')!(null, 'bin-1')).toEqual({ ok: true });
     expect(memoryManager.purgeSession).not.toHaveBeenCalled();
@@ -86,7 +83,6 @@ describe('per-session store lifecycle in recycle-bin handlers', () => {
     start();
     await waitForQueue();
     expect(memoryManager.purgeSession).toHaveBeenCalledWith('s1');
-    expect(messManager.onSessionClosed).toHaveBeenCalledWith('s1', 'forgotten');
     expect(artifactManager.clearSession).toHaveBeenCalledWith('s1', true);
     expect(recycleBin.pending).toHaveLength(0);
 
@@ -102,11 +98,10 @@ describe('per-session store lifecycle in recycle-bin handlers', () => {
   it('keeps a failed session purge durable and skips retrying it in the same run', async () => {
     const recycleBin = makeRecycleBin([{ id: 'bin-1', sessionId: 's1' }]);
     const memoryManager = { purgeSession: vi.fn(() => { throw new Error('disk full'); }) };
-    const messManager = { onSessionClosed: vi.fn() };
     const artifactManager = { clearSession: vi.fn() };
     const tempRegistry = { pathsFor: vi.fn(() => []), drain: vi.fn() };
     setupRecycleBinHandlers(recycleBin as any);
-    const start = setupMaintenance(recycleBin, { memoryManager, messManager, artifactManager, tempRegistry });
+    const start = setupMaintenance(recycleBin, { memoryManager, artifactManager, tempRegistry });
 
     expect(await handlers.get('recycleBin:forget')!(null, 'bin-1')).toEqual({ ok: true });
     start();
@@ -114,22 +109,5 @@ describe('per-session store lifecycle in recycle-bin handlers', () => {
 
     expect(recycleBin.pending).toHaveLength(1);
     expect(memoryManager.purgeSession).toHaveBeenCalledTimes(1);
-    expect(messManager.onSessionClosed).not.toHaveBeenCalled();
-  });
-
-  it('retains a failed Mess cursor cleanup for the next startup', async () => {
-    const recycleBin = makeRecycleBin([{ id: 'bin-1', sessionId: 's1' }]);
-    const messManager = { onSessionClosed: vi.fn(() => { throw new Error('cursor store corrupt'); }) };
-    const memoryManager = { purgeSession: vi.fn() };
-    const artifactManager = { clearSession: vi.fn() };
-    const tempRegistry = { pathsFor: vi.fn(() => []), drain: vi.fn() };
-    setupRecycleBinHandlers(recycleBin as any);
-    const start = setupMaintenance(recycleBin, { memoryManager, messManager, artifactManager, tempRegistry });
-
-    expect(await handlers.get('recycleBin:forget')!(null, 'bin-1')).toEqual({ ok: true });
-    start();
-    await waitForQueue();
-    expect(recycleBin.pending).toHaveLength(1);
-    expect(messManager.onSessionClosed).toHaveBeenCalledTimes(1);
   });
 });

@@ -179,10 +179,6 @@ export const PRELOAD_API_DOMAINS = {
     'userTaskOpenAttachment',
     'userTaskSaveAttachment',
   ],
-  mess: [
-    'messHistory',
-    'onMessAppended',
-  ],
   time: [
     'timeQuery',
     'timeTimesheet',

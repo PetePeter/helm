@@ -44,7 +44,7 @@
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |
 | [session-close-memories.md](session-close-memories.md) | Save memories on close — retiring state, X row, self-close / re-close / 5-min fallback, per-CLI toggle |
 | [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 7-day rolling bin, restore-with-resume |
-| [session-freeze.md](session-freeze.md) | Prompt-cache staleness (one per-CLI cache timer: Default / Custom / Off), row fade + banners, Mess dormancy, freeze / auto-freeze, `session_set_frozen` |
+| [session-freeze.md](session-freeze.md) | Prompt-cache staleness (one per-CLI cache timer: Default / Custom / Off), row fade + banners, freeze / auto-freeze, `session_set_frozen` |
 | [time-tracking.md](time-tracking.md) | Project time + CLI tokens — 5-minute You/AI slots, Statistics pane (Timesheet + Tokens + Estimates), per-folder token totals, JSONL + CSV |
 | [mission-statement.md](mission-statement.md) | Per-session mission TL;DR — pinned bar above the terminal, `session_mission_set`, 500-char limit, `[HELM_MISSION]` hook reminder |
 | [draft.md](draft.md) | Per-session draft — one plain-text pad the user (dock pane) and the session's LLM (`session_draft_*`) both write, stale-write refusal, 64 KB cap, deleted with the session |
@@ -55,7 +55,6 @@
 | [quick-compact-switch-cli.md](quick-compact-switch-cli.md) | Quick Compact + Switch CLI — strip the hook-reported transcript, reload it into a cleared session or a different CLI |
 | [tools-and-roles.md](tools-and-roles.md) | Settings → Tools and Roles — status box (hooks per login folder, account, enforcement, cache), Account card and quota cap, Roles page edited in place, narrow / gamepad layout |
 | [software-factory.md](software-factory.md) | Software Factory (backend) — roles layered on CLI types (write scope, canSpawn, brief), factory instances, layered enforcement, worktree-per-plan workers, merge/close gates, `role_*` / `factory_*` |
-| [mess.md](mess.md) | Durable local project conversation, ordered cursors, best-effort reminders, and read-only observer pane |
 | [artifact-viewer.md](artifact-viewer.md) | Ephemeral per-session versioned md/html reports, per-session on-disk store (write-behind, lazy bodies, verified migration from artifacts.yaml), sanitized render, `helm-img://` protocol |
 | [flash-attention.md](flash-attention.md) | The grab-the-user session flash — accent colour, contrast, pulse/solid phases |
 

@@ -204,12 +204,6 @@ export interface CliTypeConfig {
   helmPreambleForInterSession?: boolean;
   /** For large session_send_text MCP handoffs, write the payload to a temp file and paste instructions with the path instead. */
   largeTextAsTempFile?: boolean;
-  /**
-   * Whether MessNotifier may poke this CLI with an unread-Mess system reminder.
-   * Default: true. Set false for CLIs that are not an LLM — prose injected into
-   * a plain shell's stdin is not a nudge, it is a stray command.
-   */
-  messReminders?: boolean;
   /** ETA overrun watchdog: once a session overruns its own estimate by this
    *  percent, Helm sends the stop action and asks it whether it is stuck.
    *  Absent/0 = off (docs/session-eta.md). */
@@ -1436,7 +1430,6 @@ export class ConfigLoader {
     if (options?.continueCommand) tool.continueCommand = options.continueCommand;
     if (options?.helmPreambleForInterSession !== undefined) tool.helmPreambleForInterSession = options.helmPreambleForInterSession;
     if (options?.largeTextAsTempFile === true) tool.largeTextAsTempFile = true;
-    if (options?.messReminders === false) tool.messReminders = false;
     if (options?.saveMemoriesOnClose === false) tool.saveMemoriesOnClose = false;
     if (options?.disabledHookInjections?.length) tool.disabledHookInjections = [...options.disabledHookInjections];
     if (options?.overrunStopPercent && options.overrunStopPercent > 0) tool.overrunStopPercent = options.overrunStopPercent;
@@ -1523,13 +1516,6 @@ export class ConfigLoader {
           delete (existing as any).largeTextAsTempFile;  // omit default from YAML
         } else {
           existing.largeTextAsTempFile = true;
-        }
-      }
-      if (options.messReminders !== undefined) {
-        if (options.messReminders === true) {
-          delete (existing as any).messReminders;  // omit default from YAML
-        } else {
-          existing.messReminders = false;
         }
       }
       if (options.saveMemoriesOnClose !== undefined) {

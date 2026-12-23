@@ -12,6 +12,10 @@ export class ProjectStore {
 
   constructor(private readonly projectsFile?: string) {
     this.records = loadProjectRecords(projectsFile);
+    for (const record of this.records) {
+      if (dropRetiredSettings(record)) this.dirty = true;
+    }
+    if (this.dirty) this.save();
   }
 
   list(): ProjectRecord[] {
@@ -214,4 +218,15 @@ export class ProjectStore {
     if (!record) throw new Error(`Project not found: ${id}`);
     return record;
   }
+}
+
+function dropRetiredSettings(record: ProjectRecord): boolean {
+  const data = record as unknown as Record<string, unknown>;
+  let changed = false;
+  for (const key of ['messRetentionDays', 'messPokeCooldownMinutes']) {
+    if (!Object.prototype.hasOwnProperty.call(data, key)) continue;
+    delete data[key];
+    changed = true;
+  }
+  return changed;
 }

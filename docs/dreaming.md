@@ -13,12 +13,11 @@ flowchart LR
     GP[Global prompt<br/>Settings → Dreaming] --> UC[Unattended cue]
     UC --> ADDQ{Project addendum?}
     ADDQ -->|yes| ADD[User additions]
-    ADDQ -->|no| MC[Mess cue]
-    ADD --> MC
-    MC --> CTX[Spawned session context]
+    ADDQ -->|no| CTX[Spawned session context]
+    ADD --> CTX
 ```
 
-The order is global prompt → unattended cue → optional addendum → mess cue. The complete prompt is present when the dream starts, so the memory procedure and the instructions that make the run unattended cannot be lost while a session is opening.
+The order is global prompt → unattended cue → optional addendum. The complete prompt is present when the dream starts, so the memory procedure and the instructions that make the run unattended cannot be lost while a session is opening.
 
 The shipped prompt includes the idea research step described in [ideas.md](ideas.md). On load, Helm appends that versioned section to a non-empty saved custom prompt that does not already contain its marker. The migration preserves the saved text and writes only the app-data settings file; missing or empty overrides use the shipped prompt directly.
 
@@ -68,4 +67,3 @@ flowchart TD
 |----------|---------|
 | [ideas.md](ideas.md) | Idea memory lifecycle and dream growth into suggested plans |
 | [scheduled-task-history.md](scheduled-task-history.md) | 7-day rolling run log of scheduled-task executions |
-| [mess.md](mess.md) | The project conversation a dream checks on completion |

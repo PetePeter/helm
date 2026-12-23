@@ -69,10 +69,7 @@ describe('inbound boundary on every send path', () => {
     expect(() => h.service.assertMayDeliver('outsider', 'fm', { message: true })).not.toThrow();
     expect(() => h.service.assertMayDeliver('fm', 'outsider', { message: true })).not.toThrow();
     // Past the seal: the harness simply has no draft store.
-    // Past the seal: the harness has no Mess store.
     await expect(call('session_draft_get', { sessionId: 'fm' }, 'outsider')).rejects.toThrow(/Drafts are not available/);
-    expect(() => h.service.postMess('outsider', 'hello', 'fm')).toThrow(/Mess is not available/);
-    expect(() => h.service.postMess('fm', 'hello', 'outsider')).toThrow(/Mess is not available/);
     expect(() => h.service.assertMayDeliver('sm', 'outsider', { message: true })).toThrow(/only message sessions inside it/);
   });
 
@@ -84,12 +81,10 @@ describe('inbound boundary on every send path', () => {
     await expect(call('session_send_text', { sessionId: 'outsider', text: 'hi' }, 'worker')).rejects.toThrow(/only message sessions inside it/);
   });
 
-  it('refuses another session\'s draft and a Mess poke across the boundary, but not a draft of its own', async () => {
-    const { call, h } = setup();
+  it('refuses another session\'s draft across the boundary', async () => {
+    const { call } = setup();
     await expect(call('session_draft_get', { sessionId: 'sm' }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
     await expect(call('session_draft_set', { sessionId: 'worker', text: 'x', revision: 0 }, 'outsider')).rejects.toThrow(/only its factory manager is reachable/);
-    expect(() => h.service.postMess('outsider', 'hello', 'sm')).toThrow(/only its factory manager is reachable/);
-    expect(() => h.service.postMess('worker', 'hello', 'outsider')).toThrow(/only message sessions inside it/);
   });
 
   it('lets an attached ad hoc session reach only the managers', async () => {

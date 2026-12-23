@@ -288,12 +288,12 @@ describe('HookTracker — hook events become session truth', () => {
     },
   );
 
-  it('a Mess poke prompt restarts the cache timer — it mutates the context too', () => {
+  it('a system prompt restarts the cache timer — it mutates the context too', () => {
     const s = setup();
     try {
       s.addSession();
       s.sessionManager.updateSession('s1', { lastPromptAt: 5 });
-      s.hookReceiver.emit('hook', hookEvent('claude', 'UserPromptSubmit', { prompt: '[HELM_MESS] 2 new — call mess_check' }));
+      s.hookReceiver.emit('hook', hookEvent('claude', 'UserPromptSubmit', { prompt: 'A startup prompt needs your attention.' }));
       expect(s.sessionManager.getSession('s1')?.lastPromptAt).toBe(NOW);
     } finally {
       s.dispose();

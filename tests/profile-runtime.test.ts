@@ -290,7 +290,6 @@ describe('ProfileRuntime', () => {
       id: 'session-b', name: 'B', cliType: 'test', processId: 20, workingDir: projectB.canonicalPath,
     });
     const planB = runtimeB.planManager.create(projectB.canonicalPath, 'B plan', '');
-    runtimeB.messManager.check('session-b');
     runtimeB.skillManager.list();
     const bBefore = snapshotTree(configB);
 
@@ -309,7 +308,6 @@ describe('ProfileRuntime', () => {
       taskId: 'task-a', title: 'A history', initialPrompt: 'run', cliType: 'test',
       dirPath: projectA.canonicalPath, planIds: [planA.id], ranAt: Date.now(), outcome: 'done',
     });
-    runtimeA.messManager.post(sessionA.id, 'private message');
     const memoryA = runtimeA.memoryManager.createForSession(sessionA.id, { tldr: 'A memory', content: 'private' });
     runtimeA.memoryAttachmentManager.add(memoryA.id, { filename: 'private.txt', content: Buffer.from('private') });
     const artifactA = runtimeA.artifactManager.create(sessionA.id, 'A artifact', 'markdown', 'private');
@@ -338,7 +336,6 @@ describe('ProfileRuntime', () => {
     expect(runtimeB.planManager.getForDirectory(projectA.canonicalPath)).toEqual([]);
     expect(runtimeB.scheduledTaskManager.listTasks()).toEqual([]);
     expect(runtimeB.scheduledTaskHistoryManager.list()).toEqual([]);
-    expect(runtimeB.messManager.check('session-b').new).toBe(0);
     expect(runtimeB.memoryManager.listProjectRecords(projectA.id)).toEqual([]);
     expect(runtimeB.memoryManager.listProjectRecords(projectB.id)).toEqual([]);
     expect(runtimeB.memoryAttachmentManager.list(memoryA.id)).toEqual([]);

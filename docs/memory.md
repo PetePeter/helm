@@ -29,6 +29,13 @@ the caller can find (any shared project), minus ones already linked. The AI is
 told to link each related one with a type. Without this prompt nobody links,
 and the graph stays a pile.
 
+## Project watch-outs
+
+If a warning or caveat should guide future sessions, save it as a project-scoped
+memory with `memory_create`, one fact per memory and the evidence in its content.
+Use `session_send_text` to alert a specific live session; use a memory for the
+durable project note.
+
 ## Ideas
 
 Use `memory_create { kind: "idea", tldr, content }` to capture an odd,

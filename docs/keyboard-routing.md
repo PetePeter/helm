@@ -128,7 +128,7 @@ Global shortcuts use the router's resolved context, not a component-specific
 input check. `allowInEditable` is the explicit exception for shortcuts that
 remain useful while typing. A modal always takes ownership before globals run.
 
-| Shortcut group | Terminal | Chat composer | Draft editor | Search fields | Modal fields | Artifact iframe | Mess / Memories / Plans | Grid window |
+| Shortcut group | Terminal | Chat composer | Draft editor | Search fields | Modal fields | Artifact iframe | Memories / Plans | Grid window |
 |----------------|----------|---------------|--------------|---------------|--------------|-----------------|-------------------------|-------------|
 | `Ctrl+Shift+<pane>`, `Ctrl+G`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+digit`, `Alt+digit`, `Ctrl+Shift+N` | Yes | Yes | Yes | Yes | No | Yes, when the iframe is focused; matching handlers act | Yes | No pane, session-cycle or spawn shortcuts; `Ctrl+digit` goes to the terminal |
 | `Ctrl+Shift+W` close session | Yes, with an active session | Yes, with an active session | Yes, with an active session | Yes, with an active session | No | Yes, when focused and an active session exists | Yes, with an active session | Yes, for the focused tile's session |

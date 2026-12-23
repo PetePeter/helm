@@ -93,7 +93,6 @@ export function createProfileRuntimeMcpServiceSet(
   service.setHooksInstalled(options.hooksInstalledFor(runtime));
   service.setRecycleBinService(runtime.recycleBinManager, runtime.userProfileId, options.restoreRecycleBinEntry);
   service.setMemoryManager(runtime.memoryManager, runtime.memoryAttachmentManager, runtime.artifactTempRegistry);
-  service.setMessManager(runtime.messManager);
   service.setApiContextSizeLookup(options.apiContextSizeLookup);
   service.setReminderDelivery(options.reminderDelivery);
   service.setEscalation(session => escalationOf(resolveRoleContext(session, roleSourcesOf(runtime))));

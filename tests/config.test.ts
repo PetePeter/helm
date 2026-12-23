@@ -804,15 +804,6 @@ describe('ConfigLoader', () => {
       expect(entry.largeTextAsTempFile).toBe(true);
     });
 
-    it('updateCliType turns Mess reminders off and omits the true default', () => {
-      loader.load();
-      loader.updateCliType(cliRef(loader, 'claude-code'), 'CC', [], 0, { messReminders: false });
-      expect(loader.getCliTypeEntry(cliRef(loader, 'claude-code'))!.messReminders).toBe(false);
-
-      loader.updateCliType(cliRef(loader, 'claude-code'), 'CC', [], 0, { messReminders: true });
-      expect(loader.getCliTypeEntry(cliRef(loader, 'claude-code'))!.messReminders).toBeUndefined();
-    });
-
     it('updateCliType with spawnCommand stores the full launch template', () => {
       loader.load();
       loader.updateCliType(cliRef(loader, 'claude-code'), 'CC', [], 0, {
