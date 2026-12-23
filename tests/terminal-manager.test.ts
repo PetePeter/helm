@@ -340,6 +340,7 @@ describe('TerminalManager', () => {
   let mockGamepadCli: Record<string, ReturnType<typeof vi.fn>>;
   let capturedPtyDataCb: ((sessionId: string, data: string) => void) | null;
   let capturedPtyExitCb: ((sessionId: string, exitCode: number) => void) | null;
+  let capturedSessionUpdatedCb: ((session: { id: string; name?: string }) => void) | null;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -348,6 +349,7 @@ describe('TerminalManager', () => {
 
     capturedPtyDataCb = null;
     capturedPtyExitCb = null;
+    capturedSessionUpdatedCb = null;
 
     mockGamepadCli = {
       ptySpawn: vi.fn().mockResolvedValue({ success: true }),
@@ -361,6 +363,10 @@ describe('TerminalManager', () => {
       onPtyExit: vi.fn().mockImplementation((cb) => {
         capturedPtyExitCb = cb;
         return () => { capturedPtyExitCb = null; };
+      }),
+      onSessionUpdated: vi.fn().mockImplementation((cb) => {
+        capturedSessionUpdatedCb = cb;
+        return () => { capturedSessionUpdatedCb = null; };
       }),
     };
 
@@ -962,6 +968,27 @@ describe('TerminalManager', () => {
 
       const after = mgr.getSession('s1');
       expect(after!.name).toBe('My Custom Name');
+      expect(mgr.getManagedSessions().find(session => session.id === 's1')?.name).toBe('My Custom Name');
+
+      mgr.dispose();
+    });
+
+    it('mirrors session updates into the live terminal used during refresh', async () => {
+      const mgr = new TerminalManager(container);
+      await mgr.createTerminal('s1', 'codex', 'codex');
+
+      capturedSessionUpdatedCb!({ id: 's1', name: 'Renamed by tool' });
+
+      expect(mgr.getSession('s1')?.name).toBe('Renamed by tool');
+      expect(mgr.getManagedSessions().find(session => session.id === 's1')?.name).toBe('Renamed by tool');
+
+      capturedSessionUpdatedCb!({ id: 's1', name: '' });
+      expect(mgr.getSession('s1')?.name).toBe('Renamed by tool');
+      expect(mgr.getManagedSessions().find(session => session.id === 's1')?.name).toBe('Renamed by tool');
+
+      capturedSessionUpdatedCb!({ id: 's1' });
+      expect(mgr.getSession('s1')?.name).toBe('Renamed by tool');
+      expect(mgr.getManagedSessions().find(session => session.id === 's1')?.name).toBe('Renamed by tool');
 
       mgr.dispose();
     });

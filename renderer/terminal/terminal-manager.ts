@@ -714,6 +714,8 @@ export class TerminalManager {
     if (eventsClient.onSessionUpdated) {
       this.unsubscribers.push(eventsClient.onSessionUpdated((session) => {
         const existing = this.managedSessions.get(session.id);
+        const terminal = this.terminals.get(session.id);
+        if (terminal && session.name?.trim()) terminal.name = session.name;
         if (existing) this.upsertManagedSession({ ...existing, ...session });
       }));
     }
