@@ -588,6 +588,10 @@ class HelmClient(
         const val LINK_LOST = "The link dropped before Helm answered"
         const val ABANDONED = "Too many calls are waiting for an answer"
         const val REQUEST_TIMED_OUT = "Helm did not answer before the request timed out"
+
+        /** The call left the phone and no answer came. Any other failure means it was not carried out. */
+        internal val ANSWER_LOST = setOf(LINK_LOST, REQUEST_TIMED_OUT, ABANDONED)
+
         internal const val REQUEST_DEADLINE_MS = 10_000L
     }
 }

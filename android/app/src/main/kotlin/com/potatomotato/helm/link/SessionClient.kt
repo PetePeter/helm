@@ -232,6 +232,8 @@ class SessionClient internal constructor(
                 outcome is HelmClient.Outcome.Ok -> if (factories.switched(ask, core.now())) refreshFactories()
                 (outcome as HelmClient.Outcome.Failed).message == HelmClient.MOBILE_DENY_MESSAGE ->
                     factories.switchFailed(ask, PauseCall.Refused)
+                // Helm may have done it before the answer was lost.
+                outcome.message in HelmClient.ANSWER_LOST -> factories.switchFailed(ask, PauseCall.Unknown(pausing = paused))
                 else -> factories.switchFailed(ask, PauseCall.Failed(pausing = paused, message = outcome.message))
             }
         }

@@ -159,7 +159,7 @@ class BroadcastClient internal constructor(
             }
             is HelmClient.Outcome.Failed -> {
                 val refused = outcome.message == HelmClient.MOBILE_DENY_MESSAGE
-                if (outcome.message in ANSWER_LOST) state.unanswered(requestId, outcome.message)
+                if (outcome.message in HelmClient.ANSWER_LOST) state.unanswered(requestId, outcome.message)
                 else state.notSent(requestId, outcome.message, refused)
                 if (refused) state.previewFailed(outcome.message, denied = true)
             }
@@ -188,9 +188,6 @@ class BroadcastClient internal constructor(
         internal const val OTHER_DESKTOP = "Connect to the desktop this notice was sent to"
         internal const val NOT_STORED = "Not sent: this phone could not save the notice. Free up some storage and try again."
         internal const val UNREADABLE = "Helm answered with something this app could not read"
-
-        /** The call left the phone and no answer came. Any other failure means it was not carried out. */
-        private val ANSWER_LOST = setOf(HelmClient.LINK_LOST, HelmClient.REQUEST_TIMED_OUT, HelmClient.ABANDONED)
 
         /** Runs one task at a time, in order, on a thread that goes away when idle. */
         internal fun serialExecutor(name: String): Executor =

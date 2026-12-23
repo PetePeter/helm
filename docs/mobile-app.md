@@ -248,7 +248,8 @@ removes.
   pause moves no session row. A summary stays owed after a notice, a switch or a
   lost link until a current one has arrived; one asked before that is dropped.
   A summary or switch unanswered for 60 s is given up, however busy the link is:
-  the summary is asked again, the switch says its result is not known.
+  the summary is asked again, the switch says its result is not known. It says the
+  same when the link is silent for 10 s or drops before the answer: it may have worked.
 - **Session sheet** — the per-session actions. Forbidden ones are greyed with
   "not permitted", read from the reserved `__mobile_tools__` meta-method and
   never a hardcoded list. Actions that are *reachable but meaningless* to a

@@ -196,14 +196,14 @@ class SessionClientFactoryPauseTest {
         client.sessions.setFactoryPaused("f1", true)
         val pause = lastId()
         client.onLinkLost()
-        assertEquals(PauseCall.Failed(pausing = true, message = HelmClient.LINK_LOST), factory.pauseCall)
+        assertEquals(PauseCall.Unknown(pausing = true), factory.pauseCall)
 
         client.sessions.refreshSessions()
         answerFor("session_list", NOTHING_MOVED)
         answer(summary(paused = false))
         answerTo(pause, PAUSED_OK)
         assertEquals("the late answer belongs to a call that is over", false, factory.paused)
-        assertEquals(PauseCall.Failed(pausing = true, message = HelmClient.LINK_LOST), factory.pauseCall)
+        assertEquals(PauseCall.Unknown(pausing = true), factory.pauseCall)
     }
 
     @Test
@@ -252,6 +252,23 @@ class SessionClientFactoryPauseTest {
 
         client.sessions.setFactoryPaused("f1", true)
         assertEquals("the button works again", "factory_set_paused", sent.last().getString("method"))
+    }
+
+    @Test
+    fun `a pause or resume the silent desktop never answers is unknown, and the next summary shows what happened`() {
+        watching()
+        for (paused in listOf(true, false)) {
+            client.sessions.setFactoryPaused("f1", paused)
+            now += HelmClient.REQUEST_DEADLINE_MS
+            scheduler.fire()
+            assertEquals(PauseCall.Unknown(pausing = paused), factory.pauseCall)
+            assertEquals("nothing is guessed", !paused, factory.paused)
+
+            client.sessions.refreshStaleSessions()
+            answerFor("factory_summary", summary(paused))
+            assertEquals(paused, factory.paused)
+            assertNull(factory.pauseCall)
+        }
     }
 
     @Test
