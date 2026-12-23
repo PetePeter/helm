@@ -83,6 +83,8 @@ internal class HelmHomeState {
     var chosenProjectId by mutableStateOf<String?>(null)
     var openWalkthroughId by mutableStateOf<String?>(null)
     var openPlanId by mutableStateOf<String?>(null)
+    /** The broadcast sheet is up. Its text lives in the client, not here. */
+    var broadcastOpen by mutableStateOf(false)
 
     /** A plan-targeted spawn is forgotten when its form is left. */
     var planSpawn by mutableStateOf<PlanSpawn?>(null)
@@ -111,6 +113,7 @@ internal class HelmHomeState {
 
     /** A notification chooses its requested session tab and always returns to the thread surface. */
     fun openNotification(sessionId: String, artifacts: Boolean) {
+        broadcastOpen = false
         selectedSessionId = sessionId
         sessionTab = if (artifacts) SessionTab.Artifacts else SessionTab.Chat
         destination = Destination.Thread
@@ -338,6 +341,7 @@ internal class HelmHomeState {
                     it.collapsedSessionGroups.sorted().joinToString("\u0000"), it.sessionListFilter.name,
                     it.factoryReturn?.sessionId.orEmpty(), it.factoryReturn?.sessionTab?.name.orEmpty(),
                     it.factoryReturn?.homeTab?.name.orEmpty(), it.openWalkthroughId.orEmpty(),
+                    if (it.broadcastOpen) "1" else "0",
                 )
             },
             restore = { saved ->
@@ -360,6 +364,7 @@ internal class HelmHomeState {
                     collapsedSessionGroups = saved[18].split('\u0000').filter(String::isNotEmpty).toSet()
                     sessionListFilter = SessionListFilter.entries.firstOrNull { it.name == saved[19] } ?: SessionListFilter.All
                     openWalkthroughId = saved.getOrNull(23)?.ifEmpty { null }
+                    broadcastOpen = saved.getOrNull(24) == "1"
                     factoryReturn = saved[20].ifEmpty { null }?.let { id ->
                         val returnTab = SessionTab.entries.firstOrNull { it.name == saved[21] } ?: SessionTab.Plans
                         val returnHome = HomeTab.entries.firstOrNull { it.name == saved[22] } ?: HomeTab.Sessions

@@ -76,6 +76,8 @@ data class ChatMessage(
     val comfyInputImagePath: String? = null,
     /** Gallery references used by a retryable ComfyUI send. */
     val comfyInputAttachmentIds: List<String> = emptyList(),
+    /** The user's notice to many sessions, not a message to this one alone. */
+    val broadcast: Boolean = false,
 )
 
 /**
@@ -423,6 +425,7 @@ class ChatRepository(
         thoughtCount = record.thoughtCount,
         contextAmber = record.contextAmber,
         contextRed = record.contextRed,
+        broadcast = record.broadcast,
     )
 
     /**
@@ -431,6 +434,8 @@ class ChatRepository(
      * never news to them — they typed them.
      */
     private fun countUnread(record: MobileRecord.Chat) {
+        // The user's own notice, once per recipient: no news in any of them.
+        if (record.broadcast) return
         if (record.sessionId != readingSessionId) {
             setUnread(record.sessionId, (_unreadCounts.value[record.sessionId] ?: 0) + 1)
         }

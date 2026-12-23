@@ -449,6 +449,7 @@ object MobileEnvelope {
             thoughtCount = (record.opt("thoughtCount") as? Number)?.toInt(),
             contextAmber = (record.opt("contextAmber") as? Number)?.toLong(),
             contextRed = (record.opt("contextRed") as? Number)?.toLong(),
+            broadcast = record.opt("broadcast") == true,
         )
     }
 

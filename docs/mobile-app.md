@@ -47,6 +47,28 @@ removes.
   A session with a mission shows it as a dim third line that scrolls like a
   ticker when it does not fit (`MissionTicker`), so each row says what the
   session is for at a glance; with system animations off it holds still.
+- **Broadcast** — the megaphone in the Sessions bar opens one notice to all root sessions
+  ([broadcast.md](broadcast.md)): a bottom sheet on a phone, a centred dialog on a tablet
+  (`ui/broadcast/BroadcastSheet.kt`). It shows once a preview succeeded on this link, so an
+  older desktop, or one that does not let this phone send text, never shows it. Every arrival at
+  the Sessions tab asks again, because the desktop can change that on a live link; a refusal hides
+  the button and closes the sheet. Letting go of
+  the mic only fills the box; it never sends. While sessions are still sending, the phone asks
+  again with the same request id every 3 s. 60 s after Send it stops asking and says so; an answer
+  that still comes later updates the result.
+  **A notice that may have arrived is locked**: after a lost answer, "Try again" repeats the
+  same id and text, and only to the desktop it was first sent to. The text opens again, under a
+  new id, only when every session failed. Closing the sheet keeps the notice; Cancel drops it.
+  A notice is stored on the phone before it is sent and until its result is final
+  (`data/BroadcastStore.kt`), so a killed app comes back with it locked. Text that was never sent is
+  forgotten with the app. Taps, answers, timers and link changes run one at a time on a queue in
+  `link/BroadcastClient.kt`, and a send checks there that its try is still open and in time; the disk
+  has its own lane, so a slow write holds up the send but not the screen. If that write fails (disk
+  full) nothing is sent: the sheet says so and keeps the text and its id for another try. If clearing
+  a settled or cancelled notice fails, it is tried again at the next cancel or replaced by the next
+  notice; an app killed before that brings the old one back as unanswered.
+  In a chat the notice carries a "Broadcast" label. The copies that come back count as neither
+  unread nor a notification: they are the user's own words, one per recipient.
 - **Desktops** — every desktop this phone holds a key for, the live one first.
   Pairing more than one has always worked (keys are stored per `machineId`); until
   this screen existed, nothing said so, a second pairing was invisible, and a key

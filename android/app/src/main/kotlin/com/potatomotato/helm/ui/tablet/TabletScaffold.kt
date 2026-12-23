@@ -260,6 +260,7 @@ private fun TabletHomeAppBar(
         onToggleNotifications = actions.root.onToggleNotifications,
         onExportLogs = actions.root.onExportLogs,
         compact = compact,
+        onBroadcast = actions.root.onBroadcast.takeIf { state.broadcast.offered },
     )
 }
 

@@ -59,6 +59,7 @@ object HelmIcons {
     val More = icon("More", "M5 12h.01M12 12h.01M19 12h.01")
     val Undo = icon("Undo", "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3")
     val Speaker = icon("Speaker", "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6")
+    val Megaphone = icon("Megaphone", "M4 10v4h3l9 5V5l-9 5zM19 9.5a3.5 3.5 0 0 1 0 5")
     val SkipForward = icon("SkipForward", "M5 6l7 6-7 6M13 6l7 6-7 6")
     val Split = icon("Split", "M4 5h16v14H4zM12 5v14")
 

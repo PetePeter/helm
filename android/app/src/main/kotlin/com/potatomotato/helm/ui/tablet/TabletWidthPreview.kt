@@ -174,6 +174,7 @@ private fun PreviewHomeAppBar(compact: Boolean = false) {
         onLinkClick = {},
         onToggleNotifications = {},
         onExportLogs = {},
+        onBroadcast = {},
         compact = compact,
     )
 }

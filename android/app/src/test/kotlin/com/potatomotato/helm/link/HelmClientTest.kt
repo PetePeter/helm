@@ -74,6 +74,64 @@ class HelmClientTest {
     }
 
     @Test
+    fun `an answer that comes before send returns is the call's answer`() {
+        val outcomes = mutableListOf<HelmClient.Outcome>()
+        lateinit var eager: HelmClient
+        eager = HelmClient(
+            send = { bytes ->
+                eager.onInbound(resultFor(JSONObject(String(bytes, Charsets.UTF_8)).getString("id"), "[]"))
+                true
+            },
+            now = { clock },
+            scheduler = scheduler,
+        )
+
+        assertTrue(eager.call("anything", requestDeadlineMs = null) { outcomes.add(it) })
+        assertTrue(eager.call("anything") { outcomes.add(it) })
+        eager.onLinkLost()
+
+        assertEquals(2, outcomes.size)
+        assertTrue(outcomes.all { it is HelmClient.Outcome.Ok })
+        assertEquals("a settled call gets no timer", 0, scheduler.waiting)
+    }
+
+    @Test
+    fun `a link lost before send returns fails the call once, whatever send says`() {
+        for (accepted in listOf(true, false)) {
+            val outcomes = mutableListOf<HelmClient.Outcome>()
+            lateinit var dying: HelmClient
+            dying = HelmClient(send = { dying.onLinkLost(); accepted }, now = { clock }, scheduler = scheduler)
+
+            assertEquals(accepted, dying.call("anything", requestDeadlineMs = null) { outcomes.add(it) })
+            dying.onLinkLost()
+
+            assertEquals(listOf<HelmClient.Outcome>(HelmClient.Outcome.Failed(HelmClient.LINK_LOST)), outcomes)
+        }
+        assertEquals(0, scheduler.waiting)
+    }
+
+    @Test
+    fun `a chat cursor lost with the link while it was being sent is reported again`() {
+        val methods = mutableListOf<String>()
+        var dies = true
+        lateinit var dying: HelmClient
+        dying = HelmClient(
+            send = { bytes ->
+                methods.add(JSONObject(String(bytes, Charsets.UTF_8)).getString("method"))
+                if (dies) dying.onLinkLost()
+                dies = false
+                true
+            },
+            now = { clock },
+            scheduler = scheduler,
+        )
+        dying.sessions.refreshSessions()
+        dying.sessions.refreshSessions()
+
+        assertEquals(2, methods.count { it == "__chat_cursor__" })
+    }
+
+    @Test
     fun `a refresh that fails leaves the previous list standing`() {
         client.sessions.refreshSessions()
         client.onInbound(resultFor(lastCallId(), """[{"id":"s1","name":"work"}]"""))
@@ -2137,6 +2195,7 @@ class HelmClientTest {
         private val tasks = ArrayDeque<() -> Unit>()
         var cancelled = 0
             private set
+        val waiting: Int get() = tasks.size
 
         override fun schedule(delayMs: Long, action: () -> Unit): Cancellable {
             var active = true

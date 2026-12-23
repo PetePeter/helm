@@ -594,7 +594,10 @@ class SessionClient internal constructor(
     private fun reportChatCursorIfNeeded(): Boolean {
         if (chatCursorReported && core.now() - chatCursorReportedAt < HelmClient.CURSOR_REPORT_FRESH_MS) return true
         val desktopId = core.linkedDesktop()
-        val issued = core.call(HelmClient.METHOD_CHAT_CURSOR, linkedMapOf<String, Any>("seq" to chats.lastSeq(desktopId))) { outcome ->
+        // Before the call: its failure can arrive before it returns, and must not be overwritten.
+        chatCursorReported = true
+        chatCursorReportedAt = core.now()
+        return core.call(HelmClient.METHOD_CHAT_CURSOR, linkedMapOf<String, Any>("seq" to chats.lastSeq(desktopId))) { outcome ->
             if (outcome is HelmClient.Outcome.Failed) chatCursorReported = false
             // A recreated journal numbers from 1 again: reset, and say the
             // cursor again so Helm replays from zero. An older Helm sends no
@@ -607,9 +610,6 @@ class SessionClient internal constructor(
                 reportChatCursorIfNeeded()
             }
         }
-        chatCursorReported = issued
-        if (issued) chatCursorReportedAt = core.now()
-        return issued
     }
 
     private fun refreshQueuedSessions() {

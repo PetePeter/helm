@@ -127,6 +127,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
     val planWriteState by client.plans.writes.state.collectAsState()
     val cleanupState by client.plans.sequences.cleanup.collectAsState()
     val projectsState by client.workspace.projects.projects.collectAsState()
+    val broadcast by client.broadcast.state.state.collectAsState()
     val timeState by client.workspace.time.state.collectAsState()
     // The Time tab's ask. Not saveable (a data class); losing the page on a
     // rotation only means landing back on this week's totals.
@@ -438,6 +439,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             chatAttachSession = chatAttachSession,
             shareState = shareState,
             factories = factories,
+            broadcast = broadcast,
         )
         val phoneActions = phoneScaffoldActions(
             PhoneActionContext(
@@ -516,6 +518,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
                     state = phoneState,
                     actions = phoneActions,
                     atRoot = phoneState.open == null && homeState.destination == Destination.Thread,
+                    tablet = layout != TabletLayout.Phone,
                 )
             }
         }

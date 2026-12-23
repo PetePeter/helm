@@ -227,6 +227,8 @@ sealed interface MobileRecord {
         /** Token counts where the context graph turns amber and red; null from an older desktop. */
         val contextAmber: Long? = null,
         val contextRed: Long? = null,
+        /** The user's own notice to many sessions (docs/broadcast.md); absent on a normal message. */
+        val broadcast: Boolean = false,
     ) : MobileRecord
 
     /**

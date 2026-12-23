@@ -12,6 +12,7 @@ import com.potatomotato.helm.ui.components.LoadViews
 import com.potatomotato.helm.ui.components.ProjectPicker
 import com.potatomotato.helm.ui.components.SettingsMenuActions
 import com.potatomotato.helm.R
+import com.potatomotato.helm.ui.broadcast.BroadcastButton
 import com.potatomotato.helm.ble.LinkState
 import com.potatomotato.helm.ui.components.ContextMenuItem
 import com.potatomotato.helm.ui.components.HelmAppBar
@@ -74,6 +75,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
             onLinkClick = actions.root.onLinkClick,
             onToggleNotifications = actions.root.onToggleNotifications,
             onExportLogs = actions.root.onExportLogs,
+            onBroadcast = actions.root.onBroadcast.takeIf { state.broadcast.offered },
         )
         Box(modifier = Modifier.weight(1f)) {
             when (state.homeState.homeTab) {
@@ -176,9 +178,13 @@ internal fun HomeAppBar(
     onToggleNotifications: () -> Unit,
     onExportLogs: () -> Unit,
     compact: Boolean = false,
+    /** Null hides it: the desktop is too old, or does not let this phone send. */
+    onBroadcast: (() -> Unit)? = null,
 ) {
     HelmAppBar(
         title = stringResource(R.string.app_name),
+        // The menu beside it names the place, so on a narrow phone the app's name gives way.
+        titleWholeOrHidden = true,
         linkState = linkState,
         contextLabel = stringResource(homeTab.labelRes),
         contextMenuItems = HomeTab.entries.map {
@@ -197,5 +203,6 @@ internal fun HomeAppBar(
             onOpenDesktops = onLinkClick,
         ),
         compact = compact,
+        actions = onBroadcast?.takeIf { homeTab == HomeTab.Sessions }?.let { open -> { BroadcastButton(open, compact) } },
     )
 }

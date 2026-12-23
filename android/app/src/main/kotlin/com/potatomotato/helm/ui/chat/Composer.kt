@@ -302,7 +302,11 @@ private enum class VoiceMode {
  * dictation and asks for the mode switch instead.
  */
 @Composable
-private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
+internal fun ComposerMic(
+    dictation: DictationHandle,
+    /** Null where there is no other voice mode to switch to: a slide then just keeps dictating. */
+    onSlideUp: (() -> Unit)?,
+) {
     val halo by animateFloatAsState(
         targetValue = if (dictation.listening) MIN_HALO + (1f - MIN_HALO) * dictation.level else 0f,
         label = "micHalo",
@@ -320,7 +324,7 @@ private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
 
-    HoldHint(pressed) {
+    HoldHint(pressed, holdable = onSlideUp != null) {
         HelmCircle(
             icon = HelmIcons.Mic,
             contentDescription = micLabel,
@@ -341,7 +345,7 @@ private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
-                            if (down.position.y - change.position.y > slidePx) {
+                            if (currentSlideUp != null && down.position.y - change.position.y > slidePx) {
                                 slid = true
                                 break
                             }
@@ -352,7 +356,7 @@ private fun ComposerMic(dictation: DictationHandle, onSlideUp: () -> Unit) {
                         if (slid) {
                             current.onCancel()
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            currentSlideUp()
+                            currentSlideUp?.invoke()
                         } else {
                             current.onRelease()
                         }

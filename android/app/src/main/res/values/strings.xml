@@ -715,4 +715,44 @@
     <string name="walk_exit_fullscreen">Exit fullscreen</string>
     <string name="walk_waiting">Presenter is waiting on your case</string>
     <string name="walk_queued">Case queued</string>
+
+    <!-- Broadcast: the same words as the desktop window. -->
+    <string name="broadcast_title">Broadcast</string>
+    <string name="broadcast_subtitle">A notice to your sessions. They do not need to reply.</string>
+    <string name="broadcast_checking">Checking sessions…</string>
+    <plurals name="broadcast_goes_to">
+        <item quantity="one">Goes to %d session</item>
+        <item quantity="other">Goes to %d sessions</item>
+    </plurals>
+    <string name="broadcast_nobody">No sessions to send to</string>
+    <string name="broadcast_show_names">Show names</string>
+    <string name="broadcast_hide_names">Hide names</string>
+    <string name="broadcast_factory_manager">Factory manager</string>
+    <string name="broadcast_session">Session</string>
+    <string name="broadcast_cancel">Cancel</string>
+    <string name="broadcast_close">Close</string>
+    <string name="broadcast_send">Send to %d</string>
+    <string name="broadcast_try_again">Try again</string>
+    <string name="broadcast_skipped">Skipped: %s</string>
+    <string name="broadcast_skip_frozen">%d frozen</string>
+    <string name="broadcast_skip_at_prompt">%d waiting for your answer</string>
+    <string name="broadcast_skip_shell">%d shell</string>
+    <string name="broadcast_skip_factory">%d in a factory</string>
+    <string name="broadcast_skip_child">%d started by another session</string>
+    <string name="broadcast_skip_helper">%d helper</string>
+    <string name="broadcast_skip_operator">%d operator</string>
+    <string name="broadcast_skip_remote">%d on another computer</string>
+    <string name="broadcast_skip_not_running">%d not running</string>
+    <string name="broadcast_skip_exited">%d exited</string>
+    <string name="broadcast_skip_not_ready">%d not ready</string>
+    <string name="broadcast_skip_other">%d other</string>
+    <plurals name="broadcast_sent">
+        <item quantity="one">Sent to %d session</item>
+        <item quantity="other">Sent to %d sessions</item>
+    </plurals>
+    <string name="broadcast_busy">%d will see it after their current turn</string>
+    <string name="broadcast_unconfirmed">%d not confirmed</string>
+    <string name="broadcast_still_sending">%d still sending</string>
+    <string name="broadcast_nobody_left">No sessions received this notice</string>
+    <string name="broadcast_failed">Not sent to %d:</string>
 </resources>

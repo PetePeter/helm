@@ -131,6 +131,7 @@ internal fun Bubble(
                     .padding(horizontal = HelmSpacing.Md, vertical = HelmSpacing.Sm),
             ) {
                 Column {
+                    if (message.broadcast) BroadcastLabel(if (fromPhone) HelmColors.OnAccent else HelmColors.Accent)
                     // Long-press selects the MESSAGE (copy and delete live on the
                     // selection bar), so the text is no longer a text selection of
                     // its own: the two gestures would fight over one press.
@@ -231,6 +232,22 @@ internal fun Bubble(
             }
         }
     }
+}
+
+/** Says this message went to every root session, not to this one alone. */
+@Composable
+private fun BroadcastLabel(color: Color) {
+    val shape = RoundedCornerShape(HelmSpacing.Xs)
+    Text(
+        text = stringResource(R.string.broadcast_title),
+        color = color,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier
+            .padding(bottom = HelmSpacing.Xs)
+            .background(color.copy(alpha = 0.08f), shape)
+            .border(HelmSize.Hairline, color, shape)
+            .padding(horizontal = HelmSpacing.Sm, vertical = 2.dp),
+    )
 }
 
 @Composable

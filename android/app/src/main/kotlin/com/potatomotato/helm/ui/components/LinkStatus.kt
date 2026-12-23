@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -208,6 +209,8 @@ fun HelmAppBar(
     compact: Boolean = false,
     /** Screen-owned icon buttons, drawn before the link badge. */
     actions: (@Composable () -> Unit)? = null,
+    /** Leaves the title out when it does not fit, for a bar that says where you are without it. */
+    titleWholeOrHidden: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -264,6 +267,7 @@ fun HelmAppBar(
                     // badge off the bar, which is the one thing that must always
                     // be visible.
                     overflow = TextOverflow.Ellipsis,
+                    modifier = if (titleWholeOrHidden) Modifier.wholeOrHidden() else Modifier,
                 )
                 // Terminal, not Dim/Faint: the user reads this, it is not chrome.
                 if (subtitle != null) {
@@ -467,4 +471,14 @@ fun Hairline(modifier: Modifier = Modifier, color: Color = HelmColors.Line) {
             .height(HelmSize.Hairline)
             .background(color),
     )
+}
+
+/** Takes no room at all when the content is wider than the space left for it. */
+private fun Modifier.wholeOrHidden(): Modifier = layout { measurable, constraints ->
+    if (measurable.maxIntrinsicWidth(constraints.maxHeight) > constraints.maxWidth) {
+        layout(0, 0) {}
+    } else {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
 }

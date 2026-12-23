@@ -147,6 +147,7 @@ internal object ChatSnapshotJson {
         message.comfyImageSizeId?.let { put("comfyImageSizeId", it) }
         message.comfyInputImagePath?.let { put("comfyInputImagePath", it) }
         if (message.comfyInputAttachmentIds.isNotEmpty()) put("comfyInputAttachmentIds", JSONArray(message.comfyInputAttachmentIds))
+        if (message.broadcast) put("broadcast", true)
         message.attachment?.let {
             put("attachment", JSONObject().apply {
                 put("artifactId", it.artifactId)
@@ -210,6 +211,7 @@ internal object ChatSnapshotJson {
             )
         },
         seq = if (row.has("seq")) row.getLong("seq") else null,
+        broadcast = row.optBoolean("broadcast", false),
         originId = if (row.has("originId")) row.getString("originId") else null,
         contextTokens = if (row.has("contextTokens")) row.getLong("contextTokens") else null,
         toolCalls = if (row.has("toolCalls")) row.getInt("toolCalls") else null,

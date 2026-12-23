@@ -1,6 +1,7 @@
 package com.potatomotato.helm.link
 
 import android.content.Context
+import android.os.SystemClock
 import com.potatomotato.helm.ble.HelmLink
 import com.potatomotato.helm.ble.LinkScheduler
 import com.potatomotato.helm.ble.LinkState
@@ -16,6 +17,7 @@ import com.potatomotato.helm.data.TransportPreferences
 import com.potatomotato.helm.data.PrefsLanAddressStore
 import com.potatomotato.helm.data.PairedDesktop
 import com.potatomotato.helm.data.PhoneIdentity
+import com.potatomotato.helm.data.PrefsBroadcastStore
 import com.potatomotato.helm.data.PrefsUnreadStore
 import com.potatomotato.helm.data.PskStore
 import com.potatomotato.helm.data.pairedDesktops
@@ -93,7 +95,11 @@ object HelmPairing {
      * so it inherits the rule that nothing leaves the phone before the link is
      * authenticated — there is no second way out.
      */
-    val client = HelmClient(send = ::send, scheduler = CoroutineScheduler(scope))
+    val client = HelmClient(
+        send = ::send,
+        scheduler = CoroutineScheduler(scope),
+        monotonicNow = SystemClock::elapsedRealtime,
+    )
 
     /** Where [energy]'s timer really runs; needs a Context, so [init] supplies it. */
     private var energyTimer: LinkScheduler = LinkScheduler { _, _ -> }
@@ -130,6 +136,8 @@ object HelmPairing {
         // The unread counts, persisted the same late way: the store needs a
         // Context and the client above predates one.
         client.sessions.chats.useUnreadStore(PrefsUnreadStore(context))
+        // A broadcast the last process sent without learning its fate.
+        client.broadcast.useStore(PrefsBroadcastStore(context))
         // The threads and their catch-up cursor, restored before the link comes
         // up so the first link-up report asks Helm for only the gap.
         client.sessions.chats.useChatStore(FileChatStore(File(context.filesDir, CHAT_STORE_FILE)))
@@ -237,7 +245,12 @@ object HelmPairing {
             // LAUNCHED, not inline: onEstablished fires from inside the channel's
             // own machinery, and sending bytes back into it from that stack frame
             // is re-entrancy the channel never promised to survive.
-            onLinked = { scope.launch { client.onLinkUp() } },
+            onLinked = {
+                scope.launch {
+                    client.onLinkUp()
+                    client.broadcast.refreshPreview()
+                }
+            },
         )
 
         // A handshake belongs to ONE TRANSPORT, not merely to one connection.

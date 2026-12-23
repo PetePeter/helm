@@ -25,6 +25,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.json.JSONObject
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicLong
 import com.potatomotato.helm.wire.MobileRecord
 
 
@@ -84,6 +86,9 @@ class HelmClient(
     alerts: AlertRouter = AlertRouter(),
     uploads: ArtifactUploads = ArtifactUploads(),
     shares: ShareFlow = ShareFlow(),
+    broadcastQueue: Executor = BroadcastClient.serialExecutor("helm-broadcast"),
+    broadcastDisk: Executor = BroadcastClient.serialExecutor("helm-broadcast-disk"),
+    monotonicNow: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     val sessions = SessionClient(this, sessions, chats, alerts, control, factories)
     val walkthrough = WalkthroughClient(send)
@@ -91,6 +96,7 @@ class HelmClient(
     val plans = PlanClient(this, plans, sequences, planWrites)
     val workspace = WorkspaceClient(this, capabilities, control, time, projects)
     val userTasks = UserTaskClient(this, userTasks)
+    val broadcast = BroadcastClient(this, broadcastQueue, broadcastDisk, monotonicNow)
 
     /**
      * Where a pushed LAN address list lands (P-0752).
@@ -119,14 +125,18 @@ class HelmClient(
      */
     var linkedDesktop: () -> String = { "" }
 
-    /** Outstanding calls, oldest first, with optional deadlines that own their cleanup. */
+    /**
+     * Outstanding calls, oldest first, with optional deadlines that own their cleanup. Calls and answers
+     * come from several threads, so it is only touched under its own lock, never held over a callback.
+     */
     private val pending = LinkedHashMap<String, PendingCall>()
 
-    private var sequence = 0L
+    private val sequence = AtomicLong()
 
     private data class PendingCall(
         val onOutcome: (Outcome) -> Unit,
-        var deadline: Cancellable?,
+        /** Set and replaced only while the call is still pending. */
+        var deadline: Cancellable? = null,
     )
 
     /** How a call ended. A denial and a dead link are both [Failed] — by design. */
@@ -138,11 +148,10 @@ class HelmClient(
     /** Everything outstanding fails when the link goes. Nothing waits forever. */
     fun onLinkLost() {
         walkthrough.clear()
-        val abandoned = pending.values.toList()
+        val abandoned = synchronized(pending) { pending.values.toList().also { pending.clear() } }
         if (abandoned.isNotEmpty()) {
             HelmLog.w(HelmLog.CLIENT, "the link went; failing ${abandoned.size} calls that will never be answered")
         }
-        pending.clear()
         abandoned.forEach {
             it.deadline?.cancel()
             it.onOutcome(Outcome.Failed(LINK_LOST))
@@ -152,6 +161,7 @@ class HelmClient(
         // An allow-list edited on the desktop while the phone was away must not
         // keep a revoked action looking available.
         workspace.capabilities.forget()
+        broadcast.onLinkLost()
         // Same reasoning for why the list is empty: a denial belonged to the link
         // that carried it. Held sessions stay — only the explanation is dropped.
         sessions.state.forget()
@@ -242,7 +252,7 @@ class HelmClient(
      * nowhere is precisely the failure nobody could see.
      */
     private fun settle(id: String, outcome: Outcome) {
-        val waiting = pending.remove(id)
+        val waiting = synchronized(pending) { pending.remove(id) }
         if (waiting == null) {
             HelmLog.w(HelmLog.CLIENT, "ORPHANED answer for call $id; no call is waiting on it")
             return
@@ -307,16 +317,17 @@ class HelmClient(
         HelmLog.d(HelmLog.CLIENT) {
             "call $id $method, ${frame.size} bytes, args ${params?.keys?.sorted() ?: emptyList<String>()}"
         }
-        // Registered only AFTER the link accepts the bytes: a call that was never
-        // sent has no answer coming, and leaving it pending would hold a callback
-        // — and the message it closes over — until the link drops.
+        // Registered BEFORE the link gets the bytes: the answer, or the end of the
+        // link, can come before send returns and must find the call waiting.
+        // Whoever takes the entry out reports the outcome, so it is reported once.
+        val waiting = PendingCall(onOutcome)
+        reserve(callId, waiting)
         if (!send(frame)) {
             HelmLog.w(HelmLog.CLIENT, "call $callId $method was not sent; there is no usable link")
-            onOutcome(Outcome.Failed(NOT_LINKED))
+            if (synchronized(pending) { pending.remove(callId) } != null) onOutcome(Outcome.Failed(NOT_LINKED))
             return false
         }
-        evictOldestIfFull()
-        pending[callId] = PendingCall(onOutcome, requestDeadlineMs?.let { armDeadline(callId, it, it) })
+        if (requestDeadlineMs != null) armDeadline(callId, waiting, requestDeadlineMs, requestDeadlineMs)
         return true
     }
 
@@ -340,33 +351,32 @@ class HelmClient(
      * they belong to is unknowable here — any inbound bytes count: a link
      * that is talking is a link whose answers are queued, not lost.
      */
-    private fun armDeadline(callId: String, timeoutMs: Long, delayMs: Long): Cancellable =
-        scheduler.schedule(delayMs) {
-            val call = pending[callId] ?: return@schedule
+    private fun armDeadline(callId: String, call: PendingCall, timeoutMs: Long, delayMs: Long): Unit = synchronized(pending) {
+        if (pending[callId] !== call) return@synchronized
+        call.deadline = scheduler.schedule(delayMs) {
+            if (synchronized(pending) { pending[callId] } !== call) return@schedule
             val quietFor = now() - lastInboundAt
-            if (quietFor < timeoutMs) {
-                call.deadline = armDeadline(callId, timeoutMs, timeoutMs - quietFor)
-            } else {
-                settle(callId, Outcome.Failed(REQUEST_TIMED_OUT))
-            }
+            if (quietFor < timeoutMs) armDeadline(callId, call, timeoutMs, timeoutMs - quietFor)
+            else settle(callId, Outcome.Failed(REQUEST_TIMED_OUT))
         }
+    }
 
     /** Monotonic call ids — the same "p<n>" the desktop's audit already sees. */
-    internal fun nextCallId(): String = "p${sequence++}"
+    internal fun nextCallId(): String = "p${sequence.getAndIncrement()}"
 
     /**
      * The pending map is bounded because nothing else bounds it: Helm answers
      * every call it receives, but a link that dies between send and reply leaves
      * an entry with no arrival to clear it.
      */
-    private fun evictOldestIfFull() {
-        while (pending.size >= MAX_PENDING) {
-            val oldest = pending.keys.first()
-            pending.remove(oldest)?.let {
-                it.deadline?.cancel()
-                it.onOutcome(Outcome.Failed(ABANDONED))
-            }
-        }
+    private fun reserve(callId: String, call: PendingCall) {
+        val oldest = synchronized(pending) {
+            val evicted = if (pending.size < MAX_PENDING) null else pending.remove(pending.keys.first())
+            pending[callId] = call
+            evicted
+        } ?: return
+        oldest.deadline?.cancel()
+        oldest.onOutcome(Outcome.Failed(ABANDONED))
     }
 
     companion object {

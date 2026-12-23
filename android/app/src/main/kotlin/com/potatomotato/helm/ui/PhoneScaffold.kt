@@ -120,6 +120,7 @@ internal data class PhoneScaffoldState(
     val chatAttachSession: HelmSession?,
     val shareState: ShareState,
     val factories: List<com.potatomotato.helm.data.FactorySummary>,
+    val broadcast: com.potatomotato.helm.data.BroadcastState,
 ) {
     /** The factory a session Factory tab jumped to, for the Factory page to scroll to. */
     val factoryFocusId: String?
@@ -224,6 +225,10 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             onLongPressSession = { session -> home.openSessionSheet(session.id) },
             onNewSession = home::openNewSessionForm,
             onPairDesktop = onPairDesktop,
+            onBroadcast = {
+                client.broadcast.refreshPreview()
+                home.broadcastOpen = true
+            },
             onSelectProject = { home.selectProject(it.id) },
             onRetryProjects = { client.workspace.refreshProjects() },
             onOpenPlan = { home.openPlan(it.id) },
@@ -397,6 +402,16 @@ internal fun phoneScaffoldActions(input: PhoneActionContext): PhoneScaffoldActio
             ),
         ),
         overlay = PhoneOverlayActions(
+            broadcast = com.potatomotato.helm.ui.broadcast.BroadcastActions(
+                onText = client.broadcast::edit,
+                onSend = client.broadcast::submit,
+                onRefresh = { client.broadcast.refreshPreview() },
+                onHide = { home.broadcastOpen = false },
+                onDrop = {
+                    client.broadcast.drop()
+                    home.broadcastOpen = false
+                },
+            ),
             onBackToThread = input.toThread,
             onSessionAction = { action ->
                 if (open != null) {
@@ -505,6 +520,7 @@ internal data class PhoneRootActions(
     val onLongPressSession: (HelmSession) -> Unit,
     val onNewSession: () -> Unit,
     val onPairDesktop: () -> Unit,
+    val onBroadcast: () -> Unit,
     val onSelectProject: (HelmProject) -> Unit,
     val onRetryProjects: () -> Unit,
     val onOpenPlan: (HelmPlanSummary) -> Unit,
@@ -574,6 +590,7 @@ internal data class PhoneSessionActions(
 )
 
 internal data class PhoneOverlayActions(
+    val broadcast: com.potatomotato.helm.ui.broadcast.BroadcastActions,
     val onBackToThread: () -> Unit,
     val onSessionAction: (SessionAction) -> Unit,
     val onRenameSession: (String) -> Unit,

@@ -156,6 +156,19 @@ internal fun HelmHomeEffects(client: HelmClient, appContext: Context, state: Hel
         client.sessions.chats.reading(onScreenThread?.takeIf { reading })
     }
 
+    // The desktop can allow or forbid broadcasts on a live link, so every arrival at the Sessions tab
+    // asks again, returning to the app included. The tab, not onList alone: a tablet keeps the list
+    // and its button on screen beside an open session.
+    val onList = home.selectedSessionId == null && home.destination == Destination.Thread && home.homeTab == HomeTab.Sessions
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(home.homeTab, onList, state.linkState) {
+        if (home.homeTab != HomeTab.Sessions || state.linkState != LinkState.Linked) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { client.broadcast.refreshPreview() }
+    }
+    // Refused, not merely unlinked: a dead link leaves the sheet up with its text.
+    val broadcast by client.broadcast.state.state.collectAsState()
+    LaunchedEffect(broadcast.denied) { if (broadcast.denied) home.broadcastOpen = false }
+
     // Projects are the key every project-scoped ask needs. Pull once on arrival,
     // never poll. Include the link so a failed pre-connect ask retries when the
     // link comes up; keying on failure itself would retry forever after each failure.

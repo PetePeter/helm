@@ -8,10 +8,13 @@ import com.potatomotato.helm.ui.components.ScrimDialog
 import androidx.activity.compose.BackHandler
 import com.potatomotato.helm.ui.control.SessionSheet
 import com.potatomotato.helm.ui.share.ShareWaitDialog
+import com.potatomotato.helm.ui.broadcast.BroadcastSheet
 import com.potatomotato.helm.data.ShareState
 
 @Composable
-internal fun PhoneOverlays(state: PhoneScaffoldState, actions: PhoneScaffoldActions, atRoot: Boolean) {
+internal fun PhoneOverlays(state: PhoneScaffoldState, actions: PhoneScaffoldActions, atRoot: Boolean, tablet: Boolean) {
+    if (state.homeState.broadcastOpen) BroadcastSheet(state.broadcast, actions.overlay.broadcast, centred = tablet)
+
     // The sheet overlays the thread so the session stays visible behind its actions.
     if (state.open != null && state.homeState.destination == Destination.Sheet) {
         val session = state.open
