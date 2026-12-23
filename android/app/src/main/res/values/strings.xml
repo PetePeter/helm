@@ -611,7 +611,7 @@
     <string name="plan_write_create_sequence">Create sequence</string>
     <string name="plan_write_update_sequence">Edit sequence</string>
     <string name="plan_write_archive_sequence">Archive sequence</string>
-    <string name="plan_write_clear_unused">Archive unused</string>
+    <string name="plan_write_clear_unused">Clear unused</string>
     <string name="sequence_new_title">New sequence</string>
     <string name="sequence_edit_title">Edit sequence</string>
     <string name="sequence_field_mission">Mission</string>
@@ -619,7 +619,15 @@
     <string name="sequence_confirm_archive">Archive sequence “%1$s”? It remains in the Archive in Helm on the computer; its plans stay ungrouped.</string>
     <string name="sequence_confirm_archive_yes">Archive it</string>
     <string name="sequence_clear_action">Clear unused</string>
-    <string name="sequence_clear_confirm">Archive %1$d finished plans and %2$d empty sequences? They remain in the Archive in Helm on the computer.</string>
+    <plurals name="sequence_clear_finished_plans">
+        <item quantity="one">%d finished plan</item>
+        <item quantity="other">%d finished plans</item>
+    </plurals>
+    <plurals name="sequence_clear_empty_sequences">
+        <item quantity="one">%d empty sequence</item>
+        <item quantity="other">%d empty sequences</item>
+    </plurals>
+    <string name="sequence_clear_confirm">Archive %1$s and %2$s? They remain in the Archive in Helm on the computer.</string>
     <string name="plans_blocked">blocked</string>
     <string name="plans_claimed">claimed</string>
 

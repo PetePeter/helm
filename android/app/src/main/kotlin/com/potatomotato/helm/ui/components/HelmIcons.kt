@@ -39,6 +39,7 @@ object HelmIcons {
     // Session / row actions.
     val Pencil = icon("Pencil", "M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4")
     val Trash = icon("Trash", "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")
+    val Archive = icon("Archive", "M3 4h18v4H3zM5 8v12h14V8M9 12h6")
     val Download = icon("Download", "M12 4v11M7 10l5 5 5-5M5 20h14")
     val Copy = icon("Copy", "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1")
     val Person = icon("Person", "M12 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM4 21a8 8 0 0 1 16 0")

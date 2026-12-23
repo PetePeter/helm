@@ -186,7 +186,7 @@ private fun PlanActionRow(status: PlanStatus, actions: PlanDetailActions, onDial
         )
         if (status != PlanStatus.Suggested) {
             GlyphButton(
-                icon = HelmIcons.Trash,
+                icon = HelmIcons.Archive,
                 description = stringResource(R.string.plan_action_archive),
                 onClick = { onDialog(PlanDialog.Delete) },
             )

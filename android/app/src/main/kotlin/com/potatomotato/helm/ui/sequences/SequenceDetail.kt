@@ -71,7 +71,7 @@ fun SequenceDetail(
                         onClick = { editing = true },
                     )
                     GlyphButton(
-                        icon = HelmIcons.Trash,
+                        icon = HelmIcons.Archive,
                         description = stringResource(R.string.sequence_archive_action),
                         onClick = { deleting = true },
                     )

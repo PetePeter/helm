@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import com.potatomotato.helm.R
@@ -133,8 +134,18 @@ fun PlanList(
         }
         val counts = (cleanup as? CleanupState.Ready)?.counts
         if (confirmingClear && counts != null) {
+            val finishedPlans = pluralStringResource(
+                R.plurals.sequence_clear_finished_plans,
+                counts.donePlans,
+                counts.donePlans,
+            )
+            val emptySequences = pluralStringResource(
+                R.plurals.sequence_clear_empty_sequences,
+                counts.emptySequences,
+                counts.emptySequences,
+            )
             ConfirmDelete(
-                message = stringResource(R.string.sequence_clear_confirm, counts.donePlans, counts.emptySequences),
+                message = stringResource(R.string.sequence_clear_confirm, finishedPlans, emptySequences),
                 confirmText = stringResource(R.string.sequence_clear_action),
                 onConfirm = { confirmingClear = false; lanes.onClearUnused() },
                 onCancel = { confirmingClear = false },
