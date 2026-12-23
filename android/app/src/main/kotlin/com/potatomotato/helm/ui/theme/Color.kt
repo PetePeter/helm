@@ -72,6 +72,9 @@ object HelmColors {
     /** Destructive actions — "Close session", "Reject". */
     val Danger = Color(0xFFF87171)
 
+    /** Fill behind a framed alert: [Danger] at 22% (the PC stats row). */
+    val DangerTint = Danger.copy(alpha = 0.22f)
+
     /** Positive verdict (walkthrough pass) — the counterpart to Danger. */
     val Success = Color(0xFF4ADE80)
 

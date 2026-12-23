@@ -121,7 +121,12 @@ internal data class PhoneScaffoldState(
     val shareState: ShareState,
     val factories: List<com.potatomotato.helm.data.FactorySummary>,
     val broadcast: com.potatomotato.helm.data.BroadcastState,
+    val pcStats: com.potatomotato.helm.link.PcStatsClient,
 ) {
+    /** A file is on its way down; small reads wait so they never land between its slices. */
+    val transferring: Boolean
+        get() = (pulls.values + artifactPulls.values).any { it is PullState.Pulling }
+
     /** The factory a session Factory tab jumped to, for the Factory page to scroll to. */
     val factoryFocusId: String?
         get() = homeState.factoryFocusSessionId?.let { id -> sessions.firstOrNull { it.id == id }?.factory?.factoryId }
@@ -135,6 +140,19 @@ internal data class PhoneScaffoldState(
                 else -> emptyList()
             }.firstOrNull { it.id == id }?.name
         }
+}
+
+/** The PC stats row of the Sessions screen, the same on phone and tablet. */
+@Composable
+internal fun SessionsPcStats(state: PhoneScaffoldState) {
+    val known = state.capabilities as? Capabilities.Known
+    val offered = known != null && com.potatomotato.helm.link.PcStatsClient.METHOD in known.tools
+    com.potatomotato.helm.ui.sessions.PcStatsPanel(
+        client = state.pcStats,
+        mayBeOffered = state.linkState == LinkState.Linked && (known == null || offered),
+        offered = offered,
+        paused = state.transferring,
+    )
 }
 
 /** Callback surface for phone renderers. This keeps request ownership in HelmHome. */

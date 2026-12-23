@@ -47,6 +47,18 @@ removes.
   A session with a mission shows it as a dim third line that scrolls like a
   ticker when it does not fit (`MissionTicker`), so each row says what the
   session is for at a glance; with system animations off it holds still.
+- **PC stats** — a row directly under the Sessions header (`ui/sessions/PcStatsRow.kt`): how busy the
+  linked PC is, not the phone ([pc-stats.md](pc-stats.md)). CPU and RAM with a graph of the last 2 hours,
+  each local disk with its percent only. A missing slot in a graph stays empty; a real 0 gets a sliver.
+  When it does not all fit on one line, CPU and RAM share the first and the disks wrap below, so nothing is
+  cut off. An item the desktop marks as an alert is red in a red frame and beats like the context
+  circle of a full session, also with system animations off (the user's choice; the circle itself holds
+  still then). The beat only scales what is drawn, so nothing beside it moves, and a screen reader hears one
+  steady label. On a collapsed tablet, which has no list, the row shows until a
+  session is opened.
+  The app reads the stats when the row's screen opens or the link comes up, then every 15 s while it is
+  visible, and not while a file downloads (`link/PcStatsClient.kt`). The row is hidden for a desktop that does
+  not list `__pc_stats__`, before the first answer, when the link drops, and when the last answer is 45 s old.
 - **Broadcast** — the megaphone in the Sessions bar opens one notice to all root sessions
   ([broadcast.md](broadcast.md)): a bottom sheet on a phone, a centred dialog on a tablet
   (`ui/broadcast/BroadcastSheet.kt`). It shows once a preview succeeded on this link, so an

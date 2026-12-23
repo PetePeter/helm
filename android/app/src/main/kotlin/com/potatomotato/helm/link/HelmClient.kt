@@ -96,6 +96,7 @@ class HelmClient(
     val plans = PlanClient(this, plans, sequences, planWrites)
     val workspace = WorkspaceClient(this, capabilities, control, time, projects)
     val userTasks = UserTaskClient(this, userTasks)
+    val pcStats = PcStatsClient(this)
     val broadcast = BroadcastClient(this, broadcastQueue, broadcastDisk, monotonicNow)
 
     /**
@@ -162,6 +163,7 @@ class HelmClient(
         // keep a revoked action looking available.
         workspace.capabilities.forget()
         broadcast.onLinkLost()
+        pcStats.onLinkLost()
         // Same reasoning for why the list is empty: a denial belonged to the link
         // that carried it. Held sessions stay — only the explanation is dropped.
         sessions.state.forget()

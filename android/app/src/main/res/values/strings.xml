@@ -65,6 +65,12 @@
 
     <string name="sessions_new_session">New session</string>
     <string name="sessions_context">Sessions</string>
+    <string name="pc_stats_cpu">CPU</string>
+    <string name="pc_stats_ram">RAM</string>
+    <string name="pc_stats_disk">Disk %1$s</string>
+    <string name="pc_stats_percent">%1$d%%</string>
+    <string name="pc_stats_spoken">%1$s %2$d percent</string>
+    <string name="pc_stats_spoken_alert">%1$s %2$d percent, high</string>
     <string name="sessions_git_branch">git: %1$s</string>
     <string name="share_wait_title">Upload is still running</string>
     <string name="share_wait_cancelling">Cancelling upload</string>

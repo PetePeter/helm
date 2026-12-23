@@ -24,6 +24,7 @@ import com.potatomotato.helm.ui.HomeAppBar
 import com.potatomotato.helm.ui.PhoneScaffoldActions
 import com.potatomotato.helm.ui.PhoneScaffoldState
 import com.potatomotato.helm.ui.SessionTabBody
+import com.potatomotato.helm.ui.SessionsPcStats
 import com.potatomotato.helm.ui.components.TodoSheet
 import com.potatomotato.helm.ui.keyboard.LocalKeyboardFocusState
 import com.potatomotato.helm.ui.keyboard.keyboardFocusTarget
@@ -116,6 +117,7 @@ internal fun TabletScaffold(
                                     },
                                     onOpenTodos = {},
                                 )
+                                SessionsPcStats(state)
                             },
                         )
                     } else {
@@ -201,6 +203,7 @@ private fun ExpandedSession(
                     onPairDesktop = actions.root.onPairDesktop,
                     selectedId = state.homeState.selectedSessionId,
                     modifier = modifier,
+                    pcStats = { SessionsPcStats(state) },
                 )
             },
             todos = { modifier ->

@@ -116,6 +116,7 @@ internal fun PhoneRootContent(state: PhoneScaffoldState, actions: PhoneScaffoldA
                     onNewSession = actions.root.onNewSession,
                     onPairDesktop = actions.root.onPairDesktop,
                     factories = state.factories,
+                    pcStats = { SessionsPcStats(state) },
                 )
 
                 HomeTab.Factory -> FactoryScreen(

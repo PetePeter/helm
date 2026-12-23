@@ -71,6 +71,8 @@ fun SessionListScreen(
     selectedId: String? = null,
     modifier: Modifier = Modifier,
     factories: List<com.potatomotato.helm.data.FactorySummary> = emptyList(),
+    /** The PC stats row, directly under the app bar; draws nothing when there is nothing to show. */
+    pcStats: @Composable () -> Unit = {},
 ) {
     val keyboardFocus = LocalKeyboardFocusState.current
 
@@ -79,6 +81,8 @@ fun SessionListScreen(
             .keyboardFocusTarget(keyboardFocus?.sessionListRequester)
             .background(HelmColors.Bg),
     ) {
+        pcStats()
+
         // Only while there is nothing to pair WITH: once a desktop is connected
         // (or connecting) the button is an answer to a question already answered,
         // and it was crowding the list on every poll.

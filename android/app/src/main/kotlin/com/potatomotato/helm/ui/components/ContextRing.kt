@@ -247,6 +247,16 @@ private fun quotaLevelColor(usedPercent: Float, okColor: Color = HelmColors.Acce
     else -> okColor
 }
 
+/** The one rhythm of every heartbeat in the app: a scale from 1 to 1.2. */
+internal val heartbeatKeyframes = keyframes {
+    durationMillis = HEARTBEAT_MS
+    1f at 0
+    1.2f at 110
+    1f at 240
+    1.14f at 370
+    1f at 520
+}
+
 /** Two quick pulses then a rest, like a pulse — fast enough to catch the eye in a list. */
 @Composable
 private fun heartbeat(): Float {
@@ -255,14 +265,7 @@ private fun heartbeat(): Float {
         initialValue = 1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = HEARTBEAT_MS
-                1f at 0
-                1.2f at 110
-                1f at 240
-                1.14f at 370
-                1f at 520
-            },
+            animation = heartbeatKeyframes,
             repeatMode = RepeatMode.Restart,
         ),
         label = "context-heartbeat-scale",

@@ -440,6 +440,7 @@ fun HelmHome(client: HelmClient = HelmPairing.client, modifier: Modifier = Modif
             shareState = shareState,
             factories = factories,
             broadcast = broadcast,
+            pcStats = client.pcStats,
         )
         val phoneActions = phoneScaffoldActions(
             PhoneActionContext(
