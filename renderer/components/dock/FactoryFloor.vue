@@ -31,6 +31,8 @@ import {
   selectPendingBanner,
   factoryCapView,
 } from '../../factory/factory-tree.js';
+import { cleanBridgeError } from '../../factory/factory-source.js';
+import { withinLimit } from '../../composables/usePushWatch.js';
 import { factoryClient } from '../../ipc/clients.js';
 import { formatElapsed } from '../../../src/utils/time-parser.js';
 import { formatQuotaResetIn } from '../../session-context-usage.js';
@@ -154,6 +156,9 @@ const settledOpen = ref(false);
 const events = computed(() => factory.value?.events ?? []);
 const logOpen = ref(false);
 const pausing = ref(false);
+const pauseFailure = ref('');
+/** Longest the button stays disabled for one call. */
+const PAUSE_LIMIT_MS = 10_000;
 const capView = computed(() => factory.value ? factoryCapView(factory.value.cap, props.now) : null);
 const quotaGroups = computed(() => factoryQuotaGroups(factory.value?.members ?? [], sessionIndex.value, props.now));
 
@@ -172,14 +177,33 @@ async function openPlanDir(dirPath: string): Promise<void> {
   await showPlanScreen(dirPath);
 }
 
-/** Pause holds spawns and merges only; the store picks the new state up from the factory push. */
+/**
+ * Pause holds spawns and merges only. The press itself brings the new state in: the
+ * factory push can be late or lost, and an old label would send the same request again.
+ */
 async function togglePaused(): Promise<void> {
   if (!factory.value || pausing.value) return;
+  const { id } = factory.value;
+  const paused = !factory.value.paused;
+  let reread = Promise.resolve();
+  // Also runs when the answer comes after the limit: the notice is then no longer true.
+  const change = async (): Promise<void> => {
+    await factoryClient.factorySetPaused(id, paused);
+    pauseFailure.value = '';
+    reread = store.confirmPaused(id, paused);
+  };
   pausing.value = true;
+  pauseFailure.value = '';
   try {
-    await factoryClient.factorySetPaused(factory.value.id, !factory.value.paused);
+    await withinLimit(change(), PAUSE_LIMIT_MS);
   } catch (error) {
-    console.error('[FactoryPane] set paused failed:', error);
+    pauseFailure.value = `Could not ${paused ? 'pause' : 'resume'} the factory: ${cleanBridgeError(error)}`;
+    reread = store.refresh();
+  }
+  try {
+    await withinLimit(reread, PAUSE_LIMIT_MS);
+  } catch (error) {
+    console.warn('[FactoryPane] no factory status after a pause or resume:', error);
   } finally {
     pausing.value = false;
   }
@@ -333,6 +357,9 @@ function meterTitle(group: { cliType: string }, meter: { label: string; usedPerc
         >⚙ Settings</AppButton>
       </header>
 
+      <p v-if="pauseFailure" class="factory-cap factory-cap--error" role="alert">
+        <span aria-hidden="true">⚠</span> {{ pauseFailure }}
+      </p>
       <p v-if="capView" class="factory-cap" :class="`factory-cap--${capView.tone}`" role="status">
         <span aria-hidden="true">⚠</span> {{ capView.banner }}
       </p>

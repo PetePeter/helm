@@ -1,7 +1,7 @@
 /**
  * Factories store — the renderer's mirror of the backend's factory status.
  *
- * The backend is the only authority; this store never edits a factory locally.
+ * The backend is the only authority; this store shows only what it reported or confirmed.
  * It holds what the pane needs between pushes: which factory is shown and which
  * managers the user collapsed (both keyed by id so a rebuilt tree keeps them).
  */
@@ -115,6 +115,15 @@ export const useFactories = defineStore('factories', () => {
     return result;
   }
 
+  /**
+   * Main confirmed a pause or resume: show it at once, then re-read the rest. Shown
+   * from the answer too, so a re-read that fails or hangs cannot leave the old label.
+   */
+  function confirmPaused(factoryId: string, paused: boolean): Promise<void> {
+    factories.value = factories.value.map(item => item.id === factoryId ? { ...item, paused } : item);
+    return refresh();
+  }
+
   function openCreate(projectId?: string | null): void {
     createFor.value = { projectId: projectId ?? null };
   }
@@ -134,5 +143,5 @@ export const useFactories = defineStore('factories', () => {
     return result;
   }
 
-  return { factories, showAll, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, refreshIfFollowing, select, toggleCollapsed, update, openCreate, closeCreate, create };
+  return { factories, showAll, selectedId, selected, collapsed, collapsedIds, setCollapsed, loaded, createFor, start, stop, refresh, refreshIfFollowing, select, toggleCollapsed, update, confirmPaused, openCreate, closeCreate, create };
 });

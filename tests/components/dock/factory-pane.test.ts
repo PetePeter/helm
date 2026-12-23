@@ -341,6 +341,60 @@ describe('FactoryPane', () => {
     expect(head.findAll('button').map(b => b.text())).not.toContain('⏸ Paused by you');
   });
 
+  // P-3156: with the window's pushes late, every press sent "pause" again and the factory could not be resumed.
+  it('switches between Pause and Resume on each press when no push arrives', async () => {
+    let paused = false;
+    bridge.factoryStatus = async () => ({ factories: [factory('f1', [], { paused })] });
+    (window as { helm?: unknown }).helm = { factory: { factorySetPaused: async (_id: string, next: boolean) => { paused = next; } } };
+    const w = await mountPane();
+    const press = async () => { await w.get('[data-focus-id="factory:pause"]').trigger('click'); await flushPromises(); };
+    const label = () => w.get('[data-focus-id="factory:pause"]').text();
+
+    await press();
+    expect([paused, label()]).toEqual([true, '▶ Resume factory']);
+    await press();
+    expect([paused, label()]).toEqual([false, '⏸ Pause factory']);
+    await press();
+    expect([paused, label()]).toEqual([true, '▶ Resume factory']);
+  });
+
+  it('frees the button with the right label when the status read hangs', async () => {
+    const w = await mountPane();
+    const calls: boolean[] = [];
+    (window as { helm?: unknown }).helm = { factory: { factorySetPaused: async (_id: string, next: boolean) => { calls.push(next); } } };
+    let answer: (status: FactoryStatus) => void = () => {};
+    bridge.factoryStatus = () => new Promise(resolve => { answer = resolve; });
+    vi.useFakeTimers();
+    try {
+      const button = w.get('[data-focus-id="factory:pause"]');
+      await button.trigger('click');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(button.text()).toBe('▶ Resume factory');
+      expect(button.attributes('disabled')).toBeUndefined();
+      await button.trigger('click');
+      expect(calls).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+      bridge.factoryStatus = async () => STATUS;
+      answer(STATUS);
+      await flushPromises();
+    }
+  });
+
+  it('shows why a press was refused, until the next press works', async () => {
+    const setPaused = vi.fn().mockRejectedValueOnce(new Error("Error invoking remote method 'factory:set-paused': Error: Factory not found: f1"));
+    (window as { helm?: unknown }).helm = { factory: { factorySetPaused: setPaused } };
+    const w = await mountPane();
+    const button = w.get('[data-focus-id="factory:pause"]');
+    await button.trigger('click');
+    await flushPromises();
+    expect(w.get('[role="alert"]').text()).toContain('Could not pause the factory: Factory not found: f1');
+    expect(button.text()).toBe('⏸ Pause factory');
+    await button.trigger('click');
+    await flushPromises();
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+  });
+
   // The user picks sequences, never loose plans: running, listed and finished sequences are not offered.
   it('offers the project\'s open sequences the factory does not build yet, and hands one over on click', async () => {
     const added: Array<[string, string]> = [];

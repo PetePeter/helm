@@ -75,6 +75,9 @@ is hidden while nothing was ever asked.
 **Pause holds new work, not running work.** The header's Pause/Resume toggle
 calls `factorySetPaused`; while paused the backend refuses `factory_spawn` and
 `factory_merge`, but running workers carry on. It is separate from the quota cap.
+A press shows the state main confirmed and re-reads the status, without waiting for
+the `factory:changed` push, which can be late or lost. A refused press, or one with no
+answer in 10 seconds, shows its reason under the header; the button then works again.
 
 **The quota cap is computed once, in main.** `FactoryNode.cap` comes from
 `session/quota-cap.ts`, the same verdict `factory_spawn` obeys, taken over every

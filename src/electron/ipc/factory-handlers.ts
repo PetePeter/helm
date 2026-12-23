@@ -5,6 +5,7 @@
  * it: the UI joins on sessionId with the session store.
  */
 import { ipcMain, BrowserWindow } from 'electron';
+import { logger } from '../../utils/logger.js';
 import type { FactoryManager, CreateFactoryParams, UpdateFactoryParams } from '../../session/factory-manager.js';
 import type { RoleManager } from '../../session/role-manager.js';
 import type { SessionManager } from '../../session/manager.js';
@@ -52,7 +53,11 @@ export function setupFactoryHandlers(deps: {
     timer = null;
     const status = deps.getService().factoryStatus();
     for (const win of deps.windowManager?.getAllWindows() ?? BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send('factory:changed', status);
+      try {
+        if (!win.isDestroyed()) win.webContents.send('factory:changed', status);
+      } catch (error) {
+        logger.warn(`[Factory] could not send a factory change to one window: ${error}`);
+      }
     }
   };
   // Session rows change constantly (activity); only a factory member's change matters, and bursts coalesce.

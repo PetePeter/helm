@@ -113,7 +113,7 @@ describe('the factory tools reach the caller\'s own profile', () => {
 });
 
 describe('factory:changed follows the desktop\'s active profile', () => {
-  function wire(view: ActiveProfileRuntimeView) {
+  function wire(view: ActiveProfileRuntimeView, windowsBefore: unknown[] = []) {
     const sent: Array<{ factories: string[] }> = [];
     const window = { isDestroyed: () => false, webContents: { send: (_channel: string, status: { factories: Array<{ name: string }> }) => { sent.push({ factories: status.factories.map(f => f.name) }); } } };
     const runtime = view.runtime;
@@ -130,7 +130,7 @@ describe('factory:changed follows the desktop\'s active profile', () => {
         roleEnforcementTable: async () => ({}),
         factoryAttach: () => ({ ok: true as const, sessionId: '', factoryId: '' }),
       }),
-      windowManager: { getAllWindows: () => [window] } as never,
+      windowManager: { getAllWindows: () => [...windowsBefore, window] } as never,
       onActiveProfileChanged: listener => { view.onSelect(listener); },
     });
     return sent;
@@ -169,6 +169,20 @@ describe('factory:changed follows the desktop\'s active profile', () => {
       two.factoryManager.update(two.factoryManager.list()[0].id, { name: 'Kids renamed' });
       await settle();
       expect(sent.at(-1)).toEqual({ factories: ['Kids renamed'] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a window that cannot be sent to does not keep the change from the others', async () => {
+    vi.useFakeTimers();
+    try {
+      const { one, project } = twoProfiles();
+      const broken = { isDestroyed: () => false, webContents: { send: () => { throw new Error('Object has been destroyed'); } } };
+      const sent = wire(new ActiveProfileRuntimeView(one), [broken]);
+      one.factoryManager.create({ projectId: project(one, 'proj-a').id, name: 'Alpha', targetBranch: 'main' });
+      await settle();
+      expect(sent).toEqual([{ factories: ['Alpha'] }]);
     } finally {
       vi.useRealTimers();
     }
