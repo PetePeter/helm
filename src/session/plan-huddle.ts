@@ -5,7 +5,7 @@
  */
 import type { PlanItem } from '../types/plan.js';
 import type { SessionInfo } from '../types/session.js';
-import { branchExists, branchTip, describePaths, git, isAncestor, localBranches } from './factory-git.js';
+import { branchExists, branchTip, describePaths, git, isAncestor, isLanded, localBranches } from './factory-git.js';
 import { normalizePlanClaims } from './plan-persistence.js';
 
 /** The lead included. */
@@ -45,27 +45,24 @@ export function huddleLeadFor(planName: string, workers: readonly SessionInfo[],
 }
 
 /** Added to the brief of a worker that joins. */
-export function huddleWorkerBrief(planName: string, lead: SessionInfo & { factoryBranch: string }): string {
+export function huddleWorkerBrief(planName: string, lead: SessionInfo & { factoryBranch: string }, part?: string): string {
   return `You join a huddle: "${lead.name}" leads plan ${planName}, and your branch is cut from its branch ${lead.factoryBranch}. `
-    + 'You are here to investigate: record what you find in the plan\'s notebook, then report to your parent. Your notes are the result, so you may finish with no commits. '
-    + 'Your commits cannot be landed yet, so leave the fix to the lead. Do not complete the plan: it completes when the lead\'s branch lands.';
-}
-
-/** Why factory_merge will not take a joined worker. */
-export function joinedMergeRefusal(session: SessionInfo): string {
-  return `"${session.name}" joined a huddle (its branch is cut from ${session.factoryLeadBranch}) and may not land commits: only the lead's branch lands. `
-    + 'Nothing was changed. If it has no commits, close it with factory_cleanup: its notes are the result and the plan stays open. If it has commits, they stay safe on its branch.';
+    + (part
+      ? `Your part is: ${part}. Change only what belongs to it: the others work on the rest. When it is done, commit it, call factory_sync to bring in the lead's branch, re-run your tests and report to your parent, which merges your branch into the lead's. `
+      : 'You are here to investigate: record what you find in the plan\'s notebook, then report to your parent. Your notes are the result, so you may finish with no commits. Leave the fix to the lead, unless your parent gives you a part of it. ')
+    + 'Do not complete the plan: it completes when the lead\'s branch lands.';
 }
 
 /**
  * Does a joined branch hold commits that would be lost with it? Not when its tip is still the commit it
- * was cut from, or is already in the lead's branch. The first test is the only one left once the lead has
- * landed: that is a squash, and the lead's branch is gone.
+ * was cut from, or is already in the lead's branch. Once the lead has landed its branch is gone, and
+ * `target` has the landing instead, which names every joined branch it brought along.
  */
-export async function joinedBranchHasWork(repoDir: string, joined: { branch: string; leadBranch: string; baseSha?: string }): Promise<boolean> {
+export async function joinedBranchHasWork(repoDir: string, joined: { branch: string; leadBranch: string; baseSha?: string; target?: string }): Promise<boolean> {
   if (!(await branchExists(repoDir, joined.branch))) return false;
   if (joined.baseSha && await branchTip(repoDir, joined.branch) === joined.baseSha) return false;
-  return !(await branchExists(repoDir, joined.leadBranch) && await isAncestor(repoDir, joined.branch, joined.leadBranch));
+  if (await branchExists(repoDir, joined.leadBranch) && await isAncestor(repoDir, joined.branch, joined.leadBranch)) return false;
+  return !(joined.target && await isLanded(repoDir, joined.branch, joined.target));
 }
 
 /**
@@ -78,10 +75,14 @@ export async function joinedWorktreeRefusal(dir: string): Promise<string | null>
   return `${dir} has uncommitted changes or new files: ${describePaths(paths)}. Commit what must be kept; undo or delete the rest.`;
 }
 
-/** Branches joined to `leadBranch` with commits it lacks. Found by name, so one whose worker crashed counts too. */
+/** Every branch joined to `leadBranch`. Found by name, so one whose worker crashed counts too. */
+export async function joinedBranches(repoDir: string, leadBranch: string): Promise<string[]> {
+  return (await localBranches(repoDir)).filter(b => b.startsWith(`${leadBranch}-h`) && /^\d+$/.test(b.slice(leadBranch.length + 2)));
+}
+
+/** The ones among them with commits the lead's branch lacks. */
 export async function joinedBranchesWithWork(repoDir: string, leadBranch: string): Promise<string[]> {
-  const joined = (await localBranches(repoDir)).filter(b => b.startsWith(`${leadBranch}-h`) && /^\d+$/.test(b.slice(leadBranch.length + 2)));
   const withWork: string[] = [];
-  for (const branch of joined) if (await joinedBranchHasWork(repoDir, { branch, leadBranch })) withWork.push(branch);
+  for (const branch of await joinedBranches(repoDir, leadBranch)) if (await joinedBranchHasWork(repoDir, { branch, leadBranch })) withWork.push(branch);
   return withWork;
 }

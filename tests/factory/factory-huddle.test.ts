@@ -4,26 +4,15 @@ import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join as joinPath } from 'node:path';
 import { callMcpTool, type McpToolDispatcherDeps } from '../../src/mcp/tools/dispatcher.js';
 import { branchExists, quarantineRoot } from '../../src/session/factory-git.js';
-import { planHuddle } from '../../src/session/plan-huddle.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
-import { commit, sh, trunkTeam } from './factory-harness.js';
+import { commit, huddleTeam, sh } from './factory-harness.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 // Real git repositories: slow under a loaded full-suite run.
-vi.setConfig({ testTimeout: 60_000 });
-
-/** The usual team (its worker has one commit) with room for a whole huddle. */
-async function huddleTeam() {
-  const t = await trunkTeam();
-  t.h.factories.update(t.factory.id, { maxWorkers: 8 });
-  const spawn = (extra: Record<string, unknown> = {}) =>
-    t.h.service.factorySpawn(t.sm.sessionId, { planId: t.plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code', ...extra });
-  const onPlan = () => planHuddle(t.h.planManager.getItem(t.plan.id)!, id => t.h.sessions.get(id) as never);
-  return { ...t, spawn, join: () => spawn({ joinHuddle: true }), onPlan };
-}
+vi.setConfig({ testTimeout: 180_000 });
 
 describe('joining a huddle', () => {
   it('refuses a second worker unless it says it joins, and leaves the first alone', async () => {
@@ -142,7 +131,7 @@ describe('finishing a huddle', () => {
   it('closes a joined worker without commits, leaving the plan open and the lead at work', async () => {
     const { h, plan, sm, worker, merge, join, onPlan } = await huddleTeam();
     const joined = await join();
-    await expect(merge(sm.sessionId, joined.sessionId)).rejects.toThrow(/only the lead's branch lands.*factory_cleanup/);
+    await expect(merge(sm.sessionId, joined.sessionId)).rejects.toThrow(/no commits.*factory_cleanup/);
     expect(() => h.service.completePlan(plan.id, 'I found the cause', joined.sessionId)).toThrow(/joined a huddle/);
     expect(() => h.sessionManager.removeSession(joined.sessionId)).toThrow(/factory_cleanup/);
 
@@ -165,7 +154,6 @@ describe('finishing a huddle', () => {
     await expect(h.service.factoryCleanup(sm.sessionId, joined.sessionId)).rejects.toThrow(/uncommitted changes/);
     commit(dir, 'a.txt', 'committed\n');
     await expect(h.service.factoryCleanup(sm.sessionId, joined.sessionId)).rejects.toThrow(/has commits/);
-    await expect(merge(sm.sessionId, joined.sessionId)).rejects.toThrow(/may not land commits/);
 
     const tip = sh(h.workDir, 'rev-parse', 'main');
     await expect(merge(sm.sessionId, worker.sessionId)).rejects.toThrow(h.sessions.get(joined.sessionId)!.name);

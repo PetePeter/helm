@@ -410,6 +410,7 @@ export class HelmControlService extends EventEmitter {
   private artifactUploadService?: import('../mobile/mobile-artifact-upload.js').MobileArtifactUploadService;
   private memoryService?: HelmMemoryService;
   private memoryManager: MemoryManager | null = null;
+  private notePool: NotePool | null = null;
   private readonly suggestedPlanService: SuggestedPlanService;
   private userTaskService?: HelmUserTaskService;
   private readonly schedulerService: HelmSchedulerService | null;
@@ -553,6 +554,7 @@ export class HelmControlService extends EventEmitter {
       factories: () => this.factoryManager,
       resolveCliTypeId: (ref) => configLoader.resolveCliType(ref)?.id ?? null,
       claimPlan: (sessionId, planId) => this.sessionService.claimSessionPlan(sessionId, planId),
+      notebook: () => this.memoryManager && this.notePool ? { memory: this.memoryManager, pool: this.notePool } : null,
       hooksInstalled: (cliTypeId) => this.hooksInstalled?.(cliTypeId) ?? Promise.resolve(false),
       sendChat: (sessionId, text) => this.chatService.sendChat(sessionId, text),
       // A null sender is Helm itself: delivery refuses anonymous messages.
@@ -886,6 +888,7 @@ export class HelmControlService extends EventEmitter {
     notePool?: NotePool,
   ): void {
     this.memoryManager = manager;
+    this.notePool = notePool ?? null;
     this.memoryService = new HelmMemoryService(
       manager,
       attachmentManager,

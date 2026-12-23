@@ -249,8 +249,12 @@ async function explainHeld(dir: string, error: unknown): Promise<Error> {
 
 /** Is every commit of `ancestor` already in `descendant`? (`git merge-base --is-ancestor`: exit 1 is a plain no, anything else is an error.) */
 export async function isAncestor(repoDir: string, ancestor: string, descendant: string): Promise<boolean> {
+  return revIsAncestor(repoDir, `refs/heads/${ancestor}`, `refs/heads/${descendant}`);
+}
+
+async function revIsAncestor(repoDir: string, ancestor: string, descendant: string): Promise<boolean> {
   try {
-    await git(repoDir, ['merge-base', '--is-ancestor', `refs/heads/${ancestor}`, `refs/heads/${descendant}`]);
+    await git(repoDir, ['merge-base', '--is-ancestor', ancestor, descendant]);
     return true;
   } catch (error) {
     if (error instanceof GitError && !error.stderr.trim()) return false;
@@ -262,7 +266,7 @@ export async function branchTip(repoDir: string, branch: string): Promise<string
   return (await git(repoDir, ['rev-parse', '--verify', `refs/heads/${branch}`])).trim();
 }
 
-/** On every squash landing: the branch that landed and the tip it had then, since a squash leaves no ancestry to prove it by. */
+/** On every squash landing: each branch that landed with it and the tip it had then, since a squash leaves no ancestry to prove it by. */
 const LANDED_TRAILER = 'Helm-Landed';
 
 /**
@@ -294,11 +298,16 @@ export async function deleteMergedBranch(repoDir: string, branch: string, into: 
   if (!(await isLanded(repoDir, branch, into))) {
     throw new Error(`Branch "${branch}" is not merged into "${into}": it is kept, so no work is lost.`);
   }
+  await deleteBranchAt(repoDir, branch, tip);
+  return tip;
+}
+
+/** Delete a branch only while its tip is still `tip`. The caller has proved that nothing at that tip is lost. */
+export async function deleteBranchAt(repoDir: string, branch: string, tip: string): Promise<void> {
   // update-ref, unlike `git branch`, would pull a branch out from under a checkout.
   const holder = (await listWorktrees(repoDir)).find(w => w.branch === branch);
   if (holder) throw new Error(`Branch "${branch}" is checked out at ${holder.path}: it is kept.`);
   await git(repoDir, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
-  return tip;
 }
 
 /** Does `dir` hold anything? A missing directory does not. */
@@ -502,9 +511,10 @@ async function unmergedPaths(dir: string): Promise<string[]> {
  * the target's tip (the caller checks it under the repository mutex), so the landed tree is the
  * branch's own tree and no merge, hence no conflict, can happen here. The commit is made first and the
  * checkout then fast-forwarded to it: a failure in between leaves the checkout as it was. Null when
- * the branch changes nothing, in which case nothing is committed.
+ * the branch changes nothing, in which case nothing is committed. `merged` are branches merged into this
+ * one earlier: those whose tip is in it are recorded as landed too.
  */
-export async function landSquashed(options: { repoDir: string; targetBranch: string; branch: string; title: string; body: string }): Promise<string | null> {
+export async function landSquashed(options: { repoDir: string; targetBranch: string; branch: string; title: string; body: string; merged?: readonly string[] }): Promise<string | null> {
   const { repoDir, targetBranch, branch } = options;
   await assertCheckoutReady(repoDir, targetBranch);
   // One reading of the branch for both the tree and the trailer: a commit made in between would else be recorded as landed, and deleted with the branch.
@@ -513,7 +523,12 @@ export async function landSquashed(options: { repoDir: string; targetBranch: str
   const tree = await treeOf(tip);
   if (tree === await treeOf(`refs/heads/${targetBranch}`)) return null;
   const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const message = `${oneLine(options.title)}\n\n${oneLine(options.body)}\n\n${LANDED_TRAILER}: ${branch} ${tip}`;
+  const landed = [`${LANDED_TRAILER}: ${branch} ${tip}`];
+  for (const other of options.merged ?? []) {
+    const otherTip = await branchTip(repoDir, other);
+    if (await revIsAncestor(repoDir, otherTip, tip)) landed.push(`${LANDED_TRAILER}: ${other} ${otherTip}`);
+  }
+  const message = `${oneLine(options.title)}\n\n${oneLine(options.body)}\n\n${landed.join('\n')}`;
   const commit = (await git(repoDir, ['commit-tree', tree, '-p', `refs/heads/${targetBranch}`, '-m', message])).trim();
   await git(repoDir, ['merge', '--ff-only', commit]);
   return commit;

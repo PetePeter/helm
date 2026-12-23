@@ -323,17 +323,19 @@ count is stored on the factory record, so it survives restarts.
 
 ### Huddles: several workers on one plan
 
-A hard bug may need several workers. The manager adds one to a plan that already has a live worker with
+A hard bug, or a plan with separate parts, may need several workers. The manager adds one to a plan that already has a live worker with
 `factory_spawn {roleId: 'worker', planId, joinHuddle: true}`. Without `joinHuddle` a second worker is
 refused, which stops accidental double work.
 
 ```mermaid
 graph LR
     T["trunk"] -->|factory_spawn| L["P-0004-fix-link<br/>lead"]
-    L -->|joinHuddle| H2["P-0004-fix-link-h2<br/>joined worker"]
-    L -->|joinHuddle| H3["P-0004-fix-link-h3<br/>joined worker"]
-    L -->|factory_merge: completes the plan| T
-    H2 -.->|no commits: factory_cleanup,<br/>the plan stays open| X[closed]
+    L -->|joinHuddle, part| H2["P-0004-fix-link-h2<br/>writes a part"]
+    L -->|joinHuddle| H3["P-0004-fix-link-h3<br/>investigates"]
+    L -->|factory_sync: conflicts<br/>resolved here| H2
+    H2 -->|factory_merge:<br/>the plan stays open| L
+    L -->|factory_merge: one commit,<br/>completes the plan| T
+    H3 -.->|no commits: factory_cleanup,<br/>the plan stays open| X[closed]
 ```
 
 - **Who is on the plan, who leads**: the plan's claims, in order; the first live one leads. `planHuddle` in
@@ -343,16 +345,32 @@ graph LR
   the lead's branch into it, not the trunk.
 - **Limits**: at most 3 workers per plan (`HUDDLE_MAX_WORKERS`), and each uses an ordinary worker slot, tool
   pool place and quota. A due UAT round holds joining back too, except on the round's own plan.
-- **Investigate only, for now**: a joined worker's notes are its result. `factory_merge` refuses it, and
-  `plan_complete` by it is refused. With no commits, its parent closes it with `factory_cleanup` and the plan
-  stays open. With commits, uncommitted changes or new untracked files (they are named), it is refused before
-  anything is closed; the files are checked again right before the worktree is removed. Only ignored files are
-  dropped. The same holds for a joined worker that crashed or is already closed.
+- **Parts**: `factory_spawn {joinHuddle: true, part}` gives a worker its part of the plan and the files that go
+  with it. It is in the worker's brief, and in the plan's notebook as a question that worker has taken
+  (`src/session/plan-notes/part-note.ts`), so everyone sees who has what. The merge sets the note aside; a
+  worker that closes without one returns it to the pool. It is not a fact, because an assignment is no
+  knowledge to keep after the plan. Without `part` a worker investigates and its notes are the result.
+- **A joined worker merges into the lead**: `factory_merge` on it makes a merge commit in the lead's worktree,
+  then removes the joined worktree and branch and closes the worker. It does not complete the plan, count
+  toward a UAT round or push, and its merge log entry has no `planId`. `plan_complete` by it is refused.
+- **Conflicts stay in the joined worker's worktree**: its branch must contain the lead's before it merges, as a
+  lead's must contain the trunk. If not, the merge is refused and the worker calls `factory_sync`.
+- **The lead's own work is never touched**: the merge is refused, with nothing changed, while the lead is
+  mid-turn (with the usual wait and idle message), has uncommitted changes or an open sync, or has a reviewer
+  testing in its worktree. The lead is frozen during the merge and goes on afterwards. A lead whose session is
+  gone does not stop the merge while its worktree is there.
+- **Nothing of a joined worker is lost**: `factory_merge` and `factory_cleanup` refuse while it has uncommitted
+  changes or new files, naming them (ignored files are build output). `factory_cleanup` also refuses one with
+  commits, and closes one without; the plan stays open. The files are checked again right before the
+  worktree is removed, and the same holds for a joined worker that crashed or is already closed.
+- **One review**: a reviewer is refused for a joined worker, and for the lead while a joined worker has commits
+  it lacks. Order: merge the helpers, then review, sync and land the lead.
 - **Known limit**: a file that a left-over process writes into a joined worker's folder after its session was
   closed and the folder was checked clean is lost.
 - **The lead lands for everyone**: its `factory_merge` is refused while a joined branch has commits it lacks,
   naming the worker (or the branch, if the worker crashed). Joined workers with no commits do not hold it up;
-  the result lists them, to be closed.
+  the result lists them, to be closed. The landing commit has a `Helm-Landed` trailer for every joined branch
+  still there, so the sweep can prove that one a locked folder kept alive has landed, and deletes it.
 - **A joined worker that crashed** keeps its branch; the next worker that joins takes it up again.
 - **If the lead goes**, the next claimant leads by order but still may not land, and the lead's branch is
   kept. Handing the work over is not built yet.
@@ -610,7 +628,7 @@ flowchart LR
   closed: the recycle bin keeps `factoryBranch`, `createdBySessionId`, `reportsTo` and `surfaced`
   of a factory member, which is what it works from (and what a restore puts back). A bin record
   is data, so a directory that is not one of Helm's worktrees of the project is left alone.
-- **Huddles**: only the lead lands, and a joined worker is closed with `factory_cleanup`
+- **Huddles**: only the lead lands; a joined worker merges into the lead's branch
   ([above](#huddles-several-workers-on-one-plan)).
 - **Close gate**: a session whose own worktree still exists, clean or dirty (it runs no git: it
   is asked inside a synchronous removal on the main process), cannot be closed, and the refusal

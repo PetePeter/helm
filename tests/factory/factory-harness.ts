@@ -15,6 +15,7 @@ import { RoleManager } from '../../src/session/role-manager.js';
 import { FactoryManager } from '../../src/session/factory-manager.js';
 import { ProjectStore } from '../../src/session/project-store.js';
 import { PlanManager } from '../../src/session/plan-manager.js';
+import { planHuddle } from '../../src/session/plan-huddle.js';
 import { getProfilePersistencePaths } from '../../src/session/persistence-paths.js';
 import { unusedPlanAttachmentManager } from '../helpers/plan-attachment-manager.js';
 import { createWorktree, worktreePathFor } from '../../src/session/factory-git.js';
@@ -215,3 +216,13 @@ export const trunkTeam = (options: { pushToRemote?: boolean } = {}) => teamWith(
 
 /** The same team from before the trunk model: the SM has its own S-checkout branch, its worker is cut from that. */
 export const team = (options: { pushToRemote?: boolean } = {}) => teamWith((h, fmId) => spawnBranchedSm(h, fmId, 'Checkout'), options);
+
+/** The usual team (its worker has one commit) with room for a whole huddle. */
+export async function huddleTeam() {
+  const t = await trunkTeam();
+  t.h.factories.update(t.factory.id, { maxWorkers: 8 });
+  const spawn = (extra: Record<string, unknown> = {}) =>
+    t.h.service.factorySpawn(t.sm.sessionId, { planId: t.plan.humanId!, roleId: 'worker', cliTypeId: 'claude-code', ...extra });
+  const onPlan = () => planHuddle(t.h.planManager.getItem(t.plan.id)!, id => t.h.sessions.get(id) as never);
+  return { ...t, spawn, join: () => spawn({ joinHuddle: true }), onPlan };
+}
