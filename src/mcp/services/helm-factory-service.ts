@@ -25,6 +25,7 @@ import type { PlanManager } from '../../session/plan-manager.js';
 import type { QuotaLedger } from '../../session/quota-ledger.js';
 import * as factoryGit from '../../session/factory-git.js';
 import { factoryRepoDir } from '../../session/factory-repos.js';
+import { huddleLeadFor, huddleWorkerBrief, joinedBranchesWithWork, joinedBranchHasWork, joinedMergeRefusal, joinedWorktreeRefusal, planHuddle } from '../../session/plan-huddle.js';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { KeyedMutex } from '../../session/keyed-mutex.js';
@@ -54,6 +55,8 @@ export interface FactorySpawnParams {
   reviewOf?: string;
   /** A worker only: this plan is its sequence's UAT round (session/factory-uat.ts). */
   uatRound?: boolean;
+  /** A worker only: join the live worker(s) already on this plan (session/plan-huddle.ts). */
+  joinHuddle?: boolean;
 }
 
 export interface FactorySpawnResult {
@@ -67,7 +70,7 @@ export interface FactorySpawnResult {
 }
 
 export interface FactoryMergeStep {
-  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze' | 'untracked files' | 'reconcile';
+  step: 'merge' | 'fetch' | 'push' | 'close session' | 'remove worktree' | 'delete branch' | 'complete plan' | 'unfreeze' | 'untracked files' | 'reconcile' | 'huddle';
   ok: boolean;
   detail: string;
 }
@@ -129,6 +132,8 @@ export interface RemovedSessionRecord {
   workingDir: string;
   factoryId?: string;
   factoryBranch?: string;
+  factoryLeadBranch?: string;
+  factoryBaseSha?: string;
   createdBySessionId?: string;
 }
 
@@ -217,6 +222,13 @@ export class HelmFactoryService {
   /** The one pending retry of each repository. */
   private readonly strayRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private disposed = false;
+
+  /**
+   * Worktrees whose removal began after a clean check and did not finish: git deregisters a worktree
+   * before the last file is gone. Only these may be deleted unchecked by a retry. In memory: after a
+   * restart nothing proves the check, so such a directory is quarantined instead.
+   */
+  private readonly startedRemovals = new Set<string>();
 
   /** Stop pending leftover retries. */
   dispose(): void {
@@ -450,7 +462,7 @@ export class HelmFactoryService {
         throw new Error('Only the factory manager of this factory can start a helper');
       }
       if (!params.stallReason?.trim() || !params.prompt?.trim()) throw new Error('A helper requires stallReason and prompt');
-      if (params.planId || params.sequence || params.reviewOf || params.uatRound) throw new Error('A helper cannot take a plan, sequence, review or UAT round');
+      if (params.planId || params.sequence || params.reviewOf || params.uatRound || params.joinHuddle) throw new Error('A helper cannot take a plan, sequence, review, UAT round or huddle');
     } else if (params.stallReason !== undefined) throw new Error('stallReason is only for a helper');
     const role = this.roles().resolve(helper ? 'worker' : params.roleId);
     if (role.id === ADHOC_ROLE_ID) throw new Error('factory_spawn creates factory roles; use session_create for an ad hoc session');
@@ -483,12 +495,18 @@ export class HelmFactoryService {
     const plan = params.planId ? this.planFor(params.planId, factory) : null;
     if (needsPlan && !plan) throw new Error(`Role "${role.id}" works on a plan: pass planId`);
     const uatSequence = needsPlan ? plan!.sequenceId : undefined;
+    if (params.joinHuddle && !needsPlan) throw new Error('joinHuddle is for a worker on a plan that already has one');
+    if (params.joinHuddle && params.uatRound) throw new Error('A UAT round is started by its first worker: pass uatRound or joinHuddle, not both');
     if (params.uatRound && !uatSequence) throw new Error('uatRound is for a worker on a plan in a sequence: the round belongs to that sequence');
     if (uatSequence) {
       const refusal = uatSpawnRefusal(this.settledUatRound(factory, uatSequence), uatSequence, plan!.id, params.uatRound === true);
       if (refusal) throw new Error(refusal);
     }
-    const branch = needsPlan ? `${plan!.humanId}-${slugify(plan!.title)}` : null;
+    const repo = factoryRepoDir(factory, project);
+    const planBranch = needsPlan ? `${plan!.humanId}-${slugify(plan!.title)}` : null;
+    const lead = planBranch ? huddleLeadFor(plan!.humanId!, this.planWorkers(plan!, factoryGit.worktreePathFor(repo, planBranch)), params.joinHuddle === true, factory.id) : null;
+    const seat = lead ? this.freeHuddleSeat(repo, lead.factoryBranch) : null;
+    const branch = seat?.branch ?? planBranch;
     const sequence = role.canSpawn ? this.sequenceToRun(role, factory, params.sequence) : null;
 
     this.checkWorkerCap(factory, role);
@@ -500,9 +518,10 @@ export class HelmFactoryService {
     // A reviewer works in the worktree of the worker it reviews, on that worker's branch (P-2586).
     const reviewed = !branch && (role.id === REVIEWER_ROLE_ID || params.reviewOf !== undefined) ? this.reviewedWorker(caller, params.reviewOf) : null;
     const basePrompt = params.prompt?.trim() || defaultPrompt(role, plan, sequence?.title, reviewed?.factoryBranch ?? null);
-    const prompt = params.uatRound ? `${basePrompt}\n${uatWorkerBrief(factory)}` : basePrompt;
+    const extraBrief = params.uatRound ? uatWorkerBrief(factory) : lead ? huddleWorkerBrief(plan!.humanId!, lead) : '';
+    const prompt = extraBrief ? `${basePrompt}\n${extraBrief}` : basePrompt;
     const spawnOptions = { creatorSessionId: caller.id, roleId: role.id, factoryId: factory.id, initialPrompt: prompt, expectsResponse: true, ...(roleEnforcement ? { roleEnforcement } : {}) };
-    const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}` : sequence?.title ?? '');
+    const label = memberName(role, params.name, plan ? `${plan.humanId} ${plan.title}${seat ? ` (huddle ${seat.number})` : ''}` : sequence?.title ?? '');
     if (reviewed) {
       const created = this.deps.sessionService.spawnCli(cliTypeId, reviewed.workingDir, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id });
@@ -511,13 +530,12 @@ export class HelmFactoryService {
     }
     if (!branch) {
       // Nothing of its own to merge, so no branch: a manager works from the target branch, in the main checkout.
-      const created = this.deps.sessionService.spawnCli(cliTypeId, factoryRepoDir(factory, project), label, spawnOptions);
+      const created = this.deps.sessionService.spawnCli(cliTypeId, repo, label, spawnOptions);
       this.deps.sessionManager.updateSession(created.id, { reportsTo: caller.id, ...(sequence ? { factorySequenceId: sequence.id } : {}) });
       return { sessionId: created.id, factoryId: factory.id, roleId: role.id, ...(plan ? { planId: plan.id } : {}), ...(weak ? { roleWarning: weak.warning } : {}) };
     }
-    const repo = factoryRepoDir(factory, project);
-    const home = this.branchHome(caller, factory, repo);
-    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: repo, projectId: project.id, label, spawnOptions });
+    const home: BranchHome = lead ? { dir: lead.workingDir!, branch: lead.factoryBranch, isTarget: false } : this.branchHome(caller, factory, repo);
+    const spawned = await this.spawnBranch({ caller, factory, role, cliTypeId, plan, branch, home, projectDir: repo, projectId: project.id, label, spawnOptions, ...(lead ? { leadBranch: lead.factoryBranch } : {}) });
     return weak ? { ...spawned, roleWarning: weak.warning } : spawned;
   }
 
@@ -616,10 +634,13 @@ export class HelmFactoryService {
     caller: SessionInfo; factory: Factory; role: RoleDefinition; cliTypeId: string; plan: PlanItem | null;
     branch: string; home: BranchHome; projectDir: string; projectId: string; label: string;
     spawnOptions: Parameters<HelmSessionService['spawnCli']>[3];
+    /** Set for a worker that joins a huddle: the lead's branch it is cut from. */
+    leadBranch?: string;
   }): Promise<FactorySpawnResult> {
     const { factory, plan, branch, home, projectDir, projectId } = input;
     const path = factoryGit.worktreePathFor(projectDir, branch);
     const { reused } = await this.inRepo(projectDir, () => factoryGit.createWorktree({ repoDir: projectDir, baseBranch: home.branch, branch, path }));
+    this.startedRemovals.delete(path); // a new worktree under an old name has passed no check
     if (reused) logger.info(`[Factory] ${factory.name}: reusing kept branch ${branch} at ${path}`);
     let sessionId: string | undefined;
     try {
@@ -636,7 +657,7 @@ export class HelmFactoryService {
       // The commit the branch starts at: a tip that is still this is a branch with no work of its own.
       // A reused branch already has work, so its start is where it left the base.
       const baseSha = (await factoryGit.git(path, reused ? ['merge-base', `refs/heads/${home.branch}`, 'HEAD'] : ['rev-parse', 'HEAD'])).trim();
-      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch, factoryBaseSha: baseSha });
+      this.deps.sessionManager.updateSession(sessionId, { reportsTo: input.caller.id, factoryBranch: branch, factoryBaseSha: baseSha, ...(input.leadBranch ? { factoryLeadBranch: input.leadBranch } : {}) });
       if (plan && ownsWorktree(input.role)) this.deps.claimPlan(sessionId, plan.id);
     } catch (error) {
       await this.rollbackBranch(projectDir, projectId, path, branch, sessionId, reused);
@@ -647,6 +668,25 @@ export class HelmFactoryService {
       sessionId, factoryId: factory.id, roleId: input.role.id, ...(plan ? { planId: plan.id } : {}),
       worktree: { path, branch, baseBranch: home.branch },
     };
+  }
+
+  /** The plan's live workers, lead first. One that put its claim down still counts while it sits in the plan's worktree. */
+  private planWorkers(plan: PlanItem, planWorktree: string): SessionInfo[] {
+    const sessions = this.deps.sessionManager;
+    const claimed = planHuddle(plan, id => sessions.getSession(id)).members.filter(s => !!s.factoryBranch && this.isWorker(s));
+    const seated = sessions.getAllSessions().filter(s => !claimed.includes(s) && this.isWorker(s)
+      && !!s.factoryBranch && !!s.workingDir && factoryGit.samePath(s.workingDir, planWorktree));
+    return [...claimed, ...seated];
+  }
+
+  /** The first joined branch no live session sits in. One left by a closed worker is taken up again with its work, as a plan's own branch is. Named after the lead's recorded branch, not the plan's title: the title may have changed since, and the lead's merge finds joined branches by that name. */
+  private freeHuddleSeat(repo: string, leadBranch: string): { branch: string; number: number } {
+    const sessions = this.deps.sessionManager.getAllSessions();
+    for (let number = 2; ; number++) {
+      const branch = `${leadBranch}-h${number}`;
+      const path = factoryGit.worktreePathFor(repo, branch);
+      if (!sessions.some(s => !!s.workingDir && factoryGit.samePath(s.workingDir, path))) return { branch, number };
+    }
   }
 
   /** The worker a reviewer reviews: a session the caller spawned, with a branch and worktree of its own. */
@@ -777,6 +817,7 @@ export class HelmFactoryService {
     }
     const factory = this.factories().mustGet(child.factoryId);
     assertNotPaused(factory, 'merged');
+    if (child.factoryLeadBranch) throw new Error(joinedMergeRefusal(child));
     const project = this.deps.projectStore?.getById(factory.projectId);
     if (!project) throw new Error(`The factory's project no longer exists: ${factory.projectId}`);
     const projectDir = factoryRepoDir(factory, project);
@@ -833,6 +874,7 @@ export class HelmFactoryService {
         }
         steps.push({ step: 'merge', ok: true, detail: `${recorded} is already part of ${home.branch} (an earlier merge landed): finishing the cleanup` });
       } else {
+        if (!this.isManager(child)) await this.requireHuddleIn(projectDir, child, recorded);
         // A branch of work lands on the trunk squashed; the S- branch of a manager from before the trunk model, and work landing on one, is merged.
         const landing = home.isTarget && !this.isManager(child)
           ? this.landOnTrunk(child, factory, projectDir, recorded)
@@ -874,6 +916,8 @@ export class HelmFactoryService {
       ...(child.currentPlanId ? { planId: child.currentPlanId } : {}),
     });
     this.countUatLanding(factory, child.currentPlanId, commit);
+    const stillOpen = this.deps.sessionManager.getAllSessions().filter(s => s.factoryId === factory.id && s.factoryLeadBranch === recorded);
+    if (stillOpen.length) steps.push({ step: 'huddle', ok: true, detail: `still open, close with factory_cleanup: ${stillOpen.map(s => `"${s.name}" (${s.id})`).join(', ')}` });
     steps.push(...await this.finishCleanup({ projectId, projectDir, dir: childDir, branch: recorded, into: home.branch, session: child }));
     if (child.currentPlanId) {
       const sha = commit || child.factoryMergedSha;
@@ -882,6 +926,15 @@ export class HelmFactoryService {
     }
     logger.info(`[Factory] ${factory.name}: merged ${recorded} into ${home.branch} (caller ${caller.name})`);
     return { ok: true, merged: true, steps, ...(!input.handover ? { handoverMissing: true as const } : {}) };
+  }
+
+  /** The lead lands for the whole huddle, so nothing a joined worker committed may be left behind. */
+  private async requireHuddleIn(projectDir: string, lead: SessionInfo, branch: string): Promise<void> {
+    const waiting = await joinedBranchesWithWork(projectDir, branch);
+    if (!waiting.length) return;
+    const sessions = this.deps.sessionManager.getAllSessions();
+    const names = waiting.map(b => { const s = sessions.find(x => x.factoryBranch === b); return s ? `"${s.name}" (${b})` : `${b} (its worker is gone)`; });
+    throw new Error(`"${lead.name}" leads a huddle, and ${names.join(', ')} has commits that are not in ${branch}: nothing was merged. Landing now would complete the plan without them.`);
   }
 
   private finishPlan(planId: string, line: string, handover = ''): Promise<FactoryMergeStep> {
@@ -935,10 +988,11 @@ export class HelmFactoryService {
     const dir = ownWorktree(member, projectDir);
     const branch = member.factoryBranch;
     if (!dir || !branch) throw new Error(`"${member.name}" has no branch of its own to sync: only a member with its own worktree does.`);
-    const from = this.landsOn(member.createdBySessionId, factory, projectDir);
+    const from = member.factoryLeadBranch ?? this.landsOn(member.createdBySessionId, factory, projectDir);
     if (!self) await this.waitForIdle(caller, member, 'factory_sync');
     return this.inRepo(projectDir, async () => {
       if (!self) this.requireIdle(caller, member, 'factory_sync');
+      if (member.factoryLeadBranch && !(await factoryGit.branchExists(projectDir, from))) throw new Error(`The lead's branch ${from} is gone (it landed, or was removed): there is nothing to sync "${member.name}" with.`);
       const head = await factoryGit.currentBranch(dir);
       if (head !== branch) throw new Error(`"${member.name}" is on ${head ? `"${head}"` : 'a detached HEAD'}, not its recorded branch "${branch}": it must check out "${branch}" first.`);
       const reviewer = this.deps.sessionManager.getAllSessions().find(s => s.id !== member.id && s.factoryRoleId === REVIEWER_ROLE_ID && s.workingDir && factoryGit.samePath(s.workingDir, dir));
@@ -977,8 +1031,10 @@ export class HelmFactoryService {
    */
   private async finishCleanup(input: {
     projectId: string; projectDir: string; dir: string; branch: string; into: string; session: SessionInfo | null;
+    /** For a joined worker: does its branch hold nothing of its own? That replaces the landing as the proof that nothing is lost. */
+    empty?: () => Promise<boolean>;
   }): Promise<FactoryMergeStep[]> {
-    const { projectId, projectDir, dir, branch, into, session } = input;
+    const { projectId, projectDir, dir, branch, into, session, empty } = input;
     const steps: FactoryMergeStep[] = [];
     steps.push(await attempt('close session', async () => {
       if (!session || !this.deps.sessionManager.hasSession(session.id)) return 'already closed';
@@ -988,13 +1044,28 @@ export class HelmFactoryService {
     steps.push(await attempt('remove worktree', async () => {
       // Merged and no tracked changes: nothing of value is left, so untracked and ignored files go too
       // (git refuses a plain remove over them). Otherwise a plain remove, which git refuses over any work.
-      // A directory git no longer lists is what an earlier removal stranded (git deregisters first, then
-      // a lock stopped the delete): its branch landing is the whole proof, and the delete is finished.
       const registered = await factoryGit.worktreeRegistered(projectDir, dir);
+      if (!registered && factoryGit.hasContent(dir) && !this.startedRemovals.has(dir)) {
+        // Git cannot say what is in it any more, and a landed branch says nothing about files never committed.
+        const { quarantined } = await this.reconcileRepo(projectDir, projectId);
+        const moved = quarantined.find(q => factoryGit.samePath(q.from, dir));
+        if (!moved) throw new Error(`kept: git no longer lists ${dir}, so its files cannot be checked, and it could not be moved to the quarantine (in use, or held by a process)`);
+        return `git no longer lists ${dir}, so its files could not be checked: moved to ${moved.to} (review, then delete)`;
+      }
       const force = existsSync(dir) && await factoryGit.branchExists(projectDir, branch)
-        && await factoryGit.isLanded(projectDir, branch, into) && (!registered || !(await factoryGit.hasTrackedChanges(dir)));
+        && await (empty ? empty() : factoryGit.isLanded(projectDir, branch, into)) && (!registered || !(await factoryGit.hasTrackedChanges(dir)));
       const dropped = force && registered ? await factoryGit.untrackedPaths(dir, { ignored: true }) : [];
-      const outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
+      // Asked again: the session was still alive, and could write files, when cleanup first looked.
+      const refusal = empty && registered && existsSync(dir) ? await joinedWorktreeRefusal(dir) : null;
+      if (refusal) throw new Error(`kept: ${refusal}`);
+      if (force && registered) this.startedRemovals.add(dir);
+      let outcome: 'removed' | 'absent';
+      try {
+        outcome = await factoryGit.removeWorktreeWhenFree(projectDir, dir, { force });
+      } finally {
+        // Gone, or git never let go of it: the next removal checks again.
+        if (!existsSync(dir) || await factoryGit.worktreeRegistered(projectDir, dir)) this.startedRemovals.delete(dir);
+      }
       this.deps.projectStore?.removeDirectory(projectId, dir);
       this.deps.projectStore?.save();
       if (outcome === 'absent') return `${dir} was already removed`;
@@ -1003,6 +1074,14 @@ export class HelmFactoryService {
     steps.push(await attempt('delete branch', async () => {
       // The landed branch is the only proof that lets a retry finish a stranded directory: keep it while files are left there. An empty one needs no proof.
       if (factoryGit.hasContent(dir)) throw new Error(`${branch} kept: ${dir} still has files; Helm tries again by itself, or run factory_cleanup once it is free`);
+      if (empty && await factoryGit.branchExists(projectDir, branch)) {
+        // Asked again: the session was still alive when cleanup first looked.
+        if (!(await empty())) throw new Error(`${branch} kept: it has commits of its own`);
+        const joinedTip = await factoryGit.branchTip(projectDir, branch);
+        await factoryGit.git(projectDir, ['branch', '-D', branch]);
+        logger.info(`[Factory] Deleted joined branch ${branch}, which had no commits of its own (tip ${joinedTip}) in ${projectDir}`);
+        return branch;
+      }
       const tip = await factoryGit.deleteMergedBranch(projectDir, branch, into);
       if (!tip) return `${branch} was already deleted`;
       logger.info(`[Factory] Deleted branch ${branch}, landed on ${into} (tip ${tip}) in ${projectDir}`);
@@ -1030,9 +1109,9 @@ export class HelmFactoryService {
     const live = this.findSession(sessionRef);
     const removed = live ? null : this.deps.removedSession?.(sessionRef) ?? null;
     const handle = live
-      ? { sessionId: live.id, name: live.name, workingDir: live.workingDir, factoryId: live.factoryId, branch: live.factoryBranch, parentId: live.createdBySessionId }
+      ? { sessionId: live.id, name: live.name, workingDir: live.workingDir, factoryId: live.factoryId, branch: live.factoryBranch, leadBranch: live.factoryLeadBranch, baseSha: live.factoryBaseSha, parentId: live.createdBySessionId }
       : removed
-        ? { sessionId: removed.sessionId, name: removed.name, workingDir: removed.workingDir, factoryId: removed.factoryId, branch: removed.factoryBranch, parentId: removed.createdBySessionId }
+        ? { sessionId: removed.sessionId, name: removed.name, workingDir: removed.workingDir, factoryId: removed.factoryId, branch: removed.factoryBranch, leadBranch: removed.factoryLeadBranch, baseSha: removed.factoryBaseSha, parentId: removed.createdBySessionId }
         : null;
     if (!handle) throw new Error(`Nothing is known about session "${sessionRef}": it is neither open nor in the recycle bin.`);
     if (!handle.factoryId) throw new Error(`"${handle.name}" was not a factory member.`);
@@ -1049,13 +1128,20 @@ export class HelmFactoryService {
       throw new Error(`"${handle.workingDir}" is not one of Helm's worktrees for this project: it is left alone.`);
     }
     const into = this.landsOn(handle.parentId, factory, projectDir);
-    const { branch, workingDir } = handle;
+    const { branch, workingDir, leadBranch, baseSha } = handle;
+    const empty = leadBranch ? async () => !(await joinedBranchHasWork(projectDir, { branch, leadBranch, baseSha })) : undefined;
     return this.inRepo(projectDir, async () => {
+      if (empty) {
+        // Checked before the session is closed: a refusal must leave the worker able to go on.
+        if (!(await empty())) throw new Error(`"${handle.name}" joined a huddle and has commits on ${branch} that are not in ${leadBranch}: it is not closed, so they are not lost. They cannot be landed yet.`);
+        const refusal = await factoryGit.worktreeRegistered(projectDir, workingDir) && existsSync(workingDir) ? await joinedWorktreeRefusal(workingDir) : null;
+        if (refusal) throw new Error(`"${handle.name}" joined a huddle and is not cleaned up: ${refusal}`);
+      }
       // Unmerged work is never discarded here: that is what factory_merge is for.
-      if (await factoryGit.branchExists(projectDir, branch) && !(await factoryGit.isLanded(projectDir, branch, into))) {
+      if (!empty && await factoryGit.branchExists(projectDir, branch) && !(await factoryGit.isLanded(projectDir, branch, into))) {
         throw new Error(`Branch "${branch}" is not merged into "${into}": clean-up would lose its work. Land it with factory_merge first.`);
       }
-      const steps = await this.finishCleanup({ projectId: project.id, projectDir, dir: workingDir, branch, into, session: live });
+      const steps = await this.finishCleanup({ projectId: project.id, projectDir, dir: workingDir, branch, into, session: live, ...(empty ? { empty } : {}) });
       const ok = steps.every(step => step.ok);
       logger.info(`[Factory] ${factory.name}: cleanup of ${handle.name} ${ok ? 'complete' : 'incomplete'}`);
       return { ok, merged: false, steps };
@@ -1158,6 +1244,10 @@ export class HelmFactoryService {
         : [];
       if (!unlanded.length) return null;
       return `Session "${session.name}" still runs ${unlanded.map(s => `"${s.name}"`).join(', ')}, whose work only it can land: it lands them with factory_merge first.`;
+    }
+    if (session.factoryLeadBranch) {
+      return `Session "${session.name}" joined a huddle and still has its worktree ${own}. ` +
+        `${parent ? `Its parent "${parent}"` : 'Its parent'} closes it with factory_cleanup, which refuses while it has commits, uncommitted changes or new files, so no work is lost.`;
     }
     // No git here: this runs inside a synchronous removal on the main process, and whether the tree is dirty changes nothing about the answer.
     return `Session "${session.name}" still has its worktree ${own}. ` +

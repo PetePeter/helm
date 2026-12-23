@@ -257,6 +257,7 @@ export function recordRemovedSession(
     ...(session.factoryId && session.createdBySessionId ? { createdBySessionId: session.createdBySessionId } : {}),
     ...(session.factoryId && session.reportsTo ? { reportsTo: session.reportsTo } : {}),
     ...(session.factoryId && session.factoryBranch ? { factoryBranch: session.factoryBranch } : {}),
+    ...(session.factoryId && session.factoryLeadBranch ? { factoryLeadBranch: session.factoryLeadBranch } : {}),
     ...(session.factoryId && session.factorySequenceId ? { factorySequenceId: session.factorySequenceId } : {}),
     ...(session.factoryId && session.factoryBaseSha ? { factoryBaseSha: session.factoryBaseSha } : {}),
     ...(session.factoryId && session.factoryMergedSha ? { factoryMergedSha: session.factoryMergedSha } : {}),

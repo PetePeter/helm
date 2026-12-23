@@ -184,6 +184,8 @@ export interface SessionInfo {
   surfaced?: boolean;
   /** The git branch a factory session works on in its Helm worktree (case kept: workingDir is normalised). Persists. */
   factoryBranch?: string;
+  /** Set on a worker that joined a huddle: the lead's branch its own was cut from. Such a worker never lands on the target branch. Persists. */
+  factoryLeadBranch?: string;
   /** The plan sequence a sequence manager runs. Absent on one started before the trunk model (its factoryBranch names the sequence). Persists. */
   factorySequenceId?: string;
   /** The commit the worktree branch was cut at (spawn time): a branch whose tip is still this has no work of its own. Persists. */

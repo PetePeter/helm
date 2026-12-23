@@ -4,13 +4,14 @@
  * factory_cleanup can still finish. Everything here is real git in a temp dir; sessions are rows.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { branchExists, pruneWorktrees, worktreePathFor, worktreeRegistered } from '../../src/session/factory-git.js';
+import { branchExists, pruneWorktrees, quarantineRoot, worktreePathFor, worktreeRegistered } from '../../src/session/factory-git.js';
 import { recordRemovedSession } from '../../src/session/recycle-bin-manager.js';
 import { serializeSession } from '../../src/session/session-persistence.js';
 import { commit, makeFactoryHarness, sh, team, spawnSm } from './factory-harness.js';
+import { holdDir } from './hold-dir.js';
 
 vi.mock('../../src/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -221,12 +222,13 @@ describe('factory_cleanup', () => {
     ]);
   });
 
-  it('finishes a directory an earlier removal stranded: git had deregistered it, a lock stopped the delete', async () => {
+  it('quarantines a directory git no longer lists when Helm never checked it, though its branch has landed', async () => {
     const t = await team();
     sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
     const dir = t.worker.worktree!.path;
     const branch = t.worker.worktree!.branch;
-    // What a half-done `git worktree remove` leaves: no admin record, tracked sources still on disk.
+    writeFileSync(join(dir, 'cart.txt'), 'edited, never committed');
+    // Deregistered by something else than Helm's own removal.
     rmSync(join(t.h.workDir, '.git', 'worktrees', dir.split(/[\\/]/).pop()!), { recursive: true, force: true });
     await pruneWorktrees(t.h.workDir);
     expect(await worktreeRegistered(t.h.workDir, dir)).toBe(false);
@@ -236,7 +238,32 @@ describe('factory_cleanup', () => {
     expect(result.steps.map(s => [s.step, s.ok])).toEqual([['close session', true], ['remove worktree', true], ['delete branch', true], ['reconcile', true]]);
     expect(existsSync(dir)).toBe(false);
     expect(await branchExists(t.h.workDir, branch)).toBe(false);
+    const [kept] = readdirSync(quarantineRoot(t.h.workDir));
+    expect(readFileSync(join(quarantineRoot(t.h.workDir), kept, 'cart.txt'), 'utf8')).toBe('edited, never committed');
   });
+
+  it.skipIf(process.platform !== 'win32')('finishes a removal it began after a clean check: git deregistered the directory, a lock stopped the delete', async () => {
+    const t = await team();
+    sh(t.sm.worktree!.path, 'merge', '--no-ff', '-q', '-m', 'merged by hand', t.worker.worktree!.branch);
+    const { path: dir, branch } = t.worker.worktree!;
+    const entries = withBin(t.h);
+    entries.push({ ...t.h.sessions.get(t.worker.sessionId)!, id: 'bin-1', sessionId: t.worker.sessionId, closedAt: 5 });
+    mkdirSync(join(dir, 'held'));
+    const holder = holdDir(join(dir, 'held'));
+    try {
+      expect((await t.h.service.factoryCleanup(undefined, t.worker.sessionId)).ok).toBe(false);
+      expect(await worktreeRegistered(t.h.workDir, dir)).toBe(false);
+      expect(existsSync(join(dir, 'held'))).toBe(true);
+      expect(await branchExists(t.h.workDir, branch)).toBe(true);
+    } finally {
+      await holder.release();
+    }
+    const retry = await t.h.service.factoryCleanup(undefined, t.worker.sessionId);
+    expect(retry.ok).toBe(true);
+    expect(retry.steps.find(s => s.step === 'remove worktree')?.detail).not.toContain('quarantine');
+    expect(existsSync(dir)).toBe(false);
+    expect(await branchExists(t.h.workDir, branch)).toBe(false);
+  }, 120_000); // the real retries against the lock alone take 9 s
 
   it.skipIf(process.platform !== 'win32')('deletes the branch though a process holds the emptied worktree, names it, and finishes on retry', async () => {
     const t = await team();
@@ -396,10 +423,10 @@ describe('a branch with no commits is not a merged branch', () => {
   });
 
   it('survives persistence and the recycle bin', () => {
-    const base = { id: 's', name: 'S', cliType: 'c', processId: 1, factoryId: 'f', factoryRoleId: 'worker', factoryBranch: 'P-1', factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) };
-    expect(serializeSession(base as never)).toMatchObject({ factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
+    const base = { id: 's', name: 'S', cliType: 'c', processId: 1, factoryId: 'f', factoryRoleId: 'worker', factoryBranch: 'P-1-h2', factoryLeadBranch: 'P-1', factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) };
+    expect(serializeSession(base as never)).toMatchObject({ factoryLeadBranch: 'P-1', factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
     const appended: Array<Record<string, unknown>> = [];
     recordRemovedSession({ sessionId: 's', timestamp: 1, session: { ...base, cliSessionName: 'c', workingDir: '/w' } } as never, { append: entry => { appended.push(entry); return { id: 'e', ...entry } as never; } }, () => {});
-    expect(appended[0]).toMatchObject({ factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
+    expect(appended[0]).toMatchObject({ factoryLeadBranch: 'P-1', factorySequenceId: 'seq-1', factoryBaseSha: 'a'.repeat(40), factoryMergedSha: 'b'.repeat(40) });
   });
 });

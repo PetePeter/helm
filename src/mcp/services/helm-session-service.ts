@@ -498,6 +498,7 @@ export class HelmSessionService {
       createdBySessionId: source.createdBySessionId,
       reportsTo: source.reportsTo,
       ...(source.factoryBranch ? { factoryBranch: source.factoryBranch } : {}),
+      ...(source.factoryLeadBranch ? { factoryLeadBranch: source.factoryLeadBranch } : {}),
       ...(source.factorySequenceId ? { factorySequenceId: source.factorySequenceId } : {}),
       ...(source.factoryBaseSha ? { factoryBaseSha: source.factoryBaseSha } : {}),
       ...(source.factoryMergedSha ? { factoryMergedSha: source.factoryMergedSha } : {}),

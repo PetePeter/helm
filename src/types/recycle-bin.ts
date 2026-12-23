@@ -38,6 +38,7 @@ export interface RecycleBinEntry {
   createdBySessionId?: string;
   reportsTo?: string;
   factoryBranch?: string;
+  factoryLeadBranch?: string;
   factorySequenceId?: string;
   factoryBaseSha?: string;
   factoryMergedSha?: string;

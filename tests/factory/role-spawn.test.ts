@@ -71,7 +71,7 @@ describe('a factory session that quick-compacts or switches CLI', () => {
     const h = makeFactoryHarness();
     const factory = h.factories.create({ projectId: h.project.id, name: 'Alpha', targetBranch: 'main' });
     const sm = h.service.spawnCli('claude-code', process.cwd(), 'SM', { roleId: 'sequence-manager', factoryId: factory.id });
-    h.sessions.set(sm.id, { ...h.sessions.get(sm.id), workingDir: process.cwd(), createdBySessionId: 'fm-1', reportsTo: 'fm-1', factoryBranch: 'S-x', factorySequenceId: 'seq-1', surfaced: true });
+    h.sessions.set(sm.id, { ...h.sessions.get(sm.id), workingDir: process.cwd(), createdBySessionId: 'fm-1', reportsTo: 'fm-1', factoryBranch: 'S-x', factoryLeadBranch: 'P-1', factorySequenceId: 'seq-1', surfaced: true });
     h.sessions.set('w1', { id: 'w1', name: 'W', cliType: 'claude-code', factoryId: factory.id, factoryRoleId: 'worker', createdBySessionId: sm.id, reportsTo: sm.id });
     vi.spyOn(await import('../../src/session/transcript-strip.js'), 'writeStrippedTranscript').mockReturnValue('x.md');
 
@@ -79,7 +79,7 @@ describe('a factory session that quick-compacts or switches CLI', () => {
     const switched = (h.service as any).sessionService.switchCli(sm.id, 'claude-code', { creatorSessionId: sm.id });
     const replacement = h.sessions.get(switched.newSessionId)!;
 
-    expect(replacement).toMatchObject({ factoryRoleId: 'sequence-manager', factoryId: factory.id, createdBySessionId: 'fm-1', reportsTo: 'fm-1', factoryBranch: 'S-x', factorySequenceId: 'seq-1', surfaced: true });
+    expect(replacement).toMatchObject({ factoryRoleId: 'sequence-manager', factoryId: factory.id, createdBySessionId: 'fm-1', reportsTo: 'fm-1', factoryBranch: 'S-x', factoryLeadBranch: 'P-1', factorySequenceId: 'seq-1', surfaced: true });
     expect(h.sessions.get('w1')).toMatchObject({ createdBySessionId: switched.newSessionId, reportsTo: switched.newSessionId });
   });
 });

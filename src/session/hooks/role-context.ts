@@ -59,6 +59,9 @@ const FINISHING: Record<string, string> = {
   reviewer: 'Your working directory is a detached checkout of the branch you review. Run the tests the plan needs there, then report the test result and your findings to the session that spawned you with session_send_text, then stop. You change no source files.',
 };
 
+const FINISHING_JOINED =
+  'You joined a huddle to investigate. Record what you find in the plan\'s notebook, then tell your parent with session_send_text: your notes are the result, and you may finish with no commits. Your commits cannot be landed yet, so leave the fix to the lead. Never complete the plan: it completes when the lead\'s branch lands. Your parent closes you with factory_cleanup.';
+
 /** The full block for SessionStart: brief first, then the facts about this session. */
 export function renderRoleStart(input: RoleContextInput): string {
   const { role, factory, session, parent, plan } = input;
@@ -69,12 +72,13 @@ export function renderRoleStart(input: RoleContextInput): string {
   lines.push('Where you sit:');
   if (parent) lines.push(`- parent: ${parent.name}${parent.roleId ? ` (${parent.roleId})` : ''}`);
   if (branch) lines.push(`- Your branch: ${branch}${session.workingDir && session.factoryBranch ? `, in your worktree ${session.workingDir}` : ''}`);
+  if (session.factoryLeadBranch) lines.push(`- The lead's branch, which yours is cut from: ${session.factoryLeadBranch}`);
   if (plan) lines.push(`- Plan: ${plan.humanId ?? 'P-?'} "${plan.title}"`);
   const sequence = input.sequence?.title ?? session.factoryBranch;
   if (role.id === SEQUENCE_MANAGER_ROLE_ID && sequence) lines.push(`- Sequence: ${sequence}`);
   lines.push(`- Target branch of the factory: ${factory.targetBranch}`);
   lines.push(`You may message: ${MESSAGING[role.id] ?? 'sessions inside this factory. Nobody outside it.'}`);
-  const finishing = FINISHING[role.id];
+  const finishing = session.factoryLeadBranch ? FINISHING_JOINED : FINISHING[role.id];
   if (finishing) lines.push(`How to finish: ${finishing}`);
   if (role.skills.length > 0) lines.push(`Activate your role skills now with skill_activate: ${role.skills.join(', ')}. They come on top of the skills Helm already offers.`);
   return lines.join('\n');

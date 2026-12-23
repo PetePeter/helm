@@ -823,6 +823,8 @@ export class HelmControlService extends EventEmitter {
       sessionId: latest.sessionId, name: latest.name, workingDir: latest.workingDir,
       ...(latest.factoryId ? { factoryId: latest.factoryId } : {}),
       ...(latest.factoryBranch ? { factoryBranch: latest.factoryBranch } : {}),
+      ...(latest.factoryLeadBranch ? { factoryLeadBranch: latest.factoryLeadBranch } : {}),
+      ...(latest.factoryBaseSha ? { factoryBaseSha: latest.factoryBaseSha } : {}),
       ...(latest.createdBySessionId ? { createdBySessionId: latest.createdBySessionId } : {}),
     } : null;
   }
@@ -1531,6 +1533,8 @@ export class HelmControlService extends EventEmitter {
   }
 
   completePlan(id: string, completionNotes?: string, completedBySessionId?: string): PlanItem | null {
+    const by = completedBySessionId ? this.sessionManager.getSession(completedBySessionId) : null;
+    if (by?.factoryLeadBranch) throw new Error('You joined a huddle, so you do not complete its plan: it completes when the lead\'s branch lands. Report your findings to your parent; it closes your session.');
     return this.planService.completePlan(id, completionNotes, completedBySessionId);
   }
 
