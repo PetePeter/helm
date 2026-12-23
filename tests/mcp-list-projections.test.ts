@@ -24,14 +24,14 @@ describe('MCP list projections', () => {
   it('scheduler_list drops prompts and schedule internals, keeping what picks a task', async () => {
     const item = await first({
       listScheduledTasks: () => [{
-        id: 't1', title: 'Dream', dirPath: 'x:/repo', status: 'pending', enabled: false,
-        nextRunAt: new Date(5), systemKind: 'dream', cliType: 'c1',
-        initialPrompt: 'p'.repeat(400), description: 'd', planIds: ['a'], userPrompt: 'u',
+        id: 't1', title: 'Nightly', dirPath: 'x:/repo', status: 'pending', enabled: false,
+        nextRunAt: new Date(5), cliType: 'c1',
+        initialPrompt: 'p'.repeat(400), description: 'd', planIds: ['a'],
         scheduledTime: new Date(1), intervalMs: 1000, cronExpression: '* * * * *', createdAt: 1,
       }],
     }, 'scheduler_list');
-    expect(item).toMatchObject({ id: 't1', title: 'Dream', dirPath: 'x:/repo', status: 'pending', enabled: false, systemKind: 'dream' });
-    for (const key of ['initialPrompt', 'description', 'planIds', 'userPrompt', 'cronExpression', 'intervalMs']) {
+    expect(item).toMatchObject({ id: 't1', title: 'Nightly', dirPath: 'x:/repo', status: 'pending', enabled: false });
+    for (const key of ['initialPrompt', 'description', 'planIds', 'cronExpression', 'intervalMs']) {
       expect(item).not.toHaveProperty(key);
     }
   });

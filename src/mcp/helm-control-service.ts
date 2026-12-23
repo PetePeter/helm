@@ -103,8 +103,6 @@ import type { CloseReadiness } from '../session/factory-close.js';
 import type {
   MemoryAttachment,
   MemoryAttachmentTempFile,
-  MemoryDreamOptions,
-  MemoryDreamResult,
   MemoryExportFormat,
   MemoryListOptions,
   MemoryRecord,
@@ -882,12 +880,6 @@ export class HelmControlService extends EventEmitter {
       manager,
       attachmentManager,
       tempRegistry,
-      (planId) => {
-        const plan = this.planManager.getItem(planId);
-        return plan
-          ? { id: plan.id, title: plan.title, state: plan.status, completed: plan.status === 'done' }
-          : null;
-      },
     );
   }
 
@@ -1356,10 +1348,6 @@ export class HelmControlService extends EventEmitter {
     return this.requireMemoryService().createLinkableMemory(sessionId, input);
   }
 
-  dreamMemories(sessionId: string, options: MemoryDreamOptions = {}): MemoryDreamResult {
-    return this.requireMemoryService().dreamMemories(sessionId, options);
-  }
-
   setMemoryDormant(sessionId: string, id: string, dormant: boolean): boolean {
     return this.requireMemoryService().setMemoryDormant(sessionId, id, dormant);
   }
@@ -1367,7 +1355,7 @@ export class HelmControlService extends EventEmitter {
   updateMemory(
     sessionId: string,
     id: string,
-    updates: { tldr?: string; content?: string; promote?: boolean },
+    updates: { tldr?: string; content?: string },
     expectedUpdatedAt?: number,
   ): MemoryRecord | null {
     return this.requireMemoryService().updateMemory(sessionId, id, updates, expectedUpdatedAt);

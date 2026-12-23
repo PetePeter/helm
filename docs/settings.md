@@ -30,7 +30,7 @@ graph LR
 
 Nav groups:
 - **Sessions:** Tools, Roles, Session list, Bindings, Chip actions.
-- **Knowledge:** Projects, Skills, Dreaming. Skills also contains Suggestion learning.
+- **Knowledge:** Projects, Skills. Skills also contains Suggestion learning.
 - **Connections:** Mobile, Fleet, MCP server, CLI integrations.
 - **System:** Profiles, Operator, Voice, Updates, Scheduled tasks.
 
@@ -38,13 +38,9 @@ Nav groups:
 
 The **Mobile** page assigns each paired phone or tablet to a profile. The mobile gate applies that assignment to each request, so moving a device changes which profile's tools and sessions it can reach.
 
-**Dreaming** is in Knowledge. Its page
-keeps the shared dream prompt and the project-specific schedule controls
-together; [dreaming.md](dreaming.md) describes why the prompt is global.
-
 ## Layout
 
-The settings body uses the available page width. List and form pages keep a single vertical column for a clear reading order; pages with independent cards use the shared `.settings-sections` grid, which auto-fits columns at `minmax(520px, 1fr)`. `.settings-span` lets wide tables, lists, and long prompts use the full row. Intentional master-detail panes keep their own split. Dreaming spans the row for its shared prompt and project table.
+The settings body uses the available page width. List and form pages keep a single vertical column for a clear reading order; pages with independent cards use the shared `.settings-sections` grid, which auto-fits columns at `minmax(520px, 1fr)`. `.settings-span` lets wide tables, lists, and long prompts use the full row. Intentional master-detail panes keep their own split.
 
 ## Gamepad
 

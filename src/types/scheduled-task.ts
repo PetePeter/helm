@@ -36,14 +36,8 @@ export interface ScheduledTask {
   targetSessionId?: string;
   /** Direct mode only; undefined means `skip`. */
   onFrozen?: ScheduledTaskFrozenPolicy;
-  /** Helm-owned recurring task kind. System rows cannot be deleted. */
-  systemKind?: 'dream';
   /** Whether the task may run. Undefined preserves legacy task behaviour. */
   enabled?: boolean;
-  /** User additions to a Helm-owned system prompt. */
-  userPrompt?: string;
-  /** Stable project ownership for Helm-owned system rows. */
-  projectId?: string;
   status: ScheduledTaskStatus;
   sessionId?: string;
   createdAt: number;
@@ -116,5 +110,4 @@ export interface UpdateScheduledTaskParams {
   targetSessionId?: string;
   onFrozen?: ScheduledTaskFrozenPolicy;
   enabled?: boolean;
-  userPrompt?: string;
 }

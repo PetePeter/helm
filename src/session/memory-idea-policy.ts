@@ -8,7 +8,6 @@ type IdeaCreatePolicyInput = {
   ideaStage?: unknown;
   tldr: string;
   content: string;
-  sessionBound?: boolean;
 };
 
 type IdeaUpdatePolicyInput = {
@@ -41,7 +40,7 @@ export function assertIdeaCreate(
   if (input.ideaStage !== undefined && input.ideaStage !== 'seed') {
     throw new Error('New ideas must start at stage seed');
   }
-  assertProjectScopedIdea(projectId, input.sessionBound);
+  assertProjectScopedIdea(projectId);
   assertIdeaContentSize(input.content);
   assertNoRejectedIdeaDuplicate(input.tldr, projectId, records);
 }
@@ -66,7 +65,7 @@ export function assertIdeaUpdate(
   }
 
   if (kind !== 'idea') return;
-  assertProjectScopedIdea(current.projectId ?? null, current.sessionBound);
+  assertProjectScopedIdea(current.projectId ?? null);
   assertIdeaContentSize(updates.content ?? current.content);
   if (current.kind !== 'idea') {
     assertNoRejectedIdeaDuplicate(updates.tldr ?? current.tldr, current.projectId ?? null, records, current.id);
@@ -85,9 +84,8 @@ export function assertIdeaMetadata(kind: unknown, stage: unknown): void {
   }
 }
 
-function assertProjectScopedIdea(projectId: string | null, sessionBound?: boolean): void {
+function assertProjectScopedIdea(projectId: string | null): void {
   if (!projectId) throw new Error('An idea memory requires a project-scoped session');
-  if (sessionBound) throw new Error('An idea memory cannot be session-bound');
 }
 
 function assertIdeaContentSize(content: string): void {

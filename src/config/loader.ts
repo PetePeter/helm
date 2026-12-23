@@ -28,8 +28,6 @@ import { defaultComfyUiMigrationFiles, migrateComfyUiToolDefaults } from './comf
 import { normalizeProjectPath, dirDisplayNameFromPath } from '../session/project-identity.js';
 import type { FilterPreferenceState, PlanFilterPreferences } from '../types/filter-preference.js';
 import type { GridMonitorPrefs } from '../types/grid.js';
-import { DEFAULT_DREAM_PROMPT, type DreamingSettings } from '../types/dreaming.js';
-import { migrateSavedDreamPrompt } from './dreaming-prompt-migration.js';
 import { INITIAL_PROMPT_MIGRATION_ID, markMigrationApplied, moveInitialPromptsToSessionStart, readAppliedMigrations } from './initial-prompt-migration.js';
 import type { ProjectStore } from '../session/project-store.js';
 import {
@@ -442,8 +440,6 @@ export interface SettingsConfig {
   mobileLan?: MobileLanConfig;
   /** Voice operator singleton. Absent means the defaults, i.e. off. */
   operator?: OperatorConfig;
-  /** Dreaming: the global dream prompt override. Absent means the shipped prompt. */
-  dreaming?: Partial<DreamingSettings>;
   /** Pre-rename key, read-only migration input for `fleet`. Never written. */
   federation?: FleetConfig;
 }
@@ -655,11 +651,6 @@ export class ConfigLoader {
 
   private loadGlobalConfig(): void {
     this.loadSettings();
-    const migratedDreamPrompt = migrateSavedDreamPrompt(this.settings?.dreaming?.prompt);
-    if (migratedDreamPrompt !== null) {
-      this.settings!.dreaming = { prompt: migratedDreamPrompt };
-      this.saveSettings();
-    }
     this.bindingStore.load();
     this.inputConfigStore.load();
   }
@@ -1271,21 +1262,6 @@ export class ConfigLoader {
   resetHookInjectionOverrides(): void {
     this.ensureLoaded();
     delete this.settings!.hookInjections;
-    this.saveSettings();
-  }
-
-  /** Dreaming: the global dream prompt. Absent, malformed or empty means the shipped prompt. */
-  getDreamingConfig(): DreamingSettings {
-    const prompt = this.settings?.dreaming?.prompt;
-    return { prompt: typeof prompt === 'string' && prompt.trim() ? prompt : DEFAULT_DREAM_PROMPT };
-  }
-
-  /** The default is stored as "no override", so a later change to it still reaches this user. */
-  setDreamingConfig(updates: Partial<DreamingSettings>): void {
-    this.ensureLoaded();
-    if (typeof updates.prompt !== 'string') return;
-    const prompt = updates.prompt.trim();
-    this.settings!.dreaming = { prompt: prompt === DEFAULT_DREAM_PROMPT.trim() ? '' : prompt };
     this.saveSettings();
   }
 

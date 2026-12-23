@@ -245,6 +245,14 @@ moved paths. A same-version restart creates no new backup and cannot retry a fai
 unproven deletion; a later version that creates and verifies a new backup can try again.
 Memory files are not part of this cleanup.
 
+Dreaming was removed too. Its saved rows in `scheduled-tasks.yaml` (`systemKind: dream`) never
+become tasks, so they cannot run or be listed. The scheduler takes them out of the file at start
+only when this startup's verified backup holds that file; otherwise it writes them back unchanged
+and a later version with a verified backup removes them. The `dreaming` key in `settings.yaml` is
+dropped by name on load. The scheduler never writes `scheduled-tasks.yaml` before it has read it:
+a file it cannot parse is left as it is, no task runs, and creating a task fails with an error
+that names the file. Unknown keys, in settings and on ordinary tasks, are kept.
+
 ## Key modules
 
 | File | Role |

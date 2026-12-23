@@ -22,7 +22,6 @@ const activeTasks = computed(() => tasks.value
     if ((a.scheduleKind === 'none') !== (b.scheduleKind === 'none')) return a.scheduleKind === 'none' ? 1 : -1;
     return nextRunMs(a) - nextRunMs(b);
   }));
-const userTasks = computed(() => activeTasks.value.filter((task) => !task.systemKind));
 
 async function loadTasks(): Promise<void> {
   try {
@@ -68,7 +67,7 @@ onUnmounted(() => {
     <div class="scheduler-create-split">
       <button class="scheduler-create scheduler-create--main focusable" data-focus-id="scheduler:new" @click.stop="emit('open', null)">
         <span>New Schedule</span>
-        <Badge class="scheduler-total-count" tone="accent" aria-label="Total schedules">{{ userTasks.length }}</Badge>
+        <Badge class="scheduler-total-count" tone="accent" aria-label="Total schedules">{{ activeTasks.length }}</Badge>
       </button>
       <button class="scheduler-create scheduler-create--hist focusable" data-focus-id="scheduler:history" type="button" title="Past Schedules" aria-label="Past Schedules" @click.stop="emit('history')">🕘</button>
     </div>
@@ -76,17 +75,17 @@ onUnmounted(() => {
       <button class="scheduler-group-heading focusable" data-focus-id="scheduler:schedules" type="button" :aria-expanded="!schedulesCollapsed" @click="schedulesCollapsed = !schedulesCollapsed">
         <span class="scheduler-group-chevron">{{ schedulesCollapsed ? '›' : '⌄' }}</span>
         <span>Schedules</span>
-        <span class="scheduler-group-count">{{ userTasks.length }}</span>
+        <span class="scheduler-group-count">{{ activeTasks.length }}</span>
       </button>
       <div v-if="!schedulesCollapsed" class="scheduler-group-body">
         <EmptyState
-          v-if="userTasks.length === 0"
+          v-if="activeTasks.length === 0"
           title="No schedules yet"
           hint="Create a schedule to run a prompt at a time or recurrence."
           compact
         />
         <div
-          v-for="task in userTasks"
+          v-for="task in activeTasks"
           :key="task.id"
           class="scheduler-row"
           :class="{ 'scheduler-row--running': task.status === 'executing' }"

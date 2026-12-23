@@ -33,7 +33,7 @@ vi.mock('../src/session/persistence.js', async (importOriginal) => {
   return {
     ...actual,
     saveScheduledTasks: (tasks: unknown[]) => { stored = tasks; },
-    loadScheduledTasks: () => stored,
+    loadScheduledTasks: () => ({ status: 'loaded', tasks: stored, dreamRows: [] }),
   };
 });
 

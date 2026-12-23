@@ -428,7 +428,7 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer); modalStack.po
         <p v-if="task.description" class="st-task-description">{{ task.description }}</p>
         <div class="st-task-meta"><span class="st-task-chip">{{ getCliDisplayName(task.cliType) }}</span><span class="st-task-chip">{{ shortenPath(task.dirPath) }}</span><span class="st-task-chip">{{ formatSchedule(task) }}</span><span v-if="task.status === 'pending' && task.scheduleKind === 'none'" class="st-task-time">not scheduled</span><span v-else-if="task.status === 'pending'" class="st-task-countdown">{{ formatNextRun(task) }}</span><span v-else-if="task.status === 'executing'" class="st-task-countdown st-task-countdown--running">running...</span><span v-else class="st-task-time">{{ formatTime(task.scheduledTime) }}</span></div>
         <div v-if="task.error" class="st-task-error">{{ task.error }}</div>
-        <div v-if="task.status === 'pending' && !task.systemKind" class="st-task-actions">
+        <div v-if="task.status === 'pending'" class="st-task-actions">
           <AppButton variant="secondary" size="md" class="focusable st-task-edit" :disabled="creating" @click="editTask(task)">Edit</AppButton>
           <AppButton variant="danger" size="sm" class="focusable st-task-cancel" :disabled="creating" @click="cancelTask(task.id)">Cancel Task</AppButton>
         </div>

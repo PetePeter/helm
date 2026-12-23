@@ -43,6 +43,7 @@ import { loadFactories, saveFactories } from '../session/factory-persistence.js'
 import { loadMqttTriggers, saveMqttTriggers } from '../session/mqtt-trigger-persistence.js';
 import { deliverPromptSequenceToSession, getDeliveryVerifyDelayMs } from '../session/sequence-delivery.js';
 import { logger } from '../utils/logger.js';
+import { didStartupConfigBackupContain } from './startup-config-backup.js';
 import { spawnConfiguredSession } from '../session/configured-session-spawn.js';
 import { adoptFactoryRepo } from '../session/factory-repos.js';
 import type { PtyManager } from '../session/pty-manager.js';
@@ -104,7 +105,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const memoryPersistence = new MemoryPersistence(paths.memoriesFile);
   const memoryAttachmentManager = new MemoryAttachmentManager(paths.memoryAttachmentsDir);
   const planManager = new PlanManager(projectStore, paths);
-  let scheduledTaskManager!: ScheduledTaskManager;
   const memoryManager = new MemoryManager({
     persistence: memoryPersistence,
     attachmentManager: memoryAttachmentManager,
@@ -112,8 +112,6 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
     canReadAll: id => sessionManager.getSession(id)?.role === 'operator',
     isProjectShared: projectId => projectStore.getById(projectId)?.memoryPrivate !== true,
     resolveSessionPlan: id => planManager.claimedPlanFor(id)?.id ?? null,
-    isDreamSession: id => scheduledTaskManager?.isDreamSession(id) ?? false,
-    resolveSessionMission: id => sessionManager.getSession(id)?.mission?.text ?? null,
   });
   const skillManager = new SkillManager(paths.skillsFile);
   const skillAnalyticsManager = new SkillAnalyticsManager(paths.skillAnalyticsFile);
@@ -121,14 +119,13 @@ export function createProfileRuntime(options: CreateProfileRuntimeOptions): Prof
   const recycleBinManager = new RecycleBinManager(Date.now, paths.recycleBinFile);
   const runtimeGroupManager = new RuntimeGroupManager(groups => saveRuntimeGroups(groups, paths.runtimeGroupsFile));
   runtimeGroupManager.importAll(loadRuntimeGroups(paths.runtimeGroupsFile));
-  scheduledTaskManager = new ScheduledTaskManager(
+  const scheduledTaskManager = new ScheduledTaskManager(
     sessionManager,
     ptyManager,
     planManager,
     configLoader,
     scheduledTaskHistoryManager,
-    projectStore,
-    options.scheduledTaskOptions,
+    { backupContains: didStartupConfigBackupContain, ...options.scheduledTaskOptions },
     paths.scheduledTasksFile,
   );
   const planAttachmentManager = new PlanAttachmentManager(planManager, configDir);

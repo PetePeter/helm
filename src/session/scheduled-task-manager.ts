@@ -16,8 +16,6 @@ import type { SessionManager } from './manager.js';
 import type { PtyManager } from './pty-manager.js';
 import type { PlanManager } from './plan-manager.js';
 import type { ConfigLoader } from '../config/loader.js';
-import type { ProjectRecord } from '../types/project.js';
-import type { ProjectStore } from './project-store.js';
 import { CronEngine } from '../utils/cron-engine.js';
 import { spawnConfiguredSession } from './configured-session-spawn.js';
 import { normalizeProjectPath } from './project-identity.js';
@@ -44,51 +42,33 @@ export const DIRECT_TASK_PTY_WAIT_MS = 3 * 60_000;
  * sleep in bounded hops and re-check the due date on each wake.
  */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;
-const DREAM_DEFAULT_HOUR = 9;
-const DREAM_DEFAULT_MINUTE = 0;
-/**
- * The delivered dream prompt is assembled from these parts, in order:
- * global prompt (Settings → Dreaming) → unattended cue → project addendum
- * (when non-empty). The cue is fixed mechanics; the procedure is
- * the user-editable global prompt.
- */
-export const DREAM_UNATTENDED_CUE = 'This is an unattended maintenance run and overrides any plan-first or confirm-first rule: do not present a plan, ask questions or wait for approval. Act and finish.';
-
 export interface ScheduledTaskManagerOptions {
   /**
    * Helm's Quick Compact, carrying `prompt` as the handover the cleared
    * session reads back. Lives in the MCP layer, hence injected.
    */
   quickCompact?: (sessionId: string, prompt: string) => Promise<void>;
+  /** Whether this startup's verified backup holds a file. Absent means no proof, so nothing retired is removed. */
+  backupContains?: (path: string) => boolean;
 }
 
 export class ScheduledTaskManager extends EventEmitter {
   private tasks = new Map<string, ScheduledTask>();
   private timers = new Map<string, NodeJS.Timeout>();
   private promptCancellers = new Map<string, () => void>();
-  /**
-   * Sessions this manager spawned for a dream and that are still running. Kept
-   * apart from the task rows on purpose: a row's mode and target can be edited,
-   * and dream status must never be reachable by pointing a task at a session.
-   */
-  private dreamSessions = new Set<string>();
-  private started = false;
+  /** Dream rows of an older version, kept on disk untouched until a backup holds them. Never run. */
+  private retainedDreamRows: Record<string, unknown>[] = [];
+  /** Whether the map mirrors the file. Until it does, saving would erase rows nobody has read. */
+  private loaded = false;
+  private running = false;
   private storeListenersAttached = false;
-  private unsubscribeProjectChanged?: () => void;
   private readonly onPlanCompleted = () => this.cancelFinishedWatchers();
-  private readonly onProjectsChanged = (projects: ProjectRecord[]) => {
-    // ProjectStore can resolve an implicit project during application construction.
-    // Do not reconcile until persisted tasks have been loaded.
-    if (this.started) this.reconcileProjects(projects);
-  };
-
   constructor(
     private sessionManager: SessionManager,
     private ptyManager: PtyManager,
     private planManager: PlanManager,
     private configLoader: ConfigLoader,
     private historyManager?: ScheduledTaskHistoryManager,
-    private readonly projectStore?: ProjectStore,
     private readonly options: ScheduledTaskManagerOptions = {},
     private readonly scheduledTasksFile?: string,
   ) {
@@ -184,6 +164,7 @@ export class ScheduledTaskManager extends EventEmitter {
     const cliType = this.resolveTaskCliType(params.mode, params.cliType, params.targetSessionId);
     const scheduleKind = params.scheduleKind ?? 'once';
     const nextRunAt = this.computeInitialNextRunAt(scheduleKind, params.scheduledTime, params.cronExpression, params.endDate);
+    this.requireLoaded();
     const task: ScheduledTask = {
       id: randomUUID(),
       title: params.title,
@@ -216,112 +197,6 @@ export class ScheduledTaskManager extends EventEmitter {
     return task;
   }
 
-  /**
-   * Reconcile Helm-owned system rows with the current project registry. The
-   * project id is persisted on the task so alternate paths and renames cannot
-   * create duplicates or orphan a row.
-   */
-  reconcileProjects(projects?: readonly ProjectRecord[]): void {
-    // An optional project list is commonly forwarded from callers. Undefined
-    // is not an authoritative empty registry; start() passes the loaded store
-    // snapshot explicitly, and lifecycle events pass their concrete snapshot.
-    if (projects === undefined) return;
-    const currentProjects = projects;
-    const projectsById = new Map(currentProjects.map((project) => [project.id, project]));
-    const projectsByPath = new Map<string, ProjectRecord>();
-    for (const project of currentProjects) {
-      projectsByPath.set(normalizeProjectPath(project.canonicalPath), project);
-      for (const path of project.alternatePaths ?? []) projectsByPath.set(normalizeProjectPath(path), project);
-    }
-    const primaryByProject = new Map<string, ScheduledTask>();
-    let changed = false;
-
-    for (const task of [...this.tasks.values()]) {
-      if (task.systemKind !== 'dream') continue;
-      const project = (task.projectId ? projectsById.get(task.projectId) : undefined)
-        ?? projectsByPath.get(normalizeProjectPath(task.dirPath));
-      const primary = project ? primaryByProject.get(project.id) : undefined;
-      if (!project || primary) {
-        if (primary && task.enabled === true && primary.enabled !== true) {
-          primary.enabled = true;
-          primary.cliType = task.cliType;
-          primary.userPrompt = task.userPrompt ?? '';
-          primary.nextRunAt = task.nextRunAt;
-          this.scheduleTask(primary);
-          this.emit('task:changed', primary);
-        }
-        this.clearTimer(task.id);
-        this.tasks.delete(task.id);
-        this.emit('task:deleted', task.id);
-        changed = true;
-        continue;
-      }
-      primaryByProject.set(project.id, task);
-      const taskChanged = task.projectId !== project.id
-        || task.dirPath !== project.canonicalPath
-        || task.enabled === undefined
-        || task.userPrompt === undefined
-        || task.status === 'failed'
-        || task.scheduleKind !== 'cron'
-        || !task.cronExpression;
-      if (taskChanged) {
-        task.projectId = project.id;
-        task.dirPath = project.canonicalPath;
-        task.enabled ??= false;
-        task.userPrompt ??= '';
-        if (task.scheduleKind !== 'cron' || !task.cronExpression) {
-          const anchor = task.nextRunAt ?? task.scheduledTime;
-          task.scheduleKind = 'cron';
-          task.cronExpression = dailyCronFor(anchor);
-          task.nextRunAt = anchor.getTime() > Date.now()
-            ? anchor
-            : nextDailyTime(anchor.getHours(), anchor.getMinutes());
-          task.scheduledTime = task.nextRunAt;
-        }
-        if (task.status === 'failed') {
-          task.status = 'pending';
-          delete task.completedAt;
-          // Healing must not cost the row its configured hour — a dream that
-          // failed at 09:00 belongs at 09:00 tomorrow, not at whatever o'clock
-          // the app happened to start.
-          task.nextRunAt = this.nextDreamRun(task);
-        }
-        changed = true;
-        this.emit('task:changed', task);
-      }
-      if (task.enabled === false) this.clearTimer(task.id);
-      else if (taskChanged) this.scheduleTask(task);
-    }
-
-    for (const project of currentProjects) {
-      if (primaryByProject.has(project.id)) continue;
-      const firstRun = nextDailyTime(DREAM_DEFAULT_HOUR, DREAM_DEFAULT_MINUTE);
-      const task: ScheduledTask = {
-        id: randomUUID(),
-        title: 'Memory Dreaming',
-        description: 'Review and maintain this project\'s durable memories.',
-        planIds: [],
-        initialPrompt: 'Prompt set in Settings → Dreaming.',
-        cliType: '',
-        scheduledTime: firstRun,
-        scheduleKind: 'cron',
-        cronExpression: dailyCronFor(firstRun),
-        nextRunAt: firstRun,
-        dirPath: project.canonicalPath,
-        projectId: project.id,
-        systemKind: 'dream',
-        enabled: false,
-        userPrompt: '',
-        status: 'pending',
-        createdAt: Date.now(),
-      };
-      this.tasks.set(task.id, task);
-      this.emit('task:changed', task);
-      changed = true;
-    }
-    if (changed) this.saveTasks();
-  }
-
   /** Get all tasks. */
   listTasks(): ScheduledTask[] {
     return [...this.tasks.values()];
@@ -335,20 +210,13 @@ export class ScheduledTaskManager extends EventEmitter {
   /** Update a pending scheduled task and reschedule its timer. */
   updateTask(id: string, updates: UpdateScheduledTaskParams): ScheduledTask | null {
     const task = this.tasks.get(id);
-    const isDream = task?.systemKind === 'dream';
     if (!task || (task.status !== 'pending' && task.status !== 'failed')) return null;
     const reviving = task.status === 'failed';
     assertFrozenPolicy(updates.onFrozen);
-    if (isDream && updates.initialPrompt !== undefined) {
-      throw new Error('System dream tasks use userPrompt; initialPrompt is Helm-owned');
-    }
 
     const currentScheduleKind = task.scheduleKind ?? 'once';
     const nextScheduleKind = updates.scheduleKind ?? currentScheduleKind;
     const isRescheduling = currentScheduleKind === 'none' && nextScheduleKind !== 'none';
-    if (isDream && updates.scheduleKind === 'none') {
-      throw new Error('System dream tasks use enabled to control their schedule');
-    }
     if (nextScheduleKind === 'none') {
       const includesScheduleDetails = updates.scheduledTime !== undefined
         || updates.intervalMs !== undefined
@@ -379,15 +247,14 @@ export class ScheduledTaskManager extends EventEmitter {
     const targetSessionId = Object.prototype.hasOwnProperty.call(updates, 'targetSessionId')
       ? updates.targetSessionId
       : task.targetSessionId;
-    const nextEnabled = updates.enabled ?? task.enabled ?? true;
     const requestedCliType = updates.cliType ?? task.cliType;
-    const cliType = (isDream && !nextEnabled) || nextScheduleKind === 'none'
+    const cliType = nextScheduleKind === 'none'
       ? requestedCliType
       : this.resolveTaskCliType(mode, requestedCliType, targetSessionId);
 
     // A one-shot whose time has passed would fire the instant it is revived.
     const revivedRunAt = updates.scheduledTime ?? task.scheduledTime;
-    if (reviving && !isDream && nextScheduleKind === 'once' && revivedRunAt.getTime() <= Date.now()) {
+    if (reviving && nextScheduleKind === 'once' && revivedRunAt.getTime() <= Date.now()) {
       throw new Error('Reviving a failed one-shot task requires a future scheduledTime');
     }
 
@@ -412,7 +279,6 @@ export class ScheduledTaskManager extends EventEmitter {
     if (Object.prototype.hasOwnProperty.call(updates, 'targetSessionId')) task.targetSessionId = updates.targetSessionId;
     if (updates.onFrozen !== undefined) task.onFrozen = updates.onFrozen;
     if (updates.enabled !== undefined) task.enabled = updates.enabled;
-    if (Object.prototype.hasOwnProperty.call(updates, 'userPrompt')) task.userPrompt = updates.userPrompt;
     // Only a change to the schedule may move the next run. Recomputing on every
     // patch pushed a daily task out another whole day per edit — three prompt
     // tweaks used to mean three days of silence.
@@ -445,7 +311,7 @@ export class ScheduledTaskManager extends EventEmitter {
    * Fire a pending task right now as an extra, manual occurrence.
    *
    * The schedule is deliberately untouched: nextRunAt is restored after the
-   * run starts, so "run now" never doubles as "postpone". A disabled dream can
+   * run starts, so "run now" never doubles as "postpone". A disabled task can
    * still be run on demand — the toggle governs the timer, not the button.
    */
   async runTaskNow(id: string): Promise<boolean> {
@@ -470,7 +336,7 @@ export class ScheduledTaskManager extends EventEmitter {
 
   private cancelFinishedWatchers(): void {
     for (const task of this.tasks.values()) {
-      if (task.status !== 'pending' || task.systemKind || task.planIds.length === 0) continue;
+      if (task.status !== 'pending' || task.planIds.length === 0) continue;
       if (task.planIds.every((id) => this.planManager.getItem(id)?.status === 'done')) this.cancelTask(task.id);
     }
   }
@@ -479,7 +345,6 @@ export class ScheduledTaskManager extends EventEmitter {
   cancelTask(id: string): boolean {
     const task = this.tasks.get(id);
     if (!task) return false;
-    if (task.systemKind) return this.updateTask(id, { enabled: false }) !== null;
     if (task.status !== 'pending') return false;
 
     this.clearTimer(id);
@@ -496,7 +361,6 @@ export class ScheduledTaskManager extends EventEmitter {
   deleteTask(id: string): boolean {
     const task = this.tasks.get(id);
     if (!task) return false;
-    if (task.systemKind) return false;
     if (task.status === 'executing') return false;
 
     this.clearTimer(id);
@@ -510,12 +374,62 @@ export class ScheduledTaskManager extends EventEmitter {
   /** Start the manager: load pending tasks and restore timers. */
   start(): void {
     this.attachStoreListeners();
-    const loaded = loadScheduledTasks(this.scheduledTasksFile);
-    this.tasks.clear();
+    this.running = true;
+    this.loadTasks();
+    this.activateLoadedTasks();
+  }
 
-    for (const task of loaded) {
+  /** A task accepted while the file is unreadable could never be saved, so refuse it instead. */
+  private requireLoaded(): void {
+    if (this.loaded) return;
+    const error = this.loadTasks();
+    if (error) throw new Error(`Cannot add a scheduled task: ${this.scheduledTasksFile} could not be read (${error}). Repair or move the file, then try again.`);
+    if (this.running) this.activateLoadedTasks();
+  }
+
+  /** Fill the map from disk. Returns why the file could not be read, if it could not. */
+  private loadTasks(): string | undefined {
+    this.tasks.clear();
+    this.retainedDreamRows = [];
+    this.loaded = false;
+    const result = loadScheduledTasks(this.scheduledTasksFile);
+    if (result.status === 'failed') return this.reportLoadFailure(result.error);
+    // Restored in full before anything is published: saving a partial map would
+    // erase the rows after the one that could not be restored.
+    let restored: Map<string, ScheduledTask>;
+    try {
+      restored = this.restoreTasks(result.tasks);
+    } catch (err) {
+      return this.reportLoadFailure(err instanceof Error ? err.message : String(err));
+    }
+    // Dreaming is retired: its rows never become tasks, and leave the file only
+    // when this startup's verified backup holds it.
+    const { dreamRows } = result;
+    const removeDreamRows = dreamRows.length > 0 && !!this.scheduledTasksFile
+      && this.options.backupContains?.(this.scheduledTasksFile) === true;
+    this.retainedDreamRows = removeDreamRows ? [] : dreamRows;
+    for (const [id, task] of restored) this.tasks.set(id, task);
+    this.loaded = true;
+
+    logger.info(`[ScheduledTaskManager] Loaded ${this.tasks.size} task(s) from disk`);
+    if (removeDreamRows) {
+      logger.info(`[ScheduledTaskManager] Removing ${dreamRows.length} retired dream task(s)`);
+      this.saveTasks();
+    }
+    return undefined;
+  }
+
+  private reportLoadFailure(error: string): string {
+    logger.error(`[ScheduledTaskManager] ${this.scheduledTasksFile} could not be read, so no scheduled task runs and the file is left as it is: ${error}`);
+    return error;
+  }
+
+  /** Throws on a row that cannot be restored. */
+  private restoreTasks(rows: ScheduledTask[]): Map<string, ScheduledTask> {
+    const restored = new Map<string, ScheduledTask>();
+    for (const task of rows) {
       // Only restore tasks that were still pending
-      if (PENDING_STATUSES.has(task.status) || (task.systemKind === 'dream' && task.status === 'failed')) {
+      if (PENDING_STATUSES.has(task.status)) {
         task.scheduleKind ??= 'once';
         // Tasks written before dirPath normalization / the cliType UUID
         // migration are healed here, once, instead of every comparison site.
@@ -531,15 +445,13 @@ export class ScheduledTaskManager extends EventEmitter {
         } else {
           task.nextRunAt ??= this.computeInitialNextRunAt(task.scheduleKind, task.scheduledTime, task.cronExpression, task.endDate);
         }
-        this.tasks.set(task.id, task);
+        restored.set(task.id, task);
       }
     }
+    return restored;
+  }
 
-    logger.info(`[ScheduledTaskManager] Loaded ${this.tasks.size} task(s) from disk`);
-
-    this.started = true;
-    this.reconcileProjects(this.projectStore?.list());
-
+  private activateLoadedTasks(): void {
     // Reset any crashed executing tasks back to pending for retry
     for (const task of this.tasks.values()) {
       if (task.status === 'executing') {
@@ -564,7 +476,7 @@ export class ScheduledTaskManager extends EventEmitter {
 
   /** Stop the manager: cancel all timers and save state. */
   stop(): void {
-    this.started = false;
+    this.running = false;
     for (const id of this.timers.keys()) {
       this.clearTimer(id);
     }
@@ -576,15 +488,12 @@ export class ScheduledTaskManager extends EventEmitter {
   private attachStoreListeners(): void {
     if (this.storeListenersAttached) return;
     this.planManager.on?.('plan:completed', this.onPlanCompleted);
-    this.unsubscribeProjectChanged = this.projectStore?.onChanged(this.onProjectsChanged);
     this.storeListenersAttached = true;
   }
 
   private detachStoreListeners(): void {
     if (!this.storeListenersAttached) return;
     this.planManager.off?.('plan:completed', this.onPlanCompleted);
-    this.unsubscribeProjectChanged?.();
-    this.unsubscribeProjectChanged = undefined;
     this.storeListenersAttached = false;
   }
 
@@ -691,7 +600,7 @@ export class ScheduledTaskManager extends EventEmitter {
       const error = err instanceof Error ? err.message : String(err);
       task.error = error;
       this.recordHistory(task, 'failed', error);
-      if (task.systemKind !== 'dream' && (task.scheduleKind === 'interval' || task.scheduleKind === 'cron')) {
+      if (task.scheduleKind === 'interval' || task.scheduleKind === 'cron') {
         // One bad run must not end a repeating task: the next occurrence may
         // well succeed. The error stays visible until then.
         this.completeOrReschedule(task);
@@ -700,7 +609,6 @@ export class ScheduledTaskManager extends EventEmitter {
         task.status = 'failed';
         task.completedAt = Date.now();
       }
-      this.recoverDreamAfterFailure(task);
       this.saveTasks();
       this.emit('task:changed', task);
     }
@@ -767,9 +675,6 @@ export class ScheduledTaskManager extends EventEmitter {
         // has no init sequence; the scheduler no longer depends on a completion
         // callback it cannot guarantee will fire.
         ...(prompt.length > 0 ? { contextText: prompt } : {}),
-        // A dream is unattended: the CLI's interactive house rules (plan first,
-        // wait for approval) would stall it waiting for a user who isn't there.
-        ...(task.systemKind === 'dream' ? { skipInitialPrompt: true } : {}),
         // Scheduled runs are background work, exactly as direct mode is.
         contextDeliveryContext: 'background' as const,
         onPromptCancel: (cancel) => this.promptCancellers.set(sessionId, cancel),
@@ -781,7 +686,6 @@ export class ScheduledTaskManager extends EventEmitter {
       }
       task.status = 'executing';
       task.sessionId = sessionId;
-      if (task.systemKind === 'dream') this.dreamSessions.add(sessionId);
       this.saveTasks();
       this.emit('task:changed', task);
 
@@ -796,58 +700,22 @@ export class ScheduledTaskManager extends EventEmitter {
       if (exitListener) {
         this.ptyManager.off('exit', exitListener);
       }
-      this.dreamSessions.delete(sessionId);
       logger.error(`[ScheduledTaskManager] Failed to execute task "${task.title}" (${task.id}): ${err}`);
       task.status = 'failed';
       task.error = err instanceof Error ? err.message : String(err);
       task.completedAt = Date.now();
 
       this.recordHistory(task, 'failed', task.error);
-      this.recoverDreamAfterFailure(task);
       this.saveTasks();
       this.emit('task:changed', task);
     }
   }
 
-  /**
-   * Whether a session was spawned by a dream that is still running. A finished
-   * or failed run is not one, nor is an existing session a dream row was
-   * pointed at in direct mode, nor anything from before a restart.
-   */
-  isDreamSession(sessionId: string): boolean {
-    return this.dreamSessions.has(sessionId);
-  }
-
   /** The task prompt, with plan references appended when the task carries any. */
   private buildTaskPrompt(task: ScheduledTask): string {
-    const initialPrompt = task.systemKind === 'dream'
-      ? buildDreamPrompt(this.configLoader.getDreamingConfig().prompt, task.userPrompt)
-      : task.initialPrompt;
-    if (task.planIds.length === 0) return initialPrompt;
+    if (task.planIds.length === 0) return task.initialPrompt;
     const planRefs = task.planIds.map(id => `- ${id}`).join('\n');
-    return `${initialPrompt}\n\nPlan references:\n${planRefs}`;
-  }
-
-  private recoverDreamAfterFailure(task: ScheduledTask): void {
-    if (task.systemKind !== 'dream') return;
-    task.status = 'pending';
-    delete task.completedAt;
-    task.nextRunAt = this.nextDreamRun(task);
-    if (task.enabled !== false) this.scheduleTask(task);
-  }
-
-  /**
-   * The next occurrence of a dream's own daily time. A failed or healed row is
-   * put back on its configured hour; adding a flat 24h to "now" instead would
-   * walk the dream a little further off its hour after every hiccup.
-   */
-  private nextDreamRun(task: ScheduledTask): Date {
-    if (task.scheduleKind === 'cron' && task.cronExpression?.trim()) {
-      const next = CronEngine.nextRunTimeBeforeDate(task.cronExpression, new Date(), task.endDate);
-      if (next) return next;
-    }
-    const anchor = task.nextRunAt ?? task.scheduledTime;
-    return nextDailyTime(anchor.getHours(), anchor.getMinutes());
+    return `${task.initialPrompt}\n\nPlan references:\n${planRefs}`;
   }
 
   /** Move the task's first plan into 'coding' as the session's working plan. */
@@ -870,8 +738,9 @@ export class ScheduledTaskManager extends EventEmitter {
 
   /** Save all tasks to disk. */
   private saveTasks(): void {
+    if (!this.loaded) return;
     const tasksToSave = this.listTasks().filter(t => PENDING_STATUSES.has(t.status) || t.status === 'cancelled');
-    saveScheduledTasks(tasksToSave, this.scheduledTasksFile);
+    saveScheduledTasks(tasksToSave, this.scheduledTasksFile, this.retainedDreamRows);
   }
 
   private getNextRunTime(task: ScheduledTask): Date {
@@ -942,7 +811,6 @@ export class ScheduledTaskManager extends EventEmitter {
   private finishScheduledRun(task: ScheduledTask, sessionId: string): void {
     const cancel = this.promptCancellers.get(sessionId);
     if (cancel) { cancel(); this.promptCancellers.delete(sessionId); }
-    this.dreamSessions.delete(sessionId);
     // Snapshot before completeOrReschedule resets a recurring task to pending
     // and before sessionId is cleared below.
     this.recordHistory(task, 'done');
@@ -972,26 +840,4 @@ export class ScheduledTaskManager extends EventEmitter {
       deliveryContext: 'background',
     });
   }
-}
-
-/**
- * Assemble the delivered dream prompt. An empty addendum contributes nothing —
- * a dangling "User additions:" heading reads as a truncated instruction.
- */
-export function buildDreamPrompt(globalPrompt: string, userPrompt?: string): string {
-  const addendum = userPrompt?.trim();
-  const sections = [globalPrompt.trim(), DREAM_UNATTENDED_CUE];
-  if (addendum) sections.push(`User additions:\n${addendum}`);
-  return sections.join('\n\n');
-}
-
-function dailyCronFor(date: Date): string {
-  return `${date.getMinutes()} ${date.getHours()} * * *`;
-}
-
-function nextDailyTime(hour: number, minute: number, now = new Date()): Date {
-  const candidate = new Date(now);
-  candidate.setHours(hour, minute, 0, 0);
-  if (candidate.getTime() <= now.getTime()) candidate.setDate(candidate.getDate() + 1);
-  return candidate;
 }

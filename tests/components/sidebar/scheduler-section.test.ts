@@ -156,19 +156,4 @@ describe('SchedulerSection', () => {
     wrapper.unmount();
     vi.useRealTimers();
   });
-
-  it('does not render system dreaming rows in the scheduler pane', async () => {
-    mockScheduledTaskList.mockResolvedValue([
-      task,
-      { ...task, id: 'dream-1', title: 'Memory Dreaming', systemKind: 'dream', enabled: true, userPrompt: '', cliType: 'codex' },
-    ]);
-    const wrapper = mount(SchedulerSection, { props: { collapsed: false } });
-    await flushPromises();
-
-    expect(wrapper.text()).not.toContain('Dreaming');
-    expect(wrapper.text()).not.toContain('Run dream now');
-    expect(wrapper.find('.scheduler-total-count').text()).toBe('1');
-    wrapper.unmount();
-    vi.useRealTimers();
-  });
 });

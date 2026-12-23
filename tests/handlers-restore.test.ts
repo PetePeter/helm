@@ -193,7 +193,7 @@ vi.mock('../src/session/incoming-plans-watcher.js', () => ({
 vi.mock('../src/session/persistence.js', () => ({
   loadDrafts: vi.fn().mockReturnValue([]),
   saveDrafts: vi.fn(),
-  loadScheduledTasks: vi.fn().mockReturnValue([]),
+  loadScheduledTasks: vi.fn().mockReturnValue({ status: 'absent', tasks: [], dreamRows: [] }),
   loadProjectRecords: vi.fn(() => []),
 }));
 

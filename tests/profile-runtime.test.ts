@@ -226,6 +226,21 @@ describe('ProfileRuntime', () => {
     expect(runtime.sessionManager.getSession('member-two')?.currentPlanId).toBeUndefined();
   });
 
+  it('leaves saved scheduled tasks alone when disposed without starting the scheduler', () => {
+    const config = profileDir('dispose-unstarted');
+    const loader = configLoader('A', config, profileDir('dispose-unstarted-global'));
+    const runtime = createProfileRuntime({
+      userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
+    });
+    const file = join(config, 'scheduled-tasks.yaml');
+    const content = 'tasks:\n  - { id: a, title: Kept, scheduledTime: "2030-01-01T00:00:00.000Z", status: pending }\n';
+    writeFileSync(file, content);
+
+    runtime.dispose();
+
+    expect(readFileSync(file, 'utf8')).toBe(content);
+  });
+
   it('detaches scheduled-task listeners when the runtime is disposed', () => {
     const config = profileDir('listener-dispose');
     const globalConfig = profileDir('listener-global');
@@ -234,16 +249,12 @@ describe('ProfileRuntime', () => {
       userProfileId: 'A', configDir: config, configLoader: loader, ptyManager: new PtyManager(),
     });
     const planListeners = runtime.planManager.listenerCount('plan:completed');
-    const projectListeners = (runtime.projectStore as unknown as { changeListeners: Set<unknown> }).changeListeners.size;
 
     expect(planListeners).toBe(2);
-    expect(projectListeners).toBe(1);
 
     runtime.dispose();
 
     expect(runtime.planManager.listenerCount('plan:completed')).toBe(planListeners - 2);
-    expect((runtime.projectStore as unknown as { changeListeners: Set<unknown> }).changeListeners.size)
-      .toBe(projectListeners - 1);
   });
 
   it('isolates real project and session stores and resolves a session owner', () => {

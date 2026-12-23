@@ -65,7 +65,7 @@ export interface MemoryRecord {
   createdAtEpoch?: number;
   /**
    * Written by an API-tool subagent run, not authored as project knowledge.
-   * Lets recall and the dreamer treat run results apart from curated memory.
+   * Lets recall treat run results apart from curated memory.
    */
   agentRun?: boolean;
   /**
@@ -73,18 +73,6 @@ export interface MemoryRecord {
    * detail and at child summaries — a struct with a description and pointers.
    */
   summary?: boolean;
-  /**
-   * Belongs to `sessionId` alone and is not yet project knowledge: no other
-   * session can see it until a dream releases the binding. Saved unattended,
-   * so it must earn its place before it can shape anyone else's recall.
-   */
-  sessionBound?: boolean;
-  /**
-   * The turn of the owning session an auto-saved memory was drawn from (see
-   * `splitTurns`). Lets the judge be shown what it already saved from the
-   * turns in front of it. Dropped when the binding is released.
-   */
-  sourceTurn?: string;
   /** An observation that may be developed into project knowledge. */
   kind?: MemoryKind;
   /** Lifecycle for idea memories; absent for ordinary memories. */
@@ -106,7 +94,6 @@ export interface MemorySummary {
   dormantSince?: number;
   agentRun?: boolean;
   summary?: boolean;
-  sessionBound?: boolean;
   kind?: MemoryKind;
   ideaStage?: IdeaStage;
   attachmentCount: number;
@@ -127,80 +114,9 @@ export type MemorySortField = 'created' | 'updated' | 'accessed';
 export interface MemoryListOptions {
   sortBy?: MemorySortField;
   order?: 'asc' | 'desc';
-  /** Re-admit dormant memories — for the dream pass and the canvas toggle. */
+  /** Re-admit dormant memories — hidden from recall unless asked for. */
   includeDormant?: boolean;
   kind?: MemoryKind;
-}
-
-export interface MemoryDreamPlan {
-  id: string;
-  title: string;
-  state: string;
-  completed: boolean;
-}
-
-export const MEMORY_DREAM_MIN_CANDIDATES = 5;
-export const MEMORY_DREAM_MAX_CANDIDATES = 50;
-
-export interface DreamCandidate {
-  id: string;
-  tldr: string;
-  recallSessionCount: number;
-  connectedCount: number;
-  ageDays: number;
-  epochsSinceCreation: number;
-  /** Content length: a long memory is likely several ideas waiting to be split. */
-  contentChars: number;
-  dormantSince?: number;
-  plan: MemoryDreamPlan | null;
-}
-
-/** A small, project-local idea queued for the next dream to expand. */
-export interface DreamIdeaCandidate {
-  id: string;
-  tldr: string;
-  ideaStage: 'seed' | 'growing';
-  lastExpandedAt?: number;
-}
-
-/** An auto-saved memory waiting for a dream to drop, merge or promote it. */
-export interface DreamBoundMemory {
-  id: string;
-  tldr: string;
-  /** In full: a bound memory is one small atom, and none may be promoted unread. */
-  content: string;
-  ageDays: number;
-}
-
-/** One session's bound memories, framed by what that session was doing. */
-export interface DreamBoundGroup {
-  sessionId: string;
-  /** Null once the session is gone, or when it never set one. */
-  mission: string | null;
-  memories: DreamBoundMemory[];
-}
-
-export interface MemoryDreamOptions {
-  percentile?: number;
-  minCandidates?: number;
-  maxCandidates?: number;
-}
-
-export interface MemoryDreamResult {
-  faded: DreamCandidate[];
-  salient: DreamCandidate[];
-  /** Up to two least-recently-expanded ideas; empty unless the caller is a dream. */
-  ideas: DreamIdeaCandidate[];
-  /** Session-bound memories to digest, oldest first. Empty unless the caller is a dream. */
-  bound: DreamBoundGroup[];
-  totals: {
-    memories: number;
-    dormant: number;
-    eligible: number;
-    epoch: number;
-    /** Every bound memory waiting in the project; above the listed ones when the cap cut the list. */
-    bound: number;
-  };
 }
 
 /**
@@ -288,6 +204,8 @@ export interface MemorySearchHit {
   projectId?: string;
   /** From a project other than the caller's — knowledge to weigh, not to assume. */
   foreign: boolean;
+  /** Set aside: still found here, left out of lists and hints until memory_get wakes it. */
+  dormant?: true;
 }
 
 export interface MemorySearchResult {
@@ -340,7 +258,6 @@ export function toMemorySummary(record: MemoryRecord): MemorySummary {
     ...(record.dormantSince !== undefined ? { dormantSince: record.dormantSince } : {}),
     ...(record.agentRun ? { agentRun: true } : {}),
     ...(record.summary ? { summary: true } : {}),
-    ...(record.sessionBound ? { sessionBound: true } : {}),
     ...(record.kind ? { kind: record.kind } : {}),
     ...(record.ideaStage ? { ideaStage: record.ideaStage } : {}),
     attachmentCount: record.attachments.length,
@@ -388,13 +305,13 @@ export function validateMemoryState(state: MemoryState): void {
       && (!isFiniteNumber(record.lastExpandedAt) || record.kind !== 'idea')) {
       throw new Error(`Memory ${record.id} has an invalid lastExpandedAt`);
     }
-    if (record.kind === 'idea' && (!record.projectId || record.sessionBound)) {
-      throw new Error(`Idea memory ${record.id} must be project-scoped and not session-bound`);
+    if (record.kind === 'idea' && !record.projectId) {
+      throw new Error(`Idea memory ${record.id} must be project-scoped`);
     }
     if (record.kind === undefined && (record.ideaStage !== undefined || record.lastExpandedAt !== undefined)) {
       throw new Error(`Memory ${record.id} has idea metadata without kind=idea`);
     }
-    for (const field of ['projectId', 'planId', 'lastRecallSessionId', 'sourceTurn'] as const) {
+    for (const field of ['projectId', 'planId', 'lastRecallSessionId'] as const) {
       const value = record[field];
       if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
         throw new Error(`Memory ${record.id} has an invalid ${field}`);
@@ -405,12 +322,6 @@ export function validateMemoryState(state: MemoryState): void {
       if (value !== undefined && !isFiniteNumber(value)) {
         throw new Error(`Memory ${record.id} has an invalid ${field}`);
       }
-    }
-    if (record.sessionBound !== undefined && typeof record.sessionBound !== 'boolean') {
-      throw new Error(`Memory ${record.id} has an invalid sessionBound`);
-    }
-    if (record.sessionBound && record.sessionId === undefined) {
-      throw new Error(`Memory ${record.id} is session-bound but has no owning session`);
     }
     if (!Array.isArray(record.attachments)) throw new Error(`Memory ${record.id} has invalid attachments`);
 

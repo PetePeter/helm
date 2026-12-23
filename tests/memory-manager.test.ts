@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempRoot } from './helpers/temp-root.js';
@@ -252,176 +252,64 @@ describe('MemoryManager', () => {
   });
 });
 
-describe('MemoryManager session-bound memories', () => {
-  /** s1 and s2 share project p-a, x sits in p-b, op is the read-all operator. */
-  function boundFixture(extra: { persistence?: MemoryPersistence } = {}) {
-    const projects: Record<string, string> = { s1: 'p-a', s2: 'p-a', x: 'p-b', op: 'p-op' };
-    const ids = ['bound', 'plain', 'other'];
-    let extraIds = 0;
-    const manager = new MemoryManager({
-      ...extra,
-      idFactory: () => ids.shift() ?? `extra-${extraIds++}`,
-      resolveSessionProject: (id) => projects[id] ?? null,
-      canReadAll: (id) => id === 'op',
-      isProjectShared: () => true,
-    });
-    manager.createForSession('s1', { tldr: 'vite builds the renderer', content: 'esbuild builds main', sessionBound: true });
-    manager.createForSession('s1', { tldr: 'vite config lives in root', content: 'renderer config' });
-    return manager;
-  }
+describe('memories an older version bound to one session', () => {
+  const projects: Record<string, string> = { s1: 'p-a', s2: 'p-a', x: 'p-b' };
+  const old = (id: string, extra: Record<string, unknown>) => ({
+    id, tldr: `${id} vite note`, content: 'text', createdAt: 1, updatedAt: 2, attachments: [], ...extra,
+  });
+  let root: string;
+  let file: string;
 
-  const rootIds = (manager: MemoryManager, sessionId: string, query: string) =>
-    manager.searchForSession(sessionId, query).hits.map((hit) => hit.id).sort();
+  beforeEach(() => {
+    root = makeTempRoot('helm-memory-bound-');
+    file = join(root, 'memories.json');
+    writeFileSync(file, JSON.stringify({
+      version: 2,
+      records: [
+        old('bound', { sessionId: 's1', projectId: 'p-a', sessionBound: true, sourceTurn: 'turn-1' }),
+        old('plain', { sessionId: 's1', projectId: 'p-a' }),
+        // No project to join: this one was, and stays, private to its session.
+        old('loose', { sessionId: 'loner', sessionBound: true, sourceTurn: 'turn-2' }),
+      ],
+      edges: [{ fromId: 'plain', toId: 'bound', type: 'supports' }],
+    }), 'utf8');
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it('returns a bound memory to its own session on every read path', () => {
-    const manager = boundFixture();
-
-    expect(manager.getRecordForSession('s1', 'bound')).toMatchObject({ sessionBound: true, projectId: 'p-a' });
-    expect(rootIds(manager, 's1', 'vite')).toEqual(['bound', 'plain']);
-    expect(manager.similarForSession('s1', 'plain', 5).map((hit) => hit.id)).toEqual(['bound']);
-    expect(manager.listRecordsForSession('s1').map((record) => record.id)).toEqual(['bound', 'plain']);
-    expect(manager.forestForSession('s1').records.find((record) => record.id === 'bound')?.sessionBound).toBe(true);
-    expect(manager.updateForSession('s1', 'bound', { tldr: 'vite builds the renderer bundle' })).not.toBeNull();
+  const open = () => new MemoryManager({
+    persistence: new MemoryPersistence(file),
+    resolveSessionProject: (id) => projects[id] ?? null,
   });
 
-  it('hides a bound memory from every other session — same project, another project, the operator', () => {
-    const manager = boundFixture();
-
-    for (const sessionId of ['s2', 'x', 'op']) {
-      expect(manager.getRecordForSession(sessionId, 'bound')).toBeNull();
-      expect(manager.getForSession(sessionId, 'bound')).toBeNull();
-      expect(rootIds(manager, sessionId, 'vite')).toEqual(['plain']);
-      expect(manager.listRecordsForSession(sessionId).map((record) => record.id)).not.toContain('bound');
-      expect(manager.forestForSession(sessionId).records.map((record) => record.id)).not.toContain('bound');
-      // Not even as a ranking seed: its text must not shape another session's results.
-      expect(manager.similarForSession(sessionId, 'bound', 5)).toEqual([]);
-    }
-    expect(manager.similarForSession('s2', 'plain', 5)).toEqual([]);
-    // Hidden means untouchable, not merely unlisted.
-    expect(manager.updateForSession('s2', 'bound', { tldr: 'nope' })).toBeNull();
-    expect(manager.deleteForSession('s2', 'bound')).toBe(false);
-    expect(manager.setDormantForSession('s2', 'bound', true)).toBe(false);
-    expect(manager.linkForSession('s2', 'plain', 'bound')).toBe(false);
-    expect(manager.getRecord('bound')?.tldr).toBe('vite builds the renderer');
-  });
-
-  it('never discloses a bound memory through an edge from a memory others can see', () => {
-    const manager = boundFixture();
-    expect(manager.linkForSession('s1', 'plain', 'bound', 'supports')).toBe(true);
-    const reached = (sessionId: string) =>
-      manager.getForSession(sessionId, 'plain', 2)!.entries.map((entry) => entry.id);
-
-    expect(reached('s1')).toContain('bound');
-    for (const sessionId of ['s2', 'x', 'op']) expect(reached(sessionId)).not.toContain('bound');
-    expect(manager.forestForSession('s2').edges).toEqual([]);
-    // s2 owns the source, but cutting the edge would confirm the hidden target.
-    expect(manager.unlinkForSession('s2', 'plain', 'bound')).toBe(false);
-    expect(manager.exportState().edges).toEqual([{ fromId: 'plain', toId: 'bound', type: 'supports' }]);
-    expect(manager.unlinkForSession('s1', 'plain', 'bound')).toBe(true);
-  });
-
-  it('keeps a bound memory out of project-wide candidates and the dream review set', () => {
-    const manager = boundFixture();
-    // Three changes of writing session carry both records past the grace period.
-    manager.createForSession('s2', { tldr: 'epoch one', content: '' });
-    manager.createForSession('s1', { tldr: 'epoch two', content: '' });
-    manager.createForSession('s2', { tldr: 'epoch three', content: '' });
-
-    expect(manager.listProjectRecords('p-a').map((record) => record.id)).not.toContain('bound');
-    expect(manager.isDiscardEligible('plain')).toBe(true);
-    const dream = manager.dreamForSession('s1');
-    expect([...dream.faded, ...dream.salient].map((candidate) => candidate.id)).toEqual(['plain']);
-  });
-
-  it('turns a bound memory into ordinary project memory when its binding is released', () => {
-    const manager = boundFixture();
-    const events: unknown[] = [];
-    manager.on('memory:changed', (event) => events.push(event));
-    const before = manager.getRecord('bound')!.updatedAt;
-
-    expect(manager.releaseBinding('missing')).toBe(false);
-    expect(manager.releaseBinding('bound')).toBe(true);
-
-    expect(events).toEqual([{ type: 'release', id: 'bound', sessionId: 's1' }]);
-    expect(manager.getRecord('bound')).not.toHaveProperty('sessionBound');
-    // Promotion is not authoring: it must not make the memory look freshly written.
-    expect(manager.getRecord('bound')!.updatedAt).toBe(before);
-    expect(rootIds(manager, 's2', 'vite')).toEqual(['bound', 'plain']);
-    expect(rootIds(manager, 'x', 'vite')).toEqual(['bound', 'plain']);
+  it('are ordinary memories of their project, unchanged otherwise, and stay so on disk', () => {
+    const manager = open();
+    expect(manager.getRecord('bound')).toEqual(old('bound', { sessionId: 's1', projectId: 'p-a' }));
+    expect(manager.listRecordsForSession('s2').map((record) => record.id)).toEqual(['bound', 'plain']);
+    expect(manager.searchForSession('s2', 'bound').hits.map((hit) => hit.id)).toContain('bound');
+    expect(manager.getForSession('s2', 'plain', 1)!.entries.map((entry) => entry.id)).toEqual(['plain', 'bound']);
     expect(manager.listProjectRecords('p-a').map((record) => record.id)).toEqual(['bound', 'plain']);
+    expect(manager.listRecordsForSession('x')).toEqual([]);
+    expect(manager.listRecordsForSession('s2').map((record) => record.id)).not.toContain('loose');
+    expect(manager.getRecordForSession('loner', 'loose')?.id).toBe('loose');
+
+    manager.updateForSession('s2', 'plain', { content: 'edited' });
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as { records: Array<Record<string, unknown>> };
+    expect(stored.records.map((record) => record.id)).toEqual(['bound', 'plain', 'loose']);
+    for (const record of stored.records) {
+      expect(record).not.toHaveProperty('sessionBound');
+      expect(record).not.toHaveProperty('sourceTurn');
+    }
   });
 
-  it('keeps a project session\'s bound memories for the next dream when the session goes', () => {
-    const manager = boundFixture();
-    // No project means no dream will ever digest it, so it goes with its session.
-    manager.createForSession('loner', { tldr: 'no project', content: '', sessionBound: true });
-
+  it('do not become purgeable: closing their session or pruning orphans keeps every project memory', () => {
+    const manager = open();
     expect(manager.purgeSession('s1')).toBe(0);
-    expect(manager.pruneOrphanedSessions(new Set())).toBe(1);
-    expect(manager.getRecord('bound')?.sessionBound).toBe(true);
-    expect(manager.getRecord('other')).toBeNull();
-  });
+    expect(manager.pruneOrphanedSessions(new Set(['loner']))).toBe(0);
+    expect(manager.listRecords().map((record) => record.id)).toEqual(['bound', 'plain', 'loose']);
 
-  it('refuses a binding with no session to bind to', () => {
-    const manager = new MemoryManager();
-    expect(() => manager.create({ tldr: 'x', content: '', sessionBound: true })).toThrow(/session/i);
-  });
-
-  it('round-trips the binding through disk and loads an older store unbound', () => {
-    const root = makeTempRoot('helm-memory-bound-');
-    try {
-      const filePath = join(root, 'memories.json');
-      boundFixture({ persistence: new MemoryPersistence(filePath) });
-
-      const reloaded = new MemoryManager({ persistence: new MemoryPersistence(filePath) });
-      expect(reloaded.getRecord('bound')?.sessionBound).toBe(true);
-      expect(reloaded.getRecord('plain')).not.toHaveProperty('sessionBound');
-
-      // A store written before the field existed: no record carries it.
-      const stored = JSON.parse(readFileSync(filePath, 'utf8'));
-      for (const record of stored.records) delete record.sessionBound;
-      writeFileSync(filePath, JSON.stringify(stored), 'utf8');
-      const legacy = new MemoryManager({ persistence: new MemoryPersistence(filePath) });
-      expect(legacy.listRecords().some((record) => record.sessionBound)).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it('lists a session\'s own bound memories and nobody else\'s', () => {
-    const manager = boundFixture();
-    manager.createForSession('s2', { tldr: 's2 finding', content: '', sessionBound: true });
-
-    expect(manager.listBoundForSession('s1').map((record) => record.id)).toEqual(['bound']);
-    expect(manager.listBoundForSession('s2').map((record) => record.id)).toEqual(['other']);
-    expect(manager.listBoundForSession('x')).toEqual([]);
-  });
-
-  it('keeps an auto-saved memory\'s source turn across a restart, moves it on update, drops it on release', () => {
-    const root = makeTempRoot('helm-memory-turn-');
-    try {
-      const filePath = join(root, 'memories.json');
-      const manager = new MemoryManager({ persistence: new MemoryPersistence(filePath), idFactory: () => 'auto' });
-      manager.createForSession('s1', { tldr: 'vite runs on 5173', content: '', sessionBound: true, sourceTurn: 'turn-1' });
-
-      const reloaded = new MemoryManager({ persistence: new MemoryPersistence(filePath) });
-      expect(reloaded.listBoundForSession('s1')[0].sourceTurn).toBe('turn-1');
-
-      reloaded.updateForSession('s1', 'auto', { tldr: 'vite runs on 5173, preview on 4173', sourceTurn: 'turn-2' });
-      expect(reloaded.getRecord('auto')).toMatchObject({ sourceTurn: 'turn-2', sessionBound: true });
-
-      // Once it is project memory the turn means nothing: no later update may bring it back.
-      reloaded.releaseBinding('auto');
-      reloaded.update('auto', { sourceTurn: 'turn-3' });
-      expect(new MemoryManager({ persistence: new MemoryPersistence(filePath) }).getRecord('auto')).not.toHaveProperty('sourceTurn');
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it('refuses a source turn on a memory that is not session-bound', () => {
-    const manager = boundFixture();
-    expect(() => manager.createForSession('s1', { tldr: 'x', content: '', sourceTurn: 'turn-1' })).toThrow(/session-bound/i);
+    // The project-less one follows its session, exactly as it did while bound.
+    expect(manager.purgeSession('loner')).toBe(1);
+    expect(open().listRecords().map((record) => record.id)).toEqual(['bound', 'plain']);
   });
 });
 
@@ -441,20 +329,16 @@ describe('MemoryManager idea memories', () => {
     return { manager, setNow: (value: number) => { now = value; } };
   }
 
-  it('creates project-scoped ideas as seeds and refuses projectless or session-bound ideas', () => {
+  it('creates project-scoped ideas as seeds and refuses projectless ideas', () => {
     const { manager } = ideaManager();
     const idea = manager.createForSession('writer', {
       kind: 'idea', ideaStage: 'seed', tldr: 'Investigate the charger warning', content: 'The warning is unexplained in field logs.',
     });
 
     expect(idea).toMatchObject({ kind: 'idea', ideaStage: 'seed', projectId: 'project-a' });
-    expect(idea.sessionBound).toBeUndefined();
     expect(() => manager.create({ kind: 'idea', tldr: 'No project', content: '' })).toThrow(/project-scoped session/i);
     expect(() => manager.createForSession('projectless', { kind: 'idea', tldr: 'No project', content: '' }))
       .toThrow(/project-scoped session/i);
-    expect(() => manager.createForSession('writer', {
-      kind: 'idea', tldr: 'Private idea', content: '', sessionBound: true,
-    })).toThrow(/cannot be session-bound/i);
   });
 
   it('enforces the UTF-8 byte limit for ideas while leaving ordinary memories unchanged', () => {

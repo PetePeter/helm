@@ -43,9 +43,13 @@ const STORE_VERSION = 2;
 
 /** Every field that is absent on a fresh record and must survive a round trip. */
 const OPTIONAL_NUMBERS = ['lastAccessedAt', 'recallSessionCount', 'dormantSince', 'createdAtEpoch', 'lastExpandedAt'] as const;
-const OPTIONAL_STRINGS = ['projectId', 'planId', 'lastRecallSessionId', 'sourceTurn'] as const;
-/** First-party flags; only `true` is stored, absent means false. */
-const OPTIONAL_FLAGS = ['agentRun', 'summary', 'sessionBound'] as const;
+const OPTIONAL_STRINGS = ['projectId', 'planId', 'lastRecallSessionId'] as const;
+/**
+ * First-party flags; only `true` is stored, absent means false.
+ * The retired `sessionBound` and `sourceTurn` of older stores are left out, so
+ * a memory once private to its session loads as ordinary project memory.
+ */
+const OPTIONAL_FLAGS = ['agentRun', 'summary'] as const;
 
 function optionalFields(record: MemoryRecord): Partial<MemoryRecord> {
   const out: Record<string, unknown> = {};

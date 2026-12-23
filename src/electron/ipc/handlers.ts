@@ -49,7 +49,6 @@ import { MCP_TOOLS } from '../../mcp/tools/definitions.js';
 import { setupSessionHandlers } from './session-handlers.js';
 import { setupGridHandlers } from './grid-handlers.js';
 import { setupConfigHandlers } from './config-handlers.js';
-import { setupDreamingHandlers } from './dreaming-handlers.js';
 import { setupToolsHandlers } from './tools-handlers.js';
 import { setupKeyboardHandlers } from './keyboard-handlers.js';
 import { setupSystemHandlers, cleanupWorkTempFiles } from './system-handlers.js';
@@ -513,7 +512,6 @@ export function registerIPCHandlers(
       return skill ? { name: skill.name, body: skill.body } : null;
     },
   );
-  setupDreamingHandlers(configLoader);
   setupToolsHandlers(configLoader);
   setupKeyboardHandlers(keyboard);
   setupSystemHandlers(dirname ?? process.cwd());
@@ -770,8 +768,8 @@ export function registerIPCHandlers(
   // G4: the injection brain, bound to the receiver built above. SILENT for a
   // session without hook events — nothing here runs, so behaviour is exactly
   // as before. The suggester's candidates are built per prompt: skills visible
-  // to the session's project (globals included), that project's live
-  // (non-dormant) memories, and the asking session's own bound memories.
+  // to the session's project (globals included), and that project's
+  // live (non-dormant) memories.
   // Pointers only, capped, once per item.
   //
   // G5: the suggester now runs on the boosted scorer above, and feeds the

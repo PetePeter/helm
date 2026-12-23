@@ -69,7 +69,7 @@ function matchesKind(memory: MemorySummary): boolean {
 
 function rowKindLabel(memory: MemorySummary): string {
   if (memory.kind) return memory.ideaStage ? `${memory.kind} · ${memory.ideaStage}` : memory.kind;
-  return memory.agentRun ? 'run' : memory.sessionBound ? 'session' : memory.summary ? 'summary' : 'project';
+  return memory.agentRun ? 'run' : memory.summary ? 'summary' : 'project';
 }
 const histogram = computed(() => timelineRange.value
   ? buildMemoryHistogram(visibleMemories.value, timelineRange.value)

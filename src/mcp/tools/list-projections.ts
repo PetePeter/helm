@@ -35,7 +35,6 @@ export function projectSchedulerList(tasks: readonly ScheduledTask[]) {
     ...(task.enabled !== undefined ? { enabled: task.enabled } : {}),
     ...(task.nextRunAt ? { nextRunAt: task.nextRunAt } : {}),
     ...(task.lastRunAt !== undefined ? { lastRunAt: task.lastRunAt } : {}),
-    ...(task.systemKind ? { systemKind: task.systemKind } : {}),
     ...(task.mode ? { mode: task.mode } : {}),
     ...(task.error ? { error: task.error } : {}),
   }));

@@ -38,7 +38,7 @@ function reload(): ConfigLoader {
   return loader;
 }
 
-describe('retired auto-memory data', () => {
+describe('retired memory settings', () => {
   afterEach(() => {
     if (root) fs.rmSync(root, { recursive: true, force: true });
     root = undefined;
@@ -52,6 +52,16 @@ describe('retired auto-memory data', () => {
     expect(saved).not.toHaveProperty('autoMemory');
     expect(saved.futureSetting).toEqual({ keep: 9 });
     expect(saved.reminderDelivery).toMatchObject({ helmMsgRules: 'off' });
+  });
+
+  it('drops the dreaming section on load, keeps unknown settings, and never brings it back', () => {
+    makeLoader({ dreaming: { prompt: 'My own dream prompt' }, futureSetting: { keep: 9 } });
+    const settings = () => YAML.parse(fs.readFileSync(path.join(root!, 'settings.yaml'), 'utf8'));
+    expect(settings()).not.toHaveProperty('dreaming');
+
+    reload().setReminderDelivery({ helmMsgRules: 'off' });
+    expect(settings()).not.toHaveProperty('dreaming');
+    expect(settings().futureSetting).toEqual({ keep: 9 });
   });
 
   it('drops only ideasPrompt from CLI disabled injections on load and save', () => {

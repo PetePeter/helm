@@ -10,7 +10,6 @@ import { EventEmitter } from 'events';
 import { ScheduledTaskManager, MAX_TIMER_DELAY_MS, DIRECT_TASK_PTY_WAIT_MS } from '../src/session/scheduled-task-manager.js';
 import { normalizeProjectPath } from '../src/session/project-identity.js';
 import { saveScheduledTasks } from '../src/session/persistence.js';
-import { DEFAULT_DREAM_PROMPT } from '../src/types/dreaming.js';
 import { ProjectStore } from '../src/session/project-store.js';
 
 /** The raw directory the tests schedule into, and the shape it is stored in. */
@@ -38,11 +37,10 @@ vi.mock('../src/session/persistence.js', async (importOriginal) => {
   return {
     ...actual,
     saveScheduledTasks: (tasks: unknown[]) => { stored = tasks; },
-    loadScheduledTasks: () => stored,
+    loadScheduledTasks: () => ({ status: 'loaded', tasks: stored, dreamRows: [] }),
   };
 });
 import type { ScheduledTask, ScheduledTaskHistoryEntry, CreateScheduledTaskParams } from '../src/types/scheduled-task.js';
-import type { ProjectRecord } from '../src/types/project.js';
 
 // ─── Fakes for dependencies ─────────────────────────────────────────────────────
 
@@ -182,7 +180,6 @@ class FakeConfigLoader {
 
   getWorkingDirectories() { return [{ path: 'X:\\\\coding\\\\test', name: 'test' }]; }
   getMcpConfig() { return { authToken: 'test-token', port: 47373, enabled: true }; }
-  getDreamingConfig() { return { prompt: DEFAULT_DREAM_PROMPT }; }
   reloadActiveProfileIfChanged() {}
 }
 
@@ -358,60 +355,33 @@ describe('ScheduledTaskManager', () => {
     });
   });
 
-  describe('project dream rows', () => {
-    const project = {
-      id: 'project-1',
-      name: 'test',
-      canonicalPath: TEST_DIR,
-      createdAt: 1,
-      updatedAt: 1,
-    } satisfies ProjectRecord;
-
-    it('reconciles one disabled row per project and persists user controls', () => {
-      manager.reconcileProjects([project]);
-      const dream = manager.listTasks()[0];
-      expect(dream).toMatchObject({
-        projectId: project.id,
-        systemKind: 'dream',
-        enabled: false,
-        userPrompt: '',
-        scheduleKind: 'cron',
-        cronExpression: expect.stringMatching(/^\d+ \d+ \* \* \*$/),
-        status: 'pending',
-      });
-
-      manager.reconcileProjects([project]);
-      expect(manager.listTasks()).toHaveLength(1);
-      expect(() => manager.updateTask(dream.id, { enabled: true })).toThrow(/cliType/);
-      expect(() => manager.updateTask(dream.id, { scheduleKind: 'none' })).toThrow(/enabled to control their schedule/);
-      expect(manager.updateTask(dream.id, { cliType: 'claude', enabled: true, userPrompt: 'Focus on API decisions.' })).toMatchObject({
-        enabled: true,
-        cliType: 'claude',
-        userPrompt: 'Focus on API decisions.',
-      });
-      expect(manager.cancelTask(dream.id)).toBe(true);
-      expect(manager.getTask(dream.id)).toMatchObject({ enabled: false, status: 'pending' });
-      expect(manager.deleteTask(dream.id)).toBe(false);
-      (manager.getTask(dream.id) as ScheduledTask).status = 'failed';
-      manager.reconcileProjects([project]);
-      expect(manager.getTask(dream.id)).toMatchObject({ status: 'pending', enabled: false });
+  describe('edits and manual runs leave the schedule alone', () => {
+    const daily = () => manager.createTask({
+      title: 'Daily', planIds: [], initialPrompt: 'Tidy up', cliType: 'claude-code',
+      scheduledTime: new Date(Date.now() + 60_000), scheduleKind: 'cron', cronExpression: '0 9 * * *', dirPath: TEST_DIR,
     });
 
-    it('removes deleted-project rows and keeps user prompt separate from the base prompt', () => {
-      const other = { ...project, id: 'project-2', canonicalPath: `${TEST_DIR}\\other` } satisfies ProjectRecord;
-      manager.reconcileProjects([project, other]);
-      const dream = manager.listTasks().find((task) => task.projectId === project.id)!;
-      manager.updateTask(dream.id, { userPrompt: 'Keep this addition.' });
-      manager.reconcileProjects([other]);
-      expect(manager.getTask(dream.id)).toBeNull();
-      const otherDream = manager.listTasks()[0];
-      expect(otherDream.projectId).toBe(other.id);
-      expect((manager as any).buildTaskPrompt({ ...otherDream, userPrompt: 'Keep this addition.' })).toContain('User additions');
-      expect((manager as any).buildTaskPrompt({ ...otherDream, userPrompt: 'Keep this addition.' })).toContain('Keep this addition.');
-      const oldUserText = 'Keep the saved user-authored instruction to call mess_check unchanged.';
-      const prompt = (manager as any).buildTaskPrompt({ ...otherDream, userPrompt: oldUserText });
-      expect(prompt).toContain(oldUserText);
-      expect(prompt).not.toContain('call mess_check to pick up anything other sessions left');
+    it('keeps nextRunAt when only the prompt, CLI or enabled state changes', () => {
+      const task = daily();
+      const before = task.nextRunAt!.getTime();
+
+      manager.updateTask(task.id, { initialPrompt: 'Tidy up more' });
+      manager.updateTask(task.id, { enabled: false });
+      manager.updateTask(task.id, { cliType: 'codex' });
+      manager.updateTask(task.id, { enabled: true });
+
+      expect(manager.getTask(task.id)!.nextRunAt!.getTime()).toBe(before);
+    });
+
+    it('runs now as an extra occurrence', async () => {
+      const task = daily();
+      const before = task.nextRunAt!.getTime();
+
+      expect(await manager.runTaskNow(task.id)).toBe(true);
+
+      expect(manager.getTask(task.id)).toMatchObject({ status: 'executing', sessionId: expect.any(String) });
+      expect(manager.getTask(task.id)!.nextRunAt!.getTime()).toBe(before);
+      expect(await manager.runTaskNow('no-such-task')).toBe(false);
     });
   });
 
@@ -1332,7 +1302,7 @@ describe('ScheduledTaskManager', () => {
       history = new FakeHistoryManager();
       compacts = [];
       frozenManager = new ScheduledTaskManager(
-        sessionManager as any, ptyManager as any, planManager as any, configLoader as any, history as any, undefined,
+        sessionManager as any, ptyManager as any, planManager as any, configLoader as any, history as any,
         { quickCompact: async (sessionId, prompt) => { compacts.push({ sessionId, prompt }); sessionManager.setSessionFrozen(sessionId, false); } },
       );
       sessionManager.addSession({ id: targetId, cliType: 'claude-code', workingDir: TEST_DIR, frozen: true });
@@ -1388,7 +1358,7 @@ describe('ScheduledTaskManager', () => {
     it('records a failed quick compact but keeps a recurring task scheduled', async () => {
       frozenManager.stop();
       frozenManager = new ScheduledTaskManager(
-        sessionManager as any, ptyManager as any, planManager as any, configLoader as any, history as any, undefined,
+        sessionManager as any, ptyManager as any, planManager as any, configLoader as any, history as any,
         { quickCompact: async () => { throw new Error('No CLI transcript recorded'); } },
       );
       const task = await fire(watchdog({ onFrozen: 'quickCompact' }));

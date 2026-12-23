@@ -1,7 +1,7 @@
 import { MAX_STEP_DESCRIPTION } from '../../types/walkthrough.js';
 import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
-import { IDEA_STAGES, MEMORY_DREAM_MAX_CANDIDATES, MEMORY_DREAM_MIN_CANDIDATES, MEMORY_KINDS } from '../../types/memory.js';
+import { IDEA_STAGES, MEMORY_KINDS } from '../../types/memory.js';
 
 const HANDOVER_HINT = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
 const PLAN_SIZE_HINT = PLAN_SIZES.map((size) => `${size} ${PLAN_SIZE_EFFORT[size]}`).join(', ');
@@ -2543,23 +2543,9 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
   {
-    name: 'memory_dream',
-    title: 'Dream Memories',
-    description: 'Return bounded, disjoint faded and salient candidates from the project resolved from the authenticated caller session. For a dream session it also returns `bound`: the auto-saved memories waiting to be digested, and `ideas`: up to two project ideas at stage seed or growing, least recently expanded first. Both slices are empty for other sessions. `totals.bound` counts all waiting memories. This tool only identifies candidates; it never decides what to forget, merge or promote.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        percentile: { type: 'number', exclusiveMinimum: 0, maximum: 100 },
-        minCandidates: { type: 'integer', minimum: MEMORY_DREAM_MIN_CANDIDATES, maximum: MEMORY_DREAM_MAX_CANDIDATES },
-        maxCandidates: { type: 'integer', minimum: MEMORY_DREAM_MIN_CANDIDATES, maximum: MEMORY_DREAM_MAX_CANDIDATES },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'memory_set_dormant',
     title: 'Set Memory Dormant',
-    description: 'Mark a memory in the project resolved from the authenticated caller session as dormant or active. Dormant memories are hidden from normal recall and can be restored by reading them.',
+    description: 'Mark a memory in the project resolved from the authenticated caller session as dormant or active. Dormant memories are left out of memory_list, graphs, exports and automatic hints; memory_search still finds them, and memory_get wakes them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2595,7 +2581,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_get',
     title: 'Get Memory',
-    description: 'Get a memory by id: your project\'s, or another project\'s found via memory_search. Returns the memory in full plus its cycle-safe graph neighbourhood, each linked memory as id + tldr only: memory_get the ones you need. graphDepth defaults to 1 (direct links), 0 for the memory alone.',
+    description: 'Get a memory by id: your project\'s, or another project\'s found via memory_search. Returns the memory in full plus its cycle-safe graph neighbourhood, each linked memory as id + tldr only: memory_get the ones you need. graphDepth defaults to 1 (direct links), 0 for the memory alone. Getting a dormant memory wakes it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2625,7 +2611,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_update',
     title: 'Update Memory',
-    description: 'Update a memory in the project resolved from the authenticated caller session. Provide tldr and/or content; expectedUpdatedAt enables optimistic concurrency protection. During a dream, promote=true releases a session-bound memory into project memory.',
+    description: 'Update a memory in the project resolved from the authenticated caller session. Provide tldr and/or content; expectedUpdatedAt enables optimistic concurrency protection.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2635,7 +2621,6 @@ export const MCP_TOOLS: McpTool[] = [
         expectedUpdatedAt: { type: 'number' },
         kind: { type: 'string', enum: MEMORY_KINDS },
         ideaStage: { type: 'string', enum: IDEA_STAGES },
-        promote: { type: 'boolean', description: 'Dream sessions only: clear the session binding so every session of the project sees this memory. Refused for any other caller.' },
       },
       required: ['id'],
       additionalProperties: false,
@@ -2655,7 +2640,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_search',
     title: 'Search Memories',
-    description: 'Search memories, best match first (BM25 over tldr and content: any term, typo-tolerant, prefixes). Returns the 5 best `hits` as id + tldr, never the content: memory_get the hit you want. `matched` counts every match; when it is above 5, narrow the query. Covers your project plus other projects that share; each hit carries its score, projectId and `foreign` flag. A foreign memory is another repo\'s knowledge: check that it applies here before acting on it. regex=true filters by regular expression instead of ranking, under the same cap. Expressions filter before ranking: AND, OR, NOT or -word, (parentheses), "exact phrase", word* prefix, word~ typo, a NEAR/5 b (within 5 words), a ONEAR/5 b (in order). A plain query already matches any term, so put every synonym in one query rather than retrying.',
+    description: 'Search memories, best match first (BM25 over tldr and content: any term, typo-tolerant, prefixes). Returns the 5 best `hits` as id + tldr, never the content: memory_get the hit you want. `matched` counts every match; when it is above 5, narrow the query. Covers your project plus other projects that share; each hit carries its score, projectId and `foreign` flag, plus `dormant: true` when the memory was set aside. A foreign memory is another repo\'s knowledge: check that it applies here before acting on it. regex=true filters by regular expression instead of ranking, under the same cap. Expressions filter before ranking: AND, OR, NOT or -word, (parentheses), "exact phrase", word* prefix, word~ typo, a NEAR/5 b (within 5 words), a ONEAR/5 b (in order). A plain query already matches any term, so put every synonym in one query rather than retrying.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -229,30 +229,25 @@ describe('MCP memory surface', () => {
     expect(item).not.toHaveProperty('content');
   });
 
-  it('exposes dormant state changes and project dream results through MCP', async () => {
+  it('still finds a dormant memory by search, and wakes it when it is read by id', async () => {
     const { deps } = setup();
-    const memory = await callMcpTool(
-      deps,
-      'memory_create',
-      { tldr: 'temporary', content: 'body' },
-      { sessionId: 's1' },
-    ) as { id: string };
+    const call = (tool: string, args: Record<string, unknown>, sessionId: string) => callMcpTool(deps, tool, args, { sessionId });
+    const memory = await call('memory_create', { tldr: 'charger baud rate', content: 'body' }, 'ideaProject') as { id: string };
+    const search = async () => (await call('memory_search', { query: 'charger' }, 'ideaReader') as { hits: unknown[] }).hits;
 
-    expect(await callMcpTool(
-      deps,
-      'memory_set_dormant',
-      { id: memory.id, dormant: true },
-      { sessionId: 's1' },
-    )).toBe(true);
-    expect(await callMcpTool(deps, 'memory_list', {}, { sessionId: 's1' })).toEqual([]);
-    await expect(callMcpTool(deps, 'memory_dream', {}, { sessionId: 's1' }))
-      .rejects.toThrow('memory_dream requires a project-scoped session');
-    expect(await callMcpTool(
-      deps,
-      'memory_set_dormant',
-      { id: memory.id, dormant: false },
-      { sessionId: 's1' },
-    )).toBe(true);
+    expect(await call('memory_set_dormant', { id: memory.id, dormant: true }, 'ideaProject')).toBe(true);
+    expect(await call('memory_list', {}, 'ideaReader')).toEqual([]);
+    expect(await search()).toEqual([expect.objectContaining({ id: memory.id, dormant: true })]);
+    // Neither searching nor walking the graph is reading it.
+    await expect(call('memory_graph', { rootId: memory.id }, 'ideaReader')).rejects.toThrow('Memory not found');
+    expect(await call('memory_list', {}, 'ideaReader')).toEqual([]);
+    // Another project may not wake it.
+    await expect(call('memory_get', { id: memory.id }, 'otherProject')).rejects.toThrow('Memory not found');
+    expect(await call('memory_list', {}, 'ideaReader')).toEqual([]);
+
+    expect(await call('memory_get', { id: memory.id }, 'ideaReader')).toMatchObject({ entries: [{ id: memory.id }] });
+    expect(await call('memory_list', {}, 'ideaReader')).toEqual([expect.objectContaining({ id: memory.id })]);
+    expect((await search())[0]).not.toHaveProperty('dormant');
   });
 
   it('creates, filters, updates, searches, and gets idea memories by ID through MCP', async () => {
@@ -310,7 +305,7 @@ describe('MCP memory tool discoverability', () => {
   const memoryToolNames = [
     'memory_list', 'memory_get', 'memory_create', 'memory_update', 'memory_delete',
     'memory_search', 'memory_graph', 'memory_export', 'memory_link', 'memory_unlink',
-    'memory_dream', 'memory_set_dormant',
+    'memory_set_dormant',
     'memory_attachment_add', 'memory_attachment_list', 'memory_attachment_get', 'memory_attachment_delete',
   ];
 

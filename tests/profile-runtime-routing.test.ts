@@ -346,7 +346,7 @@ describe('profile runtime routing', () => {
     const runtime = composition.getRequiredRuntime(profileTwo.id);
     const entry = runtime.recycleBinManager.append({ ...makeEntry({ cliType: 'comfyui' }), closedAt: Date.now() });
     const memory = runtime.memoryManager.createForSession(entry.sessionId, {
-      tldr: 'keep this memory', content: 'restore retry data', sessionBound: true,
+      tldr: 'keep this memory', content: 'restore retry data',
     });
     const chatFiles = runtime.artifactManager.create(entry.sessionId, 'Chat files', 'markdown', 'saved image', 'manual');
     const savedImage = runtime.artifactAttachmentManager.add(chatFiles.id, {

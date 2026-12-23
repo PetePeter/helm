@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { GRACE_EPOCHS, MemoryManager } from '../src/session/memory-manager.js';
+import { MemoryManager } from '../src/session/memory-manager.js';
 
 const PROJECT = 'project-alpha';
 const OTHER_PROJECT = 'project-beta';
@@ -169,39 +169,6 @@ describe('epochs and the grace period', () => {
     manager.getRecordForSession(LATER, written.id);
     expect(manager.projectEpoch(PROJECT)).toBe(1);
   });
-
-  // Load-bearing (plan §7 item 12). Without this a scheduled dream would find
-  // every memory the last session wrote sitting at zero recalls and zero links,
-  // arithmetically indistinguishable from stale junk, and delete it.
-  it('never treats a memory created this epoch as discardable', () => {
-    const { manager } = makeManager();
-    const fresh = manager.createForSession(AUTHOR, { tldr: 'brand new', content: 'b' });
-
-    expect(manager.isDiscardEligible(fresh.id)).toBe(false);
-  });
-
-  it('becomes discardable only after the grace epochs have elapsed', () => {
-    const readers = Object.fromEntries(
-      Array.from({ length: GRACE_EPOCHS }, (_, i) => [`reader-${i + 1}`, PROJECT]),
-    );
-    const { manager } = makeManager(readers);
-    const written = manager.createForSession(AUTHOR, { tldr: 'a', content: 'b' });
-
-    for (let epoch = 1; epoch <= GRACE_EPOCHS; epoch += 1) {
-      expect(manager.isDiscardEligible(written.id)).toBe(epoch > GRACE_EPOCHS);
-      manager.getRecordForSession(`reader-${epoch}`, written.id);
-    }
-
-    expect(manager.projectEpoch(PROJECT)).toBe(GRACE_EPOCHS);
-    expect(manager.isDiscardEligible(written.id)).toBe(true);
-  });
-
-  it('never treats an unscoped memory as discardable', () => {
-    const { manager } = makeManager();
-    const written = manager.createForSession(UNSCOPED, { tldr: 'a', content: 'b' });
-
-    expect(manager.isDiscardEligible(written.id)).toBe(false);
-  });
 });
 
 describe('dormancy', () => {
@@ -226,8 +193,8 @@ describe('dormancy', () => {
     expect(manager.forestForSession(LATER, { includeDormant: true }).records).toHaveLength(2);
   });
 
-  // Forgetting is not editing. If it advanced updatedAt, every dream pass would
-  // make the memories it hid look like the freshest things in the store.
+  // Forgetting is not editing. If it advanced updatedAt, a memory set aside
+  // would look like the freshest thing in the store.
   it('does not touch updatedAt or attachments when marking dormant', () => {
     const { manager, dormant } = seedDormant();
     const record = manager.getRecord(dormant.id)!;

@@ -65,7 +65,7 @@ Everything that could collide with the real instance, and how each is handled:
 
 - `settings.yaml`, reduced to an **allow-list** of keys — `activeProfile`, `hapticFeedback`, `notifications`,
   `onboardingCompleted`, `escProtectionEnabled`, `sorting`, `editorPrefs`, `voice` (tool paths), `suggestionScoring`,
-  `reminderDelivery`, `hookInjections`, `dreaming`, `hooks`. Everything else — `mcp`, `mobileLan`,
+  `reminderDelivery`, `hookInjections`, `hooks`. Everything else — `mcp`, `mobileLan`,
   `fleet`, `operator`, `sessionGroups`, layouts, `sidebar`, `filterPreferences`, and any key added in a later
   release — stays behind until someone reviews it
 - `input-config.yaml`, `bindings.yaml`

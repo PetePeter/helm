@@ -8,9 +8,6 @@ import { toMemorySummary } from '../../types/memory.js';
 import type {
   MemoryAttachment,
   MemoryAttachmentTempFile,
-  MemoryDreamOptions,
-  MemoryDreamPlan,
-  MemoryDreamResult,
   MemoryExportFormat,
   MemoryForest,
   MemoryEdgeType,
@@ -48,7 +45,6 @@ export class HelmMemoryService {
     private readonly memoryManager: MemoryManager,
     private readonly attachmentManager: MemoryAttachmentManager,
     private readonly tempRegistry?: ArtifactTempRegistry,
-    private readonly resolvePlan?: (planId: string) => MemoryDreamPlan | null,
   ) {}
 
   listMemorySummaries(sessionId: string, options: MemoryListOptions = {}): MemorySummary[] {
@@ -64,7 +60,9 @@ export class HelmMemoryService {
     return this.memoryManager.getRecordForSession(sessionId, id);
   }
 
+  /** One memory and its neighbourhood. Asking for a dormant memory by id wakes it. */
   getMemory(sessionId: string, id: string, graphDepth = 0): MemoryTraversal | null {
+    this.memoryManager.wakeForSession(sessionId, id);
     return this.memoryManager.getForSession(sessionId, id, graphDepth);
   }
 
@@ -97,10 +95,6 @@ export class HelmMemoryService {
     return this.memoryManager.deleteForSession(sessionId, id);
   }
 
-  dreamMemories(sessionId: string, options: MemoryDreamOptions = {}): MemoryDreamResult {
-    return this.memoryManager.dreamForSession(sessionId, options, this.resolvePlan ?? (() => null));
-  }
-
   setMemoryDormant(sessionId: string, id: string, dormant: boolean): boolean {
     return this.memoryManager.setDormantForSession(sessionId, id, dormant);
   }
@@ -110,7 +104,7 @@ export class HelmMemoryService {
   }
 
   graphMemory(sessionId: string, rootId: string, graphDepth = 0): MemoryTraversal | null {
-    return this.getMemory(sessionId, rootId, graphDepth);
+    return this.memoryManager.getForSession(sessionId, rootId, graphDepth);
   }
 
   exportMemories(

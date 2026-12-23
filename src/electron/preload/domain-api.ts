@@ -19,7 +19,6 @@ import type { ArtifactAttachment } from '../../types/artifact-attachment.js';
 import type { Draft, DraftSend, DraftWriteResult } from '../../types/draft.js';
 import type { SessionTodo, SessionTodosChanged } from '../../types/todo.js';
 import type { UserTask, UserTaskAttachment, UserTaskPatch, UserTasksChanged } from '../../types/user-task.js';
-import type { DreamingConfigResult, DreamingSettings } from '../../types/dreaming.js';
 import type { KeyQueryResult, Timesheet, TimesheetPeriod, TimesheetQueryResult, TokenQueryResult } from '../../session/time-tracker.js';
 import type { EstimateView } from '../../session/eta-stats.js';
 import type { FactoryStatsView } from '../../session/factory-stats.js';
@@ -696,10 +695,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
   /** Remove Helm's hook block from a CLI's user-level config (optionally one login folder). Reversible. */
   hooksUninstall: (provider: string, loginDir?: string) => ipcRenderer.invoke('hooks:uninstall', provider, loginDir),
 
-  /** The global dreaming prompt shared by each project's scheduled dream. */
-  configGetDreaming: (): Promise<DreamingConfigResult> => ipcRenderer.invoke('config:getDreaming'),
-  configSetDreaming: (updates: Partial<DreamingSettings>): Promise<DreamingConfigResult> =>
-    ipcRenderer.invoke('config:setDreaming', updates),
 
   /**
    * G9 reminder delivery: the user's per-reminder mode overrides
@@ -1309,7 +1304,6 @@ export const PRELOAD_METHOD_IMPLEMENTATIONS = {
     mode?: 'spawn' | 'direct';
     targetSessionId?: string;
     enabled?: boolean;
-    userPrompt?: string;
   }) => ipcRenderer.invoke('scheduled_task:update', id, updates),
 
   /** Fire a pending scheduled task now as an extra run, leaving its schedule intact */

@@ -26,7 +26,6 @@ export interface SessionReloadPromptParams {
   contextTextLiteral?: boolean;
   /** Let a caller hold the reload pointer until its delivery gate is ready. */
   armContextText?: (sessionId: string, text: string) => void;
-  skipInitialPrompt?: boolean;
   /** A factory role (unattended): gets only the mechanical initial-prompt items. */
   factoryRole?: boolean;
   contextDeliveryContext?: DeliveryContext;
@@ -71,8 +70,7 @@ export function scheduleSessionReloadPrompt(params: SessionReloadPromptParams): 
     if (typeof maybeWait === 'function') await maybeWait.call(params.ptyManager, sessionId);
   };
 
-  const resolvedPrompt = resolveInitialPromptConfig(params.cfg, params.cliSessionName, params.factoryRole);
-  const promptConfig = params.skipInitialPrompt ? { ...resolvedPrompt, initialPrompt: undefined } : resolvedPrompt;
+  const promptConfig = resolveInitialPromptConfig(params.cfg, params.cliSessionName, params.factoryRole);
   if (params.isResume) {
     params.markRestored?.(params.sessionId);
     if (!promptConfig.renameCommand) return;

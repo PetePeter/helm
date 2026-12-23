@@ -63,8 +63,7 @@
 | Document | Content |
 |----------|---------|
 | [memory.md](memory.md) | Memory as a knowledge graph — atoms, similar-on-write, typed links, MiniSearch ranking, cross-project search + privacy |
-| [dreaming.md](dreaming.md) | Scheduled memory-maintenance dreams — shared prompt, idea slice, bound-memory digest, app-data prompt migration, run-now |
-| [ideas.md](ideas.md) | Idea memory lifecycle — dream research, linked suggestions, and user acceptance or rejection |
+| [ideas.md](ideas.md) | Idea memory lifecycle — research, linked suggestions, and user acceptance or rejection |
 | [directory-plans.md](directory-plans.md) | Directory Plans — DAG work items, lifecycle, canvas, layout, badges |
 | [plans-file-structure.md](plans-file-structure.md) | On-disk plan file layout |
 | [scheduled-task-history.md](scheduled-task-history.md) | 7-day rolling run log of scheduled-task executions |

@@ -3,8 +3,6 @@ import type { ArtifactIntent, ArtifactKind } from '../../types/artifact.js';
 import { validateGraphDepth } from '../../session/memory-graph.js';
 import {
   IDEA_STAGES,
-  MEMORY_DREAM_MAX_CANDIDATES,
-  MEMORY_DREAM_MIN_CANDIDATES,
   MEMORY_KINDS,
   type MemoryExportFormat,
 } from '../../types/memory.js';
@@ -13,21 +11,6 @@ export { IDEA_STAGES, MEMORY_KINDS };
 
 export const MEMORY_SORT_FIELDS = ['created', 'updated', 'accessed'] as const;
 export const MEMORY_SORT_ORDERS = ['asc', 'desc'] as const;
-
-export function asDreamPercentile(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 100) {
-    throw new Error('percentile must be a finite number greater than 0 and at most 100');
-  }
-  return value;
-}
-
-export function asDreamCandidateCount(value: unknown, field: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value)
-    || value < MEMORY_DREAM_MIN_CANDIDATES || value > MEMORY_DREAM_MAX_CANDIDATES) {
-    throw new Error(`${field} must be an integer from ${MEMORY_DREAM_MIN_CANDIDATES} through ${MEMORY_DREAM_MAX_CANDIDATES}`);
-  }
-  return value;
-}
 
 /**
  * Parse a value constrained to a fixed set, naming the allowed options in the

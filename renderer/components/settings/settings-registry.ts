@@ -24,7 +24,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
   { id: 'chipbar-actions', label: 'Chip actions', group: 'Sessions', icon: 'bolt' },
   { id: 'projects', label: 'Projects', group: 'Knowledge', icon: 'folder' },
   { id: 'skills', label: 'Skills', group: 'Knowledge', icon: 'book' },
-  { id: 'dreaming', label: 'Dreaming', group: 'Knowledge', icon: 'moon' },
   { id: 'mobile', label: 'Mobile', group: 'Connections', icon: 'phone' },
   { id: 'peers', label: 'Fleet', group: 'Connections', icon: 'link' },
   { id: 'mcp', label: 'MCP server', group: 'Connections', icon: 'plug' },

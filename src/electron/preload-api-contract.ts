@@ -121,8 +121,6 @@ export const PRELOAD_API_DOMAINS = {
     'configGetEditorPrefs',
     'configSetEditorPrefs',
     'configGetWorkingDirs',
-    'configGetDreaming',
-    'configSetDreaming',
     'configGetReminderDelivery',
     'configSetReminderDelivery',
     'configGetHookInjections',

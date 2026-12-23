@@ -26,8 +26,6 @@ import {
   asOptionalArtifactVersion,
   asOptionalByteCount,
   asFiniteNumber,
-  asDreamCandidateCount,
-  asDreamPercentile,
   asEnum,
   asGraphDepth,
   MEMORY_SORT_FIELDS,
@@ -1534,14 +1532,6 @@ export async function callMcpTool(
           ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_KINDS, 'kind') } : {}),
         });
       }
-      case 'memory_dream': {
-        const sessionId = requireCallerSession(authContext, 'memory_dream');
-        return service.dreamMemories(sessionId, {
-          ...(args.percentile !== undefined ? { percentile: asDreamPercentile(args.percentile) } : {}),
-          ...(args.minCandidates !== undefined ? { minCandidates: asDreamCandidateCount(args.minCandidates, 'minCandidates') } : {}),
-          ...(args.maxCandidates !== undefined ? { maxCandidates: asDreamCandidateCount(args.maxCandidates, 'maxCandidates') } : {}),
-        });
-      }
       case 'memory_set_dormant': {
         const sessionId = requireCallerSession(authContext, 'memory_set_dormant');
         return requireBooleanResult(
@@ -1574,12 +1564,11 @@ export async function callMcpTool(
       }
       case 'memory_update': {
         const sessionId = requireCallerSession(authContext, 'memory_update');
-        const updates: { tldr?: string; content?: string; kind?: MemoryKind; ideaStage?: IdeaStage; promote?: boolean } = {};
+        const updates: { tldr?: string; content?: string; kind?: MemoryKind; ideaStage?: IdeaStage } = {};
         if (args.tldr !== undefined) updates.tldr = asString(args.tldr, 'tldr must be a non-empty string');
         if (args.content !== undefined) updates.content = asStringValue(args.content, 'content must be a string');
         if (args.kind !== undefined) updates.kind = asEnum(args.kind, MEMORY_KINDS, 'kind');
         if (args.ideaStage !== undefined) updates.ideaStage = asEnum(args.ideaStage, IDEA_STAGES, 'ideaStage');
-        if (args.promote !== undefined && asBoolean(args.promote, 'promote must be a boolean')) updates.promote = true;
         if (Object.keys(updates).length === 0) throw new Error('Provide tldr and/or content to update');
         const expectedUpdatedAt = args.expectedUpdatedAt === undefined
           ? undefined
@@ -1601,6 +1590,7 @@ export async function callMcpTool(
         const regex = args.regex === undefined ? false : asBoolean(args.regex, 'regex must be a boolean');
         return service.searchMemories(sessionId, asStringValue(args.query, 'query is required'), {
           regex,
+          includeDormant: true,
           limit: MEMORY_SEARCH_LIMIT,
           ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_KINDS, 'kind') } : {}),
         });

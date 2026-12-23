@@ -6,24 +6,16 @@ import type { MemoryDiagnostic } from './memory-persistence.js';
 import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
 import { assertIdeaCreate, assertIdeaUpdate, isGeneralMemoryCandidate } from './memory-idea-policy.js';
-import { selectDreamIdeaCandidates } from './memory-idea-dream.js';
 import {
   cloneMemoryRecord,
   cloneMemoryState,
-  MEMORY_DREAM_MAX_CANDIDATES,
-  MEMORY_DREAM_MIN_CANDIDATES,
   toMemorySummary,
   type MemoryAttachment,
   type MemoryAttachmentInput,
-  type MemoryDreamOptions,
-  type MemoryDreamPlan,
-  type MemoryDreamResult,
   type MemoryEdgeType,
   type MemoryKind,
   type IdeaStage,
   type MemorySearchHit,
-  type DreamBoundGroup,
-  type DreamCandidate,
   type MemoryForest,
   type MemoryListOptions,
   type MemoryRecord,
@@ -35,15 +27,6 @@ import {
   isMemoryEdgeType,
   validateMemoryState,
 } from '../types/memory.js';
-
-/**
- * How many project epochs a memory is protected for after birth.
- *
- * A brand-new memory has zero recalls and zero links, which is arithmetically
- * indistinguishable from stale junk. The grace period is the entire defence
- * against a scheduled dream deleting everything the last session just learned.
- */
-export const GRACE_EPOCHS = 3;
 
 export interface MemoryManagerOptions {
   persistence?: MemoryPersistence;
@@ -68,15 +51,6 @@ export interface MemoryManagerOptions {
    * project is shared, which keeps the original fence.
    */
   isProjectShared?: (projectId: string) => boolean;
-  /**
-   * Sessions running a dream. A dream digests its own project's session-bound
-   * memories, so it is the one caller the binding does not hide them from.
-   * Absent means nobody is, and bound memories stay with their sessions.
-   */
-  isDreamSession?: (sessionId: string) => boolean;
-  /** A live session's mission, to frame its bound memories for the dream. */
-  resolveSessionMission?: (sessionId: string) => string | null;
-  graceEpochs?: number;
 }
 
 /** A session's own project outranks another's on an equal match. */
@@ -90,9 +64,6 @@ export interface CreateMemoryInput {
   /** First-party flags (see MemoryRecord). */
   agentRun?: boolean;
   summary?: boolean;
-  sessionBound?: boolean;
-  /** Auto-saved memories only: the turn it was drawn from. Needs `sessionBound`. */
-  sourceTurn?: string;
 }
 
 export interface UpdateMemoryInput {
@@ -100,14 +71,6 @@ export interface UpdateMemoryInput {
   content?: string;
   kind?: MemoryKind;
   ideaStage?: IdeaStage;
-  /** Move an auto-saved memory to the turn that completed it. Ignored once the binding is released. */
-  sourceTurn?: string;
-  /**
-   * Release the session binding in the same write, so a refused or conflicting
-   * call never leaves a memory published without its rewrite. Through
-   * `updateForSession` only a dream may ask for it.
-   */
-  promote?: boolean;
 }
 
 export class MemoryManager extends EventEmitter {
@@ -121,9 +84,6 @@ export class MemoryManager extends EventEmitter {
   private readonly resolveSessionPlan?: (sessionId: string) => string | null;
   private readonly canReadAll?: (sessionId: string) => boolean;
   private readonly isProjectShared?: (projectId: string) => boolean;
-  private readonly isDreamSession?: (sessionId: string) => boolean;
-  private readonly resolveSessionMission?: (sessionId: string) => string | null;
-  private readonly graceEpochs: number;
   private persistenceDiagnostic?: MemoryDiagnostic;
 
   constructor(options: MemoryManagerOptions = {}) {
@@ -132,9 +92,6 @@ export class MemoryManager extends EventEmitter {
     this.resolveSessionPlan = options.resolveSessionPlan;
     this.canReadAll = options.canReadAll;
     this.isProjectShared = options.isProjectShared;
-    this.isDreamSession = options.isDreamSession;
-    this.resolveSessionMission = options.resolveSessionMission;
-    this.graceEpochs = options.graceEpochs ?? GRACE_EPOCHS;
     this.persistence = options.persistence;
     this.attachmentManager = options.attachmentManager;
     this.persistSink = options.persist ?? (options.persistence ? (state) => options.persistence!.save(state) : undefined);
@@ -176,72 +133,27 @@ export class MemoryManager extends EventEmitter {
   /**
    * What a session may see: its own memories, plus every memory belonging to
    * the project it is running in. A project-less session keeps the original
-   * session-private behaviour exactly. A dream also sees every unscoped
-   * memory: they belong to no project, so no project's privacy is crossed.
+   * session-private behaviour exactly.
    */
-  private isVisible(record: MemoryRecord, sessionId: string, projectId: string | null, dreaming: boolean): boolean {
+  private isVisible(record: MemoryRecord, sessionId: string, projectId: string | null): boolean {
     if (record.sessionId === sessionId) return true;
-    if (dreaming && record.projectId === undefined) return true;
     return projectId !== null && record.projectId === projectId;
   }
 
-  /**
-   * The records a session may be considered for at all. Every session-scoped
-   * read is built on this, so a session-bound memory is fenced in one place:
-   * project scope, read-all and cross-project sharing all widen from here and
-   * none of them can reach another session's bound memory.
-   */
-  private candidateRecords(sessionId: string, includeDormant: boolean): MemoryRecord[] {
-    const hidden = this.hiddenFrom(sessionId);
-    // A dream maintains what recall has set aside, so dormancy never hides anything from it.
-    const withDormant = includeDormant || this.isDreamSession?.(sessionId) === true;
-    return this.state.records.filter((record) =>
-      !hidden(record)
-      && (withDormant || record.dormantSince === undefined));
-  }
-
-  /**
-   * Whether a record is session-bound to someone else. The one exception is a
-   * dream, for its own project: digesting is reading, rewriting, linking and
-   * deleting, so the dream gets the ordinary tools rather than a second set.
-   */
-  private hiddenFrom(sessionId: string): (record: MemoryRecord) => boolean {
-    const dreamProject = this.dreamProject(sessionId);
-    return (record) => record.sessionBound === true && record.sessionId !== sessionId
-      && (dreamProject === null || record.projectId !== dreamProject);
-  }
-
-  /** The project a session is dreaming over; null for every session that is not a dream. */
-  private dreamProject(sessionId: string): string | null {
-    if (!this.isDreamSession?.(sessionId)) return null;
-    return this.resolveSessionProject?.(sessionId) ?? null;
-  }
-
-  /**
-   * The edges a session may follow or cut. An edge touching another session's
-   * bound memory is left out entirely: kept as a `missing` marker it would
-   * still disclose that the memory exists, and its id.
-   */
-  private edgesFor(sessionId: string): MemoryState['edges'] {
-    const hidden = new Set(this.state.records
-      .filter(this.hiddenFrom(sessionId))
-      .map((record) => record.id));
-    return hidden.size === 0
-      ? this.state.edges
-      : this.state.edges.filter((edge) => !hidden.has(edge.fromId) && !hidden.has(edge.toId));
+  private candidateRecords(includeDormant: boolean): MemoryRecord[] {
+    return includeDormant ? this.state.records : this.state.records.filter((record) => record.dormantSince === undefined);
   }
 
   private scopedRecords(sessionId: string, includeDormant = false): MemoryRecord[] {
     const projectId = this.resolveSessionProject?.(sessionId) ?? null;
-    const dreaming = this.isDreamSession?.(sessionId) === true;
-    return this.candidateRecords(sessionId, includeDormant)
-      .filter((record) => this.isVisible(record, sessionId, projectId, dreaming));
+    return this.candidateRecords(includeDormant)
+      .filter((record) => this.isVisible(record, sessionId, projectId));
   }
 
   /** What a session may READ: its own scope, or everything for a read-all session. */
   private readableRecords(sessionId: string, includeDormant = false): MemoryRecord[] {
     if (!this.canReadAll?.(sessionId)) return this.scopedRecords(sessionId, includeDormant);
-    return this.candidateRecords(sessionId, includeDormant);
+    return this.candidateRecords(includeDormant);
   }
 
   /**
@@ -253,7 +165,7 @@ export class MemoryManager extends EventEmitter {
     const shared = this.isProjectShared;
     if (!shared) return readable;
     const readableIds = new Set(readable.map((record) => record.id));
-    return [...readable, ...this.candidateRecords(sessionId, includeDormant).filter((record) =>
+    return [...readable, ...this.candidateRecords(includeDormant).filter((record) =>
       !readableIds.has(record.id)
       && record.projectId !== undefined && shared(record.projectId))];
   }
@@ -282,138 +194,9 @@ export class MemoryManager extends EventEmitter {
   }
 
   /**
-   * Whether enough recall opportunities have passed for a memory to be a
-   * candidate for forgetting. Unscoped memories are never eligible — they are
-   * already governed by their session's lifetime.
-   */
-  isDiscardEligible(id: string): boolean {
-    const record = this.state.records.find((item) => item.id === id);
-    if (!record?.projectId) return false;
-    return this.projectEpoch(record.projectId) - (record.createdAtEpoch ?? 0) >= this.graceEpochs;
-  }
-
-  /**
-   * Return a bounded, disjoint review set for one project's dream pass.
-   * Selection is intentionally descriptive rather than prescriptive: the
-   * caller decides whether a faded memory should be pruned or a salient one
-   * should be merged.
-   */
-  dreamForSession(
-    sessionId: string,
-    options: MemoryDreamOptions = {},
-    resolvePlan: (planId: string) => MemoryDreamPlan | null = () => null,
-  ): MemoryDreamResult {
-    assertSessionId(sessionId);
-    const percentile = normalizePercentile(options.percentile);
-    const minCandidates = normalizeDreamCount(options.minCandidates, MEMORY_DREAM_MIN_CANDIDATES);
-    const maxCandidates = normalizeDreamCount(options.maxCandidates, MEMORY_DREAM_MAX_CANDIDATES);
-    if (minCandidates > maxCandidates) {
-      throw new Error('minCandidates must not exceed maxCandidates');
-    }
-    const projectId = this.resolveSessionProject?.(sessionId) ?? null;
-    if (!projectId) throw new Error('memory_dream requires a project-scoped session');
-    // Bound memories are not project knowledge yet; pruning or merging them
-    // here would judge them by recall counts nobody else could have added to.
-    const projectRecords = this.state.records.filter((record) => record.projectId === projectId && !record.sessionBound);
-    const isDream = this.dreamProject(sessionId) === projectId;
-    const ideas = isDream ? selectDreamIdeaCandidates(projectRecords) : [];
-    const generalRecords = projectRecords.filter(isGeneralMemoryCandidate);
-    const eligible = generalRecords.filter((record) =>
-      record.dormantSince === undefined && this.isDiscardEligible(record.id));
-    const epoch = this.projectEpoch(projectId);
-    const totals = {
-      memories: projectRecords.length,
-      dormant: projectRecords.filter((record) => record.dormantSince !== undefined).length,
-      eligible: eligible.length,
-      epoch,
-      bound: 0,
-    };
-    // Only a dream is handed other sessions' bound memories; a session calling
-    // memory_dream by hand reviews project memory as it always did.
-    let bound: DreamBoundGroup[] = [];
-    if (isDream) {
-      const waiting = this.state.records.filter((record) =>
-        record.projectId === projectId && record.sessionBound === true && record.dormantSince === undefined);
-      totals.bound = waiting.length;
-      // Oldest first, so a capped dream never starves an early memory.
-      bound = this.toBoundGroups([...waiting].sort((left, right) => left.createdAt - right.createdAt).slice(0, maxCandidates));
-    }
-    if (eligible.length === 0) return { faded: [], salient: [], ideas, bound, totals };
-
-    // The bound applies to each decile. When the project is too small for two
-    // full slices, split its records at the midpoint so neither side overlaps.
-    const sideCount = Math.min(
-      eligible.length,
-      maxCandidates,
-      Math.max(
-        minCandidates,
-        Math.ceil(eligible.length * percentile / 100),
-      ),
-    );
-    const connectedCounts = new Map<string, number>();
-    const projectIds = new Set(generalRecords.map((record) => record.id));
-    for (const edge of this.state.edges) {
-      if (projectIds.has(edge.fromId) && projectIds.has(edge.toId)) {
-        connectedCounts.set(edge.toId, (connectedCounts.get(edge.toId) ?? 0) + 1);
-      }
-    }
-    const candidates = eligible.map((record) => this.toDreamCandidate(record, epoch, connectedCounts, resolvePlan));
-    const fadedCount = Math.min(sideCount, Math.ceil(eligible.length / 2));
-    const salientCount = Math.min(sideCount, eligible.length - fadedCount);
-    const faded = [...candidates]
-      .sort(compareFaded)
-      .slice(0, fadedCount);
-    const fadedIds = new Set(faded.map((candidate) => candidate.id));
-    const salient = [...candidates]
-      .sort(compareSalient)
-      .filter((candidate) => !fadedIds.has(candidate.id))
-      .slice(0, salientCount);
-    return { faded, salient, ideas, bound, totals };
-  }
-
-  /** Bound records grouped by their session, in the order each session first appears. */
-  private toBoundGroups(records: MemoryRecord[]): DreamBoundGroup[] {
-    const groups = new Map<string, DreamBoundGroup>();
-    for (const record of records) {
-      const sessionId = record.sessionId!;
-      let group = groups.get(sessionId);
-      if (!group) {
-        group = { sessionId, mission: this.resolveSessionMission?.(sessionId) ?? null, memories: [] };
-        groups.set(sessionId, group);
-      }
-      group.memories.push({
-        id: record.id,
-        tldr: record.tldr,
-        content: record.content,
-        ageDays: Math.max(0, (this.now() - record.createdAt) / MS_PER_DAY),
-      });
-    }
-    return [...groups.values()];
-  }
-
-  private toDreamCandidate(
-    record: MemoryRecord,
-    epoch: number,
-    connectedCounts: Map<string, number>,
-    resolvePlan: (planId: string) => MemoryDreamPlan | null,
-  ): DreamCandidate {
-    return {
-      id: record.id,
-      tldr: record.tldr,
-      recallSessionCount: record.recallSessionCount ?? 0,
-      connectedCount: connectedCounts.get(record.id) ?? 0,
-      ageDays: Math.max(0, (this.now() - record.createdAt) / MS_PER_DAY),
-      epochsSinceCreation: Math.max(0, epoch - (record.createdAtEpoch ?? 0)),
-      contentChars: record.content.length,
-      ...(record.dormantSince !== undefined ? { dormantSince: record.dormantSince } : {}),
-      plan: record.planId ? resolvePlan(record.planId) : null,
-    };
-  }
-
-  /**
    * Forget, or remember again. Deliberately not an update: it must not advance
-   * `updatedAt`, or every dream pass would make the memories it hid look like
-   * the freshest things in the store.
+   * `updatedAt`, or hiding a memory would make it look like the freshest thing
+   * in the store.
    */
   setDormant(id: string, dormant: boolean): boolean {
     const current = this.state.records.find((record) => record.id === id);
@@ -435,21 +218,11 @@ export class MemoryManager extends EventEmitter {
     return this.setDormant(id, dormant);
   }
 
-  /**
-   * Promote a session-bound memory to ordinary project memory. Like dormancy,
-   * not an update: promotion is not authoring, so `updatedAt` stays put.
-   */
-  releaseBinding(id: string): boolean {
-    const current = this.state.records.find((record) => record.id === id);
-    if (!current) return false;
-    if (!current.sessionBound) return true;
-    this.mutate((candidate) => {
-      const record = candidate.records.find((item) => item.id === id)!;
-      delete record.sessionBound;
-      delete record.sourceTurn;
-      return { type: 'release', id, ...(current.sessionId ? { sessionId: current.sessionId } : {}) };
-    });
-    return true;
+  /** Reading a dormant memory restores it. False when there was nothing to wake. */
+  wakeForSession(sessionId: string, id: string): boolean {
+    assertSessionId(sessionId);
+    const record = this.findableRecords(sessionId, true).find((item) => item.id === id);
+    return record?.dormantSince !== undefined && this.setDormant(id, false);
   }
 
   create(input: CreateMemoryInput): MemoryRecord {
@@ -462,8 +235,6 @@ export class MemoryManager extends EventEmitter {
   }
 
   private createRecord(sessionId: string | undefined, input: CreateMemoryInput): MemoryRecord {
-    if (input.sessionBound && !sessionId) throw new Error('A session-bound memory needs a session to bind to');
-    if (input.sourceTurn && !input.sessionBound) throw new Error('Only a session-bound memory records its source turn');
     // Provenance is resolved here and nowhere else. It cannot be reconstructed
     // later — a plan's sessionId is overwritten by whoever claims it next.
     const projectId = sessionId ? this.resolveSessionProject?.(sessionId) ?? null : null;
@@ -483,8 +254,6 @@ export class MemoryManager extends EventEmitter {
       ...(planId ? { planId } : {}),
       ...(input.agentRun ? { agentRun: true } : {}),
       ...(input.summary ? { summary: true } : {}),
-      ...(input.sessionBound ? { sessionBound: true } : {}),
-      ...(input.sourceTurn ? { sourceTurn: input.sourceTurn } : {}),
       ...(input.kind ? { kind: input.kind } : {}),
       ...(input.kind === 'idea' ? { ideaStage: input.ideaStage ?? 'seed' } : {}),
       attachments: [],
@@ -519,15 +288,9 @@ export class MemoryManager extends EventEmitter {
       ...(kind === 'idea' && textChanged
         ? { lastExpandedAt: timestamp }
         : {}),
-      ...(updates.sourceTurn && current.sessionBound ? { sourceTurn: updates.sourceTurn } : {}),
-      // Promotion is not authoring: on its own it leaves `updatedAt` alone.
-      updatedAt: updates.promote && updates.tldr === undefined && updates.content === undefined ? current.updatedAt : timestamp,
+      updatedAt: timestamp,
       attachments: current.attachments.map((attachment) => ({ ...attachment })),
     };
-    if (updates.promote) {
-      delete next.sessionBound;
-      delete next.sourceTurn;
-    }
     this.mutate((candidate) => {
       const index = candidate.records.findIndex((record) => record.id === id);
       candidate.records[index] = next;
@@ -536,24 +299,10 @@ export class MemoryManager extends EventEmitter {
     return cloneMemoryRecord(next);
   }
 
-  /**
-   * `promote` is a dream's alone, and only in its own project (`owns`). Not
-   * even the owning session may promote: the binding exists so an unattended
-   * write is read by a dream before the project inherits it.
-   */
   updateForSession(sessionId: string, id: string, updates: UpdateMemoryInput, expectedUpdatedAt?: number): MemoryRecord | null {
     assertSessionId(sessionId);
-    if (updates.promote && !this.isDreamSession?.(sessionId)) throw new Error('Only a dream may promote a session-bound memory');
     if (!this.owns(sessionId, id)) return null;
     return this.update(id, updates, expectedUpdatedAt);
-  }
-
-  /** The memories bound to this session: what auto-save wrote for it and no dream has digested yet. */
-  listBoundForSession(sessionId: string): MemoryRecord[] {
-    assertSessionId(sessionId);
-    return this.state.records
-      .filter((record) => record.sessionBound === true && record.sessionId === sessionId && record.dormantSince === undefined)
-      .map(cloneMemoryRecord);
   }
 
   getRecordForSession(sessionId: string, id: string, options: MemoryListOptions = {}): MemoryRecord | null {
@@ -582,7 +331,7 @@ export class MemoryManager extends EventEmitter {
       // An owned source may point at a missing or foreign target. The graph
       // intentionally keeps that edge so the renderer can show a missing
       // marker without ever receiving the foreign record.
-      edges: this.edgesFor(sessionId).filter((edge) => allowedIds.has(edge.fromId)),
+      edges: this.state.edges.filter((edge) => allowedIds.has(edge.fromId)),
     }).traverse(rootId, graphDepth);
   }
 
@@ -707,7 +456,7 @@ export class MemoryManager extends EventEmitter {
   unlinkForSession(sessionId: string, fromId: string, toId: string): boolean {
     assertSessionId(sessionId);
     if (!this.owns(sessionId, fromId)) return false;
-    if (!this.edgesFor(sessionId).some((edge) => edge.fromId === fromId && edge.toId === toId)) return false;
+    if (!this.state.edges.some((edge) => edge.fromId === fromId && edge.toId === toId)) return false;
     return this.unlink(fromId, toId, sessionId);
   }
 
@@ -765,7 +514,7 @@ export class MemoryManager extends EventEmitter {
     return ownedIds.size;
   }
 
-  /** Remove session-bound memories whose owning session is no longer recoverable. */
+  /** Remove project-less memories whose owning session is no longer recoverable. */
   pruneOrphanedSessions(retainedSessionIds: Set<string>): number {
     const orphanedIds = new Set(this.state.records
       // Project memories are exempt: their owning session being gone is the
@@ -881,10 +630,10 @@ export class MemoryManager extends EventEmitter {
     return this.state.records.map(cloneMemoryRecord);
   }
 
-  /** A project's shared knowledge: live, and not bound to any one session. */
+  /** A project's shared knowledge: live ones only. */
   listProjectRecords(projectId: string): MemoryRecord[] {
     return this.state.records
-      .filter((record) => record.projectId === projectId && record.dormantSince === undefined && !record.sessionBound)
+      .filter((record) => record.projectId === projectId && record.dormantSince === undefined)
       .map(cloneMemoryRecord);
   }
 
@@ -911,13 +660,11 @@ export class MemoryManager extends EventEmitter {
     const targets = new Set(ids);
     const timestamp = this.now();
     const candidate = cloneMemoryState(this.state);
-    // A dream inspecting a dormant memory is review, not retrieval.
-    const revives = readerSessionId === undefined || !this.isDreamSession?.(readerSessionId);
     for (const record of candidate.records) {
       if (!targets.has(record.id)) continue;
       record.lastAccessedAt = timestamp;
       // Being read is retrieval succeeding — the opposite of being forgotten.
-      if (revives) delete record.dormantSince;
+      delete record.dormantSince;
       if (readerSessionId === undefined) continue;
       if (record.projectId) advanceEpoch(candidate, record.projectId, readerSessionId);
       // The author already holds the fact in context; re-reading it is not
@@ -990,37 +737,6 @@ const SORT_FIELDS: Record<MemorySortField, keyof MemoryRecord> = {
   accessed: 'lastAccessedAt',
 };
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-function normalizePercentile(value: number | undefined): number {
-  const percentile = value ?? 10;
-  if (!Number.isFinite(percentile) || percentile <= 0 || percentile > 100) {
-    throw new Error('percentile must be a finite number greater than 0 and at most 100');
-  }
-  return percentile;
-}
-
-function normalizeDreamCount(value: number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
-  if (!Number.isFinite(value) || !Number.isInteger(value)
-    || value < MEMORY_DREAM_MIN_CANDIDATES || value > MEMORY_DREAM_MAX_CANDIDATES) {
-    throw new Error(`candidate counts must be integers from ${MEMORY_DREAM_MIN_CANDIDATES} through ${MEMORY_DREAM_MAX_CANDIDATES}`);
-  }
-  return value;
-}
-
-function compareFaded(left: DreamCandidate, right: DreamCandidate): number {
-  return left.recallSessionCount - right.recallSessionCount
-    || left.connectedCount - right.connectedCount
-    || left.id.localeCompare(right.id);
-}
-
-function compareSalient(left: DreamCandidate, right: DreamCandidate): number {
-  return right.recallSessionCount - left.recallSessionCount
-    || right.connectedCount - left.connectedCount
-    || left.id.localeCompare(right.id);
-}
-
 /**
  * Sort by a timestamp, with never-set values pinned to the end in BOTH
  * directions. Treating absent as 0 would rank never-read memories as the oldest
@@ -1078,6 +794,7 @@ function toSearchHit(hit: RankedMemory, record: MemoryRecord, isForeign: (record
     score: hit.score,
     ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
     foreign: isForeign(record),
+    ...(record.dormantSince !== undefined ? { dormant: true } : {}),
   };
 }
 

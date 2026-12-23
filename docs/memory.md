@@ -45,12 +45,11 @@ not act on it while it is only a seed. Ideas start at `ideaStage: "seed"` and
 their content is limited to 8,192 UTF-8 bytes. Stages are `seed`, `growing`,
 `suggested`, `accepted`, and `rejected`; rejected ideas stay rejected.
 
-Ideas require a project-scoped session and cannot be session-bound. They remain
+Ideas require a project-scoped session. They remain
 available through explicit `memory_list` and `memory_search` calls with
 `kind: "idea"`, then `memory_get` by the returned ID. Unfiltered list/search
 still include every kind. Ideas do not enter automatic prompt hints,
-ring reminders, similar-on-write suggestions, or the dream's faded/salient
-review set. A later dream can list `kind: "idea"` explicitly.
+ring reminders, or similar-on-write suggestions.
 
 Before creating an idea or converting a normal memory into one, the manager
 compares its lowercased `tldr` tokens with rejected ideas in the same project.
@@ -125,63 +124,35 @@ flowchart LR
   everyone else's search. Absent = shared. `MemoryManager` without an
   `isProjectShared` policy keeps the old full fence.
 
-## Session-bound memories
+## Dormant memories
 
-A memory Helm saves unattended is not project knowledge yet. It carries
-`sessionBound: true` and stays private to the session that produced it
-(`sessionId`) until a dream has read it and released the binding.
+`memory_set_dormant` sets a memory aside without deleting it.
 
-```mermaid
-flowchart LR
-    A[existing memory<br/>sessionBound] --> B{who asks?}
-    B -->|its own session| V[visible: get · search · similar · list]
-    B -->|any other session<br/>same project · other project · operator| H[hidden]
-    B -->|a dream of the same project| DG[digest: read · rewrite · link · delete]
-    DG -->|memory_update promote=true| P[ordinary project memory]
-    M[memory_create] --> P
-```
+| Path | A dormant memory |
+|------|------------------|
+| `memory_search` | found, marked `dormant: true` |
+| `memory_get` by id | returned, and woken |
+| `memory_list`, `memory_graph`, `memory_export`, `similar`, prompt hints | left out |
 
-- **Why:** a small model writing on every turn would otherwise flood search,
-  hints and `similar` for every session in the project.
-- **One rule.** `MemoryManager.candidateRecords` drops other sessions' bound
-  memories before project scope, read-all or cross-project sharing widen the
-  set, so no read path can skip it. Hidden also means untouchable: update,
-  delete, dormancy and link targets go through the same set.
-- **One exception.** A running dream sees the bound memories of its own
-  project, and only a dream may release a binding. See
-  [dreaming.md](dreaming.md#digesting-session-bound-memories).
-- **Edges too.** `edgesFor` drops any edge touching a hidden memory, rather
-  than keeping it as a `missing` marker that would disclose its id.
-- **Not in the project's shared pool.** `listProjectRecords` and the dream's
-  faded/salient lists leave bound memories out (a dream gets them as a
-  separate `bound` list).
-- **Lifetime.** A bound memory in a project outlives its session, so the next
-  dream can still digest it. One written by a project-less session goes with
-  that session, as any session-private memory does.
-- `memory_create` never binds; only first-party code can.
+## Memories from older versions
 
-## Dreaming
-
-Scheduled dreams use one editable global prompt to guide memory maintenance
-across projects. The default covers splitting, merging, linking, and digesting
-session-bound memories; Settings → Dreaming also provides per-project
-addenda. See [dreaming.md](dreaming.md).
+Older versions could save a memory that only its own session could see
+(`sessionBound`, with a `sourceTurn`). Both fields are dropped on load, so such a
+memory is an ordinary memory of its project; its text, links and dates are kept.
+One written by a session without a project stays private to that session and goes
+with it, like any project-less memory.
 
 ## Memory guidance across the plan lifecycle
 
-Plan work still cues the recalling and memorising system skills. Scheduled
-dreams use the global prompt instead, so the maintenance procedure is editable
-for all projects without depending on a skill lookup.
+Plan work still cues the recalling and memorising system skills.
 
 ```mermaid
 graph LR
     C[session_plan_claim] -->|cues| R[recalling<br/>search before work]
     P[plan_complete] -->|cues| M[memorising<br/>record what was learned]
-    S[scheduled dream] -->|global prompt| D[project memory maintenance]
 ```
 
 - **recalling** (`sys-recall`) — search specific-to-broad, follow links, verify stale facts before acting.
 - **memorising** (`sys-memorise`) — search first and update rather than duplicate, one atom per idea with why/how-to-apply, link it.
-- **Scheduled dreams** — use the shared editable prompt and a project-specific addendum, if present; see [dreaming.md](dreaming.md).
 
-A user skill of the same type can shadow the recalling or memorising system skill. Scheduled-run instructions come from the global prompt instead.
+A user skill of the same type can shadow the recalling or memorising system skill.

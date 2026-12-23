@@ -463,9 +463,9 @@ describe('profile-owned process services', () => {
       const project = two.projectStore.resolveForPath(recoverable.workingDir!);
       two.sessionManager.updateSession(recoverable.id, { projectId: project.id });
 
-      const oneMemory = one.memoryManager.createForSession(profileOne.id, { tldr: 'one', content: 'one state', sessionBound: true });
-      const recoverableMemory = two.memoryManager.createForSession(recoverable.id, { tldr: 'resume', content: 'keep', sessionBound: true });
-      const ephemeralMemory = two.memoryManager.createForSession(ephemeral.id, { tldr: 'temporary', content: 'drop', sessionBound: true });
+      const oneMemory = one.memoryManager.createForSession(profileOne.id, { tldr: 'one', content: 'one state' });
+      const recoverableMemory = two.memoryManager.createForSession(recoverable.id, { tldr: 'resume', content: 'keep' });
+      const ephemeralMemory = two.memoryManager.createForSession(ephemeral.id, { tldr: 'temporary', content: 'drop' });
       one.artifactManager.create(profileOne.id, 'one artifact', 'markdown', 'keep', 'manual');
       two.artifactManager.create(recoverable.id, 'recoverable artifact', 'markdown', 'keep', 'manual');
       two.artifactManager.create(ephemeral.id, 'ephemeral artifact', 'markdown', 'drop', 'manual');
