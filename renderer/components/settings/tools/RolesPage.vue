@@ -54,13 +54,20 @@ const addableSkills = computed(() => skills.value.filter(skill => !draft.value?.
 
 async function refresh(): Promise<void> {
   try {
-    // The enforcement table probes every CLI type and is slow: the role list must not wait for it.
-    const enforcement = factoryClient.factoryEnforcement();
     const [list, used] = await Promise.all([factoryClient.factoryRoles(), factoryClient.factoryRoleUsage()]);
     roles.value = list;
     usage.value = used;
     loadError.value = '';
-    table.value = await enforcement;
+    void refreshTable();
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Probes every CLI type and is slow: never await it before showing or saving a role. */
+async function refreshTable(): Promise<void> {
+  try {
+    table.value = await factoryClient.factoryEnforcement();
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : String(error);
   }
@@ -76,19 +83,27 @@ watch(roles, list => {
 }, { immediate: true });
 
 let savedSignature = '';
-watch(selectedId, async id => {
-  await autosave.flush();
+/** The role being deleted or reset: a save of its old draft would bring the old text back. */
+let removingId: string | null = null;
+
+/** Show the stored role in the editor, dropping whatever the draft held. */
+function loadDraft(id: string | null): void {
   confirmingDelete.value = false;
   addingSkill.value = false;
   const role = roles.value.find(item => item.id === id);
   // A plain copy: structuredClone refuses the reactive proxy the list holds.
   draft.value = role ? { ...role, skills: [...role.skills], ...(role.mcpAllow ? { mcpAllow: [...role.mcpAllow] } : {}) } : null;
   savedSignature = JSON.stringify(draft.value);
+}
+
+watch(selectedId, async id => {
+  await autosave.flush();
+  loadDraft(id);
 });
 
 const autosave = useAutosave(async () => {
   const role = draft.value;
-  if (!role || roleIsLocked(role.id)) return true;
+  if (!role || roleIsLocked(role.id) || role.id === removingId) return true;
   const error = nameError.value ?? briefError.value;
   if (error) throw new Error(`Not saved: ${error}`);
   const signature = JSON.stringify(role);
@@ -96,7 +111,7 @@ const autosave = useAutosave(async () => {
   savedSignature = signature;
   roles.value = roles.value.map(item => item.id === saved.id ? saved : item);
   // A write scope change changes what the tools can enforce.
-  table.value = await factoryClient.factoryEnforcement();
+  void refreshTable();
   return true;
 });
 
@@ -127,9 +142,17 @@ async function onDelete(): Promise<void> {
   if (!role || !(roleIsDeletable(role.id) || roleIsResettable(role))) return;
   if (!confirmingDelete.value) { confirmingDelete.value = true; return; }
   confirmingDelete.value = false;
-  autosave.cancel();
-  await trackSave(() => factoryClient.factoryRoleDelete(role.id));
+  // Let a waiting or running save land first, so none can arrive after the delete.
+  await autosave.flush();
+  removingId = role.id;
+  const removed = await trackSave(() => factoryClient.factoryRoleDelete(role.id));
   await refresh();
+  if (removed && draft.value?.id === role.id) {
+    autosave.cancel();
+    // A reset keeps the same role selected, so the selection watcher does not reload it.
+    if (selectedId.value === role.id) loadDraft(role.id);
+  }
+  removingId = null;
 }
 
 function addSkill(id: string): void {
