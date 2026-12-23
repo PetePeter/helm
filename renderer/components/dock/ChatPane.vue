@@ -56,10 +56,8 @@ const contextTitle = computed(() => {
     ? `${title} · amber ${limits.amber.toLocaleString()} · red ${limits.red.toLocaleString()}`
     : title;
 });
-const hasSendingMessage = computed(() => messages.value.some(message => message.status === 'sending'));
 const canSend = computed(() => Boolean(selectedSession.value
   && !selectedSession.value.frozen
-  && !hasSendingMessage.value
   && !pasteUpload.isUploading(selectedSession.value.id)
   && (draft.value.trim() || attachment.value)));
 

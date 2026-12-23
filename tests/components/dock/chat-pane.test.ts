@@ -36,6 +36,12 @@ function textPasteEvent(): Event {
   return event;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe('ChatPane', () => {
   let wrapper: VueWrapper | null;
   let history: ReturnType<typeof vi.fn>;
@@ -160,6 +166,86 @@ describe('ChatPane', () => {
 
     expect(wrapper.find('.chat-pane__conversation').exists()).toBe(false);
     expect(wrapper.text()).toContain('Select a session from the sidebar to view its chat.');
+  });
+
+  it('allows another send while the earlier message is still sending', async () => {
+    const finishFirst = deferred<{ ok: true }>();
+    const finishSecond = deferred<{ ok: true }>();
+    chatSend
+      .mockImplementationOnce(() => finishFirst.promise)
+      .mockImplementationOnce(() => finishSecond.promise);
+    wrapper = mount(ChatPane, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+
+    const input = wrapper.get('.chat-pane__input');
+    const composer = wrapper.get('.chat-pane__composer');
+    const sendButton = wrapper.get('.chat-pane__composer button[type="submit"]');
+    await input.setValue('first message');
+    await composer.trigger('submit');
+    await nextTick();
+    expect(chatSend).toHaveBeenCalledTimes(1);
+
+    await input.setValue('second message');
+    expect((sendButton.element as HTMLButtonElement).disabled).toBe(false);
+    await composer.trigger('submit');
+    await nextTick();
+
+    const chat = useChatStore();
+    expect(chat.messagesFor('one').filter(message => message.status).map(message => ({ text: message.record.text, status: message.status }))).toEqual([
+      { text: 'first message', status: 'sending' },
+      { text: 'second message', status: 'sending' },
+    ]);
+    expect(chatSend).toHaveBeenCalledTimes(1);
+
+    finishFirst.resolve({ ok: true });
+    await flushPromises();
+    expect(chatSend).toHaveBeenCalledTimes(2);
+    expect(chatSend).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'one', text: 'second message' }));
+    expect(chat.messagesFor('one').filter(message => message.status).map(message => message.status)).toEqual(['sent', 'sending']);
+
+    finishSecond.resolve({ ok: true });
+    await flushPromises();
+    expect(chat.messagesFor('one').filter(message => message.status).map(message => message.status)).toEqual(['sent', 'sent']);
+  });
+
+  it('keeps Send disabled for an empty draft and a frozen session', async () => {
+    wrapper = mount(ChatPane, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+
+    const input = wrapper.get('.chat-pane__input');
+    const sendButton = wrapper.get('.chat-pane__composer button[type="submit"]');
+    expect((sendButton.element as HTMLButtonElement).disabled).toBe(true);
+
+    await input.setValue('pending prompt');
+    expect((sendButton.element as HTMLButtonElement).disabled).toBe(false);
+    appState.sessions = appState.sessions.map(session => session.id === 'one' ? { ...session, frozen: true } : session);
+    await nextTick();
+    expect((sendButton.element as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('renders Failed with retry and then Sent without a journal echo', async () => {
+    chatSend
+      .mockResolvedValueOnce({ ok: false, error: 'session refused the message' })
+      .mockResolvedValueOnce({ ok: true });
+    wrapper = mount(ChatPane, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+
+    await wrapper.get('.chat-pane__input').setValue('retry this message');
+    await wrapper.get('.chat-pane__composer').trigger('submit');
+    await flushPromises();
+
+    const failedMessage = wrapper.findAll('.chat-pane__message').find(message =>
+      message.text().includes('retry this message'));
+    expect(failedMessage?.text()).toContain('Failed · retry');
+    await failedMessage!.get('button[type="button"]').trigger('click');
+    await flushPromises();
+
+    const retriedMessage = wrapper.findAll('.chat-pane__message').find(message =>
+      message.text().includes('retry this message'));
+    expect(retriedMessage?.text()).toContain('Sent');
+    const retriedOriginId = useChatStore().messagesFor('one')
+      .find(message => message.record.text === 'retry this message')?.record.originId;
+    expect(useChatStore().journalEntriesFor('one').some(entry => entry.record.originId === retriedOriginId)).toBe(false);
   });
 
   it('focuses the composer when the Chat pane receives dock focus', async () => {

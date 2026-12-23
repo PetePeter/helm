@@ -37,6 +37,7 @@ export const useChatStore = defineStore('chat', () => {
   const entriesBySession = reactive(new Map<string, ChatJournalEntry[]>());
   const readThroughBySession = reactive(new Map<string, number>());
   const localTurnsBySession = reactive(new Map<string, ChatThreadMessage[]>());
+  const sendTailsBySession = new Map<string, Promise<void>>();
   const draftsBySession = reactive(new Map<string, string>());
   const attachmentsBySession = reactive(new Map<string, { filePath: string; details: ChatAttachmentDetails }>());
   const historyErrors = reactive(new Map<string, string>());
@@ -178,8 +179,9 @@ export const useChatStore = defineStore('chat', () => {
     const echoedIds = new Set(journal.map(message => message.record.originId).filter((id): id is string => Boolean(id)));
     const local = (localTurnsBySession.get(sessionId) ?? []).filter(turn =>
       !turn.record.originId || !echoedIds.has(turn.record.originId));
-    return [...journal, ...local].sort((a, b) =>
-      a.record.at - b.record.at || (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER));
+    // Journal sequence is authoritative for confirmed rows. Unconfirmed local turns
+    // follow in send order, even when an older turn's echo arrived after them.
+    return [...journal, ...local];
   }
 
   function draftFor(sessionId: string): string {
@@ -206,9 +208,7 @@ export const useChatStore = defineStore('chat', () => {
     else attachmentsBySession.delete(sessionId);
   }
 
-  async function transmit(sessionId: string, turn: ChatThreadMessage): Promise<boolean> {
-    turn.status = 'sending';
-    turn.error = undefined;
+  async function transmitNow(sessionId: string, turn: ChatThreadMessage): Promise<boolean> {
     try {
       const result = await chatClient.chatSend({
         sessionId,
@@ -228,6 +228,19 @@ export const useChatStore = defineStore('chat', () => {
       turn.error = errorMessage(error);
       return false;
     }
+  }
+
+  function transmit(sessionId: string, turn: ChatThreadMessage): Promise<boolean> {
+    turn.status = 'sending';
+    turn.error = undefined;
+    const previous = sendTailsBySession.get(sessionId) ?? Promise.resolve();
+    const result = previous.then(() => transmitNow(sessionId, turn));
+    const tail = result.then(() => undefined, () => undefined);
+    sendTailsBySession.set(sessionId, tail);
+    void tail.then(() => {
+      if (sendTailsBySession.get(sessionId) === tail) sendTailsBySession.delete(sessionId);
+    });
+    return result;
   }
 
   async function send(sessionId: string): Promise<boolean> {
@@ -260,7 +273,7 @@ export const useChatStore = defineStore('chat', () => {
   ): ChatThreadMessage {
     nextLocalId += 1;
     const originId = `desktop:${Date.now().toString(36)}-${nextLocalId.toString(36)}`;
-    return {
+    return reactive({
       id: originId,
       record: {
         sessionId,
@@ -278,7 +291,7 @@ export const useChatStore = defineStore('chat', () => {
         } : {}),
       },
       status: 'sending',
-    };
+    });
   }
 
   async function retry(sessionId: string, originId: string): Promise<boolean> {

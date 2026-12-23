@@ -36,6 +36,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function setupChatHandlers(deps: ChatHandlerDeps): void {
+  const fanOutTailsBySession = new Map<string, Promise<void>>();
+
+  function queueFanOut(message: ChatOutboundMessage): void {
+    const previous = fanOutTailsBySession.get(message.sessionId) ?? Promise.resolve();
+    const tail = previous.catch(() => undefined).then(async () => {
+      try {
+        await deps.fanOut(message);
+      } catch (error) {
+        // A surface outage must not turn a successfully delivered prompt into a
+        // failed desktop send that the user may retry and deliver twice.
+        logger.warn(`[Chat IPC] Could not mirror desktop chat turn: ${error}`);
+      }
+    });
+    fanOutTailsBySession.set(message.sessionId, tail);
+    void tail.then(() => {
+      if (fanOutTailsBySession.get(message.sessionId) === tail) fanOutTailsBySession.delete(message.sessionId);
+    });
+  }
+
   ipcMain.handle('chat:history', (_event, sessionId: unknown) =>
     typeof sessionId === 'string' && sessionId.trim() ? deps.history(sessionId) : []);
 
@@ -71,13 +90,7 @@ export function setupChatHandlers(deps: ChatHandlerDeps): void {
       originId: input.originId ?? `desktop:${randomUUID()}`,
       ...(input.filePath ? { filePath: input.filePath } : {}),
     };
-    try {
-      await deps.fanOut(message);
-    } catch (error) {
-      // A surface outage must not turn a successfully delivered prompt into a
-      // failed desktop send that the user may retry and deliver twice.
-      logger.warn(`[Chat IPC] Could not mirror desktop chat turn: ${error}`);
-    }
+    queueFanOut(message);
     return { ok: true };
   });
 }
