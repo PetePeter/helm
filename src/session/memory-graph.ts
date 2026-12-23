@@ -6,7 +6,7 @@ import type {
   MemoryTraversal,
   MemoryTraversalEntry,
 } from '../types/memory.js';
-import { cloneMemoryState, validateMemoryState } from '../types/memory.js';
+import { cloneMemoryRecord, cloneMemoryState, readKind, toMemoryView, validateMemoryState } from '../types/memory.js';
 
 export const MAX_GRAPH_DEPTH = 100;
 
@@ -91,9 +91,17 @@ export class MemoryGraph {
 export function compactNeighbours(traversal: MemoryTraversal): MemoryRecall {
   return {
     ...traversal,
-    entries: traversal.entries.map((entry) => (entry.depth === 0 || !entry.record
+    entries: traversal.entries.map(({ record, ...entry }) => (!record
       ? entry
-      : { ...entry, record: { id: entry.record.id, tldr: entry.record.tldr } })),
+      : { ...entry, record: entry.depth === 0 ? toMemoryView(record) : { id: record.id, tldr: record.tldr, kind: readKind(record) } })),
+  };
+}
+
+/** A whole traversal as the memory tools return it. */
+export function viewTraversal(traversal: MemoryTraversal): MemoryRecall {
+  return {
+    ...traversal,
+    entries: traversal.entries.map(({ record, ...entry }) => (record ? { ...entry, record: toMemoryView(record) } : entry)),
   };
 }
 
@@ -160,9 +168,6 @@ function makeEntry(
     breadcrumbs: [...path],
     status,
     ...(via ? { via: { ...via } } : {}),
-    ...(record ? { record: {
-      ...record,
-      attachments: record.attachments.map((attachment) => ({ ...attachment })),
-    } } : {}),
+    ...(record ? { record: cloneMemoryRecord(record) } : {}),
   };
 }

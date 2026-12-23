@@ -6,7 +6,7 @@ import type {
   MemoryForest,
   MemoryRecord,
   MemorySearchResult,
-  MemoryKind,
+  MemoryReadKind,
   MemorySummary,
 } from '../../src/types/memory.js';
 
@@ -21,8 +21,8 @@ export const memoryScreenState = reactive({
   detail: null as MemoryRecord | null,
   searchQuery: '',
   regex: false,
-  /** '' = every kind; 'memory' = ordinary memories (no kind); else a MemoryKind. */
-  kindFilter: '' as '' | 'memory' | MemoryKind,
+  /** '' = every kind. */
+  kindFilter: '' as '' | MemoryReadKind,
   graphDepth: 1,
   timelinePreset: '30d' as MemoryTimelinePreset,
   timelineStart: null as number | null,

@@ -45,7 +45,7 @@ describe('MemoryPersistence', () => {
     expect(persistence.load().state?.edges[0]).toEqual({ fromId: 'm1', toId: 'm2' });
   });
 
-  it('round-trips the idea kind and rejects an unknown one from disk', () => {
+  it('round-trips the idea kind and reads an unknown one from disk as no kind', () => {
     root = mkdtempSync(join(tmpdir(), 'helm-memory-ideas-'));
     const file = join(root, 'memories.json');
     const persistence = new MemoryPersistence(file);
@@ -57,9 +57,11 @@ describe('MemoryPersistence', () => {
     expect(persistence.load().state).toEqual(ideaState);
 
     const raw = JSON.parse(readFileSync(file, 'utf8')) as { records: Array<Record<string, unknown>> };
-    raw.records[0]!.kind = 'fact';
+    raw.records[0]!.kind = 'from-the-future';
     writeFileSync(file, JSON.stringify(raw), 'utf8');
-    expect(persistence.load().diagnostic?.kind).toBe('invalid');
+    const loaded = persistence.load();
+    expect(loaded.diagnostic).toBeUndefined();
+    expect(loaded.state.records[0]!.kind).toBeUndefined();
   });
 
   it('preserves corrupt bytes on load and repairs only when explicitly requested', () => {

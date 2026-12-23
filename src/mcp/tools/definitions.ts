@@ -1,7 +1,8 @@
 import { MAX_STEP_DESCRIPTION } from '../../types/walkthrough.js';
 import type { McpTool } from './types.js';
 import { PLAN_SIZES, PLAN_SIZE_EFFORT } from '../../types/plan.js';
-import { MEMORY_KINDS } from '../../types/memory.js';
+import { MEMORY_KINDS, MEMORY_READ_KINDS } from '../../types/memory.js';
+import { EVIDENCE_QUOTE_MAX, NOTE_FILES_MAX, NOTE_TEXT_MAX } from '../../session/memory-kind-policy.js';
 
 const HANDOVER_HINT = 'Keep it short. Cover What changed / What we learned / Dead ends (what they do and do not rule out) / Untested.';
 const PLAN_SIZE_HINT = PLAN_SIZES.map((size) => `${size} ${PLAN_SIZE_EFFORT[size]}`).join(', ');
@@ -29,6 +30,28 @@ const walkthroughContent = {
   required: ['format', 'body'],
   additionalProperties: false,
 };
+
+/** What memory_create and memory_update take beside the text. Who wrote or verified a note is never an argument. */
+const noteFieldSchemas = {
+  kind: {
+    type: 'string',
+    enum: MEMORY_KINDS,
+    description: 'fact: checked, needs evidence. guess: believed, not checked. idea: worth trying or looking into. deadend: tried and failed, needs scope. Without a kind the note reads as unchecked.',
+  },
+  evidence: {
+    type: 'object',
+    properties: {
+      quote: { type: 'string', minLength: 1, maxLength: EVIDENCE_QUOTE_MAX, description: 'Short quote of what you saw.' },
+      source: { type: 'string', minLength: 1, maxLength: NOTE_TEXT_MAX, description: 'Where it came from: a file and line, a command, a log.' },
+    },
+    required: ['quote', 'source'],
+    additionalProperties: false,
+    description: 'Why the note is believed. On a fact or deadend Helm records your session, plan and the time as its last check.',
+  },
+  scope: { type: 'string', maxLength: NOTE_TEXT_MAX, description: 'Where it applies, such as a version, system or setup.' },
+  revisitWhen: { type: 'string', maxLength: NOTE_TEXT_MAX, description: 'When it is worth trying again.' },
+  files: { type: 'array', items: { type: 'string' }, maxItems: NOTE_FILES_MAX, description: 'Files the note is about, as paths from the project root.' },
+} as const;
 
 export const MCP_TOOLS: McpTool[] = [
   {
@@ -2558,7 +2581,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_list',
     title: 'List Memories',
-    description: 'List durable memory SUMMARIES (id, tldr, kind, timestamps — no bodies; read one with memory_get) for the project resolved from the authenticated caller session. Memories survive compaction, restart, and session death while the project remains; attachments are returned as metadata only. Optional sortBy/order rank them for trimming; memories never read (or never matched) sort last rather than oldest.',
+    description: 'List durable memory SUMMARIES (id, tldr, kind, scope, files, who created and last verified it, evidence source, timestamps — no bodies or evidence quotes; read one with memory_get) for the project resolved from the authenticated caller session. Memories survive compaction, restart, and session death while the project remains; attachments are returned as metadata only. Optional sortBy/order rank them for trimming; memories never read (or never matched) sort last rather than oldest.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2572,7 +2595,8 @@ export const MCP_TOOLS: McpTool[] = [
           enum: ['asc', 'desc'],
           description: 'Defaults to desc (most recent first).',
         },
-        kind: { type: 'string', enum: MEMORY_KINDS, description: 'Filter to a memory kind, such as idea.' },
+        kind: { type: 'string', enum: MEMORY_READ_KINDS, description: 'Only this kind; unchecked = notes without a kind.' },
+        planId: { type: 'string', description: 'Only notes this plan (UUID) created or was the last to verify.' },
       },
       additionalProperties: false,
     },
@@ -2580,7 +2604,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_get',
     title: 'Get Memory',
-    description: 'Get a memory by id: your project\'s, or another project\'s found via memory_search. Returns the memory in full plus its cycle-safe graph neighbourhood, each linked memory as id + tldr only: memory_get the ones you need. graphDepth defaults to 1 (direct links), 0 for the memory alone. Getting a dormant memory wakes it.',
+    description: 'Get a memory by id: your project\'s, or another project\'s found via memory_search. Returns the memory in full plus its cycle-safe graph neighbourhood, each linked memory as id + tldr + kind only: memory_get the ones you need. kind says how far to trust it: only a fact was checked, and its evidence and last check come with it; unchecked means nobody said. graphDepth defaults to 1 (direct links), 0 for the memory alone. Getting a dormant memory wakes it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2594,13 +2618,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_create',
     title: 'Create Memory',
-    description: 'Create a durable memory in your session\'s project (ownership is derived, never caller input). Write ONE idea per memory, with the tldr stating it; several small linked memories beat one essay. Set kind=idea for an observation to investigate; it is limited to 8192 UTF-8 bytes. The response lists `similar` memories (possibly from other projects): link each one that relates with memory_link and a type, or leave it. An `atomHint` means the content is probably several ideas; split it.',
+    description: 'Create a durable memory in your session\'s project (ownership is derived, never caller input). Write ONE idea per memory, with the tldr stating it; several small linked memories beat one essay. Say what it is with kind; a fact needs evidence, a deadend needs scope, and an idea is limited to 8192 UTF-8 bytes. The response lists `similar` memories (possibly from other projects): link each one that relates with memory_link and a type, or leave it. An `atomHint` means the content is probably several ideas; split it.',
     inputSchema: {
       type: 'object',
       properties: {
         tldr: { type: 'string', minLength: 1 },
         content: { type: 'string' },
-        kind: { type: 'string', enum: MEMORY_KINDS },
+        ...noteFieldSchemas,
       },
       required: ['tldr', 'content'],
       additionalProperties: false,
@@ -2609,7 +2633,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_update',
     title: 'Update Memory',
-    description: 'Update a memory in the project resolved from the authenticated caller session. Provide tldr and/or content; expectedUpdatedAt enables optimistic concurrency protection.',
+    description: 'Update a memory in the project resolved from the authenticated caller session. Provide at least one field; expectedUpdatedAt enables optimistic concurrency protection. To verify a note, pass kind=fact with evidence, or only new evidence for a note that is a fact already. Changing the text of a verified note needs new evidence, or kind=guess. Turning a verified note into a deadend needs a scope and new evidence. An empty scope, revisitWhen or files clears it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2617,7 +2641,7 @@ export const MCP_TOOLS: McpTool[] = [
         tldr: { type: 'string', minLength: 1 },
         content: { type: 'string' },
         expectedUpdatedAt: { type: 'number' },
-        kind: { type: 'string', enum: MEMORY_KINDS },
+        ...noteFieldSchemas,
       },
       required: ['id'],
       additionalProperties: false,
@@ -2637,13 +2661,13 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'memory_search',
     title: 'Search Memories',
-    description: 'Search memories, best match first (BM25 over tldr and content: any term, typo-tolerant, prefixes). Returns the 5 best `hits` as id + tldr, never the content: memory_get the hit you want. `matched` counts every match; when it is above 5, narrow the query. Covers your project plus other projects that share; each hit carries its score, projectId and `foreign` flag, plus `dormant: true` when the memory was set aside. A foreign memory is another repo\'s knowledge: check that it applies here before acting on it. regex=true filters by regular expression instead of ranking, under the same cap. Expressions filter before ranking: AND, OR, NOT or -word, (parentheses), "exact phrase", word* prefix, word~ typo, a NEAR/5 b (within 5 words), a ONEAR/5 b (in order). A plain query already matches any term, so put every synonym in one query rather than retrying.',
+    description: 'Search memories, best match first (BM25 over tldr and content: any term, typo-tolerant, prefixes). Returns the 5 best `hits` as id + tldr with kind, scope and who verified it, never the content or evidence quote: memory_get the hit you want. `matched` counts every match; when it is above 5, narrow the query. Covers your project plus other projects that share; each hit carries its score, projectId and `foreign` flag, plus `dormant: true` when the memory was set aside. A foreign memory is another repo\'s knowledge: check that it applies here before acting on it. regex=true filters by regular expression instead of ranking, under the same cap. Expressions filter before ranking: AND, OR, NOT or -word, (parentheses), "exact phrase", word* prefix, word~ typo, a NEAR/5 b (within 5 words), a ONEAR/5 b (in order). A plain query already matches any term, so put every synonym in one query rather than retrying.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
         regex: { type: 'boolean' },
-        kind: { type: 'string', enum: MEMORY_KINDS, description: 'Filter to a memory kind, such as idea.' },
+        kind: { type: 'string', enum: MEMORY_READ_KINDS, description: 'Only this kind; unchecked = notes without a kind.' },
       },
       required: ['query'],
       additionalProperties: false,

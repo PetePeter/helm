@@ -151,7 +151,7 @@ import { HookReceiver } from '../../session/hooks/hook-receiver.js';
 import { ensureOperatorHome } from '../../session/operator-home.js';
 import { ContextInjector, RING_ME_PREFIX } from '../../session/hooks/context-injector.js';
 import { withDisabledHookInjections } from '../../session/hooks/hook-injections.js';
-import { getRingMemoryRequests } from '../../session/memory-idea-policy.js';
+import { getRingMemoryRequests } from '../../session/memory-kind-policy.js';
 import { factoryContextLimitsFor, resolveContextLimits } from '../../session/context-limits.js';
 import { openTaskLines } from '../../session/operator-tasks.js';
 import { createHooksInstalledFn, createRulesViaHooksFn } from '../../session/hooks/hook-capability.js';

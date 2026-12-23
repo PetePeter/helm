@@ -137,7 +137,7 @@ describe('MCP memory surface', () => {
     };
 
     expect(traversal.entries[0].record).toMatchObject({ id: main.id, content: 'root body' });
-    expect(traversal.entries[1].record).toEqual({ id: linked.id, tldr: 'neighbour' });
+    expect(traversal.entries[1].record).toEqual({ id: linked.id, tldr: 'neighbour', kind: 'unchecked' });
     expect(traversal.entries[1].via?.type).toBe('supports');
   });
 
@@ -156,8 +156,8 @@ describe('MCP memory surface', () => {
 
     expect(traversal.entries.map((entry) => [entry.id, entry.status, entry.record])).toEqual([
       ['a', 'record', expect.objectContaining({ content: 'root body' })],
-      ['b', 'record', { id: 'b', tldr: 'near' }],
-      ['c', 'record', { id: 'c', tldr: 'far' }],
+      ['b', 'record', { id: 'b', tldr: 'near', kind: 'unchecked' }],
+      ['c', 'record', { id: 'c', tldr: 'far', kind: 'unchecked' }],
       ['a', 'cycle', undefined],
     ]);
     expect(traversal.entries[3].breadcrumbs).toEqual(['a', 'b', 'c', 'a']);
@@ -282,13 +282,51 @@ describe('MCP memory surface', () => {
 
   it('validates the memory kind on create, update, list, and search', async () => {
     const { deps } = setup();
-    await expect(callMcpTool(deps, 'memory_create', {
-      kind: 'fact', tldr: 'invalid kind', content: '',
-    }, { sessionId: 'ideaProject' })).rejects.toThrow(/kind must be one of/i);
-    await expect(callMcpTool(deps, 'memory_list', { kind: 'fact' }, { sessionId: 'ideaProject' }))
-      .rejects.toThrow(/kind must be one of/i);
-    await expect(callMcpTool(deps, 'memory_search', { query: 'idea', kind: 'fact' }, { sessionId: 'ideaProject' }))
-      .rejects.toThrow(/kind must be one of/i);
+    const call = (tool: string, args: Record<string, unknown>) => callMcpTool(deps, tool, args, { sessionId: 'ideaProject' });
+    await expect(call('memory_create', { kind: 'rumour', tldr: 'invalid kind', content: '' })).rejects.toThrow(/kind must be one of/i);
+    // Unchecked is how a note without a kind reads; it cannot be set.
+    await expect(call('memory_create', { kind: 'unchecked', tldr: 'x', content: '' })).rejects.toThrow(/kind must be one of/i);
+    await expect(call('memory_list', { kind: 'rumour' })).rejects.toThrow(/kind must be one of/i);
+    await expect(call('memory_search', { query: 'idea', kind: 'rumour' })).rejects.toThrow(/kind must be one of/i);
+  });
+
+  it('writes a note with its details and reads them back, leaving the quote to memory_get', async () => {
+    const { deps } = setup();
+    const call = (tool: string, args: Record<string, unknown>) => callMcpTool(deps, tool, args, { sessionId: 'ideaProject' });
+    const evidence = { quote: 'QUOTE 3 of 3 runs', source: 'bench log' };
+    const details = { scope: 'Windows', revisitWhen: 'after an upgrade', files: ['src/a.ts'] };
+    const fact = await call('memory_create', {
+      kind: 'fact', tldr: 'charger wakes the timer', content: 'x', evidence, ...details,
+      verifiedBySessionId: 'someone-else', verifiedByPlanId: 'other-plan', planId: 'other-plan',
+    }) as { id: string };
+    expect(fact).toMatchObject({ kind: 'fact', evidence, ...details, verifiedBySessionId: 'ideaProject' });
+    expect(JSON.stringify(fact)).not.toContain('other-plan');
+    const plain = await call('memory_create', { tldr: 'charger note', content: 'y' }) as { id: string };
+    expect(plain).toMatchObject({ kind: 'unchecked' });
+    await call('memory_link', { fromId: plain.id, toId: fact.id });
+
+    const list = await call('memory_list', {}) as unknown[];
+    const { hits } = await call('memory_search', { query: 'charger' }) as { hits: unknown[] };
+    for (const reply of [list, hits]) {
+      expect(reply).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: fact.id, kind: 'fact', ...details, evidenceSource: 'bench log', verifiedBySessionId: 'ideaProject' }),
+        expect.objectContaining({ id: plain.id, kind: 'unchecked' }),
+      ]));
+      expect(JSON.stringify(reply)).not.toContain('QUOTE');
+    }
+    expect(await call('memory_list', { kind: 'unchecked' })).toEqual([expect.objectContaining({ id: plain.id })]);
+    expect(await call('memory_search', { query: 'charger', kind: 'fact' })).toMatchObject({ matched: 1, hits: [{ id: fact.id }] });
+
+    expect(await call('memory_get', { id: fact.id })).toMatchObject({ entries: [{ record: { evidence, kind: 'fact' } }] });
+    expect(await call('memory_get', { id: plain.id })).toMatchObject({
+      entries: [{ record: { kind: 'unchecked', content: 'y' } }, { record: { id: fact.id, tldr: 'charger wakes the timer', kind: 'fact' } }],
+    });
+    expect(((await call('memory_export', { format: 'json', rootId: fact.id })) as { content: string }).content).toContain('QUOTE');
+    expect(((await call('memory_export', { format: 'markdown', rootId: fact.id })) as { content: string }).content).toContain('QUOTE');
+
+    expect(await call('memory_update', { id: fact.id, scope: '' })).not.toHaveProperty('scope');
+    await expect(call('memory_update', { id: fact.id })).rejects.toThrow(/Provide/);
+    await expect(call('memory_list', { planId: 'P-3004' })).rejects.toThrow(/plan_get_id/);
   });
 });
 
@@ -309,10 +347,21 @@ describe('MCP memory tool discoverability', () => {
     }
   });
 
+  it('offers no field for who created or verified a note', () => {
+    const tools = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
+    for (const name of ['memory_create', 'memory_update']) {
+      expect(Object.keys(tools.get(name)!.inputSchema.properties as object).filter((key) => /plan|session|verified/i.test(key))).toEqual([]);
+    }
+  });
+
   it('exposes the memory kind only on create, update, list, and search', () => {
     const tools = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
-    for (const name of ['memory_create', 'memory_update', 'memory_list', 'memory_search']) {
-      expect((tools.get(name)!.inputSchema.properties as any).kind.enum).toEqual(['idea']);
+    const kinds = ['fact', 'guess', 'idea', 'deadend'];
+    for (const [name, expected] of [
+      ['memory_create', kinds], ['memory_update', kinds],
+      ['memory_list', [...kinds, 'unchecked']], ['memory_search', [...kinds, 'unchecked']],
+    ] as const) {
+      expect((tools.get(name)!.inputSchema.properties as any).kind.enum).toEqual(expected);
     }
     expect((tools.get('memory_get')!.inputSchema.properties as any).kind).toBeUndefined();
   });

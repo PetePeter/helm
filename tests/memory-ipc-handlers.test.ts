@@ -11,7 +11,7 @@ vi.mock('electron', () => ({
 
 import { setupMemoryHandlers } from '../src/electron/ipc/memory-handlers.js';
 import { RING_ME_PREFIX } from '../src/session/hooks/context-injector.js';
-import { getRingMemoryRequests } from '../src/session/memory-idea-policy.js';
+import { getRingMemoryRequests } from '../src/session/memory-kind-policy.js';
 import { MemoryManager } from '../src/session/memory-manager.js';
 
 describe('memory renderer IPC handlers', () => {
@@ -37,7 +37,7 @@ describe('memory renderer IPC handlers', () => {
     setupMemoryHandlers(manager, {} as any, sessionManager, windowManager, {} as any);
 
     const list = await handlers.get('memory:list')!({ sender: {} });
-    expect(list).toEqual([{ id: 'm1', tldr: 'private', createdAt: expect.any(Number), updatedAt: expect.any(Number), attachmentCount: 0 }]);
+    expect(list).toEqual([{ id: 'm1', tldr: 'private', createdAt: expect.any(Number), updatedAt: expect.any(Number), attachmentCount: 0, kind: 'unchecked', sessionId: 's1' }]);
     // No requested id: ownership still falls back to the active session, so
     // another session's memory stays invisible.
     expect(handlers.get('memory:get')!({ sender: {} }, 'm2')).toBeNull();

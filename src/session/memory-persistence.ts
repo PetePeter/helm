@@ -1,9 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { atomicWriteFileSync } from './persistence-utils.js';
 import {
+  isFilledStringList,
   isMemoryEdgeType,
   isMemoryKind,
   cloneMemoryState,
+  NOTE_FIELD_SHAPES,
+  NOTE_FIELDS,
   UNKNOWN_MEMORY_FIELDS,
   type MemoryAttachment,
   type MemoryEdge,
@@ -53,7 +56,7 @@ const OPTIONAL_FLAGS = ['agentRun', 'summary'] as const;
  */
 const RETIRED_FIELDS = ['ideaStage', 'lastExpandedAt', 'sessionBound', 'sourceTurn', 'createdAtEpoch'] as const;
 const HANDLED_FIELDS: ReadonlySet<string> = new Set([
-  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'attachments',
+  'id', 'sessionId', 'tldr', 'content', 'createdAt', 'updatedAt', 'kind', 'recallSessionIds', 'attachments', ...NOTE_FIELDS,
   ...OPTIONAL_NUMBERS, ...OPTIONAL_STRINGS, ...OPTIONAL_FLAGS, ...RETIRED_FIELDS,
 ]);
 
@@ -62,7 +65,9 @@ function optionalFields(record: MemoryRecord): Partial<MemoryRecord> {
   for (const field of OPTIONAL_NUMBERS) if (record[field] !== undefined) out[field] = record[field];
   for (const field of OPTIONAL_STRINGS) if (record[field] !== undefined) out[field] = record[field];
   for (const field of OPTIONAL_FLAGS) if (record[field] === true) out[field] = true;
+  if (record.recallSessionIds !== undefined) out.recallSessionIds = record.recallSessionIds;
   if (record.kind !== undefined) out.kind = record.kind;
+  for (const field of NOTE_FIELDS) if (record[field] !== undefined) out[field] = record[field];
   return out as Partial<MemoryRecord>;
 }
 
@@ -207,11 +212,25 @@ function normalizeRecord(value: unknown): MemoryRecord | null {
     if (typeof value[field] !== 'boolean') return null;
     if (value[field]) optional[field] = true;
   }
-  if (value.kind !== undefined) {
-    if (!isMemoryKind(value.kind)) return null;
-    optional.kind = value.kind;
+  // A kind or note field this version cannot read costs that note its kind, so
+  // it reads as unchecked; it must never cost the user the whole store.
+  const unreadable: Array<[string, unknown]> = [];
+  for (const field of NOTE_FIELDS) {
+    if (value[field] === undefined) continue;
+    if (NOTE_FIELD_SHAPES[field](value[field])) optional[field] = value[field];
+    else unreadable.push([field, value[field]]);
   }
-  const unknown = Object.entries(value).filter(([field]) => !HANDLED_FIELDS.has(field));
+  if (value.kind !== undefined) {
+    // An idea without a project is refused on write, but may reach the file as
+    // the raw kind of a note whose broken field was repaired later.
+    const readable = isMemoryKind(value.kind) && (value.kind !== 'idea' || optional.projectId !== undefined);
+    if (readable && unreadable.length === 0) optional.kind = value.kind;
+    else unreadable.push(['kind', value.kind]);
+  }
+  // Bookkeeping, not part of the note: a broken list does not cost it its kind.
+  if (isFilledStringList(value.recallSessionIds)) optional.recallSessionIds = value.recallSessionIds;
+  else if (value.recallSessionIds !== undefined) unreadable.push(['recallSessionIds', value.recallSessionIds]);
+  const unknown = [...Object.entries(value).filter(([field]) => !HANDLED_FIELDS.has(field)), ...unreadable];
   return {
     id: value.id,
     ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),

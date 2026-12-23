@@ -10,6 +10,9 @@ import {
   setMemoryTimelineRange,
 } from '../../../renderer/memories/memory-screen.js';
 
+const openPlanRef = vi.hoisted(() => vi.fn());
+vi.mock('../../../renderer/plans/plan-screen.js', () => ({ openPlanRef }));
+
 const summary = (id: string, tldr: string, createdAt = 1) => ({
   id,
   tldr,
@@ -101,10 +104,55 @@ describe('MemoryScreen shared-primitives anatomy', () => {
     const rows = wrapper.findAll('.memory-row');
     expect(rows).toHaveLength(1);
     expect(rows[0].text()).toContain('An idea');
-    expect(rows[0].find('.memory-row-kind').text()).toBe('idea');
+    expect(rows[0].find('.memory-row-kind').text()).toBe('Idea');
 
-    await wrapper.find('select[aria-label="Memory kind"]').setValue('memory');
+    await wrapper.find('select[aria-label="Memory kind"]').setValue('unchecked');
     expect(wrapper.findAll('.memory-row').map(row => row.text())).toEqual([expect.stringContaining('A plain memory')]);
+    expect(wrapper.find('.memory-row-kind').text()).toBe('Unchecked');
+    expect(wrapper.findAll('select[aria-label="Memory kind"] option').map(option => option.text()))
+      .toEqual(['All kinds', 'Facts', 'Guesses', 'Ideas', 'Dead ends', 'Unchecked']);
+    wrapper.unmount();
+  });
+
+  it('shows why a note is believed, and opens the plans that wrote and verified it', async () => {
+    const record = {
+      ...summary('fact', 'The timer stops'), kind: 'fact', content: 'body', attachments: [],
+      evidence: { quote: '3 of 3 runs', source: 'bench log' }, scope: 'Windows', files: ['src/a.ts'],
+      planId: 'plan-gone', verifiedAt: 5, verifiedByPlanId: 'plan-check', verifiedBySessionId: 's',
+    };
+    const planGetItem = vi.fn(async (id: string) => (id === 'plan-check' ? { id, humanId: 'P-7', title: 'Check the timer', dirPath: 'x' } : null));
+    window.helm.plans = { planGetItem } as any;
+    window.helm.memory.memoryList = vi.fn().mockResolvedValue([record]);
+    window.helm.memory.memoryGet = vi.fn().mockResolvedValue(record);
+    const wrapper = mountScreen();
+    await flushPromises();
+    await wrapper.find('.memory-row').trigger('click');
+    await flushPromises();
+
+    const note = wrapper.find('.memory-detail-pane .memory-note');
+    for (const text of ['Fact', '3 of 3 runs', 'bench log', 'Windows', 'src/a.ts', 'Last verified', 'P-7 Check the timer', 'Plan no longer exists']) {
+      expect(note.text()).toContain(text);
+    }
+    expect(note.text()).not.toContain('Try again when');
+    memoryScreenState.detailVisible = true;
+    await note.find('button.memory-note-plan').trigger('click');
+    expect(openPlanRef).toHaveBeenCalledWith('plan-check');
+    expect(memoryScreenState.detailVisible).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('names the session behind a check that had no plan', async () => {
+    const record = {
+      ...summary('fact', 'The timer stops'), kind: 'fact', content: 'body', attachments: [],
+      evidence: { quote: '3 of 3 runs', source: 'bench log' }, verifiedAt: 5, verifiedBySessionId: 'session-9',
+    };
+    window.helm.memory.memoryList = vi.fn().mockResolvedValue([record]);
+    window.helm.memory.memoryGet = vi.fn().mockResolvedValue(record);
+    const wrapper = mountScreen();
+    await flushPromises();
+    await wrapper.find('.memory-row').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.memory-detail-pane .memory-note').text()).toMatch(/Verified by\s*Session session-9/);
     wrapper.unmount();
   });
 

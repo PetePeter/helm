@@ -4,7 +4,7 @@ import { MemoryAttachmentManager } from '../../session/memory-attachment-manager
 import type { ArtifactTempRegistry } from '../../session/artifact-temp-registry.js';
 import { MemoryExporter } from '../../session/memory-exporter.js';
 import { MemoryManager, type CreateMemoryInput, type UpdateMemoryInput } from '../../session/memory-manager.js';
-import { toMemorySummary } from '../../types/memory.js';
+import { toMemorySummary, toMemoryView } from '../../types/memory.js';
 import type {
   MemoryAttachment,
   MemoryAttachmentTempFile,
@@ -18,6 +18,7 @@ import type {
   MemoryRecord,
   MemorySummary,
   MemoryTraversal,
+  MemoryView,
 } from '../../types/memory.js';
 
 const MCP_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -30,7 +31,7 @@ const SIMILAR_LIMIT = 5;
  * What writing a memory returns to an AI: the record, the closest memories it
  * should consider linking, and a nudge when it is too big to be one idea.
  */
-export type WrittenMemory = MemoryRecord & { similar: MemorySearchHit[]; atomHint?: string };
+export type WrittenMemory = MemoryView & { similar: MemorySearchHit[]; atomHint?: string };
 
 export interface MemoryExportResult {
   format: MemoryExportFormat;
@@ -60,10 +61,9 @@ export class HelmMemoryService {
     return this.memoryManager.getRecordForSession(sessionId, id);
   }
 
-  /** One memory and its neighbourhood. Asking for a dormant memory by id wakes it. */
+  /** One memory and its neighbourhood. The read is recorded; asking for a dormant memory by id wakes it. */
   getMemory(sessionId: string, id: string, graphDepth = 0): MemoryTraversal | null {
-    this.memoryManager.wakeForSession(sessionId, id);
-    return this.memoryManager.getForSession(sessionId, id, graphDepth);
+    return this.memoryManager.readForSession(sessionId, id, graphDepth);
   }
 
   createMemory(sessionId: string, input: CreateMemoryInput): MemoryRecord {
@@ -74,7 +74,7 @@ export class HelmMemoryService {
   createLinkableMemory(sessionId: string, input: CreateMemoryInput): WrittenMemory {
     const record = this.createMemory(sessionId, input);
     return {
-      ...record,
+      ...toMemoryView(record),
       similar: this.memoryManager.similarForSession(sessionId, record.id, SIMILAR_LIMIT),
       ...(record.content.length > ATOM_SOFT_LIMIT
         ? { atomHint: `content is ${record.content.length} chars; one idea is usually under ${ATOM_SOFT_LIMIT}. Consider splitting it into linked memories.` }
@@ -87,8 +87,9 @@ export class HelmMemoryService {
     id: string,
     updates: UpdateMemoryInput,
     expectedUpdatedAt?: number,
-  ): MemoryRecord | null {
-    return this.memoryManager.updateForSession(sessionId, id, updates, expectedUpdatedAt);
+  ): MemoryView | null {
+    const record = this.memoryManager.updateForSession(sessionId, id, updates, expectedUpdatedAt);
+    return record && toMemoryView(record);
   }
 
   deleteMemory(sessionId: string, id: string): boolean {

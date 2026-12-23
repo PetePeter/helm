@@ -97,7 +97,7 @@ import { HelmMemoryService, type MemoryExportResult, type WrittenMemory } from '
 import { HelmUserTaskService } from './services/helm-user-task-service.js';
 import type { UserTaskManager } from '../session/user-task-manager.js';
 import type { MemoryAttachmentManager } from '../session/memory-attachment-manager.js';
-import type { MemoryManager } from '../session/memory-manager.js';
+import type { CreateMemoryInput, MemoryManager, UpdateMemoryInput } from '../session/memory-manager.js';
 import type { RecycleBinManager } from '../session/recycle-bin-manager.js';
 import type { CloseReadiness } from '../session/factory-close.js';
 import type {
@@ -111,6 +111,7 @@ import type {
   MemorySearchOptions,
   MemorySearchResult,
   MemoryTraversal,
+  MemoryView,
 } from '../types/memory.js';
 import type { RecycleBinRestorer } from '../types/recycle-bin.js';
 import {
@@ -1340,11 +1341,11 @@ export class HelmControlService extends EventEmitter {
     return this.requireMemoryService().getMemory(sessionId, id, graphDepth);
   }
 
-  createMemory(sessionId: string, input: { tldr: string; content: string; agentRun?: boolean; summary?: boolean }): MemoryRecord {
+  createMemory(sessionId: string, input: CreateMemoryInput): MemoryRecord {
     return this.requireMemoryService().createMemory(sessionId, input);
   }
 
-  createLinkableMemory(sessionId: string, input: { tldr: string; content: string }): WrittenMemory {
+  createLinkableMemory(sessionId: string, input: CreateMemoryInput): WrittenMemory {
     return this.requireMemoryService().createLinkableMemory(sessionId, input);
   }
 
@@ -1355,9 +1356,9 @@ export class HelmControlService extends EventEmitter {
   updateMemory(
     sessionId: string,
     id: string,
-    updates: { tldr?: string; content?: string },
+    updates: UpdateMemoryInput,
     expectedUpdatedAt?: number,
-  ): MemoryRecord | null {
+  ): MemoryView | null {
     return this.requireMemoryService().updateMemory(sessionId, id, updates, expectedUpdatedAt);
   }
 

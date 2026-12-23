@@ -77,13 +77,13 @@ describe('compact search', () => {
     }));
   }
 
-  it('answers with id and tldr only, never the content', () => {
+  it('answers with id, tldr and what kind of note it is, never the content', () => {
     const manager = makeManager();
     const memory = manager.createForSession(A1, { tldr: 'Vite config', content: 'a long body nobody asked for' });
 
     const result = manager.searchForSession(A1, 'vite');
 
-    expect(result.hits).toEqual([{ id: memory.id, tldr: 'Vite config', score: expect.any(Number), projectId: ALPHA, foreign: false }]);
+    expect(result.hits).toEqual([{ id: memory.id, tldr: 'Vite config', score: expect.any(Number), projectId: ALPHA, foreign: false, kind: 'unchecked', sessionId: A1 }]);
     expect(JSON.stringify(result)).not.toContain('nobody asked for');
   });
 
@@ -118,7 +118,7 @@ describe('compact search', () => {
 
     expect(result.matched).toBe(12);
     expect(result.hits).toHaveLength(5);
-    expect(result.hits[0]).toEqual({ id: 'm1', tldr: 'Vite note 0', score: 1, projectId: ALPHA, foreign: false });
+    expect(result.hits[0]).toEqual({ id: 'm1', tldr: 'Vite note 0', score: 1, projectId: ALPHA, foreign: false, kind: 'unchecked', sessionId: A1 });
   });
 
   it('rejects a limit that is not a positive integer', () => {

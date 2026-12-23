@@ -7,7 +7,10 @@ import EmptyState from '../common/EmptyState.vue';
 import PanelHeader from '../common/PanelHeader.vue';
 import SearchField from '../common/SearchField.vue';
 import { useAppStore } from '../../stores/app.js';
-import { MEMORY_KINDS, type MemorySummary } from '../../../src/types/memory.js';
+import { MEMORY_READ_KINDS, readKind, type MemorySummary } from '../../../src/types/memory.js';
+import MemoryNoteDetails from './MemoryNoteDetails.vue';
+import { MEMORY_KIND_LABELS } from '../../memories/memory-kinds.js';
+import { openPlanRef } from '../../plans/plan-screen.js';
 import {
   buildMemoryHistogram,
   memoriesInTimelineRange,
@@ -61,15 +64,22 @@ const visibleMemories = computed(() => inDateRange.value
   .filter((memory) => !filtering.value || matchedIds.value.has(memory.id))
   .filter((memory) => matchesKind(memory)));
 
-/** The kind filter: '' passes all, 'memory' passes ordinary (kindless) memories. */
 function matchesKind(memory: MemorySummary): boolean {
   const filter = memoryScreenState.kindFilter;
-  return !filter || (filter === 'memory' ? !memory.kind : memory.kind === filter);
+  return !filter || readKind(memory) === filter;
 }
 
 function rowKindLabel(memory: MemorySummary): string {
-  if (memory.kind) return memory.kind;
-  return memory.agentRun ? 'run' : memory.summary ? 'summary' : 'project';
+  const kind = readKind(memory);
+  if (kind === 'unchecked' && memory.agentRun) return 'Run';
+  if (kind === 'unchecked' && memory.summary) return 'Summary';
+  return MEMORY_KIND_LABELS[kind].one;
+}
+
+/** The plan opens over this window, so a popped-out note must not stay on top of it. */
+function openPlan(planId: string): void {
+  memoryScreenState.detailVisible = false;
+  void openPlanRef(planId);
 }
 const histogram = computed(() => timelineRange.value
   ? buildMemoryHistogram(visibleMemories.value, timelineRange.value)
@@ -177,8 +187,7 @@ onUnmounted(disposeMemoryChangedSubscription);
           <label><input v-model="memoryScreenState.regex" type="checkbox"> Regex</label>
           <select v-model="memoryScreenState.kindFilter" aria-label="Memory kind">
             <option value="">All kinds</option>
-            <option value="memory">Memories</option>
-            <option v-for="kind in MEMORY_KINDS" :key="kind" :value="kind">{{ kind === 'idea' ? 'Ideas' : kind }}</option>
+            <option v-for="kind in MEMORY_READ_KINDS" :key="kind" :value="kind">{{ MEMORY_KIND_LABELS[kind].many }}</option>
           </select>
           <label title="Depth used when exporting connected memories">Export depth
             <input
@@ -317,6 +326,7 @@ onUnmounted(disposeMemoryChangedSubscription);
             <div><dt>Updated</dt><dd>{{ new Date(memoryScreenState.detail.updatedAt).toLocaleString() }}</dd></div>
             <div><dt>Last read</dt><dd>{{ memoryScreenState.detail.lastAccessedAt ? new Date(memoryScreenState.detail.lastAccessedAt).toLocaleString() : 'never' }}</dd></div>
           </dl>
+          <MemoryNoteDetails :record="memoryScreenState.detail" @open-plan="openPlan" />
           <p class="memory-detail-body">{{ memoryScreenState.detail.content }}</p>
           <ul v-if="memoryScreenState.detail.attachments.length" class="memory-detail-attachments">
             <li v-for="attachment in memoryScreenState.detail.attachments" :key="attachment.id">
@@ -341,6 +351,7 @@ onUnmounted(disposeMemoryChangedSubscription);
       @delete="requestDelete()"
       @open-attachment="openAttachment"
       @delete-attachment="deleteAttachment"
+      @open-plan="openPlan"
     />
     <ConfirmDialog
       v-if="memoryScreenState.deleteTargetId"

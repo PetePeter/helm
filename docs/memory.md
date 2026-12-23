@@ -36,6 +36,72 @@ memory with `memory_create`, one fact per memory and the evidence in its content
 Use `session_send_text` to alert a specific live session; use a memory for the
 durable project note.
 
+## Kinds of note
+
+A note says what it is and why to believe it, so a session can tell a checked
+fact from a hunch. One list, `MEMORY_KINDS` in `src/types/memory.ts`; what each
+kind demands is in `src/session/memory-kind-policy.ts`.
+
+| Kind | Means | Must have |
+|------|-------|-----------|
+| `fact` | checked | `evidence`, in the same call |
+| `guess` | believed, not checked | |
+| `idea` | worth trying or looking into | a project |
+| `deadend` | tried and failed | `scope` |
+| none | reads as `unchecked`: nobody said | |
+
+`unchecked` is only ever an answer or a filter. It is not stored and cannot be set.
+
+```js
+memory_create { kind: "fact", tldr: "The reconnect timer stops while the PC sleeps",
+  content: "Why: … How to apply: …", files: ["src/link/reconnect.ts"],
+  evidence: { quote: "no tick between 10:09 and 10:41", source: "link.log, 2026-01-31" } }
+
+memory_create { kind: "guess", tldr: "The old connection is never closed", content: "…" }
+
+memory_create { kind: "idea", tldr: "Show the link state in the title bar", content: "…" }
+
+memory_create { kind: "deadend", tldr: "A longer timeout does not help", content: "…",
+  scope: "30 s and 90 s, on Wi-Fi", revisitWhen: "the link moves to another protocol" }
+```
+
+| Field | Holds | Limit |
+|-------|-------|-------|
+| `evidence` | `quote` and `source` | 500 and 300 characters |
+| `scope`, `revisitWhen` | where it applies, when to try again | 300 characters |
+| `files` | the files it is about, from the project root, forward slashes | 20 paths |
+| `planId`, `sessionId` | who created the note | set by Helm |
+| `verifiedAt`, `verifiedByPlanId`, `verifiedBySessionId` | its last check | set by Helm |
+
+The ids and dates come from the calling session and the plan it has claimed.
+They are not tool arguments, so no session can speak for another.
+
+### Verifying and correcting
+
+```mermaid
+stateDiagram-v2
+    unchecked --> fact: evidence
+    guess --> fact: evidence
+    guess --> deadend: scope
+    fact --> fact: new evidence = new last check
+    fact --> deadend: scope + new evidence
+    fact --> guess: no longer verified
+```
+
+- Evidence on a fact or a dead end records a check. The whole stamp is replaced:
+  a session without a plan leaves no `verifiedByPlanId` of an earlier check.
+- Changing the title or text of a verified note needs new evidence, or a step
+  down to `guess` or `idea`. **Why:** the old evidence supported the old text.
+  The old text is not kept.
+- Evidence on a guess or idea is stored but is not a check.
+- On update an empty `scope`, `revisitWhen` or `files` clears it.
+- A refusal says what to pass, with an example: sessions read it, not people.
+
+`memory_list` and `memory_search` return all of this except the evidence quote
+(`evidenceSource` is there); `memory_get` has it in full. `memory_list` filters by
+`kind` and by `planId`: notes that plan created or was the last to verify. The
+Memories window filters by kind and links to both plans.
+
 ## Ideas
 
 Use `memory_create { kind: "idea", tldr, content }` to capture an odd,
@@ -49,8 +115,7 @@ Ideas require a project-scoped session. They remain
 available through explicit `memory_list` and `memory_search` calls with
 `kind: "idea"`, then `memory_get` by the returned ID. Unfiltered list/search
 still include every kind. Ideas do not enter automatic prompt hints,
-ring reminders, or similar-on-write suggestions. In the Memories window the kind
-filter beside Regex shows only **Ideas**, or only the ordinary **Memories**.
+ring reminders, or similar-on-write suggestions.
 
 An idea has no lifecycle and no link to a plan. To propose work, create a
 suggested plan: see [directory-plans.md](directory-plans.md).
@@ -86,7 +151,7 @@ flowchart LR
   its neighbours, let one search flood a small model's context and cost every
   caller tokens it did not ask to spend.
 - **One shape for every caller.** A hit is `id`, `tldr`, `score`, `projectId`,
-  `foreign`; never content. `MEMORY_SEARCH_LIMIT` (5) caps `memory_search`, and
+  `foreign` and the note details above; never content or the evidence quote. `MEMORY_SEARCH_LIMIT` (5) caps `memory_search`, and
   `matched` says how many matched so the caller knows to narrow the query.
   `regex=true` follows the same shape and cap.
 - **Query expressions** (`src/session/memory-query.ts`): `AND`, `OR`, `NOT`/`-word`,
@@ -98,7 +163,13 @@ flowchart LR
   calls, driven by "start narrow, then widen" guidance; one wide query plus
   an expression to narrow replaces that loop.
 - **`memory_get`** returns the asked-for memory whole and everything it reaches
-  (`graphDepth` defaults to 1) as id + tldr, with the edge type on `via`.
+  (`graphDepth` defaults to 1) as id + tldr + kind, with the edge type on `via`.
+  It records the read (`lastAccessedAt`, `recallSessionCount`) on that memory only,
+  not on its neighbours. A read that cannot be recorded still answers.
+  `recallSessionCount` counts each session once: the ids are kept in the file
+  (`recallSessionIds`) and left out of replies. After an upgrade from an older
+  version a session that read before may be counted once more, because only the
+  last reader's id was stored.
 - **Not capped:** the Memory pane's search. It highlights every match on the
   canvas and its hits carry no content, so there is nothing to protect.
   `memory_graph` and `memory_export` are explicit dumps and stay full.
@@ -140,6 +211,17 @@ and dates. The old per-project session counters (`projectEpochs`,
 `createdAtEpoch`) go the same way. Any other field of a memory that this version
 does not know stays in the file across saves, and is not returned by the memory
 tools.
+
+A kind this version does not know, or a note field it cannot read, does not make
+the store unreadable. That note reads as `unchecked`, and the raw value stays in
+the file until an update sets that field. A check date outside what a calendar
+holds counts as unreadable, and so does an idea without a project. An unreadable
+idea is still kept out of reminders and suggestions, and keeps its size limit.
+
+**Going back to an older Helm:** versions that know ideas but no other kind refuse to load a
+store that holds a `fact`, `guess` or `deadend`. They show no memories and refuse
+to save any, so the file keeps everything; the memories are back once a newer
+Helm runs. Never delete or "repair" the file for this.
 
 Older versions could save a memory that only its own session could see
 (`sessionBound`, with a `sourceTurn`). Both fields are dropped on load, so such a

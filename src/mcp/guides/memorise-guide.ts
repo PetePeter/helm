@@ -15,8 +15,15 @@ line_3 = "Saving nothing is a valid outcome when you learned nothing durable."
 
 [procedure]
 step_1 = "memory_search the idea first, with specific terms. Hits are id + tldr: memory_get the close ones to read them. If a memory already covers it, memory_update that one instead of creating a duplicate; correct it if it is wrong."
-step_2 = "memory_create one atom per idea: a tldr that states the fact itself, content that adds Why (the reason or incident) and How to apply (when it matters, what to do)."
+step_2 = "memory_create one atom per idea, with its kind: a tldr that states the fact itself, content that adds Why (the reason or incident) and How to apply (when it matters, what to do)."
 step_3 = "memory_link the new atom to related memories you found, with a type that says why (supports, example-of, part-of, supersedes...), in any project."
+
+[kinds]
+fact = "You checked it. Needs evidence: a short quote and its source."
+guess = "You believe it but did not check it. When you have checked it, memory_update it to kind=fact with the evidence."
+idea = "Worth trying or looking into. Say what you noticed and why it matters."
+deadend = "Tried and failed. Needs scope (where that holds); add revisitWhen when a later change could make it work."
+files = "Name the files a note is about in files, as paths from the project root."
 
 [rules]
 rule_1 = "One fact per memory. Several ideas means several memories, linked."

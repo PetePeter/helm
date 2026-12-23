@@ -63,7 +63,7 @@
 
 | Document | Content |
 |----------|---------|
-| [memory.md](memory.md) | Memory as a knowledge graph — atoms, similar-on-write, typed links, MiniSearch ranking, cross-project search + privacy |
+| [memory.md](memory.md) | Memory as a knowledge graph — atoms, note kinds with evidence and verification, similar-on-write, typed links, MiniSearch ranking, cross-project search + privacy |
 | [directory-plans.md](directory-plans.md) | Directory Plans — DAG work items, lifecycle, canvas, layout, badges |
 | [plans-file-structure.md](plans-file-structure.md) | On-disk plan file layout |
 | [scheduled-task-history.md](scheduled-task-history.md) | 7-day rolling run log of scheduled-task executions |

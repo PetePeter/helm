@@ -5,15 +5,16 @@ import { MemoryPersistence } from './memory-persistence.js';
 import type { MemoryDiagnostic } from './memory-persistence.js';
 import { MemoryAttachmentManager } from './memory-attachment-manager.js';
 import { rankMemories, type RankedMemory } from './memory-search.js';
-import { assertMemoryKindRules, isGeneralMemoryCandidate } from './memory-idea-policy.js';
+import { isGeneralMemoryCandidate, writeNote, type NoteInput } from './memory-kind-policy.js';
 import {
   cloneMemoryRecord,
   cloneMemoryState,
+  readKind,
   toMemorySummary,
+  toNoteDetails,
   type MemoryAttachment,
   type MemoryAttachmentInput,
   type MemoryEdgeType,
-  type MemoryKind,
   type MemorySearchHit,
   type MemoryForest,
   type MemoryListOptions,
@@ -55,19 +56,17 @@ export interface MemoryManagerOptions {
 /** A session's own project outranks another's on an equal match. */
 const OWN_PROJECT_BOOST = 2;
 
-export interface CreateMemoryInput {
+export interface CreateMemoryInput extends NoteInput {
   tldr: string;
   content: string;
-  kind?: MemoryKind;
   /** First-party flags (see MemoryRecord). */
   agentRun?: boolean;
   summary?: boolean;
 }
 
-export interface UpdateMemoryInput {
+export interface UpdateMemoryInput extends NoteInput {
   tldr?: string;
   content?: string;
-  kind?: MemoryKind;
 }
 
 export class MemoryManager extends EventEmitter {
@@ -203,13 +202,6 @@ export class MemoryManager extends EventEmitter {
     return this.setDormant(id, dormant);
   }
 
-  /** Reading a dormant memory restores it. False when there was nothing to wake. */
-  wakeForSession(sessionId: string, id: string): boolean {
-    assertSessionId(sessionId);
-    const record = this.findableRecords(sessionId, true).find((item) => item.id === id);
-    return record?.dormantSince !== undefined && this.setDormant(id, false);
-  }
-
   create(input: CreateMemoryInput): MemoryRecord {
     return this.createRecord(undefined, input);
   }
@@ -224,9 +216,8 @@ export class MemoryManager extends EventEmitter {
     // later — a plan's sessionId is overwritten by whoever claims it next.
     const projectId = sessionId ? this.resolveSessionProject?.(sessionId) ?? null : null;
     const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null;
-    assertMemoryKindRules(input.kind, input.content, projectId);
     const timestamp = this.now();
-    const record: MemoryRecord = {
+    const record = writeNote({
       id: this.idFactory(),
       ...(sessionId ? { sessionId } : {}),
       tldr: input.tldr,
@@ -237,9 +228,8 @@ export class MemoryManager extends EventEmitter {
       ...(planId ? { planId } : {}),
       ...(input.agentRun ? { agentRun: true } : {}),
       ...(input.summary ? { summary: true } : {}),
-      ...(input.kind ? { kind: input.kind } : {}),
       attachments: [],
-    };
+    }, input, { at: timestamp, sessionId, planId });
     this.mutate((candidate) => {
       candidate.records.push(record);
       return { type: 'create', id: record.id, ...(sessionId ? { sessionId } : {}) };
@@ -247,22 +237,17 @@ export class MemoryManager extends EventEmitter {
     return cloneMemoryRecord(record);
   }
 
-  update(id: string, updates: UpdateMemoryInput, expectedUpdatedAt?: number): MemoryRecord | null {
+  /** `sessionId` is who is writing: verifying a note is stamped with it and its plan. */
+  update(id: string, updates: UpdateMemoryInput, expectedUpdatedAt?: number, sessionId?: string): MemoryRecord | null {
     const current = this.state.records.find((record) => record.id === id);
     if (!current) return null;
     if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) {
       throw new Error(`Memory ${id} was updated concurrently. Expected updatedAt=${expectedUpdatedAt}, current updatedAt=${current.updatedAt}. Re-read it before updating.`);
     }
-    const kind = updates.kind ?? current.kind;
-    assertMemoryKindRules(kind, updates.content ?? current.content, current.projectId ?? null);
-    const next: MemoryRecord = {
-      ...current,
-      ...(updates.tldr !== undefined ? { tldr: updates.tldr } : {}),
-      ...(updates.content !== undefined ? { content: updates.content } : {}),
-      ...(kind ? { kind } : {}),
-      updatedAt: this.now(),
-      attachments: current.attachments.map((attachment) => ({ ...attachment })),
-    };
+    const timestamp = this.now();
+    const planId = sessionId ? this.resolveSessionPlan?.(sessionId) ?? null : null;
+    const next = writeNote(cloneMemoryRecord(current), updates, { at: timestamp, sessionId, planId });
+    next.updatedAt = timestamp;
     this.mutate((candidate) => {
       const index = candidate.records.findIndex((record) => record.id === id);
       candidate.records[index] = next;
@@ -274,7 +259,7 @@ export class MemoryManager extends EventEmitter {
   updateForSession(sessionId: string, id: string, updates: UpdateMemoryInput, expectedUpdatedAt?: number): MemoryRecord | null {
     assertSessionId(sessionId);
     if (!this.owns(sessionId, id)) return null;
-    return this.update(id, updates, expectedUpdatedAt);
+    return this.update(id, updates, expectedUpdatedAt, sessionId);
   }
 
   getRecordForSession(sessionId: string, id: string, options: MemoryListOptions = {}): MemoryRecord | null {
@@ -288,14 +273,36 @@ export class MemoryManager extends EventEmitter {
   listRecordsForSession(sessionId: string, options: MemoryListOptions = {}): MemoryRecord[] {
     assertSessionId(sessionId);
     const records = this.readableRecords(sessionId, options.includeDormant)
-      .filter((record) => options.kind === undefined || record.kind === options.kind)
+      .filter((record) => matchesFilter(record, options))
       .map(cloneMemoryRecord);
     return options.sortBy ? sortRecords(records, options.sortBy, options.order ?? 'desc') : records;
   }
 
+  /**
+   * A session reads one memory: the read is recorded, and wakes it if it was
+   * set aside. Only the memory asked for counts as read, not its neighbours.
+   */
+  readForSession(sessionId: string, id: string, graphDepth = 0): MemoryTraversal | null {
+    assertSessionId(sessionId);
+    validateGraphDepth(graphDepth);
+    const current = this.findableRecords(sessionId, true).find((record) => record.id === id);
+    if (!current) return null;
+    const stamped = this.stampAccess([id], sessionId);
+    if (stamped && current.dormantSince !== undefined) {
+      this.emit('memory:changed', { type: 'dormant', id, dormant: false, ...(current.sessionId ? { sessionId: current.sessionId } : {}) });
+    }
+    return this.traverseForSession(sessionId, id, graphDepth, true);
+  }
+
   getForSession(sessionId: string, rootId: string, graphDepth = 0): MemoryTraversal | null {
     assertSessionId(sessionId);
-    const scopedRecords = this.findableRecords(sessionId);
+    return this.traverseForSession(sessionId, rootId, graphDepth, false);
+  }
+
+  /** `dormantRoot` also starts from a memory that is set aside; dormant neighbours stay missing. */
+  private traverseForSession(sessionId: string, rootId: string, graphDepth: number, dormantRoot: boolean): MemoryTraversal | null {
+    const scopedRecords = this.findableRecords(sessionId, dormantRoot)
+      .filter((record) => record.id === rootId || record.dormantSince === undefined);
     if (!scopedRecords.some((record) => record.id === rootId)) return null;
     const allowedIds = new Set(scopedRecords.map((record) => record.id));
     return new MemoryGraph({
@@ -317,7 +324,7 @@ export class MemoryManager extends EventEmitter {
   forestForSession(sessionId: string, options: MemoryListOptions = {}): MemoryForest {
     assertSessionId(sessionId);
     const scoped = this.readableRecords(sessionId, options.includeDormant)
-      .filter((record) => options.kind === undefined || record.kind === options.kind);
+      .filter((record) => matchesFilter(record, options));
     const ownedIds = new Set(scoped.map((record) => record.id));
     return {
       records: scoped.map(toMemorySummary),
@@ -330,7 +337,7 @@ export class MemoryManager extends EventEmitter {
   searchForSession(sessionId: string, query: string, options: MemorySearchOptions = {}): MemorySearchResult {
     assertSessionId(sessionId);
     const scopedRecords = this.findableRecords(sessionId, options.includeDormant)
-      .filter((record) => options.kind === undefined || record.kind === options.kind);
+      .filter((record) => matchesFilter(record, options));
     const regexMode = options.regex === true;
     const isForeign = this.foreignTo(sessionId);
     const ranked = regexMode
@@ -625,9 +632,10 @@ export class MemoryManager extends EventEmitter {
    * content change. It emits no `memory:changed` (the renderer would refresh on
    * every read, and a read during a render would loop), and it never throws —
    * a read must still succeed when the store is too unhealthy to write to.
+   * Returns whether the stamp was saved.
    */
-  private stampAccess(ids: string[], readerSessionId?: string): void {
-    if (ids.length === 0 || this.persistenceDiagnostic) return;
+  private stampAccess(ids: string[], readerSessionId?: string): boolean {
+    if (ids.length === 0 || this.persistenceDiagnostic) return false;
     const targets = new Set(ids);
     const timestamp = this.now();
     const candidate = cloneMemoryState(this.state);
@@ -640,17 +648,22 @@ export class MemoryManager extends EventEmitter {
       // The author already holds the fact in context; re-reading it is not
       // evidence anyone else found it worth retrieving.
       if (record.sessionId === readerSessionId) continue;
-      if (record.lastRecallSessionId !== readerSessionId) {
+      // The last reader is not in the list when an older version counted it.
+      const readers = new Set(record.recallSessionIds);
+      if (record.lastRecallSessionId) readers.add(record.lastRecallSessionId);
+      if (!readers.has(readerSessionId)) {
         record.recallSessionCount = (record.recallSessionCount ?? 0) + 1;
+        record.recallSessionIds = [...readers, readerSessionId];
         record.lastRecallSessionId = readerSessionId;
       }
     }
     try {
       this.persistSink?.(cloneMemoryState(candidate));
     } catch {
-      return;
+      return false;
     }
     this.state = candidate;
+    return true;
   }
 
   private mutate<T>(build: (candidate: MemoryState) => T): T {
@@ -705,6 +718,11 @@ function sortRecords(records: MemoryRecord[], sortBy: MemorySortField, order: 'a
   });
 }
 
+function matchesFilter(record: MemoryRecord, { kind, planId }: Pick<MemoryListOptions, 'kind' | 'planId'>): boolean {
+  return (kind === undefined || readKind(record) === kind)
+    && (planId === undefined || record.planId === planId || record.verifiedByPlanId === planId);
+}
+
 /** Regex mode is a filter, not a ranking: matches in id order, all scored 1. */
 function regexMatches(records: readonly MemoryRecord[], expression: RegExp): RankedMemory[] {
   return records
@@ -744,6 +762,7 @@ function toSearchHit(hit: RankedMemory, record: MemoryRecord, isForeign: (record
     score: hit.score,
     ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
     foreign: isForeign(record),
+    ...toNoteDetails(record),
     ...(record.dormantSince !== undefined ? { dormant: true } : {}),
   };
 }

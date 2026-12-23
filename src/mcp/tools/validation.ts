@@ -3,10 +3,12 @@ import type { ArtifactIntent, ArtifactKind } from '../../types/artifact.js';
 import { validateGraphDepth } from '../../session/memory-graph.js';
 import {
   MEMORY_KINDS,
+  MEMORY_READ_KINDS,
   type MemoryExportFormat,
 } from '../../types/memory.js';
+import type { NoteInput } from '../../session/memory-kind-policy.js';
 
-export { MEMORY_KINDS };
+export { MEMORY_KINDS, MEMORY_READ_KINDS };
 
 export const MEMORY_SORT_FIELDS = ['created', 'updated', 'accessed'] as const;
 export const MEMORY_SORT_ORDERS = ['asc', 'desc'] as const;
@@ -167,6 +169,23 @@ export function asOptionalByteCount(value: unknown, name: string, min: number): 
     throw new Error(`${name} must be an integer >= ${min}`);
   }
   return value;
+}
+
+/**
+ * The note fields a caller may set, and nothing else it sent: who wrote or
+ * verified a note is Helm's to say. The memory policy judges the values, so
+ * one place words every refusal.
+ */
+export function asNoteInput(args: Record<string, unknown>): NoteInput {
+  const fields = ['kind', 'evidence', 'scope', 'revisitWhen', 'files'] as const;
+  return Object.fromEntries(fields.filter((field) => args[field] !== undefined).map((field) => [field, args[field]])) as NoteInput;
+}
+
+/** Plan ids are stored as UUIDs, so a P-id would quietly match nothing. */
+export function asPlanUuid(value: unknown, field: string): string {
+  const id = asString(value, `${field} must be a plan UUID`);
+  if (/^P-\d+$/i.test(id)) throw new Error(`${field} must be a plan UUID; plan_get_id turns ${id} into one`);
+  return id;
 }
 
 export function asMemoryExportFormat(value: unknown): MemoryExportFormat {

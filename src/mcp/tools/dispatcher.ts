@@ -30,8 +30,10 @@ import {
   asGraphDepth,
   MEMORY_SORT_FIELDS,
   MEMORY_SORT_ORDERS,
-  MEMORY_KINDS,
+  MEMORY_READ_KINDS,
   asMemoryExportFormat,
+  asNoteInput,
+  asPlanUuid,
   asPlanFilter,
   asPlanStatus,
   asPlanTypeOrNull,
@@ -44,8 +46,9 @@ import {
   requireBooleanResult,
   requireResult,
 } from './validation.js';
-import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT, type MemoryKind } from '../../types/memory.js';
-import { compactNeighbours } from '../../session/memory-graph.js';
+import { MEMORY_EDGE_TYPES, MEMORY_SEARCH_LIMIT } from '../../types/memory.js';
+import { compactNeighbours, viewTraversal } from '../../session/memory-graph.js';
+import type { UpdateMemoryInput } from '../../session/memory-manager.js';
 import {
   projectDirectoryList,
   projectPlanList,
@@ -1522,7 +1525,8 @@ export async function callMcpTool(
           ...(args.order !== undefined
             ? { order: asEnum(args.order, MEMORY_SORT_ORDERS, 'order') }
             : {}),
-          ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_KINDS, 'kind') } : {}),
+          ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_READ_KINDS, 'kind') } : {}),
+          ...(args.planId !== undefined ? { planId: asPlanUuid(args.planId, 'planId') } : {}),
         });
       }
       case 'memory_set_dormant': {
@@ -1551,16 +1555,17 @@ export async function callMcpTool(
         return service.createLinkableMemory(sessionId, {
           tldr: asString(args.tldr, 'tldr is required'),
           content: asStringValue(args.content, 'content is required'),
-          ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_KINDS, 'kind') } : {}),
+          ...asNoteInput(args),
         });
       }
       case 'memory_update': {
         const sessionId = requireCallerSession(authContext, 'memory_update');
-        const updates: { tldr?: string; content?: string; kind?: MemoryKind } = {};
+        const updates: UpdateMemoryInput = asNoteInput(args);
         if (args.tldr !== undefined) updates.tldr = asString(args.tldr, 'tldr must be a non-empty string');
         if (args.content !== undefined) updates.content = asStringValue(args.content, 'content must be a string');
-        if (args.kind !== undefined) updates.kind = asEnum(args.kind, MEMORY_KINDS, 'kind');
-        if (Object.keys(updates).length === 0) throw new Error('Provide tldr and/or content to update');
+        if (Object.keys(updates).length === 0) {
+          throw new Error('Provide at least one of tldr, content, kind, evidence, scope, revisitWhen, files');
+        }
         const expectedUpdatedAt = args.expectedUpdatedAt === undefined
           ? undefined
           : asFiniteNumber(args.expectedUpdatedAt, 'expectedUpdatedAt must be a finite number');
@@ -1583,15 +1588,15 @@ export async function callMcpTool(
           regex,
           includeDormant: true,
           limit: MEMORY_SEARCH_LIMIT,
-          ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_KINDS, 'kind') } : {}),
+          ...(args.kind !== undefined ? { kind: asEnum(args.kind, MEMORY_READ_KINDS, 'kind') } : {}),
         });
       }
       case 'memory_graph': {
         const sessionId = requireCallerSession(authContext, 'memory_graph');
-        return requireResult(
+        return viewTraversal(requireResult(
           service.graphMemory(sessionId, asString(args.rootId, 'rootId is required'), asGraphDepth(args.graphDepth)),
           `Memory not found: ${String(args.rootId)}`,
-        );
+        ));
       }
       case 'memory_export': {
         const sessionId = requireCallerSession(authContext, 'memory_export');

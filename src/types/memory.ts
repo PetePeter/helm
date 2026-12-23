@@ -10,16 +10,32 @@ export interface MemoryAttachment {
 
 export type MemoryAttachmentMetadata = MemoryAttachment;
 
-export const MEMORY_KINDS = ['idea'] as const;
+/** The one list of note kinds. What each kind demands: `memory-kind-policy.ts`. */
+export const MEMORY_KINDS = ['fact', 'guess', 'idea', 'deadend'] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+/** How a record without a kind reads. Never stored, so it can not be set. */
+export const UNCHECKED_KIND = 'unchecked';
+export const MEMORY_READ_KINDS = [...MEMORY_KINDS, UNCHECKED_KIND] as const;
+export type MemoryReadKind = (typeof MEMORY_READ_KINDS)[number];
 
 export function isMemoryKind(value: unknown): value is MemoryKind {
   return typeof value === 'string' && MEMORY_KINDS.includes(value as MemoryKind);
 }
 
+export function readKind(record: { kind?: MemoryReadKind }): MemoryReadKind {
+  return record.kind ?? UNCHECKED_KIND;
+}
+
+/** Why a note is believed: a short quote and where it came from. */
+export interface MemoryEvidence {
+  quote: string;
+  source: string;
+}
+
 /**
- * Stored record fields this version does not know, written back on every save.
- * Keyed by a symbol so that copies carry them while JSON and IPC leave them
+ * Stored record fields this version does not know or cannot read, written back
+ * on every save until an update sets them. Keyed by a symbol so that copies carry them while JSON and IPC leave them
  * out: they belong to the file and never reach an MCP reply or the renderer.
  */
 export const UNKNOWN_MEMORY_FIELDS = Symbol('unknown memory fields');
@@ -57,7 +73,9 @@ export interface MemoryRecord {
    * context loss, not importance. Breadth is one vote per session.
    */
   recallSessionCount?: number;
-  /** Dedupes the counter above; the last session to have read the record. */
+  /** Dedupes the counter above: every session it counted since this list exists. */
+  recallSessionIds?: string[];
+  /** The last session counted. Older versions dedupe by this alone. */
   lastRecallSessionId?: string;
   /** Forgotten but not erased: hidden from recall, restored by being read. */
   dormantSince?: number;
@@ -71,14 +89,42 @@ export interface MemoryRecord {
    * detail and at child summaries — a struct with a description and pointers.
    */
   summary?: boolean;
-  /** An observation that may be developed into project knowledge. */
+  /** Absent reads as "unchecked": nobody said what this is, or why to believe it. */
   kind?: MemoryKind;
+  evidence?: MemoryEvidence;
+  /** Where the note applies. */
+  scope?: string;
+  /** When it is worth trying again. */
+  revisitWhen?: string;
+  /** Project-relative paths, forward slashes. */
+  files?: string[];
+  /**
+   * The last check: stamped by Helm from the calling session, never from its
+   * arguments. `planId` and `sessionId` above stay the note's creators.
+   */
+  verifiedAt?: number;
+  verifiedByPlanId?: string;
+  verifiedBySessionId?: string;
   attachments: MemoryAttachment[];
   [UNKNOWN_MEMORY_FIELDS]?: Record<string, unknown>;
 }
 
+/** What lists and search hits say about a note; the evidence quote takes a full read. */
+export interface MemoryNoteDetails
+  extends Pick<MemoryRecord, 'scope' | 'revisitWhen' | 'files' | 'planId' | 'sessionId'
+    | 'verifiedAt' | 'verifiedByPlanId' | 'verifiedBySessionId'> {
+  kind: MemoryReadKind;
+  evidenceSource?: string;
+}
+
+/**
+ * A record as the memory tools return it: the kind is always spelled out, and
+ * the list of readers, which only grows, is left to its count.
+ */
+export type MemoryView = Omit<MemoryRecord, 'kind' | 'recallSessionIds'> & { kind: MemoryReadKind };
+
 /** Renderer-safe list item; durable content is fetched only when selected. */
-export interface MemorySummary {
+export interface MemorySummary extends MemoryNoteDetails {
   id: string;
   tldr: string;
   createdAt: number;
@@ -89,7 +135,6 @@ export interface MemorySummary {
   dormantSince?: number;
   agentRun?: boolean;
   summary?: boolean;
-  kind?: MemoryKind;
   attachmentCount: number;
 }
 
@@ -110,7 +155,9 @@ export interface MemoryListOptions {
   order?: 'asc' | 'desc';
   /** Re-admit dormant memories — hidden from recall unless asked for. */
   includeDormant?: boolean;
-  kind?: MemoryKind;
+  kind?: MemoryReadKind;
+  /** Notes this plan created or was the last to verify. */
+  planId?: string;
 }
 
 /**
@@ -157,10 +204,10 @@ export interface MemoryTraversal {
  * A linked memory as `memory_get` reports it: enough to decide whether to
  * fetch it, without paying for its content.
  */
-export type MemoryNeighbour = Pick<MemoryRecord, 'id' | 'tldr'>;
+export type MemoryNeighbour = Pick<MemoryView, 'id' | 'tldr' | 'kind'>;
 
 export interface MemoryRecallEntry extends Omit<MemoryTraversalEntry, 'record'> {
-  record?: MemoryRecord | MemoryNeighbour;
+  record?: MemoryView | MemoryNeighbour;
 }
 
 /** A traversal whose root is whole and whose neighbours are `MemoryNeighbour`s. */
@@ -174,13 +221,13 @@ export const MEMORY_SEARCH_LIMIT = 5;
 export interface MemorySearchOptions {
   regex?: boolean;
   includeDormant?: boolean;
-  kind?: MemoryKind;
+  kind?: MemoryReadKind;
   /** Keep only the best N hits. Absent = every match. */
   limit?: number;
 }
 
 /** One match: what it is, how well it matched and whose it is. Never its content. */
-export interface MemorySearchHit {
+export interface MemorySearchHit extends MemoryNoteDetails {
   id: string;
   tldr: string;
   score: number;
@@ -214,11 +261,28 @@ export interface MemoryAttachmentTempFile {
 
 export function cloneMemoryState(state: MemoryState): MemoryState {
   return {
-    records: state.records.map((record) => ({
-      ...record,
-      attachments: record.attachments.map((attachment) => ({ ...attachment })),
-    })),
+    records: state.records.map(cloneMemoryRecord),
     edges: state.edges.map((edge) => ({ ...edge })),
+  };
+}
+
+export function toMemoryView(record: MemoryRecord): MemoryView {
+  const { recallSessionIds: _readers, ...view } = record;
+  return { ...view, kind: readKind(record) };
+}
+
+export function toNoteDetails(record: MemoryRecord): MemoryNoteDetails {
+  return {
+    kind: readKind(record),
+    ...(record.evidence ? { evidenceSource: record.evidence.source } : {}),
+    ...(record.scope !== undefined ? { scope: record.scope } : {}),
+    ...(record.revisitWhen !== undefined ? { revisitWhen: record.revisitWhen } : {}),
+    ...(record.files ? { files: [...record.files] } : {}),
+    ...(record.sessionId !== undefined ? { sessionId: record.sessionId } : {}),
+    ...(record.planId !== undefined ? { planId: record.planId } : {}),
+    ...(record.verifiedAt !== undefined ? { verifiedAt: record.verifiedAt } : {}),
+    ...(record.verifiedByPlanId !== undefined ? { verifiedByPlanId: record.verifiedByPlanId } : {}),
+    ...(record.verifiedBySessionId !== undefined ? { verifiedBySessionId: record.verifiedBySessionId } : {}),
   };
 }
 
@@ -236,7 +300,7 @@ export function toMemorySummary(record: MemoryRecord): MemorySummary {
     ...(record.dormantSince !== undefined ? { dormantSince: record.dormantSince } : {}),
     ...(record.agentRun ? { agentRun: true } : {}),
     ...(record.summary ? { summary: true } : {}),
-    ...(record.kind ? { kind: record.kind } : {}),
+    ...toNoteDetails(record),
     attachmentCount: record.attachments.length,
   };
 }
@@ -244,9 +308,30 @@ export function toMemorySummary(record: MemoryRecord): MemorySummary {
 export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
   return {
     ...record,
+    ...(record.evidence ? { evidence: { ...record.evidence } } : {}),
+    ...(record.files ? { files: [...record.files] } : {}),
+    ...(record.recallSessionIds ? { recallSessionIds: [...record.recallSessionIds] } : {}),
     attachments: record.attachments.map((attachment) => ({ ...attachment })),
   };
 }
+
+/**
+ * The shape each note field must have, shared by loading and saving. Shape
+ * only: what a kind demands is asked when a note is written, never when it is
+ * read, so a rule can change without making a store unreadable.
+ */
+export const NOTE_FIELD_SHAPES = {
+  evidence: (value) => typeof value === 'object' && value !== null
+    && isFilledString((value as MemoryEvidence).quote) && isFilledString((value as MemoryEvidence).source),
+  scope: isFilledString,
+  revisitWhen: isFilledString,
+  files: isFilledStringList,
+  verifiedAt: isDate,
+  verifiedByPlanId: isFilledString,
+  verifiedBySessionId: isFilledString,
+} satisfies Partial<Record<keyof MemoryRecord, (value: unknown) => boolean>>;
+export type NoteField = keyof typeof NOTE_FIELD_SHAPES;
+export const NOTE_FIELDS = Object.keys(NOTE_FIELD_SHAPES) as NoteField[];
 
 export function validateMemoryState(state: MemoryState): void {
   if (!state || !Array.isArray(state.records) || !Array.isArray(state.edges)) {
@@ -277,6 +362,14 @@ export function validateMemoryState(state: MemoryState): void {
     }
     if (record.kind === 'idea' && !record.projectId) {
       throw new Error(`Idea memory ${record.id} must be project-scoped`);
+    }
+    for (const field of NOTE_FIELDS) {
+      if (record[field] !== undefined && !NOTE_FIELD_SHAPES[field](record[field])) {
+        throw new Error(`Memory ${record.id} has an invalid ${field}`);
+      }
+    }
+    if (record.recallSessionIds !== undefined && !isFilledStringList(record.recallSessionIds)) {
+      throw new Error(`Memory ${record.id} has an invalid recallSessionIds`);
     }
     for (const field of ['projectId', 'planId', 'lastRecallSessionId'] as const) {
       const value = record[field];
@@ -333,6 +426,19 @@ function validateMemoryAttachment(attachment: MemoryAttachment, memoryId: string
     throw new Error(`Attachment ${attachment.id} has an invalid SHA-256 hash`);
   }
   if (!isFiniteNumber(attachment.createdAt)) throw new Error(`Attachment ${attachment.id} has an invalid timestamp`);
+}
+
+function isFilledString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+export function isFilledStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isFilledString);
+}
+
+/** A finite number can still lie outside what a Date holds, and formatting that throws. */
+function isDate(value: unknown): value is number {
+  return typeof value === 'number' && !Number.isNaN(new Date(value).getTime());
 }
 
 function isFiniteNumber(value: unknown): value is number {

@@ -1,4 +1,4 @@
-import type { MemoryTraversal, MemoryTraversalEntry } from '../types/memory.js';
+import { NOTE_FIELDS, type MemoryRecord, type MemoryTraversal, type MemoryTraversalEntry } from '../types/memory.js';
 
 export class MemoryExporter {
   static toMarkdown(traversal: MemoryTraversal): string {
@@ -16,6 +16,8 @@ export class MemoryExporter {
       if (entry.status === 'record' && entry.record) {
         output.push('### TL;DR', '', escapeMarkdown(entry.record.tldr), '');
         output.push('### Content', '', entry.record.content, '');
+        const note = noteLines(entry.record);
+        if (note.length > 0) output.push('### Note', '', ...note, '');
         if (entry.record.attachments.length > 0) {
           output.push('### Attachments', '');
           for (const attachment of entry.record.attachments) {
@@ -62,9 +64,28 @@ function toEntryDto(entry: MemoryTraversalEntry): MemoryTraversalEntry {
       content: entry.record.content,
       createdAt: entry.record.createdAt,
       updatedAt: entry.record.updatedAt,
+      ...(entry.record.planId ? { planId: entry.record.planId } : {}),
+      ...(entry.record.kind ? { kind: entry.record.kind } : {}),
+      ...Object.fromEntries(NOTE_FIELDS.flatMap((field) => {
+        const value = entry.record![field];
+        return value === undefined ? [] : [[field, value]];
+      })),
       attachments: entry.record.attachments.map((attachment) => ({ ...attachment })),
     } } : {}),
   };
+}
+
+/** Kind, evidence and the rest, for the records that have them. */
+function noteLines(record: MemoryRecord): string[] {
+  return [
+    ...(record.kind ? [`- Kind: ${record.kind}`] : []),
+    ...(record.evidence ? [`- Evidence: ${escapeMarkdown(record.evidence.quote)} (${escapeMarkdown(record.evidence.source)})`] : []),
+    ...(record.scope ? [`- Applies to: ${escapeMarkdown(record.scope)}`] : []),
+    ...(record.revisitWhen ? [`- Try again when: ${escapeMarkdown(record.revisitWhen)}`] : []),
+    ...(record.files ? [`- Files: ${record.files.map((file) => `\`${escapeCode(file)}\``).join(', ')}`] : []),
+    ...(record.verifiedAt !== undefined ? [`- Last verified: ${new Date(record.verifiedAt).toISOString()}`] : []),
+    ...(record.verifiedByPlanId ? [`- Verified by plan: \`${escapeCode(record.verifiedByPlanId)}\``] : []),
+  ];
 }
 
 function escapeMarkdown(value: string): string {

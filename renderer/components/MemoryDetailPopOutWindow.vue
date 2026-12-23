@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppButton from './common/AppButton.vue';
+import MemoryNoteDetails from './panels/MemoryNoteDetails.vue';
 import type { MemoryRecord } from '../../src/types/memory.js';
 
 defineProps<{
@@ -13,6 +14,7 @@ const emit = defineEmits<{
   delete: [];
   openAttachment: [id: string];
   deleteAttachment: [id: string];
+  openPlan: [planId: string];
 }>();
 </script>
 
@@ -32,6 +34,7 @@ const emit = defineEmits<{
           <span>Created: {{ new Date(record.createdAt).toLocaleString() }}</span>
           <span>Updated: {{ new Date(record.updatedAt).toLocaleString() }}</span>
         </div>
+        <MemoryNoteDetails :record="record" @open-plan="(planId) => emit('openPlan', planId)" />
         <pre class="memory-detail-content">{{ record.content }}</pre>
         <section v-if="neighbors.length > 0" class="memory-detail-section">
           <h3>Neighbors</h3>
