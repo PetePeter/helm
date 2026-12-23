@@ -157,5 +157,5 @@ three cases are covered without the caller reasoning about them.
   exactly one, computed not curated.
 - **Drafts** — per-session prompt memos.
 - **Directory Plans** — per-directory DAG of work items.
-- **Recycle Bin** — the 30-day store of closed recoverable sessions; runtime groups
+- **Recycle Bin** — the 3-day store of closed recoverable sessions; runtime groups
   *tag* bin entries but are a separate concern.

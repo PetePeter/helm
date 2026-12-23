@@ -2,7 +2,7 @@
 /**
  * RecycleBinModal.vue — restore or forget closed, recoverable sessions.
  *
- * Sessions closed while carrying a cliSessionName land here (30-day window).
+ * Sessions closed while carrying a cliSessionName land here (3-day window).
  * Entries render as a nested, collapsible, searchable tree:
  *   Project ▸ Runtime Group ▸ Folder ▸ sessions
  * Ungrouped folders sit at the project's child level (no group wrapper). Every
@@ -75,8 +75,8 @@ function onToggle(kind: TreeNodeKind, key: string, event: Event): void {
 const shownCount = computed(() => tree.value.reduce((sum, p) => sum + p.count, 0));
 const countLabel = computed(() =>
   query.value.trim()
-    ? `${shownCount.value} shown · last 30 days`
-    : `${entries.value.length} recoverable · last 30 days`,
+    ? `${shownCount.value} shown · last 3 days`
+    : `${entries.value.length} recoverable · last 3 days`,
 );
 
 function relativeClosed(ms: number): string {

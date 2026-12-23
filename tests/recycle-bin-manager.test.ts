@@ -12,14 +12,19 @@ import { BUILTIN_SHELL_CLI_TYPE, type SessionInfo, type SessionRemovedEvent } fr
 let diskStore: RecycleBinEntry[] = [];
 let diskPurges: RecycleBinPurgeJob[] = [];
 let failDurableSave = false;
-vi.mock('../src/session/recycle-bin-persistence.js', () => ({
-  RECYCLE_BIN_WINDOW_MS: 7 * 24 * 60 * 60 * 1000,
-  saveRecycleBin: (entries: RecycleBinEntry[], _file?: string, pendingPurges: RecycleBinPurgeJob[] = [], requireDurable = false) => {
-    if (failDurableSave && requireDurable) throw new Error('disk failure');
-    diskStore = [...entries]; diskPurges = [...pendingPurges];
-  },
-  loadRecycleBinState: () => ({ entries: [...diskStore], pendingPurges: [...diskPurges] }),
-}));
+vi.mock('../src/session/recycle-bin-persistence.js', async () => {
+  const persistence = await vi.importActual<typeof import('../src/session/recycle-bin-persistence.js')>(
+    '../src/session/recycle-bin-persistence.js',
+  );
+  return {
+    RECYCLE_BIN_WINDOW_MS: persistence.RECYCLE_BIN_WINDOW_MS,
+    saveRecycleBin: (entries: RecycleBinEntry[], _file?: string, pendingPurges: RecycleBinPurgeJob[] = [], requireDurable = false) => {
+      if (failDurableSave && requireDurable) throw new Error('disk failure');
+      diskStore = [...entries]; diskPurges = [...pendingPurges];
+    },
+    loadRecycleBinState: () => ({ entries: [...diskStore], pendingPurges: [...diskPurges] }),
+  };
+});
 
 const {
   RecycleBinManager,
@@ -77,7 +82,7 @@ describe('RecycleBinManager', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it('prunes entries older than the 7-day window using the injected clock', () => {
+  it('prunes entries older than the 3-day window using the injected clock', () => {
     const fixedNow = 1_700_000_000_000;
     manager = new RecycleBinManager(() => fixedNow);
 
@@ -87,6 +92,27 @@ describe('RecycleBinManager', () => {
     const ids = manager.list().map(e => e.sessionId);
     expect(ids).toContain('fresh');
     expect(ids).not.toContain('stale');
+  });
+
+  it('keeps a session just under 3 days restorable and queues one just over at runtime', () => {
+    const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+    expect(RECYCLE_BIN_WINDOW_MS).toBe(threeDaysMs);
+    const now = 1_700_000_000_000;
+    manager = new RecycleBinManager(() => now);
+
+    const justUnder = manager.append(makeEntry({
+      sessionId: 'just-under',
+      closedAt: now - RECYCLE_BIN_WINDOW_MS + 1,
+    }));
+    const justOver = manager.append(makeEntry({
+      sessionId: 'just-over',
+      closedAt: now - RECYCLE_BIN_WINDOW_MS - 1,
+    }));
+
+    expect(manager.beginRestore(justUnder.id)?.sessionId).toBe('just-under');
+    expect(manager.beginRestore(justOver.id)).toBeNull();
+    expect(manager.pendingPurgeJobs().map(job => [job.entry.sessionId, job.kind]))
+      .toContainEqual(['just-over', 'expired']);
   });
 
   it('retains expired disk entries and pending jobs during startup orphan pruning', () => {

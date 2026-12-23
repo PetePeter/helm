@@ -43,11 +43,11 @@ Distinct from:
 Artifacts belong to a single session, keyed by its hub `sessionId`. Their fate
 follows the session's **recoverability**:
 
-- **Recoverable close** (session carried a `cliSessionName` → goes to the recycle bin): the `session:removed` listener **keeps** the artifacts under the same id. They live alongside the bin entry for its 30-day window.
+- **Recoverable close** (session carried a `cliSessionName` → goes to the recycle bin): the `session:removed` listener **keeps** the artifacts under the same id. They live alongside the bin entry for its 3-day window.
 - **Restore** reuses the session's **original id**, so the preserved artifacts come straight back attached, with no re-keying. One `recycleBin:restore` call resolves the owning profile, validates its project cwd, spawns, and removes the entry only after success; a failed spawn leaves the entry and artifacts intact for retry.
-- **Forget** (delete one bin entry) clears that entry's artifacts; **Empty** clears every binned entry's artifacts. An entry that **expires** past the 30-day window at runtime fires `recycle-bin:expired` and its artifacts are cleared then too (not only at startup).
+- **Forget** (delete one bin entry) clears that entry's artifacts; **Empty** clears every binned entry's artifacts. An entry that **expires** past the 3-day window at runtime fires `recycle-bin:expired` and its artifacts are cleared then too (not only at startup).
 - **Non-recoverable / ephemeral close** (no bin entry): the listener clears the artifacts immediately.
-- **Startup reclamation**: `pruneOrphanArtifacts` drops any stored artifact whose session is neither live nor in the bin — crash orphans, or a bin entry that expired past the 30-day window.
+- **Startup reclamation**: `pruneOrphanArtifacts` drops any stored artifact whose session is neither live nor in the bin — crash orphans, or a bin entry that expired past the 3-day window.
 - Nothing leaves the session except an explicit **Export** to a user-chosen file.
 
 Persisted per session under the profile config dir — see [Storage](#storage). Sessions with zero artifacts have no folder.
@@ -325,7 +325,7 @@ in-memory `ArtifactTempRegistry`. It is deleted when that session goes away:
 | Trigger | Effect |
 |---|---|
 | `session:removed` (any close, recoverable or not) | Drains that session's temp copies. A restore re-opens artifacts from the store, never from these files. |
-| Recycle-bin **Forget** / **Empty** / 30-day expiry | Drains the binned session's temp copies alongside its artifacts. |
+| Recycle-bin **Forget** / **Empty** / 3-day expiry | Drains the binned session's temp copies alongside its artifacts. |
 | App startup (`cleanupWorkTempFiles`) | Backstop only — sweeps anything a crash or a quit-with-open-sessions stranded, including legacy names with no session id. |
 
 Deletion goes through `forceDeleteTempFile`, which clears the `0o444` bit before

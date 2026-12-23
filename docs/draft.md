@@ -133,7 +133,7 @@ The pad belongs to the Helm session id, not to the CLI's conversation.
 | Switch CLI | The replacement session gets a **copy**; the closed source keeps its own for a restore |
 | Clone, or Switch CLI that leaves the source open (`closeSource: false`, locked source) | The new session starts **empty**: two live sessions never share or fork a pad |
 | Close to the [recycle bin](recycle-bin.md) | Kept; back on restore |
-| Forget, Empty, 30-day expiry | Deleted |
+| Forget, Empty, 3-day expiry | Deleted |
 | Close of a session that cannot be restored | Deleted |
 | Crash that skipped the cleanup | Reclaimed at the next start (`pruneOrphans`: kept only for live and binned sessions) |
 

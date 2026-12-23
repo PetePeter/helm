@@ -13,7 +13,7 @@ import type { RecycleBinEntry, RecycleBinPurgeJob } from '../types/recycle-bin.j
 import { atomicWriteFileSync, isRecord } from './persistence-utils.js';
 
 /** Retention window: entries older than this (by closedAt) leave the visible list. */
-export const RECYCLE_BIN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const RECYCLE_BIN_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 
 export interface RecycleBinState {
   entries: RecycleBinEntry[];

@@ -22,7 +22,7 @@ Sequences group related plans into lanes. Use each sequence's mission statement 
 ## Recycle-bin search and restore
 
 `recycle_bin_search` searches recoverable sessions from the caller's profile during
-the rolling 7-day window. Optional `query` matches name, working directory, project,
+the rolling 3-day window. Optional `query` matches name, working directory, project,
 or mission text; `dirPath` and `cliType` filter exactly. Results include the entry id,
 saved display name, CLI type, directory, project/group metadata, close time, and
 mission text. CLI resume credentials are never returned. The default result limit is

@@ -47,16 +47,17 @@ describe('recycle-bin persistence', () => {
     expect(loaded[0].cliSessionName).toBe('a1b2c3d4-e5f6-7890-abcd-ef0123456789');
   });
 
-  it('filters out entries older than the 7-day window on load', () => {
+  it('keeps entries just under 3 days and filters entries just over on load', () => {
     const now = Date.now();
+    expect(RECYCLE_BIN_WINDOW_MS).toBe(3 * 24 * 60 * 60 * 1000);
     saveRecycleBin([
-      entry({ id: 'fresh', closedAt: now - 1000 }),
-      entry({ id: 'stale', closedAt: now - RECYCLE_BIN_WINDOW_MS - 5000 }),
+      entry({ id: 'just-under', closedAt: now - RECYCLE_BIN_WINDOW_MS + 60_000 }),
+      entry({ id: 'just-over', closedAt: now - RECYCLE_BIN_WINDOW_MS - 60_000 }),
     ], RECYCLE_BIN_FILE);
 
     const ids = loadRecycleBin(RECYCLE_BIN_FILE).map(e => e.id);
-    expect(ids).toContain('fresh');
-    expect(ids).not.toContain('stale');
+    expect(ids).toContain('just-under');
+    expect(ids).not.toContain('just-over');
   });
 
   it('round-trips pending purge jobs and retains expired entries for startup pruning', () => {

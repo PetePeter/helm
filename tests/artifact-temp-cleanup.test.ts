@@ -53,13 +53,18 @@ vi.mock('../src/utils/app-paths.js', async (importOriginal) => ({
 
 let diskStore: RecycleBinEntry[] = [];
 let diskPurges: RecycleBinPurgeJob[] = [];
-vi.mock('../src/session/recycle-bin-persistence.js', () => ({
-  RECYCLE_BIN_WINDOW_MS: 7 * 24 * 60 * 60 * 1000,
-  saveRecycleBin: (entries: RecycleBinEntry[], _file?: string, pendingPurges: RecycleBinPurgeJob[] = []) => {
-    diskStore = [...entries]; diskPurges = [...pendingPurges];
-  },
-  loadRecycleBinState: () => ({ entries: [...diskStore], pendingPurges: [...diskPurges] }),
-}));
+vi.mock('../src/session/recycle-bin-persistence.js', async () => {
+  const persistence = await vi.importActual<typeof import('../src/session/recycle-bin-persistence.js')>(
+    '../src/session/recycle-bin-persistence.js',
+  );
+  return {
+    RECYCLE_BIN_WINDOW_MS: persistence.RECYCLE_BIN_WINDOW_MS,
+    saveRecycleBin: (entries: RecycleBinEntry[], _file?: string, pendingPurges: RecycleBinPurgeJob[] = []) => {
+      diskStore = [...entries]; diskPurges = [...pendingPurges];
+    },
+    loadRecycleBinState: () => ({ entries: [...diskStore], pendingPurges: [...diskPurges] }),
+  };
+});
 
 const { artifactTempFileName, ARTIFACT_TEMP_PREFIX } =
   await import('../src/session/artifact-temp-file.js');
@@ -70,7 +75,7 @@ const { setupRecycleBinHandlers } = await import('../src/electron/ipc/recycle-bi
 const { RecycleBinPurgeMaintenance } = await import('../src/electron/recycle-bin-purge-maintenance.js');
 const { cleanupWorkTempFiles } = await import('../src/electron/ipc/system-handlers.js');
 const { ArtifactManager } = await import('../src/session/artifact-manager.js');
-const { RecycleBinManager, recordRemovedSession } = await import('../src/session/recycle-bin-manager.js');
+const { RECYCLE_BIN_WINDOW_MS, RecycleBinManager, recordRemovedSession } = await import('../src/session/recycle-bin-manager.js');
 const { SessionManager } = await import('../src/session/manager.js');
 import type { ArtifactAttachmentManager } from '../src/session/artifact-attachment-manager.js';
 
@@ -297,7 +302,7 @@ describe('recycle-bin handlers drain artifact temps', () => {
     binSession(bin, 's1', nowVal);
     expect(fs.existsSync(t1)).toBe(true);
 
-    nowVal += 7 * 24 * 60 * 60 * 1000 + 1;
+    nowVal += RECYCLE_BIN_WINDOW_MS + 1;
     binSession(bin, 's2', nowVal); // append prunes the aged-out entry and fires expired
 
     expect(fs.existsSync(t1)).toBe(true);

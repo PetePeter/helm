@@ -1,7 +1,7 @@
 # Recycle Bin (closed recoverable sessions)
 
 Closing a session that carried a `cliSessionName` (its CLI-internal resume UUID)
-snapshots it into a rolling **7-day** bin instead of losing it. Restoring reuses the
+snapshots it into a rolling **3-day** bin instead of losing it. Restoring reuses the
 normal spawn-with-resume flow, so a recovered session is indistinguishable from one
 resumed at startup.
 
@@ -16,7 +16,7 @@ effectively unreachable, even though nothing had actually been deleted.
 Ephemeral sessions (no `cliSessionName`) have nothing to come back to, so they are
 **never** recorded — a bin full of unrestorable rows is worse than no bin.
 
-The visible list is limited to the 7-day window. Expired entries remain in the
+The visible list is limited to the 3-day window. Expired entries remain in the
 persisted state until startup maintenance has queued their cleanup. Startup
 orphan retention includes every persisted bin entry and pending purge job, so
 recoverable data stays protected until its owning profile queue cleans it.
@@ -29,7 +29,7 @@ graph TB
         SR["session:removed<br/>(handlers.ts)"]
         RRS["recordRemovedSession()<br/>bookmark dir + append entry"]
         RBM["RecycleBinManager<br/>EventEmitter · injectable clock<br/>append/list/count/peek/forget/empty"]
-        RBP["recycle-bin-persistence<br/>recycle-bin.yaml · 7d prune"]
+        RBP["recycle-bin-persistence<br/>recycle-bin.yaml · 3-day prune"]
         RBQ["RecycleBinPurgeMaintenance<br/>one fixed-store queue per profile"]
         RBH["recycle-bin-handlers<br/>4 IPC channels"]
         RBR["profile-runtime-routing<br/>shared atomic restorer"]
@@ -62,7 +62,7 @@ graph TB
 ## MCP tools
 
 `recycle_bin_search` reads only the caller's profile and returns entries from the
-rolling 7-day window. It can match name, working directory, project, and mission
+rolling 3-day window. It can match name, working directory, project, and mission
 text, with optional exact directory and CLI filters. Results include the saved
 name and grouping metadata but never the CLI resume credentials.
 
@@ -174,7 +174,7 @@ is eventually reclaimed even if the app exits while a purge is pending.
 | Shape | `{ entries: [...], pendingPurges: [{ entry, kind }] }` (legacy `{ entries }` remains readable) |
 | Write | Small synchronous `atomicWriteFileSync`; expiry queue intent and restore removal must save before memory changes |
 | Load | Validates entries and pending jobs; expired entries stay available for startup pruning |
-| Retention | `RECYCLE_BIN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000` |
+| Retention | `RECYCLE_BIN_WINDOW_MS = 3 * 24 * 60 * 60 * 1000` |
 | Ordering | In-memory newest-first (`unshift`); `list()` re-sorts by `closedAt` descending |
 | Clock | Injectable `now: () => number` for deterministic retention tests |
 
@@ -239,7 +239,7 @@ buildRecycleTree(entries, resolveProject, query)
   restarts (`renderer/tree-collapse-state.ts` — expanded ids only, in
   `localStorage`, namespaced per level so a project and a folder can share a key).
 - The search box filters across name / CLI / path and auto-hides emptied levels; the
-  header count switches to **"N shown · last 7 days"**.
+  header count switches to **"N shown · last 3 days"**.
 - Rows show name + a plain-text CLI badge, the full working-dir path (tooltip +
   ellipsis), an optional runtime-group chip, and
   `closed Xm ago · yyyy/mm/dd HH:mm`.

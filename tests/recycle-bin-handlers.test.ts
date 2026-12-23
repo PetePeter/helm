@@ -25,21 +25,26 @@ vi.mock('electron', () => ({
 let diskStore: RecycleBinEntry[] = [];
 let diskPurges: RecycleBinPurgeJob[] = [];
 let failDurableSave = false;
-vi.mock('../src/session/recycle-bin-persistence.js', () => ({
-  RECYCLE_BIN_WINDOW_MS: 7 * 24 * 60 * 60 * 1000,
-  saveRecycleBin: (entries: RecycleBinEntry[], _file?: string, pendingPurges: RecycleBinPurgeJob[] = [], requireDurable = false) => {
-    if (failDurableSave && requireDurable) throw new Error('disk failure');
-    diskStore = [...entries]; diskPurges = [...pendingPurges];
-  },
-  loadRecycleBinState: () => ({ entries: [...diskStore], pendingPurges: [...diskPurges] }),
-}));
+vi.mock('../src/session/recycle-bin-persistence.js', async () => {
+  const persistence = await vi.importActual<typeof import('../src/session/recycle-bin-persistence.js')>(
+    '../src/session/recycle-bin-persistence.js',
+  );
+  return {
+    RECYCLE_BIN_WINDOW_MS: persistence.RECYCLE_BIN_WINDOW_MS,
+    saveRecycleBin: (entries: RecycleBinEntry[], _file?: string, pendingPurges: RecycleBinPurgeJob[] = [], requireDurable = false) => {
+      if (failDurableSave && requireDurable) throw new Error('disk failure');
+      diskStore = [...entries]; diskPurges = [...pendingPurges];
+    },
+    loadRecycleBinState: () => ({ entries: [...diskStore], pendingPurges: [...diskPurges] }),
+  };
+});
 
 vi.mock('../src/utils/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { RecycleBinManager } = await import('../src/session/recycle-bin-manager.js');
+const { RECYCLE_BIN_WINDOW_MS, RecycleBinManager } = await import('../src/session/recycle-bin-manager.js');
 const { ArtifactManager } = await import('../src/session/artifact-manager.js');
 const { DraftManager } = await import('../src/session/draft-manager.js');
 const { TodoManager } = await import('../src/session/todo-manager.js');
@@ -194,7 +199,7 @@ describe('recycle-bin handlers — artifact lifecycle', () => {
     diskStore = [{
       id: 'expired', sessionId: 's-old', name: 'claude', cliType: 'claude-code',
       workingDir: 'X:\\work', cliSessionName: 'old-uuid',
-      closedAt: now - 7 * 24 * 60 * 60 * 1000 - 1,
+      closedAt: now - RECYCLE_BIN_WINDOW_MS - 1,
     }];
     diskPurges = [];
     const startupBin = new RecycleBinManager(() => now);
@@ -231,7 +236,7 @@ describe('recycle-bin handlers — artifact lifecycle', () => {
     });
     expect(art.count('s1')).toBe(1);
 
-    nowVal += 7 * 24 * 60 * 60 * 1000 + 1;
+    nowVal += RECYCLE_BIN_WINDOW_MS + 1;
     clockBin.append({
       sessionId: 's2', name: 'c', cliType: 'claude-code', workingDir: 'X:\\work',
       cliSessionName: 'u2', closedAt: nowVal,
@@ -328,7 +333,7 @@ describe('recycle-bin handlers: draft lifecycle', () => {
 
   it('an entry that ages out of the bin takes its pad with it after startup maintenance starts', async () => {
     binSession('s1');
-    nowVal += 7 * 24 * 60 * 60 * 1000 + 1;
+    nowVal += RECYCLE_BIN_WINDOW_MS + 1;
     binSession('s2');
 
     expect([...files.keys()]).toEqual(['s1', 's2']);

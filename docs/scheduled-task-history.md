@@ -146,4 +146,4 @@ and silently mutating it from a history view would be a surprise.
 
 - **Scheduled Tasks** themselves (`ScheduledTaskManager`, `scheduled-tasks.yaml`) —
   the live, mutable list of what *will* run.
-- **Recycle Bin** — closed sessions, 30-day window, restorable.
+- **Recycle Bin** — closed sessions, 3-day window, restorable.

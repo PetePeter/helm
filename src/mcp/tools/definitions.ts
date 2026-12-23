@@ -798,7 +798,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'recycle_bin_search',
     title: 'Search Recycle Bin',
-    description: 'Search recoverable sessions from your profile within the rolling 7-day window. Returns saved names and project/group metadata, never CLI resume credentials.',
+    description: 'Search recoverable sessions from your profile within the rolling 3-day window. Returns saved names and project/group metadata, never CLI resume credentials.',
     inputSchema: {
       type: 'object',
       properties: {

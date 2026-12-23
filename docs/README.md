@@ -42,7 +42,7 @@
 | [chat-tab.md](chat-tab.md) | Desktop Chat pane — top-level session threads, origin tags, context header, and broker fan-out |
 | [factory-pane.md](factory-pane.md) | Factory dock pane — the factory floor [board](factory-pane.md#board) (a band per SM, live work by stage, Queued/Done counters), pending-question banner, quota meters, settings, shared session menu, `openFactoryPane`; the Session List factory tree, All/Factory/Normal filter and collapsed chat reminder |
 | [runtime-groups.md](runtime-groups.md) | Custom cross-directory groups, exclusive membership, restore-to-group, drag/close flows |
-| [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 7-day rolling bin, restore-with-resume |
+| [recycle-bin.md](recycle-bin.md) | Closed recoverable sessions — 3-day rolling bin, restore-with-resume |
 | [session-freeze.md](session-freeze.md) | Prompt-cache staleness (one per-CLI cache timer: Default / Custom / Off), row fade + banners, freeze / auto-freeze, `session_set_frozen` |
 | [time-tracking.md](time-tracking.md) | Project time + CLI tokens — 5-minute You/AI slots, Statistics pane (Timesheet + Tokens + Estimates), per-folder token totals, JSONL + CSV |
 | [broadcast.md](broadcast.md) | One notice from the user to every root session — who gets it, desktop and phone contract, request ids, no-reply marker, chat history field |

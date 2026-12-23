@@ -1,35 +1,51 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadRecycleBinState, RECYCLE_BIN_WINDOW_MS, saveRecycleBin } from '../src/session/recycle-bin-persistence.js';
+import { RecycleBinManager } from '../src/session/recycle-bin-manager.js';
+import type { RecycleBinEntry } from '../src/types/recycle-bin.js';
 
-let diskEntries: Array<Record<string, unknown>> = [];
-let diskPurges: Array<Record<string, unknown>> = [];
+const tempDirectory = mkdtempSync(join(tmpdir(), 'helm-recycle-bin-startup-test-'));
+const recycleBinFile = join(tempDirectory, 'recycle-bin.yaml');
 
-vi.mock('../src/session/recycle-bin-persistence.js', () => ({
-  RECYCLE_BIN_WINDOW_MS: 30 * 24 * 60 * 60 * 1000,
-  loadRecycleBinState: vi.fn(() => ({ entries: [...diskEntries], pendingPurges: [...diskPurges] })),
-  saveRecycleBin: vi.fn((entries: Array<Record<string, unknown>>, _file?: string, pendingPurges: Array<Record<string, unknown>> = []) => {
-    diskEntries = [...entries]; diskPurges = [...pendingPurges];
-  }),
-}));
-
-import { RECYCLE_BIN_WINDOW_MS, RecycleBinManager } from '../src/session/recycle-bin-manager.js';
+function entry(id: string, sessionId: string, closedAt: number): RecycleBinEntry {
+  return {
+    id,
+    sessionId,
+    name: sessionId,
+    cliType: 'claude-code',
+    workingDir: 'C:\\recycle-bin-test',
+    cliSessionName: `resume-${sessionId}`,
+    closedAt,
+  };
+}
 
 describe('recycle-bin startup expiry', () => {
-  beforeEach(() => {
-    diskEntries = [];
-    diskPurges = [];
+  afterEach(() => {
+    rmSync(recycleBinFile, { force: true });
+    rmdirSync(tempDirectory);
   });
 
-  it('prunes persisted expired entries through the same expiry event used at runtime', () => {
-    const now = 2 * RECYCLE_BIN_WINDOW_MS;
-    diskEntries = [{ id: 'bin-old', sessionId: 's-old', closedAt: 0 }];
-    const manager = new RecycleBinManager(() => now);
+  it('keeps a just-under-3-day entry restorable and queues a just-over entry from the real file', () => {
+    expect(RECYCLE_BIN_WINDOW_MS).toBe(3 * 24 * 60 * 60 * 1000);
+    const now = 1_700_000_000_000;
+    const justUnder = entry('bin-under', 's-under', now - RECYCLE_BIN_WINDOW_MS + 1);
+    const justOver = entry('bin-over', 's-over', now - RECYCLE_BIN_WINDOW_MS - 1);
+    saveRecycleBin([justUnder, justOver], recycleBinFile);
+
+    const manager = new RecycleBinManager(() => now, recycleBinFile);
     const expired: string[] = [];
     manager.on('recycle-bin:expired', (entries) => expired.push(...entries.map((entry) => entry.sessionId)));
 
-    expect(manager.pruneExpired().map((entry) => entry.sessionId)).toEqual(['s-old']);
-    expect(expired).toEqual(['s-old']);
-    expect(manager.list()).toEqual([]);
-    expect(diskEntries).toEqual([]);
-    expect(diskPurges.map(job => (job as any).entry.sessionId)).toEqual(['s-old']);
+    expect(manager.list().map(value => value.sessionId)).toEqual(['s-under']);
+    expect(manager.beginRestore(justUnder.id)?.sessionId).toBe('s-under');
+    expect(manager.beginRestore(justOver.id)).toBeNull();
+    expect(manager.pruneExpired().map(value => value.sessionId)).toEqual(['s-over']);
+    expect(expired).toEqual(['s-over']);
+
+    const persisted = loadRecycleBinState(recycleBinFile);
+    expect(persisted.entries.map(value => value.sessionId)).toEqual(['s-under']);
+    expect(persisted.pendingPurges.map(job => job.entry.sessionId)).toEqual(['s-over']);
   });
 });

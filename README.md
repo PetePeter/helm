@@ -91,7 +91,7 @@ The desktop app ships for **Windows** (installer `.exe`) and **macOS** (universa
 - **Toast notifications** — In-app transient notifications for events like plan imports
 - **Incoming plan import** — CLI sessions can write plan files that Helm auto-imports with validation
 - **Artifact viewer** — Sessions publish readable markdown/HTML reports into an in-app panel, with versions, mermaid diagrams, and inline local images
-- **Recycle bin** — Closed recoverable sessions are kept 30 days in a searchable Project › Group › Folder tree, restorable with their resume id and artifacts
+- **Recycle bin** — Closed recoverable sessions are kept 3 days in a searchable Project › Group › Folder tree, restorable with their resume id and artifacts
 - **Runtime session groups** — Custom cross-directory groups alongside the folder groups, with drag-to-move and restore-to-group
 - **Memory graph** — Project memories linked as a knowledge graph, with auto-recall
 - **Session missions, todos & ETAs** — Sessions pin a one-line mission, keep a live todo list, and set finish estimates that Helm scores for accuracy
@@ -239,11 +239,11 @@ See [docs/artifact-viewer.md](docs/artifact-viewer.md).
 
 ## Recycle Bin
 
-Closing a **recoverable** session (one carrying a resume id) parks it for 30 days instead of discarding it. Restoring re-spawns it under its original id, so its resume history, runtime group, and artifacts all come back.
+Closing a **recoverable** session (one carrying a resume id) parks it for 3 days instead of discarding it. Restoring re-spawns it under its original id, so its resume history, runtime group, and artifacts all come back.
 
 ```mermaid
 graph LR
-    S[Session closed] -->|has resume id| B[Recycle Bin<br/>30 days]
+    S[Session closed] -->|has resume id| B[Recycle Bin<br/>3 days]
     S -->|no resume id| X[Discarded]
     B -->|Restore| R[Re-spawned<br/>same id + artifacts]
     B -->|Forget / Empty / expiry| X
@@ -570,7 +570,7 @@ User-facing docs are in `docs/`:
 | [mqtt-triggers.md](docs/mqtt-triggers.md) | MQTT triggers — topic → prompt rules, targets, untrusted-payload containment |
 | [fleet.md](docs/fleet.md) | Cross-machine Fleet — pairing, peer allow-lists, transport and security model |
 | [artifact-viewer.md](docs/artifact-viewer.md) | Artifact panel — versions, sanitized render, images via `helm-img://` |
-| [recycle-bin.md](docs/recycle-bin.md) | Closed recoverable sessions — 30-day bin, restore-with-resume |
+| [recycle-bin.md](docs/recycle-bin.md) | Closed recoverable sessions — 3-day bin, restore-with-resume |
 | [runtime-groups.md](docs/runtime-groups.md) | Cross-directory runtime groups — membership, drag/close flows |
 | [terminal-architecture.md](docs/terminal-architecture.md) | PTY stack, input/output routing, activity dots |
 | [modules.md](docs/modules.md) | Module reference — all modules, stores, composables, and components |
