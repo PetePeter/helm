@@ -282,13 +282,11 @@ function showCard(event: MouseEvent): void {
   height: var(--dot-size);
   border-radius: 50%;
 }
-/* Past the circle: the ring heartbeats; reduce-motion keeps a static halo instead. */
-.context-ring__inner.overflow { animation: context-heartbeat 1.1s infinite; border-radius: 50%; }
-@keyframes context-heartbeat {
-  0%, 60%, 100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
-  10% { transform: scale(1.2); box-shadow: 0 0 6px 1px var(--danger); }
-  22% { transform: scale(1); }
-  34% { transform: scale(1.14); box-shadow: 0 0 4px 1px var(--danger); }
+/* Past the circle: the ring heartbeats (main.css); reduce-motion keeps a static halo instead. */
+.context-ring__inner.overflow {
+  animation: heartbeat 1.1s infinite;
+  transform: scale(calc(1 + 0.2 * var(--beat)));
+  border-radius: 50%;
 }
 @media (prefers-reduced-motion: reduce) {
   .context-ring__inner.overflow { animation: none; box-shadow: 0 0 5px 1px var(--danger); }

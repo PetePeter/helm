@@ -3,13 +3,10 @@
  * PcStatsMeters.vue — CPU and RAM with a 2 hour graph, then each local disk.
  * Reads the stats itself, so a sample every 5 s rerenders only the meters.
  *
- * An item over the limit flashes. A full disk flashes for days, so this is one
- * slow timer (two repaints per cycle, all items in step), not a CSS animation.
+ * An item over the limit beats like the context circle of a full session.
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { usePcStats } from '../../composables/usePcStats';
-
-const FLASH_MS = 1_000;
 
 const stats = usePcStats();
 
@@ -30,20 +27,10 @@ const items = computed<Item[]>(() => {
   ];
 });
 
-const flashOff = ref(false);
-let timer: ReturnType<typeof setInterval> | undefined;
-
-function stopFlash(): void {
-  clearInterval(timer);
-  timer = undefined;
-  flashOff.value = false;
+/** Alerts start at different moments; one shared start time makes them beat together. */
+function beatInStep(event: AnimationEvent): void {
+  for (const beat of (event.currentTarget as HTMLElement).getAnimations({ subtree: true })) beat.startTime = 0;
 }
-
-watch(() => items.value.some(item => item.alert), (alerting) => {
-  stopFlash();
-  if (alerting) timer = setInterval(() => { flashOff.value = !flashOff.value; }, FLASH_MS);
-}, { immediate: true });
-onBeforeUnmount(stopFlash);
 
 function ariaLabel(item: Item): string {
   return `${item.label} ${item.percent} percent${item.alert ? ', over 90' : ''}`;
@@ -51,7 +38,7 @@ function ariaLabel(item: Item): string {
 </script>
 
 <template>
-  <div v-if="stats" class="pc-stats" role="group" aria-label="PC stats">
+  <div v-if="stats" class="pc-stats" role="group" aria-label="PC stats" @animationstart="beatInStep">
     <span
       v-for="item in items"
       :key="item.label"
@@ -59,7 +46,6 @@ function ariaLabel(item: Item): string {
       :class="{
         'pc-stat--graph': item.history,
         'pc-stat--alert': item.alert,
-        'pc-stat--flash-off': item.alert && flashOff,
       }"
       role="img"
       :aria-label="ariaLabel(item)"
@@ -86,7 +72,8 @@ function ariaLabel(item: Item): string {
   flex: 1 1 0;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 2px var(--spacing-xs);
+  /* Room for two alerts next to or above each other to beat (2px a side each). */
+  gap: var(--spacing-xs);
   min-width: 0;
 }
 .pc-stat {
@@ -94,7 +81,7 @@ function ariaLabel(item: Item): string {
   align-items: center;
   gap: var(--spacing-xs);
   padding: 0 6px;
-  /* Always there, so an alert moves nothing. */
+  /* Room for the alert's frame, always there, so an alert moves nothing. */
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   white-space: nowrap;
@@ -143,14 +130,21 @@ function ariaLabel(item: Item): string {
   background: var(--text-secondary);
 }
 .pc-stat__notch--empty { visibility: hidden; }
-.pc-stat--alert {
-  border-color: var(--danger);
+.pc-stat--alert { position: relative; isolation: isolate; }
+/*
+ * The frame beats, not the item: it grows by the same 2px a side however wide the item is,
+ * and the text stays sharp. No reduced-motion exception: the user wants this alert seen.
+ */
+.pc-stat--alert::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1px - 2px * var(--beat));
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--danger) 20%, transparent);
+  animation: heartbeat 1.1s infinite;
 }
 .pc-stat--alert .pc-stat__label,
 .pc-stat--alert .pc-stat__value { color: var(--danger); }
-/* Only the "off" half depends on motion: with reduced motion an alert stays steady. */
-@media (prefers-reduced-motion: no-preference) {
-  .pc-stat--flash-off { border-color: transparent; background: none; }
-}
 </style>

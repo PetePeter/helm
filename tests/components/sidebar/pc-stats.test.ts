@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import StatusStrip from '../../../renderer/components/sidebar/StatusStrip.vue';
 import type { PcStats } from '../../../src/types/pc-stats';
@@ -32,13 +32,11 @@ const showing = (w: VueWrapper, name: string) =>
 
 describe('PC stats in the status strip', () => {
   const originalApi = (window as any).gamepadCli;
-  beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => {
     strip?.unmount();
     strip = undefined;
     (window as any).gamepadCli = originalApi;
     vi.restoreAllMocks();
-    vi.useRealTimers();
   });
 
   it('shows no value it does not have', async () => {
@@ -73,25 +71,18 @@ describe('PC stats in the status strip', () => {
     expect(notches.slice(-3).map(n => (n.element as HTMLElement).style.height)).toEqual(['0%', '40%', '100%']);
   });
 
-  it('flashes CPU and a disk for as long as the core flags them, whatever the percent', async () => {
+  it('marks CPU and a disk as an alert for as long as the core flags them, whatever the percent', async () => {
     const preload = fakePreload(() => Promise.resolve({
       cpu: meter(97, true),
       ram: meter(90),
       disks: [{ name: 'C:', percent: 90, alert: true }],
     }));
     const w = await mountStrip();
-    for (const off of [false, true, false, true]) {
-      for (const name of ['CPU', 'C:']) {
-        expect(showing(w, name)).toContain('pc-stat--alert');
-        expect(showing(w, name).includes('pc-stat--flash-off')).toBe(off);
-      }
-      expect(showing(w, 'RAM')).toEqual(['pc-stat', 'pc-stat--graph']);
-      await vi.advanceTimersByTimeAsync(1_000);
-    }
+    for (const name of ['CPU', 'C:']) expect(showing(w, name)).toContain('pc-stat--alert');
+    expect(showing(w, 'RAM')).not.toContain('pc-stat--alert');
 
     await preload.push({ cpu: meter(20), ram: meter(90), disks: [{ name: 'C:', percent: 90, alert: false }] });
-    expect(w.find('.pc-stat--alert, .pc-stat--flash-off').exists()).toBe(false);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(w.find('.pc-stat--alert').exists()).toBe(false);
   });
 
   it('shows every disk in order, by letter and percent only', async () => {

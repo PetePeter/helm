@@ -46,11 +46,13 @@ then each disk as letter and percent.
 
 - **Graph:** one notch per `history` entry, oldest left, fixed scale 0 to 100. A missing slot is
   empty; a real 0 is a 1 px notch.
-- **Alert:** the item switches every second between red text with border and tint, and red text
-  only, for as long as the flag is set. A full disk therefore keeps flashing. The border is
-  always there but transparent, so nothing moves. With "reduce motion" on, it stays red with border.
-- **Why a timer for the flash and not a CSS animation:** a disk can stay full for days, and this
-  costs two repaints per cycle. It runs only while something is an alert.
+- **Alert:** red text in a red tinted frame that beats for as long as the flag is set, with the
+  rhythm and glow of the context circle of a full session (`heartbeat` in
+  `renderer/styles/main.css`, shared by both). All alerts beat together.
+- **Growth:** at the peak the frame is 2 px larger on each side, whatever the width of the item, so
+  a small disk is as visible as a wide graph. The text stands still and nothing beside it moves.
+- **Reduce motion:** the alert beats also when Windows animation effects are off (the user's
+  choice); the context circle holds still then.
 - **Narrow window:** the graphs give way first (the oldest notches go), then the items wrap to a
   second line. The percents and the text on the left always stay.
 - **No data:** nothing is shown.

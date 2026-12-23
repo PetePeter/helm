@@ -363,6 +363,22 @@ input[type='radio'] {
 }
 .sidebar-btn:hover { background: var(--bg-tertiary); color: var(--text-primary); }
 
+/*
+ * The heartbeat of an alert: two beats in 1.1 s with a red glow. Shared by the context circle
+ * and the PC stats. --beat runs from 0 to 1; each user turns it into its own growth.
+ */
+@property --beat {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+@keyframes heartbeat {
+  0%, 60%, 100% { --beat: 0; box-shadow: 0 0 0 0 transparent; }
+  10% { --beat: 1; box-shadow: 0 0 6px 1px var(--danger); }
+  22% { --beat: 0; }
+  34% { --beat: 0.7; box-shadow: 0 0 4px 1px var(--danger); }
+}
+
 /* Status Strip */
 .status-strip {
   display: flex;
