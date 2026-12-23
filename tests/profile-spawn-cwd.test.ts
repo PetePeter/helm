@@ -135,7 +135,7 @@ describe('assertCwdInProfileProjects', () => {
       cliType: BUILTIN_SHELL_CLI_TYPE,
     });
 
-    expect(ptyManager.spawn).toHaveBeenCalledWith({ sessionId: result.sessionId, cwd: normalizeProjectPath(aProject) });
+    expect(ptyManager.spawn).toHaveBeenCalledWith(expect.objectContaining({ sessionId: result.sessionId, cwd: normalizeProjectPath(aProject) }));
     expect(sessionManager.getSession(result.sessionId)?.workingDir).toBe(normalizeProjectPath(aProject));
   });
 

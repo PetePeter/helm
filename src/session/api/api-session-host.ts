@@ -94,6 +94,8 @@ export interface ApiSessionSpawn {
   api: ApiToolConfig;
   /** The CLI type's resolved env entries; `apiKeyEnv` is looked up here before the process env. */
   env?: Record<string, string>;
+  /** The session's temp folder variables, for its Shell commands. Kept apart from `env`, which holds the API key. */
+  tempEnv?: Record<string, string>;
 }
 
 const HISTORY_FILE_RE = /^[A-Za-z0-9-]+$/;
@@ -249,7 +251,7 @@ export class ApiSessionHost {
       }),
       executeTool: (name, args, signal) => (name === AGENT_TOOL.name && hasAgentTool
         ? this.runSubagents(args, { auth, cwd, cliType: spawn.cliType!, signal })
-        : this.executeTool(name, args, { cwd: cwd ?? process.cwd(), signal, auth, allowed: toolNames })),
+        : this.executeTool(name, args, { cwd: cwd ?? process.cwd(), signal, auth, allowed: toolNames, tempEnv: spawn.tempEnv })),
       onTurnStart: (input) => {
         this.repliedThisTurn.set(sessionId, new Set());
         this.hook(sessionId, 'UserPromptSubmit', cwd);
@@ -491,7 +493,7 @@ export class ApiSessionHost {
   private async executeTool(
     name: string,
     args: Record<string, unknown>,
-    ctx: { cwd: string; signal: AbortSignal; auth: AuthContext; allowed: string[] },
+    ctx: { cwd: string; signal: AbortSignal; auth: AuthContext; allowed: string[]; tempEnv?: Record<string, string> },
   ): Promise<string> {
     if (name === REQUEST_TOOL.name) return this.requestTool(args, ctx.auth);
     if (name === CHAT_HISTORY_TOOL.name) return formatChatHistory(this.deps.chatHistory?.(ctx.auth.sessionId!) ?? [], args);
@@ -502,7 +504,7 @@ export class ApiSessionHost {
     let result: string;
     const native = getNativeTool(name);
     if (native) {
-      result = await native.run(args, { cwd: ctx.cwd, signal: ctx.signal });
+      result = await native.run(args, { cwd: ctx.cwd, signal: ctx.signal, tempEnv: ctx.tempEnv });
     } else {
       const raw = await this.deps.dispatchTool(name, args, ctx.auth);
       this.noteReply(ctx.auth.sessionId!, name, args);

@@ -45,6 +45,7 @@ export const AMBIENT_HELM_ENV = [
   'HELM_CONTEXT_USAGE_URL',
   'HELM_SESSION_ID',
   'HELM_SESSION_NAME',
+  'HELM_TMP',
 ] as const;
 
 const SANDBOX_FLAG = /^--sandbox(?:=|$|-)/;

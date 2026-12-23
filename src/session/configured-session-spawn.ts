@@ -24,6 +24,8 @@ import { ensureCodexFolderTrusted } from './codex-folder-trust.js';
 import { resolveLoginDir } from './hooks/login-folders.js';
 import { inferCliProvider } from './hooks/hook-providers.js';
 import { ownsWorktree } from './role-enforcement.js';
+import { ensureSessionTempDir, sessionTempEnv } from './session-temp-dir.js';
+import { mergeEnv } from '../utils/env-merge.js';
 
 export { resolveInitialPromptConfig } from './session-reload-prompt.js';
 
@@ -130,12 +132,17 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
   const { args: roleArgs } = resolveRoleArgs(params, factoryRoleId, cfg, normalizedCwd);
   if (cfg?.api && cfg?.comfyUi) throw new Error('A tool type cannot be both API and ComfyUI');
 
+  // Same id, same folder: a resume or restore finds its files again. ComfyUI runs no process per session.
+  const tempDir = cfg?.comfyUi ? null : ensureSessionTempDir(sessionId);
+  const tempEnv = tempDir ? sessionTempEnv(tempDir) : undefined;
+
   // An API tool has no CLI: Helm hosts the agent loop and adopts it like a Remote row.
   const apiProcess = cfg?.api
     ? getApiSessionHost().create({
       sessionId, userProfileId: params.sessionManager.getUserProfileId(), sessionName, cliSessionName, cliType, cwd: normalizedCwd, api: cfg.api,
       // The type's own env entries (with ${VAR} substitution) are where its API key lives.
       env: resolveConfiguredSpawnEnv(params.configLoader, params.cliType),
+      tempEnv,
     })
     : null;
   const comfyUiProcess = cfg?.comfyUi
@@ -155,7 +162,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
       params.ptyManager.adopt(sessionId, apiProcess, API_SESSION_SIZE);
       launched = { pty: apiProcess };
     } else if (isShellSession && !params.command) {
-      launched = { pty: params.ptyManager.spawn({ sessionId, cwd: normalizedCwd }) };
+      launched = { pty: params.ptyManager.spawn({ sessionId, cwd: normalizedCwd, ...(tempEnv ? { env: tempEnv } : {}) }) };
     } else {
       params.sessionManager.notifySessionStarting?.({
         sessionId,
@@ -163,7 +170,7 @@ export function spawnConfiguredSession(params: ConfiguredSessionSpawnParams): Co
         ...(params.creatorSessionId ? { creatorSessionId: params.creatorSessionId } : {}),
       });
       startNotified = true;
-      launched = spawnCliProcess(roleArgs ? { ...params, extraArgs: [params.extraArgs, roleArgs].filter(Boolean).join(' ') } : params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd });
+      launched = spawnCliProcess(roleArgs ? { ...params, extraArgs: [params.extraArgs, roleArgs].filter(Boolean).join(' ') } : params, { cfg, sessionId, sessionName, cliSessionName, cliThreadId, isResume, cwd: normalizedCwd, tempEnv });
     }
     const { pty } = launched;
     const sessionInfo = {
@@ -321,6 +328,7 @@ function spawnCliProcess(
     cliThreadId?: string;
     isResume: boolean;
     cwd?: string;
+    tempEnv?: Record<string, string>;
   },
 ): { pty: PtyProcess; rawCommand?: string; command?: string; args?: string[] } {
   let { rawCommand, command, args } = resolveSpawnCommand({
@@ -350,6 +358,7 @@ function spawnCliProcess(
     else args = [...(args ?? []), ...sandboxMcp.args];
   }
   if (Object.keys(sandboxMcp.env).length > 0) env = { ...(env ?? {}), ...sandboxMcp.env };
+  if (ctx.tempEnv) env = withSessionTemp(env, ctx.tempEnv, ctx.sessionId);
   const pty = params.ptyManager.spawn({
     sessionId: ctx.sessionId,
     command,
@@ -359,6 +368,20 @@ function spawnCliProcess(
     ...(env ? { env } : {}),
   });
   return { pty, rawCommand, command, args };
+}
+
+/** The session's own temp folder beats a TEMP the CLI type sets, or that type's files would scatter again. */
+function withSessionTemp(
+  env: Record<string, string> | undefined,
+  tempEnv: Record<string, string>,
+  sessionId: string,
+): Record<string, string> {
+  const merged = mergeEnv([env, tempEnv]);
+  const replaced = Object.entries(env ?? {}).filter(([name, value]) => merged[name] !== value).map(([name]) => name);
+  if (replaced.length > 0) {
+    logger.info(`[ConfiguredSessionSpawn] ${sessionId}: the session temp folder replaces the CLI type's ${replaced.join(', ')}`);
+  }
+  return merged;
 }
 
 /** Sandbox-only MCP routing for this CLI type's family; nothing outside a sandbox or for an unmapped tool. */

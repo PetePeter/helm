@@ -4,9 +4,11 @@
  * a divergence would have `status`/`stop` look in a different dir than the app wrote.
  */
 import { describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // @ts-expect-error plain ESM script, no types
-import { buildSandboxArgs, commandLineMatchesSandbox, defaultSandboxDir, parseArgs, resolveDir, shouldBuild } from '../../scripts/sandbox.mjs';
+import { buildSandboxArgs, commandLineMatchesSandbox, defaultSandboxDir, parseArgs, resolveDir, sandboxLaunchEnv, shouldBuild } from '../../scripts/sandbox.mjs';
 import { resolveSandboxContext } from '../../src/utils/sandbox.js';
 
 const ENV = { LOCALAPPDATA: resolve('C:/Users/u/AppData/Local') } as NodeJS.ProcessEnv;
@@ -48,6 +50,25 @@ describe('sandbox launcher', () => {
     expect(resolveDir({ dir: 'D:/a' }, { HELM_SANDBOX_DIR: 'D:/b' }, 'win32')).toBe(resolve('D:/a'));
     expect(resolveDir({}, { HELM_SANDBOX_DIR: 'D:/b' }, 'win32')).toBe(resolve('D:/b'));
     expect(resolveDir({ name: 'n' }, ENV, 'win32')).toBe(join(ENV.LOCALAPPDATA!, 'helm-sandbox', 'n'));
+  });
+
+  it('starts the app with the sandbox temp folder and nothing of the launching session', () => {
+    const root = mkdtempSync(join(tmpdir(), 'helm-launch-env-'));
+    try {
+      const dir = join(root, 'box');
+      const outer = {
+        Temp: 'outer', TMP: 'outer', tmpdir: 'outer', HELM_TMP: 'outer', Helm_Session_Id: 'outer', HELM_MCP_TOKEN: 'outer',
+        ELECTRON_RUN_AS_NODE: '1', Path: 'C:/bin', HELM_SANDBOX_NAME: 'kept',
+      };
+      const env = sandboxLaunchEnv(dir, outer, 'win32');
+      const tmp = join(dir, 'tmp');
+      expect(env).toEqual({ TEMP: tmp, TMP: tmp, TMPDIR: tmp, Path: 'C:/bin', HELM_SANDBOX_NAME: 'kept' });
+      expect(existsSync(tmp)).toBe(true);
+      // The same folder the app picks for itself once it runs.
+      expect(resolveSandboxContext({ argv: ['electron', '.', `--sandbox=${dir}`], env: {}, realAppDataBase: resolve('C:/real') })!.tempDir).toBe(tmp);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('forwards the phone-bridge flags and the app accepts them', () => {

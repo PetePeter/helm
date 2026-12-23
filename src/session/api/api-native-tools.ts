@@ -10,6 +10,7 @@
  */
 
 import { spawn } from 'child_process';
+import { mergeEnv } from '../../utils/env-merge.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -17,6 +18,8 @@ export interface NativeToolContext {
   cwd: string;
   /** Aborts a running Shell command when the turn is cancelled. */
   signal?: AbortSignal;
+  /** Points Shell commands at the session's temp folder. */
+  tempEnv?: Record<string, string>;
 }
 
 export interface NativeTool {
@@ -255,7 +258,7 @@ const shell: NativeTool = {
       ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]]
       : ['bash', ['-lc', command]];
     return new Promise((resolve) => {
-      const child = spawn(file, argv, { cwd: ctx.cwd, windowsHide: true, signal: ctx.signal });
+      const child = spawn(file, argv, { cwd: ctx.cwd, windowsHide: true, signal: ctx.signal, env: mergeEnv([process.env, ctx.tempEnv]) });
       let out = '';
       const collect = (chunk: Buffer) => { if (out.length < MAX_TOOL_OUTPUT_CHARS * 2) out += chunk.toString('utf8'); };
       child.stdout.on('data', collect);

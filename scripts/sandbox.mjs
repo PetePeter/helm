@@ -295,6 +295,25 @@ function clearRecords(dir) {
   }
 }
 
+const NOT_INHERITED = new Set(['HELM_HOOK_URL', 'HELM_SESSION_ID', 'HELM_SESSION_NAME', 'HELM_CONTEXT_USAGE_URL', 'HELM_TMP',
+  'ELECTRON_RUN_AS_NODE', 'TEMP', 'TMP', 'TMPDIR']);
+
+/**
+ * The environment Electron starts with. The app's own bootstrap fixes these too, but only once the process
+ * runs: until then it would hold the launching session's credentials and write to that session's temp folder.
+ * Creates the sandbox temp folder. Windows ignores the case of variable names, so there it is ignored here.
+ */
+export function sandboxLaunchEnv(dir, base = process.env, platform = process.platform) {
+  const env = {};
+  for (const [name, value] of Object.entries(base)) {
+    const key = platform === 'win32' ? name.toUpperCase() : name;
+    if (!key.startsWith('HELM_MCP_') && !NOT_INHERITED.has(key)) env[name] = value;
+  }
+  const tmp = join(dir, 'tmp');
+  mkdirSync(tmp, { recursive: true });
+  return { ...env, TEMP: tmp, TMP: tmp, TMPDIR: tmp };
+}
+
 export async function start({ flags, allowDirs = [] }) {
   let dir;
   try {
@@ -339,11 +358,7 @@ export async function start({ flags, allowDirs = [] }) {
   if (shouldBuild(flags, existsSync(join(REPO_ROOT, 'dist-electron', 'main.js')))) build();
 
   const args = buildSandboxArgs({ dir, flags, allowDirs }, existsSync(join(dir, SEED_MARKER)));
-  // Keep the real Helm session's credentials out of the sandbox even before its own bootstrap scrubs them.
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('HELM_MCP_') || key === 'HELM_HOOK_URL' || key === 'HELM_SESSION_ID'
-    || key === 'HELM_SESSION_NAME' || key === 'HELM_CONTEXT_USAGE_URL') delete env[key];
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = sandboxLaunchEnv(dir);
   log(`launching ${args.join(' ')}`);
   clearRecords(dir); // a stale record must not satisfy the readiness poll below
 

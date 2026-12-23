@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { logger } from '../utils/logger.js';
 import { validateProjectDirectory } from './validation.js';
 import { getActiveSandbox } from '../utils/sandbox-state.js';
+import { mergeEnv } from '../utils/env-merge.js';
 import {
   buildPastePayload,
   BRACKETED_PASTE_POLL_MS,
@@ -186,7 +187,7 @@ export class PtyManager extends EventEmitter {
       cols,
       rows,
       cwd: resolvedCwd,
-      env: { ...process.env, ...env } as Record<string, string>,
+      env: mergeEnv([process.env, env]),
     });
 
     this.register(sessionId, ptyProcess, { cols, rows });
